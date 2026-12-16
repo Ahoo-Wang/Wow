@@ -23,13 +23,13 @@ import kotlin.time.Duration.Companion.seconds
 
 class PostgresEventLogOptionsTest {
     @Test
-    fun `the defaults are the log's, 50 ms polls backing off to 1 s, 500 a batch, arrays above 64, 30 s to a stall`() {
+    fun `the defaults are the log's, 50 ms polls backing off to 1 s, 500 a batch, arrays above 8, 30 s to a stall`() {
         val options = PostgresEventLogOptions()
         options.pollInterval.assert().isEqualTo(50.milliseconds)
         options.maxPollInterval.assert().isEqualTo(1.seconds)
         options.tailBatch.assert().isEqualTo(500)
         options.ddl.assert().isEqualTo(Ddl.AUTO)
-        options.arraysAbove.assert().isEqualTo(PostgresBatches.ARRAYS_ABOVE).isEqualTo(64)
+        options.arraysAbove.assert().isEqualTo(PostgresBatches.ARRAYS_ABOVE).isEqualTo(8)
         options.stallWarning.assert().isEqualTo(30.seconds)
         options.appendTimeout.assert().isEqualTo(5.seconds)
     }
@@ -64,7 +64,7 @@ class PostgresEventLogOptionsTest {
         options.assert().isEqualTo(options)
         options.equals("options").assert().isFalse()
         options.toString().assert().isEqualTo(
-            "PostgresEventLogOptions(pollInterval=50ms, maxPollInterval=1s, tailBatch=7, ddl=VALIDATE, arraysAbove=64, " +
+            "PostgresEventLogOptions(pollInterval=50ms, maxPollInterval=1s, tailBatch=7, ddl=VALIDATE, arraysAbove=8, " +
                 "stallWarning=30s, appendTimeout=5s)",
         )
     }

@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.kernel.AttemptWatch
@@ -30,11 +31,15 @@ import me.ahoo.wow.kernel.TimedOutAttempt
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchWorker
 import java.util.concurrent.atomic.AtomicLong
+import java.util.function.LongSupplier
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.intrinsics.intercepted
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+import kotlin.coroutines.resume
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The lanes of one [SubscriptionWorker], [name]d: one per aggregate with items queued, drained in [scope] one item
@@ -45,12 +50,15 @@ import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
  * The lane stays active, so the aggregate's later entries wait behind the one it did not settle rather than run past
  * it, until a restart reads the partition again from its checkpoint. Every section runs under [monitor], the worker's.
  *
- * A small core of warm worker coroutines ([CORE_IDLE_WORKERS]) is reused across lanes without spawning a new coroutine
- * per entry, and each worker reuses one child attempt [Job] across watched attempts (replaced only when timed out),
- * avoiding per-event `coroutineScope` / `ChildHandleNode` allocation while keeping exact timeout cancellation.
+ * A pool of warm worker coroutines (up to [CORE_IDLE_WORKERS] steady-state, bursting up to [MAX_IDLE_WORKERS] with
+ * [DEFAULT_IDLE_TTL] idle expiry) is reused across lanes without spawning a new coroutine per entry, and each worker
+ * reuses one child attempt [Job] across watched attempts (completed cleanly on normal worker exit and replaced only
+ * when timed out), avoiding per-event `coroutineScope` / `ChildHandleNode` allocation and exit cancellation storms
+ * while keeping exact timeout cancellation.
  *
  * Each lane is its running attempt's record ([AttemptSlot]): with a [watch], a loop of [scope] sweeps the lanes
- * ([attempts]) every [AttemptWatch.period], timing out an attempt that ran past its timeout.
+ * ([attempts]) every [AttemptWatch.period], timing out an attempt that ran past its timeout and trimming expired
+ * burst idle workers.
  */
 internal class AggregateLanes<I : Any>(
     private val name: String,
@@ -62,6 +70,10 @@ internal class AggregateLanes<I : Any>(
     watch: AttemptWatch?,
     /** Optional hook invoked under [monitor] immediately after popping [item] from [lane]. */
     private val onPopLocked: ((lane: Lane<I>, item: I) -> Unit)? = null,
+    private val coreIdleWorkers: Int = CORE_IDLE_WORKERS,
+    private val maxIdleWorkers: Int = if (watch != null) MAX_IDLE_WORKERS else coreIdleWorkers,
+    idleTtl: Duration = DEFAULT_IDLE_TTL,
+    private val idleNanos: LongSupplier = AttemptWatch.SYSTEM_NANOS,
 ) {
     private val active = HashMap<AggregateRef, Lane<I>>()
 
@@ -71,14 +83,22 @@ internal class AggregateLanes<I : Any>(
     /** Newly opened lanes waiting for a worker coroutine to drain them. Guarded by [monitor]. */
     private val ready = ArrayDeque<Lane<I>>()
 
-    /** Warm worker coroutines parked waiting for the next lane. Guarded by [monitor]. */
+    /** Warm worker coroutines parked waiting for the next lane (LIFO). Guarded by [monitor]. */
     private val idleWorkers = ArrayDeque<WorkerWaiter<I>>()
 
     /** Live worker coroutines currently owned by this instance. Guarded by [monitor]. */
     private var workers = 0
 
+    private val idleTtlNanos = idleTtl.inWholeNanoseconds
+
     /** The loop name of every lane, made once: a lane opens for nearly every entry. */
     private val loop = "lanes of $name"
+
+    /** Live worker coroutines owned by this instance; internal for tests. */
+    internal val workerCount: Int get() = synchronized(monitor) { workers }
+
+    /** Warm worker coroutines currently parked waiting for work; internal for tests. */
+    internal val idleWorkerCount: Int get() = synchronized(monitor) { idleWorkers.size }
 
     init {
         watch?.let { watched ->
@@ -89,6 +109,7 @@ internal class AggregateLanes<I : Any>(
                 for (lane in attempts()) {
                     lane.sweep(now, timeoutNanos)
                 }
+                trimIdle(idleNanos.asLong)
                 true
             }
         }
@@ -190,6 +211,7 @@ internal class AggregateLanes<I : Any>(
         lane.items.addLast(item)
         val idle = idleWorkers.removeLastOrNull()
         if (idle != null) {
+            idle.parked = false
             idle.lane = lane
             return idle
         }
@@ -206,7 +228,11 @@ internal class AggregateLanes<I : Any>(
             action === SPAWN_WORKER -> spawnWorker()
             action is WorkerWaiter<*> -> {
                 val waiter = action as WorkerWaiter<I>
-                waiter.signal.complete(waiter.lane)
+                val cont = waiter.continuation
+                val lane = waiter.lane
+                waiter.continuation = null
+                waiter.lane = null
+                cont?.resume(lane)
             }
         }
     }
@@ -236,8 +262,11 @@ internal class AggregateLanes<I : Any>(
         ready.clear()
         while (idleWorkers.isNotEmpty()) {
             val waiter = idleWorkers.removeFirst()
+            waiter.parked = false
             waiter.lane = null
-            waiter.signal.complete(null)
+            val cont = waiter.continuation
+            waiter.continuation = null
+            cont?.resume(null)
         }
         return queued
     }
@@ -282,20 +311,29 @@ internal class AggregateLanes<I : Any>(
     @Suppress("TooGenericExceptionCaught")
     private suspend fun workerLoop() {
         val worker = WorkerState(currentCoroutineContext())
+        val waiter = WorkerWaiter<I>()
         var failed = false
+        var abnormal = false
         try {
-            var lane = acquireLane()
+            var lane = pollReady() ?: parkWorker(waiter)
             while (lane != null) {
                 drainLane(lane, worker)
-                lane = if (currentCoroutineContext().isActive) acquireLane() else null
+                lane = if (currentCoroutineContext().isActive) {
+                    pollReady() ?: parkWorker(waiter)
+                } else {
+                    abnormal = true
+                    null
+                }
             }
         } catch (cancelled: CancellationException) {
+            abnormal = true
             throw cancelled
         } catch (failure: Throwable) {
             failed = true
+            abnormal = true
             throw failure
         } finally {
-            worker.close()
+            worker.close(cancel = abnormal)
             var spawnReplacement = false
             synchronized(monitor) {
                 workers--
@@ -310,21 +348,73 @@ internal class AggregateLanes<I : Any>(
         }
     }
 
-    private suspend fun acquireLane(): Lane<I>? {
-        val waiter = synchronized(monitor) {
-            ready.removeFirstOrNull()?.let { return it }
-            if (workers > CORE_IDLE_WORKERS) {
-                return null
+    private fun pollReady(): Lane<I>? = synchronized(monitor) {
+        ready.removeFirstOrNull()
+    }
+
+    private suspend fun parkWorker(waiter: WorkerWaiter<I>): Lane<I>? = suspendCancellableCoroutine { cont ->
+        var expired: List<WorkerWaiter<I>>? = null
+        val immediate = synchronized(monitor) {
+            ready.removeFirstOrNull()?.let { return@synchronized it }
+            if (idleWorkers.size >= maxIdleWorkers) {
+                return@synchronized RETIRE_WORKER
             }
-            WorkerWaiter<I>().also { idleWorkers.addLast(it) }
+            if (maxIdleWorkers > coreIdleWorkers) {
+                val now = idleNanos.asLong
+                waiter.parkedAtNanos = now
+                expired = collectExpiredLocked(now)
+            }
+            waiter.lane = null
+            waiter.continuation = cont
+            waiter.parked = true
+            idleWorkers.addLast(waiter)
+            null
         }
-        return try {
-            waiter.signal.await()
-        } catch (cancelled: CancellationException) {
+        if (immediate != null) {
+            @Suppress("UNCHECKED_CAST")
+            cont.resume(if (immediate === RETIRE_WORKER) null else immediate as Lane<I>)
+            return@suspendCancellableCoroutine
+        }
+        cont.invokeOnCancellation {
             synchronized(monitor) {
-                idleWorkers.remove(waiter)
+                if (waiter.parked && waiter.continuation === cont) {
+                    waiter.parked = false
+                    waiter.continuation = null
+                    idleWorkers.remove(waiter)
+                }
             }
-            throw cancelled
+        }
+        expired?.let(::retireWaiters)
+    }
+
+    private fun trimIdle(now: Long) {
+        val expired = synchronized(monitor) { collectExpiredLocked(now) } ?: return
+        retireWaiters(expired)
+    }
+
+    /** Called under [monitor]: pops burst idle waiters above [coreIdleWorkers] whose idle time reached [idleTtlNanos]. */
+    private fun collectExpiredLocked(now: Long): List<WorkerWaiter<I>>? {
+        var expired: ArrayList<WorkerWaiter<I>>? = null
+        while (idleWorkers.size > coreIdleWorkers) {
+            val oldest = idleWorkers.first()
+            if (now - oldest.parkedAtNanos < idleTtlNanos) {
+                break
+            }
+            idleWorkers.removeFirst()
+            oldest.parked = false
+            oldest.lane = null
+            (expired ?: ArrayList<WorkerWaiter<I>>().also { expired = it }).add(oldest)
+        }
+        return expired
+    }
+
+    private fun retireWaiters(waiters: List<WorkerWaiter<I>>) {
+        for (i in waiters.indices) {
+            val waiter = waiters[i]
+            val cont = waiter.continuation
+            waiter.continuation = null
+            waiter.lane = null
+            cont?.resume(null)
         }
     }
 
@@ -388,16 +478,23 @@ internal class AggregateLanes<I : Any>(
             cachedContext = null
         }
 
-        fun close() {
-            attemptJob?.cancel()
+        fun close(cancel: Boolean = false) {
+            val job = attemptJob ?: return
             attemptJob = null
             cachedContext = null
+            if (cancel) {
+                job.cancel()
+            } else {
+                job.complete()
+            }
         }
     }
 
     private class WorkerWaiter<I> {
-        val signal = CompletableDeferred<Lane<I>?>()
+        var continuation: CancellableContinuation<Lane<I>?>? = null
         var lane: Lane<I>? = null
+        var parked: Boolean = false
+        var parkedAtNanos: Long = 0L
     }
 
     private class AttemptContinuation<T>(
@@ -411,10 +508,13 @@ internal class AggregateLanes<I : Any>(
 
     private companion object {
         const val INITIAL_LANE_CAPACITY = 2
-        const val CORE_IDLE_WORKERS = 4
+        const val CORE_IDLE_WORKERS = 64
+        const val MAX_IDLE_WORKERS = 256
+        val DEFAULT_IDLE_TTL: Duration = 30.seconds
         const val IDLE = 0L
         const val TIMED_OUT = -1L
         val SPAWN_WORKER = Any()
+        val RETIRE_WORKER = Any()
 
         suspend fun <T : Any> runInContext(context: CoroutineContext, block: suspend () -> T): T =
             suspendCoroutineUninterceptedOrReturn { outer ->

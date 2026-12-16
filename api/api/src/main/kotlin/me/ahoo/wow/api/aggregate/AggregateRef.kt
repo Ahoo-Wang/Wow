@@ -59,7 +59,7 @@ data class AggregateRef(val type: AggregateType, val tenantId: String, val id: S
     val isAssigned: Boolean get() = id != UNASSIGNED
 
     /** Computed once: a ref keys the state cache, the lanes and the waits on every command's path. */
-    private val hash = 31 * (31 * type.hashCode() + tenantId.hashCode()) + id.hashCode()
+    private val hash = mixHash(31 * (31 * type.hashCode() + tenantId.hashCode()) + id.hashCode())
 
     override fun hashCode(): Int = hash
 
@@ -78,6 +78,16 @@ data class AggregateRef(val type: AggregateType, val tenantId: String, val id: S
 
         private const val RESERVED = "%/"
         private const val PARTS = 3
+        private const val FMIX_C1 = 0x85ebca6b.toInt()
+        private const val FMIX_C2 = 0xc2b2ae35.toInt()
+
+        /** Murmur3 fmix32 finalizer so sequential aggregate ids spread evenly across HashMap buckets and stripes. */
+        private fun mixHash(value: Int): Int {
+            var h = value
+            h = (h xor (h ushr 16)) * FMIX_C1
+            h = (h xor (h ushr 13)) * FMIX_C2
+            return h xor (h ushr 16)
+        }
 
         /**
          * The ref whose text ([toString]) is [text]; null when [text] is no such text: not three parts, a type

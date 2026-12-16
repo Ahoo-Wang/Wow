@@ -32,6 +32,7 @@ import java.sql.SQLException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
+import java.sql.Array as SqlArray
 
 /**
  * Every PostgreSQL group commit statement keeps its bound parameters within the wire protocol's 65,535 limit even for
@@ -63,24 +64,31 @@ class PostgresLogAppenderGroupLimitTest {
         }
     }
 
-    @Test
-    fun `a chain of 3500 streams is committed by group statements each within the wire protocol parameter limit`() {
-        val statements = CopyOnWriteArrayList<String>()
-        val absent: ResultSet = mockk(relaxed = true) {
-            every { next() } returns false
-        }
-        val probeStatement: PreparedStatement = mockk(relaxed = true) {
-            every { executeQuery() } returns absent
-        }
+    private fun recordingGroupAppender(
+        arraysAbove: Int = PostgresBatches.ARRAYS_ABOVE,
+        statements: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
+        chunkSizes: CopyOnWriteArrayList<Int> = CopyOnWriteArrayList(),
+    ): PostgresLogGroupAppender {
+        val absent: ResultSet = mockk(relaxed = true) { every { next() } returns false }
+        val probeStatement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns absent }
         val connection: Connection = mockk(relaxed = true) {
+            var lastArrayLength = 0
             every { autoCommit } returns true
+            every { createArrayOf(any(), any()) } answers {
+                lastArrayLength = secondArg<Array<out Any?>>().size
+                mockk<SqlArray>(relaxed = true)
+            }
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
                 statements += sql
                 if ("WITH input" in sql) {
-                    val rows = ROW.findAll(sql).count()
+                    val valuesRows = ROW.findAll(sql).count()
                     mockk<PreparedStatement>(relaxed = true) {
-                        answering { committedResultSet(rows) }
+                        answering {
+                            val rows = if (valuesRows > 0) valuesRows else lastArrayLength
+                            chunkSizes += rows
+                            committedResultSet(rows)
+                        }
                     }
                 } else {
                     probeStatement
@@ -93,10 +101,37 @@ class PostgresLogAppenderGroupLimitTest {
         val catalog = PostgresLogCatalog(dataSource, context, 64, Ddl.NONE, tables)
         val typeRefusals = PostgresTypeRefusals(tables, catalog)
         val single = PostgresLogAppender(dataSource, logRows, PostgresLogLookups(logRows), catalog, typeRefusals)
-        val groupAppender = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
+        return PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals, arraysAbove)
+    }
 
+    @Test
+    fun `a chain of 3500 streams is committed by group statements each within the wire protocol parameter limit`() {
+        val statements = CopyOnWriteArrayList<String>()
+        val chunkSizes = CopyOnWriteArrayList<Int>()
+        val arrayAppender = recordingGroupAppender(statements = statements, chunkSizes = chunkSizes)
         val streams = (1..CHAIN).map { Append.of(stream("agg", it)) }
-        val outcomes = groupAppender.appendAll(IntArray(CHAIN), streams, marks = null, deadline = unreachedDeadline())
+        val arrayOutcomes = arrayAppender.appendAll(IntArray(CHAIN), streams, null, unreachedDeadline())
+
+        arrayOutcomes.assert().hasSize(CHAIN)
+        arrayOutcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        val arrayGroups = statements.filter { "WITH input" in it }
+        arrayGroups.assert().hasSize(2)
+        arrayGroups.forEach { sql ->
+            sql.assert().contains("unnest(")
+            sql.count { it == '?' }.assert().isEqualTo(PostgresEventLogTables.GROUP_ARRAYS)
+        }
+        chunkSizes.assert().containsExactly(
+            PostgresLogGroupAppender.MAX_STATEMENT_STREAMS,
+            CHAIN - PostgresLogGroupAppender.MAX_STATEMENT_STREAMS,
+        )
+    }
+
+    @Test
+    fun `a chain of 3500 streams in VALUES mode stays within the wire protocol parameter limit`() {
+        val statements = CopyOnWriteArrayList<String>()
+        val valuesAppender = recordingGroupAppender(arraysAbove = Int.MAX_VALUE, statements = statements)
+        val streams = (1..CHAIN).map { Append.of(stream("agg", it)) }
+        val outcomes = valuesAppender.appendAll(IntArray(CHAIN), streams, null, unreachedDeadline())
 
         outcomes.assert().hasSize(CHAIN)
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
@@ -146,13 +181,18 @@ class PostgresLogAppenderGroupLimitTest {
             every { executeQuery() } returns absent
         }
         val connection: Connection = mockk(relaxed = true) {
+            var lastArrayLength = 0
             every { autoCommit } returns true
+            every { createArrayOf(any(), any()) } answers {
+                lastArrayLength = secondArg<Array<out Any?>>().size
+                mockk<SqlArray>(relaxed = true)
+            }
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
                 if ("WITH input" in sql) {
-                    val rows = ROW.findAll(sql).count()
+                    val valuesRows = ROW.findAll(sql).count()
                     mockk<PreparedStatement>(relaxed = true) {
-                        answering { committedResultSet(rows) }
+                        answering { committedResultSet(if (valuesRows > 0) valuesRows else lastArrayLength) }
                     }
                 } else {
                     probeStatement

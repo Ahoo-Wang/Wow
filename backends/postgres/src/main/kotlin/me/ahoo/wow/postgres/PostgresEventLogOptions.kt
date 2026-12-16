@@ -39,8 +39,8 @@ class PostgresEventLogOptions(
     /** How the log's tables are managed: created when missing by default (`wow.ddl`). */
     val ddl: Ddl = Ddl.AUTO,
     /**
-     * The streams above which an append across partitions binds each column as one array, one statement text whatever
-     * its size ([PostgresBatches.ARRAYS_ABOVE]); 0 binds every such group so.
+     * The streams above which a group append binds each column as one array, one statement text whatever its size
+     * ([PostgresBatches.ARRAYS_ABOVE]); 0 binds every group so.
      */
     val arraysAbove: Int = PostgresBatches.ARRAYS_ABOVE,
     /**

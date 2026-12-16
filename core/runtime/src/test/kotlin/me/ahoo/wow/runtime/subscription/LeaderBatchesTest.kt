@@ -15,12 +15,17 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
@@ -33,6 +38,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The lead's hand-over shared by the snapshot and the sink writes: a request withdrawn, in whichever state, is never
@@ -149,6 +156,57 @@ class LeaderBatchesTest {
             probe.await()
             harness.durable.assert().containsExactly("probe")
         }
+
+    @Test
+    fun `ResultSlot wakes without select on pre-completed values, pre-signaled lead, failures, and cancellation`() =
+        runTest {
+            val preEnded = LeaderBatches.ResultSlot<String?>()
+            preEnded.isCompleted.assert().isFalse()
+            preEnded.complete(null).assert().isTrue()
+            preEnded.complete("ignored").assert().isFalse()
+            preEnded.isCompleted.assert().isTrue()
+            preEnded.awaitWake().assert().isFalse()
+            preEnded.getCompleted().assert().isNull()
+
+            val preLead = LeaderBatches.ResultSlot<Int>()
+            preLead.signalLead()
+            preLead.awaitWake().assert().isTrue()
+            preLead.complete(42).assert().isTrue()
+            preLead.getCompleted().assert().isEqualTo(42)
+
+            val failed = LeaderBatches.ResultSlot<Int>()
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) { failed.awaitWake() }
+            failed.completeExceptionally(IllegalStateException("batch-failed")).assert().isTrue()
+            waiter.await().assert().isFalse()
+            assertThrows<IllegalStateException> { failed.getCompleted() }.message.assert().isEqualTo("batch-failed")
+
+            val cancelled = LeaderBatches.ResultSlot<Int>()
+            val parked = async(start = CoroutineStart.UNDISPATCHED) { cancelled.awaitWake() }
+            parked.cancelAndJoin()
+            // After cancellation unregisters the continuation, a subsequent signal still completes cleanly.
+            cancelled.complete(7).assert().isTrue()
+            cancelled.getCompleted().assert().isEqualTo(7)
+        }
+
+    @Test
+    fun `concurrent followers and multi-committer handovers settle every request without select`(): Unit = runBlocking {
+        val backing = InMemorySnapshotStore()
+        val type = AggregateType("shop", "counter")
+        val writes = SnapshotWrites(backing, maxBatch = 8, committers = 4, catchUp = 4)
+        withTimeout(10.seconds) {
+            coroutineScope {
+                (0 until 128).map { i ->
+                    async(Dispatchers.Default) {
+                        val ref = type.ref("t", "id-$i")
+                        val record = SnapshotRecord(ref, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+                        writes.save(record, partition = 0).assert().isTrue()
+                    }
+                }.awaitAll()
+            }
+        }
+        writes.waiting.assert().isEqualTo(0)
+        backing.load(type.ref("t", "id-127")).assert().isNotNull()
+    }
 
     private companion object {
         const val SINK = "sink"

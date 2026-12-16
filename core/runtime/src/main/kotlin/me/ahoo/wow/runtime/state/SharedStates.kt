@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FirstCommit
 import me.ahoo.wow.runtime.Stripes
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -59,9 +60,29 @@ class SerializedState(
     val schedules: Map<String, ScheduleRule> = emptyMap(),
     /** What the aggregate's first stream recorded, when the kernel knew it. */
     val first: FirstCommit? = null,
+    /** Whether [state] was produced in-process by this node's [EventCodec] for the model's current state class. */
+    internal val stateEncodedByCodec: Boolean = false,
+    /** The event records committed locally by this node for this version, when this view came from its executor. */
+    private val localEvents: List<EventRecord>? = null,
 ) {
     init {
         require(version >= 1) { "A committed state has a version from 1." }
+    }
+
+    /** Whether [events] matches the exact event records this node's [EventCodec] encoded and committed locally. */
+    internal fun hasLocalEvents(events: List<EventRecord>): Boolean {
+        val local = localEvents ?: return false
+        if (local === events) return true
+        if (local.size != events.size) return false
+        for (i in local.indices) {
+            val a = local[i]
+            val b = events[i]
+            if (a === b) continue
+            if (a.revision != b.revision || a.name != b.name || a.body != b.body) {
+                return false
+            }
+        }
+        return true
     }
 
     override fun toString(): String = "SerializedState(version=$version)"
@@ -210,6 +231,8 @@ class SharedStates(
             state.deleted,
             state.schedules,
             state.first,
+            stateEncodedByCodec = true,
+            localEvents = stream.events,
         )
         Stripes.pick(stripes, stream.ref).expect(stream.ref, Pending(stream, view))
     }
@@ -249,6 +272,8 @@ class SharedStates(
             committed.deleted,
             committed.schedules,
             committed.first,
+            stateEncodedByCodec = true,
+            localEvents = stream.events,
         )
         stripe.commit(stream.ref, view, readers)
         return true

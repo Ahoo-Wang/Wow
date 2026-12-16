@@ -42,7 +42,7 @@ internal class PostgresLogGroupAppender(
     private val logRows: PostgresLogRows,
     private val catalog: PostgresLogCatalog,
     private val typeRefusals: PostgresTypeRefusals,
-    /** The rows above which a group across partitions binds as arrays ([PostgresBatches.ARRAYS_ABOVE]). */
+    /** The rows above which a group binds as arrays ([PostgresBatches.ARRAYS_ABOVE]). */
     private val arraysAbove: Int = PostgresBatches.ARRAYS_ABOVE,
 ) {
     private val failedBinds = AtomicLong()
@@ -361,7 +361,7 @@ internal class PostgresLogGroupAppender(
     ): List<AppendOutcome> {
         val across = hasMultiplePartitions(parts)
         val shape = resolveGroupShape(connection, group)
-        val arrays = across && group.size > arraysAbove
+        val arrays = group.size > arraysAbove
         val rows = try {
             executeGroup(connection, shape, across, arrays, parts, group, marks, deadline, sending)
         } catch (failure: PSQLException) {
@@ -394,8 +394,21 @@ internal class PostgresLogGroupAppender(
         sending: () -> Unit,
     ): GroupRows {
         if (arrays) {
-            val sql = this.tables.appendGroupAcrossArrays(shape.tables)
-            return runGroupArrays(connection, deadline.prefixed(sql), shape.branches, parts, group, marks, sending)
+            val sql = if (across) {
+                this.tables.appendGroupAcrossArrays(shape.tables)
+            } else {
+                this.tables.appendGroupArrays(shape.tables)
+            }
+            return runGroupArrays(
+                connection,
+                deadline.prefixed(sql),
+                across,
+                shape.branches,
+                parts,
+                group,
+                marks,
+                sending,
+            )
         }
         val sql = when {
             shape.singleTable != null && across -> this.tables.appendGroupAcross(shape.singleTable, group.size)
@@ -538,10 +551,15 @@ internal class PostgresLogGroupAppender(
         throw IllegalStateException("An append of $streams streams as arrays did not bind.", failure)
     }
 
-    /** [runGroup] of [PostgresEventLogTables.appendGroupAcrossArrays]: each column of the group as one array. */
+    /**
+     * [runGroup] of [PostgresEventLogTables.appendGroupAcrossArrays] or [PostgresEventLogTables.appendGroupArrays]:
+     * each column of the group as one array.
+     */
+    @Suppress("LongParameterList")
     private fun runGroupArrays(
         connection: Connection,
         sql: String,
+        across: Boolean,
         branches: IntArray?,
         parts: IntArray,
         group: List<Append>,
@@ -550,10 +568,15 @@ internal class PostgresLogGroupAppender(
     ): GroupRows = connection.prepareStatement(sql).use { statement ->
         val size = group.size
         val branchArray = if (branches == null) Array(size) { 0 } else Array(size) { branches[it] }
-        val partArray = Array(size) { parts[it] }
         statement.setArray(1, connection.createArrayOf("int4", branchArray))
-        statement.setArray(2, connection.createArrayOf("int4", partArray))
-        logRows.bindStreamArrays(statement, connection, 3, group)
+        if (across) {
+            val partArray = Array(size) { parts[it] }
+            statement.setArray(2, connection.createArrayOf("int4", partArray))
+            logRows.bindStreamArrays(statement, connection, 3, group)
+        } else {
+            logRows.bindStreamArrays(statement, connection, 2, group)
+            statement.setInt(PostgresEventLogTables.GROUP_ARRAYS, parts[0])
+        }
         sending()
         marks?.sent()
         PostgresAppendDeadline.query(statement).use { rows ->

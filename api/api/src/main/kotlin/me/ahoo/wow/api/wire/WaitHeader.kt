@@ -59,9 +59,6 @@ object WaitHeader {
     /** The most hops [parse] reads, the most any node's wait follows (its `wow.wait.max-hops` is at most this). */
     const val MAX_HOPS: Int = 32
 
-    private val NAME = Regex("""^[A-Za-z0-9_.\-]+$""")
-    private val SHORT_TIMEOUT = Regex("""^(\d{1,9})(ms|s|m)$""")
-
     /** The plan [value] spells. */
     fun parse(value: String): WaitPlan {
         require(value.length <= MAX_LENGTH) {
@@ -118,8 +115,22 @@ object WaitHeader {
     }
 
     private fun name(value: String): String {
-        require(NAME.matches(value)) { "Not a context or subscription name: '$value'." }
+        require(isName(value)) { "Not a context or subscription name: '$value'." }
         return value
+    }
+
+    private fun isName(value: String): Boolean {
+        if (value.isEmpty()) {
+            return false
+        }
+        for (i in value.indices) {
+            val c = value[i]
+            val valid = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '.' || c == '-'
+            if (!valid) {
+                return false
+            }
+        }
+        return true
     }
 
     /** [plan]'s hops as [parse] reads them. */
@@ -145,15 +156,12 @@ object WaitHeader {
 
     /** The timeout [value] spells. */
     fun parseTimeout(value: String): Duration {
-        val trimmed = value.trim()
-        val duration = SHORT_TIMEOUT.matchEntire(trimmed)?.let { match ->
-            val amount = match.groupValues[1].toLong()
-            when (match.groupValues[2]) {
-                "ms" -> amount.milliseconds
-                "s" -> amount.seconds
-                else -> amount.minutes
-            }
-        } ?: try {
+        var start = 0
+        var end = value.length
+        while (start < end && value[start].isWhitespace()) start++
+        while (end > start && value[end - 1].isWhitespace()) end--
+        val duration = parseShortTimeout(value, start, end) ?: try {
+            val trimmed = if (start == 0 && end == value.length) value else value.substring(start, end)
             JavaDuration.parse(trimmed).toKotlinDuration()
         } catch (_: DateTimeParseException) {
             throw IllegalArgumentException("Not a timeout: '$value'; write 500ms, 10s or an ISO-8601 duration.")
@@ -163,6 +171,41 @@ object WaitHeader {
         }
         return duration
     }
+
+    /** Parses `<1..9 ASCII digits><ms|s|m>` directly from `[start, end)` without regex or substring allocation. */
+    private fun parseShortTimeout(value: String, start: Int, end: Int): Duration? {
+        val len = end - start
+        if (len < MIN_SHORT_TIMEOUT_LENGTH || len > MAX_SHORT_TIMEOUT_LENGTH) {
+            return null
+        }
+        var i = start
+        var amount = 0L
+        while (i < end) {
+            val ch = value[i]
+            if (ch !in '0'..'9') {
+                break
+            }
+            amount = amount * 10L + (ch - '0')
+            i++
+        }
+        val digits = i - start
+        if (digits == 0 || digits > MAX_SHORT_TIMEOUT_DIGITS) {
+            return null
+        }
+        return parseShortUnit(value, i, end, amount)
+    }
+
+    private fun parseShortUnit(value: String, unitStart: Int, end: Int, amount: Long): Duration? =
+        when (end - unitStart) {
+            1 -> when (value[unitStart]) {
+                's' -> amount.seconds
+                'm' -> amount.minutes
+                else -> null
+            }
+
+            2 -> if (value[unitStart] == 'm' && value[unitStart + 1] == 's') amount.milliseconds else null
+            else -> null
+        }
 
     /**
      * [timeout] as [parseTimeout] reads it: `<n>s` when whole seconds fit in nine digits, `<n>ms` when whole
@@ -191,6 +234,9 @@ object WaitHeader {
 
     private const val NANOS_PER_MILLI = 1_000_000
     private const val MAX_SHORT_TIMEOUT = 999_999_999L
+    private const val MAX_SHORT_TIMEOUT_DIGITS = 9
+    private const val MIN_SHORT_TIMEOUT_LENGTH = 2
+    private const val MAX_SHORT_TIMEOUT_LENGTH = 11
     private const val NANO_FRACTION_DIGITS = 9
 
     private val PARENTHESES = charArrayOf('(', ')')

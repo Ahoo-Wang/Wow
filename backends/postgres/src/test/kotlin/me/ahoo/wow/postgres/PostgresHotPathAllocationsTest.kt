@@ -237,6 +237,8 @@ class PostgresHotPathAllocationsTest {
         val catalog: PostgresLogCatalog,
         val groups: PostgresLogGroupAppender,
         val boundArrays: MutableList<Pair<String, Array<out Any?>>>,
+        val boundInts: MutableList<Pair<Int, Int>>,
+        val preparedSql: MutableList<String>,
         var rowsToReturn: () -> ResultSet,
     )
 
@@ -249,6 +251,8 @@ class PostgresHotPathAllocationsTest {
             every { tableOf(any(), cartType) } returns tables.aggregate("cart")
         }
         val boundArrays = mutableListOf<Pair<String, Array<out Any?>>>()
+        val boundInts = mutableListOf<Pair<Int, Int>>()
+        val preparedSql = mutableListOf<String>()
         var holder: GroupAppenderFixture? = null
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
@@ -258,7 +262,11 @@ class PostgresHotPathAllocationsTest {
                 mockk<SqlArray>(relaxed = true)
             }
             every { prepareStatement(any<String>()) } answers {
+                preparedSql += firstArg<String>()
                 mockk<PreparedStatement>(relaxed = true) {
+                    every { setInt(any(), any()) } answers {
+                        boundInts += firstArg<Int>() to secondArg<Int>()
+                    }
                     every { execute() } returns false
                     every { moreResults } returns true
                     every { resultSet } answers { holder!!.rowsToReturn() }
@@ -270,8 +278,9 @@ class PostgresHotPathAllocationsTest {
         val refusals = PostgresTypeRefusals(tables, catalog)
         val single = PostgresLogAppender(dataSource, logRows, lookups, catalog, refusals)
         val groups = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, refusals, arraysAbove = 2)
-        return GroupAppenderFixture(catalog, groups, boundArrays) { groupResultSet(0 to 1L, 0 to 2L) }
-            .also { holder = it }
+        return GroupAppenderFixture(catalog, groups, boundArrays, boundInts, preparedSql) {
+            groupResultSet(0 to 1L, 0 to 2L)
+        }.also { holder = it }
     }
 
     @Test
@@ -317,6 +326,44 @@ class PostgresHotPathAllocationsTest {
             deadline,
         )
         multiPlainOut.all { it is AppendOutcome.Committed }.assert().isTrue()
+    }
+
+    @Test
+    fun `PostgresLogGroupAppender covers single-partition array and VALUES paths`() {
+        val f = groupAppenderFixture()
+        val deadline = PostgresAppendDeadline(10_000L)
+
+        // Single-partition array path (> arraysAbove): single-table binds branches + 19 columns + scalar partition.
+        f.rowsToReturn = { groupResultSet(0 to 40L, 0 to 41L, 0 to 42L) }
+        val singlePartArrOut = f.groups.appendAll(
+            intArrayOf(5, 5, 5),
+            listOf(
+                Append(stream(orderType, "o-1", 1)),
+                Append(stream(orderType, "o-2", 1)),
+                Append(stream(orderType, "o-3", 1)),
+            ),
+            null,
+            deadline,
+        )
+        singlePartArrOut.all { it is AppendOutcome.Committed }.assert().isTrue()
+        f.preparedSql.single().assert().contains("unnest(").contains("WHERE partition = ?::integer")
+        f.boundArrays.size.assert().isEqualTo(AggregateLogTable.STREAM_PARAMETERS + 1)
+        f.boundArrays[0].second.toList().assert().containsExactly(0, 0, 0)
+        f.boundInts.assert().contains(PostgresEventLogTables.GROUP_ARRAYS to 5)
+
+        // Single-partition multi-table VALUES path (<= arraysAbove).
+        f.boundArrays.clear()
+        f.preparedSql.clear()
+        f.rowsToReturn = { groupResultSet(0 to 50L, 0 to 51L) }
+        val singlePartMultiPlain = f.groups.appendAll(
+            intArrayOf(3, 3),
+            listOf(Append(stream(orderType, "o-1", 1)), Append(stream(cartType, "c-1", 1))),
+            null,
+            deadline,
+        )
+        singlePartMultiPlain.all { it is AppendOutcome.Committed }.assert().isTrue()
+        f.boundArrays.assert().isEmpty()
+        f.preparedSql.single().assert().contains("VALUES").contains("WHERE partition = 3")
     }
 
     @Test

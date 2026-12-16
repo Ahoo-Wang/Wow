@@ -45,7 +45,7 @@ import java.util.concurrent.ConcurrentHashMap
  * sets and maps back in the order they were written.
  */
 @InternalWowApi
-class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
+class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val stateFingerprints = ConcurrentHashMap<Class<*>, String>()
     private val factory = mapper.tokenStreamFactory()
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
