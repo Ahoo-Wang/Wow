@@ -224,7 +224,10 @@ describe('field_lookup_values coverage', () => {
     )) as ToolJsonObject;
     expect(noSurface.ok).toBe(false);
     expect(noSurface.code).toBe('not_found');
-    expect(noSurface.message).toBe('No matching view surface was found.');
+    expect(noSurface.message).toBe(
+      'No active view surface is currently registered.',
+    );
+    expect(typeof noSurface.hint).toBe('string');
 
     // Two surfaces of equal priority -> ambiguous
     const engine = new ViewEngine({

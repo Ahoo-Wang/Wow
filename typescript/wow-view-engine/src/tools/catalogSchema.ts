@@ -20,7 +20,13 @@ import type {
 } from '../model/index.js';
 import { operatorsOf } from '../filter/index.js';
 import type { ViewEngine } from '../runtime/index.js';
-import { resolveText, toToolJsonObject } from './text.js';
+import type { ViewToolRegistry } from './types.js';
+import {
+  formatBoundedList,
+  resolveText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 
 /** Summarizes a view or dashboard definition for `catalog_discover(action="list")`. */
 export function summarizeDefinition(
@@ -142,4 +148,112 @@ export function describeDataDefinition(
       maxListedViews: engine.limits.maxListedViews,
     },
   });
+}
+
+/**
+ * Builds a self-correcting `not_found` error when `catalog_discover(action="view_schema")`
+ * receives an unknown `definitionId` (including saved view `instanceId`s or surface IDs).
+ */
+export function buildMissingViewDefinitionError(
+  requestedId: string,
+  engine: ViewEngine,
+  registry: ViewToolRegistry,
+): ToolJsonObject {
+  const availableDefinitionIds = [...engine.definitions.keys()];
+  let matchedDefId: string | undefined = availableDefinitionIds.find(id =>
+    requestedId.startsWith(`system:${id}:`),
+  );
+  if (!matchedDefId) {
+    for (const surface of registry.getSnapshot().surfaces) {
+      if (
+        surface.targetId === requestedId ||
+        surface.binding.runtime.getSnapshot().saved?.id === requestedId
+      ) {
+        matchedDefId = surface.binding.runtime.definition.id;
+        break;
+      }
+    }
+  }
+  if (!matchedDefId) {
+    for (const def of engine.definitions.values()) {
+      if (def.views?.some(view => view.id === requestedId)) {
+        matchedDefId = def.id;
+        break;
+      }
+    }
+  }
+  const hint = matchedDefId
+    ? `"${requestedId}" is a saved view or surface ID, not a definitionId. Call catalog_discover(action: "view_schema", definitionId: "${matchedDefId}") instead.`
+    : availableDefinitionIds.length > 0
+      ? `view_schema expects a definitionId (not a view instanceId or targetId). Choose definitionId from availableDefinitionIds: ${formatBoundedList(availableDefinitionIds)}.`
+      : 'No view definitions are registered in ViewEngine.';
+  return toolError(
+    'not_found',
+    `View definition "${requestedId}" was not found.`,
+    {
+      availableDefinitions: availableDefinitionIds,
+      availableDefinitionIds,
+      ...(matchedDefId ? { suggestedDefinitionId: matchedDefId } : {}),
+      hint,
+    },
+  );
+}
+
+/** Handles `catalog_discover(action="view_schema")` with self-correcting missing-definition hints. */
+export function describeViewSchemaPayload(
+  definitionId: string | undefined,
+  engine: ViewEngine | undefined,
+  registry: ViewToolRegistry,
+  textWords?: TextWords,
+  hostWords?: TextWords,
+):
+  | { readonly ok: true; readonly payload: ToolJsonObject }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  if (!definitionId) {
+    return {
+      ok: false,
+      error: toolError(
+        'invalid_arguments',
+        'action="view_schema" requires definitionId.',
+        {
+          hint: 'Call catalog_discover(action: "list", scope: "definitions") and pass one definition id as definitionId.',
+        },
+      ),
+    };
+  }
+  if (!engine) {
+    return {
+      ok: false,
+      error: toolError(
+        'not_found',
+        'No ViewEngine is registered in ViewToolRegistry.',
+        {
+          hint: 'No ViewEngine is active; use action="model_descriptor" or "command_schema" for protocol models.',
+        },
+      ),
+    };
+  }
+  const def = engine.definitions.get(definitionId);
+  if (!def) {
+    return {
+      ok: false,
+      error: buildMissingViewDefinitionError(definitionId, engine, registry),
+    };
+  }
+  const payload =
+    def.kind === 'data'
+      ? describeDataDefinition(def, engine, textWords, hostWords)
+      : toToolJsonObject({
+          ok: true,
+          id: def.id,
+          kind: 'dashboard',
+          title: resolveText(def.title, textWords, hostWords, engine),
+          permissions: engine.permissions(def.id),
+          systemViews: (def.views ?? []).map(view => ({
+            id: `system:${def.id}:${view.id}`,
+            title: resolveText(view.title, textWords, hostWords, engine),
+            kind: view.config.kind,
+          })),
+        });
+  return { ok: true, payload };
 }

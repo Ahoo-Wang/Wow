@@ -25,7 +25,13 @@ import type { Manifest } from '../manifestTypes.js';
 import { WaitPlan } from '../wait.js';
 import { toToolJsonValue, truncateTextToBudget } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
-import { redactToolValue } from './redact.js';
+import {
+  containsRedactedMarker,
+  enrichClientError,
+  formatBoundedList,
+  suggestClosestNames,
+} from './errorHints.js';
+import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import {
   formatClientError,
   isAccessAllowed,
@@ -251,7 +257,12 @@ function validateSchemaValue(
       if (key in props) {
         validateSchemaValue(entry, props[key], childPath, issues);
       } else if (schema.additionalProperties === false) {
-        issues.push(`Unknown property "${childPath}" is not allowed.`);
+        const allowedKeys = Object.keys(props);
+        const suffix =
+          allowedKeys.length > 0
+            ? ` Allowed properties: ${formatBoundedList(allowedKeys)}.`
+            : '';
+        issues.push(`Unknown property "${childPath}" is not allowed.${suffix}`);
       }
     }
   }
@@ -358,11 +369,25 @@ export function createWowCommandTool(
         readonly preferForm: boolean;
         readonly body: ToolJsonObject;
       }
-    | { readonly ok: false; readonly code: string; readonly message: string }
+    | {
+        readonly ok: false;
+        readonly code: string;
+        readonly message: string;
+        readonly hints?: readonly string[];
+        readonly details?: ToolJsonValue;
+      }
   > => {
     const forbidden = rejectForbiddenArgs(args);
     if (forbidden) {
-      return { ok: false, code: forbidden.code, message: forbidden.message };
+      return {
+        ok: false,
+        code: forbidden.code,
+        message: forbidden.message,
+        details: forbidden.details,
+        hints: [
+          'Remove forbidden override keys (headers, tenant, scope, space); caller identity is injected by the host.',
+        ],
+      };
     }
     const commandName = args.command;
     if (typeof commandName !== 'string' || commandName.trim() === '') {
@@ -370,6 +395,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'invalid_arguments',
         message: '"command" must be a non-empty full command name.',
+        hints: [
+          'Call catalog_discover(action: "list", scope: "commands") to obtain exact full command names.',
+        ],
       };
     }
 
@@ -388,6 +416,9 @@ export function createWowCommandTool(
           code: 'invalid_arguments',
           message:
             '"targetAggregate" must be an object with non-empty "context" and "name".',
+          hints: [
+            'Pass targetAggregate: { context: "<context>", name: "<aggregate>" } using canonical names from catalog_discover(action: "list", scope: "aggregates").',
+          ],
         };
       }
       targetAggregate = {
@@ -402,6 +433,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'invalid_arguments',
         message: `Invalid wait stage "${String(waitRaw)}". Expected default, accepted, committed, or snapshot.`,
+        hints: [
+          'Set wait to one of: "default", "accepted", "committed", or "snapshot".',
+        ],
       };
     }
     const waitName = waitRaw as WaitOptionName;
@@ -412,6 +446,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'invalid_arguments',
         message: '"body" must be a JSON object.',
+        hints: [
+          `Pass body as a JSON object matching catalog_discover(action: "command_schema", command: "${commandName}").`,
+        ],
       };
     }
     const body: ToolJsonObject =
@@ -433,6 +470,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'invalid_arguments',
         message: '"expectedVersion" must be a non-negative integer.',
+        hints: [
+          'Pass a non-negative integer version from wow_query(mode: "state"), or omit expectedVersion.',
+        ],
       };
     }
 
@@ -440,10 +480,13 @@ export function createWowCommandTool(
       typeof args.service === 'string' ? args.service : undefined,
     );
     if (!serviceResolved.ok) {
+      const enriched = enrichClientError(serviceResolved.error);
       return {
         ok: false,
-        code: serviceResolved.error.code,
-        message: serviceResolved.error.message,
+        code: enriched.code,
+        message: enriched.message,
+        hints: enriched.hints,
+        details: enriched.details,
       };
     }
 
@@ -456,6 +499,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'disabled',
         message: `Runtime manifest fetch is disabled for service "${serviceResolved.name}" and no static manifest was provided.`,
+        hints: [
+          'This service has no manifest available for command discovery; do not retry wow_command_execute on it.',
+        ],
       };
     }
     const lookup = registry.findCommand(
@@ -465,10 +511,22 @@ export function createWowCommandTool(
       targetAggregate,
     );
     if (lookup.status === 'not_found') {
+      const suggestions = suggestClosestNames(
+        commandName,
+        policy.allowedCommands,
+      );
       return {
         ok: false,
         code: 'not_found',
         message: `Command "${commandName}" was not found in service "${serviceResolved.name}".`,
+        ...(suggestions.length > 0
+          ? { details: { allowedCommands: [...suggestions] } }
+          : {}),
+        hints: [
+          suggestions.length > 0
+            ? `Call catalog_discover(action: "list", scope: "commands") to inspect exact full command names. Closest/sample allowed commands: ${suggestions.join(', ')}.`
+            : 'Call catalog_discover(action: "list", scope: "commands") to obtain exact full command names.',
+        ],
       };
     }
     if (lookup.status === 'ambiguous') {
@@ -476,6 +534,10 @@ export function createWowCommandTool(
         ok: false,
         code: 'ambiguous',
         message: `Command "${commandName}" matches multiple targets (${lookup.candidates.join(', ')}); pass "targetAggregate": { context, name } or a full command name.`,
+        details: { candidates: [...lookup.candidates] },
+        hints: [
+          `Disambiguate by passing targetAggregate: { context, name } or choosing one of: ${formatBoundedList(lookup.candidates)}.`,
+        ],
       };
     }
     const found = lookup.match;
@@ -484,6 +546,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'forbidden',
         message: `Command "${found.fullName}" is internal and cannot be invoked by tools.`,
+        hints: [
+          'Internal commands cannot be invoked by tools; do not retry this command.',
+        ],
       };
     }
     if (
@@ -502,13 +567,28 @@ export function createWowCommandTool(
         ok: false,
         code: 'forbidden',
         message: `Access denied to command "${found.fullName}" in service "${serviceResolved.name}".`,
+        hints: [
+          'Caller lacks permission for this command. Do not retry the same call; inform the user.',
+        ],
       };
     }
     if (!policy.allowedCommands.includes(found.fullName)) {
+      const suggestions = suggestClosestNames(
+        found.fullName,
+        policy.allowedCommands,
+      );
       return {
         ok: false,
         code: 'not_allowed',
         message: `Command "${found.fullName}" is not in allowedCommands.`,
+        ...(suggestions.length > 0
+          ? { details: { allowedCommands: [...suggestions] } }
+          : {}),
+        hints: [
+          suggestions.length > 0
+            ? `This command is not allowlisted; do not retry it. Allowed commands include: ${suggestions.join(', ')}.`
+            : 'This command is not allowlisted by commandPolicy; do not retry it and inform the user.',
+        ],
       };
     }
     if (found.destructive && policy.allowDestructive !== true) {
@@ -516,6 +596,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'forbidden',
         message: `Command "${found.fullName}" is classified as ${found.safetyClass} and blocked unless allowDestructive is enabled.`,
+        hints: [
+          'Destructive/system commands are disabled by commandPolicy; do not retry and ask the user to perform this action manually.',
+        ],
       };
     }
 
@@ -527,6 +610,9 @@ export function createWowCommandTool(
         ok: false,
         code: 'validation_failed',
         message: `Command "${found.fullName}" requires an "aggregateId".`,
+        hints: [
+          'Pass "aggregateId" (discover existing IDs via wow_query(mode: "list" or "paged") first).',
+        ],
       };
     }
 
@@ -547,6 +633,10 @@ export function createWowCommandTool(
         ok: false,
         code: 'validation_failed',
         message: schemaIssues.join(' '),
+        details: { issues: schemaIssues },
+        hints: [
+          `Call catalog_discover(action: "command_schema", command: "${found.fullName}") to inspect required fields, types, and exact-number string formats (int64/bigint/decimal).`,
+        ],
       };
     }
 
@@ -677,6 +767,11 @@ export function createWowCommandTool(
           toolError(
             'confirmation_required',
             'Explicit user confirmation is required before executing a command.',
+            {
+              hints: [
+                'Present the confirmation prompt to the user first and execute only after confirmation succeeds.',
+              ],
+            },
           ),
         );
       }
@@ -684,7 +779,12 @@ export function createWowCommandTool(
       try {
         const checked = await validateAndResolve(args, ctx.signal);
         if (!checked.ok) {
-          return toToolJsonValue(toolError(checked.code, checked.message));
+          return toToolJsonValue(
+            toolError(checked.code, checked.message, {
+              hints: checked.hints,
+              details: checked.details,
+            }),
+          );
         }
 
         const bodyFingerprint = stableFingerprint(checked.body);
@@ -706,7 +806,11 @@ export function createWowCommandTool(
             return toToolJsonValue(
               formatted.code === 'aborted'
                 ? formatted
-                : toolError('forbidden', formatted.message),
+                : toolError('forbidden', formatted.message, {
+                    hints: [
+                      'Host command execution precheck failed; do not retry without resolving the policy error.',
+                    ],
+                  }),
             );
           }
           if (!decision.allowed) {
@@ -715,6 +819,11 @@ export function createWowCommandTool(
                 'forbidden',
                 decision.reason ??
                   `Command "${checked.resolved.fullName}" is forbidden by policy.`,
+                {
+                  hints: [
+                    'Host policy blocked this command; do not retry the same call and inform the user.',
+                  ],
+                },
               ),
             );
           }
@@ -725,6 +834,11 @@ export function createWowCommandTool(
             toolError(
               'stale_confirmation',
               'Confirmation snapshot is missing or expired. Request confirmation again.',
+              {
+                hints: [
+                  'Request a fresh confirmation prompt with the intended command arguments before calling execute.',
+                ],
+              },
             ),
           );
         }
@@ -744,6 +858,11 @@ export function createWowCommandTool(
             toolError(
               'stale_confirmation',
               'Command arguments changed after user confirmation. Aborting execution.',
+              {
+                hints: [
+                  'Re-run confirmation with the exact updated arguments and obtain fresh user approval.',
+                ],
+              },
             ),
           );
         }
@@ -757,6 +876,11 @@ export function createWowCommandTool(
               toolError(
                 'stale_confirmation',
                 'The command form is no longer available; refusing to fall back to direct command execution.',
+                {
+                  hints: [
+                    'Re-request confirmation (pass preferForm: false only if direct HTTP execution is intended and allowed).',
+                  ],
+                },
               ),
             );
           }
@@ -769,7 +893,13 @@ export function createWowCommandTool(
             signal: ctx.signal,
           });
           if (!opened.ok) {
-            return toToolJsonValue(toolError('failed', opened.message));
+            return toToolJsonValue(
+              toolError('failed', opened.message, {
+                hints: [
+                  'Opening the host command form failed; inspect the error message or inform the user.',
+                ],
+              }),
+            );
           }
           return {
             ok: true,
@@ -822,6 +952,21 @@ export function createWowCommandTool(
           signal: ctx.signal,
         });
 
+        const redactedResults = redactToolValue(
+          toToolJsonValue(result.results),
+        );
+        const warnings: string[] = [];
+        if (result.duplicate) {
+          warnings.push(
+            'Command was deduplicated as an already-committed request (duplicate: true); no duplicate state change was applied.',
+          );
+        }
+        if (containsRedactedMarker(redactedResults, REDACTED_VALUE)) {
+          warnings.push(
+            'One or more sensitive fields in command results were redacted ([REDACTED]).',
+          );
+        }
+
         return {
           ok: true,
           mode: 'executed',
@@ -833,10 +978,16 @@ export function createWowCommandTool(
           version: result.version ?? null,
           status: result.status,
           duplicate: result.duplicate,
-          results: redactToolValue(toToolJsonValue(result.results)),
+          results: redactedResults,
+          ...(warnings.length > 0 ? { warnings } : {}),
         };
       } catch (error) {
-        return toToolJsonValue(formatClientError(error, ctx.signal));
+        return toToolJsonValue(
+          enrichClientError(formatClientError(error, ctx.signal), {
+            command:
+              typeof args.command === 'string' ? args.command : undefined,
+          }),
+        );
       }
     },
   };

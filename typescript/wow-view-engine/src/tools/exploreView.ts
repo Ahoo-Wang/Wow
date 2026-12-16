@@ -24,6 +24,7 @@ import { handleAnalysisDrillAction } from './exploreDrill.js';
 import { handleExportCsv, handleOpenAdHoc } from './exploreExport.js';
 import {
   buildTextResolver,
+  formatBoundedList,
   isRecordObject,
   resolveJsonText,
   toolError,
@@ -147,6 +148,9 @@ async function handleNavigationAction(
     return toolError(
       'invalid_arguments',
       `action="${action}" requires navigation options.`,
+      {
+        hint: 'Pass navigation with { path }, { definitionId, instanceId }, { definitionId, dashboardId }, or { instanceId }.',
+      },
     );
   }
   const hostCtx = deps.registry.getHostContext();
@@ -207,11 +211,20 @@ async function handleNavigationAction(
       : toolError(
           switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',
           switched.message,
+          {
+            hint:
+              switched.blockedBy === 'dirty'
+                ? 'Save changes with view_manage(action: "save") first, or call view_query(action: "switch_view", instanceId, forceDiscardDirty: true) to discard unsaved edits.'
+                : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.',
+          },
         );
   }
   return toolError(
     'unsupported',
     'No router or workbench navigation bridge is available for this target.',
+    {
+      hint: 'Use view_explore(action: "open_ad_hoc", targetDefinitionId, adHoc: { kind, config, showInWorkbench: false }) to query headlessly without page navigation.',
+    },
   );
 }
 
@@ -229,7 +242,9 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
     parameters: VIEW_EXPLORE_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'View exploration was aborted.');
+        return toolError('aborted', 'View exploration was aborted.', {
+          hint: 'The operation was cancelled; only retry if the user asks again.',
+        });
       }
       const action = typeof args.action === 'string' ? args.action : '';
       const targetId =
@@ -244,6 +259,9 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           return toolError(
             'invalid_arguments',
             'action="open_ad_hoc" requires adHoc { kind, config }.',
+            {
+              hint: 'Pass adHoc: { kind: "record" | "analysis", config: { ... }, showInWorkbench?: boolean } (for example from wow_aggregate visualSuggestion.suggestedAnalysisConfig).',
+            },
           );
         }
         const resolvedSurface = deps.registry.resolveSurface(targetId);
@@ -251,7 +269,9 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           resolvedSurface.status === 'ok' ? resolvedSurface.entry : null;
         const engine = entry?.binding.engine ?? hostCtx.engine;
         if (!engine) {
-          return toolError('not_found', 'No ViewEngine is available.');
+          return toolError('not_found', 'No ViewEngine is available.', {
+            hint: 'Mount a view surface or register a ViewEngine in host context before calling open_ad_hoc.',
+          });
         }
         const resolver = buildTextResolver(
           entry?.binding.textWords ?? deps.textWords,
@@ -291,6 +311,9 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           return toolError(
             'unsupported',
             'No previous view exists in the workbench navigation stack.',
+            {
+              hint: 'There is no previous view to return to; use action: "navigate" or "open_view" to go to a specific view.',
+            },
           );
         }
         entry.binding.explore.back();
@@ -305,6 +328,9 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           return toolError(
             'unsupported',
             'Current view was not opened from a dashboard.',
+            {
+              hint: 'Use action: "navigate" with navigation: { definitionId, dashboardId } to open a dashboard directly.',
+            },
           );
         }
         entry.binding.explore.toDashboard();
@@ -328,9 +354,30 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
 
       const analysisRuntime = resolveAnalysisRuntime(entry, panelId);
       if (!analysisRuntime) {
+        const analysisPanels =
+          entry.binding.kind === 'dashboard'
+            ? entry.binding.runtime
+                .getSnapshot()
+                .draft.panels.filter(
+                  p =>
+                    entry.binding.kind === 'dashboard' &&
+                    entry.binding.runtime.panelRuntime(p.id)?.kind ===
+                      'analysis',
+                )
+                .map(p => p.id)
+            : [];
         return toolError(
           'kind_mismatch',
           `action="${action}" requires an analysis surface or dashboard analysis panelId.`,
+          {
+            ...(analysisPanels.length > 0
+              ? { availableAnalysisPanels: analysisPanels }
+              : {}),
+            hint:
+              analysisPanels.length > 0
+                ? `Pass panelId of a dashboard analysis panel: ${formatBoundedList(analysisPanels)}.`
+                : 'Target an analysis view surface via targetId (call view_inspect to see active surfaces and kinds).',
+          },
         );
       }
       return handleAnalysisDrillAction(

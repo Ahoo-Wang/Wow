@@ -36,8 +36,16 @@ import { drawnResultIssues } from '../runtime/execute.js';
 import type { AnalysisViewRuntime } from '../runtime/index.js';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import { extractChartInsights } from './insights.js';
-import { isSensitiveFieldDefinition, redactRecordCells } from './redact.js';
-import { resolveJsonText, toToolJsonObject } from './text.js';
+import {
+  isSensitiveFieldDefinition,
+  REDACTED_VALUE,
+  redactRecordCells,
+} from './redact.js';
+import {
+  containsMarkerValue,
+  resolveJsonText,
+  toToolJsonObject,
+} from './text.js';
 
 function collectFieldDefinitions(
   fields: readonly FieldDefinition[],
@@ -160,6 +168,75 @@ function buildAnalysisCapability(
       label: fieldsByName.get(el.path)?.label ?? el.path,
     })),
   });
+}
+
+function collectAnalysisWarnings(params: {
+  readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
+  readonly queryErrorCode?: string;
+  readonly draftIssueCount: number;
+  readonly drawnIssueCount: number;
+  readonly rowLimit: number;
+  readonly resultView: {
+    readonly rows: readonly unknown[];
+    readonly truncated: boolean;
+    readonly atLimit?: number;
+    readonly columns: readonly { readonly approximate?: boolean }[];
+  } | null;
+  readonly redactedResult?: {
+    readonly rows: readonly ToolJsonObject[];
+    readonly totals: ToolJsonObject | null;
+    readonly overall: ToolJsonObject | null;
+  };
+}): readonly string[] {
+  const warnings: string[] = [];
+  if (params.queryStatus === 'loading') {
+    warnings.push(
+      'Analysis query is currently loading; result rows and insights may be stale or empty until loading completes.',
+    );
+  } else if (params.queryStatus === 'error') {
+    warnings.push(
+      `Analysis query failed (${params.queryErrorCode ?? 'error'}). Inspect queryError and question.issues, then update the query with view_query.`,
+    );
+  }
+  if (params.resultView) {
+    if (params.resultView.atLimit != null) {
+      warnings.push(
+        `Analysis result hit the group limit (${params.resultView.atLimit} groups); remaining groups were truncated. Narrow filters, add a top/having clause, or increase limit via view_query.`,
+      );
+    } else if (params.resultView.truncated) {
+      warnings.push(
+        'Analysis result groups were truncated by the backend; narrow filters or adjust limit/sort via view_query.',
+      );
+    } else if (params.resultView.rows.length > params.rowLimit) {
+      warnings.push(
+        `Returned analysis rows were capped at rowLimit (${params.rowLimit} of ${params.resultView.rows.length}). Pass a higher rowLimit (up to 50) to inspect more buckets.`,
+      );
+    }
+    if (params.resultView.columns.some(col => col.approximate === true)) {
+      warnings.push('One or more analysis metric columns are approximate.');
+    }
+  }
+  if (params.draftIssueCount > 0) {
+    warnings.push(
+      `Draft analysis configuration has ${params.draftIssueCount} validation issue(s) (see question.issues); fix them via view_query.`,
+    );
+  }
+  if (params.drawnIssueCount > 0) {
+    warnings.push(
+      `Analysis result reported ${params.drawnIssueCount} issue(s) (see result.resultIssues).`,
+    );
+  }
+  if (
+    params.redactedResult &&
+    (containsMarkerValue(params.redactedResult.rows, REDACTED_VALUE) ||
+      containsMarkerValue(params.redactedResult.totals, REDACTED_VALUE) ||
+      containsMarkerValue(params.redactedResult.overall, REDACTED_VALUE))
+  ) {
+    warnings.push(
+      'One or more sensitive fields were redacted ([REDACTED]) in this analysis output.',
+    );
+  }
+  return warnings;
 }
 
 export interface BuildAnalysisInspectOptions {
@@ -355,8 +432,19 @@ export function buildAnalysisInspect({
     ...(result ? { result } : {}),
   };
 
-  return resolveJsonText(
-    output as unknown as ToolJsonObject,
-    resolver,
-  ) as unknown as AnalysisInspectOutput;
+  const warnings = collectAnalysisWarnings({
+    queryStatus: snap.query.status,
+    queryErrorCode: snap.query.error?.code,
+    draftIssueCount: snap.issues.length,
+    drawnIssueCount: drawnIssues.length,
+    rowLimit,
+    resultView,
+    redactedResult: result,
+  });
+
+  const payload: ToolJsonObject = {
+    ...(output as unknown as ToolJsonObject),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+  return resolveJsonText(payload, resolver) as unknown as AnalysisInspectOutput;
 }

@@ -124,12 +124,23 @@ function normalizeAnalysisAdHoc(
   const limit = rawConfig.limit !== undefined ? rawConfig.limit : base.limit;
   const layout =
     rawConfig.layout !== undefined ? rawConfig.layout : base.layout;
+  const rawTable = rawConfig.table;
   const table =
-    rawConfig.table === undefined
+    rawTable === undefined || rawTable === null
       ? base.table
-      : isRecordObject(rawConfig.table) && rawConfig.table.columns === undefined
-        ? { ...rawConfig.table, columns: [] }
-        : rawConfig.table;
+      : isRecordObject(rawTable)
+        ? {
+            ...rawTable,
+            columns:
+              rawTable.columns === undefined || rawTable.columns === null
+                ? []
+                : Array.isArray(rawTable.columns)
+                  ? rawTable.columns.map((col: unknown) =>
+                      typeof col === 'string' ? { alias: col } : col,
+                    )
+                  : rawTable.columns,
+          }
+        : rawTable;
 
   const merged: Record<string, unknown> = {
     ...rawConfig,
@@ -145,6 +156,9 @@ function normalizeAnalysisAdHoc(
     table,
   };
   delete merged.groupBy;
+  if (rawConfig.top === null) {
+    delete merged.top;
+  }
   if (elements !== undefined) {
     merged.elements = elements;
   }
@@ -161,7 +175,7 @@ function normalizeAnalysisAdHoc(
     );
 
   const rawChart = rawConfig.chart;
-  if (rawChart === undefined) {
+  if (rawChart === undefined || rawChart === null) {
     if (groupsAliased && metricsAliased && preliminaryScope) {
       const moments = momentMetrics(
         metrics as readonly AnalysisMetric[],
@@ -180,17 +194,21 @@ function normalizeAnalysisAdHoc(
     isRecordObject(rawChart) &&
     typeof rawChart.type === 'string' &&
     CHART_TYPES.includes(rawChart.type as ChartType) &&
-    rawChart[CHART_FAMILY[rawChart.type as ChartType]] === undefined &&
+    (rawChart[CHART_FAMILY[rawChart.type as ChartType]] === undefined ||
+      rawChart[CHART_FAMILY[rawChart.type as ChartType]] === null) &&
     groupsAliased &&
     metricsAliased &&
     preliminaryScope
   ) {
+    const familyKey = CHART_FAMILY[rawChart.type as ChartType];
+    const cleanedChart = { ...rawChart };
+    delete cleanedChart[familyKey];
     const moments = momentMetrics(
       metrics as readonly AnalysisMetric[],
       preliminaryScope.fields,
     );
     merged.chart = fitChartSlots(
-      rawChart as unknown as ChartSpec,
+      cleanedChart as unknown as ChartSpec,
       groups as readonly AnalysisGroup[],
       metrics as readonly AnalysisMetric[],
       moments,

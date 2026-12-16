@@ -14,8 +14,10 @@
 import {
   epochUnitOf,
   FilterOperators,
+  type DataViewDefinition,
   type FieldDefinition,
   type FilterOperatorName,
+  type Issue,
 } from '../model/index.js';
 import {
   isDateTimeFilterValue,
@@ -26,7 +28,8 @@ import {
   type DateTimePreset,
   type ReferenceFilterValue,
 } from '../filter/index.js';
-import { isRecordObject } from './text.js';
+import { formatBoundedList, isRecordObject, toolError } from './text.js';
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 
 const ISSUE_HINTS: Readonly<Record<string, string>> = {
   'filter.value.expected-date':
@@ -49,15 +52,127 @@ const ISSUE_HINTS: Readonly<Record<string, string>> = {
     'Set config.filterMode to "simple" or "advanced".',
   'config.refresh.missing':
     'Set config.refresh to { "interval": null } (or a positive integer interval in seconds).',
+  'config.refresh.not-an-integer':
+    'Omit "refresh" or set { "interval": null } to disable auto-refresh (or pass a positive integer meeting the minimum interval).',
+  'config.refresh.too-short':
+    'Omit "refresh" or set { "interval": null } to disable auto-refresh (or pass a positive integer meeting the minimum interval).',
   'chart.family.missing':
     'Provide the chart family sub-object matching chart.type (e.g. { "type": "bar", "cartesian": { "x": "<groupAlias>", "series": [{ "metric": "<metricAlias>" }] } }, { "type": "pie", "pie": { "category": "<groupAlias>", "value": "<metricAlias>" } }, or { "type": "metric", "metric": { "metric": "<metricAlias>" } }).',
   'chart.type.unknown':
     'Set chart.type to a supported chart type such as "bar", "line", "area", "pie", "heatmap", or "metric".',
+  'analysis.config.malformed':
+    'Analysis config has a missing or malformed container/field. Expected shape: { "kind": "analysis", "groups": [{ "type": "terms", "field": "<field>", "alias": "<alias>" }], "metrics": [{ "type": "count", "alias": "count" } | { "type": "numeric", "function": "sum"|"avg"|"min"|"max", "expression": { "type": "field", "field": "<field>" }, "alias": "<alias>" }], "chart": { "type": "bar", "cartesian": { "x": "<groupAlias>", "series": [{ "metric": "<metricAlias>" }] } }, "table": { "columns": [] }, "sort": [] }.',
+  'analysis.expression.malformed':
+    'Provide a valid AggregationExpression object: { "type": "field", "field": "<field>" }, { "type": "constant", "value": 1 }, { "type": "binary", "operator": "add"|"subtract"|"multiply"|"divide", "left": <expr>, "right": <expr> }, or { "type": "date-diff", "from": "<timeField>", "to": "<timeField>", "unit": "second"|"minute"|"hour"|"day" }.',
+  'analysis.function.unsupported':
+    'Use a numeric aggregation function supported by this field (valid enum values: "sum", "avg", "min", "max", "stddev", "variance"). Call catalog_discover(action: "view_schema") to inspect each field\'s allowed aggregate functions.',
+  'analysis.metric.type-unknown':
+    'Set metric.type to one of: "count", "numeric", "distinct-count", "percentile", "any", "first", "last", or "derived".',
+  'analysis.metrics.empty':
+    'Provide at least one metric in metrics[], e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "<field>" }, "alias": "total" }].',
+  'analysis.group.unsupported':
+    'Use a group type declared for this field in catalog_discover(action: "view_schema"): "terms", "histogram", "date-histogram", or "date-part".',
+  'analysis.field.unknown':
+    'Use only logical field names declared in this view definition (inspect with catalog_discover(action: "view_schema", definitionId: "<id>")).',
+  'analysis.alias.duplicate':
+    'Every group and metric alias must be unique across groups[] and metrics[].',
+  'analysis.top.malformed':
+    'Set top to { "within": "<groupAlias>", "metric": "<metricAlias>", "count": <positiveInt>, "direction": "asc" | "desc" }.',
+  'analysis.top.requires-groups':
+    'Per-group top-N ranking requires at least two groups in groups[] (one outer group for "within" and one inner group to rank).',
 };
 
 /** Returns a concise self-correcting schema hint for common LLM validation issue codes. */
 export function validationIssueHint(code: string): string | undefined {
   return ISSUE_HINTS[code];
+}
+
+/** Formats validation error issues into a structured `validation_failed` tool error with per-issue and top-level hints. */
+export function buildAdHocValidationError(
+  def: DataViewDefinition,
+  errors: readonly Issue[],
+): ToolJsonObject {
+  const analysisFields = def.analysis
+    ? def.analysis.fields.map(entry => entry.field)
+    : def.fields.map(f => f.name);
+  const issuePayloads = errors.map(found => {
+    let hint: string | undefined;
+    if (
+      found.code === 'analysis.config.malformed' &&
+      found.path[0] === 'table'
+    ) {
+      hint =
+        'Omit "table" to use defaults, or set "table": { "columns": [{ "alias": "<group-or-metric-alias>" }] }.';
+    } else if (
+      found.code === 'analysis.config.malformed' &&
+      found.path[0] === 'sort'
+    ) {
+      hint =
+        'AnalysisViewConfig.sort entries use "alias" (not "field"): [{ "alias": "<group-or-metric-alias>", "direction": "asc" | "desc" }].';
+    } else if (
+      found.code === 'analysis.field.unknown' &&
+      analysisFields.length > 0
+    ) {
+      hint = `Use only declared analysis fields for "${def.id}": ${formatBoundedList(analysisFields)}.`;
+    } else {
+      hint = validationIssueHint(found.code);
+    }
+    return {
+      severity: found.severity,
+      code: found.code,
+      path: found.path.join('.'),
+      ...(hint ? { hint } : {}),
+    };
+  });
+  return toolError(
+    'validation_failed',
+    'Ad-hoc view config failed validation.',
+    {
+      issues: issuePayloads,
+      hint:
+        issuePayloads.find(i => i.hint)?.hint ??
+        `Inspect valid fields and capabilities via catalog_discover(action: "view_schema", definitionId: "${def.id}") before retrying.`,
+    },
+  );
+}
+
+/** Validates `adHoc.kind` against `adHoc.config.kind`, returning a self-correcting error when invalid. */
+export function validateAdHocKindMatch(
+  adHocKind: unknown,
+  configKind: unknown,
+): ToolJsonObject | null {
+  if (
+    adHocKind !== undefined &&
+    adHocKind !== 'record' &&
+    adHocKind !== 'analysis'
+  ) {
+    const printedKind =
+      typeof adHocKind === 'string' ? adHocKind : JSON.stringify(adHocKind);
+    return toolError(
+      'invalid_arguments',
+      `Invalid adHoc.kind "${printedKind}"; expected "record" or "analysis".`,
+      {
+        adHocKind: printedKind,
+        hint: 'Set adHoc.kind to "record" or "analysis" to match adHoc.config.',
+      },
+    );
+  }
+  if (
+    typeof adHocKind === 'string' &&
+    typeof configKind === 'string' &&
+    adHocKind !== configKind
+  ) {
+    return toolError(
+      'invalid_arguments',
+      `adHoc.kind ("${adHocKind}") does not match adHoc.config.kind ("${configKind}").`,
+      {
+        adHocKind,
+        configKind,
+        hint: `Align adHoc.kind and adHoc.config.kind: set both to "${adHocKind}" or both to "${configKind}".`,
+      },
+    );
+  }
+  return null;
 }
 
 /** Mapping from Wow DSL calendar filter operators to view-engine `DateTimePreset` names. */

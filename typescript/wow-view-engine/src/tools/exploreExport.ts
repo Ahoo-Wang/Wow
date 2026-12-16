@@ -39,7 +39,10 @@ import type {
 import type { SurfaceRegistrationEntry } from './types.js';
 import { extractChartInsights } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
-import { validationIssueHint } from './normalizeDateValue.js';
+import {
+  buildAdHocValidationError,
+  validateAdHocKindMatch,
+} from './normalizeDateValue.js';
 import {
   isSensitiveFieldDefinition,
   REDACTED_VALUE,
@@ -201,6 +204,26 @@ function buildAnalysisExportFieldMaps(
   return { redactionMap, displayMap };
 }
 
+function formatCsvPreview(
+  rows: readonly RecordData[],
+  columns: readonly { readonly field: string; readonly label: string }[],
+  fieldMap: ReadonlyMap<string, FieldDefinition>,
+  resolver: TextResolver,
+  previewLines: number,
+): readonly string[] {
+  const csv = serializeCsv(
+    rows,
+    columns,
+    (value, col) => formatCellValue(value, fieldMap.get(col.field), resolver),
+    { neutralizeFormulas: true },
+  );
+  return csv
+    .replace(/^\uFEFF/, '')
+    .split('\r\n')
+    .filter(Boolean)
+    .slice(0, previewLines + 1);
+}
+
 /** Exports record or analysis rows to formula-neutralized CSV with preview lines and row limits. */
 export async function handleExportCsv(
   entry: SurfaceRegistrationEntry,
@@ -233,6 +256,9 @@ export async function handleExportCsv(
     return toolError(
       'unsupported',
       'export_csv requires a record or analysis surface (or dashboard panelId).',
+      {
+        hint: 'Pass targetId of a record/analysis surface, or pass panelId when targeting a dashboard surface.',
+      },
     );
   }
 
@@ -242,7 +268,13 @@ export async function handleExportCsv(
     const view =
       snap.result?.data.kind === 'record' ? snap.result.data.view : null;
     if (!view) {
-      return toolError('not_found', 'No record result is available to export.');
+      return toolError(
+        'not_found',
+        'No record result is available to export.',
+        {
+          hint: 'Run view_query or wait for the view to finish loading before calling export_csv.',
+        },
+      );
     }
     const columns = view.columns.map(col => ({
       field: col.field,
@@ -264,17 +296,11 @@ export async function handleExportCsv(
       recordRuntime.definition.fields.map(field => [field.name, field]),
     );
     const redactedRows = rows.map(row => redactRecordCells(row, fieldsByName));
-    const csv = serializeCsv(
-      redactedRows,
-      columns,
-      (value, col) =>
-        formatCellValue(value, fieldsByName.get(col.field), resolver),
-      { neutralizeFormulas: true },
-    );
-    const lines = csv
-      .replace(/^\uFEFF/, '')
-      .split('\r\n')
-      .filter(Boolean);
+    const warnings = truncated
+      ? [
+          `CSV export was capped at ${recordRuntime.limits.maxExportRows} rows; narrow filters to export all matching records.`,
+        ]
+      : undefined;
     return toToolJsonObject({
       ok: true,
       action: 'export_csv',
@@ -287,7 +313,14 @@ export async function handleExportCsv(
         typeof exportArg?.filename === 'string'
           ? exportArg.filename
           : `${recordRuntime.definition.id}.csv`,
-      preview: lines.slice(0, previewLines + 1),
+      preview: formatCsvPreview(
+        redactedRows,
+        columns,
+        fieldsByName,
+        resolver,
+        previewLines,
+      ),
+      ...(warnings ? { warnings } : {}),
     });
   }
 
@@ -296,7 +329,13 @@ export async function handleExportCsv(
   const view =
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
   if (!view) {
-    return toolError('not_found', 'No analysis result is available to export.');
+    return toolError(
+      'not_found',
+      'No analysis result is available to export.',
+      {
+        hint: 'Run view_query or wait for the analysis to finish loading before calling export_csv.',
+      },
+    );
   }
   const columns = view.columns.map(col => ({
     field: col.alias,
@@ -314,16 +353,11 @@ export async function handleExportCsv(
   const redactedRows = view.rows.map(row =>
     redactRecordCells(row, redactionMap),
   );
-  const csv = serializeCsv(
-    redactedRows,
-    columns,
-    (value, col) => formatCellValue(value, displayMap.get(col.field), resolver),
-    { neutralizeFormulas: true },
-  );
-  const lines = csv
-    .replace(/^\uFEFF/, '')
-    .split('\r\n')
-    .filter(Boolean);
+  const warnings = view.truncated
+    ? [
+        'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
+      ]
+    : undefined;
   return toToolJsonObject({
     ok: true,
     action: 'export_csv',
@@ -334,7 +368,14 @@ export async function handleExportCsv(
       typeof exportArg?.filename === 'string'
         ? exportArg.filename
         : `${analysisRuntime.definition.id}.csv`,
-    preview: lines.slice(0, previewLines + 1),
+    preview: formatCsvPreview(
+      redactedRows,
+      columns,
+      displayMap,
+      resolver,
+      previewLines,
+    ),
+    ...(warnings ? { warnings } : {}),
   });
 }
 
@@ -352,49 +393,32 @@ export async function handleOpenAdHoc(
     return toolError(
       'invalid_arguments',
       'open_ad_hoc requires targetDefinitionId when no surface is active.',
+      {
+        hint: 'Call catalog_discover(action: "list", scope: "definitions") and pass a data definition id as targetDefinitionId.',
+      },
     );
   }
   const def = engine.definitions.get(defId);
   if (!def || def.kind !== 'data') {
+    const dataDefIds = [...engine.definitions.values()]
+      .filter(d => d.kind === 'data')
+      .map(d => d.id);
     return toolError(
       'not_found',
       `Data view definition "${defId}" was not found.`,
+      {
+        availableDefinitionIds: dataDefIds,
+        hint:
+          dataDefIds.length > 0
+            ? `Choose targetDefinitionId from availableDefinitionIds (${dataDefIds.slice(0, 10).join(', ')}).`
+            : 'No data view definitions are registered in ViewEngine.',
+      },
     );
   }
   const rawConfig = adHoc.config as Record<string, unknown>;
   const adHocKind = adHoc.kind;
-  const configKind = rawConfig.kind;
-  if (
-    adHocKind !== undefined &&
-    adHocKind !== 'record' &&
-    adHocKind !== 'analysis'
-  ) {
-    const printedKind =
-      typeof adHocKind === 'string' ? adHocKind : JSON.stringify(adHocKind);
-    return toolError(
-      'invalid_arguments',
-      `Invalid adHoc.kind "${printedKind}"; expected "record" or "analysis".`,
-      {
-        adHocKind: printedKind,
-        hint: 'Set adHoc.kind to "record" or "analysis" to match adHoc.config.',
-      },
-    );
-  }
-  if (
-    typeof adHocKind === 'string' &&
-    typeof configKind === 'string' &&
-    adHocKind !== configKind
-  ) {
-    return toolError(
-      'invalid_arguments',
-      `adHoc.kind ("${adHocKind}") does not match adHoc.config.kind ("${configKind}").`,
-      {
-        adHocKind,
-        configKind,
-        hint: `Align adHoc.kind and adHoc.config.kind: set both to "${adHocKind}" or both to "${configKind}".`,
-      },
-    );
-  }
+  const kindError = validateAdHocKindMatch(adHocKind, rawConfig.kind);
+  if (kindError) return kindError;
   const config = normalizeAdHocConfig(def, engine.limits, adHocKind, rawConfig);
   const issues = validateDataConfig(
     { definition: def, kinds: engine.kinds, limits: engine.limits },
@@ -402,21 +426,7 @@ export async function handleOpenAdHoc(
   );
   const errors = issues.filter(found => found.severity === 'error');
   if (errors.length > 0) {
-    return toolError(
-      'validation_failed',
-      'Ad-hoc view config failed validation.',
-      {
-        issues: errors.map(found => {
-          const hint = validationIssueHint(found.code);
-          return {
-            severity: found.severity,
-            code: found.code,
-            path: found.path.join('.'),
-            ...(hint ? { hint } : {}),
-          };
-        }),
-      },
-    );
+    return buildAdHocValidationError(def, errors);
   }
 
   const title =
@@ -426,9 +436,8 @@ export async function handleOpenAdHoc(
   const showInWorkbench = adHoc.showInWorkbench !== false;
   const sameDefinition = entry !== null && activeDefId === defId;
 
-  if (showInWorkbench && sameDefinition && entry.binding.explore?.follow) {
-    await entry.binding.explore.follow(config, title, []);
-    return toToolJsonObject({
+  const workbenchResponse = () =>
+    toToolJsonObject({
       ok: true,
       action: 'open_ad_hoc',
       displayedInWorkbench: true,
@@ -436,6 +445,10 @@ export async function handleOpenAdHoc(
       kind: config.kind,
       title,
     });
+
+  if (showInWorkbench && sameDefinition && entry.binding.explore?.follow) {
+    await entry.binding.explore.follow(config, title, []);
+    return workbenchResponse();
   }
 
   if (showInWorkbench && entry?.binding.explore?.navigate) {
@@ -446,14 +459,7 @@ export async function handleOpenAdHoc(
       config,
       scopeFilter: null,
     });
-    return toToolJsonObject({
-      ok: true,
-      action: 'open_ad_hoc',
-      displayedInWorkbench: true,
-      definitionId: defId,
-      kind: config.kind,
-      title,
-    });
+    return workbenchResponse();
   }
 
   if (showInWorkbench && entry !== null && !sameDefinition) {

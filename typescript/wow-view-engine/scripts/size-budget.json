@@ -10,8 +10,8 @@
       "reason": "Raised 2026-12-14 to 282,000 B, about 17% over the 240,687 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
     "./tools": {
-      "gzip": 158000,
-      "reason": "Set 2026-12-16 for headless ./tools subpath (createViewToolRegistry and createViewEngineTools), about 18.5% over the 133,331 B measured."
+      "gzip": 190500,
+      "reason": "Raised 2026-12-16 to 190,500 B (~17% over 162,664 B measured) after adding LLM self-correcting error hints (mirrored into plural hints), closest-match field/definition suggestions, open_ad_hoc normalization, and structured warnings across tools (#9673) on top of #9672. Previously set 2026-12-16 at 158,000 B over 133,331 B."
     },
     "./tool-registry": {
       "gzip": 1900,

@@ -108,10 +108,11 @@ describe('buildActionPlan coverage', () => {
       { actionId: 'approve' },
       NOW,
     );
-    expect(disabled).toEqual({
+    expect(disabled).toMatchObject({
       ok: false,
       code: 'forbidden',
       message: 'Record action execution is disabled by actionPolicy.',
+      hint: expect.any(String),
     });
 
     // 2. Surface missing -> not_found with error message from resolveSurfaceOrError
@@ -249,10 +250,11 @@ describe('buildActionPlan coverage', () => {
       { actionId: 'bulkDisabledNoReason', rowKeys: ['r1', 'r2'] },
       NOW,
     );
-    expect(bulkDisabled).toEqual({
+    expect(bulkDisabled).toMatchObject({
       ok: false,
       code: 'disabled',
       message: 'Action "bulkDisabledNoReason" is currently unavailable.',
+      hint: expect.any(String),
     });
 
     // 4. Provider listRowActions when rowKey is NOT loaded -> findProviderDescriptor returns undefined -> declared lookup -> not_found
@@ -261,10 +263,11 @@ describe('buildActionPlan coverage', () => {
       { actionId: 'inspectOne', place: 'row', rowKeys: ['missing-key'] },
       NOW,
     );
-    expect(rowNotLoaded).toEqual({
+    expect(rowNotLoaded).toMatchObject({
       ok: false,
       code: 'not_found',
       message: 'Action "inspectOne" was not found at place "row".',
+      hint: expect.any(String),
     });
 
     // 5. No explicitKeys, selection non-empty -> inferred 'bulk'
@@ -324,10 +327,11 @@ describe('buildActionPlan coverage', () => {
       { actionId: 'unknownGlobal' },
       NOW,
     );
-    expect(globalNotFound).toEqual({
+    expect(globalNotFound).toMatchObject({
       ok: false,
       code: 'not_found',
       message: 'Action "unknownGlobal" was not found at place "global".',
+      hint: expect.any(String),
     });
 
     // 9. Explicit place='detail' when detail.openKey is null and no rowKeys -> invalid_arguments
@@ -336,11 +340,12 @@ describe('buildActionPlan coverage', () => {
       { actionId: 'inspectOne', place: 'detail' },
       NOW,
     );
-    expect(detailWithoutKey).toEqual({
+    expect(detailWithoutKey).toMatchObject({
       ok: false,
       code: 'invalid_arguments',
       message:
         'Action "inspectOne" at place "detail" requires at least one target rowKey.',
+      hint: expect.any(String),
     });
 
     // 10. Record runtime with no loaded result yet (result: null) still plans global actions with empty rowByKey

@@ -144,6 +144,20 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
   });
 }
 
+function describeSurfaceTarget(item: SurfaceRegistrationEntry) {
+  const title =
+    item.binding.title ??
+    item.binding.runtime.getSnapshot().saved?.title ??
+    item.binding.runtime.definition.title;
+  return {
+    targetId: item.targetId,
+    kind: item.binding.kind,
+    title,
+    definitionId: item.binding.runtime.definition.id,
+    surfaceRole: item.binding.surfaceRole,
+  };
+}
+
 /** Resolves a registered surface or returns a structured self-correcting error payload. */
 export function resolveSurfaceOrError(
   registry: ViewToolRegistry,
@@ -160,52 +174,59 @@ export function resolveSurfaceOrError(
       error: toolError(
         'not_found',
         'No active view surface is currently registered.',
+        {
+          hint: 'Mount/navigate to a view page first, or use catalog_discover / view_explore(action: "open_ad_hoc", adHoc: { kind, config, showInWorkbench: false }) to work headlessly.',
+        },
       ),
     };
   }
   if (result.status === 'not_found') {
+    const ids = result.available.map(item => item.targetId);
     return {
       ok: false,
       error: toolError(
         'not_found',
         `View surface "${result.requestedId}" was not found.`,
         {
-          available: result.available.map(item => ({
-            targetId: item.targetId,
-            kind: item.binding.kind,
-            definitionId: item.binding.runtime.definition.id,
-            surfaceRole: item.binding.surfaceRole,
-          })),
+          availableTargetIds: ids,
+          available: result.available.map(describeSurfaceTarget),
+          hint:
+            ids.length > 0
+              ? `Omit targetId to inspect the currently active surface, or choose one of availableTargetIds (${ids.slice(0, 10).join(', ')}).`
+              : 'No view surfaces are currently registered; call catalog_discover or view_explore(action: "open_ad_hoc") instead.',
         },
       ),
     };
   }
   if (result.status === 'kind_mismatch') {
+    const expected = result.expectedKinds.join(' or ');
     return {
       ok: false,
       error: toolError(
         'kind_mismatch',
-        `Surface "${result.entry.targetId}" has kind "${result.actualKind}", expected ${result.expectedKinds.join(' or ')}.`,
+        `Surface "${result.entry.targetId}" has kind "${result.actualKind}", expected ${expected}.`,
         {
           targetId: result.entry.targetId,
           actualKind: result.actualKind,
           expectedKinds: result.expectedKinds,
+          hint:
+            result.actualKind === 'dashboard'
+              ? `Target a ${expected} surface via targetId, or use dashboard_control / view_inspect(panelId) for dashboard surfaces.`
+              : `Pass targetId of a ${expected} surface (call view_inspect to list active targets) or switch to a tool supporting "${result.actualKind}" surfaces.`,
         },
       ),
     };
   }
+  const candidateIds = result.candidates.map(item => item.targetId);
   return {
     ok: false,
     error: toolError(
       'ambiguous',
       'Multiple view surfaces share top priority without explicit focus; specify targetId.',
       {
-        candidates: result.candidates.map(item => ({
-          targetId: item.targetId,
-          kind: item.binding.kind,
-          definitionId: item.binding.runtime.definition.id,
-          surfaceRole: item.binding.surfaceRole,
-        })),
+        availableTargetIds: candidateIds,
+        candidates: result.candidates.map(describeSurfaceTarget),
+        hint: `Specify targetId explicitly using one of availableTargetIds: ${candidateIds.slice(0, 10).join(', ')}.`,
       },
     ),
   };
