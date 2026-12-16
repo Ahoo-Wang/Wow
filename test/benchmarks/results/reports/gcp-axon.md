@@ -21,7 +21,7 @@ Measured on 2026-12-15 on dedicated GCP C3 virtual machines (`T4` topology: `1×
 | E1 hot (1-key) | 10 | 22,204.8 / 22,550.5/s | 4,529.5 / 4,490.4/s | **≥ 4.90–5.02×** | ±1.6% | wow higher | **2.98–3.04×** |
 | E3 Zipf | 10 | 2,508.7 / 2,662.0/s | 2,657.2 / 2,806.4/s | **~0.89–1.00×** | ±6.1% | undetermined | **0.82–0.83×** (axon higher) |
 
-*Reference row — Wow with Kafka publishing enabled (`T1` PG 17, same commit `fdbd9dd709` and hardware, [`gcp-snapshot`](gcp-snapshot.md)):* `pool=10` E1 **16,642–17,375/s**, E3 **6,461–6,601/s**; `pool=32` E1 **19,973–20,135/s**, E3 **6,670–6,789/s**. *(The higher `39.9k/s` single-node PG+Kafka figure in `gcp-snapshot`'s `T2-Scale` section ran on a 22-vCPU `c3-standard-22-lssd` store with `pool=32` and a newer build, `69fa8a295d`, carrying Wave 3/4 engine optimizations — not on this 8-vCPU `fdbd9dd709` baseline.)*
+*Reference row — Wow with Kafka publishing enabled (`T1` PG 17, same commit `fdbd9dd709` and hardware, [`gcp-snapshot`](gcp-snapshot.md)):* `pool=10` E1 **16,642–17,375/s**, E3 **6,461–6,601/s**; `pool=32` E1 **19,973–20,135/s**, E3 **6,670–6,789/s**. *(The higher `50.3k/s` single-node PG+Kafka figure in `gcp-snapshot`'s `T2-Scale` section ran on a 22-vCPU `c3-standard-22-lssd` store with `pool=32` and a newer build, `826f205a09`, carrying Wave 3–5 engine optimizations — not on this 8-vCPU `fdbd9dd709` baseline.)*
 
 ## 2. Open-Loop `same-rate` and `own-share` (`pool=10`, 45 s Measured)
 
