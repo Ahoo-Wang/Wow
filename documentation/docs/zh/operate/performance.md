@@ -108,32 +108,32 @@ p99 保持在 200 ms 以内且没有错误的最高速率：GCP C3 独立虚拟�
 
 每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。
 
-**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `fdbd9dd709`。
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `826f205a09`。
 
 拓扑: multi-vm，可用区: us-central1-a / us-central1-c (single-zone VPC)，虚拟机: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd，VPC RTT: 0.22 ms，存储: Local NVMe SSD (RAID-0, 2x375 GiB)，持久性: postgres=synchronous_commit=on, full_page_writes=on, fsync=on, mongo=w:majority, j:true, kafka=acks=all，连接池: 10，副本拓扑: 1-node store + 1-broker KRaft Kafka
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| PostgreSQL | 一个 | E1 | 均匀 | 17,374.8/s，2,048 个客户端 | 16,242.2/s，1,024 个客户端，p99 139.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E1 | Zipf | 18,264.7/s，512 个客户端 | 18,264.7/s，512 个客户端，p99 129 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E1 | 单个热点账户 | 13,095.9/s，256 个客户端 | 13,095.9/s，256 个客户端，p99 56.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E3 | 均匀 | 6,460.5/s，512 个客户端 | 6,460.5/s，512 个客户端，p99 142.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E1 | 均匀 | 18,203.6/s，4,096 个客户端 | 15,083.1/s，512 个客户端，p99 99.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E1 | Zipf | 20,843.5/s，1,024 个客户端 | 20,464.4/s，512 个客户端，p99 115.2 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E1 | 单个热点账户 | 13,251.7/s，128 个客户端 | 13,251.7/s，128 个客户端，p99 25.1 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E3 | 均匀 | 6,738/s，1,024 个客户端 | 6,678.1/s，512 个客户端，p99 152.6 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
+| PostgreSQL | 一个 | E1 | 均匀 | 28,784.5/s，512 个客户端 | 28,784.5/s，512 个客户端，p99 55 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 一个 | E1 | Zipf | 19,457.7/s，512 个客户端 | 19,457.7/s，512 个客户端，p99 142.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 一个 | E1 | 单个热点账户 | 15,606.7/s，128 个客户端 | 15,606.7/s，128 个客户端，p99 22.8 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 一个 | E3 | 均匀 | 8,685.9/s，512 个客户端 | 8,685.9/s，512 个客户端，p99 104.4 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E1 | 均匀 | 25,997.3/s，2,048 个客户端 | 25,997.3/s，2,048 个客户端，p99 170 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E1 | Zipf | 19,024.4/s，512 个客户端 | 19,024.4/s，512 个客户端，p99 142.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E1 | 单个热点账户 | 13,440.6/s，512 个客户端 | 13,440.6/s，512 个客户端，p99 99.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E3 | 均匀 | 7,924.2/s，512 个客户端 | 7,924.2/s，512 个客户端，p99 118.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
 
 三个节点运行在独立虚拟机上：每个 Wow 节点、存储、Kafka 与压测客户端各占独立 VM，通过 VPC 网络通信，测量真实多机集群的吞吐与转发开销。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| PostgreSQL | 3 | E1 | 均匀 | 21,975.3/s，256 个客户端 | 21,975.3/s，256 个客户端，p99 45.6 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 3 | E3 | 均匀 | 7,855.4/s，512 个客户端 | 7,855.4/s，512 个客户端，p99 193.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 3 | E1 | 均匀 | 21,280.1/s，256 个客户端 | 21,280.1/s，256 个客户端，p99 29.4 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 3 | E3 | 均匀 | 6,551.2/s，512 个客户端 | 6,551.2/s，512 个客户端，p99 191.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
+| PostgreSQL | 3 | E1 | 均匀 | 57,856.7/s，2,048 个客户端 | 57,856.7/s，2,048 个客户端，p99 83.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 3 | E3 | 均匀 | 17,302.4/s，2,048 个客户端 | 16,567.8/s，1,024 个客户端，p99 126.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 3 | E1 | 均匀 | 30,773.8/s，2,048 个客户端 | 30,773.8/s，2,048 个客户端，p99 145.4 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 3 | E3 | 均匀 | 8,291.7/s，1,024 个客户端 | 8,291.7/s，1,024 个客户端，p99 199.7 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
 <!-- performance:end -->
 
-上表 MongoDB 的数值测于设置了分配器变量的镜像（`GLIBC_TUNABLES=glibc.pthread.rseq=1`，与部署清单相同）。在原生 Linux x86_64（`Intel Xeon Platinum 8481C`）上实测验证：原样 `mongo:8.0.38` 镜像（`rseq=0`）会使单节点均匀 E1 峰值下降 45.6%（9,772.0/s 对比均值 17,973.2/s）（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](./mongodb#mongodb-8-0-s-allocator)）。
+上表 MongoDB 的数值测于设置了分配器变量的镜像（`GLIBC_TUNABLES=glibc.pthread.rseq=1`，与部署清单相同）。在原生 Linux x86_64（`Intel Xeon Platinum 8481C`，历史 `fdbd9dd709` 校准）上实测验证：原样 `mongo:8.0.38` 镜像（`rseq=0`）会使单节点均匀 E1 峰值下降 45.6%（9,772.0/s 对比均值 17,973.2/s）（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](./mongodb#mongodb-8-0-s-allocator)）。
 
 ### 开环下的可持续速率 {#sustainable-open-loop}
 
@@ -163,7 +163,7 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 
 | 上限 | 测得的情况 | 到达时怎么办 |
 | --- | --- | --- |
-| 单个聚合 | GCP 独立虚拟机上单一热点账户零错误持续达 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->13,095.9/s<!-- /perf -->（PostgreSQL）与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,251.7/s<!-- /perf -->（MongoDB）（构建 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`fdbd9dd709`<!-- /perf -->，<!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Xeon 8481C<!-- /perf -->） | 把负载分散到多个聚合 |
+| 单个聚合 | GCP 独立虚拟机上单一热点账户零错误持续达 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->15,606.7/s<!-- /perf -->（PostgreSQL）与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,440.6/s<!-- /perf -->（MongoDB）（构建 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`826f205a09`<!-- /perf -->，<!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Xeon 8481C<!-- /perf -->） | 把负载分散到多个聚合 |
 | 一个分区承载许多聚合 | 未测 | 在首次部署前选定分区数（[节点与分区](./scaling#nodes-and-partitions)） |
 | 数据库 | 它在每条命令上消耗的 CPU（[每条命令的单位成本](#unit-costs)给出了独立虚拟机的实测值；请在你自己的硬件与负载上实测） | 更大或更少共享的数据库；MongoDB 分片；把另一种聚合的日志放到另一个存储上 |
 | 连接 | 不是测量值：每个节点的连接池，再加一个池，不超过 `max_connections` | [确定连接池大小](./postgresql#size-the-pools) |
