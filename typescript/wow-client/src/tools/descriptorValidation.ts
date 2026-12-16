@@ -37,20 +37,31 @@ const VALID_DELETION_STATES: ReadonlySet<string> = new Set(
 
 const VALID_SORT_DIRECTIONS: ReadonlySet<string> = new Set(['asc', 'desc']);
 
-/** Lookup index built from a {@link QueryModelDescriptor}'s declared fields and aliases. */
+/** Lookup index built from a {@link QueryModelDescriptor}'s declared fields, aliases, and masked columns. */
 export interface FieldLookup {
   resolve(path: string, scope?: string): FieldDescriptor | undefined;
+  isMasked(path: string, scope?: string): boolean;
 }
 
-/** Builds a field lookup table resolving canonical paths and aliases. */
+/** Builds a field lookup table resolving canonical paths, aliases, and masked columns. */
 export function buildFieldLookup(
   descriptor: QueryModelDescriptor,
 ): FieldLookup {
   const byPath = new Map<string, FieldDescriptor>();
+  const masked = new Set<string>(descriptor.access?.maskedColumns ?? []);
   for (const field of descriptor.fields) {
     byPath.set(field.path, field);
     for (const alias of field.aliases) {
       byPath.set(alias, field);
+    }
+    if (
+      masked.has(field.path) ||
+      field.aliases.some(alias => masked.has(alias))
+    ) {
+      masked.add(field.path);
+      for (const alias of field.aliases) {
+        masked.add(alias);
+      }
     }
   }
   return {
@@ -60,6 +71,12 @@ export function buildFieldLookup(
         if (scoped !== undefined) return scoped;
       }
       return byPath.get(path);
+    },
+    isMasked(path: string, scope?: string): boolean {
+      if (scope !== undefined && masked.has(`${scope}.${path}`)) {
+        return true;
+      }
+      return masked.has(path);
     },
   };
 }
@@ -186,7 +203,10 @@ export function validateFilterExpression(
         for (const f of fields) {
           if (typeof f !== 'string') continue;
           const desc = lookup.resolve(f, scope);
-          if (desc?.sensitivity && !desc.sensitivity.comparable) {
+          if (
+            desc?.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
+            desc?.sensitivity?.comparable === false
+          ) {
             issues.push(
               `Field "${f}" is protected (${desc.sensitivity.level}) and cannot be searched.`,
             );
@@ -223,10 +243,9 @@ export function validateFilterExpression(
           );
           return;
         }
-        if (
-          fieldDesc.filter.operators.length > 0 &&
-          !fieldDesc.filter.operators.includes(op)
-        ) {
+        if (fieldDesc.filter.operators.length === 0) {
+          issues.push(`Field "${expr.field}" does not support filtering.`);
+        } else if (!fieldDesc.filter.operators.includes(op)) {
           issues.push(
             `Operator "${op}" is not supported on field "${expr.field}". Allowed operators: ${fieldDesc.filter.operators.join(', ')}.`,
           );
@@ -345,9 +364,11 @@ export function validateProjection(
       issues.push('"projection.include" must be an array of field paths.');
     } else {
       include = [];
+      let strippedConfidential = false;
       for (const path of obj.include as readonly string[]) {
         const desc = lookup.resolve(path);
         if (desc?.sensitivity?.level === SensitivityLevel.CONFIDENTIAL) {
+          strippedConfidential = true;
           continue;
         }
         if (desc && !desc.project) {
@@ -355,6 +376,11 @@ export function validateProjection(
           continue;
         }
         include.push(path);
+      }
+      if (strippedConfidential && include.length === 0 && issues.length === 0) {
+        issues.push(
+          '"projection.include" has no remaining non-confidential fields after stripping confidential fields.',
+        );
       }
     }
   }
@@ -385,6 +411,9 @@ export function checkAggregatableField(
   lookup: FieldLookup,
   scope?: string,
 ): string | undefined {
+  if (lookup.isMasked(path, scope)) {
+    return `Field "${path}" is masked by access policy and cannot be aggregated.`;
+  }
   const desc = lookup.resolve(path, scope);
   if (!desc) return undefined;
   if (

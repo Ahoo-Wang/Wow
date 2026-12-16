@@ -388,6 +388,7 @@ describe('wow_query', () => {
         target,
         mode: 'trace',
         aggregateId: 'c1',
+        includeState: true,
         stateOptions: { fromVersion: 1, toVersion: 5, limit: 10 },
       },
       { signal },
@@ -514,7 +515,7 @@ describe('wow_query', () => {
       defaultService: 'crm',
     }).find(t => t.name === 'wow_query')!;
     const coldTrace = (await coldTraceTool.execute(
-      { target, mode: 'trace', aggregateId: 'c1' },
+      { target, mode: 'trace', aggregateId: 'c1', includeState: true },
       { signal },
     )) as Record<string, unknown>;
     expect(coldTrace.ok).toBe(true);

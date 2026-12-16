@@ -128,6 +128,11 @@ const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
       description:
         'Target aggregate ID required for mode="state" or mode="trace".',
     },
+    includeState: {
+      type: 'boolean',
+      description:
+        'For mode="trace": whether to embed each commit\'s full state snapshot (defaults to false for concise commit timelines; set true when per-commit state snapshots are needed).',
+    },
     stateOptions: {
       type: 'object',
       additionalProperties: false,
@@ -138,6 +143,11 @@ const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
         fromVersion: { type: 'integer', minimum: 1 },
         toVersion: { type: 'integer', minimum: 1 },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
+        includeState: {
+          type: 'boolean',
+          description:
+            'Alias of top-level includeState for mode="trace" (defaults to false).',
+        },
       },
       description: 'Optional state read or trace bounds.',
     },
@@ -273,23 +283,19 @@ function fitSinglePayload(
 async function loadConfidentialPaths(
   registry: ServiceRegistry,
   serviceName: string,
+  kind: 'snapshot' | 'events',
   context: string,
   name: string,
   signal: AbortSignal,
 ): Promise<ReadonlySet<string> | undefined> {
-  const cached = registry.peekDescriptor(
-    serviceName,
-    'snapshot',
-    context,
-    name,
-  );
+  const cached = registry.peekDescriptor(serviceName, kind, context, name);
   if (cached !== undefined) {
     return confidentialPathsOf(cached);
   }
   try {
     const descriptor = await registry.getDescriptor(
       serviceName,
-      'snapshot',
+      kind,
       context,
       name,
       signal,
@@ -299,6 +305,50 @@ async function loadConfidentialPaths(
     if (signal.aborted) throw error;
     return undefined;
   }
+}
+
+function buildTraceConfidentialPaths(
+  snapshotPaths: ReadonlySet<string> | undefined,
+  eventPaths: ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+  if (
+    (snapshotPaths === undefined || snapshotPaths.size === 0) &&
+    (eventPaths === undefined || eventPaths.size === 0)
+  ) {
+    return undefined;
+  }
+  const combined = new Set<string>();
+  for (const path of snapshotPaths ?? []) {
+    combined.add(path);
+    const relative = path.startsWith('state.')
+      ? path.slice('state.'.length)
+      : path;
+    combined.add(`events.body.${relative}`);
+    combined.add(`body.body.${relative}`);
+  }
+  for (const path of eventPaths ?? []) {
+    combined.add(path);
+    if (path.startsWith('events.body.')) {
+      combined.add(`body.body.${path.slice('events.body.'.length)}`);
+    } else if (path.startsWith('body.body.')) {
+      combined.add(`events.body.${path.slice('body.body.'.length)}`);
+    } else {
+      combined.add(`events.body.${path}`);
+      combined.add(`body.body.${path}`);
+    }
+  }
+  return combined;
+}
+
+function stripCommitState(commit: ToolJsonValue): ToolJsonValue {
+  if (!isPlainObject(commit)) return commit;
+  const rest: Record<string, ToolJsonValue> = {};
+  for (const [key, entry] of Object.entries(commit)) {
+    if (key !== 'state') {
+      rest[key] = entry;
+    }
+  }
+  return rest;
 }
 
 /**
@@ -393,6 +443,7 @@ export function createWowQueryTool(
           const confidential = await loadConfidentialPaths(
             registry,
             serviceName,
+            'snapshot',
             target.context,
             target.name,
             ctx.signal,
@@ -454,6 +505,24 @@ export function createWowQueryTool(
             );
           }
 
+          const eventConfidential = await loadConfidentialPaths(
+            registry,
+            serviceName,
+            'events',
+            target.context,
+            target.name,
+            ctx.signal,
+          );
+          const traceConfidential = buildTraceConfidentialPaths(
+            confidential,
+            eventConfidential,
+          );
+          const includeState =
+            typeof args.includeState === 'boolean'
+              ? args.includeState
+              : typeof stateOptsRaw?.includeState === 'boolean'
+                ? stateOptsRaw.includeState
+                : false;
           const traceLimit = clampSize(
             stateOptsRaw?.limit,
             Math.min(defaultSize, maxTraceCommits),
@@ -470,9 +539,11 @@ export function createWowQueryTool(
               : {}),
             limit: traceLimit,
           });
-          const commits = trace.commits.map(c =>
-            redactToolValue(toToolJsonValue(c), confidential),
-          );
+          const commits = trace.commits.map(c => {
+            const raw = toToolJsonValue(c);
+            const shaped = includeState ? raw : stripCommitState(raw);
+            return redactToolValue(shaped, traceConfidential);
+          });
           const { payload } = truncateListToBudget(
             commits,
             (sliced, outputTruncated) => ({
@@ -483,6 +554,7 @@ export function createWowQueryTool(
               data: {
                 ref: toToolJsonValue(trace.ref),
                 next: trace.next,
+                includeState,
                 commitCount: commits.length,
                 commits: sliced,
               },

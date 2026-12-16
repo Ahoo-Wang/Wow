@@ -31,6 +31,7 @@ import {
   jsonByteLength,
   toToolJsonValue,
   truncateListToBudget,
+  truncateTextToBudget,
 } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
@@ -104,28 +105,75 @@ function clampLimit(limit: number | undefined): number {
 function exactNumberPathsFromSchema(
   schema: ToolJsonValue,
   prefix = '',
+  seen: Set<string> = new Set(),
 ): string[] {
   if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) {
     return [];
   }
   const obj = schema as ToolJsonObject;
+  const out: string[] = [];
   const format = obj.format;
   if (
     prefix !== '' &&
     typeof format === 'string' &&
-    (format === 'int64' || format === 'bigint' || format === 'decimal')
+    (format === 'int64' || format === 'bigint' || format === 'decimal') &&
+    !seen.has(prefix)
   ) {
-    return [prefix];
+    seen.add(prefix);
+    out.push(prefix);
   }
-  const out: string[] = [];
   const props = obj.properties;
   if (props !== null && typeof props === 'object' && !Array.isArray(props)) {
     for (const [key, propSchema] of Object.entries(props)) {
       const next = prefix === '' ? key : `${prefix}.${key}`;
-      out.push(...exactNumberPathsFromSchema(propSchema, next));
+      out.push(...exactNumberPathsFromSchema(propSchema, next, seen));
+    }
+  }
+  if (obj.items !== undefined) {
+    const itemPrefix = prefix === '' ? '[]' : `${prefix}[]`;
+    if (Array.isArray(obj.items)) {
+      for (const itemSchema of obj.items) {
+        out.push(...exactNumberPathsFromSchema(itemSchema, itemPrefix, seen));
+      }
+    } else {
+      out.push(...exactNumberPathsFromSchema(obj.items, itemPrefix, seen));
+    }
+  }
+  for (const unionKey of ['oneOf', 'anyOf', 'allOf'] as const) {
+    const branches = obj[unionKey];
+    if (Array.isArray(branches)) {
+      for (const branch of branches) {
+        out.push(...exactNumberPathsFromSchema(branch, prefix, seen));
+      }
     }
   }
   return out;
+}
+
+function fitCommandSchemaPayload(
+  base: ToolJsonObject,
+  resolvedSchema: ToolJsonValue,
+  maxBytes: number,
+): ToolJsonObject {
+  const full: ToolJsonObject = {
+    ...base,
+    schema: resolvedSchema,
+    outputTruncated: false,
+  };
+  if (jsonByteLength(full) <= maxBytes) {
+    return full;
+  }
+  const baseBytes = jsonByteLength({
+    ...base,
+    schema: '',
+    outputTruncated: true,
+  });
+  const schemaBudget = Math.max(128, maxBytes - baseBytes);
+  return {
+    ...base,
+    schema: truncateTextToBudget(JSON.stringify(resolvedSchema), schemaBudget),
+    outputTruncated: true,
+  };
 }
 
 /**
@@ -746,7 +794,7 @@ export function buildWowCatalogProvider(
           manifest.$defs,
         );
         const exactNumberFields = exactNumberPathsFromSchema(resolvedSchema);
-        return toToolJsonValue({
+        const base = toToolJsonValue({
           ok: true,
           service: resolved.name,
           context: found.context.name,
@@ -766,8 +814,8 @@ export function buildWowCatalogProvider(
             options.commandPolicy,
           ),
           exactNumberFields,
-          schema: resolvedSchema,
         }) as ToolJsonObject;
+        return fitCommandSchemaPayload(base, resolvedSchema, maxBytes);
       } catch (error) {
         if (input.signal?.aborted) {
           return toToolJsonValue(
@@ -907,9 +955,15 @@ const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
   properties: {
     action: {
       type: 'string',
-      enum: ['list', 'model_descriptor', 'command_schema', 'list_routes'],
+      enum: [
+        'list',
+        'model_descriptor',
+        'command_schema',
+        'routes',
+        'list_routes',
+      ],
       description:
-        'Discovery operation: list catalog items, inspect a query model descriptor, inspect a command schema, or list custom service routes.',
+        'Discovery operation: list catalog items, inspect a query model descriptor, inspect a command schema, or list custom service routes ("routes" or "list_routes").',
     },
     scope: {
       type: 'string',
@@ -1034,7 +1088,7 @@ export function createCatalogDiscoverTool(
           signal: ctx.signal,
         });
       }
-      if (action === 'list_routes') {
+      if (action === 'routes' || action === 'list_routes') {
         return provider.listRoutes({
           service,
           context,

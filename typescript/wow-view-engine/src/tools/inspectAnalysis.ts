@@ -12,7 +12,19 @@
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import { CHART_TYPES, type TextResolver } from '../model/index.js';
+import {
+  AggregationMetricTypes,
+  CHART_TYPES,
+  DerivedExpressionTypes,
+  expressionFieldsOf,
+  groupFieldsOf,
+  WindowFunctions,
+  type AnalysisDerivedExpression,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type FieldDefinition,
+  type TextResolver,
+} from '../model/index.js';
 import { describeFilter } from '../filter/index.js';
 import {
   analysisScope,
@@ -24,8 +36,131 @@ import { drawnResultIssues } from '../runtime/execute.js';
 import type { AnalysisViewRuntime } from '../runtime/index.js';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import { extractChartInsights } from './insights.js';
-import { redactRecordCells } from './redact.js';
+import { isSensitiveFieldDefinition, redactRecordCells } from './redact.js';
 import { resolveJsonText, toToolJsonObject } from './text.js';
+
+function collectFieldDefinitions(
+  fields: readonly FieldDefinition[],
+  prefix: string,
+  out: Map<string, FieldDefinition>,
+): void {
+  for (const field of fields) {
+    const qualified = prefix === '' ? field.name : `${prefix}.${field.name}`;
+    out.set(qualified, { ...field, name: qualified });
+    if (field.elements) {
+      collectFieldDefinitions(field.elements, qualified, out);
+    }
+  }
+}
+
+function collectDerivedMetricRefs(
+  expression: AnalysisDerivedExpression,
+  out: string[],
+): void {
+  if (expression.type === DerivedExpressionTypes.METRIC_REF) {
+    out.push(expression.metric);
+    return;
+  }
+  if (expression.type === DerivedExpressionTypes.BINARY) {
+    collectDerivedMetricRefs(expression.left, out);
+    collectDerivedMetricRefs(expression.right, out);
+  }
+}
+
+function metricSourceFields(metric: AnalysisMetric): readonly string[] {
+  if ('field' in metric) {
+    return [metric.field];
+  }
+  if (
+    metric.type !== AggregationMetricTypes.DERIVED &&
+    'expression' in metric
+  ) {
+    return expressionFieldsOf(metric.expression);
+  }
+  return [];
+}
+
+function buildAnalysisRedactionMap(
+  defFields: readonly FieldDefinition[],
+  config: AnalysisViewConfig,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): ReadonlyMap<string, FieldDefinition> {
+  const allFields = new Map<string, FieldDefinition>();
+  collectFieldDefinitions(defFields, '', allFields);
+  if (reachable) {
+    for (const [name, field] of reachable) {
+      allFields.set(name, field);
+    }
+  }
+  const redactionMap = new Map<string, FieldDefinition>(allFields);
+  const findSensitiveSource = (
+    paths: readonly string[],
+  ): FieldDefinition | undefined => {
+    for (const path of paths) {
+      const field = allFields.get(path);
+      if (isSensitiveFieldDefinition(field, path)) {
+        return field ?? { name: path, label: path, kind: 'string' };
+      }
+    }
+    return undefined;
+  };
+  for (const group of config.groups) {
+    const sensitive = findSensitiveSource(groupFieldsOf(group));
+    if (sensitive) {
+      redactionMap.set(group.alias, sensitive);
+    }
+  }
+  for (const metric of config.metrics) {
+    if (metric.type === AggregationMetricTypes.DERIVED) continue;
+    const sensitive = findSensitiveSource(metricSourceFields(metric));
+    if (sensitive) {
+      redactionMap.set(metric.alias, sensitive);
+    }
+  }
+  for (const metric of config.metrics) {
+    if (metric.type !== AggregationMetricTypes.DERIVED) continue;
+    const refs: string[] = [];
+    collectDerivedMetricRefs(metric.expression, refs);
+    for (const ref of refs) {
+      const refField = redactionMap.get(ref);
+      if (refField && isSensitiveFieldDefinition(refField, ref)) {
+        redactionMap.set(metric.alias, refField);
+        break;
+      }
+    }
+  }
+  return redactionMap;
+}
+
+function buildAnalysisCapability(
+  cap: NonNullable<AnalysisViewRuntime['definition']['analysis']>,
+  maxLimit: number,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+): ToolJsonObject {
+  return toToolJsonObject({
+    count: cap.count,
+    expressions: cap.expressions ?? false,
+    dateDiffUnits: cap.dateDiffUnits ?? [],
+    having: cap.having ?? false,
+    havingMetrics: cap.havingMetrics !== undefined,
+    topAllowed:
+      cap.having === true && (cap.windows ?? []).includes(WindowFunctions.RANK),
+    windows: cap.windows ?? [],
+    metricSort: cap.metricSort ?? true,
+    dense: cap.dense ?? true,
+    rootGroups: cap.rootGroups ?? false,
+    limits: {
+      maxGroups: cap.limits?.maxGroups ?? null,
+      maxMetrics: cap.limits?.maxMetrics ?? null,
+      maxElements: cap.limits?.maxElements ?? 3,
+      maxLimit,
+    },
+    elementsChain: (cap.elements ?? []).map(el => ({
+      path: el.path,
+      label: fieldsByName.get(el.path)?.label ?? el.path,
+    })),
+  });
+}
 
 export interface BuildAnalysisInspectOptions {
   readonly base: ViewInspectBase;
@@ -48,8 +183,14 @@ export function buildAnalysisInspect({
   const def = runtime.definition;
   const cap = def.analysis;
   const scope = cap ? analysisScope(def, cap, draft) : null;
+  const appliedScope = cap ? analysisScope(def, cap, snap.applied) : null;
   const bounds = limitBounds(cap, runtime.limits);
   const fieldsByName = new Map(def.fields.map(field => [field.name, field]));
+  const analysisFieldsByAlias = buildAnalysisRedactionMap(
+    def.fields,
+    snap.applied,
+    appliedScope?.reachable,
+  );
   const resultView =
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
@@ -105,28 +246,7 @@ export function buildAnalysisInspect({
 
   const capability =
     include.has('schema') && cap
-      ? toToolJsonObject({
-          count: cap.count,
-          expressions: cap.expressions ?? false,
-          dateDiffUnits: cap.dateDiffUnits ?? [],
-          having: cap.having ?? false,
-          havingMetrics: cap.havingMetrics !== undefined,
-          topAllowed: (cap.windows ?? []).length > 0 || true,
-          windows: cap.windows ?? [],
-          metricSort: cap.metricSort ?? true,
-          dense: cap.dense ?? true,
-          rootGroups: cap.rootGroups ?? false,
-          limits: {
-            maxGroups: cap.limits?.maxGroups ?? null,
-            maxMetrics: cap.limits?.maxMetrics ?? null,
-            maxElements: cap.limits?.maxElements ?? 3,
-            maxLimit: bounds.max,
-          },
-          elementsChain: (cap.elements ?? []).map(el => ({
-            path: el.path,
-            label: fieldsByName.get(el.path)?.label ?? el.path,
-          })),
-        })
+      ? buildAnalysisCapability(cap, bounds.max, fieldsByName)
       : undefined;
 
   const fieldOptions =
@@ -202,10 +322,10 @@ export function buildAnalysisInspect({
           atLimit: resultView.atLimit ?? null,
           narrowed: resultView.narrowed === true,
           totals: resultView.totals
-            ? redactRecordCells(resultView.totals, fieldsByName)
+            ? redactRecordCells(resultView.totals, analysisFieldsByAlias)
             : null,
           overall: resultView.overall
-            ? redactRecordCells(resultView.overall, fieldsByName)
+            ? redactRecordCells(resultView.overall, analysisFieldsByAlias)
             : null,
           resultIssues: drawnIssues.map(found =>
             toToolJsonObject({
@@ -216,7 +336,7 @@ export function buildAnalysisInspect({
           ),
           rows: resultView.rows
             .slice(0, rowLimit)
-            .map(row => redactRecordCells(row, fieldsByName)),
+            .map(row => redactRecordCells(row, analysisFieldsByAlias)),
         }
       : undefined;
 
