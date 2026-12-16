@@ -81,7 +81,8 @@ import java.time.Clock
  * - **Batches**: a sink of [Sink.maxBatch] above 1 is handed runs: the subscription is a batching one
  *   ([Subscription.batching]), whose lane hands [writeRun] the run of an aggregate's entries waiting together, at
  *   most [Sink.maxBatch]; each entry's record is built in its own observation, and the runs of all lanes waiting
- *   together, of every partition, are written with one [Sink.write] ([SinkWrites], one per sink, one write in flight),
+ *   together, of every partition, are written with one [Sink.write] ([SinkWrites], one per sink, one write in flight
+ *   by default, or [TopicSink.writesInFlight] and [TopicSink.catchUpWritesInFlight] for a [TopicSink]),
  *   no sooner than [Sink.minWriteInterval] after the previous one started unless [Sink.maxBatch] records wait.
  *   A run answers how many of its entries are done: those whose records are durable,
  *   and those that have none. A sink of [Sink.maxBatch] 1 is handed one record a call, its entries handled one by one.
@@ -115,8 +116,13 @@ internal class SinkSubscription(
     }
 
     /** The batched writes of a sink of [Sink.maxBatch] above 1, of all its partitions; null for a sink of 1. */
-    private val writes: SinkWrites? =
-        if (sink.maxBatch > 1) SinkWrites(sink, sink.maxBatch, sink.minWriteInterval) else null
+    private val writes: SinkWrites? = if (sink.maxBatch > 1) {
+        val committers = if (sink is TopicSink) sink.writesInFlight else 1
+        val catchUp = if (sink is TopicSink) sink.catchUpWritesInFlight else 1
+        SinkWrites(sink, sink.maxBatch, sink.minWriteInterval, committers = committers, catchUp = catchUp)
+    } else {
+        null
+    }
 
     /** The subscription to register: of [type]'s streams only, every event of them. */
     val subscription: Subscription = if (writes == null) {

@@ -34,22 +34,29 @@ internal class Written(val done: Int, val failure: Throwable?)
 /**
  * The writes of a sink subscription, of all its partitions together: each lane [write]s the records of a run
  * of one aggregate's entries, and the runs waiting together are written with one [Sink.write], of at most [maxBatch]
- * records, so that a warehouse gets one insert, one part or one `_bulk` for many commits instead of one each.
+ * records, by at most [committers] writes at once, or [catchUp] while the writes are behind, so that a warehouse gets
+ * one insert, one part or one `_bulk` for many commits instead of one each, and a broker sink keeps several batches in
+ * flight.
  *
- * - **One per sink, one write in flight**: the batch grows with the load, up to [maxBatch], whatever partition each
- *   run is of. Group commits by partition would only cut it: on a sink that writes one batch at a time (ClickHouse's
- *   one insert), four of them carried half the commits an insert one did, draining a backlog.
+ * - **One per sink, [committers] writes in flight (1 by default)**: the batch grows with the load, up to [maxBatch],
+ *   whatever partition each run is of. Group commits by partition would only cut it: on a sink that writes one batch
+ *   at a time (ClickHouse's one insert), four of them carried half the commits an insert one did, draining a backlog.
+ *   A sink whose destination absorbs concurrent batches (a topic producer) sets [committers] and [catchUp] above 1 to
+ *   pipeline its sends while keeping the batches large; a paced sink always runs one write at a time.
  * - **Paced** ([Sink.minWriteInterval]): a write starts no sooner than the sink's interval after the previous one
  *   started, unless [maxBatch] records are waiting, and the runs arriving meanwhile join it. Without it, a sink whose
  *   write is fast is written as often as it returns, each write carrying only what arrived during the last: the
  *   ClickHouse sink's inserts took 7 ms under the rc drill's load, 3,250 a minute of a few rows each (#6494).
  *
- * - **One leader, as [LeaderBatches] with one committer**: a run finding no write running leads one at once; the runs
- *   arriving while it runs wait for the next, which the leader writes too, until its own run is written. Then it hands
- *   the lead to the oldest run still waiting. A batch takes whole runs, in the order they came, and at least one.
+ * - **Leader per slot, as [LeaderBatches]**: a run finding fewer than the limit leading, and no leader gathering, leads
+ *   one at once; the runs arriving while it runs wait for the next, which a leader writes too, until its own run is
+ *   written. Then it hands the lead to the oldest run still waiting. A batch takes whole runs, in the order they came,
+ *   and at least one. When [catchUp] exceeds [committers], a full take with runs still waiting raises the limit to
+ *   [catchUp], and a take under [retireBelow] lowers it back to [committers].
  * - **Durable before it returns**: a run's write returns once the [Sink.write] covering its records returned, so its
  *   entries are signalled and checkpointed only once their records are durable. The records of one aggregate keep
- *   their order: its lane writes its next run only after this one returned.
+ *   their order: its lane writes its next run only after this one returned, so two runs of one aggregate are never in
+ *   flight together.
  * - **Failures stay each aggregate's**: a batch the sink failed with [StorageUnavailableException] or
  *   [TransportUnavailableException] fails every run of
  *   it (systemic: the partitions pause). Any other failure of a batch of several runs writes each run alone, and a
@@ -65,7 +72,10 @@ internal class SinkWrites(
     maxBatch: Int,
     interval: Duration = Duration.ZERO,
     time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
-) : LeaderBatches<Written, SinkWrites.Run>(maxBatch, committers = 1, catchUp = 1, retireBelow = 0, interval, time) {
+    committers: Int = 1,
+    catchUp: Int = committers,
+    retireBelow: Int = if (catchUp > committers) maxBatch / RETIRE_FRACTION else 0,
+) : LeaderBatches<Written, SinkWrites.Run>(maxBatch, committers, catchUp, retireBelow, interval, time) {
     init {
         require(maxBatch >= 1) { "A sink write batch holds at least one record." }
     }
@@ -149,5 +159,10 @@ internal class SinkWrites(
         }
 
         override fun fail(cause: Throwable) = end(Written(0, cause))
+    }
+
+    private companion object {
+        /** Caught up once a take is under a quarter of a batch. */
+        const val RETIRE_FRACTION = 4
     }
 }

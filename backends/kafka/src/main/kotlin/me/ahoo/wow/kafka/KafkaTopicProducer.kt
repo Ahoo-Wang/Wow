@@ -80,12 +80,54 @@ class KafkaTopicProducer(
             return
         }
         ensureTopicExists(topic)
+        if (messages.size == 1) {
+            withContext(dispatcher) { write(topic, messages[0]) }.await()?.let { throw it }
+            return
+        }
+        if (allKeysDistinct(messages)) {
+            sendDistinct(topic, messages)
+            return
+        }
         val keys = messages.withIndex().groupBy { it.value.key }.values
         val firsts = withContext(dispatcher) { keys.map { write(topic, it.first().value) } }
         val failures = coroutineScope {
             keys.zip(firsts) { chain, first -> async { failureOf(topic, chain, first) } }.awaitAll()
         }
         failures.filterNotNull().minByOrNull { it.index }?.let { throw it.value }
+    }
+
+    /** Whether no key appears more than once in [messages] (at least two messages). */
+    private fun allKeysDistinct(messages: List<TopicMessage>): Boolean {
+        if (messages.size == 2) {
+            return messages[0].key != messages[1].key
+        }
+        val seen = HashSet.newHashSet<String>(messages.size)
+        for (message in messages) {
+            if (!seen.add(message.key)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Distinct-key fast path: hands every message to the producer in one [dispatcher] dispatch without grouping or
+     * per-key coroutines, waits for every acknowledgement, and throws the earliest-index failure if any failed.
+     */
+    private suspend fun sendDistinct(topic: String, messages: List<TopicMessage>) {
+        val outcomes = withContext(dispatcher) {
+            Array(messages.size) { index -> write(topic, messages[index]) }
+        }
+        var firstFailure: Throwable? = null
+        for (outcome in outcomes) {
+            val failure = outcome.await()
+            if (failure != null && firstFailure == null) {
+                firstFailure = failure
+            }
+        }
+        if (firstFailure != null) {
+            throw firstFailure
+        }
     }
 
     /**

@@ -35,6 +35,7 @@ import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
@@ -291,4 +292,115 @@ class KafkaTopicProducerTest {
         checks.get().assert().isEqualTo(2)
         autoMock.history().assert().isEmpty()
     }
+
+    @Test
+    fun `empty message list returns without touching the producer`(): Unit = runBlocking {
+        producer.send(topic, emptyList())
+        mock.history().assert().isEmpty()
+    }
+
+    @Test
+    fun `two distinct keys use the fast path while two identical keys use the sequential-ack chain`(): Unit =
+        runBlocking {
+            // Two distinct keys: both handed before either is acknowledged.
+            val distinctSend = async(Dispatchers.Default) {
+                producer.send(topic, listOf(message("x", 1), message("y", 1)))
+            }
+            awaitHanded(2)
+            handed().assert().containsExactly("x1", "y1")
+            repeat(2) { mock.completeNext().assert().isTrue() }
+            distinctSend.await()
+
+            // Two identical keys: second waits for the first's acknowledgement (#6782).
+            val sameKeySend = async(Dispatchers.Default) {
+                producer.send(topic, listOf(message("z", 1), message("z", 2)))
+            }
+            awaitHanded(3)
+            handed().assert().containsExactly("x1", "y1", "z1")
+            mock.completeNext().assert().isTrue()
+            awaitHanded(4)
+            handed().assert().containsExactly("x1", "y1", "z1", "z2")
+            mock.completeNext().assert().isTrue()
+            sameKeySend.await()
+        }
+
+    @Test
+    fun `distinct-key fast path waits for every acknowledgement and throws the earliest-index failure`(): Unit =
+        runBlocking {
+            val callbacks = CopyOnWriteArrayList<Callback>()
+            val rawProducer = mockk<Producer<String, ByteArray>> {
+                every { send(any(), any<Callback>()) } answers {
+                    callbacks += secondArg<Callback>()
+                    CompletableFuture.completedFuture(null)
+                }
+            }
+            val fast = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined)
+            val messages = listOf(message("k0", 1), message("k1", 1), message("k2", 1), message("k3", 1))
+            val sending = async(Dispatchers.Default) { runCatching { fast.send(topic, messages) } }
+            withTimeout(10.seconds) { while (callbacks.size < 4) delay(1) }
+
+            // Fail index 3 first, then fail index 1 (earliest failure), then succeed index 0:
+            // send() must still wait until index 2 completes before throwing index 1's failure.
+            callbacks[3].onCompletion(null, RecordTooLargeException("idx-3"))
+            callbacks[1].onCompletion(null, RecordTooLargeException("idx-1"))
+            callbacks[0].onCompletion(null, null)
+            delay(20)
+            sending.isCompleted.assert().isFalse()
+
+            callbacks[2].onCompletion(null, null)
+            val failure = sending.await().exceptionOrNull()
+            failure.assert().isInstanceOf(TransportRefusedException::class.java)
+            failure!!.cause!!.message.assert().isEqualTo("idx-1")
+        }
+
+    @Test
+    fun `distinct-key fast path propagates synchronous producer send failures after awaiting remaining messages`(): Unit =
+        runBlocking {
+            val callbacks = CopyOnWriteArrayList<Callback>()
+            val calls = AtomicInteger(0)
+            val rawProducer = mockk<Producer<String, ByteArray>> {
+                every { send(any(), any<Callback>()) } answers {
+                    val i = calls.getAndIncrement()
+                    if (i == 1) {
+                        throw RecordTooLargeException("sync-idx-1")
+                    }
+                    callbacks += secondArg<Callback>()
+                    CompletableFuture.completedFuture(null)
+                }
+            }
+            val fast = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined)
+            val messages = listOf(message("k0", 1), message("k1", 1), message("k2", 1))
+            val sending = async(Dispatchers.Default) { runCatching { fast.send(topic, messages) } }
+            withTimeout(10.seconds) { while (callbacks.size < 2) delay(1) }
+
+            // Synchronous failure at index 1 did not prevent index 2 from being submitted, nor return early.
+            callbacks[0].onCompletion(null, null)
+            delay(20)
+            sending.isCompleted.assert().isFalse()
+
+            callbacks[1].onCompletion(null, RecordTooLargeException("async-idx-2"))
+            val failure = sending.await().exceptionOrNull()
+            failure.assert().isInstanceOf(TransportRefusedException::class.java)
+            failure!!.cause!!.message.assert().isEqualTo("sync-idx-1")
+        }
+
+    @Test
+    fun `repeated-key fallback throws the earliest-index failure across keys after waiting for all keys`(): Unit =
+        runBlocking {
+            val messages = listOf(message("a", 1), message("b", 1), message("c", 1), message("a", 2))
+            val sending = async(Dispatchers.Default) { runCatching { producer.send(topic, messages) } }
+            awaitHanded(3)
+            // a1 succeeds (triggering a2), b1 fails with idx-1, c1 fails with idx-2.
+            mock.completeNext().assert().isTrue()
+            mock.errorNext(RecordTooLargeException("b1-earliest")).assert().isTrue()
+            mock.errorNext(RecordTooLargeException("c1-later")).assert().isTrue()
+            awaitHanded(4)
+            // Must still wait for a2 before throwing b1's failure.
+            delay(20)
+            sending.isCompleted.assert().isFalse()
+            mock.completeNext().assert().isTrue()
+            val failure = sending.await().exceptionOrNull()
+            failure.assert().isInstanceOf(TransportRefusedException::class.java)
+            failure!!.cause!!.message.assert().isEqualTo("b1-earliest")
+        }
 }
