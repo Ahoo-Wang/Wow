@@ -186,7 +186,7 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 <!-- performance:begin gcp-scaling -->
 <!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
 
-**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `e865fb7aff`、`f086f37694`。
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `69fa8a295d`、`f086f37694`。
 
 拓扑: multi-vm，可用区: us-central1-a / us-central1-c (single-zone VPC)，虚拟机: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd，VPC RTT: 0.22 ms，存储: Local NVMe SSD (RAID-0, 2x375 GiB)，持久性: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all，连接池: 10，副本拓扑: 1-node store + 1-broker KRaft Kafka
 
@@ -194,19 +194,19 @@ GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU P
 
 | 存储 | 节点 | 场景 | 路由 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | ---: | --- |
-| PostgreSQL | 一个 | E1 | 单节点（零转发） | 27,801/s，1,024 个客户端 | 27,801/s，1,024 个客户端，p99 80.4 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`e865fb7aff` |
+| PostgreSQL | 一个 | E1 | 单节点（零转发） | 39,935.7/s，2,048 个客户端 | 39,935.7/s，2,048 个客户端，p99 104.4 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`69fa8a295d` |
 | PostgreSQL | 2 | E1 | 轮询转发 | 25,397.9/s，2,048 个客户端 | 24,769/s，1,024 个客户端，p99 103.9 ms | 1.10× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
 | PostgreSQL | 2 | E1 | 分区感知直连 | 37,528.3/s，2,048 个客户端 | 37,528.3/s，2,048 个客户端，p99 135.2 ms | 1.63× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
-| PostgreSQL | 3 | E1 | 轮询转发 | 57,576.4/s，2,048 个客户端 | 57,576.4/s，2,048 个客户端，p99 82.9 ms | 2.07× | Xeon 8481C，JDK 25.0.5.1+2，`e865fb7aff` |
-| PostgreSQL | 3 | E1 | 分区感知直连 | 68,675.2/s，1,024 个客户端 | 68,675.2/s，1,024 个客户端，p99 47.1 ms | 2.47× | Xeon 8481C，JDK 25.0.5.1+2，`e865fb7aff` |
-| PostgreSQL | 一个 | E3 | 单节点（零转发） | 8,546.8/s，512 个客户端 | 8,546.8/s，512 个客户端，p99 104.4 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`e865fb7aff` |
+| PostgreSQL | 3 | E1 | 轮询转发 | 73,471/s，2,048 个客户端 | 73,471/s，2,048 个客户端，p99 62 ms | 1.84× | Xeon 8481C，JDK 25.0.5.1+2，`69fa8a295d` |
+| PostgreSQL | 3 | E1 | 分区感知直连 | 115,009/s，4,096 个客户端 | 115,009/s，4,096 个客户端，p99 91.6 ms | 2.88× | Xeon 8481C，JDK 25.0.5.1+2，`69fa8a295d` |
+| PostgreSQL | 一个 | E3 | 单节点（零转发） | 14,201.3/s，2,048 个客户端 | 13,667.9/s，1,024 个客户端，p99 135.2 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`69fa8a295d` |
 | PostgreSQL | 2 | E3 | 轮询转发 | 9,820.1/s，1,024 个客户端 | 8,914.7/s，512 个客户端，p99 118.8 ms | 1.28× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
 | PostgreSQL | 2 | E3 | 分区感知直连 | 11,517.3/s，1,024 个客户端 | 10,074.9/s，512 个客户端，p99 109.6 ms | 1.51× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
-| PostgreSQL | 3 | E3 | 轮询转发 | 16,560.2/s，1,024 个客户端 | 16,560.2/s，1,024 个客户端，p99 121.3 ms | 1.94× | Xeon 8481C，JDK 25.0.5.1+2，`e865fb7aff` |
-| PostgreSQL | 3 | E3 | 分区感知直连 | 21,221/s，2,048 个客户端 | 20,439.6/s，1,024 个客户端，p99 118.3 ms | 2.48× | Xeon 8481C，JDK 25.0.5.1+2，`e865fb7aff` |
+| PostgreSQL | 3 | E3 | 轮询转发 | 18,621.8/s，1,024 个客户端 | 18,621.8/s，1,024 个客户端，p99 100.9 ms | 1.31× | Xeon 8481C，JDK 25.0.5.1+2，`69fa8a295d` |
+| PostgreSQL | 3 | E3 | 分区感知直连 | 26,920.9/s，2,048 个客户端 | 26,920.9/s，2,048 个客户端，p99 190.5 ms | 1.90× | Xeon 8481C，JDK 25.0.5.1+2，`69fa8a295d` |
 <!-- performance:end -->
 
-- **转发与分区均衡上界（`#9603` + `#9615`，`e865fb7aff`）：** 有界负载 HRW 将 64 个分区在 3 个节点间精确拆分为 `22/21/21`（消除了原先 `21/18/25` 的热点倾斜），无上限 `TopicSink` 与按键区分的 `KafkaTopicProducer` 消除了 Kafka Sink 反压（单节点 `15,000/s` 下 0 积压、0 `stateRebuilt`，单节点 E1 达 **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->27,801/s<!-- /perf -->**）。即使盲目轮询已升至 E1 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:value -->57,576.4/s<!-- /perf -->**（`2.07×`）与 E3 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:value -->16,560.2/s<!-- /perf -->**（`1.94×`），仍有 `(N-1)/N`（3 节点为 66.7%）的命令支付一次跨节点 HTTP 转发（`10,000/s` 下应用 CPU `1.030 ms/op`、分配 `100.9 KiB/op`、`p50 1.66 ms`）。在入口按聚合 ID 做分区感知一致性哈希路由可消除该跳：3 节点达到 E1 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:value -->68,675.2/s<!-- /perf -->**（`2.47×`，`p99 47.1 ms`，`c=8,192` 内零错误）与 E3 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:value -->21,221/s<!-- /perf -->**（`2.48×`，可持续 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:sustainable.value -->20,439.6/s<!-- /perf -->**，`p99 118.3 ms`），在 **25,000/s** 开环下以 `0.459 ms/op`（`3.92 / 3.75 / 3.81` 核）、`64.8 KiB/op`、0 `stateRebuilt` 稳定运行（22 vCPU PostgreSQL 仅占 21.8% CPU，`11,025 xact/s`），并零错误承载 **35,000/s**（`1,575,000` 次成功，应用 CPU 52%）。（2 节点行保留自 `f086f37694`，加速比相对 `f086f37694` 的单节点基线计算。）
+- **转发、合并写入与分区均衡上界（`#9635` + `#9637`，`69fa8a295d`）：** 直连 Reactor Netty `FastCommandHandler` 入口、UTF-8 状态复用、有界负载 HRW（3 节点精确 `22/21/21` 分区）以及 `PartitionAppendQueue` 自适应突发合并写入（`pool=32` 下 `2 → 8`），将单节点 PG+Kafka E1 推升至 **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->39,935.7/s<!-- /perf -->**（`c=4,096` 内零错误、0 `stateRebuilt`），单节点 E3 达 **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:value -->14,201.3/s<!-- /perf -->**（可持续 **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->13,667.9/s<!-- /perf -->**）。即使盲目轮询已升至 E1 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:value -->73,471/s<!-- /perf -->**（`1.84×`）与 E3 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:value -->18,621.8/s<!-- /perf -->**（`1.31×`），仍有 `(N-1)/N`（3 节点为 66.7%）的命令支付一次跨节点 HTTP 转发（`10,000/s` 下应用 CPU `0.908 ms/op`、分配 `79.7 KiB/op`、`p50 1.46 ms`）。在入口按聚合 ID 做分区感知一致性哈希路由可消除该跳：3 节点触达 24 vCPU 应用物理上限，达到 E1 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:value -->115,009/s<!-- /perf -->** 零错误（`2.88×`，`p99 91.6 ms`，应用 CPU `90–94%`，22 vCPU PG 占 `80–81.5%`，`c=8,192` 峰值 `115,714.5/s`）与 E3 **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:value -->26,920.9/s<!-- /perf -->** 零错误（`1.90×`，`p99 190.5 ms` 满足可持续线，`c=4,096` 内零错误），并在开环下稳定运行 **25,000/s**（`0.374 ms/op`，`44.8 KiB/op`，`3.16 / 3.10 / 3.10` 核，PG 占 23.9% CPU）、**50,000/s**（`p50 5.47 ms`，`0.245 ms/op`，应用 CPU 50.8%，PG 占 29.4% CPU）与 **70,000/s**（`p50 9.09 ms`，`p99 150.53 ms`，`0.208 ms/op`，应用 CPU 60.3%，PG 占 34.9% CPU），全程 0 `stateRebuilt`、0 `overflow`。（2 节点行保留自 `f086f37694`，加速比相对 `f086f37694` 的单节点基线计算。）
 - **数据库上界：** 服务的速率 ≤ 数据库的 CPU ÷ 每条命令的数据库 CPU，由按你自己的速率运行一次得出。超过它，再加节点也没有用；下一步是更大或更少共享的数据库。
 - **然后是热点聚合**，无论节点多少，都停在它的上限（[第 4 节](#ceilings)）。
 - **然后是一种聚合的日志只在一个数据库上；** 拆分它计划在 10.x 中提供。

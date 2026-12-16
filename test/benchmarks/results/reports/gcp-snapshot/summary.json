@@ -2294,17 +2294,17 @@
       "keys": "uniform",
       "routing": "local",
       "pool": 32,
-      "commit": "e865fb7aff",
+      "commit": "69fa8a295d",
       "peak": {
-        "throughput": 27801,
-        "clients": 1024,
+        "throughput": 39935.7,
+        "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 27801,
-        "clients": 1024,
-        "p50Ms": 35.327,
-        "p99Ms": 80.383
+        "throughput": 39935.7,
+        "clients": 2048,
+        "p50Ms": 49.151,
+        "p99Ms": 104.447
       },
       "speedup": 1,
       "source": "gcp-snapshot/summary.json#scaling/1-node-e1"
@@ -2363,19 +2363,19 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "e865fb7aff",
+      "commit": "69fa8a295d",
       "peak": {
-        "throughput": 57576.4,
+        "throughput": 73471,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 57576.4,
+        "throughput": 73471,
         "clients": 2048,
-        "p50Ms": 33.279,
-        "p99Ms": 82.943
+        "p50Ms": 25.727,
+        "p99Ms": 61.951
       },
-      "speedup": 2.07,
+      "speedup": 1.84,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e1-rr"
     },
     "3-node-e1-pa": {
@@ -2386,19 +2386,19 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "e865fb7aff",
+      "commit": "69fa8a295d",
       "peak": {
-        "throughput": 68675.2,
-        "clients": 1024,
+        "throughput": 115009,
+        "clients": 4096,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 68675.2,
-        "clients": 1024,
-        "p50Ms": 13.183,
-        "p99Ms": 47.103
+        "throughput": 115009,
+        "clients": 4096,
+        "p50Ms": 31.871,
+        "p99Ms": 91.647
       },
-      "speedup": 2.47,
+      "speedup": 2.88,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e1-pa"
     },
     "1-node-e3": {
@@ -2409,17 +2409,17 @@
       "keys": "uniform",
       "routing": "local",
       "pool": 32,
-      "commit": "e865fb7aff",
+      "commit": "69fa8a295d",
       "peak": {
-        "throughput": 8546.8,
-        "clients": 512,
+        "throughput": 14201.3,
+        "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 8546.8,
-        "clients": 512,
-        "p50Ms": 58.111,
-        "p99Ms": 104.447
+        "throughput": 13667.9,
+        "clients": 1024,
+        "p50Ms": 72.191,
+        "p99Ms": 135.167
       },
       "speedup": 1,
       "source": "gcp-snapshot/summary.json#scaling/1-node-e3"
@@ -2478,19 +2478,19 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "e865fb7aff",
+      "commit": "69fa8a295d",
       "peak": {
-        "throughput": 16560.2,
+        "throughput": 18621.8,
         "clients": 1024,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 16560.2,
+        "throughput": 18621.8,
         "clients": 1024,
-        "p50Ms": 57.599,
-        "p99Ms": 121.343
+        "p50Ms": 50.175,
+        "p99Ms": 100.863
       },
-      "speedup": 1.94,
+      "speedup": 1.31,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e3-rr"
     },
     "3-node-e3-pa": {
@@ -2501,19 +2501,19 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "e865fb7aff",
+      "commit": "69fa8a295d",
       "peak": {
-        "throughput": 21221,
+        "throughput": 26920.9,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 20439.6,
-        "clients": 1024,
-        "p50Ms": 47.615,
-        "p99Ms": 118.271
+        "throughput": 26920.9,
+        "clients": 2048,
+        "p50Ms": 67.071,
+        "p99Ms": 190.463
       },
-      "speedup": 2.48,
+      "speedup": 1.9,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e3-pa"
     }
   }
