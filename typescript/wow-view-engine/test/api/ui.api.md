@@ -1370,6 +1370,10 @@ interface DatasetDirectoryEntry {
     // (undocumented)
     dataset: string;
     // (undocumented)
+    description?: string;
+    // (undocumented)
+    tags?: readonly string[];
+    // (undocumented)
     title?: string;
     // (undocumented)
     version?: string;
@@ -1386,6 +1390,36 @@ interface DatasetDuplicate {
 
 // @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
+
+// @public
+export function DatasetPlaza(input: DatasetPlazaProps): JSX.Element;
+
+// @public
+export interface DatasetPlazaProps {
+    // (undocumented)
+    className?: string;
+    // (undocumented)
+    colorMode?: ColorMode;
+    datasets: DatasetsState;
+    // (undocumented)
+    density?: ViewDensity;
+    engine?: ViewEngine;
+    favorites?: readonly string[];
+    favoritesStorageKey?: string;
+    // (undocumented)
+    locale?: string;
+    // (undocumented)
+    messages?: ViewMessages;
+    onSelect(datasetId: string): void;
+    onToggleFavorite?(datasetId: string): void;
+    // (undocumented)
+    preset?: ViewPreset;
+    renderCardAction?(dataset: DatasetResource): ReactNode;
+    subtitle?: string;
+    title?: string;
+    // (undocumented)
+    tokens?: Partial<Record<FveToken, string>>;
+}
 
 // @public
 interface DatasetRefresh {
@@ -1460,10 +1494,16 @@ interface DatasetWordingStore {
 export function DatasetWorkbench(input: DatasetWorkbenchProps): JSX.Element;
 
 // @public
+export type DatasetWorkbenchDefaultView = 'plaza' | 'dataset';
+
+// @public
 export interface DatasetWorkbenchProps extends Omit<DataWorkbenchProps, 'definitionId'> {
     className?: string;
     datasetId?: string | null;
     datasets: DatasetsState;
+    defaultView?: DatasetWorkbenchDefaultView;
+    favoritesStorageKey?: string;
+    onBackToPlaza?(): void;
     onDatasetChange?(id: string): void;
 }
 
@@ -2011,6 +2051,31 @@ const enCatalogue: {
     'label.image.failed': string;
     'label.image.link': string;
     'label.dataset.picker': string;
+    'label.dataset.switcher': string;
+    'label.dataset.search': string;
+    'label.dataset.no-match': string;
+    'label.dataset.no-match-hint': string;
+    'label.dataset.reset-filters': string;
+    'label.dataset.plaza.title': string;
+    'label.dataset.plaza.subtitle': string;
+    'label.dataset.plaza.all-topics': string;
+    'label.dataset.plaza.favorites': string;
+    'label.dataset.plaza.favorite-add': string;
+    'label.dataset.plaza.favorite-remove': string;
+    'label.dataset.plaza.metrics': string;
+    'label.dataset.plaza.metric-count': string;
+    'label.dataset.plaza.metric-count-one': string;
+    'label.dataset.plaza.scoped': string;
+    'label.dataset.plaza.masked': string;
+    'label.dataset.plaza.explore': string;
+    'label.dataset.plaza.guide': string;
+    'label.dataset.plaza.guide-title': string;
+    'label.dataset.plaza.guide-fields': string;
+    'label.dataset.plaza.guide-open': string;
+    'label.dataset.plaza.back': string;
+    'label.dataset.plaza.count': string;
+    'label.dataset.plaza.total': string;
+    'label.dataset.plaza.total-one': string;
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
     'label.dataset.loading': string;
@@ -4233,6 +4298,7 @@ interface FieldDefinition {
     deprecated?: {
         message?: string;
     };
+    description?: string;
     duration?: FieldDuration;
     elements?: FieldDefinition[];
     elementTitle?: string;

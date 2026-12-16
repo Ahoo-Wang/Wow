@@ -17,6 +17,7 @@ import { formatMessage, zhCN } from '@ahoo-wang/wow-view-engine/ui';
 import displayMeta, {
   CrossDatasetDashboard as DisplayCrossDatasetDashboard,
   DatasetDiscovery as DisplayDatasetDiscovery,
+  DatasetPlazaWorkbench as DisplayDatasetPlazaWorkbench,
   WordingAndOverrides as DisplayWordingAndOverrides,
 } from './DatasetIntegration.stories.js';
 import { chartsDrawn } from './chartDom.js';
@@ -76,11 +77,16 @@ export const DiscoversAndSwitchesDatasets: Story = {
     ).toBeNull();
 
     // Switch dataset via DatasetWorkbench picker to cursor-paged shipments.
-    const picker = canvas.getByLabelText(zhCN['label.dataset.picker']);
+    const picker = canvas.getByRole('button', {
+      name: new RegExp(`^${zhCN['label.dataset.picker']} `),
+    });
     await userEvent.click(picker);
     const shipmentsOption = await screen.findByRole('option', {
-      name: '履约运单 (fulfillment.shipments)',
+      name: /履约运单/,
     });
+    await expect(shipmentsOption.textContent).not.toContain(
+      'fulfillment.shipments',
+    );
     await userEvent.click(shipmentsOption);
 
     await waitFor(() =>
@@ -176,11 +182,13 @@ export const EditsDatasetWordingInViewManager: Story = {
     );
 
     // Re-open the dataset's view by switching to shipments and back.
-    const picker = canvas.getByLabelText(zhCN['label.dataset.picker']);
+    const picker = canvas.getByRole('button', {
+      name: new RegExp(`^${zhCN['label.dataset.picker']} `),
+    });
     await userEvent.click(picker);
     await userEvent.click(
       await screen.findByRole('option', {
-        name: '履约运单 (fulfillment.shipments)',
+        name: /履约运单/,
       }),
     );
     await waitFor(async () => {
@@ -191,7 +199,7 @@ export const EditsDatasetWordingInViewManager: Story = {
     await userEvent.click(picker);
     await userEvent.click(
       await screen.findByRole('option', {
-        name: '销售订单 (ordering.sales)',
+        name: /零售订单中心/,
       }),
     );
     await waitFor(() =>
@@ -297,6 +305,92 @@ export const CrossDatasetDashboardAndDynamicRefresh: Story = {
     );
     await waitFor(() =>
       expect(nav.queryByRole('link', { name: '营销活动宽表' })).toBeNull(),
+    );
+  },
+};
+
+/**
+ * Verifies #9600 end-to-end in real Chromium under `<ViewHost locale="zh-CN">`
+ * (without passing `messages={zhCN}`):
+ * - Data Plaza renders 100% Chinese cards with zero `(context.dataset)` developer IDs
+ * - Clicking "进入分析" opens the explorer with "数据广场" back button & zero English leaks
+ * - Opening the searchable Dataset Switcher Popover renders non-overlapping title & checkmark boxes
+ * - Switching datasets and returning to Data Plaza works smoothly
+ */
+export const PlazaToExplorerZeroJargonAndNoOverlap: Story = {
+  ...DisplayDatasetPlazaWorkbench,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    // Data Plaza opens in Chinese automatically under locale="zh-CN".
+    await waitFor(() =>
+      expect(canvas.getByRole('heading', { name: '数据广场' })).toBeVisible(),
+    );
+    const plazaRoot = canvasElement.querySelector(
+      '[data-slot="dataset-workbench"]',
+    ) as HTMLElement;
+    await expect(plazaRoot.textContent).not.toContain('Data Plaza');
+    await expect(plazaRoot.textContent).not.toContain('ordering.sales');
+    await expect(plazaRoot.textContent).not.toContain('fulfillment.shipments');
+
+    // Click "进入分析" on the first dataset card.
+    const salesCard = canvasElement.querySelector(
+      '[data-dataset-id="ordering.sales"]',
+    ) as HTMLElement;
+    await expect(salesCard).not.toBeNull();
+    await userEvent.click(
+      within(salesCard).getByRole('button', { name: /进入分析/ }),
+    );
+
+    const salesTable = await findDataTable(canvasElement);
+    await waitFor(() =>
+      expect(readColumn(salesTable, '订单编号')).toContain('SO-202609-1001'),
+    );
+
+    // Zero leaked English labels anywhere in the workbench.
+    await expect(plazaRoot.textContent).not.toContain('Showing');
+    await expect(plazaRoot.textContent).not.toContain('All records');
+    await expect(plazaRoot.textContent).not.toContain('Save as');
+    await expect(plazaRoot.textContent).not.toContain('Dataset');
+    await expect(plazaRoot.textContent).not.toContain('ordering.sales');
+
+    // Open searchable Dataset Switcher popover and verify real Chromium bounding boxes.
+    const switcher = canvas.getByRole('button', { name: /^数据集 / });
+    await userEvent.click(switcher);
+    const listbox = await screen.findByRole('listbox', { name: '切换数据表' });
+    await expect(listbox.textContent).not.toContain('ordering.sales');
+    await expect(listbox.textContent).not.toContain('fulfillment.shipments');
+
+    const activeOption = listbox.querySelector(
+      '[data-dataset-option="ordering.sales"]',
+    ) as HTMLElement;
+    const titleEl = activeOption.querySelector(
+      '[data-slot="dataset-option-title"]',
+    ) as HTMLElement;
+    const checkEl = activeOption.querySelector(
+      '[data-slot="dataset-option-check"]',
+    ) as HTMLElement;
+    const titleRect = titleEl.getBoundingClientRect();
+    const checkRect = checkEl.getBoundingClientRect();
+    await expect(titleRect.width).toBeGreaterThan(0);
+    await expect(checkRect.width).toBeGreaterThan(0);
+    await expect(titleRect.right).toBeLessThanOrEqual(checkRect.left + 1);
+
+    // Switch to shipments and verify rows load.
+    await userEvent.click(
+      within(listbox).getByRole('option', { name: /履约运单/ }),
+    );
+    await waitFor(async () => {
+      const shipmentsTable = await findDataTable(canvasElement);
+      expect(readColumn(shipmentsTable, '运单编号')).toContain(
+        'SF-202609-2001',
+      );
+    });
+
+    // Click "数据广场" back button and return cleanly to Data Plaza.
+    await userEvent.click(canvas.getByRole('button', { name: /数据广场/ }));
+    await waitFor(() =>
+      expect(canvas.getByRole('heading', { name: '数据广场' })).toBeVisible(),
     );
   },
 };

@@ -20,8 +20,34 @@ import type { datasetMessages } from '../datasets.js';
  * 各区在 `../zh-CN.ts` 合成 `zhCN`。
  */
 export const datasetsZhCN = {
-  // 独立的数据集视图（D93）：选数据集，以及还没有数据集时说什么。
+  // 独立的数据集视图：数据广场、切换器，以及还没有数据集时说什么。
   'label.dataset.picker': '数据集',
+  'label.dataset.switcher': '切换数据表',
+  'label.dataset.search': '搜索想看的数据、说明或指标…',
+  'label.dataset.no-match': '没有找到匹配的数据表',
+  'label.dataset.no-match-hint': '试试调整主题筛选或搜索关键词。',
+  'label.dataset.reset-filters': '重置筛选',
+  'label.dataset.plaza.title': '数据广场',
+  'label.dataset.plaza.subtitle':
+    '挑一张整理好的业务宽表直接开始分析，无需关心底层数据来自哪个系统。',
+  'label.dataset.plaza.all-topics': '全部',
+  'label.dataset.plaza.favorites': '仅看收藏',
+  'label.dataset.plaza.favorite-add': '收藏 {title}',
+  'label.dataset.plaza.favorite-remove': '取消收藏 {title}',
+  'label.dataset.plaza.metrics': '常用指标',
+  'label.dataset.plaza.metric-count': '{count} 项指标',
+  'label.dataset.plaza.metric-count-one': '1 项指标',
+  'label.dataset.plaza.scoped': '权限范围内',
+  'label.dataset.plaza.masked': '部分字段已脱敏',
+  'label.dataset.plaza.explore': '进入分析',
+  'label.dataset.plaza.guide': '查看口径说明',
+  'label.dataset.plaza.guide-title': '口径说明 · {title}',
+  'label.dataset.plaza.guide-fields': '主要字段与口径说明',
+  'label.dataset.plaza.guide-open': '打开这张表开始分析',
+  'label.dataset.plaza.back': '数据广场',
+  'label.dataset.plaza.count': '显示 {shown} / {total} 张数据表',
+  'label.dataset.plaza.total': '共 {count} 张数据表',
+  'label.dataset.plaza.total-one': '共 1 张数据表',
   'label.dataset.none': '还没有数据集',
   'label.dataset.none-hint': '目录提供数据集之后，它就出现在这里。',
   'label.dataset.loading': '正在读取数据集…',

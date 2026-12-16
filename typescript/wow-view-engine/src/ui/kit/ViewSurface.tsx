@@ -366,12 +366,12 @@ function Surface({
   const inherited = useInheritedLocale();
   const language = locale ?? inherited;
   // The definition's words as this surface's wording says them.
-  const say = useSay(messages);
+  const catalogue = useMergedMessages(messages, locale);
+  const say = useSay(catalogue);
   // The language those words are in: the catalogue says which it is
   // (`label.language`), so a Chinese catalogue inside an English page is read
   // as Chinese (WCAG 3.1.2). A host that knows better — a translation that
   // did not set the key — passes `lang` itself, and that wins.
-  const catalogue = useMergedMessages(messages);
   const wordsIn = lang ?? catalogue['label.language'];
   // The names of reference ids, followed: a new context each time one
   // arrives, so every reading under the surface draws again.

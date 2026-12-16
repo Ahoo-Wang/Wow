@@ -201,7 +201,7 @@ export function ViewEngineProvider({
   const outerKeys = useCharacterKeys();
   const outerEngine = useContext(EngineContext);
   const engine = own ?? outerEngine;
-  const wording = useMergedMessages(messages);
+  const wording = useMergedMessages(messages, locale);
   const inherited = useInheritedLocale();
   // The words checked are the outermost provider's that names the engine
   // (`setText` is the engine's, not a subtree's), whatever order React runs

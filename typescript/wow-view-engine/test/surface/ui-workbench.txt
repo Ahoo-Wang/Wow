@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/ui/workbench — 74 names, from src/ui/workbench.ts.
+# @ahoo-wang/wow-view-engine/ui/workbench — 77 names, from src/ui/workbench.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ColorMode
@@ -7,7 +7,10 @@ type  DataViewKind
 value DataWorkbench
 type  DataWorkbenchProps
 type  DatasetBindingOptions
+value DatasetPlaza
+type  DatasetPlazaProps
 value DatasetWorkbench
+type  DatasetWorkbenchDefaultView
 type  DatasetWorkbenchProps
 value EditorBand
 type  EditorBandProps

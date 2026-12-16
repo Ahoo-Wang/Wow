@@ -55,8 +55,10 @@ export {
   DataWorkbench,
   type DataWorkbenchProps,
 } from './DataWorkbench.js';
+export { DatasetPlaza, type DatasetPlazaProps } from './DatasetPlaza.js';
 export {
   DatasetWorkbench,
+  type DatasetWorkbenchDefaultView,
   type DatasetWorkbenchProps,
 } from './DatasetWorkbench.js';
 export { ViewManager, type ViewManagerProps } from './manage/ViewManager.js';

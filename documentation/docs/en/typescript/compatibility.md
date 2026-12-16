@@ -153,6 +153,9 @@ The list is generated from the packages' sources, with the entry each is importe
 | `ViewSource.aggregate` | method | `@ahoo-wang/wow-view-engine` |
 | `WindowFunctionName` | type | `@ahoo-wang/wow-view-engine` |
 | `createWowViewApp` | function | `@ahoo-wang/wow-view-engine/ui` |
+| `DatasetPlaza` | function | `@ahoo-wang/wow-view-engine/ui` |
+| `DatasetPlazaProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
+| `DatasetWorkbenchDefaultView` | type | `@ahoo-wang/wow-view-engine/ui` |
 | `QuickAnalysis` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `QuickAnalysisProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `QuickDatasetProps` | interface | `@ahoo-wang/wow-view-engine/ui` |

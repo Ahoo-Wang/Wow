@@ -66,8 +66,10 @@ export {
 } from './DashboardWorkbench.js';
 // The standalone dataset view (D93, Wow D238 ⑨): datasets from one catalog or
 // several, picked and opened, and bound into a host's navigation.
+export { DatasetPlaza, type DatasetPlazaProps } from './DatasetPlaza.js';
 export {
   DatasetWorkbench,
+  type DatasetWorkbenchDefaultView,
   type DatasetWorkbenchProps,
 } from './DatasetWorkbench.js';
 export {

@@ -512,7 +512,8 @@ src/
       ownOutcomes.ts          — (internal) The outcomes the workbench's own commands left (`sent`, #8104): let go of as it switches away (`useLettingGo`, the workbench's `request`) or leaves (`abandonOwn`); one the manager sent through the view stays the manager row's
   ui/                         — Default look; may import every layer. Three tiers: `kit/` under every feature folder, the feature folders, and at the root only the `/ui` entry, the five shells and the host's own pieces
     DashboardWorkbench.tsx    — Default Dashboard workbench: no 「正在显示」 band (D27), the board's fixed scope handed to the filter bar, a finding about a filter or a panel said by its name
-    DatasetWorkbench.tsx      — The standalone dataset view (D93): a picker of the datasets served, from one catalog or several, over the `DataWorkbench` of the one open; the dataset and the view the host's to route
+    DatasetPlaza.tsx          — First-class Data Plaza discovery grid: topic filter pills, keyword search, persisted favorites, semantic KPI metric chips, access scope badges, and plain-language field guide dialog
+    DatasetWorkbench.tsx      — The standalone dataset view (D93): Data Plaza discovery grid paired with a compact searchable dataset switcher over `DataWorkbench`
     DataWorkbench.tsx         — The data workbench: one list of record and analysis views; `useWorkbench` + both parts + `WorkbenchShell`, joined (D18-1, D20)
     EmbeddedDashboard.tsx     — A saved board on a business page (D22), read and never written (D36): a tier (static, interactive), each filter adjustable, locked or hidden (`filterModes`) — the locked and hidden values the page's own and followed (`pageValues`), the reader's the host's address (`defaultFilters`/`onFiltersChange`, never a held one), every filter read as what it holds in the static tier — the filter bar, tabs and grid (`ReadBoard`), the title, panel-title, export and fill-the-screen switches
     EmbeddedView.tsx          — A saved record or analysis view on a business page (D22), never written (D36): a tier (static, interactive), the page's narrowing ANDed onto the view's own (`scopeFilter`), and the title, search, export, record detail, auto-refresh, fill-the-screen and 在工作台中打开 switches; a dashboard is `EmbeddedDashboard`'s
@@ -941,6 +942,9 @@ src/
       bindings.ts             — `bind`: a definition's behaviour in the host — `route`, `reading` (D60), its declared `actions` and its `slots`
       entityBindings.ts       — `bindEntity('context.aggregate', ...)`: entity-level routes, `'auto-state'` detail, typed command overrides, and chip renderers shared across datasets
       AutoStateDetail.tsx     — `buildAutoStateDetail`: live aggregate state section fetching `GET {actionsPath}/{field}/state?id=...&tenantId=...` through `DatasetActionsClient.readState`
+      DatasetFieldGuide.tsx   — Plain-language field, access-scope, and semantic metric glossary dialog for a dataset
+      DatasetPlazaCard.tsx    — Data Plaza card, discovery toolbar (topic pills, favorites toggle, search), and loading skeleton grid
+      DatasetSwitcher.tsx     — Searchable popover dataset switcher with zero-jargon titles, descriptions, topic grouping, keyboard navigation, and non-overlapping checkmark slot
       viewApp.ts              — `createWowViewApp`: one-stop L2 factory assembling `ViewEngine`, dataset directory discovery, tiered `ViewStore` with remote capability probe/fallback, and entity bindings
       RefreshControl.tsx      — Refresh now, and the auto-refresh cadence menu, as one split button
       ResultToolbar.tsx       — Selection, bulk slot, layout, columns, refresh

@@ -1,4 +1,4 @@
-# Message keys — 2284.
+# Message keys — 2309.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1257,13 +1257,38 @@ label.dataset.access.masked-column
 label.dataset.access.scoped
 label.dataset.access.scoped-and-masked
 label.dataset.loading
+label.dataset.no-match
+label.dataset.no-match-hint
 label.dataset.none
 label.dataset.none-hint
 label.dataset.picker
+label.dataset.plaza.all-topics
+label.dataset.plaza.back
+label.dataset.plaza.count
+label.dataset.plaza.explore
+label.dataset.plaza.favorite-add
+label.dataset.plaza.favorite-remove
+label.dataset.plaza.favorites
+label.dataset.plaza.guide
+label.dataset.plaza.guide-fields
+label.dataset.plaza.guide-open
+label.dataset.plaza.guide-title
+label.dataset.plaza.masked
+label.dataset.plaza.metric-count
+label.dataset.plaza.metric-count-one
+label.dataset.plaza.metrics
+label.dataset.plaza.scoped
+label.dataset.plaza.subtitle
+label.dataset.plaza.title
+label.dataset.plaza.total
+label.dataset.plaza.total-one
 label.dataset.refresh
+label.dataset.reset-filters
+label.dataset.search
 label.dataset.state-loading
 label.dataset.state-preview
 label.dataset.state-unavailable
+label.dataset.switcher
 label.dataset.view.detail
 label.dataset.view.overview
 label.date-diff-unit.day

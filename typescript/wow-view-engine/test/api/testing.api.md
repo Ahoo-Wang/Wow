@@ -881,6 +881,7 @@ interface FieldDefinition {
     deprecated?: {
         message?: string;
     };
+    description?: string;
     duration?: FieldDuration;
     elements?: FieldDefinition[];
     elementTitle?: string;

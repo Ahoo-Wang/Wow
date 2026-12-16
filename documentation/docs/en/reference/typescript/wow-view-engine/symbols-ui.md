@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/ui exports, generated from i
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/ui` exports — 166 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/ui` exports — 169 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
 
 ::: v-pre
 
@@ -42,7 +42,10 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 166 — with its kind and
 | `DataWorkbench` | function | The data workbench: one view list of record and analysis views, and the editor and result of whichever is open. | [Workbenches and Embeds](./components#api-DataWorkbench) |
 | `DataWorkbenchProps` | interface | — | [Workbenches and Embeds](./components#api-DataWorkbench) |
 | `DatasetBindingOptions` | interface | How `datasetBindings` binds each dataset served: the options of its binding, asked of each one. | — |
-| `DatasetWorkbench` | function | The standalone dataset view: a picker of the datasets served — from one catalog or several — over the workbench of the one open. | — |
+| `DatasetPlaza` | function | First-class Data Plaza component: business-friendly dataset discovery grid with topic filtering, keyword search, favorite starring, semantic metric chips, access-scope notices, and a plain-language field guide drawer. | — |
+| `DatasetPlazaProps` | interface | Props of `DatasetPlaza`: a business-friendly catalog of datasets ready to explore. | — |
+| `DatasetWorkbench` | function | The standalone dataset view: pairs the Data Plaza discovery grid with a compact searchable dataset switcher over `DataWorkbench`. | — |
+| `DatasetWorkbenchDefaultView` | type | Initial surface shown by `DatasetWorkbench` when multiple datasets exist and none is explicitly selected. | — |
 | `DatasetWorkbenchProps` | interface | A standalone dataset view's props: the datasets served, which one is open, and what `DataWorkbench` takes for it. | — |
 | `DisplayContext` | interface | Where a value is shown: the language, and the zone its times read in. | — |
 | `DisplayField` | interface | What a column knows about the field behind it. | — |
