@@ -1,0 +1,338 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  ToolJsonObject,
+  ToolSchemaObject,
+  WowTool,
+} from '@ahoo-wang/wow-client/dsl';
+import type { TextWords } from '../model/index.js';
+import type { AnalysisViewRuntime, ViewNavigation } from '../runtime/index.js';
+import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
+import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
+import { handleAnalysisDrillAction } from './exploreDrill.js';
+import { handleExportCsv, handleOpenAdHoc } from './exploreExport.js';
+import {
+  buildTextResolver,
+  isRecordObject,
+  resolveJsonText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
+import { resolveSurfaceOrError } from './wait.js';
+
+const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['action'],
+  properties: {
+    action: {
+      type: 'string',
+      enum: [
+        'drill_records',
+        'drill_to_records',
+        'focus_group',
+        'split_by',
+        'cross_dataset_drill',
+        'open_ad_hoc',
+        'open_view',
+        'navigate',
+        'back',
+        'to_dashboard',
+        'to_board',
+        'export_csv',
+      ],
+    },
+    targetId: { type: 'string' },
+    panelId: {
+      type: 'string',
+      description:
+        'Optional dashboard analysis panel ID when drilling from a dashboard.',
+    },
+    row: {
+      type: 'object',
+      description: 'Analysis result bucket row keyed by group alias.',
+    },
+    throughRow: {
+      type: 'object',
+      description: 'Optional end bucket row for time-span drill.',
+    },
+    splitField: {
+      type: 'string',
+      description: 'Target dimension field name when action=split_by.',
+    },
+    targetDefinitionId: {
+      type: 'string',
+      description:
+        'Target dataset/view definition ID for cross_dataset_drill or open_ad_hoc.',
+    },
+    adHoc: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'config'],
+      properties: {
+        title: { type: 'string', maxLength: 120 },
+        kind: { type: 'string', enum: ['record', 'analysis'] },
+        config: { type: 'object' },
+        showInWorkbench: { type: 'boolean' },
+      },
+    },
+    navigation: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        definitionId: { type: 'string' },
+        instanceId: { type: 'string' },
+        dashboardId: { type: 'string' },
+        tabId: { type: 'string' },
+        path: { type: 'string' },
+      },
+    },
+    export: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        scope: { type: 'string', enum: ['all', 'selected'] },
+        filename: { type: 'string', maxLength: 120 },
+        previewLines: { type: 'integer', minimum: 0, maximum: 20 },
+      },
+    },
+  },
+};
+
+export interface ExploreViewDeps {
+  readonly registry: ViewToolRegistry;
+  readonly textWords?: TextWords;
+  readonly maxOutputBytes?: number;
+}
+
+function resolveAnalysisRuntime(
+  entry: SurfaceRegistrationEntry,
+  panelId: string | undefined,
+): AnalysisViewRuntime | null {
+  if (entry.binding.kind === 'analysis') return entry.binding.runtime;
+  if (entry.binding.kind === 'dashboard' && panelId) {
+    const child = entry.binding.runtime.panelRuntime(panelId);
+    return child?.kind === 'analysis' ? (child as AnalysisViewRuntime) : null;
+  }
+  return null;
+}
+
+async function handleNavigationAction(
+  deps: ExploreViewDeps,
+  action: string,
+  targetId: string | undefined,
+  args: ToolJsonObject,
+): Promise<ToolJsonObject> {
+  const nav = isRecordObject(args.navigation) ? args.navigation : null;
+  if (!nav) {
+    return toolError(
+      'invalid_arguments',
+      `action="${action}" requires navigation options.`,
+    );
+  }
+  const hostCtx = deps.registry.getHostContext();
+  const resolvedSurface = deps.registry.resolveSurface(targetId);
+  const entry = resolvedSurface.status === 'ok' ? resolvedSurface.entry : null;
+  if (typeof nav.path === 'string' && hostCtx.router) {
+    hostCtx.router.go(nav.path);
+    return toToolJsonObject({ ok: true, action, navigatedTo: nav.path });
+  }
+  if (
+    typeof nav.instanceId === 'string' &&
+    typeof nav.definitionId === 'string' &&
+    entry?.binding.explore?.navigate
+  ) {
+    const target: ViewNavigation = {
+      kind: 'view',
+      definitionId: nav.definitionId,
+      instanceId: nav.instanceId,
+      scopeFilter: null,
+      filter: null,
+    };
+    entry.binding.explore.navigate(target);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      definitionId: nav.definitionId,
+      instanceId: nav.instanceId,
+    });
+  }
+  if (
+    typeof nav.dashboardId === 'string' &&
+    typeof nav.definitionId === 'string' &&
+    entry?.binding.explore?.navigate
+  ) {
+    const target: ViewNavigation = {
+      kind: 'dashboard',
+      definitionId: nav.definitionId,
+      instanceId: nav.dashboardId,
+      ...(typeof nav.tabId === 'string' ? { tab: nav.tabId } : {}),
+      filters: { values: {} },
+    };
+    entry.binding.explore.navigate(target);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      dashboardId: nav.dashboardId,
+    });
+  }
+  if (typeof nav.instanceId === 'string' && entry?.binding.switchView) {
+    const switched = await entry.binding.switchView(nav.instanceId);
+    return switched.ok
+      ? toToolJsonObject({
+          ok: true,
+          action,
+          instanceId: switched.instanceId,
+          title: switched.title,
+        })
+      : toolError(
+          switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',
+          switched.message,
+        );
+  }
+  return toolError(
+    'unsupported',
+    'No router or workbench navigation bridge is available for this target.',
+  );
+}
+
+/** Creates the `view_explore` read-only tool for drilling, splitting, cross-dataset drill, ad-hoc charts, navigation, and CSV export. */
+export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
+  const maxBytes = deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+
+  return {
+    name: 'view_explore',
+    title: 'Explore, Drill & Export Views',
+    description:
+      'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or export CSV with formula neutralization.',
+    domain: 'view',
+    safety: 'read',
+    parameters: VIEW_EXPLORE_SCHEMA,
+    execute: async (args, ctx) => {
+      if (ctx.signal.aborted) {
+        return toolError('aborted', 'View exploration was aborted.');
+      }
+      const action = typeof args.action === 'string' ? args.action : '';
+      const targetId =
+        typeof args.targetId === 'string' ? args.targetId : undefined;
+      const panelId =
+        typeof args.panelId === 'string' ? args.panelId : undefined;
+      const hostCtx = deps.registry.getHostContext();
+
+      if (action === 'open_ad_hoc') {
+        const adHoc = isRecordObject(args.adHoc) ? args.adHoc : null;
+        if (!adHoc || !isRecordObject(adHoc.config)) {
+          return toolError(
+            'invalid_arguments',
+            'action="open_ad_hoc" requires adHoc { kind, config }.',
+          );
+        }
+        const resolvedSurface = deps.registry.resolveSurface(targetId);
+        const entry =
+          resolvedSurface.status === 'ok' ? resolvedSurface.entry : null;
+        const engine = entry?.binding.engine ?? hostCtx.engine;
+        if (!engine) {
+          return toolError('not_found', 'No ViewEngine is available.');
+        }
+        const resolver = buildTextResolver(
+          entry?.binding.textWords ?? deps.textWords,
+          hostCtx.textWords,
+          engine,
+        );
+        const res = await handleOpenAdHoc(
+          engine,
+          entry,
+          typeof args.targetDefinitionId === 'string'
+            ? args.targetDefinitionId
+            : undefined,
+          adHoc,
+          ctx.signal,
+        );
+        return applyOutputBudget(
+          resolveJsonText(res, resolver) as ToolJsonObject,
+          maxBytes,
+        );
+      }
+
+      if (action === 'navigate' || action === 'open_view') {
+        return handleNavigationAction(deps, action, targetId, args);
+      }
+
+      const resolved = resolveSurfaceOrError(deps.registry, targetId);
+      if (!resolved.ok) return resolved.error;
+      const { entry } = resolved;
+      const resolver = buildTextResolver(
+        entry.binding.textWords ?? deps.textWords,
+        hostCtx.textWords,
+        entry.binding.engine,
+      );
+
+      if (action === 'back') {
+        if (!entry.binding.explore?.canBack || !entry.binding.explore.back) {
+          return toolError(
+            'unsupported',
+            'No previous view exists in the workbench navigation stack.',
+          );
+        }
+        entry.binding.explore.back();
+        return toToolJsonObject({ ok: true, action: 'back' });
+      }
+
+      if (action === 'to_dashboard' || action === 'to_board') {
+        if (
+          !entry.binding.explore?.canReturnToDashboard ||
+          !entry.binding.explore.toDashboard
+        ) {
+          return toolError(
+            'unsupported',
+            'Current view was not opened from a dashboard.',
+          );
+        }
+        entry.binding.explore.toDashboard();
+        return toToolJsonObject({ ok: true, action: 'to_dashboard' });
+      }
+
+      if (action === 'export_csv') {
+        const exportArg = isRecordObject(args.export) ? args.export : null;
+        const res = await handleExportCsv(
+          entry,
+          panelId,
+          exportArg,
+          resolver,
+          ctx.signal,
+        );
+        return applyOutputBudget(
+          resolveJsonText(res, resolver) as ToolJsonObject,
+          maxBytes,
+        );
+      }
+
+      const analysisRuntime = resolveAnalysisRuntime(entry, panelId);
+      if (!analysisRuntime) {
+        return toolError(
+          'kind_mismatch',
+          `action="${action}" requires an analysis surface or dashboard analysis panelId.`,
+        );
+      }
+      return handleAnalysisDrillAction(
+        entry,
+        analysisRuntime,
+        action,
+        args,
+        resolver,
+        maxBytes,
+      );
+    },
+  };
+}

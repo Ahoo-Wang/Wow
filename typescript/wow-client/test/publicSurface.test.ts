@@ -43,6 +43,7 @@ const LISTS: Record<Entry, string> = {
   '@ahoo-wang/wow-client/errors': 'surface/errors.txt',
   '@ahoo-wang/wow-client/testing': 'surface/testing.txt',
   '@ahoo-wang/wow-client/routes': 'surface/routes.txt',
+  '@ahoo-wang/wow-client/tools': 'surface/tools.txt',
 };
 
 /** One entry's list as the file holds it: a heading, then `kind name`. */

@@ -434,6 +434,41 @@ src/
     localStorageSnapshot.ts   — `localStorageSnapshot(key)`: its snapshot in `localStorage` for development and single-user hosts — a refused write fails, tabs merge by revision or conflict, a `storage` event reloads
     ViewStore.ts              — The only port a backend must satisfy: eight methods and the optional `changeAudience`
     index.ts                  — Persistence is one port with eight methods
+  tools/                      — Headless AI tool registry and framework-neutral view/form tools (`/tools`); free of React and DOM
+    actionPlan.ts             — Policy validation, target row resolution, and availability checks preparing execution plans for `view_run_action`
+    budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
+    catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
+    catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
+    controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
+    controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
+    exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
+    exploreExport.ts          — Formula-neutralized CSV export and ad-hoc view execution helpers delegated by `view_explore`
+    exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and CSV export
+    index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
+    insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
+    inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
+    inspectDashboard.ts       — Dashboard surface inspector returning tabs, global filters, fixed scope, time grouping, panels, and single-panel drill-in
+    inspectForm.ts            — `form_inspect` tool inspecting open command and action forms with secret redaction and accurate `hasValue` reporting
+    inspectRecord.ts          — Record surface inspector building paging, summaries, kanban lanes, redacted rows, detail, and action summaries
+    inspectRecordActions.ts   — Record action eligibility and refusal-reason summary helpers for `view_inspect`
+    inspectTypes.ts           — Polymorphic `view_inspect` output contracts for record, analysis, and dashboard surfaces
+    inspectView.ts            — Polymorphic `view_inspect` tool covering record, analysis, and dashboard surfaces with action disabled reasons
+    lookupDashboard.ts        — Dashboard global filter option and value-candidate lookup helper delegated by `field_lookup_values`
+    lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, and form option search
+    manageView.ts             — Fail-closed `view_manage` tool with static user confirmation, permission checks, and anti-TOCTOU snapshots
+    manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
+    prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
+    queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
+    queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`
+    queryView.ts              — Polymorphic `view_query` tool for record and analysis queries preserving locked scope filters and leave guards
+    redact.ts                 — Sensitive field redaction honoring field sensitivity metadata, secret form inputs, and key heuristics
+    registry.ts               — `createViewToolRegistry` managing role-prioritized surface resolution, focus timestamps, and LIFO form stacks
+    runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
+    snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
+    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and anti-TOCTOU session checks
+    text.ts                   — Marked text key localization, sort direction normalization, JSON sanitization, and structured tool error builders
+    types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
+    wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
   testing/                    — The `/testing` entry (D65): an in-memory `ViewSource` with Wow's query semantics, `admit` (host-integration.md 6), `resolveNavigation` (host-integration.md 4) and `actionHarness` (host-integration.md 6), for a host's tests — imports `model`, the `runtime/source` type, `runtime/admission`, `runtime/routes` and `runtime/actions`
     index.ts                  — Entry — `memorySource`, `matches`, `MemorySourceOptions`, each named
     actions.ts                — `actionHarness`: a host's declared actions read by the engine's own rules without a screen — where each is offered, a record's state and reason, a selection's split, what a press asks, the form, when a record flips, and `run` as the engine sends it
@@ -466,6 +501,8 @@ src/
     actionFieldOptions.ts     — `useActionFieldOptions`: resolves `ActionFormField.optionsFor` per pending dialog opening (sync or async with `AbortSignal`, retry and stale selection pruning, UI-38)
     useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
+    pendingActionForm.ts      — Internal `FormToolHandle` factory bridging `RecordActionsController.pending` forms, dynamic `optionsFor`, validation, prefill, and confirmation
+    toolRegistry.ts           — React context and StrictMode-safe hooks registering mounted workbenches, dashboards, surfaces, and pending action forms into a `ViewToolRegistry`
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)
     useReferenceLabels.ts     — `useReferenceLabels`: the version of what reference ids read as (`ViewRuntime.labels`, D354), followed so a reader draws again as names arrive
     referenceNames.ts         — A filter's reference items stored as their bare id, named from the engine's cache before a pill describes them (`namedReferences`, `useReferenceNamer`)

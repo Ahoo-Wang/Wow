@@ -326,8 +326,10 @@ test('the compatibility page lists the packages’ experimental declarations by 
     [],
   );
   const experimental = experimentalOf(declarations);
+  const experimentalNamed = new Set(
+    experimental.map(({ name, entry }) => `${entry} ${name}`),
+  );
   // Track 1 (aggregation protocol) and Track 2 (datasets, query schema, view-engine analysis) graduated to stable in 10.0.0.
-  assert.deepEqual(experimental, []);
   const allNamed = new Set(
     declarations.map(({ name, entry }) => `${entry} ${name}`),
   );
@@ -351,12 +353,22 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-view-engine/ui DatasetWorkbench',
     '@ahoo-wang/wow-view-engine/ui DatasetWorkbenchDefaultView',
     '@ahoo-wang/wow-view-store datasetCatalogOf',
-  ])
+  ]) {
     assert.ok(allNamed.has(graduated), graduated);
+    assert.ok(!experimentalNamed.has(graduated), graduated);
+  }
+  for (const expectedExperimental of [
+    '@ahoo-wang/wow-client/tools createWowCatalogProvider',
+    '@ahoo-wang/wow-client/tools createWowClientTools',
+  ])
+    assert.ok(
+      experimentalNamed.has(expectedExperimental),
+      expectedExperimental,
+    );
   const emptyPage = withExperimental(
     `# Page\n\n${BEGIN}\nstale\n${END}\n\nAfter.\n`,
     'en',
-    experimental,
+    [],
     'page.md',
   );
   assert.match(emptyPage, /No declaration is experimental\./);
@@ -365,25 +377,19 @@ test('the compatibility page lists the packages’ experimental declarations by 
   const emptyZhPage = withExperimental(
     `# 页面\n\n${BEGIN}\nstale\n${END}\n\n后文。\n`,
     'zh',
-    experimental,
+    [],
     'page.md',
   );
   assert.match(emptyZhPage, /没有实验性的声明。/);
   const samplePage = withExperimental(
     `# Page\n\n${BEGIN}\nstale\n${END}\n\nAfter.\n`,
     'en',
-    [
-      {
-        name: 'PreviewClient',
-        kind: 'class',
-        entry: '@ahoo-wang/wow-client',
-      },
-    ],
+    experimental,
     'page.md',
   );
   assert.match(
     samplePage,
-    /\| `PreviewClient` \| class \| `@ahoo-wang\/wow-client` \|/,
+    /\| `createWowClientTools` \| function \| `@ahoo-wang\/wow-client\/tools` \|/,
   );
   assert.doesNotMatch(samplePage, /stale/);
   assert.match(samplePage, /After\.\n$/);

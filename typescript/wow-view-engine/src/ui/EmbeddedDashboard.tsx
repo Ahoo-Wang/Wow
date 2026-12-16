@@ -12,7 +12,14 @@
  */
 
 import { BOARD_INSET } from './dashboard/gridBlocks.js';
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
 import type { DashboardFilters, Issue, ViewKind } from '../model/index.js';
 import { admitFilters } from '../dashboard/index.js';
 import type { FilterSummaryItem } from '../filter/index.js';
@@ -27,8 +34,11 @@ import {
   useFilterEditor,
   type DashboardController,
   useOpenView,
+  useRegisterDashboard,
+  useToolRegistry,
   useViewRuntime,
 } from '../react/index.js';
+import type { DashboardSurfaceBinding } from '../tools/types.js';
 import { Alert, AlertDescription, AlertTitle } from './components/alert.js';
 import type { PanelHeadingLevel } from './dashboard/DashboardPanelCard.js';
 import { SurfaceAnnouncer, useAnnouncer } from './kit/Announcer.js';
@@ -257,6 +267,22 @@ function EmbeddedBoard({
   const runtime = opened as DashboardRuntime;
   const state = useViewRuntime(runtime);
   const dashboard = useDashboard(runtime);
+  const toolRegistry = useToolRegistry();
+  const surfaceUid = useId();
+  const engineForTools = props.engine;
+  const dashboardBinding = useMemo<DashboardSurfaceBinding | null>(() => {
+    if (!toolRegistry || !engineForTools) return null;
+    return {
+      kind: 'dashboard',
+      targetId: `embed-dashboard:${runtime.definition.id}:${surfaceUid}`,
+      surfaceRole: 'embed',
+      editable: false,
+      engine: engineForTools,
+      runtime,
+      ...(props.messages ? { textWords: props.messages } : {}),
+    };
+  }, [toolRegistry, engineForTools, runtime, surfaceUid, props.messages]);
+  useRegisterDashboard(dashboardBinding, toolRegistry);
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
   const today = useReadingDay(

@@ -46,6 +46,7 @@ const LAYERS = [
   'capabilities',
   'runtime',
   'store',
+  'tools',
   'react',
   'ui',
   'testing',
@@ -71,6 +72,16 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'store',
   ],
   store: ['model'],
+  tools: [
+    'model',
+    'filter',
+    'record',
+    'analysis',
+    'dashboard',
+    'capabilities',
+    'runtime',
+    'store',
+  ],
   react: [
     'model',
     'filter',
@@ -79,6 +90,7 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'dashboard',
     'runtime',
     'store',
+    'tools',
   ],
   // Everything but the router adapter, whose peer `/ui` must never load.
   ui: LAYERS.filter(layer => layer !== 'react-router'),
@@ -105,6 +117,7 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
  */
 const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
   runtime: { store: 'store/ViewStore' },
+  react: { tools: 'tools/types' },
   testing: { runtime: 'runtime/source' },
   'react-router': { runtime: 'runtime/routes' },
 };
@@ -136,6 +149,7 @@ const HEADLESS: readonly Location[] = [
   'capabilities',
   'runtime',
   'store',
+  'tools',
 ];
 
 /**
@@ -278,6 +292,8 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
     'analysis',
     'capabilities',
     'runtime',
+    'tools',
+    'react',
     'ui',
     'testing',
   ],
@@ -479,6 +495,7 @@ function importsOf(file: ts.SourceFile): Import[] {
 const SELF_ENTRIES: Record<string, string> = {
   '.': 'index.ts',
   './react': 'react',
+  './tools': 'tools',
   './ui': 'ui',
   './ui/embed': 'ui',
   './ui/workbench': 'ui',
@@ -638,6 +655,7 @@ describe('architecture', () => {
       join('ui', 'workbench.ts'),
       join('ui', 'dashboard.ts'),
       join('react', 'index.ts'),
+      join('tools', 'index.ts'),
       join('testing', 'index.ts'),
       join('react-router', 'index.ts'),
     ];

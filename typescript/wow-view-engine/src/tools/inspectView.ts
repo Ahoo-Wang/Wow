@@ -1,0 +1,358 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  ToolJsonObject,
+  ToolSchemaObject,
+  WowTool,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  isSystemInstanceId,
+  type DataViewConfig,
+  type RecordKey,
+  type TextResolver,
+  type TextWords,
+} from '../model/index.js';
+import type {
+  AnalysisViewRuntime,
+  RecordViewRuntime,
+  ViewRuntime,
+} from '../runtime/index.js';
+import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
+import type { ViewInspectBase } from './inspectTypes.js';
+import {
+  applyOutputBudget,
+  DEFAULT_MAX_OUTPUT_BYTES,
+  type BudgetShrinkStep,
+} from './budget.js';
+import { buildAnalysisInspect } from './inspectAnalysis.js';
+import { buildDashboardInspect } from './inspectDashboard.js';
+import { buildRecordInspect } from './inspectRecord.js';
+import { buildTextResolver, resolveText, toolError } from './text.js';
+import { resolveSurfaceOrError } from './wait.js';
+
+const DEFAULT_ROW_LIMIT = 20;
+const MAX_ROW_LIMIT = 50;
+
+const DEFAULT_INCLUDE = [
+  'views',
+  'schema',
+  'data',
+  'insights',
+  'actions',
+  'panels',
+  'detail',
+] as const;
+
+const VIEW_INSPECT_SCHEMA: ToolSchemaObject = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    targetId: {
+      type: 'string',
+      description:
+        'Optional target surface ID; omitted resolves by role and focus priority.',
+    },
+    panelId: {
+      type: 'string',
+      description:
+        'Optional dashboard data panel ID to drill into its record or analysis state.',
+    },
+    include: {
+      type: 'array',
+      items: {
+        type: 'string',
+        enum: [
+          'views',
+          'schema',
+          'data',
+          'insights',
+          'actions',
+          'panels',
+          'detail',
+        ],
+      },
+      description:
+        'Optional sections to include; all core sections are included by default within the 24 KB soft budget.',
+    },
+    rowLimit: {
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_ROW_LIMIT,
+      description: 'Maximum record or analysis rows returned; defaults to 20.',
+    },
+    actionRowKeys: {
+      type: 'array',
+      maxItems: 10,
+      items: { type: ['string', 'number'] },
+      description:
+        'Optional row keys to evaluate row-level actions and disabledReason for.',
+    },
+  },
+};
+
+export interface InspectViewDeps {
+  readonly registry: ViewToolRegistry;
+  readonly textWords?: TextWords;
+  readonly maxOutputBytes?: number;
+}
+
+function buildInspectBase(
+  registry: ViewToolRegistry,
+  entry: SurfaceRegistrationEntry,
+  include: ReadonlySet<string>,
+  resolver: TextResolver,
+): ViewInspectBase {
+  const snapshot = registry.getSnapshot();
+  const runtime = entry.binding.runtime;
+  const runtimeState = runtime.getSnapshot();
+  const targets = snapshot.surfaces.map(surface => ({
+    targetId: surface.targetId,
+    kind: surface.binding.kind,
+    definitionId: surface.binding.runtime.definition.id,
+    title: resolveText(
+      surface.binding.title ?? surface.binding.runtime.getSnapshot().title,
+      resolver,
+    ),
+    surfaceRole: surface.binding.surfaceRole,
+    active: surface.targetId === entry.targetId,
+  }));
+
+  const currentInstanceId = runtimeState.saved?.id ?? null;
+  const views =
+    include.has('views') && entry.binding.listViews
+      ? entry.binding.listViews().map(summary => ({
+          id: summary.id,
+          title: resolveText(summary.title, resolver),
+          scope: summary.scope,
+          isSystem:
+            isSystemInstanceId(summary.id) || summary.scope === 'system',
+          isDefault: false,
+          isCurrent: summary.id === currentInstanceId,
+        }))
+      : undefined;
+
+  const page = entry.binding.pageContext?.();
+  return {
+    ok: true,
+    targets,
+    target: {
+      targetId: entry.targetId,
+      kind: entry.binding.kind,
+      runtimeId: runtime.id,
+      definitionId: runtime.definition.id,
+      title: resolveText(entry.binding.title ?? runtimeState.title, resolver),
+      surfaceRole: entry.binding.surfaceRole,
+      instanceId: currentInstanceId,
+      dirty: runtimeState.dirty,
+      ...(page ? { page } : {}),
+    },
+    ...(views ? { views } : {}),
+    outputTruncated: false,
+  };
+}
+
+const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
+  current => {
+    if (!current.rows || typeof current.rows !== 'object') return null;
+    const rowsObj = current.rows as ToolJsonObject;
+    const items = Array.isArray(rowsObj.items) ? rowsObj.items : [];
+    if (items.length <= 5) return null;
+    const nextItems = items.slice(0, Math.max(5, Math.floor(items.length / 2)));
+    return {
+      ...current,
+      rows: {
+        ...rowsObj,
+        items: nextItems,
+        returnedCount: nextItems.length,
+        truncated: true,
+      },
+    };
+  },
+  current => {
+    if (!current.result || typeof current.result !== 'object') return null;
+    const resObj = current.result as ToolJsonObject;
+    const rows = Array.isArray(resObj.rows) ? resObj.rows : [];
+    if (rows.length <= 5) return null;
+    const nextRows = rows.slice(0, Math.max(5, Math.floor(rows.length / 2)));
+    return {
+      ...current,
+      result: {
+        ...resObj,
+        rows: nextRows,
+        rowCount: nextRows.length,
+        truncated: true,
+      },
+    };
+  },
+  current => {
+    if (!current.fields) return null;
+    const next = { ...current };
+    delete next.fields;
+    return next;
+  },
+  current => {
+    if (!current.fieldOptions) return null;
+    const next = { ...current };
+    delete next.fieldOptions;
+    return next;
+  },
+];
+
+/** Creates the polymorphic `view_inspect` read-only tool covering record, analysis, and dashboard surfaces. */
+export function createViewInspectTool(deps: InspectViewDeps): WowTool {
+  const maxBytes = deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+
+  return {
+    name: 'view_inspect',
+    title: 'Inspect Active View',
+    description:
+      'Inspect the active record table/cards/kanban, analysis chart/table, or dashboard (and optionally a specific dashboard panelId). Returns schema, filters, paging, rows, structured chart insights, and action disabledReason within a 24 KB budget.',
+    domain: 'view',
+    safety: 'read',
+    parameters: VIEW_INSPECT_SCHEMA,
+    execute: (args, ctx) => {
+      if (ctx.signal.aborted) {
+        return toolError('aborted', 'View inspection was aborted.');
+      }
+      const targetId =
+        typeof args.targetId === 'string' ? args.targetId : undefined;
+      const panelId =
+        typeof args.panelId === 'string' ? args.panelId : undefined;
+      const rowLimit = Math.min(
+        MAX_ROW_LIMIT,
+        Math.max(
+          0,
+          typeof args.rowLimit === 'number'
+            ? Math.floor(args.rowLimit)
+            : DEFAULT_ROW_LIMIT,
+        ),
+      );
+      const include = new Set<string>(
+        Array.isArray(args.include) && args.include.length > 0
+          ? args.include.filter(
+              (item): item is string => typeof item === 'string',
+            )
+          : DEFAULT_INCLUDE,
+      );
+      const actionRowKeys = Array.isArray(args.actionRowKeys)
+        ? args.actionRowKeys.filter(
+            (key): key is RecordKey =>
+              typeof key === 'string' || typeof key === 'number',
+          )
+        : undefined;
+
+      const resolved = resolveSurfaceOrError(deps.registry, targetId);
+      if (!resolved.ok) return resolved.error;
+      const { entry } = resolved;
+      const hostWords = deps.registry.getHostContext().textWords;
+      const resolver = buildTextResolver(
+        entry.binding.textWords ?? deps.textWords,
+        hostWords,
+        entry.binding.engine,
+      );
+      const base = buildInspectBase(deps.registry, entry, include, resolver);
+
+      if (entry.binding.kind === 'record') {
+        const out = buildRecordInspect({
+          base,
+          runtime: entry.binding.runtime,
+          declaredActions: entry.binding.declaredActions,
+          actionProvider: entry.binding.actionProvider,
+          detail: entry.binding.detail,
+          include,
+          rowLimit,
+          actionRowKeys,
+          resolver,
+        });
+        return applyOutputBudget(
+          out as unknown as ToolJsonObject,
+          maxBytes,
+          INSPECT_SHRINK_STEPS,
+        );
+      }
+
+      if (entry.binding.kind === 'analysis') {
+        const out = buildAnalysisInspect({
+          base,
+          runtime: entry.binding.runtime,
+          include,
+          rowLimit,
+          resolver,
+        });
+        return applyOutputBudget(
+          out as unknown as ToolJsonObject,
+          maxBytes,
+          INSPECT_SHRINK_STEPS,
+        );
+      }
+
+      const inspectPanelRuntime = (
+        id: string,
+        childRuntime: ViewRuntime<DataViewConfig>,
+        panelRows: number,
+      ): ToolJsonObject => {
+        const childState = childRuntime.getSnapshot();
+        const childBase: ViewInspectBase = {
+          ok: true,
+          targets: [],
+          target: {
+            targetId: `${entry.targetId}#${id}`,
+            kind: childRuntime.kind,
+            runtimeId: childRuntime.id,
+            definitionId: childRuntime.definition.id,
+            title: resolveText(childState.title, resolver),
+            surfaceRole: entry.binding.surfaceRole,
+            instanceId: childState.saved?.id ?? null,
+            dirty: childState.dirty,
+          },
+          outputTruncated: false,
+        };
+        const raw =
+          childRuntime.kind === 'record'
+            ? (buildRecordInspect({
+                base: childBase,
+                runtime: childRuntime as RecordViewRuntime,
+                include,
+                rowLimit: panelRows,
+                resolver,
+              }) as unknown as ToolJsonObject)
+            : (buildAnalysisInspect({
+                base: childBase,
+                runtime: childRuntime as AnalysisViewRuntime,
+                include,
+                rowLimit: panelRows,
+                resolver,
+              }) as unknown as ToolJsonObject);
+        const withoutTargets = { ...raw };
+        delete withoutTargets.targets;
+        return withoutTargets;
+      };
+
+      const out = buildDashboardInspect({
+        base,
+        binding: entry.binding,
+        include,
+        panelId,
+        rowLimit,
+        resolver,
+        inspectPanelRuntime,
+      });
+      return applyOutputBudget(
+        out as unknown as ToolJsonObject,
+        maxBytes,
+        INSPECT_SHRINK_STEPS,
+      );
+    },
+  };
+}

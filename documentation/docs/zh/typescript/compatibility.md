@@ -58,7 +58,18 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 <!-- experimental:begin -->
 <!-- 由 .github/scripts/docs-reference.mjs 依据各包的源码生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
 
-没有实验性的声明。
+| 声明 | 种类 | 入口 |
+| --- | --- | --- |
+| `createWowCatalogProvider` | function | `@ahoo-wang/wow-client/tools` |
+| `createWowClientTools` | function | `@ahoo-wang/wow-client/tools` |
+| `CreateWowClientToolsOptions` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowAggregateOutput` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowCatalogAccessSubject` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowCatalogDegradedItem` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowCatalogProviderOptions` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowModelTarget` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowQueryOutput` | interface | `@ahoo-wang/wow-client/tools` |
+| `WowVisualSuggestion` | interface | `@ahoo-wang/wow-client/tools` |
 
 <!-- experimental:end -->
 

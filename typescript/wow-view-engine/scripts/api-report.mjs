@@ -61,6 +61,7 @@ const update = process.argv.includes('-u');
 const ENTRIES = {
   'dist/index.d.ts': 'root',
   'dist/react/index.d.ts': 'react',
+  'dist/tools/index.d.ts': 'tools',
   'dist/ui/index.d.ts': 'ui',
   'dist/ui/embed.d.ts': 'ui-embed',
   'dist/ui/workbench.d.ts': 'ui-workbench',

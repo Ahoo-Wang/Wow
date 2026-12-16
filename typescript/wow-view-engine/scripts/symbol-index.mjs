@@ -38,6 +38,10 @@ export const INDEX_PAGES = {
     entry: '@ahoo-wang/wow-view-engine/react',
     page: 'symbols-react.md',
   },
+  tools: {
+    entry: '@ahoo-wang/wow-view-engine/tools',
+    page: 'symbols-tools.md',
+  },
   ui: { entry: '@ahoo-wang/wow-view-engine/ui', page: 'symbols-ui.md' },
   testing: {
     entry: '@ahoo-wang/wow-view-engine/testing',

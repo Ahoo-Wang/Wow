@@ -1,0 +1,22 @@
+# @ahoo-wang/wow-client/tools — 19 names, from src/tools.ts.
+# Written by test/publicSurface.test.ts; a change here is a change to
+# the public surface.
+type  CreateWowClientToolsOptions
+type  WowAggregateOutput
+type  WowCatalogAccessSubject
+type  WowCatalogDegradedItem
+type  WowCatalogProviderOptions
+type  WowCommandExecuteOutput
+type  WowCommandExecutionContext
+type  WowCommandPolicy
+type  WowModelTarget
+type  WowQueryLimits
+type  WowQueryMode
+type  WowQueryOutput
+type  WowRoutePolicy
+type  WowServiceEndpoint
+type  WowServiceRouteOutput
+type  WowToolErrorOutput
+type  WowVisualSuggestion
+value createWowCatalogProvider
+value createWowClientTools

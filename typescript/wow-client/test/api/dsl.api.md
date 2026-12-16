@@ -266,6 +266,30 @@ export type CollectionFilter<FIELDS extends string = string> = {
 };
 
 // @public
+export interface CommandFormOpener {
+    canOpen(command: string): boolean;
+    open(input: CommandFormOpenInput): Promise<CommandFormOpenResult>;
+}
+
+// @public
+export interface CommandFormOpenInput {
+    readonly aggregateId?: string;
+    readonly command: string;
+    readonly initialValues?: ToolJsonObject;
+    readonly signal?: AbortSignal;
+}
+
+// @public
+export type CommandFormOpenResult = {
+    readonly ok: true;
+    readonly formId: string;
+    readonly title: string;
+} | {
+    readonly ok: false;
+    readonly message: string;
+};
+
+// @public
 export type ComparableFilterLiteral = Exclude<FilterLiteral, null>;
 
 // @public
@@ -1605,6 +1629,62 @@ export const TimeUnit: {
 export type TimeUnit = (typeof TimeUnit)[keyof typeof TimeUnit];
 
 // @public
+export interface ToolCallContext {
+    readonly callId?: string;
+    readonly confirmedAt?: number;
+    readonly conversationId?: string | null;
+    readonly signal: AbortSignal;
+    readonly turnId?: string;
+}
+
+// @public
+export interface ToolConfirmationLine {
+    readonly label?: string;
+    readonly value: string;
+}
+
+// @public
+export interface ToolConfirmationPrompt {
+    readonly allowLabel?: string;
+    readonly denyLabel?: string;
+    readonly lines: readonly ToolConfirmationLine[];
+    readonly note?: string;
+    readonly title: string;
+    readonly tone?: 'default' | 'danger';
+}
+
+// @public
+export type ToolConfirmDecision = boolean | {
+    readonly allowed: boolean;
+    readonly reason?: string;
+};
+
+// @public
+export type ToolJsonArray = readonly ToolJsonValue[];
+
+// @public
+export type ToolJsonObject = {
+    readonly [key: string]: ToolJsonValue;
+};
+
+// @public
+export type ToolJsonValue = string | number | boolean | null | ToolJsonArray | ToolJsonObject;
+
+// @public
+export interface ToolPrecheckContext {
+    readonly signal?: AbortSignal;
+}
+
+// @public
+export type ToolProfile = 'readonly' | 'analyst' | 'operator' | 'full';
+
+// @public
+export type ToolSafety = 'read' | 'draft' | 'write';
+
+// @public
+export type ToolSchemaObject = ToolJsonObject;
+
+// @public
 export type TotalMode = 'exact' | 'bounded' | 'none';
 
 // @public
@@ -1624,6 +1704,75 @@ export const WindowFunction: {
 
 // @public
 export type WindowFunction = (typeof WindowFunction)[keyof typeof WindowFunction];
+
+// @public
+export interface WowCatalogDescribeCommandInput {
+    readonly command: string;
+    readonly service?: string;
+    readonly signal?: AbortSignal;
+}
+
+// @public
+export interface WowCatalogDescribeModelInput {
+    readonly context: string;
+    readonly kind: WowCatalogModelKind;
+    readonly name: string;
+    readonly service?: string;
+    readonly signal?: AbortSignal;
+}
+
+// @public
+export interface WowCatalogListInput {
+    readonly context?: string;
+    readonly keyword?: string;
+    readonly limit?: number;
+    readonly scope?: WowCatalogScope;
+    readonly service?: string;
+    readonly signal?: AbortSignal;
+    readonly tag?: string;
+}
+
+// @public
+export interface WowCatalogListRoutesInput {
+    readonly context?: string;
+    readonly service?: string;
+    readonly signal?: AbortSignal;
+}
+
+// @public
+export type WowCatalogModelKind = 'snapshot' | 'events' | 'dataset';
+
+// @public
+export interface WowCatalogProvider {
+    describeCommand(input: WowCatalogDescribeCommandInput): Promise<ToolJsonObject>;
+    describeModel(input: WowCatalogDescribeModelInput): Promise<ToolJsonObject>;
+    listCatalog(input: WowCatalogListInput): Promise<ToolJsonObject>;
+    listRoutes(input: WowCatalogListRoutesInput): Promise<ToolJsonObject>;
+}
+
+// @public
+export type WowCatalogScope = 'contexts' | 'aggregates' | 'commands' | 'datasets' | 'routes' | 'all';
+
+// @public
+export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
+    readonly confirm?: 'user';
+    readonly confirmation?: (args: Args, ctx: ToolCallContext) => ToolConfirmationPrompt | Promise<ToolConfirmationPrompt>;
+    readonly description: string;
+    readonly domain: WowToolDomain;
+    readonly execute: (args: Args, ctx: ToolCallContext) => Promise<ToolJsonValue> | ToolJsonValue;
+    readonly name: string;
+    readonly parameters: ToolSchemaObject;
+    readonly precheck?: (args: Args, ctx?: ToolPrecheckContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
+    readonly safety: ToolSafety;
+    readonly timeoutMs?: number;
+    readonly title: string;
+}
+
+// @public
+export type WowToolDomain = 'catalog' | 'view' | 'form' | 'wow';
+
+// @public
+export type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
 
 // (No @packageDocumentation comment for this package)
 

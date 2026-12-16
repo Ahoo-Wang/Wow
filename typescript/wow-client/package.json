@@ -57,6 +57,11 @@
       "import": "./dist/routes.es.js",
       "default": "./dist/routes.es.js"
     },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "import": "./dist/tools.es.js",
+      "default": "./dist/tools.es.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

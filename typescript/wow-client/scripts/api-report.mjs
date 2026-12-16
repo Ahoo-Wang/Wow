@@ -59,6 +59,7 @@ const ENTRIES = {
   'dist/errors.d.ts': 'errors',
   'dist/testing.d.ts': 'testing',
   'dist/routes.d.ts': 'routes',
+  'dist/tools.d.ts': 'tools',
 };
 
 /** Report name → the entry it reports and its symbol index page. */
@@ -76,6 +77,10 @@ const PAGES = {
   routes: {
     entry: '@ahoo-wang/wow-client/routes',
     page: 'symbols-routes.md',
+  },
+  tools: {
+    entry: '@ahoo-wang/wow-client/tools',
+    page: 'symbols-tools.md',
   },
 };
 

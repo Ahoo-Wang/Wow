@@ -13,6 +13,7 @@
 
 import {
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -28,7 +29,18 @@ import type {
   ViewHandOver,
   ViewNavigation,
 } from '../runtime/index.js';
-import { useWorkbench } from '../react/index.js';
+import {
+  useRegisterWorkbench,
+  useToolRegistry,
+  useWorkbench,
+  type WorkbenchController,
+} from '../react/index.js';
+import type {
+  AnalysisSurfaceBinding,
+  RecordDetailBridge,
+  RecordSurfaceBinding,
+  WorkbenchSwitchResult,
+} from '../tools/types.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import {
   useAddressedHandOver,
@@ -401,6 +413,16 @@ function DataWorkbenchSurface({
   useLayoutEffect(() => {
     if (savedId !== null) lastSavedIdRef.current = savedId;
   }, [savedId]);
+  const detailBridgeRef = useRef<RecordDetailBridge | null>(null);
+  useDataWorkbenchToolRegistration({
+    engine,
+    definitionId,
+    workbench,
+    wording,
+    onNavigate,
+    record,
+    detailBridgeRef,
+  });
   useAddressedViewState({
     enabled: stateInAddress ?? hostViewsInAddress,
     runtime,
@@ -421,6 +443,7 @@ function DataWorkbenchSurface({
       editorOpen={editorOpen}
       onEditorOpenChange={onEditorOpenChange}
       onRenderFailure={onRenderFailure}
+      detailBridgeRef={detailBridgeRef}
       {...record}
     >
       {recordParts => (
@@ -473,4 +496,134 @@ function DataWorkbenchSurface({
       {view}
     </FailureSink>
   );
+}
+
+function useDataWorkbenchToolRegistration({
+  engine,
+  definitionId,
+  workbench,
+  wording,
+  onNavigate,
+  record,
+  detailBridgeRef,
+}: {
+  engine: ViewEngine;
+  definitionId: string;
+  workbench: WorkbenchController;
+  wording: ViewMessages | undefined;
+  onNavigate: ((to: ViewNavigation) => void) | undefined;
+  record: RecordViewOptions | undefined;
+  detailBridgeRef: { readonly current: RecordDetailBridge | null };
+}): void {
+  const toolRegistry = useToolRegistry();
+  const uid = useId();
+  const { runtime } = workbench;
+  const binding = useMemo<
+    RecordSurfaceBinding | AnalysisSurfaceBinding | null
+  >(() => {
+    if (
+      !toolRegistry ||
+      !runtime ||
+      (runtime.kind !== 'record' && runtime.kind !== 'analysis')
+    ) {
+      return null;
+    }
+    const switchView = (
+      targetInstanceId: string,
+      options?: { readonly forceDiscardDirty?: boolean },
+    ): Promise<WorkbenchSwitchResult> => {
+      const target = workbench.list.items.find(
+        item => item.id === targetInstanceId,
+      );
+      if (!target) {
+        return Promise.resolve({
+          ok: false,
+          blockedBy: 'not_found',
+          message: `View "${targetInstanceId}" was not found in "${definitionId}".`,
+        });
+      }
+      const dirty = runtime.getSnapshot().dirty;
+      if (dirty && options?.forceDiscardDirty !== true) {
+        return Promise.resolve({
+          ok: false,
+          blockedBy: 'dirty',
+          message:
+            'Current view has unsaved changes; pass forceDiscardDirty: true to discard them.',
+        });
+      }
+      if (dirty && options?.forceDiscardDirty === true) {
+        runtime.revert();
+      }
+      workbench.choose(targetInstanceId);
+      return Promise.resolve({
+        ok: true,
+        instanceId: target.id,
+        title: target.title,
+      });
+    };
+    const base = {
+      targetId: `workbench:${definitionId}:${uid}`,
+      surfaceRole: 'workbench' as const,
+      engine,
+      ...(wording ? { textWords: wording } : {}),
+      listViews: () => workbench.list.items,
+      switchView,
+      explore: {
+        canBack: workbench.held !== null,
+        canReturnToDashboard: workbench.dashboardOrigin !== null,
+        ...(workbench.canDrill
+          ? {
+              drill: (
+                conditions: Parameters<WorkbenchController['drill']>[0],
+                title: string,
+                subject?: string,
+              ) => workbench.drill(conditions, title, subject),
+            }
+          : {}),
+        follow: (
+          config: AnalysisViewConfig | RecordViewConfig,
+          title: string,
+          conditions?: Parameters<WorkbenchController['follow']>[2],
+          subject?: string,
+        ) => workbench.follow(config, title, conditions ?? [], subject),
+        back: () => workbench.back(),
+        toDashboard: () => workbench.toDashboard(),
+        ...(onNavigate ? { navigate: onNavigate } : {}),
+      },
+    };
+    if (runtime.kind === 'analysis') {
+      return { ...base, kind: 'analysis', runtime };
+    }
+    return {
+      ...base,
+      kind: 'record',
+      runtime,
+      ...(record?.actions ? { declaredActions: record.actions } : {}),
+      detail: {
+        get openKey() {
+          return detailBridgeRef.current?.openKey ?? null;
+        },
+        get status() {
+          return detailBridgeRef.current?.status ?? 'idle';
+        },
+        get record() {
+          return detailBridgeRef.current?.record ?? null;
+        },
+        open: rowKey => detailBridgeRef.current?.open(rowKey),
+        close: () => detailBridgeRef.current?.close(),
+      },
+    };
+  }, [
+    toolRegistry,
+    runtime,
+    definitionId,
+    uid,
+    engine,
+    wording,
+    workbench,
+    onNavigate,
+    record,
+    detailBridgeRef,
+  ]);
+  useRegisterWorkbench(binding, toolRegistry);
 }

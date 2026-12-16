@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { FieldOption } from '../../model/index.js';
 import type { RecordRow } from '../../record/index.js';
 import type { RecordViewRuntime } from '../../runtime/index.js';
@@ -19,12 +19,14 @@ import type { RecordActions } from '../../runtime/actions.js';
 import {
   useRecordKanban,
   useRecordTable,
+  useRegisterPendingActionForm,
   type RecordActionSlots,
   type RecordDetailControl,
   type RecordDetailSection,
   type RecordDetailSectionContext,
   type WorkbenchController,
 } from '../../react/index.js';
+import type { RecordDetailBridge } from '../../tools/types.js';
 import { useStale } from '../../react/useStale.js';
 import { SurfaceAnnouncer, useAnnouncer } from '../kit/Announcer.js';
 import { Button } from '../components/button.js';
@@ -185,6 +187,8 @@ export interface RecordPartsProps extends RecordViewOptions {
   onEditorOpenChange?(open: boolean): void;
   /** Told of a render failure in a host's section of the record detail. */
   onRenderFailure?: RenderFailureHandler;
+  /** Internal ref bridged to `DataWorkbench` tool registration when active. */
+  detailBridgeRef?: { current: RecordDetailBridge | null };
   children: RenderParts;
 }
 
@@ -225,6 +229,7 @@ export function RecordParts({
   editorOpen: controlledEditorOpen,
   onEditorOpenChange: onHostEditorOpenChange,
   onRenderFailure,
+  detailBridgeRef,
   children,
 }: RecordPartsProps) {
   // The host's wording, resolved here rather than read off the provider:
@@ -278,6 +283,7 @@ export function RecordParts({
     ...(wording ? { messages: wording } : {}),
     ...(locale ? { locale } : {}),
   });
+  useRecordPartsToolBridge(surface, detail, table, detailBridgeRef);
 
   // The condition fold, held here only so the empty result can open it.
   //
@@ -551,6 +557,31 @@ export function RecordParts({
     resultSlots: RESULT_SLOTS,
     resultWithoutQuery: table.filterRequired === true,
   });
+}
+
+function useRecordPartsToolBridge(
+  surface: ReturnType<typeof useActionSurface>,
+  detail: RecordDetailController,
+  table: ReturnType<typeof useRecordTable>,
+  detailBridgeRef: { current: RecordDetailBridge | null } | undefined,
+): void {
+  useRegisterPendingActionForm(surface.controller);
+  useEffect(() => {
+    if (!detailBridgeRef) return;
+    detailBridgeRef.current = {
+      openKey: detail.key,
+      status: detail.status,
+      record: detail.record,
+      open: rowKey => {
+        const found = table.rows.find(entry => Object.is(entry.key, rowKey));
+        detail.open(found ?? { key: rowKey, data: {} });
+      },
+      close: () => detail.close(),
+    };
+    return () => {
+      detailBridgeRef.current = null;
+    };
+  }, [detailBridgeRef, detail, table.rows]);
 }
 
 /**

@@ -1,0 +1,353 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  ToolCallContext,
+  ToolConfirmationLine,
+  ToolConfirmationPrompt,
+  ToolJsonObject,
+  ToolSchemaObject,
+  WowTool,
+  WowToolErrorCode,
+} from '@ahoo-wang/wow-client/dsl';
+import type { RecordKey } from '../model/index.js';
+import {
+  ActionRefusedError,
+  moveInput,
+  runOne,
+  type ActionInput,
+} from '../runtime/actions.js';
+import type { WorkbenchActionPlace } from './types.js';
+import {
+  buildActionPlan,
+  type ResolvedActionPlan,
+  type RunActionDeps,
+} from './actionPlan.js';
+import {
+  ConfirmationSnapshotStore,
+  snapshotKeyOf,
+  stableFingerprint,
+} from './snapshots.js';
+import {
+  buildTextResolver,
+  resolveText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
+
+const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['actionId'],
+  properties: {
+    targetId: { type: 'string' },
+    actionId: {
+      type: 'string',
+      description: 'Declared or host-provided action ID to invoke.',
+    },
+    place: {
+      type: 'string',
+      enum: ['global', 'bulk', 'row', 'detail'],
+      description: 'Placement from which the action runs.',
+    },
+    rowKeys: {
+      type: 'array',
+      items: { type: ['string', 'number'] },
+      description: 'Target record keys for row, detail, or bulk actions.',
+    },
+    moveToLane: {
+      type: 'string',
+      description: 'Target lane value when invoking a kanban move action.',
+    },
+  },
+};
+
+interface PendingActionSnapshot {
+  readonly targetId: string;
+  readonly runtimeId: string;
+  readonly definitionId: string;
+  readonly actionId: string;
+  readonly place: WorkbenchActionPlace;
+  readonly resolvedRowKeys: readonly RecordKey[];
+  readonly moveToLane?: string;
+  readonly shownAt: number;
+}
+
+function buildActionConfirmationPrompt(
+  plan: ResolvedActionPlan,
+): ToolConfirmationPrompt {
+  const lines: ToolConfirmationLine[] = [
+    { label: 'Action', value: `${plan.label} (${plan.actionId})` },
+    { label: 'View', value: plan.definitionId },
+    { label: 'Placement', value: plan.place },
+  ];
+  if (plan.resolvedRowKeys.length > 0) {
+    const preview = plan.resolvedRowKeys
+      .slice(0, 5)
+      .map(key => String(key))
+      .join(', ');
+    lines.push({
+      label: 'Rows',
+      value:
+        plan.resolvedRowKeys.length > 5
+          ? `${plan.resolvedRowKeys.length} rows (${preview}, …)`
+          : `${plan.resolvedRowKeys.length} (${preview})`,
+    });
+  }
+  if (plan.moveToLane !== undefined) {
+    lines.push({ label: 'Target Lane', value: plan.moveToLane });
+  }
+  if (plan.hasForm) {
+    lines.push({
+      label: 'Next Step',
+      value: 'Opens the action form for input; does not submit automatically.',
+    });
+  }
+  return {
+    title: `Run ${plan.label}`,
+    lines,
+    note:
+      plan.resolvedRowKeys.length > 0
+        ? `Run "${plan.label}" on ${plan.resolvedRowKeys.length} record(s).`
+        : `Run "${plan.label}" on ${plan.definitionId}.`,
+    tone: plan.tone,
+    allowLabel: plan.hasForm ? 'Open Form' : plan.label,
+  };
+}
+
+async function runResolvedActionPlan(
+  deps: RunActionDeps,
+  plan: ResolvedActionPlan,
+  nowDate: Date,
+  ctx: ToolCallContext,
+): Promise<ToolJsonObject> {
+  if (plan.binding.actionProvider?.runAction) {
+    const result = await plan.binding.actionProvider.runAction({
+      actionId: plan.actionId,
+      place: plan.place,
+      ...(plan.resolvedRowKeys.length > 0
+        ? { rowKeys: plan.resolvedRowKeys }
+        : {}),
+      ...(plan.moveToLane !== undefined ? { moveToLane: plan.moveToLane } : {}),
+      signal: ctx.signal,
+    });
+    if (!result.ok) {
+      const codeMap: Record<typeof result.code, WowToolErrorCode> = {
+        not_found: 'not_found',
+        disabled: 'disabled',
+        refused: 'refused',
+        failed: 'failed',
+      };
+      return toolError(codeMap[result.code], result.message);
+    }
+    if (result.kind === 'opened_form') {
+      return toToolJsonObject({
+        ok: true,
+        kind: 'opened_form',
+        actionId: plan.actionId,
+        formId: result.formId,
+        title: result.title,
+        ...(result.message !== undefined ? { message: result.message } : {}),
+      });
+    }
+    return toToolJsonObject({
+      ok: true,
+      kind: 'completed',
+      actionId: plan.actionId,
+      ...(result.message !== undefined ? { message: result.message } : {}),
+      ...(result.succeededKeys !== undefined
+        ? { succeededKeys: result.succeededKeys }
+        : {}),
+      ...(result.failed !== undefined ? { failed: result.failed } : {}),
+    });
+  }
+
+  const declared = plan.declaredAction;
+  if (!declared) {
+    return toolError(
+      'unsupported',
+      `Action "${plan.actionId}" has no executable runner.`,
+    );
+  }
+  if (plan.hasForm) {
+    return toolError(
+      'unsupported',
+      `Action "${plan.actionId}" requires opening a form; provide an actionProvider to open its dialog.`,
+    );
+  }
+
+  const resolver = buildTextResolver(
+    plan.binding.textWords ?? deps.textWords,
+    deps.registry.getHostContext().textWords,
+    plan.binding.engine,
+  );
+  const input: ActionInput =
+    declared.moves !== undefined && plan.moveToLane !== undefined
+      ? moveInput(declared, plan.moveToLane)
+      : {};
+
+  const succeededKeys: RecordKey[] = [];
+  const failed: { key: RecordKey; reason: string }[] = [];
+  for (const key of plan.resolvedRowKeys) {
+    if (ctx.signal.aborted) {
+      return toolError('aborted', 'Action execution was aborted.', {
+        succeededKeys,
+        failed,
+      });
+    }
+    try {
+      await runOne(declared, plan.rowByKey.get(key), input, nowDate, {
+        signal: ctx.signal,
+      });
+      succeededKeys.push(key);
+    } catch (error) {
+      const reason =
+        error instanceof ActionRefusedError
+          ? resolveText(error.reason, resolver)
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      failed.push({ key, reason });
+    }
+  }
+
+  if (succeededKeys.length > 0) {
+    plan.binding.runtime.refresh();
+  }
+  if (succeededKeys.length === 0 && failed.length > 0) {
+    return toolError('failed', failed[0].reason, { succeededKeys, failed });
+  }
+  return toToolJsonObject({
+    ok: true,
+    kind: 'completed',
+    actionId: plan.actionId,
+    succeededKeys,
+    ...(failed.length > 0 ? { failed } : {}),
+  });
+}
+
+/** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
+export function createViewRunActionTool(deps: RunActionDeps): WowTool {
+  const now = deps.now ?? Date.now;
+  const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({
+    now,
+  });
+
+  return {
+    name: 'view_run_action',
+    title: 'Run Record Action',
+    description:
+      'Invoke a whitelisted record action (global, row, detail, bulk, or kanban lane move) after explicit user confirmation. Enforces actionPolicy whitelists, blocks danger actions by default, caps bulk count, and verifies target rows against stale confirmations.',
+    domain: 'view',
+    safety: 'write',
+    confirm: 'user',
+    parameters: VIEW_RUN_ACTION_SCHEMA,
+    precheck: args => {
+      const outcome = buildActionPlan(deps, args, new Date(now()));
+      if (!outcome.ok) {
+        return { allowed: false, reason: outcome.message };
+      }
+      return { allowed: true };
+    },
+    confirmation: (args, ctx): ToolConfirmationPrompt => {
+      const outcome = buildActionPlan(deps, args, new Date(now()));
+      if (!outcome.ok) {
+        return {
+          title: 'Run Action',
+          lines: [{ value: outcome.message }],
+          tone: 'danger',
+        };
+      }
+      const { plan } = outcome;
+      const snapshotKey =
+        snapshotKeyOf(ctx) ??
+        stableFingerprint({
+          targetId: plan.targetId,
+          actionId: plan.actionId,
+          place: plan.place,
+        });
+      snapshots.set(
+        snapshotKey,
+        {
+          targetId: plan.targetId,
+          runtimeId: plan.runtimeId,
+          definitionId: plan.definitionId,
+          actionId: plan.actionId,
+          place: plan.place,
+          resolvedRowKeys: [...plan.resolvedRowKeys],
+          ...(plan.moveToLane !== undefined
+            ? { moveToLane: plan.moveToLane }
+            : {}),
+          shownAt: now(),
+        },
+        ctx.signal,
+      );
+      return buildActionConfirmationPrompt(plan);
+    },
+    execute: async (args, ctx) => {
+      if (ctx.signal.aborted) {
+        return toolError('aborted', 'Action execution was aborted.');
+      }
+      if (!deps.policy.enabled) {
+        return toolError(
+          'forbidden',
+          'Record action execution is disabled by actionPolicy.',
+        );
+      }
+      if (ctx.confirmedAt === undefined) {
+        return toolError(
+          'confirmation_required',
+          'view_run_action requires explicit user confirmation before executing.',
+        );
+      }
+
+      const nowDate = new Date(now());
+      const outcome = buildActionPlan(deps, args, nowDate);
+      if (!outcome.ok) {
+        return toolError(outcome.code, outcome.message);
+      }
+      const { plan } = outcome;
+
+      const fallbackKey = stableFingerprint({
+        targetId: plan.targetId,
+        actionId: plan.actionId,
+        place: plan.place,
+      });
+      const callKey = snapshotKeyOf(ctx);
+      const frozen =
+        (callKey ? snapshots.take(callKey) : undefined) ??
+        snapshots.take(fallbackKey);
+
+      if (
+        !frozen ||
+        ctx.confirmedAt < frozen.shownAt ||
+        frozen.targetId !== plan.targetId ||
+        frozen.runtimeId !== plan.runtimeId ||
+        frozen.actionId !== plan.actionId ||
+        frozen.place !== plan.place ||
+        frozen.moveToLane !== plan.moveToLane ||
+        stableFingerprint(frozen.resolvedRowKeys) !==
+          stableFingerprint(plan.resolvedRowKeys)
+      ) {
+        return toolError(
+          'stale_confirmation',
+          !frozen
+            ? 'Confirmation snapshot is missing or expired. Please confirm again before running the action.'
+            : 'Target view or row selection changed after confirmation was displayed. Please re-inspect and confirm again.',
+        );
+      }
+
+      return runResolvedActionPlan(deps, plan, nowDate, ctx);
+    },
+  };
+}

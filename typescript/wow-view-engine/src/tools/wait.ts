@@ -1,0 +1,209 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import type { DataViewConfig } from '../model/index.js';
+import type { ViewRuntime, ViewRuntimeState } from '../runtime/index.js';
+import type {
+  SurfaceKind,
+  SurfaceRegistrationEntry,
+  ViewToolRegistry,
+} from './types.js';
+import { toolError } from './text.js';
+
+/** Options controlling {@link waitForRuntimeQuery}. */
+export interface WaitForQueryOptions {
+  readonly signal: AbortSignal;
+  /** True for quiet requests (`loadLane`, summary-only) where status stays `'success'`. */
+  readonly quiet?: boolean;
+  /** Maximum time in ms to wait before returning the latest snapshot. */
+  readonly timeoutMs?: number;
+}
+
+/**
+ * Triggers a synchronous `void` runtime method (`apply`, `page`, `refresh`, or
+ * `loadLane`) and waits via `runtime.subscribe` until the resulting query
+ * settles or `signal` aborts.
+ */
+export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
+  runtime: Pick<ViewRuntime<C>, 'getSnapshot' | 'subscribe'>,
+  trigger: () => void,
+  options: WaitForQueryOptions,
+): Promise<ViewRuntimeState<C>> {
+  const { signal, quiet = false, timeoutMs = 15_000 } = options;
+  const before = runtime.getSnapshot();
+  const prevRequestId = before.query.requestId;
+  const prevResult = before.result;
+
+  if (signal.aborted) {
+    return Promise.resolve(before);
+  }
+
+  return new Promise<ViewRuntimeState<C>>(resolve => {
+    let settled = false;
+    let sawLoading = false;
+    let unsubscribe = () => {};
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (state: ViewRuntimeState<C>) => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      signal.removeEventListener('abort', onAbort);
+      if (timer !== null) clearTimeout(timer);
+      resolve(state);
+    };
+
+    const onAbort = () => finish(runtime.getSnapshot());
+
+    const check = () => {
+      const snap = runtime.getSnapshot();
+      const status = snap.query.status;
+      if (status === 'loading') sawLoading = true;
+      if (quiet) {
+        if (
+          status === 'error' ||
+          (snap.query.requestId !== prevRequestId &&
+            snap.result !== prevResult) ||
+          snap.result !== prevResult
+        ) {
+          finish(snap);
+        }
+        return;
+      }
+      if (status === 'error') {
+        finish(snap);
+        return;
+      }
+      if (
+        status === 'success' &&
+        (sawLoading ||
+          snap.query.requestId !== prevRequestId ||
+          snap.result !== prevResult)
+      ) {
+        finish(snap);
+      }
+    };
+
+    signal.addEventListener('abort', onAbort, { once: true });
+    unsubscribe = runtime.subscribe(check);
+    timer = setTimeout(() => finish(runtime.getSnapshot()), timeoutMs);
+
+    trigger();
+
+    // If the trigger was a synchronous no-op (e.g. disposed, invalid draft, or
+    // lane has no more pages), check on a microtask so we do not hang.
+    const immediatelyAfter = runtime.getSnapshot();
+    if (immediatelyAfter.query.status === 'loading') {
+      sawLoading = true;
+    } else if (
+      immediatelyAfter !== before &&
+      ((!quiet && immediatelyAfter.query.requestId !== prevRequestId) ||
+        immediatelyAfter.result !== prevResult ||
+        immediatelyAfter.query.status === 'error')
+    ) {
+      finish(immediatelyAfter);
+    } else if (!quiet) {
+      // No query started (e.g. admission error or presentation-only change).
+      queueMicrotask(() => {
+        const snap = runtime.getSnapshot();
+        if (
+          !settled &&
+          !sawLoading &&
+          snap.query.status !== 'loading' &&
+          snap.query.requestId === prevRequestId
+        ) {
+          finish(snap);
+        }
+      });
+    } else if (quiet) {
+      queueMicrotask(() => {
+        const snap = runtime.getSnapshot();
+        if (
+          !settled &&
+          snap.query.requestId === prevRequestId &&
+          snap.result === prevResult
+        ) {
+          finish(snap);
+        }
+      });
+    }
+  });
+}
+
+/** Resolves a registered surface or returns a structured self-correcting error payload. */
+export function resolveSurfaceOrError(
+  registry: ViewToolRegistry,
+  targetId: string | undefined,
+  expectedKinds?: readonly SurfaceKind[],
+):
+  | { readonly ok: true; readonly entry: SurfaceRegistrationEntry }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  const result = registry.resolveSurface(targetId, expectedKinds);
+  if (result.status === 'ok') return { ok: true, entry: result.entry };
+  if (result.status === 'empty') {
+    return {
+      ok: false,
+      error: toolError(
+        'not_found',
+        'No active view surface is currently registered.',
+      ),
+    };
+  }
+  if (result.status === 'not_found') {
+    return {
+      ok: false,
+      error: toolError(
+        'not_found',
+        `View surface "${result.requestedId}" was not found.`,
+        {
+          available: result.available.map(item => ({
+            targetId: item.targetId,
+            kind: item.binding.kind,
+            definitionId: item.binding.runtime.definition.id,
+            surfaceRole: item.binding.surfaceRole,
+          })),
+        },
+      ),
+    };
+  }
+  if (result.status === 'kind_mismatch') {
+    return {
+      ok: false,
+      error: toolError(
+        'kind_mismatch',
+        `Surface "${result.entry.targetId}" has kind "${result.actualKind}", expected ${result.expectedKinds.join(' or ')}.`,
+        {
+          targetId: result.entry.targetId,
+          actualKind: result.actualKind,
+          expectedKinds: result.expectedKinds,
+        },
+      ),
+    };
+  }
+  return {
+    ok: false,
+    error: toolError(
+      'ambiguous',
+      'Multiple view surfaces share top priority without explicit focus; specify targetId.',
+      {
+        candidates: result.candidates.map(item => ({
+          targetId: item.targetId,
+          kind: item.binding.kind,
+          definitionId: item.binding.runtime.definition.id,
+          surfaceRole: item.binding.surfaceRole,
+        })),
+      },
+    ),
+  };
+}

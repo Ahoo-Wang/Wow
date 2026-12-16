@@ -1,0 +1,239 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolJsonObject, ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
+import {
+  columnHidden,
+  columnPinned,
+  type RecordKey,
+  type TextResolver,
+} from '../model/index.js';
+import {
+  describeFilter,
+  operatorsOf,
+  rootSearch,
+  searchFieldOf,
+} from '../filter/index.js';
+import type { RecordActions } from '../runtime/actions.js';
+import type { RecordViewRuntime } from '../runtime/index.js';
+import type { RecordSurfaceBinding } from './types.js';
+import type {
+  RecordInspectOutput,
+  RecordInspectPaging,
+  ViewInspectBase,
+} from './inspectTypes.js';
+import { buildRecordActionsSummary } from './inspectRecordActions.js';
+import { redactObjectFields, redactRecordCells } from './redact.js';
+import { resolveJsonText, toToolJson, toToolJsonObject } from './text.js';
+
+const MAX_SELECTION_KEYS = 50;
+
+/** Builds a polymorphic `RecordInspectOutput` snapshot for a `RecordViewRuntime`. */
+export function buildRecordInspect(options: {
+  readonly base: ViewInspectBase;
+  readonly runtime: RecordViewRuntime;
+  readonly declaredActions?: RecordActions;
+  readonly actionProvider?: RecordSurfaceBinding['actionProvider'];
+  readonly detail?: RecordSurfaceBinding['detail'];
+  readonly include: ReadonlySet<string>;
+  readonly rowLimit: number;
+  readonly actionRowKeys?: readonly RecordKey[];
+  readonly resolver: TextResolver;
+}): RecordInspectOutput {
+  const {
+    base,
+    runtime,
+    declaredActions,
+    actionProvider,
+    detail,
+    include,
+    rowLimit,
+    actionRowKeys,
+    resolver,
+  } = options;
+  const snap = runtime.getSnapshot();
+  const draft = snap.draft;
+  const def = runtime.definition;
+  const fieldsByName = new Map(def.fields.map(field => [field.name, field]));
+  const colByField = new Map(draft.table.columns.map(col => [col.field, col]));
+  const resultRecord =
+    snap.result?.data.kind === 'record' ? snap.result.data : null;
+  const view = resultRecord?.view ?? null;
+
+  const appliedFilterSummary = describeFilter(
+    def.fields,
+    snap.applied.filter,
+    runtime.kinds,
+  ).map(item => item.text);
+  const lockedScopeFilterSummary = runtime.scopeFilter
+    ? describeFilter(def.fields, runtime.scopeFilter, runtime.kinds).map(
+        item => item.text,
+      )
+    : [];
+
+  let paging: RecordInspectPaging | null = null;
+  if (view) {
+    if (view.paging.mode === 'paged') {
+      paging = {
+        mode: 'paged',
+        index: view.paging.index,
+        size: view.paging.size,
+        total: view.paging.total ?? null,
+        exact: view.paging.exact ?? false,
+        pages: view.paging.pages ?? null,
+        hasNext: view.paging.hasNext,
+        reachable: view.paging.reachable ?? null,
+      };
+    } else {
+      paging = {
+        mode: 'cursor',
+        size: draft.pageSize,
+        nextCursor: view.paging.nextCursor,
+        hasNext: view.paging.hasNext,
+      };
+    }
+  }
+
+  let summaries: Readonly<Record<string, ToolJsonValue>> | null = null;
+  if (resultRecord?.summaries) {
+    const out: Record<string, ToolJsonValue> = {};
+    for (const [field, cell] of Object.entries(resultRecord.summaries.cells)) {
+      out[field] = toToolJson({
+        function: cell.function,
+        value: cell.value,
+        scope: resultRecord.summaries.over,
+      });
+    }
+    summaries = out;
+  }
+
+  const kanban =
+    draft.layout === 'kanban' && view?.lanes
+      ? {
+          laneField: draft.kanban?.lane ?? '',
+          lanes: view.lanes.map(lane => ({
+            id: lane.id,
+            label: lane.label || lane.id,
+            count: lane.total,
+            loaded: lane.rows.length,
+            hasMore: lane.next !== null,
+          })),
+        }
+      : undefined;
+
+  const selectionSet = new Set(snap.selection);
+  const fields = include.has('schema')
+    ? def.fields.map(field => {
+        const kind = runtime.kinds.get(field.kind);
+        const col = colByField.get(field.name);
+        return toToolJsonObject({
+          name: field.name,
+          label: field.label,
+          description: field.description,
+          kind: field.kind,
+          filterable: kind !== undefined && operatorsOf(field, kind).length > 0,
+          operators: kind ? operatorsOf(field, kind) : [],
+          sortable: field.sortable === true,
+          visible: col ? !columnHidden(col.hidden) : false,
+          pinned: col ? columnPinned(col.pinned) : false,
+          options: field.options?.map(option => ({
+            value: option.value,
+            label: option.label,
+          })),
+          searchable: field.kind === 'reference' && Boolean(field.remote),
+          supportsCandidates: runtime.valueCandidates(field.name) !== null,
+          sensitivity: field.sensitivity,
+        });
+      })
+    : undefined;
+
+  const rows =
+    include.has('data') && view
+      ? {
+          returnedCount: Math.min(view.rows.length, rowLimit),
+          pageRowCount: view.rows.length,
+          truncated: view.rows.length > rowLimit,
+          items: view.rows.slice(0, rowLimit).map(row => ({
+            key: row.key,
+            selected: selectionSet.has(row.key),
+            cells: redactRecordCells(row.data, fieldsByName),
+          })),
+        }
+      : undefined;
+
+  const detailOut =
+    include.has('detail') && detail
+      ? {
+          open: detail.openKey !== null,
+          key: detail.openKey,
+          status: detail.status,
+          ...(detail.record
+            ? { fields: redactObjectFields(detail.record, fieldsByName) }
+            : {}),
+        }
+      : undefined;
+
+  const actionsOut =
+    include.has('actions') && (declaredActions || actionProvider)
+      ? buildRecordActionsSummary({
+          declaredActions,
+          actionProvider,
+          allRows: view?.rows ?? [],
+          selectedKeys: snap.selection,
+          actionRowKeys,
+          now: runtime.environment.now(),
+          resolver,
+        })
+      : undefined;
+
+  const searchField = searchFieldOf(def.fields);
+  const searchText = searchField
+    ? rootSearch(snap.applied.filter, searchField.name) || null
+    : null;
+
+  const output: RecordInspectOutput = {
+    ...base,
+    kind: 'record',
+    layout: draft.layout,
+    queryStatus: snap.query.status,
+    ...(snap.query.error ? { queryError: snap.query.error.code } : {}),
+    ...(fields ? { fields } : {}),
+    query: {
+      search: searchText,
+      appliedFilterSummary,
+      lockedScopeFilterSummary,
+      hasUnappliedDraft:
+        JSON.stringify(snap.draft) !== JSON.stringify(snap.applied),
+      sort: draft.sort.map(item => ({
+        field: item.field,
+        direction: item.direction,
+      })),
+      paging,
+      summaries,
+      ...(kanban ? { kanban } : {}),
+    },
+    selection: {
+      count: snap.selection.length,
+      keys: snap.selection.slice(0, MAX_SELECTION_KEYS),
+      truncated: snap.selection.length > MAX_SELECTION_KEYS,
+    },
+    ...(detailOut ? { detail: detailOut } : {}),
+    ...(rows ? { rows } : {}),
+    ...(actionsOut ? { actions: actionsOut } : {}),
+  };
+
+  return resolveJsonText(
+    output as unknown as ToolJsonObject,
+    resolver,
+  ) as unknown as RecordInspectOutput;
+}

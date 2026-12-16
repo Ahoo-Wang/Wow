@@ -18,8 +18,9 @@ import {
   DatabaseIcon,
   RefreshCwIcon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useEngine } from '../react/engineContext.js';
+import { useToolRegistry } from '../react/toolRegistry.js';
 import type { DatasetsState } from '../react/useDatasets.js';
 import { Alert, AlertDescription } from './components/alert.js';
 import { Button } from './components/button.js';
@@ -100,11 +101,34 @@ export interface DatasetWorkbenchProps extends Omit<
  */
 export function DatasetWorkbench(input: DatasetWorkbenchProps) {
   const hostedEngine = useEngine(input.engine);
+  useSyncDatasetsToToolRegistry(input.datasets.datasets);
   return (
     <StartingWords engine={hostedEngine}>
       <DatasetWorkbenchSurface {...input} engine={hostedEngine} />
     </StartingWords>
   );
+}
+
+function useSyncDatasetsToToolRegistry(
+  datasets: DatasetsState['datasets'],
+): void {
+  const toolRegistry = useToolRegistry();
+  useEffect(() => {
+    if (!toolRegistry) return;
+    toolRegistry.setHostContext({
+      listDatasets: () =>
+        Promise.resolve(
+          datasets.map(item => ({
+            id: item.id,
+            title: item.entry.title ?? item.id,
+            ...(item.entry.tags ? { tags: item.entry.tags } : {}),
+            ...(item.entry.description
+              ? { description: item.entry.description }
+              : {}),
+          })),
+        ),
+    });
+  }, [toolRegistry, datasets]);
 }
 
 function DatasetWorkbenchSurface({
