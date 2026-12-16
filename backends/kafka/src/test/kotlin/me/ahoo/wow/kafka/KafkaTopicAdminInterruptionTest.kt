@@ -60,11 +60,13 @@ class KafkaTopicAdminInterruptionTest {
         }
     }
 
-    private suspend fun assertInterruptsOnCancel(call: suspend (CountDownLatch, AtomicBoolean) -> Unit) {
-        val entered = CountDownLatch(1)
-        val interrupted = AtomicBoolean(false)
+    private suspend fun assertInterruptsOnCancel(
+        entered: CountDownLatch,
+        interrupted: AtomicBoolean,
+        call: suspend () -> Unit,
+    ) {
         val job = coroutineScope {
-            val running = launch(Dispatchers.Default) { call(entered, interrupted) }
+            val running = launch(Dispatchers.Default) { call() }
             withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) }.assert().isTrue()
             withTimeout(1.seconds) { running.cancelAndJoin() }
             running
@@ -76,12 +78,14 @@ class KafkaTopicAdminInterruptionTest {
     @Test
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `partitions interrupts blocking KafkaFuture on cancellation`(): Unit = runBlocking {
-        assertInterruptsOnCancel { entered, interrupted ->
-            val stuck = blockingFuture<TopicDescription>(entered, interrupted)
-            val describe = mockk<DescribeTopicsResult> {
-                every { topicNameValues() } returns mapOf("orders" to stuck)
-            }
-            val admin = mockk<Admin> { every { describeTopics(setOf("orders")) } returns describe }
+        val entered = CountDownLatch(1)
+        val interrupted = AtomicBoolean(false)
+        val stuck = blockingFuture<TopicDescription>(entered, interrupted)
+        val describe = mockk<DescribeTopicsResult> {
+            every { topicNameValues() } returns mapOf("orders" to stuck)
+        }
+        val admin = mockk<Admin> { every { describeTopics(setOf("orders")) } returns describe }
+        assertInterruptsOnCancel(entered, interrupted) {
             KafkaTopicAdmin(admin).partitions(setOf("orders"))
         }
     }
@@ -89,12 +93,14 @@ class KafkaTopicAdminInterruptionTest {
     @Test
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `topicId interrupts blocking KafkaFuture on cancellation`(): Unit = runBlocking {
-        assertInterruptsOnCancel { entered, interrupted ->
-            val stuck = blockingFuture<TopicDescription>(entered, interrupted)
-            val describe = mockk<DescribeTopicsResult> {
-                every { topicNameValues() } returns mapOf("orders" to stuck)
-            }
-            val admin = mockk<Admin> { every { describeTopics(setOf("orders")) } returns describe }
+        val entered = CountDownLatch(1)
+        val interrupted = AtomicBoolean(false)
+        val stuck = blockingFuture<TopicDescription>(entered, interrupted)
+        val describe = mockk<DescribeTopicsResult> {
+            every { topicNameValues() } returns mapOf("orders" to stuck)
+        }
+        val admin = mockk<Admin> { every { describeTopics(setOf("orders")) } returns describe }
+        assertInterruptsOnCancel(entered, interrupted) {
             KafkaTopicAdmin(admin).topicId("orders")
         }
     }
@@ -102,12 +108,14 @@ class KafkaTopicAdminInterruptionTest {
     @Test
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `create interrupts blocking KafkaFuture on cancellation`(): Unit = runBlocking {
-        assertInterruptsOnCancel { entered, interrupted ->
-            val stuck = blockingFuture<Void>(entered, interrupted)
-            val created = mockk<CreateTopicsResult> {
-                every { values() } returns mapOf("orders" to stuck)
-            }
-            val admin = mockk<Admin> { every { createTopics(any()) } returns created }
+        val entered = CountDownLatch(1)
+        val interrupted = AtomicBoolean(false)
+        val stuck = blockingFuture<Void>(entered, interrupted)
+        val created = mockk<CreateTopicsResult> {
+            every { values() } returns mapOf("orders" to stuck)
+        }
+        val admin = mockk<Admin> { every { createTopics(any()) } returns created }
+        assertInterruptsOnCancel(entered, interrupted) {
             KafkaTopicAdmin(admin).create(mapOf("orders" to 4))
         }
     }
