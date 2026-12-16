@@ -241,9 +241,15 @@ export const DIALOG_POPUP_CLASS =
  * clip: a long one's last words hang below it and make the page scroll (a
  * menu 2000px long made a 640px page 2515px tall). The select's and the
  * combobox's popups are `relative` in the registry already.
+ *
+ * The menu also sizes to its items (`w-auto`, capped by
+ * `max-w-(--available-width)`) rather than the registry's `w-(--anchor-width)`:
+ * menus opened from icon-only triggers (`size="icon-sm"`, 28px) would otherwise
+ * clamp to `min-w-32` (128px) and wrap short labels such as `放进仪表盘…` or
+ * `Add to dashboard…` onto two lines (#9636).
  */
 export const MENU_POPUP_CLASS =
-  'fve:relative fve:z-50 fve:max-h-(--available-height) fve:w-(--anchor-width) fve:min-w-32 fve:origin-(--transform-origin) fve:overflow-x-hidden fve:overflow-y-auto fve:rounded-lg fve:bg-popover fve:p-1 fve:text-popover-foreground fve:shadow-md fve:ring-1 fve:ring-foreground/10 fve:duration-100 fve:outline-none fve:data-[side=bottom]:slide-in-from-top-2 fve:data-[side=inline-end]:slide-in-from-left-2 fve:data-[side=inline-start]:slide-in-from-right-2 fve:data-[side=left]:slide-in-from-right-2 fve:data-[side=right]:slide-in-from-left-2 fve:data-[side=top]:slide-in-from-bottom-2 fve:data-open:animate-in fve:data-open:fade-in-0 fve:data-open:zoom-in-95 fve:data-closed:animate-out fve:data-closed:overflow-hidden fve:data-closed:fade-out-0 fve:data-closed:zoom-out-95';
+  'fve:relative fve:z-50 fve:max-h-(--available-height) fve:w-auto fve:max-w-(--available-width) fve:min-w-32 fve:origin-(--transform-origin) fve:overflow-x-hidden fve:overflow-y-auto fve:rounded-lg fve:bg-popover fve:p-1 fve:text-popover-foreground fve:shadow-md fve:ring-1 fve:ring-foreground/10 fve:duration-100 fve:outline-none fve:data-[side=bottom]:slide-in-from-top-2 fve:data-[side=inline-end]:slide-in-from-left-2 fve:data-[side=inline-start]:slide-in-from-right-2 fve:data-[side=left]:slide-in-from-right-2 fve:data-[side=right]:slide-in-from-left-2 fve:data-[side=top]:slide-in-from-bottom-2 fve:data-open:animate-in fve:data-open:fade-in-0 fve:data-open:zoom-in-95 fve:data-closed:animate-out fve:data-closed:overflow-hidden fve:data-closed:fade-out-0 fve:data-closed:zoom-out-95';
 /**
  * The one place the copy is deliberately not the registry's: a popover that
  * is taller than the room under its trigger scrolls instead of running off

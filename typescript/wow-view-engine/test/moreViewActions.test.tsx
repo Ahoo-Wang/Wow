@@ -91,6 +91,16 @@ describe('the title bar’s more menu (R2-98)', () => {
     await screen.findByRole('menuitem', { name: 'Make shared' });
     expect(screen.queryByRole('menuitem', { name: 'Copy link' })).toBeNull();
   });
+
+  it('sizes its menu to fit items on a single line instead of clamping to the icon trigger (#9636)', async () => {
+    const { user } = await open();
+    await user.click(more());
+    const item = await screen.findByRole('menuitem', { name: 'Make shared' });
+    const popup = item.closest('[data-slot="dropdown-menu-content"]');
+    expect(popup?.classList.contains('fve:w-auto')).toBe(true);
+    expect(popup?.classList.contains('fve:w-(--anchor-width)')).toBe(false);
+    expect(item.classList.contains('fve:whitespace-nowrap')).toBe(true);
+  });
 });
 
 describe('放进仪表盘… (R2-98)', () => {

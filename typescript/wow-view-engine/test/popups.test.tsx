@@ -451,6 +451,12 @@ interface PopupKind {
    * reads as one and everything else still reads as drift.
    */
   adds?: readonly string[];
+  /**
+   * Registry classes deliberately replaced by a different class in the themed
+   * copy (mapped as `[ours, registry]`), checked in both directions so drift
+   * on either side still fails.
+   */
+  replaces?: readonly (readonly [ours: string, registry: string])[];
   vendored: ReactElement;
   composed: ReactElement;
 }
@@ -527,8 +533,10 @@ const KINDS: PopupKind[] = [
   {
     name: 'dropdown menu',
     slot: 'dropdown-menu-content',
-    // The scroll port is its words' containing block (`MENU_POPUP_CLASS`).
-    adds: ['fve:relative'],
+    // The scroll port is its words' containing block, and the menu sizes to
+    // its items rather than clamping to an icon trigger's width (#9636).
+    adds: ['fve:relative', 'fve:max-w-(--available-width)'],
+    replaces: [['fve:w-auto', 'fve:w-(--anchor-width)']],
     vendored: (
       <DropdownMenu open>
         <VendoredDropdownMenuContent>
@@ -877,7 +885,7 @@ describe('the composed popups keep step with the registry', () => {
 
   it.each(KINDS)(
     'renders a $name the way the registry does',
-    async ({ slot, vendored, composed, adds = [] }) => {
+    async ({ slot, vendored, composed, adds = [], replaces = [] }) => {
       render(vendored);
       const registry = await waitFor(() => popupOf(slot));
       const expected = {
@@ -890,10 +898,15 @@ describe('the composed popups keep step with the registry', () => {
       render(<ViewSurface colorMode="light">{composed}</ViewSurface>);
       const ours = await waitFor(() => popupOf(slot));
 
+      const replaceMap = new Map(replaces);
       expect({
-        // The declared additions come off before the comparison, so the
-        // rest of the copy is still held to the registry word for word.
-        classes: classesOf(ours).filter(name => !adds.includes(name)),
+        // The declared additions and replacements come off before the
+        // comparison, so the rest of the copy is still held to the registry
+        // word for word.
+        classes: classesOf(ours)
+          .filter(name => !adds.includes(name))
+          .map(name => replaceMap.get(name) ?? name)
+          .sort(),
         html: partsOf(ours),
         positioner: ours.parentElement?.className,
       }).toEqual(expected);
@@ -905,6 +918,11 @@ describe('the composed popups keep step with the registry', () => {
         // the registry already ships would sit here saying nothing.
         expect(ours.classList.contains(name)).toBe(true);
         expect(expected.classes).not.toContain(name);
+      }
+      for (const [added, replaced] of replaces) {
+        expect(ours.classList.contains(added)).toBe(true);
+        expect(ours.classList.contains(replaced)).toBe(false);
+        expect(expected.classes).toContain(replaced);
       }
     },
   );

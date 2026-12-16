@@ -184,7 +184,7 @@ export function ViewSwitcher({
         <ChevronDownIcon />
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent className="fve:min-w-56">
+      <DropdownMenuContent className="fve:min-w-56 fve:max-w-80">
         {VIEW_AUDIENCES.map(audience => {
           const items = list.items.filter(
             item => audienceOf(item.scope) === audience,

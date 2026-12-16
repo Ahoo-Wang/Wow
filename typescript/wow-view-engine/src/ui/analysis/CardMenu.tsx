@@ -175,7 +175,7 @@ export function CardMenu({
       >
         <EllipsisVerticalIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="fve:min-w-44">
+      <DropdownMenuContent align="end" className="fve:min-w-44 fve:max-w-80">
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={onRename}>
             {messages.label('label.analysis.rename')}

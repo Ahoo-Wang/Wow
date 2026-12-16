@@ -140,13 +140,17 @@ export function MoreViewActions({
         <DropdownMenuContent align="end">
           <DropdownMenuGroup>
             {onSaveAs && (
-              <DropdownMenuItem onClick={onSaveAs}>
+              <DropdownMenuItem
+                className="fve:whitespace-nowrap"
+                onClick={onSaveAs}
+              >
                 <CopyIcon />
                 {messages.label('label.save.save-as')}
               </DropdownMenuItem>
             )}
             {moveTo !== null && Audience && (
               <DropdownMenuItem
+                className="fve:whitespace-nowrap"
                 data-audience-target={moveTo}
                 onClick={() => move(moveTo)}
               >
@@ -160,6 +164,7 @@ export function MoreViewActions({
             )}
             {placeable && (
               <DropdownMenuItem
+                className="fve:whitespace-nowrap"
                 data-slot="add-to-board"
                 onClick={() => {
                   say(null);
@@ -171,7 +176,11 @@ export function MoreViewActions({
               </DropdownMenuItem>
             )}
             {linkable && (
-              <DropdownMenuItem data-slot="copy-link" onClick={copyLink}>
+              <DropdownMenuItem
+                className="fve:whitespace-nowrap"
+                data-slot="copy-link"
+                onClick={copyLink}
+              >
                 <LinkIcon />
                 {messages.label('label.header.copy-link')}
               </DropdownMenuItem>

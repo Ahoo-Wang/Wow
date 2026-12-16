@@ -15,6 +15,7 @@ import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { zhCN } from '@ahoo-wang/wow-view-engine/ui';
 import displayMeta, {
   CollapsedSidebar as DisplayCollapsedSidebar,
+  English as DisplayEnglish,
   NarrowTitleBar as DisplayNarrowTitleBar,
   WithActions as DisplayWithActions,
 } from './RecordWorkbench.stories.js';
@@ -452,3 +453,87 @@ const titleBarDivider = (theme: 'light' | 'dark'): Story => ({
 
 export const TitleBarDividerInLightTheme: Story = titleBarDivider('light');
 export const TitleBarDividerInDarkTheme: Story = titleBarDivider('dark');
+
+/**
+ * Every text node inside `element` lays out on a single line (no wrapping).
+ */
+function textLineCount(element: Element): number {
+  const doc = element.ownerDocument;
+  const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let maxLines = 0;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if ((node.textContent ?? '').trim().length === 0) continue;
+    const range = doc.createRange();
+    range.selectNodeContents(node);
+    const rects = [...range.getClientRects()].filter(
+      r => r.width > 0 && r.height > 0,
+    );
+    maxLines = Math.max(maxLines, rects.length);
+  }
+  return maxLines;
+}
+
+/**
+ * 「更多视图操作」下拉菜单从 28px 图标按钮展开，不能被 `--anchor-width` 锁死在
+ * `min-w-32`（128px）导致「放进仪表盘…」或英文 “Add to dashboard…” 折成两行或被截断
+ * (#9636)。
+ */
+function moreViewActionsSingleLine(
+  base: Story,
+  triggerName: string,
+  expectedItemName: string,
+): Story {
+  return {
+    ...base,
+    play: async ({ canvasElement }) => {
+      const canvas = within(canvasElement);
+      await canvas.findByRole('table');
+
+      await userEvent.click(canvas.getByRole('button', { name: triggerName }));
+
+      const addToBoard = await within(document.body).findByRole('menuitem', {
+        name: expectedItemName,
+      });
+      const menu = addToBoard.closest<HTMLElement>(
+        '[data-slot="dropdown-menu-content"]',
+      )!;
+      await expect(menu).not.toBeNull();
+
+      const menuItems = [
+        ...menu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ];
+      await expect(menuItems.length).toBeGreaterThanOrEqual(2);
+
+      for (const item of menuItems) {
+        const label = item.textContent?.trim() ?? '';
+        const rect = item.getBoundingClientRect();
+        await expect(
+          rect.height,
+          `menu item "${label}" height stays single-line`,
+        ).toBeLessThan(40);
+        await expect(
+          textLineCount(item),
+          `menu item "${label}" text renders on 1 line`,
+        ).toBe(1);
+        await expect(
+          item.scrollWidth,
+          `menu item "${label}" is not clipped horizontally`,
+        ).toBeLessThanOrEqual(item.clientWidth + 1);
+      }
+    },
+  };
+}
+
+export const MoreViewActionsItemsStaySingleLine: Story =
+  moreViewActionsSingleLine(
+    DisplayWithActions,
+    zhCN['label.header.more'],
+    zhCN['label.header.add-to-board'],
+  );
+
+export const MoreViewActionsItemsStaySingleLineEnglish: Story =
+  moreViewActionsSingleLine(
+    DisplayEnglish,
+    'More view actions',
+    'Add to dashboard…',
+  );

@@ -132,7 +132,7 @@ export function AddFilterMenu({
         <ChevronDownIcon data-icon="inline-end" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        className="fve:min-w-44"
+        className="fve:min-w-44 fve:max-w-80"
         finalFocus={() =>
           grouped.current &&
           (focusableIn(
