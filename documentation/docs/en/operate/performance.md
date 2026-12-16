@@ -108,32 +108,32 @@ The highest rate with p99 within 200 ms and no error: the best step of closed-lo
 
 Each figure is from the build, the JDK and the machine its row names. The scenarios are those of [What was measured](#what-was-measured).
 
-**GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), build `fdbd9dd709`.
+**GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), build `826f205a09`.
 
 topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, full_page_writes=on, fsync=on, mongo=w:majority, j:true, kafka=acks=all, pool: 10, replicas: 1-node store + 1-broker KRaft Kafka
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| PostgreSQL | one | E1 | uniform | 17,374.8/s, at 2,048 clients | 16,242.2/s, at 1,024 clients, p99 139.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| PostgreSQL | one | E1 | Zipf | 18,264.7/s, at 512 clients | 18,264.7/s, at 512 clients, p99 129 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| PostgreSQL | one | E1 | one hot account | 13,095.9/s, at 256 clients | 13,095.9/s, at 256 clients, p99 56.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| PostgreSQL | one | E3 | uniform | 6,460.5/s, at 512 clients | 6,460.5/s, at 512 clients, p99 142.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| MongoDB | one | E1 | uniform | 18,203.6/s, at 4,096 clients | 15,083.1/s, at 512 clients, p99 99.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| MongoDB | one | E1 | Zipf | 20,843.5/s, at 1,024 clients | 20,464.4/s, at 512 clients, p99 115.2 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| MongoDB | one | E1 | one hot account | 13,251.7/s, at 128 clients | 13,251.7/s, at 128 clients, p99 25.1 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| MongoDB | one | E3 | uniform | 6,738/s, at 1,024 clients | 6,678.1/s, at 512 clients, p99 152.6 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | one | E1 | uniform | 28,784.5/s, at 512 clients | 28,784.5/s, at 512 clients, p99 55 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| PostgreSQL | one | E1 | Zipf | 19,457.7/s, at 512 clients | 19,457.7/s, at 512 clients, p99 142.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| PostgreSQL | one | E1 | one hot account | 15,606.7/s, at 128 clients | 15,606.7/s, at 128 clients, p99 22.8 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| PostgreSQL | one | E3 | uniform | 8,685.9/s, at 512 clients | 8,685.9/s, at 512 clients, p99 104.4 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| MongoDB | one | E1 | uniform | 25,997.3/s, at 2,048 clients | 25,997.3/s, at 2,048 clients, p99 170 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| MongoDB | one | E1 | Zipf | 19,024.4/s, at 512 clients | 19,024.4/s, at 512 clients, p99 142.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| MongoDB | one | E1 | one hot account | 13,440.6/s, at 512 clients | 13,440.6/s, at 512 clients, p99 99.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| MongoDB | one | E3 | uniform | 7,924.2/s, at 512 clients | 7,924.2/s, at 512 clients, p99 118.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
 
 Three nodes on dedicated VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC networking, measuring multi-VM cluster throughput and forwarding overhead.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| PostgreSQL | 3 | E1 | uniform | 21,975.3/s, at 256 clients | 21,975.3/s, at 256 clients, p99 45.6 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| PostgreSQL | 3 | E3 | uniform | 7,855.4/s, at 512 clients | 7,855.4/s, at 512 clients, p99 193.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| MongoDB | 3 | E1 | uniform | 21,280.1/s, at 256 clients | 21,280.1/s, at 256 clients, p99 29.4 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
-| MongoDB | 3 | E3 | uniform | 6,551.2/s, at 512 clients | 6,551.2/s, at 512 clients, p99 191.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | 3 | E1 | uniform | 57,856.7/s, at 2,048 clients | 57,856.7/s, at 2,048 clients, p99 83.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| PostgreSQL | 3 | E3 | uniform | 17,302.4/s, at 2,048 clients | 16,567.8/s, at 1,024 clients, p99 126.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| MongoDB | 3 | E1 | uniform | 30,773.8/s, at 2,048 clients | 30,773.8/s, at 2,048 clients, p99 145.4 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
+| MongoDB | 3 | E3 | uniform | 8,291.7/s, at 1,024 clients | 8,291.7/s, at 1,024 clients, p99 199.7 ms | Xeon 8481C, JDK 25.0.5.1+2, `826f205a09` |
 <!-- performance:end -->
 
-MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). Verified on native Linux x86_64 (`Intel Xeon Platinum 8481C`), the shipped `mongo:8.0.38` image (`rseq=0`) dropped single-node uniform E1 peak by 45.6% (9,772.0/s vs 17,973.2/s mean) ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb#mongodb-8-0-s-allocator)).
+MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). Verified on native Linux x86_64 (`Intel Xeon Platinum 8481C`, historical `fdbd9dd709` calibration), the shipped `mongo:8.0.38` image (`rseq=0`) dropped single-node uniform E1 peak by 45.6% (9,772.0/s vs 17,973.2/s mean) ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb#mongodb-8-0-s-allocator)).
 
 ### Sustainable rates in open loop {#sustainable-open-loop}
 
@@ -163,7 +163,7 @@ Limits that more nodes do not raise.
 
 | Ceiling | What was measured | What to do at it |
 | --- | --- | --- |
-| One aggregate | One hot account on dedicated GCP VMs sustains <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->13,095.9/s<!-- /perf --> on PostgreSQL and <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,251.7/s<!-- /perf --> on MongoDB with 0 errors (build <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`fdbd9dd709`<!-- /perf -->, <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Xeon 8481C<!-- /perf -->) | Spread the load over aggregates |
+| One aggregate | One hot account on dedicated GCP VMs sustains <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->15,606.7/s<!-- /perf --> on PostgreSQL and <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,440.6/s<!-- /perf --> on MongoDB with 0 errors (build <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`826f205a09`<!-- /perf -->, <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Xeon 8481C<!-- /perf -->) | Spread the load over aggregates |
 | One partition with many aggregates | Not measured | Choose the partition count before the first deployment ([Nodes and partitions](./scaling#nodes-and-partitions)) |
 | The database | Its CPU per command ([unit costs](#unit-costs) gives dedicated-VM figures; measure your own hardware and workload) | A bigger or less shared database; MongoDB sharding; another aggregate type's log on another store |
 | Connections | Not a measurement: each node's pools, plus one pool, within `max_connections` | [Size the pools](./postgresql#size-the-pools) |

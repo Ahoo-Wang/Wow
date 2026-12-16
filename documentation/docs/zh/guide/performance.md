@@ -9,7 +9,7 @@ outline: deep
 一个 Wow 节点怎样处理一条命令，在独立云端虚拟机上单节点与三节点部署有多快，在同一套规则下与 Axon Framework 4 相比如何，以及它在哪里到头。本页的每张表格与行内核心数字都在构建文档时由已提交的基准报告自动生成（辅助指标同样直接引自这些已提交的报告），并注明测量它的构建、CPU 与 JDK。所有数字均来自 GCP C3 独立虚拟机（`Intel(R) Xeon(R) Platinum 8481C`），压测客户端、每个 Wow 节点、存储与 Kafka 各自独占 VM，通过单可用区 VPC 通信（约 0.22 ms RTT）。
 
 ::: tip 一屏看完
-- **在 GCP C3 独立虚拟机上（`c3-standard-8` + `c3-standard-8-lssd`）**，单节点在 PostgreSQL（默认 `pool=10`）上以 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->16,242.2/s<!-- /perf --> 持续均匀写入，p99 为 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->139.3 ms<!-- /perf -->（`pool=32` 时达 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:sustainable.value -->20,134.7/s<!-- /perf -->）；三个独立节点在 PostgreSQL 上持续达 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->21,975.3/s<!-- /perf -->，在 MongoDB 上达 <!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->21,280.1/s<!-- /perf -->（[部署能走多远](#how-far-a-deployment-goes)）。
+- **在 GCP C3 独立虚拟机上（`c3-standard-8` + `c3-standard-8-lssd`）**，单节点在 PostgreSQL（默认 `pool=10`）上以 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->28,784.5/s<!-- /perf --> 持续均匀写入，p99 为 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->55 ms<!-- /perf -->（`pool=32` 时达 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:sustainable.value -->47,871/s<!-- /perf -->）；三个独立节点在 PostgreSQL 上持续达 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->，在 MongoDB 上达 <!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf -->（[部署能走多远](#how-far-a-deployment-goes)）。
 - **对接 22 vCPU PostgreSQL 17 存储的水平扩展（`c3-standard-22-lssd`，`pool=32`，开启 Kafka）**：单节点 E1 持续达 <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->50,259.2/s<!-- /perf -->（p99 <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:sustainable.p99Ms -->24.7 ms<!-- /perf -->），两节点分区感知直连达 <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-pa:value -->93,913.5/s<!-- /perf -->（<!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-pa:speedup -->1.87×<!-- /perf -->），三节点在盲目轮询下扩展至 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:value -->81,136.2/s<!-- /perf -->（<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:speedup -->1.61×<!-- /perf -->），在分区感知零转发直连下达到 E1 零错误峰值 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:value -->132,088.6/s<!-- /perf -->（<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:speedup -->2.63×<!-- /perf -->，p99 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:sustainable.p99Ms -->77.8 ms<!-- /perf -->，`c=4,096` 内零错误）与 E3 零错误峰值 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:value -->31,585.3/s<!-- /perf -->（<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:speedup -->1.81×<!-- /perf -->，p99 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:sustainable.p99Ms -->163.8 ms<!-- /perf -->）（[三个节点与水平扩展](#three-nodes-and-a-node-lost)）。对接单台 44 vCPU PostgreSQL 17（`c3-standard-44-lssd`，`8×375 GiB` NVMe RAID-0）时，4→6→8 分区感知节点触达单库 WAL 同步物理上限：E1 达零错误峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:value -->225,249.7/s<!-- /perf -->（`<=1%` 峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:peakLe1Pct.value -->225,420.1/s<!-- /perf -->，相对 1N <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:speedup -->4.48×<!-- /perf -->，8 节点应用尚余 36% 空闲），E3 一路扩展至 8 节点零错误峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:value -->66,322.2/s<!-- /perf -->（相对 1N <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:speedup -->3.79×<!-- /perf -->，约 `199k` 持久化事件/秒）（[单 PostgreSQL 水平扩展上限](#scaleout-ceiling)）。
 - **与 Axon Framework 4 相比**，在独立 PostgreSQL 虚拟机上（关闭总线、W A A W、默认 `pool=10`），Wow 的峰值在写入上是 Axon 的 <!-- perf:gcp-axon/axon.gcp-axon-peak-e1.e1.peak:lo -->2.11<!-- /perf -->～<!-- perf:gcp-axon/axon.gcp-axon-peak-e1.e1.peak:hi -->2.27<!-- /perf --> 倍（`pool=32` 下达 <!-- perf:gcp-axon/axon.gcp-axon-pool-32-e1.e1.peak:lo -->2.28<!-- /perf -->～<!-- perf:gcp-axon/axon.gcp-axon-pool-32-e1.e1.peak:hi -->2.53<!-- /perf --> 倍），在 Saga 链上是 <!-- perf:gcp-axon/axon.gcp-axon-peak-e3.e3.peak:lo -->2.38<!-- /perf -->～<!-- perf:gcp-axon/axon.gcp-axon-peak-e3.e3.peak:hi -->2.40<!-- /perf --> 倍（`pool=32` 下达 <!-- perf:gcp-axon/axon.gcp-axon-pool-32-e3.e3.peak:lo -->3.13<!-- /perf -->～<!-- perf:gcp-axon/axon.gcp-axon-pool-32-e3.e3.peak:hi -->3.21<!-- /perf --> 倍），在单个热点账户上达 ≥ <!-- perf:gcp-axon/axon.gcp-axon-contention-e1-hot.e1-hot.peak:lo -->6.17<!-- /perf -->～<!-- perf:gcp-axon/axon.gcp-axon-contention-e1-hot.e1-hot.peak:hi -->6.50<!-- /perf --> 倍（[与 Axon Framework 4 对比](#against-axon-framework-4)）。
 
@@ -53,38 +53,38 @@ outline: deep
 
 每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。
 
-**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `fdbd9dd709`。
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `826f205a09`。
 
 拓扑: multi-vm，可用区: us-central1-a / us-central1-c (single-zone VPC)，虚拟机: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd，VPC RTT: 0.22 ms，存储: Local NVMe SSD (RAID-0, 2x375 GiB)，持久性: postgres=synchronous_commit=on, full_page_writes=on, fsync=on, mongo=w:majority, j:true, kafka=acks=all，连接池: 10，副本拓扑: 1-node store + 1-broker KRaft Kafka
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| PostgreSQL | 一个 | E1 | 均匀 | 17,374.8/s，2,048 个客户端 | 16,242.2/s，1,024 个客户端，p99 139.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E1 | Zipf | 18,264.7/s，512 个客户端 | 18,264.7/s，512 个客户端，p99 129 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E1 | 单个热点账户 | 13,095.9/s，256 个客户端 | 13,095.9/s，256 个客户端，p99 56.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E3 | 均匀 | 6,460.5/s，512 个客户端 | 6,460.5/s，512 个客户端，p99 142.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E1 | 均匀 | 18,203.6/s，4,096 个客户端 | 15,083.1/s，512 个客户端，p99 99.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E1 | Zipf | 20,843.5/s，1,024 个客户端 | 20,464.4/s，512 个客户端，p99 115.2 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E1 | 单个热点账户 | 13,251.7/s，128 个客户端 | 13,251.7/s，128 个客户端，p99 25.1 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 一个 | E3 | 均匀 | 6,738/s，1,024 个客户端 | 6,678.1/s，512 个客户端，p99 152.6 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
+| PostgreSQL | 一个 | E1 | 均匀 | 28,784.5/s，512 个客户端 | 28,784.5/s，512 个客户端，p99 55 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 一个 | E1 | Zipf | 19,457.7/s，512 个客户端 | 19,457.7/s，512 个客户端，p99 142.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 一个 | E1 | 单个热点账户 | 15,606.7/s，128 个客户端 | 15,606.7/s，128 个客户端，p99 22.8 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 一个 | E3 | 均匀 | 8,685.9/s，512 个客户端 | 8,685.9/s，512 个客户端，p99 104.4 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E1 | 均匀 | 25,997.3/s，2,048 个客户端 | 25,997.3/s，2,048 个客户端，p99 170 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E1 | Zipf | 19,024.4/s，512 个客户端 | 19,024.4/s，512 个客户端，p99 142.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E1 | 单个热点账户 | 13,440.6/s，512 个客户端 | 13,440.6/s，512 个客户端，p99 99.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 一个 | E3 | 均匀 | 7,924.2/s，512 个客户端 | 7,924.2/s，512 个客户端，p99 118.3 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
 
 三个节点运行在独立虚拟机上：每个 Wow 节点、存储、Kafka 与压测客户端各占独立 VM，通过 VPC 网络通信，测量真实多机集群的吞吐与转发开销。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| PostgreSQL | 3 | E1 | 均匀 | 21,975.3/s，256 个客户端 | 21,975.3/s，256 个客户端，p99 45.6 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 3 | E3 | 均匀 | 7,855.4/s，512 个客户端 | 7,855.4/s，512 个客户端，p99 193.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 3 | E1 | 均匀 | 21,280.1/s，256 个客户端 | 21,280.1/s，256 个客户端，p99 29.4 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| MongoDB | 3 | E3 | 均匀 | 6,551.2/s，512 个客户端 | 6,551.2/s，512 个客户端，p99 191.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
+| PostgreSQL | 3 | E1 | 均匀 | 57,856.7/s，2,048 个客户端 | 57,856.7/s，2,048 个客户端，p99 83.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 3 | E3 | 均匀 | 17,302.4/s，2,048 个客户端 | 16,567.8/s，1,024 个客户端，p99 126.5 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 3 | E1 | 均匀 | 30,773.8/s，2,048 个客户端 | 30,773.8/s，2,048 个客户端，p99 145.4 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| MongoDB | 3 | E3 | 均匀 | 8,291.7/s，1,024 个客户端 | 8,291.7/s，1,024 个客户端，p99 199.7 ms | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
 <!-- performance:end -->
 
-将 PostgreSQL 的 Hikari 连接池从 Spring Boot 默认的 `10` 调至 `32`，单节点均匀 E1 升至 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:value -->20,134.7/s<!-- /perf -->（相对上表 `r1` 峰值 +15.9% / 可持续 +24.0%；两轮峰值均值 +18%，17,008 → 20,054/s），三节点 E1 达 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-pool32:value -->24,339.5/s<!-- /perf -->。
+将 PostgreSQL 的 Hikari 连接池从 Spring Boot 默认的 `10` 调至 `32`，单节点均匀 E1 升至 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:value -->47,871/s<!-- /perf -->（相对上表 `pool=10` 峰值与可持续速率均提升 +66.3%），单节点 E3 升至 <!-- perf:gcp-snapshot/sweep.postgres.1.e3-pool32:value -->16,650.5/s<!-- /perf -->（峰值 +91.7% / 可持续 +81.6%）；三节点 E1 则在 8 vCPU PostgreSQL 存储上限处收敛于 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-pool32:value -->57,766.9/s<!-- /perf -->（与 `pool=10` 三节点合计 30 条连接持平）。
 
-上表 MongoDB 的数值测于设置了分配器变量的镜像（`GLIBC_TUNABLES=glibc.pthread.rseq=1`，与部署清单相同）。在原生 Linux x86_64（`Intel Xeon Platinum 8481C`）上实测验证：原样 `mongo:8.0.38` 镜像（`rseq=0`）会使单节点均匀 E1 峰值下降 45.6%（9,772.0/s 对比均值 17,973.2/s），在 `c=4,096` 时下跌 2.9 倍（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](../operate/mongodb#mongodb-8-0-s-allocator)）。
+上表 MongoDB 的数值测于设置了分配器变量的镜像（`GLIBC_TUNABLES=glibc.pthread.rseq=1`，与部署清单相同）。在原生 Linux x86_64（`Intel Xeon Platinum 8481C`，历史 `fdbd9dd709` 校准）上实测验证：原样 `mongo:8.0.38` 镜像（`rseq=0`）会使单节点均匀 E1 峰值下降 45.6%（9,772.0/s 对比均值 17,973.2/s），在 `c=4,096` 时下跌 2.9 倍（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](../operate/mongodb#mongodb-8-0-s-allocator)）。
 
 ## 一个热点聚合 {#a-hot-aggregate}
 
-一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在 GCP 独立虚拟机上，单个热点账户在零错误下持续达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->13,095.9/s<!-- /perf -->（PostgreSQL）与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,251.7/s<!-- /perf -->（MongoDB）（越过拐点进入 `429` 准入控制后仍可应答 17,460–18,954/s）；按 Zipf 分布取键时达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,264.7/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->20,843.5/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
+一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在 GCP 独立虚拟机上，单个热点账户在零错误下持续达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->15,606.7/s<!-- /perf -->（PostgreSQL）与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,440.6/s<!-- /perf -->（MongoDB）（越过拐点进入 `429` 准入控制后仍可应答 25,126–30,261/s）；按 Zipf 分布取键时达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->19,457.7/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->19,024.4/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
 
 ## 越过峰值 {#past-the-peak}
 
@@ -136,7 +136,7 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 
 ## 三个节点、水平扩展与失去一个节点 {#three-nodes-and-a-node-lost}
 
-在独立虚拟机上，增加节点可将集群吞吐提升至单节点之上（对 8 vCPU 存储提升 +20% 至 +31%，见[上表](#how-far-a-deployment-goes)）。对接更大的 22 vCPU PostgreSQL 17 存储（`c3-standard-22-lssd`，4×375 GiB 本地 NVMe RAID-0，`pool=32`）时，1→2→3 个 `c3-standard-8` Wow 节点的水平扩展表现如下：
+在独立虚拟机上，增加节点可将集群吞吐提升至单节点之上（对 8 vCPU 存储，MongoDB E1 提升 +18.4%，PostgreSQL `pool=10` E1 提升 +101.0%，见[上表](#how-far-a-deployment-goes)）。对接更大的 22 vCPU PostgreSQL 17 存储（`c3-standard-22-lssd`，4×375 GiB 本地 NVMe RAID-0，`pool=32`）时，1→2→3 个 `c3-standard-8` Wow 节点的水平扩展表现如下：
 
 <!-- performance:begin gcp-scaling -->
 <!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
@@ -326,7 +326,7 @@ Xeon 8481C，JDK 25.0.5.1+2，GCP 独立虚拟机，VPC 下 3 个节点，每轮
 
 - **两侧使用相同的独立虚拟机硬件（`T4`）：** `c3-highcpu-22` 压测端、`c3-standard-8` 应用端（`-Xms4g -Xmx4g -XX:+UseG1GC`）、`c3-standard-8-lssd` PostgreSQL 17（`synchronous_commit=on`、`full_page_writes=on`、`fsync=on`）、JDK `25.0.5.1+2` 与相同的连接池（Spring Boot 默认 10 个），另单列 `pool=32` 对照组。
 - **Axon 4.13.2 按其参考指南在无 Axon Server 时配置生产环境：** JDBC 事件存储与令牌存储、16 段 tracking processor、强引用缓存，以及每 100 个事件一个快照。
-- **Wow 关闭发布（`--wow.transport=none`），** 因为 Axon 不发布任何消息；两侧均为 10 s 超时且对称使用 `--http-clients=24`。本对比与[三个节点与水平扩展](#three-nodes-and-a-node-lost)中的 `T2-Scale` 单节点 PG+Kafka 数据（E1 <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->50,259.2/s<!-- /perf -->、E3 <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:value -->17,484.6/s<!-- /perf -->）均运行在同一 Wave 5 构建（<!-- perf:gcp-axon/axon.gcp-axon-peak-e1.e1.peak:commit -->`826f205a09`<!-- /perf -->）上，仅存储机规格不同（此处为 8 vCPU `pool=10`/`32` 无总线，彼处为 22 vCPU `c3-standard-22-lssd` `pool=32` 且开启 Kafka）。（作为参考，更早的 `fdbd9dd709` 8 vCPU `T1` PG+Kafka 基线在 E1 达到 16,642–17,375/s [`pool=10`]、19,973–20,135/s [`pool=32`]，E3 达到 6,461–6,601/s。）
+- **Wow 关闭发布（`--wow.transport=none`），** 因为 Axon 不发布任何消息；两侧均为 10 s 超时且对称使用 `--http-clients=24`。本对比与整个 [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md) 报告均运行在同一 Wave 5 构建（<!-- perf:gcp-axon/axon.gcp-axon-peak-e1.e1.peak:commit -->`826f205a09`<!-- /perf -->）上：开启 Kafka 发布对接同一台 8 vCPU `c3-standard-8-lssd` PostgreSQL 存储时，单节点 Wow 达到 E1 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:value -->28,784.5/s<!-- /perf -->（`pool=10`）、<!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:value -->47,871/s<!-- /perf -->（`pool=32`）与 E3 <!-- perf:gcp-snapshot/sweep.postgres.1.e3-sweep:value -->8,685.9/s<!-- /perf -->（`pool=10`）、<!-- perf:gcp-snapshot/sweep.postgres.1.e3-pool32:value -->16,650.5/s<!-- /perf -->（`pool=32`），在 22 vCPU `c3-standard-22-lssd` 存储上进一步升至 E1 <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->50,259.2/s<!-- /perf --> 与 E3 <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:value -->17,484.6/s<!-- /perf -->（[三个节点与水平扩展](#three-nodes-and-a-node-lost)）。
 - **噪声：** 两侧在同一批测量中严格按 W A A W 交替运行；落在一侧自身 A/A 波动之内的差别称为持平。
 - **正确性：** 每次开环会话后以 `inspect.sql` 校验余额与事件守恒（8/8 全部通过）。
 

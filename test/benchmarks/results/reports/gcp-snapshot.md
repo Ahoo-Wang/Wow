@@ -1,57 +1,57 @@
 # GCP Multi-VM Saturation Snapshot
 
-Measured on 2026-12-14 through 2026-12-16 on dedicated GCP C3 virtual machines (`Intel(R) Xeon(R) Platinum 8481C`, single-zone VPC), in the **clean** measurement mode: commit `fdbd9dd709` (`main`) for the 1-node and 3-node standard `c3-standard-8-lssd` sweeps and Phase 1 A/A calibration, and single commit `826f205a09` (PR #9644 Wave 5, atop PR #9586, #9603, #9615, #9635 Wave 3, and #9637 Wave 4) for all `T2-Scale` 1-node, 2-node, and 3-node PG+Kafka horizontal scaling sweeps (`c3-standard-22-lssd`), the `4N / 6N / 8N` single-PostgreSQL horizontal scale-out ceiling campaign (`c3-standard-44-lssd`), and sustained open-loop runs. Every process runs on its own VM: the load generator, each Wow node, the store (PostgreSQL 17 or MongoDB 8.0.38 with `GLIBC_TUNABLES=glibc.pthread.rseq=1`), and Kafka (KRaft). The structured data and headline figures are in [`gcp-snapshot/`](gcp-snapshot/).
+Measured on 2026-12-16 on dedicated GCP C3 virtual machines (`Intel(R) Xeon(R) Platinum 8481C`, single-zone VPC), in the **clean** measurement mode on **one single commit** `826f205a09` (PR #9644 Wave 5, atop PR #9586, #9603, #9615, #9635 Wave 3, and #9637 Wave 4) across 100% of the report's structured measurements: all 1-node and 3-node standard `c3-standard-8-lssd` PostgreSQL 17 & MongoDB 8.0.38 sweeps (`us-central1-a`), all `T2-Scale` 1-node, 2-node, and 3-node PG+Kafka horizontal scaling sweeps (`c3-standard-22-lssd`), the `4N / 6N / 8N` single-PostgreSQL horizontal scale-out ceiling campaign (`c3-standard-44-lssd`), and sustained open-loop runs. (The historical native-Linux `rseq=0` regression check and Phase 1 A/A noise calibration below are explicitly noted as baseline `fdbd9dd709` harness calibrations.) Every process runs on its own VM: the load generator, each Wow node, the store (PostgreSQL 17 or MongoDB 8.0.38 with `GLIBC_TUNABLES=glibc.pthread.rseq=1`), and Kafka (KRaft). The structured data and headline figures are in [`gcp-snapshot/`](gcp-snapshot/).
 
 ## Environment
 
 | Component | Machine type | Storage / Network | Settings |
 | --- | --- | --- | --- |
-| Load generator | `c3-highcpu-22` (22 vCPU, 43 GiB); `n2-highcpu-64` (64 vCPU, 64 GiB) for `4N–8N` scale-out | VPC, ~0.22 ms RTT (~0.33 ms load→app on `n2-highcpu-64`) | JDK `25.0.5.1+2`, `--http-clients=4` (standard) / `24`–`32` (`T2-Scale`) / `48`–`64` (`4N–8N`, `-Xms16g -Xmx16g`), `--in-flight-per-target=8192` |
+| Load generator | `c3-highcpu-22` (22 vCPU, 43 GiB); `n2-highcpu-64` (64 vCPU, 64 GiB) for `4N–8N` scale-out | VPC, ~0.21–0.22 ms RTT (~0.33 ms load→app on `n2-highcpu-64`) | JDK `25.0.5.1+2`, `--http-clients=24` (standard & `T2-Scale`) / `32` (`T2-Scale` 3N PA peak) / `48`–`64` (`4N–8N`, `-Xms16g -Xmx16g`), `--in-flight-per-target=8192` |
 | Wow node(s) | `c3-standard-8` (8 vCPU, 31 GiB) × 1, 2, 3 (`T2-Scale`), or 4, 6, 8 (`4N–8N`) | VPC, ~0.20–0.22 ms RTT | JDK `25.0.5.1+2`, `-Xms4g -Xmx4g -XX:+UseG1GC`, Kafka publishing on |
 | Store (standard) | `c3-standard-8-lssd` (8 vCPU, 31 GiB) | 2×375 GiB Local NVMe RAID-0 | PG 17 (`synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `pool=10` default and `pool=32`); MongoDB 8.0.38 (`w:majority, j:true`, `rseq=1`) |
 | Store (T2-Scale 1N–3N) | `c3-standard-22-lssd` (22 vCPU, 86 GiB) | 4×375 GiB Local NVMe RAID-0 (`/dev/md0`) | PG 17 (`synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `pool=32`) |
 | Store (4N–8N scale-out) | `c3-standard-44-lssd` (44 vCPU, 176 GiB) | 8×375 GiB Local NVMe RAID-0 (`/dev/md0`) | PG 17.12 (`shared_buffers=48GB`, `effective_cache_size=128GB`, `max_connections=800`, `max_wal_size=32GB`, `wal_buffers=64MB`, `checkpoint_timeout=15min`, `synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `wal_compression=lz4`, `pool=32`) |
 | Bus | `c3-standard-8-lssd` (8 vCPU, 31 GiB) | 2×375 GiB Local NVMe RAID-0 | 1-broker KRaft Kafka (`acks=all`, 24 partitions) |
 
-All sweeps ran against 100,000 seeded and primed accounts with zero anomalies (`anomalies=[]`), zero generator saturation (standard sweeps ≤ 4.32 of 22 cores; `T2-Scale` 132.1k/s peak at 81–83% of 22 cores; `4N–8N` 225.2k/s peak at 71.5–71.6% of 64 cores), and settled queues before each sweep.
+All sweeps ran against 100,000 seeded and primed accounts with zero anomalies (`anomalies=[]`), zero generator saturation (standard sweeps ≤ 14.61 of 22 cores; `T2-Scale` 132.1k/s peak at 81–83% of 22 cores; `4N–8N` 225.2k/s peak at 71.5–71.6% of 64 cores), settled queues before each sweep, Route B `FastCommandHandler` verified active across 100% of node boots (`43/43` on standard sweeps), and exact bounded-load HRW lease splits (`22/21/21` across all 10 standard 3-node PG & Mongo runs).
 
-## Single-node sweeps (`c3-standard-8` app + `c3-standard-8-lssd` store)
+## Single-node sweeps (`c3-standard-8` app + `c3-standard-8-lssd` store, commit `826f205a09`)
 
-Peak is the best closed-loop step with at most 1% failed commands (in the `T2-Scale` scaling section below, the primary column and `summary.json` record the stricter `0-err peak`, with any higher `<=1%` 429 peak noted explicitly); sustainable is the highest step with `p99 ≤ 200 ms` and zero errors. Two independent repeats (`r1` / `r2`) were run per case; [`headline.json`](gcp-snapshot/headline.json) quotes `r1`'s full curve.
+Peak is the best closed-loop step with at most 1% failed commands (in the `T2-Scale` scaling section below, the primary column and `summary.json` record the stricter `0-err peak`, with any higher `<=1%` 429 peak noted explicitly); sustainable is the highest step with `p99 ≤ 200 ms` and zero errors. [`headline.json`](gcp-snapshot/headline.json) records each full curve on `826f205a09`.
 
-| Store | Pool / Allocator | Scenario | Keys | Peak (`≤1%` err, `r1`) | Sustainable (`p99≤200ms`, 0 err, `r1`) | Peak (`r2`) | Past-peak answered (`429` admission) |
+| Store | Pool / Allocator | Scenario | Keys | Peak (`≤1%` err) | Sustainable (`p99≤200ms`, 0 err) | vs `fdbd9dd709` peak | Past-peak answered (`429` admission) |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| PostgreSQL 17 | `pool=10` | E1 | uniform | **17,374.8/s** (c=2,048) | **16,242.2/s** (c=1,024, p99 139.3 ms) | 16,641.9/s | — |
-| PostgreSQL 17 | `pool=10` | E1 | Zipf | **18,264.7/s** (c=512) | **18,264.7/s** (c=512, p99 129.0 ms) | 18,106.5/s | 20,820.9 / 20,785.8/s (c=2,048) |
-| PostgreSQL 17 | `pool=10` | E1 | one hot account | **13,095.9/s** (c=256) | **13,095.9/s** (c=256, p99 56.3 ms) | 12,970.2/s | 17,459.6 / 18,550.9/s (c=2,048) |
-| PostgreSQL 17 | `pool=10` | E3 | uniform | **6,460.5/s** (c=512) | **6,460.5/s** (c=512, p99 142.3 ms) | 6,601.1/s | — |
-| PostgreSQL 17 | `pool=32` | E1 | uniform | **20,134.7/s** (c=1,024) | **20,134.7/s** (c=1,024, p99 123.4 ms) | 19,972.6/s | — |
-| PostgreSQL 17 | `pool=32` | E3 | uniform | **6,788.9/s** (c=512) | **6,788.9/s** (c=512, p99 153.6 ms) | 6,670.3/s | — |
-| MongoDB 8.0.38 | `rseq=1` | E1 | uniform | **18,203.6/s** (c=4,096) | **15,083.1/s** (c=512, p99 99.3 ms) | 17,742.8/s | — |
-| MongoDB 8.0.38 | `rseq=1` | E1 | Zipf | **20,843.5/s** (c=1,024) | **20,464.4/s** (c=512, p99 115.2 ms) | 20,802.5/s | 24,603.9 / 24,986.2/s (c=2,048) |
-| MongoDB 8.0.38 | `rseq=1` | E1 | one hot account | **13,251.7/s** (c=128) | **13,251.7/s** (c=128, p99 25.1 ms) | 13,261.3/s | 18,930.4 / 18,953.9/s (c=2,048) |
-| MongoDB 8.0.38 | `rseq=1` | E3 | uniform | **6,738.0/s** (c=1,024) | **6,678.1/s** (c=512, p99 152.6 ms) | 6,802.1/s | — |
+| PostgreSQL 17 | `pool=10` | E1 | uniform | **28,784.5/s** (c=512) | **28,784.5/s** (c=512, p99 55.0 ms) | **+65.7%** | 13,948.0/s (c=8,192) |
+| PostgreSQL 17 | `pool=10` | E1 | Zipf | **19,457.7/s** (c=512) | **19,457.7/s** (c=512, p99 142.3 ms) | **+6.5%** | 21,427.7/s (c=2,048) |
+| PostgreSQL 17 | `pool=10` | E1 | one hot account | **15,606.7/s** (c=128) | **15,606.7/s** (c=128, p99 22.8 ms) | **+19.2%** | 30,261.2/s (c=2,048) |
+| PostgreSQL 17 | `pool=10` | E3 | uniform | **8,685.9/s** (c=512) | **8,685.9/s** (c=512, p99 104.4 ms) | **+34.4%** | 6,812.6/s (c=4,096) |
+| PostgreSQL 17 | `pool=32` | E1 | uniform | **47,871.0/s** (c=2,048) | **47,871.0/s** (c=2,048, p99 100.9 ms) | **+137.8%** | 20,471.2/s (c=8,192) |
+| PostgreSQL 17 | `pool=32` | E3 | uniform | **16,650.5/s** (c=2,048) | **15,773.7/s** (c=1,024, p99 181.2 ms) | **+145.3%** | 13,780.2/s (c=4,096) |
+| MongoDB 8.0.38 | `rseq=1` | E1 | uniform | **25,997.3/s** (c=2,048) | **25,997.3/s** (c=2,048, p99 170.0 ms) | **+42.8%** | 14,241.0/s (c=8,192) |
+| MongoDB 8.0.38 | `rseq=1` | E1 | Zipf | **19,024.4/s** (c=512) | **19,024.4/s** (c=512, p99 142.3 ms) | -8.7% | 21,329.2/s (c=2,048) |
+| MongoDB 8.0.38 | `rseq=1` | E1 | one hot account | **13,440.6/s** (c=512) | **13,440.6/s** (c=512, p99 99.3 ms) | **+1.4%** | 25,126.4/s (c=2,048) |
+| MongoDB 8.0.38 | `rseq=1` | E3 | uniform | **7,924.2/s** (c=512) | **7,924.2/s** (c=512, p99 118.3 ms) | **+17.6%** | 7,211.3/s (c=4,096) |
 
-Raising PostgreSQL's Hikari pool from Spring Boot's default `10` to `32` increases single-node E1 peak by **+18%** (`17,008/s` → `20,054/s` mean) and E3 peak by **+3%**.
+Raising PostgreSQL's Hikari pool from Spring Boot's default `10` to `32` (enabling adaptive burst mergers up to `8` concurrent writers) increases single-node E1 peak and sustainable throughput by **+66.3%** (`28,784.5/s` → `47,871.0/s`) and single-node E3 peak by **+91.7%** (`8,685.9/s` → `16,650.5/s`; sustainable **+81.6%**, `8,685.9/s` → `15,773.7/s`).
 
-### Native Linux x86_64 MongoDB 8.0 `rseq=0` vs `rseq=1`
+### Native Linux x86_64 MongoDB 8.0 `rseq=0` vs `rseq=1` (historical `fdbd9dd709` calibration)
 
-On native Linux x86_64 (`Intel Xeon Platinum 8481C`, `c3-standard-8-lssd`), the shipped `mongo:8.0.38` setting (`GLIBC_TUNABLES=glibc.pthread.rseq=0`) drops the single-node E1 burst peak by **-45.6%** (`9,772.0/s` at `c=128` vs `17,973.2/s` mean with `rseq=1`) and collapses `c=4,096` by **2.9×** (`6,104.8/s` vs `18,203.6/s`). Even in open loop at `2,500/s`, `rseq=1` cuts p50 by **-25%** (`2.14 ms` vs `2.86 ms`) and MongoDB CPU by **-13.5%** (`135.9%` vs `157.1%`).
+On native Linux x86_64 (`Intel Xeon Platinum 8481C`, `c3-standard-8-lssd`, measured on baseline `fdbd9dd709`), the shipped `mongo:8.0.38` setting (`GLIBC_TUNABLES=glibc.pthread.rseq=0`) dropped the single-node E1 burst peak by **-45.6%** (`9,772.0/s` at `c=128` vs `17,973.2/s` mean with `rseq=1`) and collapsed `c=4,096` by **2.9×** (`6,104.8/s` vs `18,203.6/s`). Even in open loop at `2,500/s`, `rseq=1` cut p50 by **-25%** (`2.14 ms` vs `2.86 ms`) and MongoDB CPU by **-13.5%** (`135.9%` vs `157.1%`).
 
-## Three-node multi-VM sweeps (`3 × c3-standard-8` app + `c3-standard-8-lssd` store)
+## Three-node multi-VM sweeps (`3 × c3-standard-8` app + `c3-standard-8-lssd` store, blind round-robin, commit `826f205a09`)
 
-Unlike single-host workstation tests where 3 nodes dropped throughput by 35–41% due to core contention, running 3 Wow nodes on dedicated VMs increases cluster throughput over a single node:
+Unlike single-host workstation tests where 3 nodes dropped throughput by 35–41% due to core contention, running 3 Wow nodes on dedicated VMs increases cluster throughput substantially over a single node even under blind round-robin routing:
 
-| Store | Pool / Allocator | Scenario | Peak (`r1`) | Sustainable (`p99≤200ms`, 0 err, `r1`) | Peak (`r2`) | Fixed `c=1,024` 60 s |
+| Store | Pool / Allocator | Scenario | Peak (`≤1%` err) | Sustainable (`p99≤200ms`, 0 err) | vs `fdbd9dd709` peak | Fixed `c=1,024` 60 s |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| PostgreSQL 17 | `pool=10` | E1 | **21,975.3/s** (c=256) | **21,975.3/s** (c=256, p99 45.6 ms) | 22,440.7/s | 19,513.0/s |
-| PostgreSQL 17 | `pool=10` | E3 | **7,855.4/s** (c=512) | **7,855.4/s** (c=512, p99 193.5 ms) | 7,244.3/s | 7,616.1/s |
-| PostgreSQL 17 | `pool=32` | E1 | **24,339.5/s** (c=2,048) | **23,349.9/s** (c=256, p99 35.3 ms) | — | — |
-| PostgreSQL 17 | `pool=32` | E3 | **7,841.5/s** (c=512) | **7,841.5/s** (c=512, p99 174.1 ms) | — | — |
-| MongoDB 8.0.38 | `rseq=1` | E1 | **21,280.1/s** (c=256) | **21,280.1/s** (c=256, p99 29.4 ms) | 21,812.3/s | 17,905.2/s |
-| MongoDB 8.0.38 | `rseq=1` | E3 | **6,551.2/s** (c=512) | **6,551.2/s** (c=512, p99 191.5 ms) | 6,154.2/s | 5,174.2/s |
+| PostgreSQL 17 | `pool=10` | E1 | **57,856.7/s** (c=2,048) | **57,856.7/s** (c=2,048, p99 83.5 ms) | **+163.3%** | 50,382.1/s (p99 56.1 ms) |
+| PostgreSQL 17 | `pool=10` | E3 | **17,302.4/s** (c=2,048) | **16,567.8/s** (c=1,024, p99 126.5 ms) | **+120.3%** | 16,130.9/s (p99 126.0 ms) |
+| PostgreSQL 17 | `pool=32` | E1 | **57,766.9/s** (c=2,048) | **57,766.9/s** (c=2,048, p99 79.9 ms) | **+137.3%** | — |
+| PostgreSQL 17 | `pool=32` | E3 | **17,696.7/s** (c=2,048) | **17,018.5/s** (c=1,024, p99 159.7 ms) | **+125.7%** | — |
+| MongoDB 8.0.38 | `rseq=1` | E1 | **30,773.8/s** (c=2,048) | **30,773.8/s** (c=2,048, p99 145.4 ms) | **+44.6%** | 28,695.2/s (p99 86.5 ms) |
+| MongoDB 8.0.38 | `rseq=1` | E3 | **8,291.7/s** (c=1,024) | **8,291.7/s** (c=1,024, p99 199.7 ms) | **+26.6%** | 9,128.6/s (p99 232.4 ms) |
 
-At 3 nodes with `pool=10`, PostgreSQL E1 rises **+31%** (`22.2k` vs `17.0k/s` 2-repeat mean) and E3 rises **+15.6%** (`7.55k` vs `6.53k/s` 2-repeat mean; `+21.6%` on `r1`); MongoDB E1 rises **+20%** (`21.5k` vs `18.0k/s` mean), while MongoDB E3 dips **-6.2%** (`6.35k` vs `6.77k/s` mean; `-2.8%` on `r1`).
+At 3 nodes with `pool=10` (30 total pool connections across 3 nodes), PostgreSQL E1 rises **+101.0%** (`57.9k` vs `28.8k/s`) and E3 rises **+99.2%** (`17.3k` vs `8.7k/s`) over 1N `pool=10` — saturating the 8-vCPU `c3-standard-8-lssd` store ceiling so `pool=10` and `pool=32` converge at `~57.8k/s` E1 and `~17.3–17.7k/s` E3 (`+20.7%` E1 and `+6.3%` E3 over 1N `pool=32`). MongoDB 3-node E1 rises **+18.4%** (`30.8k` vs `26.0k/s`) and E3 rises **+4.6%** (`8.3k` vs `7.9k/s`) over 1N MongoDB.
 
 ## Horizontal scaling (`T2-Scale`: 1 → 2 → 3 nodes against `c3-standard-22-lssd` PG 17, single commit `826f205a09`)
 
@@ -128,7 +128,7 @@ To find the true physical ceiling of a **single unsharded PostgreSQL 17 primary*
 
 *Both 8N open-loop runs had `0` 5xx responses, `0 stateRebuilt`, `0 overflow`, `0 FGC`, and `anomalies=[]`. In both runs, `benchmark-load` recorded G1 GC send-lag spikes (`maxSendLagMs=73.6 ms` at 100k/s, `101.7 ms` at 150k/s) on its 16 GB heap that released 2 brief 1-second arrival bursts across all 8 nodes (`sec 5/41` at 100k/s, `sec 19/34` at 150k/s), triggering symmetric `HTTP 429 wow.command.busy` admission (`1.16%` / `1.35%`) before immediately returning to `30.2 / 60.9 ms` median-second `p99`. At `150,000/s`, PG group-commit batching doubled (`5.5 → 12.8` events/xact), reducing `xact/s` from `18,159/s` → `11,544/s` and trimming `wal_sync` duty cycle from `80.5%` → `70.6%` despite `+50%` higher throughput.*
 
-## Phase 1 Multi-VM A/A Noise Calibration
+## Phase 1 Multi-VM A/A Noise Calibration (historical `fdbd9dd709` harness calibration)
 
 Four alternating A/A pairs (8 clean runs per suite, 40 runs total, 0 failed requests) establish the measurement noise floor of this dedicated-VM GCP harness:
 
