@@ -426,7 +426,7 @@ class RecreatedTopicReadTest {
         /** How a tail that handed on every record it was to read ends itself. */
         const val READ_ENOUGH = "read enough"
 
-        /** More records than a tail's channel holds (`SharedTopicConsumer`'s buffer, 512). */
-        const val MANY = 600
+        /** More records than a tail's channel holds (`SharedTopicConsumer`'s buffer, 1,024). */
+        const val MANY = 1_200
     }
 }

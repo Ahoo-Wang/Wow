@@ -79,9 +79,9 @@ wow:
 
 ### 发布速率 {#publish-rate}
 
-传输 Sink 把一个聚合的记录一条接一条地发布：每条记录单独发送，等生产者发出它并得到确认，所以该聚合的下一个提交在它之后发布，保持版本顺序。因此在默认的生产者设置下，单个聚合每秒约能持续发布 150 条记录。在 Apple M5 Max 上测得（PostgreSQL 与 Kafka 各占一个虚拟 CPU）：一个聚合每秒提交 150 次时发布跟得上；每秒 300 次时，它的流在 30 秒里落后了 19 秒，负载结束 38 秒后才追平。多个聚合不受这个限制：它们的记录并行发布，键分散在 100,000 个聚合上时，Sink 一直跟到节点自身的饱和点，约每秒 25,000 个提交。落后的流只是迟到，从不乱序，聚合的速率降下来后就会追上；其间该聚合的命令照常应答。
+传输 Sink 每次 `TopicProducer.send` 调用最多打包 512 条记录，稳态下保持最多 4 个并发在途批次（追赶积压时扩展至 8 个），配合默认 64 KiB 的生产者批次大小（`batch.size=65536`）高效填充 broker 分区批次。在单次调用内，不同聚合的记录会直接并行发送给 broker 而无需按键串行；同一聚合在同一批次中的多次提交仍逐条等待前一条确认后再发送下一条，从而保证单个聚合的事件流严格按版本顺序发布，且被 Kafka 永久拒绝的记录不会被该聚合的后续版本越过。因此，单个热点聚合仍受限于每次提交一次确认往返（在 Kafka 默认 `linger.ms=5` 下约每秒 150 条记录），而分散在多个聚合上的工作负载可以通过批处理与并发写入流水线跟上节点自身的饱和吞吐。落后的流只是迟到，从不乱序，聚合的速率降下来后就会追上；其间该聚合的命令照常应答。
 
-在传输 Sink 的订阅 `wow.transport-sink.<aggregate>` 上观察它：该聚合所在分区的 `wow.subscription.backlog` 与 `wow.subscription.progress`（[可观测性](./observability#metrics-and-traces)）。一条记录的时间大半是生产者的 `linger.ms`，Kafka 默认 5 毫秒，`wow.kafka.properties.linger.ms` 为节点的每个生产者设置它（[客户端设置](#client-settings)）；其他取值没有测过。
+在传输 Sink 的订阅 `wow.transport-sink.<aggregate>` 上观察它：该聚合所在分区的 `wow.subscription.backlog` 与 `wow.subscription.progress`（[可观测性](./observability#metrics-and-traces)）。单个聚合每条记录的时间大半是生产者的 `linger.ms`，Kafka 默认 5 毫秒，`wow.kafka.properties.linger.ms` 为节点的每个生产者设置它（[客户端设置](#client-settings)）。
 
 ### 创建主题 {#creating-topics}
 
@@ -195,6 +195,6 @@ broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `t
 
 ## 客户端设置 {#client-settings}
 
-`wow.kafka.properties.*` 把设置原样传给每个生产者和消费者，例如 `security.protocol` 和 SASL 设置、`client.id` 或 `linger.ms`。少数设置归 Wow 所有、不能覆盖，因为传输的保证建立在它们之上：`acks=all` 的幂等生产者、不使用消费组且不提交（`enable.auto.commit=false`）、不自行重置偏移量（`auto.offset.reset=none`）、只读已提交记录（`isolation.level=read_committed`，避免执行外部事务生产者已中止事务中的记录），以及读取时不创建主题（`allow.auto.create.topics=false`）。在 `wow.kafka.properties.*` 中设置 `partitioner.class`、`partitioner.ignore.keys=true` 或 `transactional.id` 会在启动时被拒绝，因为 Wow 依赖 Kafka 默认的按键分区器且不运行 Kafka 事务。
+`wow.kafka.properties.*` 把设置原样传给每个生产者和消费者，例如 `security.protocol` 和 SASL 设置、`client.id`、`linger.ms` 或 `batch.size`。除非由 `wow.kafka.properties.batch.size` 显式覆盖，Wow 将生产者的 `batch.size` 默认设为 `65536`（64 KiB，高于 Kafka 默认的 16 KiB），使批量的传输 Sink 写入能高效打包进 broker 分区批次。少数设置归 Wow 所有、不能覆盖，因为传输的保证建立在它们之上：`acks=all` 的幂等生产者、不使用消费组且不提交（`enable.auto.commit=false`）、不自行重置偏移量（`auto.offset.reset=none`）、只读已提交记录（`isolation.level=read_committed`，避免执行外部事务生产者已中止事务中的记录），以及读取时不创建主题（`allow.auto.create.topics=false`）。在 `wow.kafka.properties.*` 中设置 `partitioner.class`、`partitioner.ignore.keys=true` 或 `transactional.id` 会在启动时被拒绝，因为 Wow 依赖 Kafka 默认的按键分区器且不运行 Kafka 事务。
 
 `wow.kafka.*` 只接受 Kafka 传输声明的设置（[配置项](../reference/configuration)列出了它们），以及 `properties` 和 `topics.configs` 下的任意键；其他键会使启动失败，并指出该键。`topics.prefix`、`command-intake.enabled`、`ddl` 和 `topics.partition-refresh-interval` 是每个主题传输都有的设置，因此社区传输在它自己的类型下同样接受它们。

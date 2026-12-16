@@ -64,10 +64,11 @@ import java.net.http.HttpClient
 import kotlin.time.toKotlinDuration
 
 /**
- * The node's internal port: the cluster channel and the wait signals over one JDK client ([HttpClusterChannel],
- * [HttpSignalSender]), and the [InternalPort] that serves the other nodes' forwards and signals, the peers' reads and
- * the services' calls, on a port of its own at `wow.internal.port`, never on the public server. Imported by
- * [WowAutoConfiguration], whose order and conditions it shares.
+ * The node's internal port: the pooled Reactor Netty HTTP/1.1 cluster channel ([HttpClusterChannel.pooled]), the wait
+ * signals and origin resolution over a shared JDK HTTP/2 client ([HttpSignalSender], [NodeOriginResolver]), and the
+ * [InternalPort] that serves the other nodes' forwards and signals, the peers' reads and the services' calls, on a
+ * port of its own at `wow.internal.port`, never on the public server. Imported by [WowAutoConfiguration], whose order
+ * and conditions it shares.
  */
 @Configuration(proxyBeanMethods = false)
 internal class NodeInternalPort {
@@ -87,6 +88,9 @@ internal class NodeInternalPort {
         HttpClusterChannel.pooled(
             connectTimeout = properties.internal.connectTimeout.toKotlinDuration(),
             service = identity.service,
+            maxConnections = defaultClusterMaxConnections(
+                maxInFlightPerNode = properties.cluster.maxInFlightPerNode,
+            ),
         )
     }
 
@@ -275,6 +279,15 @@ internal class NodeInternalPort {
         }
     }
 }
+
+/**
+ * Default per-peer HTTP/1.1 connection pool size for [HttpClusterChannel.pooled]: scales with CPU cores
+ * (`32 * processors`, clamped to `64..256`) and never exceeds [maxInFlightPerNode] (at least `1`).
+ */
+internal fun defaultClusterMaxConnections(
+    processors: Int = Runtime.getRuntime().availableProcessors(),
+    maxInFlightPerNode: Int,
+): Int = minOf(maxInFlightPerNode, (processors * 32).coerceIn(64, 256)).coerceAtLeast(1)
 
 /**
  * Dedicated [CallerResolver] for the internal `POST /wow/internal/access/resolve` route, kept distinct from the

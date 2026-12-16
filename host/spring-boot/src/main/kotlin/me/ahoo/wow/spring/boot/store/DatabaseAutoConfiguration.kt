@@ -59,9 +59,11 @@ class DataSourceAutoConfiguration {
     @InternalWowApi
     fun wowDataSource(environment: Environment): HikariDataSource {
         val binder = Binder.get(environment)
+        val jdbcUrl = environment.getRequiredProperty("$PREFIX.url")
         val dataSource = HikariDataSource()
         binder.bind("$PREFIX.hikari", Bindable.ofInstance(dataSource))
-        dataSource.jdbcUrl = environment.getRequiredProperty("$PREFIX.url")
+        dataSource.jdbcUrl = jdbcUrl
+        defaultPostgresTcpKeepAlive(dataSource, jdbcUrl)
         environment.getProperty("$PREFIX.username")?.let { dataSource.username = it }
         environment.getProperty("$PREFIX.password")?.let { dataSource.password = it }
         environment.getProperty("$PREFIX.driver-class-name")?.let { dataSource.driverClassName = it }
@@ -107,6 +109,41 @@ class DataSourceAutoConfiguration {
 
         /** What hosts show: a name's characters, and the brackets, colons and commas of their addresses and ports. */
         private val HOSTS: Set<Char> = NAME + setOf('[', ']', ':', ',')
+
+        private const val POSTGRES_JDBC_PREFIX = "jdbc:postgresql:"
+        private const val TCP_KEEP_ALIVE = "tcpKeepAlive"
+
+        /**
+         * Defaults pgjdbc's `tcpKeepAlive` to `true` on `jdbc:postgresql:` URLs unless the caller already configured
+         * it in `spring.datasource.hikari.data-source-properties` or the URL query string, so half-open connections
+         * dropped by a NAT, load balancer or crashed server are detected instead of hanging until `operation-timeout`.
+         */
+        internal fun defaultPostgresTcpKeepAlive(dataSource: HikariDataSource, jdbcUrl: String) {
+            if (!jdbcUrl.startsWith(POSTGRES_JDBC_PREFIX, ignoreCase = true)) {
+                return
+            }
+            if (hasQueryParam(jdbcUrl, TCP_KEEP_ALIVE)) {
+                return
+            }
+            val configured = dataSource.dataSourceProperties.stringPropertyNames().any {
+                it.equals(TCP_KEEP_ALIVE, ignoreCase = true)
+            }
+            if (!configured) {
+                dataSource.addDataSourceProperty(TCP_KEEP_ALIVE, "true")
+            }
+        }
+
+        private fun hasQueryParam(jdbcUrl: String, name: String): Boolean {
+            val queryStart = jdbcUrl.indexOf('?')
+            if (queryStart < 0) {
+                return false
+            }
+            val query = jdbcUrl.substring(queryStart + 1).substringBefore('#')
+            return query.split('&').any { param ->
+                val eq = param.indexOf('=')
+                eq > 0 && param.substring(0, eq).equals(name, ignoreCase = true)
+            }
+        }
     }
 }
 

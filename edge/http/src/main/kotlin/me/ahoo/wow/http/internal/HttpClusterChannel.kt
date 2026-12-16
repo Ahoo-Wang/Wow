@@ -435,16 +435,21 @@ class HttpClusterChannel private constructor(
         const val DEFAULT_POOLED_STREAMS: Int = ReactorNettyClusterTransport.DEFAULT_MAX_CONNECTIONS
 
         /**
-         * How long [connect] waits for a peer to answer on a new connection: well over the second a forward waits,
-         * as a node's first connection to a peer that has just started pays for the connection setup and warm-up.
+         * How long [connect] waits for a peer to answer on a new connection, unified with
+         * [InternalHttp.DEFAULT_CONNECT_TIMEOUT] (`wow.internal.connect-timeout`, 2 seconds): clears Linux's 1-second
+         * initial TCP SYN retransmit window while keeping unreachable-peer failure detection fast.
          */
-        val DEFAULT_CONNECT_TIMEOUT: Duration = 5.seconds
+        val DEFAULT_CONNECT_TIMEOUT: Duration = InternalHttp.DEFAULT_CONNECT_TIMEOUT
 
         /** How long an idle peer's connection and stream pool stay cached, aligned with [HttpSignalSenderOptions]. */
         val DEFAULT_IDLE_TIMEOUT: Duration = HttpSignalSenderOptions.DEFAULT_IDLE_TIMEOUT
 
-        /** How long a best-effort parked notification waits for the peer's answer before degrading to the scan. */
-        val DEFAULT_NOTIFY_TIMEOUT: Duration = 2.seconds
+        /**
+         * How long a best-effort parked notification waits for the peer's answer before degrading to the scan:
+         * strictly above [DEFAULT_CONNECT_TIMEOUT] (2 s) so a connect timeout reports `unsent = true` cleanly rather
+         * than racing the request deadline.
+         */
+        val DEFAULT_NOTIFY_TIMEOUT: Duration = 3.seconds
 
         private const val TOUCH_INTERVAL_MILLIS = 1_000L
         private val REFUSED = setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN)

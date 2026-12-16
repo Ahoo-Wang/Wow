@@ -370,7 +370,7 @@ class KafkaTransportUnitTest {
             }
             eventually { mock.assignment() == setOf(zero) }
             // More than a channel holds, to a reader that does not take: the rest waits, the partition paused.
-            (0L until 600L).forEach { mock.addRecord(record(it, "v$it")) }
+            (0L until 1_200L).forEach { mock.addRecord(record(it, "v$it")) }
             eventually { mock.paused() == setOf(zero) }
             mock.setPollException(org.apache.kafka.common.KafkaException("broker gone"))
             eventually { mock.closed() }

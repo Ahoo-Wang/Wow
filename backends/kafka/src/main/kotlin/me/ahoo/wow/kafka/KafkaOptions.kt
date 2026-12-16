@@ -47,7 +47,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [pollTimeout] bounds one poll of a source's read, so a cancelled read stops within it. [metadataMaxAge] is the
  * consumers' `metadata.max.age.ms` unless [properties] set it: the longest before a consumer sees partitions added to
- * a topic it reads, 30 seconds instead of Kafka's 5 minutes.
+ * a topic it reads, 30 seconds instead of Kafka's 5 minutes. Producers default `batch.size` to [DEFAULT_BATCH_SIZE]
+ * (64 KiB instead of Kafka's 16 KiB) unless [properties] set it, so batched sink writes pack cleanly into broker
+ * partition batches.
  *
  * Internal to Wow, as the transport's other parts are: [KafkaTransportProvider] builds it from the host's
  * configuration, and an application configures `wow.kafka.*` instead.
@@ -79,6 +81,7 @@ class KafkaOptions(
 
     /** The configuration of a producer. */
     fun producerConfig(): Map<String, Any> = buildMap {
+        put(ProducerConfig.BATCH_SIZE_CONFIG, DEFAULT_BATCH_SIZE)
         putAll(properties)
         put(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
         put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true)
@@ -129,6 +132,7 @@ class KafkaOptions(
                 ?.let { !it.trim().equals("false", ignoreCase = true) }
                 ?: false
 
+        const val DEFAULT_BATCH_SIZE: Int = 65_536
         val DEFAULT_POLL_TIMEOUT: Duration = 200.milliseconds
         val DEFAULT_METADATA_MAX_AGE: Duration = 30.seconds
 

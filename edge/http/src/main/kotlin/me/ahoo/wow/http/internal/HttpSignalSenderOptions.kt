@@ -52,7 +52,7 @@ class HttpSignalSenderOptions(
 
     @InternalWowApi
     companion object {
-        const val DEFAULT_QUEUE_CAPACITY: Int = 1_024
+        const val DEFAULT_QUEUE_CAPACITY: Int = 4_096
         const val DEFAULT_CONCURRENCY: Int = 16
         val DEFAULT_IDLE_TIMEOUT: Duration = 1.minutes
         const val DEFAULT_MAX_BATCH: Int = 64

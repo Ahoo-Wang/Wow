@@ -107,7 +107,18 @@ ALTER SYSTEM SET tcp_keepalives_count = 3;
 SELECT pg_reload_conf();
 ```
 
-默认值跟随操作系统，通常要静默两小时才发第一次探测。
+默认值跟随操作系统，通常要静默两小时才发第一次探测。在客户端侧，只要 URL 以 `jdbc:postgresql:` 开头且调用方未在 URL 或 `spring.datasource.hikari.data-source-properties` 中显式配置 `tcpKeepAlive`，宿主内置的 `DataSource` 会自动将 pgjdbc 的 `tcpKeepAlive` 默认设为 `true`。
+
+**WAL 与检查点。** 事件溯源服务持续追加日志并原地更新快照，会产生稳定的 WAL 写入量。PostgreSQL 默认的 `max_wal_size = 1GB` 与 `checkpoint_timeout = 5min` 在持续高写入下会频繁触发检查点，带来大量整页写（full-page writes）I/O 尖峰与追加 p99 延迟抖动。对于生产写入负载，建议提高 WAL 配额并启用整页写压缩：
+
+```sql
+ALTER SYSTEM SET max_wal_size = '8GB';
+ALTER SYSTEM SET checkpoint_timeout = '15min';
+ALTER SYSTEM SET wal_compression = 'lz4';
+SELECT pg_reload_conf();
+```
+
+`max_wal_size` 应至少容纳一个完整 `checkpoint_timeout` 窗口内的峰值 WAL（高吞吐服务通常为 8 GB 到 16 GB），配合 `checkpoint_completion_target = 0.9`（PostgreSQL 14 起为默认值）让脏页在整个间隔内平滑刷盘。`wal_compression = lz4` 需要启用 LZ4 支持的 PostgreSQL 15 及以上版本（PostgreSQL 12–14 可改用 `pglz`）。
 
 **Wow 在事务内设置的上限。** 存储开启的每个事务，开头都有一批 `SET LOCAL`，与事务的第一条语句在同一次往返中发送（第一条语句若是批量写入，则先单独发送），由连接的超时（`wow.postgres.operation-timeout`，默认 30 秒）推导，没有单独的配置项：
 
@@ -203,7 +214,17 @@ synchronous_commit = on
 - 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。
 - 没有单独的连接池时，查询与追加共用连接池，节点把查询限制在它的四分之一，至少 2 个。追加变慢或等待连接时降低这个上限，恢复后再提高，最多到连接池的一半（[配置项](../reference/configuration#wow-query-adaptive)）。
 
-按数据库计算连接数：连接池大小乘以服务的节点数，再加一个连接池，留给替换崩溃节点的新节点，因为崩溃节点的连接在上面的 keepalive 结束它们之前仍然开着，再加上迁移和运维人员使用的连接，要在 PostgreSQL 的 `max_connections` 之内。
+在调大单个节点的连接池之前，先按数据库核算总连接数：
+
+```text
+nodes * pool + rolling + admin <= max_connections
+```
+
+- `nodes * pool` 是服务所有节点的稳态连接占用（`spring.datasource.hikari.maximum-pool-size` 乘以副本数）。HikariCP 默认的 `10` 适合开发与轻量服务；对于高吞吐生产部署，单节点 **`maximum-pool-size: 32`** 是经基准测试验证的推荐起点——既为日志追加留出充足余量，也让 PostgreSQL 按连接池自适应的快照追赶并发（`min(8, max(pool / 4, 2))`）从 2 扩展到上限 8 个并发批次。
+- `rolling` 至少预留一个额外节点的连接池（`pool`，或 `maxSurge * pool`），覆盖滚动发布期间以及崩溃节点的后端在 TCP keepalive 回收之前替换节点所需的新连接。
+- `admin` 为迁移、监控、备份与运维会话预留连接（通常 10–20 个）。
+
+例如，4 节点服务、单节点 `maximum-pool-size: 32` 且滚动余量为 1 个节点时，至少需要 `4 * 32 + 32 + 20 = 180` 个连接，因此应将 PostgreSQL 的 `max_connections` 设为 `200` 或更高。
 
 存储借出的每个连接等待回应最多 `wow.postgres.operation-timeout`（默认 30 秒，单个存储的 `operation-timeout`（`wow.stores.<name>.operation-timeout`）可覆盖），建表类语句最多 5 分钟：在故障切换中或代理之后丢失的回应会让调用以暂时性错误失败并换掉这个连接，而不是一直挂住。连接池的驱动已设了更短的 `socketTimeout` 时保留它。服务器按同一个超时为 Wow 的每个事务设上限（[服务端设置](#server-settings)）。超时为零或负数，或超过约 24.8 天（JDBC 的网络超时是以毫秒计的 `int`），会拒绝启动并指出该键。
 

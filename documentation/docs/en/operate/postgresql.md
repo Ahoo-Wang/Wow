@@ -107,7 +107,18 @@ ALTER SYSTEM SET tcp_keepalives_count = 3;
 SELECT pg_reload_conf();
 ```
 
-The defaults follow the operating system, often two hours of silence before the first probe.
+The defaults follow the operating system, often two hours of silence before the first probe. On the client side, the host's built-in `DataSource` automatically enables pgjdbc's `tcpKeepAlive=true` on `jdbc:postgresql:` URLs unless you set `tcpKeepAlive` explicitly in the URL or under `spring.datasource.hikari.data-source-properties`.
+
+**WAL and checkpoints.** Event-sourced services append continuously and update snapshots in place, which generates steady WAL volume. PostgreSQL's default `max_wal_size = 1GB` and `checkpoint_timeout = 5min` trigger frequent checkpoints under sustained write load, adding full-page write I/O spikes and p99 append latency jitter. For production write workloads, raise the WAL budget and compress full-page images:
+
+```sql
+ALTER SYSTEM SET max_wal_size = '8GB';
+ALTER SYSTEM SET checkpoint_timeout = '15min';
+ALTER SYSTEM SET wal_compression = 'lz4';
+SELECT pg_reload_conf();
+```
+
+Size `max_wal_size` to hold at least one full `checkpoint_timeout` window of peak WAL (typically 8 GB to 16 GB on high-throughput services), with `checkpoint_completion_target = 0.9` (PostgreSQL's default since 14) so dirty buffers flush smoothly across the interval. `wal_compression = lz4` requires PostgreSQL 15 or later built with LZ4 support (use `pglz` on PostgreSQL 12–14).
 
 **Wow's bounds inside its transactions.** Each transaction a store opens starts with one batch of `SET LOCAL`, sent with its first statement in the same round trip (a first statement that batches rows sends it on its own first), and derived from the connection's timeout (`wow.postgres.operation-timeout`, 30 seconds by default), with no setting of its own:
 
@@ -203,7 +214,17 @@ Each node holds a few connections for its appends, its subscriptions, its timers
 - Define a second `DataSource` bean and name it as the store's `query-data-source`: snapshot and `events` queries then draw from it, and never hold a connection an append waits for. It may point at a read replica.
 - Without one, the queries share the appends' pool, and the node bounds them to a quarter of it, at least 2. It lowers the bound while appends slow down or wait for connections, and raises it as they recover, up to half of the pool ([Configuration Keys](../reference/configuration#wow-query-adaptive)).
 
-Count the connections per database: the pool size times the number of nodes of the service, plus one more pool for a node that replaces a crashed one while the crashed node's connections are still open (until the keepalives above end them), plus what migrations and operators use, within PostgreSQL's `max_connections`.
+Count the connections per database before raising each node's pool size:
+
+```text
+nodes * pool + rolling + admin <= max_connections
+```
+
+- `nodes * pool` is the steady-state footprint of the service's nodes (`spring.datasource.hikari.maximum-pool-size` times the replica count). HikariCP's default of `10` suits development and light services; for high-throughput production deployments, **`maximum-pool-size: 32`** is the benchmark-validated starting point per node, giving appends headroom while allowing PostgreSQL's pool-adaptive snapshot catch-up (`min(8, max(pool / 4, 2))`) to scale from 2 up to 8 concurrent batches.
+- `rolling` is at least one extra node's pool (`pool`, or `maxSurge * pool`) to cover rolling upgrades and a replacement pod while a crashed node's backends wait for TCP keepalives to close them.
+- `admin` reserves connections for migrations, monitoring, backups, and operator sessions (typically 10–20).
+
+For example, a 4-node service with `maximum-pool-size: 32` and a 1-node rolling surge needs at least `4 * 32 + 32 + 20 = 180` connections, so set PostgreSQL's `max_connections` to `200` or higher.
 
 Each connection a store borrows waits at most `wow.postgres.operation-timeout` for a reply (30 seconds by default, a store's `operation-timeout`, `wow.stores.<name>.operation-timeout`, overrides it), and the schema's statements at most 5 minutes: a reply lost on the way, in a failover or behind a proxy, fails the call as a transient error and its connection is replaced, instead of blocking it. A pool whose driver already has a shorter `socketTimeout` keeps it. The server bounds each of Wow's transactions from the same timeout ([Server settings](#server-settings)). A timeout of zero or below, or past about 24.8 days (a JDBC network timeout is an `int` of milliseconds), refuses the start, naming the key.
 

@@ -39,20 +39,23 @@ import kotlin.time.toJavaDuration
 
 /**
  * The [TopicProducer] over a Kafka [producer]: made by [create] from [KafkaOptions], an
- * idempotent producer with `acks=all`.
+ * idempotent producer with `acks=all` and a 64 KiB default `batch.size` ([KafkaOptions.DEFAULT_BATCH_SIZE]).
  *
  * [send] hands each key's messages to the broker one at a time (#6782): a key's next message goes only once its
  * previous one was acknowledged, so a message Kafka refuses for good is never overtaken by its key's later ones,
- * which neither the idempotent producer nor `max.in.flight` keeps from being written after a refusal. The first
- * message of every key is handed at once, in the call's order, on a virtual thread since a send may block while the
- * producer fetches metadata or its buffer is full; each key then goes on as its own acknowledgements come, whatever
- * the others wait for. A failure stops its key: its later messages of the call are not sent, while the other keys'
- * go on. [send] returns once every key is done, and throws the failure of the earliest message of the call that
- * failed, Kafka being unreachable or refusing a record for good as the SPI's typed failure ([KafkaFailures]).
- * Messages of distinct keys go at once, as one batch did before; a key costs one acknowledged step per message it
- * has after its first, the producer's `linger.ms` (5 ms by default) plus the round trip. Only a saga's commands derived
- * to one aggregate of another context (`CommandSender.sendAll`) put several messages of one key in a call: a
- * published stream's sink sends one record a call, and a receipt, a timer's command or a routed command one message.
+ * which neither the idempotent producer nor `max.in.flight` keeps from being written after a refusal. When every
+ * message in a call carries a distinct key ([allKeysDistinct]), [sendDistinct] dispatches the whole batch in one
+ * virtual-thread handoff without grouping or per-key coroutines; otherwise the first message of every key is handed
+ * at once, in the call's order, on a virtual thread since a send may block while the producer fetches metadata or its
+ * buffer is full, and each key then goes on as its own acknowledgements come, whatever the others wait for. A failure
+ * stops its key: its later messages of the call are not sent, while the other keys' go on. [send] returns once every
+ * key is done, and throws the failure of the earliest message of the call that failed, Kafka being unreachable or
+ * refusing a record for good as the SPI's typed failure ([KafkaFailures]).
+ * Messages of distinct keys go at once; a key costs one acknowledged step per message it has after its first, the
+ * producer's `linger.ms` (5 ms by default) plus the round trip. Multi-message calls come from both published-stream
+ * sinks (`TopicSink`, which batches up to 512 records per call with 4 batches in flight steadily and 8 during
+ * catch-up) and a saga's derived commands (`CommandSender.sendAll`); a receipt, a timer's command or a routed command
+ * sends one message.
  * A message's partition is the one it names ([TopicMessage.partition]), else its key's (the producer's
  * default partitioner), so the messages of an aggregate keep their order in one partition; the idempotent producer
  * keeps that order through its own retries.

@@ -33,6 +33,7 @@ import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.jdbcRead
+import me.ahoo.wow.postgres.query.maximumPoolSize
 import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -104,6 +105,14 @@ class PostgresSnapshotStore(
 
     /** This store rewrites its snapshots in place: it is its own rebuild control plane. */
     override val rebuilds: SnapshotRebuildStore get() = this
+
+    /**
+     * The writes while the subscription is behind: a quarter of the connection pool, capped at
+     * [CATCH_UP_WRITES_IN_FLIGHT] (8) and never below [writesInFlight] (2). Staying at [writesInFlight] when the pool
+     * size is small (<= 11) or unknown prevents snapshot catch-up from starving log appends on a small pool while
+     * letting production pools (e.g. 32 connections) drain snapshot backlogs up to 4x faster.
+     */
+    override val catchUpWritesInFlight: Int get() = catchUpOf(dataSource.maximumPoolSize(), writesInFlight)
 
     private val created = EnsuredOnce<String, PostgresSnapshotTables>()
 
@@ -630,6 +639,21 @@ class PostgresSnapshotStore(
     internal companion object {
         /** The parameters of one refused snapshot's row of [PostgresSnapshotTables.markRefusedRows]. */
         const val MARK_PARAMETERS = 4
+
+        /** [catchUpWritesInFlight] with a pool of 32 connections or more. */
+        const val CATCH_UP_WRITES_IN_FLIGHT = 8
+
+        /** The share of the pool the writes may hold while the subscription is behind: one in four. */
+        const val POOL_SHARE = 4
+
+        /**
+         * The writes while the subscription is behind, for a pool of [maxConnections] (null: unknown): a quarter of it,
+         * at most [CATCH_UP_WRITES_IN_FLIGHT] and never under the [steady] count; when the pool's size is unknown,
+         * stays at [steady] so a small pool is not starved.
+         */
+        fun catchUpOf(maxConnections: Int?, steady: Int): Int =
+            maxConnections?.let { maxOf(steady, minOf(CATCH_UP_WRITES_IN_FLIGHT, it / POOL_SHARE)) }
+                ?: steady
 
         /** The order of the snapshot tables' keys, the `C` collation's: tenant, then aggregate id, by code point. */
         val KEY_ORDER: Comparator<SnapshotRecord> = Comparator { left, right ->
