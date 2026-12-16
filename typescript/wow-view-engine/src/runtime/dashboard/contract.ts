@@ -191,6 +191,10 @@ export interface DashboardRuntime
    * refused of the values, left out — every time it is asked.
    */
   holdFilters(held: HeldFilters | null): Issue[];
+  /** Whether the host currently holds filter `name` via {@link holdFilters}. */
+  holdsFilter?(name: string): boolean;
+  /** Whether the host currently holds the time grouping unit via {@link holdFilters}. */
+  holdsTimeGrouping?(): boolean;
   /**
    * Puts every filter at once, as a host's address has them: what the
    * board takes goes in, and what it does not — a filter it no longer has,

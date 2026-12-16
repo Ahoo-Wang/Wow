@@ -405,7 +405,19 @@ describe('dashboard_control', () => {
     expect(heldRes.ok).toBe(false);
     expect(heldRes.code).toBe('forbidden');
 
-    // Time grouping + refresh + refresh_panel + open_panel_in_workbench
+    // Time grouping is locked by host when holdFilters holds unit; unlocking allows changing it
+    const heldUnitRes = (await control.execute(
+      {
+        targetId: 'wb-dash',
+        action: 'set_time_grouping',
+        timeUnit: AggregationDateUnit.MONTH,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(heldUnitRes.ok).toBe(false);
+    expect(heldUnitRes.code).toBe('forbidden');
+
+    boardRt.holdFilters({ values: { [lockedFilter]: 'tenant-a' } });
     expect(
       (
         (await control.execute(
@@ -474,8 +486,7 @@ describe('dashboard_control', () => {
         targetId: 'wb-dash',
         action: 'add_panel',
         panelSpec: {
-          kind: 'content',
-          contentKind: 'markdown',
+          kind: 'markdown',
           content: 'Hello',
         },
       },

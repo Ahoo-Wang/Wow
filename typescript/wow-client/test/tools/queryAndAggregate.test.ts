@@ -596,7 +596,7 @@ describe('wow_query', () => {
       if (req.url.endsWith('/wow/dataset')) {
         return jsonResponse(TEST_DATASETS);
       }
-      if (req.url.includes('/crm/broken/')) {
+      if (req.url.includes('/crm/profile/')) {
         return new Response(null, { status: 500 });
       }
       if (req.method === 'GET' && req.url.endsWith('/query')) {
@@ -653,11 +653,11 @@ describe('wow_query', () => {
       ),
     ).toMatchObject({ ok: false, code: 'validation_failed' });
 
-    // Server error catch
+    // Server error catch on a manifest-declared aggregate
     expect(
       await query.execute(
         {
-          target: { kind: 'snapshot', context: 'crm', name: 'broken' },
+          target: { kind: 'snapshot', context: 'crm', name: 'profile' },
           mode: 'list',
         },
         { signal },
@@ -834,7 +834,7 @@ describe('wow_aggregate', () => {
   it('executes V10 aggregations with exact numbers, chart suggestions, elements, and full descriptor/admit validation', async () => {
     let customDescriptor = TEST_DESCRIPTOR;
     stubFetch(req => {
-      if (req.url.includes('/crm/broken/')) {
+      if (req.url.includes('/crm/profile/')) {
         return new Response(null, { status: 500 });
       }
       if (req.method === 'GET' && req.url.endsWith('/query')) {
@@ -1338,11 +1338,11 @@ describe('wow_aggregate', () => {
       ),
     ).toMatchObject({ ok: false, code: 'validation_failed' });
 
-    // Network error & forbidden override
+    // Network error on a manifest-declared aggregate & forbidden override
     expect(
       await agg.execute(
         {
-          target: { kind: 'snapshot', context: 'crm', name: 'broken' },
+          target: { kind: 'snapshot', context: 'crm', name: 'profile' },
           metrics: [{ type: 'count', alias: 'cnt' }],
         },
         { signal },

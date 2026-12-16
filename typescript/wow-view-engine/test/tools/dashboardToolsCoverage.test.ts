@@ -124,17 +124,13 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     expect(invalidFilter.code).toBe('validation_failed');
     expect(Array.isArray(invalidFilter.issues)).toBe(true);
 
-    // set_time_grouping when runtime unit stays undefined -> currentUnit: null
-    const setUnitSpy = vi
-      .spyOn(dash, 'setGroupingUnit')
-      .mockImplementation(() => {});
+    // set_time_grouping on a dashboard without timeGrouping returns unsupported
     const unitRes = (await dashCtrl.execute(
       { action: 'set_time_grouping', timeUnit: 'month' },
       callCtx(),
     )) as ToolJsonObject;
-    expect(unitRes.ok).toBe(true);
-    expect(unitRes.currentUnit).toBeNull();
-    setUnitSpy.mockRestore();
+    expect(unitRes.ok).toBe(false);
+    expect(unitRes.code).toBe('unsupported');
 
     // open_panel without openPanelInWorkbench callback -> unsupported
     const openNoBridge = (await dashCtrl.execute(
@@ -279,31 +275,31 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     expect(dupRefused.ok).toBe(false);
     expect(dupRefused.code).toBe('refused');
 
-    // manage_tab non-matching op / missing fields (noop branches)
+    // manage_tab non-matching op / missing fields now return invalid_arguments
     expect(
       (
         (await dashCtrl.execute(
           { action: 'manage_tab', tabSpec: { op: 'rename', tabId } },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
+      ).code,
+    ).toBe('invalid_arguments');
     expect(
       (
         (await dashCtrl.execute(
           { action: 'manage_tab', tabSpec: { op: 'move', tabId } },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
+      ).code,
+    ).toBe('invalid_arguments');
     expect(
       (
         (await dashCtrl.execute(
           { action: 'manage_tab', tabSpec: { op: 'other', tabId } },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
+      ).code,
+    ).toBe('invalid_arguments');
 
     // manage_filter add with name-only (no label, no type) & no label/no name ('Filter' default)
     const fFromName = (await dashCtrl.execute(
@@ -329,7 +325,7 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     expect(filterRefused.code).toBe('refused');
     addFilterSpy.mockRestore();
 
-    // manage_filter update with none of defaultValue/required/multiple, plus noop rename/retype/bind/unbind/unknown op
+    // manage_filter missing required fields / unknown op now return invalid_arguments
     for (const op of [
       'update',
       'rename',
@@ -344,8 +340,8 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
             { action: 'manage_filter', filterSpec: { op, name: fName } },
             callCtx(),
           )) as ToolJsonObject
-        ).ok,
-      ).toBe(true);
+        ).code,
+      ).toBe('invalid_arguments');
     }
 
     // handleDraftEdit direct fallback for unsupported edit action

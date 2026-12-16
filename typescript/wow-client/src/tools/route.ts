@@ -33,6 +33,7 @@ import { redactToolValue } from './redact.js';
 import {
   formatClientError,
   isAccessAllowed,
+  normalizeModelName,
   rejectForbiddenArgs,
   type ResolvedManifestRoute,
   type ServiceRegistry,
@@ -128,6 +129,20 @@ function parseScalarRecord(
   return { ok: true, record: out };
 }
 
+function normalizeRouteName(context: string, route: string): string {
+  const trimmedContext = context.trim();
+  const trimmedRoute = route.trim();
+  const colonPrefix = `${trimmedContext}:`;
+  if (
+    trimmedContext !== '' &&
+    trimmedRoute.startsWith(colonPrefix) &&
+    trimmedRoute.length > colonPrefix.length
+  ) {
+    return trimmedRoute.slice(colonPrefix.length);
+  }
+  return normalizeModelName(trimmedContext, trimmedRoute);
+}
+
 function routeSnapshotKey(
   ctx: { readonly turnId?: string; readonly callId?: string },
   service: string,
@@ -186,7 +201,7 @@ export function createWowServiceRouteTool(
       return { ok: false, code: forbidden.code, message: forbidden.message };
     }
     const context = args.context;
-    const route = args.route;
+    const rawRoute = args.route;
     if (typeof context !== 'string' || context.trim() === '') {
       return {
         ok: false,
@@ -194,7 +209,7 @@ export function createWowServiceRouteTool(
         message: '"context" must be a non-empty string.',
       };
     }
-    if (typeof route !== 'string' || route.trim() === '') {
+    if (typeof rawRoute !== 'string' || rawRoute.trim() === '') {
       return {
         ok: false,
         code: 'invalid_arguments',
@@ -202,7 +217,9 @@ export function createWowServiceRouteTool(
       };
     }
 
-    const routeKey = `${context}:${route}`;
+    const normalizedContext = context.trim();
+    const route = normalizeRouteName(normalizedContext, rawRoute);
+    const routeKey = `${normalizedContext}:${route}`;
     if (!policy.allowedRoutes.includes(routeKey)) {
       return {
         ok: false,
@@ -261,7 +278,7 @@ export function createWowServiceRouteTool(
     const found = registry.findRoute(
       serviceResolved.name,
       manifest,
-      context,
+      normalizedContext,
       route,
     );
     if (!found) {

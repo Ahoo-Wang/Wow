@@ -13,6 +13,7 @@
 
 import type {
   ToolJsonObject,
+  ToolJsonValue,
   ToolSchemaObject,
   WowTool,
 } from '@ahoo-wang/wow-client/dsl';
@@ -105,6 +106,7 @@ export interface InspectViewDeps {
   readonly registry: ViewToolRegistry;
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
+  readonly allowDashboardDraftEdit?: boolean;
 }
 
 function buildInspectBase(
@@ -206,6 +208,42 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
     const next = { ...current };
     delete next.fieldOptions;
     return next;
+  },
+  current => {
+    if (!Array.isArray(current.panels)) return null;
+    let changed = false;
+    const panels = current.panels as readonly ToolJsonValue[];
+    const nextPanels: ToolJsonValue[] = panels.map(panel => {
+      const panelObj = panel as ToolJsonObject;
+      const summary = panelObj.dataSummary;
+      if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+        return panelObj;
+      }
+      const summaryObj = summary as ToolJsonObject;
+      if (!('sampleRows' in summaryObj) && !('topRows' in summaryObj)) {
+        return panelObj;
+      }
+      changed = true;
+      const trimmed = { ...summaryObj };
+      delete trimmed.sampleRows;
+      delete trimmed.topRows;
+      return { ...panelObj, dataSummary: trimmed };
+    });
+    return changed ? { ...current, panels: nextPanels } : null;
+  },
+  current => {
+    if (!Array.isArray(current.panels)) return null;
+    let changed = false;
+    const panels = current.panels as readonly ToolJsonValue[];
+    const nextPanels: ToolJsonValue[] = panels.map(panel => {
+      const panelObj = panel as ToolJsonObject;
+      if (!('dataSummary' in panelObj)) return panelObj;
+      changed = true;
+      const stripped = { ...panelObj };
+      delete stripped.dataSummary;
+      return stripped;
+    });
+    return changed ? { ...current, panels: nextPanels } : null;
   },
 ];
 
@@ -342,6 +380,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
       const out = buildDashboardInspect({
         base,
         binding: entry.binding,
+        allowDraftEdit: deps.allowDashboardDraftEdit,
         include,
         panelId,
         rowLimit,
