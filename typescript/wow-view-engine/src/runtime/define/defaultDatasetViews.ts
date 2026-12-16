@@ -85,8 +85,6 @@ export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
  *    non-system categorical `TERMS` field, else a KPI summary — and measures
  *    the first valid semantic KPI from top-level `descriptor.metrics` (falling
  *    back to the first summable numeric metric or `COUNT`).
- *
- * @experimental
  */
 export function synthesizeDefaultDatasetViews(
   descriptor: QueryModelDescriptor,

@@ -40,8 +40,6 @@ export interface ViewHostProps {
   /**
    * One-stop L2 view application produced by `createWowViewApp`: supplies
    * `engine`, `bindings`, and `entities` automatically; explicit props override.
-   *
-   * @experimental
    */
   app?: WowViewApp;
   /**

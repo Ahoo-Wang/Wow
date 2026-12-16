@@ -73,8 +73,6 @@ import {
 /**
  * An analysis result shaped for the screen: its columns, rows and totals, and
  * the chart data when the view is a chart.
- *
- * @experimental
  */
 export interface AnalysisProjection {
   /**
@@ -175,8 +173,6 @@ function resultSchema(config: AnalysisViewConfig): string[] {
 
 /**
  * How `projectAnalysis` reads a result, beside the result itself.
- *
- * @experimental
  */
 export interface ProjectAnalysisOptions {
   /** The totals row's answer, when the config asked for one. */
@@ -204,8 +200,6 @@ export interface ProjectAnalysisOptions {
  *
  * `limits` are the runtime's the query was compiled under: whether a probe
  * row was asked for depends on `maxAnalysisRows` (`analysisProbeLimit`).
- *
- * @experimental
  */
 export function projectAnalysis(
   definition: DataViewDefinition,
