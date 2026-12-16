@@ -30,7 +30,6 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -42,7 +41,6 @@ import kotlin.time.Duration.Companion.seconds
  * Contract tests for `GET /analytics-catalog/publications/events` (SSE Pull-on-Notify) and semantic/KPI metric
  * passthrough on `GET /analytics-catalog/publications`.
  */
-@OptIn(ExperimentalWowApi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetPublicationsSseTest {
     private val node = startCatalog(

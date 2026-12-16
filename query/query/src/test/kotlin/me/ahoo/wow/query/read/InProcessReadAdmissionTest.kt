@@ -353,7 +353,6 @@ class InProcessReadAdmissionTest {
         )
     }
 
-    @OptIn(ExperimentalWowApi::class)
     private fun targetedApi(visibility: DatasetVisibility = DatasetVisibility { _, _ -> true }): InProcessQueryApi {
         val mem = targetedStorage()
         val eventRecord = EventStreamRecord(
@@ -407,7 +406,6 @@ class InProcessReadAdmissionTest {
         )
     }
 
-    @OptIn(ExperimentalWowApi::class)
     @Test
     fun `of(caller, target) reads snapshots, state, events and datasets in the admitted target (#7649)`(): Unit =
         runBlocking {

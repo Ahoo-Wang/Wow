@@ -226,10 +226,9 @@ class SurfaceRulesTest {
     }
 
     @Test
-    fun `FrameworkCodes dataset codes should note experimental features while aggregation codes are stable`() {
+    fun `FrameworkCodes dataset and aggregation codes should be stable without experimental KDoc`() {
         val path = "api/api/src/main/kotlin/me/ahoo/wow/api/result/FrameworkCodes.kt"
         val source = File(repositoryRoot, path).readLines()
-        val experimentalDatasetCodes = setOf("QUERY_DATASET_UNAVAILABLE", "QUERY_DATASET_NOT_FOUND")
         listOf(
             "QUERY_DATASET_UNAVAILABLE",
             "QUERY_DATASET_NOT_FOUND",
@@ -247,11 +246,7 @@ class SurfaceRulesTest {
                 .doesNotContain("@WowSpi")
                 .doesNotContain("@InternalWowApi")
             preceding.assert().describedAs("$code KDoc").contains("/**")
-            if (code in experimentalDatasetCodes) {
-                preceding.assert().describedAs("$code KDoc").contains("experimental")
-            } else {
-                preceding.assert().describedAs("$code KDoc").doesNotContain("experimental")
-            }
+            preceding.assert().describedAs("$code KDoc").doesNotContain("experimental")
         }
     }
 

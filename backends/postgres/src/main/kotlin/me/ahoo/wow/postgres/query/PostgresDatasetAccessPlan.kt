@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.postgres.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
@@ -53,7 +52,6 @@ import me.ahoo.wow.query.schema.QueryViolation
  *   evaluates outer `WHERE`, `GROUP BY`, `ORDER BY`, and aggregation metrics over the masked projection so
  *   unauthorized right-side values behave indistinguishably from `NULL` (blocking probing).
  */
-@OptIn(ExperimentalWowApi::class)
 internal class PostgresDatasetAccessPlan(
     val fromSource: String,
     val effectiveTable: PostgresDatasetTable,

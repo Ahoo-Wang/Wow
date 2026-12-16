@@ -14,7 +14,6 @@
 package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CancellationException
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
@@ -107,7 +106,6 @@ internal class PostgresDatasetSchemaAdapter(
         )
     }
 
-    @OptIn(ExperimentalWowApi::class)
     private fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
         .filter { it.role == DatasetAccessSourceRole.LEFT && it.mode == DatasetJoinAccessMode.MASK_COLUMNS }
         .flatMapTo(linkedSetOf()) { it.dependentColumns }

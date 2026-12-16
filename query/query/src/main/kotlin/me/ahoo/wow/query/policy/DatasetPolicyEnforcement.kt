@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.access.AccessPredicate
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
@@ -69,7 +68,7 @@ import kotlin.coroutines.coroutineContext
  * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] on `AGGREGATION` and `COUNT`.
  */
 @InternalWowApi
-@OptIn(WowSpi::class, ExperimentalWowApi::class)
+@OptIn(WowSpi::class)
 internal object DatasetPolicyEnforcement {
     private const val MASKED_LITERAL = "***"
     private const val K_COUNT_PREFIX = "_k_count"

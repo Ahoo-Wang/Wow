@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
@@ -394,7 +393,6 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
  * check the caller's subject and [authorizer] first (so an unauthorized caller learns nothing of the dataset's state),
  * then fail with a [QueryDatasetUnavailableException], before anything reads its table.
  */
-@ExperimentalWowApi
 @OptIn(WowSpi::class)
 internal class UnavailableDatasetQueryGateway(
     override val dataset: QueryDataset,

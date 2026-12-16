@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalWowApi::class)
-
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.test.asserts.assert
@@ -26,7 +24,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import org.junit.jupiter.api.Test
 
 class PublishedDatasetDescriptorsMetricTest {

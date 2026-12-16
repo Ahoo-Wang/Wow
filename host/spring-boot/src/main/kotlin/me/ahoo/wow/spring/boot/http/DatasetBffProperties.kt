@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.spring.boot.http
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.spi.config.configCheck
@@ -28,7 +27,6 @@ import kotlin.time.toKotlinDuration
  * routes under a single same-origin prefix.
  */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class)
 class DatasetBffProperties {
     /**
      * Ordered map of upstream service names to their public HTTP base URLs (for example

@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import java.nio.file.Files
@@ -33,7 +32,6 @@ import kotlin.io.path.nameWithoutExtension
  * An invalid file key (such as one containing path separators) or a duplicate classpath declaration throws
  * [IllegalArgumentException].
  */
-@ExperimentalWowApi
 class QueryDatasetFiles @JvmOverloads constructor(
     configDirectory: Path = Path.of("config"),
     private val classLoader: ClassLoader =
