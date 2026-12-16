@@ -50,8 +50,7 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
         stripes.forEach { it.removeAll(predicate) }
     }
 
-    private fun stripe(key: K): Stripe<K, V> =
-        if (stripes.size == 1) stripes[0] else stripes[Math.floorMod(key.hashCode(), stripes.size)]
+    private fun stripe(key: K): Stripe<K, V> = stripes[Stripes.index(key.hashCode(), stripes.size)]
 
     private class Stripe<K : Any, V : Any>(private val capacity: Int) {
         private val lock = ReentrantLock()

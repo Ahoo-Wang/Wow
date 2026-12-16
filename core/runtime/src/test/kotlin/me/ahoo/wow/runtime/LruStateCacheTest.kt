@@ -173,6 +173,38 @@ class LruStateCacheTest {
         total.assert().isEqualTo(THREADS * PER_THREAD)
     }
 
+    @Test
+    fun `sequential aggregate refs distribute uniformly across stripes and per-stripe HashMap buckets`() {
+        val count = 100_000
+        val account = AggregateType("transfer", "account")
+        for (stripeCount in listOf(16, 64)) {
+            val perStripe = IntArray(stripeCount)
+            // Table size matching ~0.75 load factor for (100_000 / stripeCount) entries per stripe.
+            val bucketTableSize = if (stripeCount == 16) 16_384 else 4_096
+            val bucketMask = bucketTableSize - 1
+            val stripeBuckets = Array(stripeCount) { IntArray(bucketTableSize) }
+            repeat(count) { i ->
+                val ref = account.ref("default", "account-${i.toString().padStart(6, '0')}")
+                val h = ref.hashCode()
+                val stripe = Stripes.index(h, stripeCount)
+                perStripe[stripe]++
+                val bucket = (h xor (h ushr 16)) and bucketMask
+                stripeBuckets[stripe][bucket]++
+            }
+            val expectedMean = count / stripeCount
+            perStripe.min().assert().isGreaterThan((expectedMean * 0.85).toInt())
+            perStripe.max().assert().isLessThan((expectedMean * 1.15).toInt())
+            val maxBucketAcrossAllStripes = stripeBuckets.maxOf { it.max() }
+            // HashMap treeifies at 8 entries per bucket; independent stripe and bucket bits keep every bucket < 8.
+            maxBucketAcrossAllStripes.assert().isLessThan(8)
+        }
+        Stripes.index(Int.MIN_VALUE, 1).assert().isEqualTo(0)
+        for (hash in listOf(Int.MIN_VALUE, -1, 0, 1, Int.MAX_VALUE)) {
+            (Stripes.index(hash, 3) in 0 until 3).assert().isTrue()
+            (Stripes.index(hash, 16) in 0 until 16).assert().isTrue()
+        }
+    }
+
     /** Caches [state] of [ref] as a command does: taken out first, found or not, then put. */
     private fun LruStateCache.seed(ref: AggregateRef, state: CachedState) {
         take(ref)

@@ -16,10 +16,13 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -27,6 +30,7 @@ import me.ahoo.wow.kernel.AttemptWatch
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -157,6 +161,185 @@ class AggregateLanesWatchTest {
         fakeNanos.addAndGet(400.milliseconds.inWholeNanoseconds)
         withTimeout(WITHIN) { outcome.await() }.assert().isEqualTo("timed-out")
     }
+
+    @Test
+    fun `exiting workers complete their attempt job without cancellation and retain core idle workers`(): Unit =
+        runBlocking {
+            val watched = AttemptWatch(5.seconds)
+            val monitor = Any()
+            val allEntered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val entered = AtomicInteger()
+            val attemptJobs = CopyOnWriteArrayList<Job>()
+            val lanes = AggregateLanes<String>(
+                "clean-exit",
+                monitor,
+                scope,
+                handle = { _, lane, _ ->
+                    lane.runWatched(watched) {
+                        attemptJobs += currentCoroutineContext().job
+                        if (entered.incrementAndGet() == 6) {
+                            allEntered.complete(Unit)
+                        }
+                        release.await()
+                        "ok"
+                    }
+                },
+                stopped = { _, _, _ -> },
+                watch = watched,
+                coreIdleWorkers = 2,
+                maxIdleWorkers = 2,
+            )
+            val actions = synchronized(monitor) {
+                (0 until 6).map { lanes.enqueueLocked(cart("clean-$it"), "item-$it", first = false) }
+            }
+            actions.forEach(lanes::dispatch)
+            withTimeout(WITHIN) { allEntered.await() }
+            lanes.workerCount.assert().isEqualTo(6)
+
+            release.complete(Unit)
+            eventually { lanes.workerCount == 2 && lanes.idleWorkerCount == 2 }
+
+            // The 4 workers that exited above maxIdleWorkers completed their attemptJob cleanly (never cancelled).
+            val completedCleanly = attemptJobs.count { it.isCompleted && !it.isCancelled }
+            val stillActive = attemptJobs.count { it.isActive }
+            completedCleanly.assert().isEqualTo(4)
+            stillActive.assert().isEqualTo(2)
+            attemptJobs.none { it.isCancelled }.assert().isTrue()
+
+            // clear() retires remaining idle workers cleanly without cancelling their attempt jobs.
+            synchronized(monitor) { lanes.clear() }
+            eventually { lanes.workerCount == 0 && lanes.idleWorkerCount == 0 }
+            attemptJobs.all { it.isCompleted && !it.isCancelled }.assert().isTrue()
+        }
+
+    @Test
+    fun `burst idle workers stay warm across spikes and trim back to core after idle TTL`(): Unit = runBlocking {
+        val fakeNanos = AtomicLong(1_000_000_000L)
+        val watched = AttemptWatch(500.milliseconds, nanos = { fakeNanos.get() })
+        val monitor = Any()
+        val release = CompletableDeferred<Unit>()
+        val entered = AtomicInteger()
+        val burstStarted = CompletableDeferred<Unit>()
+        val secondWaveDone = CompletableDeferred<Unit>()
+        val waveCount = AtomicInteger()
+        val attemptJobs = CopyOnWriteArrayList<Job>()
+        val lanes = AggregateLanes<String>(
+            "burst-trim",
+            monitor,
+            scope,
+            handle = { _, lane, item ->
+                lane.runWatched(watched) {
+                    if (item.startsWith("wave1-")) {
+                        attemptJobs += currentCoroutineContext().job
+                        if (entered.incrementAndGet() == 5) {
+                            burstStarted.complete(Unit)
+                        }
+                        release.await()
+                    } else if (waveCount.incrementAndGet() == 5) {
+                        secondWaveDone.complete(Unit)
+                    }
+                    item
+                }
+            },
+            stopped = { _, _, _ -> },
+            watch = watched,
+            coreIdleWorkers = 2,
+            maxIdleWorkers = 6,
+            idleTtl = 500.milliseconds,
+            idleNanos = { fakeNanos.get() },
+        )
+        val wave1 = synchronized(monitor) {
+            (0 until 5).map { lanes.enqueueLocked(cart("b-$it"), "wave1-$it", first = false) }
+        }
+        wave1.forEach(lanes::dispatch)
+        withTimeout(WITHIN) { burstStarted.await() }
+        release.complete(Unit)
+        eventually { lanes.workerCount == 5 && lanes.idleWorkerCount == 5 }
+
+        // Reuse all 5 warm workers on a second wave with zero extra worker spawns.
+        val wave2 = synchronized(monitor) {
+            (0 until 5).map { lanes.enqueueLocked(cart("b-$it"), "wave2-$it", first = false) }
+        }
+        wave2.forEach(lanes::dispatch)
+        withTimeout(WITHIN) { secondWaveDone.await() }
+        eventually { lanes.idleWorkerCount == 5 }
+        lanes.workerCount.assert().isEqualTo(5)
+
+        // Advance less than idleTtl: burst workers remain warm.
+        fakeNanos.addAndGet(200.milliseconds.inWholeNanoseconds)
+        delay(watched.period + 50.milliseconds)
+        lanes.workerCount.assert().isEqualTo(5)
+
+        // Advance past idleTtl: watch sweep trims the 3 excess burst workers back to coreIdleWorkers = 2 cleanly.
+        fakeNanos.addAndGet(400.milliseconds.inWholeNanoseconds)
+        eventually { lanes.workerCount == 2 && lanes.idleWorkerCount == 2 }
+        attemptJobs.none { it.isCancelled }.assert().isTrue()
+        attemptJobs.count { it.isCompleted && !it.isCancelled }.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `scope cancellation and abnormal handler failure cancel attempt jobs without leaking workers`(): Unit =
+        runBlocking {
+            val localScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val watched = AttemptWatch(5.seconds)
+            val monitor = Any()
+            val parkedReady = CompletableDeferred<Unit>()
+            val stoppedError = CompletableDeferred<Throwable>()
+            val failedAttemptJob = CompletableDeferred<Job>()
+            val lanes = AggregateLanes<String>(
+                "abnormal-close",
+                monitor,
+                localScope,
+                handle = { _, lane, item ->
+                    if (item == "boom") {
+                        lane.runWatched(watched) {
+                            failedAttemptJob.complete(currentCoroutineContext().job)
+                            "armed"
+                        }
+                        throw IllegalStateException("unhandled-worker-boom")
+                    } else {
+                        lane.runWatched(watched) { "ok" }
+                        parkedReady.complete(Unit)
+                    }
+                },
+                stopped = { _, _, failure -> stoppedError.complete(failure) },
+                watch = null,
+                coreIdleWorkers = 2,
+            )
+            synchronized(monitor) { lanes.enqueue(cart("ok-1"), "ok", first = false) }
+            withTimeout(WITHIN) { parkedReady.await() }
+            eventually { lanes.idleWorkerCount == 1 }
+
+            synchronized(monitor) { lanes.enqueue(cart("bad-1"), "boom", first = false) }
+            withTimeout(WITHIN) { stoppedError.await() }.assert().isInstanceOf(IllegalStateException::class.java)
+            val failedJob = withTimeout(WITHIN) { failedAttemptJob.await() }
+            eventually { failedJob.isCancelled }
+
+            // Re-park one worker and cancel the scope: parked waiter unregisters cleanly.
+            val parkedAgain = CompletableDeferred<Unit>()
+            val cancelScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val cancelLanes = AggregateLanes<String>(
+                "cancel-parked",
+                monitor,
+                cancelScope,
+                handle = { _, lane, _ ->
+                    lane.runWatched(watched) { "ok" }
+                    parkedAgain.complete(Unit)
+                },
+                stopped = { _, _, _ -> },
+                watch = null,
+                coreIdleWorkers = 2,
+            )
+            synchronized(monitor) { cancelLanes.enqueue(cart("p-1"), "ok", first = false) }
+            withTimeout(WITHIN) { parkedAgain.await() }
+            eventually { cancelLanes.idleWorkerCount == 1 }
+
+            cancelScope.cancel()
+            eventually { cancelLanes.workerCount == 0 && cancelLanes.idleWorkerCount == 0 }
+            localScope.cancel()
+            eventually { lanes.workerCount == 0 && lanes.idleWorkerCount == 0 }
+        }
 
     private companion object {
         /** How long a row waits in real time for what its gates already released. */

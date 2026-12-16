@@ -28,4 +28,25 @@ class AggregateRefTest {
         unassigned.tenantId.assert().isEqualTo("t")
         unassigned.toString().assert().isEqualTo("shop.order/t/(none)")
     }
+
+    @Test
+    fun `sequential aggregate ids disperse evenly across HashMap buckets without treeification`() {
+        val count = 100_000
+        val tableSize = 131_072 // HashMap table size for 100k entries at 0.75 load factor
+        val mask = tableSize - 1
+        val buckets = IntArray(tableSize)
+        val account = AggregateType("transfer", "account")
+        repeat(count) { i ->
+            val ref = account.ref("default", "account-${i.toString().padStart(6, '0')}")
+            val h = ref.hashCode()
+            val spread = h xor (h ushr 16)
+            buckets[spread and mask]++
+        }
+        val maxBucket = buckets.max()
+        // HashMap treeifies at TREEIFY_THRESHOLD = 8; with Murmur3 fmix32 over 100k keys in 131k buckets,
+        // the maximum bucket length stays strictly below 8.
+        maxBucket.assert().isLessThan(8)
+        account.ref("default", "account-000001").hashCode()
+            .assert().isEqualTo(account.ref("default", "account-000001").hashCode())
+    }
 }

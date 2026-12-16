@@ -298,6 +298,7 @@ class LruStateCache(
 internal object Stripes {
     const val MAX: Int = 16
     const val MIN_SHARE: Int = 256
+    private const val FIBONACCI_HASH: Int = 0x9e3779b9.toInt()
 
     /** How many stripes hold [capacity]: shares of at least [minShare], at most [max] of them. */
     fun of(capacity: Int, minShare: Int = MIN_SHARE, max: Int = MAX): Int = (capacity / minShare).coerceIn(1, max)
@@ -305,5 +306,19 @@ internal object Stripes {
     /** The capacity of stripe [index] of [count]: [capacity] spread evenly, the remainder over the first ones. */
     fun share(capacity: Int, count: Int, index: Int): Int = capacity / count + if (index < capacity % count) 1 else 0
 
-    fun <T> pick(stripes: Array<T>, ref: AggregateRef): T = stripes[Math.floorMod(ref.hashCode(), stripes.size)]
+    /**
+     * Picks a stripe index in `0 until count` using high-bit Fibonacci mixing so stripe selection is independent of
+     * `HashMap`'s low bucket bits (`(h ^ (h >>> 16)) & (cap - 1)`).
+     */
+    fun index(hashCode: Int, count: Int): Int {
+        if (count == 1) return 0
+        val mixed = ((hashCode xor (hashCode ushr 16)) * FIBONACCI_HASH) ushr 16
+        return if (count and (count - 1) == 0) {
+            mixed and (count - 1)
+        } else {
+            mixed % count
+        }
+    }
+
+    fun <T> pick(stripes: Array<T>, ref: AggregateRef): T = stripes[index(ref.hashCode(), stripes.size)]
 }
