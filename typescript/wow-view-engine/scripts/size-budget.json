@@ -13,6 +13,10 @@
       "gzip": 158000,
       "reason": "Set 2026-12-16 for headless ./tools subpath (createViewToolRegistry and createViewEngineTools), about 18.5% over the 133,331 B measured."
     },
+    "./tool-registry": {
+      "gzip": 1900,
+      "reason": "Set 2026-12-16 for lightweight ./tool-registry subpath (createViewToolRegistry, ToolRegistryContext, useToolRegistry), about 18.5% over the 1,604 B measured (unminified library output; well under the 3 KB consumer budget in #9655)."
+    },
     "./ui": {
       "gzip": 965000,
       "reason": "Raised 2026-12-14 to 965,000 B, about 17% over the 823,554 B measured after disabling JS minification (`build.minify: false`, keeping `cssMinify: true` and stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."

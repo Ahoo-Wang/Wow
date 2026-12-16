@@ -90,7 +90,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 115 — with its kind 
 | `SplitOption` | interface | A dimension a group can be split by: a field the result is not grouped on. | — |
 | `ToggleSelectionOptions` | interface | How `RecordTableController.toggle` treats the rows around one. | — |
 | `ToggleSortOptions` | interface | How `RecordTableController.toggleSort` treats the other columns. | — |
-| `ToolRegistryContext` | const | Context cascading an active `ViewToolRegistry` from `ViewHost` to nested surfaces. | — |
+| `ToolRegistryContext` | const | Context cascading an active `ViewToolRegistry` from `ViewHost` or a host shell to nested surfaces. | — |
 | `UseDatasetsOptions` | interface | When `useDatasets` reads the directories. | — |
 | `UseViewListOptions` | interface | What `useViewList` reads of the list beside the definition. | — |
 | `ViewListPreferences` | interface | The reader's preferences for the definition, read beside the list. | [React Hooks](./react#api-useViewList) |

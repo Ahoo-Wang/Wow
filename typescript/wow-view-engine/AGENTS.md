@@ -480,6 +480,9 @@ src/
     values.ts                 — Reading a document: a dotted path, an instant, the one number of a value, MongoDB's order of values
   react-router/                — The `/react-router` entry (host-integration.md 4.2): the router port's adapter; React Router an optional peer only it loads
     index.ts                  — Entry — `useReactRouter`, React Router's location and `navigate` as a `ViewRouter`
+  tool-registry/              — The lightweight `/tool-registry` entry (#9655): `createViewToolRegistry`, `ToolRegistryContext`, and `useToolRegistry` with zero ViewEngine/UI/tool-builder runtime imports
+    context.ts                — Singleton `ToolRegistryContext` and `useToolRegistry` shared by `/tool-registry`, `/react`, and `/ui`
+    index.ts                  — Entry — `createViewToolRegistry`, `ToolRegistryContext`, `useToolRegistry`, and pure registry type contracts
   react/                      — Headless hooks and controllers; never imports ui
     actions.ts                — The three slots a host fills beside its declared actions — global, bulk, row — the escape hatch; a row's and a selection's context carry the surface's `run` and `busy`
     actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after; and, for the engine alone (`KeyedActionRunner.isFor`), whether its command is for a record

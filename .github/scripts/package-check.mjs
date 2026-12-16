@@ -111,6 +111,9 @@ export const ENTRIES = [
   ['@ahoo-wang/wow-view-engine', 'ViewEngine'],
   ['@ahoo-wang/wow-view-engine/react', 'browserRuntimeEnvironment'],
   ['@ahoo-wang/wow-view-engine/tools', 'createViewEngineTools'],
+  ['@ahoo-wang/wow-view-engine/tool-registry', 'createViewToolRegistry'],
+  ['@ahoo-wang/wow-view-engine/tool-registry', 'ToolRegistryContext'],
+  ['@ahoo-wang/wow-view-engine/tool-registry', 'useToolRegistry'],
   ['@ahoo-wang/wow-view-engine/ui', 'AnalysisChart'],
   ['@ahoo-wang/wow-view-engine/ui/embed', 'QuickAnalysis'],
   ['@ahoo-wang/wow-view-engine/ui/workbench', 'createWowViewApp'],
@@ -265,6 +268,7 @@ export const query = () => usePagedQuery(42);
 const VIEWS = `import { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { browserRuntimeEnvironment } from '@ahoo-wang/wow-view-engine/react';
 import { createViewEngineTools } from '@ahoo-wang/wow-view-engine/tools';
+import { createViewToolRegistry, ToolRegistryContext, useToolRegistry } from '@ahoo-wang/wow-view-engine/tool-registry';
 import { AnalysisChart } from '@ahoo-wang/wow-view-engine/ui';
 import { ActionRefusedError } from '@ahoo-wang/wow-view-engine/testing';
 import { useReactRouter } from '@ahoo-wang/wow-view-engine/react-router';
@@ -278,7 +282,11 @@ export const store = new WowViewStore(42);
 export const chart: number = AnalysisChart;
 // @ts-expect-error view engine tools take options, not a number
 export const viewTools = createViewEngineTools(42);
-export const entries = [browserRuntimeEnvironment, ActionRefusedError, useReactRouter];
+// @ts-expect-error view tool registry takes options, not a number
+export const viewToolRegistry = createViewToolRegistry(42);
+// @ts-expect-error tool registry hook takes a registry or null, not a number
+export const activeToolRegistry = () => useToolRegistry(42);
+export const entries = [browserRuntimeEnvironment, ActionRefusedError, useReactRouter, ToolRegistryContext];
 `;
 const CONSUMERS = {
   'client.mts': CLIENT_AND_GENERATOR,

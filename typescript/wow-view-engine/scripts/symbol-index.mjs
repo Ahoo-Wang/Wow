@@ -42,6 +42,10 @@ export const INDEX_PAGES = {
     entry: '@ahoo-wang/wow-view-engine/tools',
     page: 'symbols-tools.md',
   },
+  'tool-registry': {
+    entry: '@ahoo-wang/wow-view-engine/tool-registry',
+    page: 'symbols-tool-registry.md',
+  },
   ui: { entry: '@ahoo-wang/wow-view-engine/ui', page: 'symbols-ui.md' },
   testing: {
     entry: '@ahoo-wang/wow-view-engine/testing',

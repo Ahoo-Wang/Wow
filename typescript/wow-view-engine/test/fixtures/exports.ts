@@ -26,6 +26,7 @@ export const ENTRIES = {
   '@ahoo-wang/wow-view-engine': 'src/index.ts',
   '@ahoo-wang/wow-view-engine/react': 'src/react/index.ts',
   '@ahoo-wang/wow-view-engine/tools': 'src/tools/index.ts',
+  '@ahoo-wang/wow-view-engine/tool-registry': 'src/tool-registry/index.ts',
   '@ahoo-wang/wow-view-engine/ui': 'src/ui/index.ts',
   '@ahoo-wang/wow-view-engine/ui/embed': 'src/ui/embed.ts',
   '@ahoo-wang/wow-view-engine/ui/workbench': 'src/ui/workbench.ts',

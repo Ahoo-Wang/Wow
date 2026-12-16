@@ -47,6 +47,7 @@ const LAYERS = [
   'runtime',
   'store',
   'tools',
+  'tool-registry',
   'react',
   'ui',
   'testing',
@@ -82,6 +83,9 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'runtime',
     'store',
   ],
+  // Lightweight entry for root-shell registry wiring (#9655): only imports
+  // `tools/registry` and `tools/types`, never `ViewEngine`, UI, or tool builders.
+  'tool-registry': ['tools'],
   react: [
     'model',
     'filter',
@@ -91,6 +95,7 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'runtime',
     'store',
     'tools',
+    'tool-registry',
   ],
   // Everything but the router adapter, whose peer `/ui` must never load.
   ui: LAYERS.filter(layer => layer !== 'react-router'),
@@ -117,6 +122,7 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
  */
 const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
   runtime: { store: 'store/ViewStore' },
+  'tool-registry': { tools: 'tools/types' },
   react: { tools: 'tools/types' },
   testing: { runtime: 'runtime/source' },
   'react-router': { runtime: 'runtime/routes' },
@@ -133,6 +139,9 @@ const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
 const VALUE_PORTS: Partial<
   Record<Location, Partial<Record<Layer, readonly string[]>>>
 > = {
+  'tool-registry': {
+    tools: ['tools/registry'],
+  },
   testing: {
     runtime: ['runtime/admission', 'runtime/routes', 'runtime/actions'],
   },
@@ -303,7 +312,7 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
   // MongoDB's query semantics, which the in-memory source answers with.
   mingo: ['testing'],
   // The adapter is a hook: React, and the router it adapts, there alone.
-  react: ['react', 'ui', 'react-router'],
+  react: ['react', 'ui', 'react-router', 'tool-registry'],
   'react-dom': ['react', 'ui'],
   'react-router': ['react-router'],
 };
@@ -496,6 +505,7 @@ const SELF_ENTRIES: Record<string, string> = {
   '.': 'index.ts',
   './react': 'react',
   './tools': 'tools',
+  './tool-registry': 'tool-registry',
   './ui': 'ui',
   './ui/embed': 'ui',
   './ui/workbench': 'ui',
@@ -656,6 +666,7 @@ describe('architecture', () => {
       join('ui', 'dashboard.ts'),
       join('react', 'index.ts'),
       join('tools', 'index.ts'),
+      join('tool-registry', 'index.ts'),
       join('testing', 'index.ts'),
       join('react-router', 'index.ts'),
     ];

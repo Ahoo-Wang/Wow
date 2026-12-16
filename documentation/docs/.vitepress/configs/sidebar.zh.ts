@@ -53,6 +53,7 @@ const viewEngineReference: DefaultTheme.SidebarItem[] = [
                     {text: '根入口', link: 'symbols'},
                     {text: '/react', link: 'symbols-react'},
                     {text: '/tools', link: 'symbols-tools'},
+                    {text: '/tool-registry', link: 'symbols-tool-registry'},
                     {text: '/ui', link: 'symbols-ui'},
                     {text: '/testing', link: 'symbols-testing'},
                     {text: '/react-router', link: 'symbols-react-router'},
