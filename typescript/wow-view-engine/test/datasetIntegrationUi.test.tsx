@@ -257,6 +257,76 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
 
     app.dispose();
   });
+
+  it('propagates createWowViewApp datasets.valueLabels into RecordTable cells and merges per-dataset overrides (#9628)', async () => {
+    const descriptor = retailDescriptor();
+    const { fetcher } = mockFetcher((url, init) => {
+      if (url.includes('/view-store/capabilities')) {
+        return jsonResponse({ title: 'Not Found', status: 404 }, 404);
+      }
+      if (url.endsWith('/wow/dataset')) {
+        return jsonResponse({
+          datasets: [
+            {
+              name: 'retail.sales',
+              context: 'retail',
+              dataset: 'sales',
+              title: 'Sales Wide',
+              path: '/wow/dataset/retail/sales/query',
+              version: 'sha256:sales-1',
+            },
+          ],
+        });
+      }
+      if (url.includes('/wow/dataset/retail/sales/query')) {
+        if ((init?.method ?? 'GET') === 'GET') return jsonResponse(descriptor);
+        return jsonResponse({
+          total: 1,
+          nextCursor: null,
+          list: [
+            {
+              order_id: 'ord-1',
+              tenant_id: 't-1',
+              channel: 'APP',
+              amount: '1200.00',
+              order_time: 1704067200000,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ total: 0, list: [] });
+    });
+
+    const app = createWowViewApp({
+      fetcher,
+      datasets: {
+        valueLabels: {
+          channel: { APP: { label: '移动端应用', tone: 'info' } },
+        },
+        overrides: () => ({
+          valueLabels: {
+            channel: { APP: { label: 'App 旗舰店', tone: 'success' } },
+          },
+        }),
+      },
+      store: 'ephemeral',
+    });
+
+    await app.ready();
+    render(
+      <ViewHost app={app} locale="zh-CN">
+        <DataWorkbench
+          definitionId="retail.sales"
+          instanceId={systemInstanceId('retail.sales', 'detail')}
+        />
+      </ViewHost>,
+    );
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('App 旗舰店');
+    });
+    app.dispose();
+  });
 });
 
 describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/D624)', () => {

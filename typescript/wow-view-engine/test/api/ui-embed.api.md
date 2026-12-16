@@ -1140,7 +1140,7 @@ interface DashboardViewPanelBase extends DashboardPanelBase {
 type DashboardWidth = 'fixed' | 'full';
 
 // @public
-type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
+type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 interface DatasetWordingEditor {
@@ -1219,6 +1219,7 @@ interface DefineDatasetSpec {
     source: string;
     timeField?: string;
     title: string;
+    valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
     views?: SystemView[];
 }
 
@@ -1648,6 +1649,8 @@ const enCatalogue: {
     'label.dataset.plaza.guide': string;
     'label.dataset.plaza.guide-title': string;
     'label.dataset.plaza.guide-fields': string;
+    'label.dataset.plaza.guide-system-show': string;
+    'label.dataset.plaza.guide-system-hide': string;
     'label.dataset.plaza.guide-open': string;
     'label.dataset.plaza.back': string;
     'label.dataset.plaza.count': string;

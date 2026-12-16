@@ -354,4 +354,145 @@ describe('defineDataset', () => {
     });
     expect(view.fields.map(f => f.name)).toEqual(['order_id', 'amount']);
   });
+
+  it('resolves built-in Wow system field labels when descriptor omits title and description (#9628)', () => {
+    const definition = defineDataset(
+      dataset({
+        fields: [
+          describedField('order_id', { title: '订单号' }),
+          describedField('tenant_id', { role: QueryFieldRoles.TENANT_ID }),
+          describedField('space_id'),
+          describedField('commit_time', {
+            types: [QueryValueTypes.INTEGER],
+            semantic: { type: QuerySemanticTypes.TEMPORAL_EPOCH },
+          }),
+        ],
+      }),
+      {
+        id: 'crm.orders',
+        source: 'crm.orders',
+        title: '订单宽表',
+      },
+    );
+    const labelOf = (name: string) =>
+      definition.fields.find(field => field.name === name)?.label;
+    expect(labelOf('order_id')).toBe('订单号');
+    expect(labelOf('tenant_id')).not.toBe('tenant_id');
+    expect(labelOf('space_id')).not.toBe('space_id');
+    expect(labelOf('commit_time')).not.toBe('commit_time');
+  });
+
+  it('applies valueLabels in place without changing column order or emitting undescribed option findings (#9628)', () => {
+    const definition = defineDataset(
+      dataset({
+        fields: [
+          describedField('order_id', { title: '订单号' }),
+          describedField('city', { title: '城市' }),
+          describedField('status', { title: '状态' }),
+          describedField('stage', {
+            title: '阶段',
+            enum: [{ value: 'OPEN' }, { value: 'WON' }],
+          }),
+          describedField('channel', { title: '渠道' }),
+        ],
+      }),
+      {
+        id: 'crm.orders',
+        source: 'crm.orders',
+        title: '订单宽表',
+        valueLabels: {
+          status: {
+            FINISHED: { label: '已完成', tone: 'success' },
+            CONFIRMED: '已确认',
+          },
+          stage: {
+            OPEN: '跟进中',
+            WON: { label: '已赢单', tone: 'success' },
+            EXTRA_UNUSED: '其他表状态',
+          },
+          channel: { phone: '电话', email: '邮件' },
+          nonexistent: { X: '忽略' },
+        },
+      },
+    );
+
+    // Exact descriptor column order preserved.
+    expect(definition.fields.map(field => field.name)).toEqual([
+      'order_id',
+      'city',
+      'status',
+      'stage',
+      'channel',
+    ]);
+    const status = definition.fields.find(f => f.name === 'status');
+    expect(status?.kind).toBe('enum');
+    expect(status?.options).toEqual([
+      { value: 'FINISHED', label: '已完成', tone: 'success' },
+      { value: 'CONFIRMED', label: '已确认' },
+    ]);
+    const stage = definition.fields.find(f => f.name === 'stage');
+    expect(stage?.kind).toBe('enum');
+    expect(stage?.options).toEqual([
+      { value: 'OPEN', label: '跟进中' },
+      { value: 'WON', label: '已赢单', tone: 'success' },
+    ]);
+    const channel = definition.fields.find(f => f.name === 'channel');
+    expect(channel?.kind).toBe('enum');
+    expect(channel?.options).toEqual([
+      { value: 'phone', label: '电话' },
+      { value: 'email', label: '邮件' },
+    ]);
+    // Zero error findings even when shared valueLabels contains extra keys for an enum field.
+    expect(
+      definition.described?.findings.filter(f => f.severity === 'error'),
+    ).toEqual([]);
+
+    // Tuple-form valueLabels, string/object field overrides, and explicit field.options precedence.
+    const withOverrides = defineDataset(
+      dataset({
+        fields: [
+          describedField('order_id', { title: '订单号' }),
+          describedField('status', { title: '状态' }),
+          describedField('stage', {
+            title: '阶段',
+            enum: [{ value: 'OPEN' }, { value: 'WON' }],
+          }),
+          describedField('priority', {
+            title: '优先级',
+            enum: [{ value: 'HIGH' }],
+          }),
+        ],
+      }),
+      {
+        id: 'crm.orders',
+        source: 'crm.orders',
+        title: '订单宽表',
+        fields: {
+          status: '当前状态',
+          stage: { label: '商机阶段', options: { OPEN: '自定义跟进' } },
+        },
+        valueLabels: {
+          status: { FINISHED: '已完成' },
+          stage: [
+            ['OPEN', '被覆盖'],
+            ['WON', '已赢单'],
+            ['UNKNOWN', '忽略'],
+          ],
+          priority: [['NO_MATCH', '忽略']],
+        },
+      },
+    );
+    expect(
+      withOverrides.fields.find(f => f.name === 'status')?.options,
+    ).toEqual([{ value: 'FINISHED', label: '已完成' }]);
+    expect(withOverrides.fields.find(f => f.name === 'stage')?.options).toEqual(
+      [
+        { value: 'OPEN', label: '自定义跟进' },
+        { value: 'WON', label: 'WON' },
+      ],
+    );
+    expect(
+      withOverrides.fields.find(f => f.name === 'priority')?.options,
+    ).toEqual([{ value: 'HIGH', label: 'HIGH' }]);
+  });
 });

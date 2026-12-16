@@ -1222,7 +1222,7 @@ export interface DatasetEntityActionGroup {
 }
 
 // @public
-export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
+export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 export interface DatasetReferenceActions {
@@ -1418,6 +1418,7 @@ export interface DefineDatasetSpec {
     source: string;
     timeField?: string;
     title: string;
+    valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
     views?: SystemView[];
 }
 

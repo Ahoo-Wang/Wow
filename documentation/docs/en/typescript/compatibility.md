@@ -135,6 +135,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `DataViewDefinition.metrics` | property | `@ahoo-wang/wow-view-engine` |
 | `DateDiffUnitName` | type | `@ahoo-wang/wow-view-engine` |
 | `defaultAnalysisConfig` | function | `@ahoo-wang/wow-view-engine` |
+| `DefineDatasetSpec.valueLabels` | property | `@ahoo-wang/wow-view-engine` |
 | `DerivedFormat` | type | `@ahoo-wang/wow-view-engine` |
 | `FieldAnalysisSpec` | interface | `@ahoo-wang/wow-view-engine` |
 | `FieldDefinition.duration` | property | `@ahoo-wang/wow-view-engine` |
@@ -156,6 +157,8 @@ The list is generated from the packages' sources, with the entry each is importe
 | `DatasetPlaza` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `DatasetPlazaProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `DatasetWorkbenchDefaultView` | type | `@ahoo-wang/wow-view-engine/ui` |
+| `DatasetWorkbenchProps.hiddenTags` | property | `@ahoo-wang/wow-view-engine/ui` |
+| `DatasetWorkbenchProps.tagLabels` | property | `@ahoo-wang/wow-view-engine/ui` |
 | `QuickAnalysis` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `QuickAnalysisProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `QuickDatasetProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
@@ -168,6 +171,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `WowViewApp` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `WowViewApp.actionsClient` | property | `@ahoo-wang/wow-view-engine/ui` |
 | `WowViewApp.datasetClient` | property | `@ahoo-wang/wow-view-engine/ui` |
+| `WowViewAppDatasetsOptions.valueLabels` | property | `@ahoo-wang/wow-view-engine/ui` |
 | `WowViewAppOptions` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `datasetCatalogOf` | function | `@ahoo-wang/wow-view-store` |
 

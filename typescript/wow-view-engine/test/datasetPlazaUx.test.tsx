@@ -578,3 +578,184 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
     ).toBeTruthy();
   });
 });
+
+describe('Data Plaza tagLabels, hiddenTags, Field Guide system-field filtering, and auto-height layout (#9628)', () => {
+  it('hides internal/system fields from DatasetFieldGuide by default and reveals them via disclosure toggle', async () => {
+    const user = userEvent.setup();
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          {
+            ...ordersDefinition(),
+            id: 'crm.sales_pipeline_funnel',
+            title: '销售商机漏斗宽表',
+            fields: [
+              {
+                name: 'opportunity_id',
+                label: '商机编号',
+                kind: 'string',
+                description: '唯一商机标识',
+              },
+              {
+                name: 'owner_id',
+                label: '负责人',
+                kind: 'string',
+              },
+              {
+                name: 'tenant_id',
+                label: 'tenant_id',
+                kind: 'string',
+              },
+              {
+                name: 'space_id',
+                label: 'space_id',
+                kind: 'string',
+              },
+              {
+                name: '__access_scope',
+                label: '__access_scope',
+                kind: 'string',
+              },
+            ],
+          },
+        ],
+        () => testSource(),
+      ),
+      store: new MemoryViewStore(),
+    });
+    const pipeline = resourceOf(
+      'crm.sales_pipeline_funnel',
+      '销售商机漏斗宽表',
+      '跟踪商机阶段推进与赢单转化。',
+      ['crm', 'insights'],
+    );
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetPlaza
+          datasets={makeDatasetsState([pipeline])}
+          onSelect={() => {}}
+        />
+      </ViewHost>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /查看口径说明/ }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Business fields (including custom-labelled owner_id) are shown; raw system fields are hidden by default.
+    expect(dialog.textContent).toContain('商机编号');
+    expect(dialog.textContent).toContain('负责人');
+    expect(dialog.textContent).not.toContain('tenant_id');
+    expect(dialog.textContent).not.toContain('space_id');
+    expect(dialog.textContent).not.toContain('__access_scope');
+
+    // Expanding system fields disclosure reveals them cleanly; collapsing hides them again.
+    const showBtn = within(dialog).getByRole('button', {
+      name: /显示系统字段.*3/,
+    });
+    await user.click(showBtn);
+    expect(dialog.textContent).toContain('tenant_id');
+    expect(dialog.textContent).toContain('space_id');
+    expect(dialog.textContent).toContain('__access_scope');
+
+    const hideBtn = within(dialog).getByRole('button', {
+      name: /收起系统字段/,
+    });
+    await user.click(hideBtn);
+    expect(dialog.textContent).not.toContain('space_id');
+  });
+
+  it('localizes topic pills and card badges via tagLabels, hides hiddenTags, and searches by localized tag labels', async () => {
+    const user = userEvent.setup();
+    const engine = buildEngine();
+    const taggedCrm = resourceOf(
+      ENGAGEMENT.id,
+      ENGAGEMENT.entry.title!,
+      ENGAGEMENT.entry.description!,
+      ['crm', 'insights'],
+    );
+    const taggedFinance = resourceOf(
+      LEDGER.id,
+      LEDGER.entry.title!,
+      LEDGER.entry.description!,
+      ['finance', 'insights'],
+    );
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([taggedCrm, taggedFinance])}
+          tagLabels={{ crm: '客户关系', finance: '财务核算' }}
+          hiddenTags={['insights']}
+        />
+      </ViewHost>,
+    );
+
+    expect(
+      await screen.findByRole('button', { name: '客户关系 (1)' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: '财务核算 (1)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /insights/i })).toBeNull();
+    expect(document.body.textContent).not.toContain('insights');
+    expect(document.body.textContent).not.toContain('crm');
+    expect(document.body.textContent).not.toContain('finance');
+
+    // Clicking localized topic pill filters by underlying raw tag.
+    await user.click(screen.getByRole('button', { name: '客户关系 (1)' }));
+    expect(
+      document.querySelectorAll('[data-slot="dataset-plaza-card"]'),
+    ).toHaveLength(1);
+    expect(
+      document.querySelector(`[data-dataset-id="${taggedCrm.id}"]`),
+    ).not.toBeNull();
+
+    // Reset topic filter and search using localized tag label.
+    await user.click(screen.getByRole('button', { name: '全部' }));
+    const search = screen.getByLabelText('搜索想看的数据、说明或指标…');
+    await user.type(search, '财务核算');
+    expect(
+      document.querySelectorAll('[data-slot="dataset-plaza-card"]'),
+    ).toHaveLength(1);
+    expect(
+      document.querySelector(`[data-dataset-id="${taggedFinance.id}"]`),
+    ).not.toBeNull();
+
+    // Enter a dataset and verify DatasetSwitcher option badges also apply tagLabels & hiddenTags.
+    const financeCard = document.querySelector(
+      `[data-dataset-id="${taggedFinance.id}"]`,
+    ) as HTMLElement;
+    await user.click(
+      within(financeCard).getByRole('button', { name: /进入分析/ }),
+    );
+    await user.click(await screen.findByRole('button', { name: /^数据集 / }));
+    const listbox = await screen.findByRole('listbox', { name: '切换数据表' });
+    expect(listbox.textContent).toContain('客户关系');
+    expect(listbox.textContent).toContain('财务核算');
+    expect(listbox.textContent).not.toContain('insights');
+    expect(listbox.textContent).not.toContain('crm');
+    expect(listbox.textContent).not.toContain('finance');
+  });
+
+  it('gives WorkbenchShell under height="auto" a readable min-height floor and flex-1 growth', async () => {
+    const engine = buildEngine();
+    render(
+      <ViewHost engine={engine} height="auto" locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([ENGAGEMENT, SALES])}
+          defaultView="dataset"
+        />
+      </ViewHost>,
+    );
+
+    await waitFor(() => {
+      const workbenchSurface = document.querySelector(
+        '[data-slot="view-surface"][data-height="auto"]',
+      );
+      expect(workbenchSurface).not.toBeNull();
+      expect(workbenchSurface?.className).toContain('fve:flex-1');
+      expect(workbenchSurface?.className).toContain(
+        'fve:min-h-[var(--fve-workbench-min-height,36rem)]',
+      );
+    });
+  });
+});

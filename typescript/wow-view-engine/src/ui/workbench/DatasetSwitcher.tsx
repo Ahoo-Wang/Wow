@@ -78,16 +78,22 @@ export function datasetMaskedCount(
   return columns.size;
 }
 
-/** Search haystack combining human title, description, tags, and metric labels. */
+/** Search haystack combining human title, description, tags (localized when mapped), and metric labels. */
 export function datasetSearchText(
   dataset: DatasetResource,
   say: Say,
   definition: DataViewDefinition | undefined,
+  tagLabels?: Readonly<Record<string, string>>,
+  hiddenTags?: ReadonlySet<string>,
 ): string {
+  const visibleTags = (dataset.entry.tags ?? []).filter(
+    tag => !hiddenTags?.has(tag),
+  );
   const parts = [
     datasetDisplayTitle(dataset, say, definition),
     dataset.entry.description ?? '',
-    ...(dataset.entry.tags ?? []),
+    ...visibleTags,
+    ...visibleTags.map(tag => tagLabels?.[tag]?.trim() ?? ''),
     ...(definition?.metrics?.map(metric => say(metric.title ?? metric.name)) ??
       []),
   ];
@@ -99,6 +105,8 @@ export interface DatasetSwitcherProps {
   value: string | null;
   engine?: ViewEngine;
   loading?: boolean;
+  tagLabels?: Readonly<Record<string, string>>;
+  hiddenTags?: readonly string[];
   onSelect(datasetId: string): void;
   onRefresh?(): void;
 }
@@ -111,16 +119,21 @@ interface SwitcherGroup {
 function groupByTopic(
   datasets: readonly DatasetResource[],
   query: string,
+  tagLabels?: Readonly<Record<string, string>>,
+  hiddenTags?: ReadonlySet<string>,
 ): readonly SwitcherGroup[] {
   if (query.trim().length > 0) return [{ label: null, items: datasets }];
   const buckets = new Map<string, DatasetResource[]>();
   const ungrouped: DatasetResource[] = [];
   for (const dataset of datasets) {
-    const primaryTag = dataset.entry.tags?.[0];
+    const primaryTag = (dataset.entry.tags ?? []).find(
+      tag => !hiddenTags?.has(tag),
+    );
     if (primaryTag) {
-      const existing = buckets.get(primaryTag) ?? [];
+      const label = tagLabels?.[primaryTag]?.trim() || primaryTag;
+      const existing = buckets.get(label) ?? [];
       existing.push(dataset);
-      buckets.set(primaryTag, existing);
+      buckets.set(label, existing);
     } else {
       ungrouped.push(dataset);
     }
@@ -143,6 +156,8 @@ export function DatasetSwitcher({
   value,
   engine,
   loading = false,
+  tagLabels,
+  hiddenTags,
   onSelect,
   onRefresh,
 }: DatasetSwitcherProps) {
@@ -151,6 +166,7 @@ export function DatasetSwitcher({
   const [query, setQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
+  const hiddenTagSet = useMemo(() => new Set(hiddenTags ?? []), [hiddenTags]);
   const activeDataset = datasets.find(item => item.id === value) ?? null;
   const activeTitle = activeDataset
     ? datasetDisplayTitle(
@@ -168,13 +184,15 @@ export function DatasetSwitcher({
         dataset,
         messages.say,
         datasetDefinitionOf(engine, dataset.id),
+        tagLabels,
+        hiddenTagSet,
       ).includes(normalized),
     );
-  }, [datasets, engine, messages.say, query]);
+  }, [datasets, engine, hiddenTagSet, messages.say, query, tagLabels]);
 
   const groups = useMemo(
-    () => groupByTopic(filtered, query),
-    [filtered, query],
+    () => groupByTopic(filtered, query, tagLabels, hiddenTagSet),
+    [filtered, hiddenTagSet, query, tagLabels],
   );
   const flatItems = useMemo(
     () => groups.flatMap(group => group.items),
@@ -301,6 +319,8 @@ export function DatasetSwitcher({
             value={value}
             highlightedIndex={highlightedIndex}
             engine={engine}
+            tagLabels={tagLabels}
+            hiddenTagSet={hiddenTagSet}
             messages={messages}
             onHover={setHighlightedIndex}
             onSelect={selectAndClose}
@@ -338,6 +358,8 @@ function SwitcherList({
   value,
   highlightedIndex,
   engine,
+  tagLabels,
+  hiddenTagSet,
   messages,
   onHover,
   onSelect,
@@ -347,6 +369,8 @@ function SwitcherList({
   value: string | null;
   highlightedIndex: number;
   engine?: ViewEngine;
+  tagLabels?: Readonly<Record<string, string>>;
+  hiddenTagSet: ReadonlySet<string>;
   messages: MessageFormatters;
   onHover(index: number): void;
   onSelect(datasetId: string): void;
@@ -384,6 +408,8 @@ function SwitcherList({
                 definition={datasetDefinitionOf(engine, dataset.id)}
                 active={dataset.id === value}
                 highlighted={flatIndex === highlightedIndex}
+                tagLabels={tagLabels}
+                hiddenTagSet={hiddenTagSet}
                 messages={messages}
                 onHover={() => onHover(flatIndex)}
                 onSelect={() => onSelect(dataset.id)}
@@ -401,6 +427,8 @@ function SwitcherOption({
   definition,
   active,
   highlighted,
+  tagLabels,
+  hiddenTagSet,
   messages,
   onHover,
   onSelect,
@@ -409,13 +437,15 @@ function SwitcherOption({
   definition: DataViewDefinition | undefined;
   active: boolean;
   highlighted: boolean;
+  tagLabels?: Readonly<Record<string, string>>;
+  hiddenTagSet: ReadonlySet<string>;
   messages: MessageFormatters;
   onHover(): void;
   onSelect(): void;
 }) {
   const title = datasetDisplayTitle(dataset, messages.say, definition);
   const description = dataset.entry.description?.trim();
-  const tags = dataset.entry.tags ?? [];
+  const tags = (dataset.entry.tags ?? []).filter(tag => !hiddenTagSet.has(tag));
   const metricCount = definition?.metrics?.length ?? 0;
 
   return (
@@ -450,7 +480,7 @@ function SwitcherOption({
           <div className="fve:mt-0.5 fve:flex fve:flex-wrap fve:items-center fve:gap-1.5">
             {tags.slice(0, 2).map(tag => (
               <Badge key={tag} variant="secondary">
-                {tag}
+                {tagLabels?.[tag]?.trim() || tag}
               </Badge>
             ))}
             {metricCount > 0 && (

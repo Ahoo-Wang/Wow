@@ -43,6 +43,8 @@ export const datasetsZhCN = {
   'label.dataset.plaza.guide': '查看口径说明',
   'label.dataset.plaza.guide-title': '口径说明 · {title}',
   'label.dataset.plaza.guide-fields': '主要字段与口径说明',
+  'label.dataset.plaza.guide-system-show': '显示系统字段（{count}）',
+  'label.dataset.plaza.guide-system-hide': '收起系统字段',
   'label.dataset.plaza.guide-open': '打开这张表开始分析',
   'label.dataset.plaza.back': '数据广场',
   'label.dataset.plaza.count': '显示 {shown} / {total} 张数据表',

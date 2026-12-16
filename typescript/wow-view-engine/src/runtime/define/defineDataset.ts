@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import type {
+  FieldDescriptor,
+  QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import { isPlainObject, issue } from '../../filter/index.js';
 import type {
   DataViewDefinition,
@@ -20,11 +23,12 @@ import type {
   SystemView,
 } from '../../model/index.js';
 import { defineView, type DefineViewOptions } from './defineView.js';
+import { systemFieldLabel } from './fields.js';
 import {
   deriveDatasetTimeField,
   synthesizeDefaultDatasetViews,
 } from './defaultDatasetViews.js';
-import type { FieldSpec } from './spec.js';
+import type { FieldSpec, OptionSpec } from './spec.js';
 
 /** A non-blank string, or `undefined` when absent, blank or not a string (#8099). */
 function nonBlank(value: unknown): string | undefined {
@@ -54,6 +58,17 @@ export interface DefineDatasetSpec {
    * lists is ignored, so an override outlives a column the dataset dropped.
    */
   fields?: Readonly<Record<string, FieldSpec | string | false>>;
+  /**
+   * Optional value display labels (and optional tones) keyed by field name,
+   * applied in place without changing column order. Fields absent from the
+   * descriptor are ignored, explicit `fields[name].options` takes precedence,
+   * and when a descriptor field declares `enum`, only declared enum values are
+   * applied so shared cross-dataset dictionaries never emit undescribed option
+   * findings.
+   *
+   * @experimental
+   */
+  valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
 }
 
 /**
@@ -75,12 +90,29 @@ export function defineDataset(
   options: DefineViewOptions = {},
 ): DataViewDefinition {
   const derived = new Map<string, string>();
+  const descriptorByPath = new Map<string, FieldDescriptor>();
   for (const field of descriptor.fields)
-    if (field.scope === undefined)
+    if (field.scope === undefined) {
+      descriptorByPath.set(field.path, field);
       derived.set(
         field.path,
-        nonBlank(field.title) ?? nonBlank(field.description) ?? field.path,
+        nonBlank(field.title) ??
+          nonBlank(field.description) ??
+          systemFieldLabel(field.path) ??
+          field.path,
       );
+    }
+  const valueLabels = isPlainObject(spec.valueLabels)
+    ? spec.valueLabels
+    : undefined;
+  const optionsForPath = (path: string): FieldSpec['options'] | undefined => {
+    if (!valueLabels) return undefined;
+    const raw = Object.prototype.hasOwnProperty.call(valueLabels, path)
+      ? valueLabels[path]
+      : undefined;
+    if (!raw) return undefined;
+    return filterOptionsForDescriptor(raw, descriptorByPath.get(path));
+  };
   const fields: Record<string, FieldSpec | string> = {};
   const extraFindings: Issue[] = [];
   if (spec.fields !== undefined && !isPlainObject(spec.fields)) {
@@ -109,21 +141,38 @@ export function defineDataset(
         );
         continue;
       }
+      if (!derived.has(path)) continue;
       const label = derived.get(path);
-      if (label === undefined) continue;
       derived.delete(path);
       if (
         override === false ||
         (isPlainObject(override) && override.hidden === true)
       )
         continue;
-      fields[path] =
-        typeof override === 'string'
-          ? (nonBlank(override) ?? label)
-          : { ...override, label: nonBlank(override.label) ?? label };
+      const fallbackOptions = optionsForPath(path);
+      if (typeof override === 'string') {
+        const chosen = nonBlank(override) ?? label!;
+        fields[path] = fallbackOptions
+          ? { label: chosen, options: fallbackOptions }
+          : chosen;
+      } else {
+        const chosen = nonBlank(override.label) ?? label!;
+        fields[path] = {
+          ...override,
+          label: chosen,
+          ...(override.options === undefined && fallbackOptions
+            ? { options: fallbackOptions }
+            : {}),
+        };
+      }
     }
   }
-  for (const [path, label] of derived) fields[path] = label;
+  for (const [path, label] of derived) {
+    const fallbackOptions = optionsForPath(path);
+    fields[path] = fallbackOptions
+      ? { label, options: fallbackOptions }
+      : label;
+  }
   const recordNoun = nonBlank(spec.recordNoun);
   const visibleNames = Object.keys(fields);
   const timeField =
@@ -182,4 +231,28 @@ function deriveFieldGroups(
     label: id,
     fields: groupedFields,
   }));
+}
+
+function filterOptionsForDescriptor(
+  options: NonNullable<FieldSpec['options']>,
+  descriptorField: FieldDescriptor | undefined,
+): FieldSpec['options'] | undefined {
+  const declared = descriptorField?.enum;
+  if (!declared || declared.length === 0) return options;
+  const known = new Set(declared.map(entry => String(entry.value)));
+  if (Array.isArray(options)) {
+    const matched = options.filter(([value]) => known.has(String(value)));
+    return matched.length > 0 ? matched : undefined;
+  }
+  const matched: Record<string, OptionSpec> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(
+    options as Readonly<Record<string, OptionSpec>>,
+  )) {
+    if (known.has(key)) {
+      matched[key] = value;
+      count += 1;
+    }
+  }
+  return count > 0 ? matched : undefined;
 }

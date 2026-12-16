@@ -142,6 +142,34 @@
 }
 
 /*
+ * Under `ViewHost height="auto"`, the workbench root sizes to content rather
+ * than a fixed viewport height. Keeping `flex: 1 1 0` collapses nested scroll
+ * regions down to their 12rem minimum (~4 rows), leaving empty space below
+ * pagination. Size naturally (`flex: 1 1 auto`) with a generous readable floor.
+ */
+.fve-root[data-height='auto']
+  > [data-slot='workbench-main']
+  [data-slot='result-block']
+  > :is(
+    [data-slot='record-table'][data-scrolls],
+    [data-slot='record-cards'],
+    [data-slot='record-kanban'],
+    [data-slot='analysis-result']
+  ) {
+  flex: 1 1 auto;
+  min-height: 30rem;
+  max-height: none;
+}
+
+.fve-root[data-height='auto']
+  > [data-slot='workbench-main']
+  [data-slot='result-block']
+  > [data-slot='analysis-result']
+  > [data-slot='analysis-table'] {
+  flex: 1 1 auto;
+}
+
+/*
  * Rows scroll inside the height they are given; a drawing is sized to it and
  * never needs to. The cards scroll as one region; an analysis table is its
  * own scroll port, as the record table is, so its header and its totals row
