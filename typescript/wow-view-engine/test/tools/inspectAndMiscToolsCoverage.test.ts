@@ -16,6 +16,8 @@ import {
   AggregationDateUnit,
   AggregationFunction,
   AggregationGroupType,
+  FilterOperator,
+  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
@@ -57,15 +59,6 @@ import {
   redactObjectFields,
   redactRecordCells,
 } from '../../src/tools/redact.js';
-import {
-  ConfirmationSnapshotStore,
-  stableFingerprint,
-} from '../../src/tools/snapshots.js';
-import {
-  normalizeSortDirection,
-  toToolJson,
-  truncateText,
-} from '../../src/tools/text.js';
 import {
   resolveSurfaceOrError,
   waitForRuntimeQuery,
@@ -216,13 +209,17 @@ describe('inspectAnalysis, inspectDashboard, inspectForm, inspectRecord, inspect
           path: 'items',
           filter: {
             op: 'and',
-            children: [{ field: 'sku', operator: 'eq', value: 'S1' }],
+            children: [
+              { field: 'sku', operator: FilterOperator.EQ, value: 'S1' },
+            ],
           },
         },
       ],
       filter: {
         op: 'and',
-        children: [{ field: 'warehouse', operator: 'eq', value: 'WH-1' }],
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'WH-1' },
+        ],
       },
       groups: [
         {
@@ -432,9 +429,11 @@ describe('inspectAnalysis, inspectDashboard, inspectForm, inspectRecord, inspect
           config: recordConfig({
             filter: {
               op: 'and',
-              children: [{ field: 'status', operator: 'eq', value: 'NEW' }],
+              children: [
+                { field: 'status', operator: FilterOperator.EQ, value: 'NEW' },
+              ],
             },
-            sort: [{ field: 'amount', direction: 'desc' }],
+            sort: [{ field: 'amount', direction: SortDirection.DESC }],
             summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
             table: {
               columns: [
@@ -1245,83 +1244,6 @@ describe('catalog, catalogSchema, budget, insights, redact, registry, snapshots,
     }
     unregA();
     unregB();
-
-    // 5. snapshots.ts: aborted signal set, negative maxEntries break, take expiring between prune & return, undefined key in stableFingerprint
-    const abortedCtrl = new AbortController();
-    abortedCtrl.abort();
-    const snapStore = new ConfirmationSnapshotStore<string>({ maxEntries: -1 });
-    snapStore.set('k1', 'v1', abortedCtrl.signal);
-    expect(snapStore.size).toBe(0);
-    snapStore.set('k2', 'v2');
-    expect(snapStore.size).toBe(0);
-
-    // In take(): pruneExpired checks expiresAt < now (110 < 110 false), then line 83 checks expiresAt >= now (110 >= 120 false)
-    let calls = 0;
-    const expiryStore2 = new ConfirmationSnapshotStore<string>({
-      ttlMs: 10,
-      now: () => {
-        calls += 1;
-        if (calls === 1) return 100; // set -> pruneExpired
-        if (calls === 2) return 100; // set -> expiresAt = 110
-        if (calls === 3) return 110; // take -> pruneExpired (110 < 110 false)
-        return 120; // take -> L83 (110 >= 120 false)
-      },
-    });
-    expiryStore2.set('k3', 'v3');
-    expect(expiryStore2.take('k3')).toBeUndefined();
-
-    expect(stableFingerprint({ b: 2, a: 1, skip: undefined })).toBe(
-      '{"a":1,"b":2}',
-    );
-
-    // 6. text.ts: non-string sort direction, depth > 24, invalid Date, truncateText maxChars <= 1
-    expect(normalizeSortDirection(42)).toBeNull();
-    let deep: Record<string, unknown> = { leaf: true };
-    for (let i = 0; i < 26; i += 1) deep = { child: deep };
-    expect(JSON.stringify(toToolJson(deep))).toContain('[depth_limit]');
-    expect(toToolJson(new Date('not-a-date'))).toBeNull();
-    expect(truncateText('hello', 1)).toBe('h');
-
-    // 7. wait.ts: non-quiet no-op trigger microtask, quiet no-op trigger microtask, immediate sync finish inside subscribe
-    const fakeState = {
-      query: { status: 'idle', requestId: 1 },
-      result: null,
-    } as never;
-    const fakeRt = {
-      getSnapshot: () => fakeState,
-      subscribe: () => () => {},
-    };
-    const noopRes = await waitForRuntimeQuery(fakeRt, () => {}, {
-      signal: new AbortController().signal,
-      quiet: false,
-      timeoutMs: 500,
-    });
-    expect(noopRes).toBe(fakeState);
-
-    const noopQuiet = await waitForRuntimeQuery(fakeRt, () => {}, {
-      signal: new AbortController().signal,
-      quiet: true,
-      timeoutMs: 500,
-    });
-    expect(noopQuiet).toBe(fakeState);
-
-    // Immediate error during subscribe triggers initial no-op unsubscribe
-    const errState = {
-      query: { status: 'error', requestId: 2 },
-      result: null,
-    } as never;
-    const syncErrRt = {
-      getSnapshot: () => errState,
-      subscribe: (cb: () => void) => {
-        cb();
-        return () => {};
-      },
-    };
-    const syncErrRes = await waitForRuntimeQuery(syncErrRt, () => {}, {
-      signal: new AbortController().signal,
-      timeoutMs: 500,
-    });
-    expect(syncErrRes).toBe(errState);
 
     eng.dispose();
   });

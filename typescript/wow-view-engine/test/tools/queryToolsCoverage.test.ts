@@ -16,6 +16,7 @@ import {
   AggregationDateUnit,
   AggregationFunction,
   AggregationGroupType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
@@ -37,6 +38,16 @@ import {
   createViewToolRegistry,
 } from '../../src/tools/index.js';
 import { buildNextFilter } from '../../src/tools/queryRecord.js';
+import {
+  ConfirmationSnapshotStore,
+  stableFingerprint,
+} from '../../src/tools/snapshots.js';
+import {
+  normalizeSortDirection,
+  toToolJson,
+  truncateText,
+} from '../../src/tools/text.js';
+import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(extra: Partial<ToolCallContext> = {}): ToolCallContext {
@@ -177,7 +188,9 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     const mergedSameOp = buildNextFilter(
       {
         op: 'and',
-        children: [{ field: 'status', operator: 'eq', value: 'NEW' }],
+        children: [
+          { field: 'status', operator: FilterOperator.EQ, value: 'NEW' },
+        ],
       },
       false,
       {
@@ -599,5 +612,82 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     unreg();
     engine.close(anaRt);
     engine.dispose();
+  });
+
+  it('covers snapshots, text, and wait helper edge branches', async () => {
+    // snapshots.ts: aborted signal set, negative maxEntries break, take expiring between prune & return, undefined key in stableFingerprint
+    const abortedCtrl = new AbortController();
+    abortedCtrl.abort();
+    const snapStore = new ConfirmationSnapshotStore<string>({ maxEntries: -1 });
+    snapStore.set('k1', 'v1', abortedCtrl.signal);
+    expect(snapStore.size).toBe(0);
+    snapStore.set('k2', 'v2');
+    expect(snapStore.size).toBe(0);
+
+    let calls = 0;
+    const expiryStore2 = new ConfirmationSnapshotStore<string>({
+      ttlMs: 10,
+      now: () => {
+        calls += 1;
+        if (calls === 1) return 100;
+        if (calls === 2) return 100;
+        if (calls === 3) return 110;
+        return 120;
+      },
+    });
+    expiryStore2.set('k3', 'v3');
+    expect(expiryStore2.take('k3')).toBeUndefined();
+
+    expect(stableFingerprint({ b: 2, a: 1, skip: undefined })).toBe(
+      '{"a":1,"b":2}',
+    );
+
+    // text.ts: non-string sort direction, depth > 24, invalid Date, truncateText maxChars <= 1
+    expect(normalizeSortDirection(42)).toBeNull();
+    let deep: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 26; i += 1) deep = { child: deep };
+    expect(JSON.stringify(toToolJson(deep))).toContain('[depth_limit]');
+    expect(toToolJson(new Date('not-a-date'))).toBeNull();
+    expect(truncateText('hello', 1)).toBe('h');
+
+    // wait.ts: non-quiet no-op trigger microtask, quiet no-op trigger microtask, immediate sync finish inside subscribe
+    const fakeState = {
+      query: { status: 'idle', requestId: 1 },
+      result: null,
+    } as never;
+    const fakeRt = {
+      getSnapshot: () => fakeState,
+      subscribe: () => () => {},
+    };
+    const noopRes = await waitForRuntimeQuery(fakeRt, () => {}, {
+      signal: new AbortController().signal,
+      quiet: false,
+      timeoutMs: 500,
+    });
+    expect(noopRes).toBe(fakeState);
+
+    const noopQuiet = await waitForRuntimeQuery(fakeRt, () => {}, {
+      signal: new AbortController().signal,
+      quiet: true,
+      timeoutMs: 500,
+    });
+    expect(noopQuiet).toBe(fakeState);
+
+    const errState = {
+      query: { status: 'error', requestId: 2 },
+      result: null,
+    } as never;
+    const syncErrRt = {
+      getSnapshot: () => errState,
+      subscribe: (cb: () => void) => {
+        cb();
+        return () => {};
+      },
+    };
+    const syncErrRes = await waitForRuntimeQuery(syncErrRt, () => {}, {
+      signal: new AbortController().signal,
+      timeoutMs: 500,
+    });
+    expect(syncErrRes).toBe(errState);
   });
 });
