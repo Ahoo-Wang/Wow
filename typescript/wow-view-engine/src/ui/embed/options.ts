@@ -17,8 +17,11 @@ import type { PanelHeadingLevel } from '../dashboard/DashboardPanelCard.js';
 import type { ViewMessages } from '../kit/messages.js';
 import type { RenderFailureHandler } from '../kit/RenderBoundary.js';
 import type { ViewDensity, ViewPreset } from '../kit/presets.js';
-import type { HostColorMode } from '../colorMode.js';
-import type { ColorMode, ViewSurfaceProps } from '../kit/ViewSurface.js';
+import type {
+  ColorMode,
+  HostColorMode,
+  ViewSurfaceProps,
+} from '../kit/ViewSurface.js';
 
 /**
  * Maps an embed's `HostColorMode` to `ViewSurface`'s pinned `ColorMode`:

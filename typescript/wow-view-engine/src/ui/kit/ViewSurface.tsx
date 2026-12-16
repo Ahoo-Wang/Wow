@@ -52,6 +52,9 @@ import {
  */
 export type ColorMode = 'system' | 'light' | 'dark';
 
+/** Who paints the mode: the engine, starting from one of the three, or the host. */
+export type HostColorMode = ColorMode | 'host';
+
 /** Props of `ViewSurface`. */
 export interface ViewSurfaceProps extends React.ComponentProps<'div'> {
   /**

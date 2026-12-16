@@ -29,10 +29,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { ColorMode } from './kit/ViewSurface.js';
+import type { ColorMode, HostColorMode } from './kit/ViewSurface.js';
 
-/** Who paints the mode: the engine, starting from one of the three, or the host. */
-export type HostColorMode = ColorMode | 'host';
+export type { HostColorMode };
 
 /** What `useColorMode` hands a host's switch. */
 export interface ColorModeControl {
