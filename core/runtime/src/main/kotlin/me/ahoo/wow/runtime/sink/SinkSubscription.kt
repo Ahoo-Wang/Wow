@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStateReader
@@ -38,8 +39,10 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.wait.WaitContext
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import java.time.Clock
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
@@ -106,6 +109,10 @@ internal class SinkSubscription(
     private val stateFingerprint: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
         codec.stateSchemaFingerprint(model)
     }
+    private val stateMask: ((JsonNode) -> JsonNode?)? = masks?.state
+    private val stateConforms: Boolean =
+        stateMask != null && checkNotNull(masks).stateConforms(model.stateType, codec.mapper)
+    private val eventMasks = ConcurrentHashMap<String, EventMask>()
 
     init {
         require(
@@ -224,8 +231,8 @@ internal class SinkSubscription(
             requestId = stream.requestId,
             commandType = stream.commandType,
             commitTime = stream.commitTime,
-            events = payloadsOf(events, entry.imported),
-            state = if (includeState) stateOf(view.version, view.state) else null,
+            events = payloadsOf(events, entry.imported, view.hasLocalEvents(stream.events)),
+            state = if (includeState) stateOf(view.version, view.state, view.stateEncodedByCodec) else null,
             scope = stream.scope,
             deleted = view.deleted,
             access = access,
@@ -247,19 +254,28 @@ internal class SinkSubscription(
         return rawEvents
     }
 
-    private fun payloadsOf(events: List<EventRecord>, imported: Boolean): List<StateEventPayload> = when (events.size) {
+    private fun payloadsOf(
+        events: List<EventRecord>,
+        imported: Boolean,
+        localEvents: Boolean,
+    ): List<StateEventPayload> = when (events.size) {
         0 -> emptyList()
-        1 -> listOf(payloadOf(events[0], imported))
-        else -> events.map { payloadOf(it, imported) }
+        1 -> listOf(payloadOf(events[0], imported, localEvents))
+        else -> events.map { payloadOf(it, imported, localEvents) }
     }
 
     /**
      * The published state of [text] at [version]: the view's text is the codec's own, written as it is and parsed only
-     * by a sink that reads the tree, unless the type's states are masked, which parses it to mask it.
+     * by a sink that reads the tree, unless the type's states are masked, which parses it to mask it. When [fromCodec]
+     * proves [text] came from this node's [codec] for the model's current state class and [stateConforms] proves the
+     * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes.
      */
-    private fun stateOf(version: Int, text: String): PublishedState {
+    private fun stateOf(version: Int, text: String, fromCodec: Boolean): PublishedState {
         val fingerprint = stateFingerprint
-        val mask = masks?.state ?: return PublishedState.ofText(version, fingerprint, text)
+        val mask = stateMask ?: return PublishedState.ofText(version, fingerprint, text)
+        if (fromCodec && stateConforms) {
+            return PublishedState.ofText(version, fingerprint, text)
+        }
         val masked = mask(TREE_READER.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
         return PublishedState.of(version, fingerprint, masked)
     }
@@ -283,15 +299,18 @@ internal class SinkSubscription(
      * [imported] commit's payload is the one text this node's codec did not write (migrate-data's, from 9.x): it is
      * parsed here, so a text that is not JSON fails its entry and is never written into an envelope.
      */
-    private fun payloadOf(record: EventRecord, imported: Boolean): StateEventPayload {
+    private fun payloadOf(record: EventRecord, imported: Boolean, localEvents: Boolean): StateEventPayload {
         val current = model.eventType(record.name)
-        val text = if (record.name == current.name && record.revision == current.revision) {
-            record.body
-        } else {
+        val upgraded = record.name != current.name || record.revision != current.revision
+        val text = if (upgraded) {
             codec.encode(model, codec.decode(model, record)).body
+        } else {
+            record.body
         }
-        val mask = masks?.event(current.name)
-        if (!imported && mask == null) {
+        val resolved = masks?.let { eventMaskOf(current, it) }
+        val mask = resolved?.mask
+        val bypass = mask == null || ((upgraded || localEvents) && resolved.conforms)
+        if (!imported && bypass) {
             return StateEventPayload.ofText(current.name, current.revision, text)
         }
         val payload = TREE_READER.readTree(text)
@@ -300,6 +319,15 @@ internal class SinkSubscription(
             return StateEventPayload.ofText(current.name, current.revision, text)
         }
         return StateEventPayload(current.name, current.revision, masked ?: payload)
+    }
+
+    private fun eventMaskOf(current: EventType, masks: RecordMasks): EventMask {
+        val name = current.name
+        return eventMasks[name] ?: eventMasks.computeIfAbsent(name) {
+            val mask = masks.event(it)
+            val conforms = mask != null && masks.eventConforms(it, current.type, codec.mapper)
+            EventMask(mask, conforms)
+        }
     }
 
     /**
@@ -340,6 +368,8 @@ internal class SinkSubscription(
     }
 
     override fun toString(): String = "SinkSubscription($name)"
+
+    private class EventMask(val mask: ((JsonNode) -> JsonNode?)?, val conforms: Boolean)
 
     private companion object {
         /** The request facts of where a request came from, which a published record leaves out: the client's. */

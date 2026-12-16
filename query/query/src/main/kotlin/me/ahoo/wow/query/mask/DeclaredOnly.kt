@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.mask
 
+import com.fasterxml.jackson.annotation.JsonFormat
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.SensitiveSchemas
@@ -20,11 +21,27 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import tools.jackson.core.JacksonException
+import tools.jackson.core.json.JsonWriteFeature
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.SerializationFeature
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.cfg.DateTimeFeature
+import tools.jackson.databind.cfg.EnumFeature
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.JsonNodeType
 import tools.jackson.databind.node.NullNode
 import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.ser.BeanPropertyWriter
+import tools.jackson.databind.ser.PropertyWriter
+import tools.jackson.databind.ser.bean.BeanSerializerBase
+import tools.jackson.databind.ser.std.StdContainerSerializer
+import java.lang.reflect.Modifier
 import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 
@@ -89,6 +106,25 @@ internal class DeclaredOnly private constructor(
     fun walk(drops: Drops): Walk = Walk(drops)
 
     /**
+     * Whether every JSON value [mapper] can serialize from an instance of [payloadType] is guaranteed to pass this walk
+     * unchanged (no write-only removal, no undeclared closed-object property, no rejected JSON kind). Fails closed on
+     * any non-final type, custom/converting/value serializer, `@JsonAnyGetter`, `@JsonUnwrapped`, polymorphic type, or
+     * recursive class.
+     */
+    @Suppress("ReturnCount")
+    fun conforms(payloadType: Class<*>, mapper: JsonMapper): Boolean {
+        if (root.removes || mapper.isEnabled(SerializationFeature.WRAP_ROOT_VALUE)) return false
+        val payloadShape = root.members?.properties?.get(PayloadSchemaCompiler.PAYLOAD.path) ?: return false
+        return try {
+            val context = mapper._serializationContext()
+            if (context.defaultNullValueSerializer.javaClass.name != NULL_SERIALIZER) return false
+            CodecConformance(mapper, context).conforms(mapper.constructType(payloadType), payloadShape)
+        } catch (_: JacksonException) {
+            false
+        }
+    }
+
+    /**
      * The paths of one schema a walk told of leaving something out at, each told once whichever walk of the schema
      * meets it first: a value of another kind ([kinds]), a writer's undeclared names ([names]).
      */
@@ -99,6 +135,10 @@ internal class DeclaredOnly private constructor(
 
     /** [DeclaredOnly]'s walk, telling [drops] what it leaves out (see the class). */
     inner class Walk internal constructor(private val drops: Drops) {
+        /** Whether [payloadType] serialized by [mapper] is guaranteed to pass this walk unchanged. */
+        fun conforms(payloadType: Class<*>, mapper: JsonMapper): Boolean =
+            this@DeclaredOnly.conforms(payloadType, mapper)
+
         /**
          * [node] with every property its schema marks write-only removed and, when it [prunes], every one its schema
          * does not declare and every value of another kind than its schema admits left out, in place: whether that
@@ -256,6 +296,8 @@ internal class DeclaredOnly private constructor(
         fun admits(node: JsonNode): Boolean = kinds == null || node.nodeType in kinds || node.isNull ||
             node.isString && JsonNodeType.NUMBER in kinds && node.stringValue() in NOT_FINITE
 
+        fun admitsKind(kind: JsonNodeType): Boolean = kinds == null || kind in kinds
+
         /** This shape as the payload's own: one of another kind is `null`, as [PayloadMasks] answers it. */
         fun asPayload(): Shape = Shape(path, kinds, masked, members, items, nulled = true)
 
@@ -357,6 +399,59 @@ internal class DeclaredOnly private constructor(
 
         /** The strings Wow's JSON writes a `Double` or a `Float` that is no finite number as, under `type: number`. */
         private val NOT_FINITE: Set<String> = setOf("NaN", "Infinity", "-Infinity")
+
+        private const val NULL_SERIALIZER = "tools.jackson.databind.ser.std.NullSerializer"
+        private const val BOOLEAN_SERIALIZER = "tools.jackson.databind.ser.jdk.BooleanSerializer"
+        private const val ENUM_SERIALIZER = "tools.jackson.databind.ser.jdk.EnumSerializer"
+        private const val DURATION_SERIALIZER = "tools.jackson.databind.ext.javatime.ser.DurationSerializer"
+        private const val OBJECT_ARRAY_SERIALIZER = "tools.jackson.databind.ser.jdk.ObjectArraySerializer"
+        private const val STRING_ARRAY_SERIALIZER = "tools.jackson.databind.ser.jdk.StringArraySerializer"
+
+        private val BEAN_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ser.BeanSerializer",
+            "tools.jackson.databind.ser.UnrolledBeanSerializer",
+        )
+
+        private val STRING_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ser.jdk.StringSerializer",
+            "tools.jackson.databind.ser.jdk.UUIDSerializer",
+            "tools.jackson.databind.ser.std.ToStringSerializer",
+            "tools.jackson.databind.ser.jdk.JDKStringLikeSerializer",
+            "tools.jackson.databind.ser.jdk.ByteArraySerializer",
+        )
+
+        private val INTEGER_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ser.jdk.NumberSerializers\$IntegerSerializer",
+            "tools.jackson.databind.ser.jdk.NumberSerializers\$IntLikeSerializer",
+            "tools.jackson.databind.ser.jdk.NumberSerializers\$ShortSerializer",
+            "tools.jackson.databind.ser.jdk.NumberSerializers\$LongSerializer",
+        )
+
+        private val FLOAT_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ser.jdk.NumberSerializers\$FloatSerializer",
+            "tools.jackson.databind.ser.jdk.NumberSerializers\$DoubleSerializer",
+        )
+
+        private val DATE_TIME_STRING_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ext.javatime.ser.InstantSerializer",
+            "tools.jackson.databind.ext.javatime.ser.LocalDateSerializer",
+            "tools.jackson.databind.ext.javatime.ser.LocalDateTimeSerializer",
+            "tools.jackson.databind.ext.javatime.ser.LocalTimeSerializer",
+            "tools.jackson.databind.ext.javatime.ser.OffsetDateTimeSerializer",
+            "tools.jackson.databind.ext.javatime.ser.OffsetTimeSerializer",
+            "tools.jackson.databind.ext.javatime.ser.ZonedDateTimeSerializer",
+            "tools.jackson.databind.ext.javatime.ser.MonthDaySerializer",
+            "tools.jackson.databind.ext.javatime.ser.YearMonthSerializer",
+        )
+
+        private val PRIMITIVE_ARRAY_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ser.jdk.JDKArraySerializers\$BooleanArraySerializer",
+            "tools.jackson.databind.ser.jdk.JDKArraySerializers\$ShortArraySerializer",
+            "tools.jackson.databind.ser.jdk.JDKArraySerializers\$IntArraySerializer",
+            "tools.jackson.databind.ser.jdk.JDKArraySerializers\$LongArraySerializer",
+            "tools.jackson.databind.ser.jdk.JDKArraySerializers\$FloatArraySerializer",
+            "tools.jackson.databind.ser.jdk.JDKArraySerializers\$DoubleArraySerializer",
+        )
 
         /**
          * The JSON kinds a scalar of [types] is written as; null, any, for a type the read side does not know. A string
@@ -464,5 +559,144 @@ internal class DeclaredOnly private constructor(
                 .firstNotNullOfOrNull { (name, value) -> removalIn(value)?.let { "$name.$it" } }
             ?: listOfNotNull(schema.items, schema.additionalProperties).firstNotNullOfOrNull(::removalIn)
             ?: schema.alternatives.firstNotNullOfOrNull(::removalIn)
+    }
+
+    /**
+     * Proves statically that Jackson's [mapper] can only emit JSON values admitted by a [DeclaredOnly] [Shape] tree for
+     * a JVM [JavaType], failing closed on anything dynamic, polymorphic, custom-serialized or recursive.
+     */
+    private class CodecConformance(
+        private val mapper: JsonMapper,
+        private val context: SerializationContext,
+    ) {
+        private val config = mapper.serializationConfig()
+        private val introspector = config.classIntrospectorInstance().forOperation(config)
+        private val numbersAsStrings = mapper.isEnabled(JsonWriteFeature.WRITE_NUMBERS_AS_STRINGS)
+        private val nanAsStrings = mapper.isEnabled(JsonWriteFeature.WRITE_NAN_AS_STRINGS)
+        private val enumsAsIndex = mapper.isEnabled(EnumFeature.WRITE_ENUMS_USING_INDEX)
+        private val datesAsTimestamps = mapper.isEnabled(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+        private val durationsAsTimestamps = mapper.isEnabled(DateTimeFeature.WRITE_DURATIONS_AS_TIMESTAMPS)
+        private val unwrapSingleElemArrays = mapper.isEnabled(SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED)
+        private val seen = HashSet<JavaType>()
+
+        @Suppress("ReturnCount")
+        fun conforms(
+            type: JavaType,
+            shape: Shape,
+            propSerializer: ValueSerializer<*>? = null,
+            propTypeSerializer: TypeSerializer? = null,
+            propFormat: JsonFormat.Value? = null,
+        ): Boolean {
+            if (propTypeSerializer != null || context.findTypeSerializer(type) != null) return false
+            val raw = type.rawClass
+            if (!isStrictlyFinal(raw)) return false
+            val serializer = propSerializer ?: context.findValueSerializer(type)
+            val serializerName = serializer.javaClass.name
+            scalarKind(serializerName, type, propFormat)?.let { return shape.admitsKind(it) }
+            if (raw.isArray) return arrayConforms(serializerName, serializer, type, shape, propFormat)
+            if (serializerName in BEAN_SERIALIZERS) return beanConforms(type, serializer as BeanSerializerBase, shape)
+            return false
+        }
+
+        private fun isStrictlyFinal(raw: Class<*>): Boolean = raw.isPrimitive || raw.isArray ||
+            (Modifier.isFinal(raw.modifiers) && (!raw.isEnum || raw.enumConstants.all { it.javaClass == raw }))
+
+        private fun scalarKind(serializerName: String, type: JavaType, propFormat: JsonFormat.Value?): JsonNodeType? =
+            when {
+                serializerName in STRING_SERIALIZERS -> JsonNodeType.STRING
+                serializerName == BOOLEAN_SERIALIZER -> JsonNodeType.BOOLEAN
+                serializerName in INTEGER_SERIALIZERS -> JsonNodeType.NUMBER.takeUnless { numbersAsStrings }
+                serializerName in FLOAT_SERIALIZERS -> JsonNodeType.NUMBER.takeIf { !numbersAsStrings && nanAsStrings }
+                serializerName == ENUM_SERIALIZER ->
+                    JsonNodeType.STRING.takeIf { !enumsAsIndex && isStringFormat(type, propFormat) }
+                serializerName in DATE_TIME_STRING_SERIALIZERS ->
+                    JsonNodeType.STRING.takeIf { !datesAsTimestamps && isStringFormat(type, propFormat) }
+                serializerName == DURATION_SERIALIZER ->
+                    JsonNodeType.STRING.takeIf { !durationsAsTimestamps && isStringFormat(type, propFormat) }
+                else -> null
+            }
+
+        private fun isStringFormat(type: JavaType, propFormat: JsonFormat.Value?): Boolean {
+            val defaultShape = config.getDefaultPropertyFormat(type.rawClass).shape
+            val classShape = config.annotationIntrospector
+                .findFormat(config, introspector.introspectClassAnnotations(type))?.shape ?: JsonFormat.Shape.ANY
+            val propShape = propFormat?.shape ?: JsonFormat.Shape.ANY
+            return isStringShape(defaultShape) && isStringShape(classShape) && isStringShape(propShape)
+        }
+
+        private fun isStringShape(shape: JsonFormat.Shape): Boolean =
+            shape == JsonFormat.Shape.ANY || shape == JsonFormat.Shape.STRING || shape == JsonFormat.Shape.SCALAR
+
+        private fun arrayConforms(
+            serializerName: String,
+            serializer: ValueSerializer<*>,
+            type: JavaType,
+            shape: Shape,
+            propFormat: JsonFormat.Value?,
+        ): Boolean {
+            if (!shape.admitsKind(JsonNodeType.ARRAY) || unwrapsSingleArray(type.rawClass, propFormat)) return false
+            val items = shape.items
+            if (serializerName in PRIMITIVE_ARRAY_SERIALIZERS) {
+                return items == null || conforms(type.contentType, items)
+            }
+            if (serializerName == OBJECT_ARRAY_SERIALIZER || serializerName == STRING_ARRAY_SERIALIZER) {
+                val contentSerializer = (serializer as StdContainerSerializer<*>).contentSerializer
+                return items == null || conforms(
+                    type = type.contentType,
+                    shape = items,
+                    propSerializer = contentSerializer,
+                )
+            }
+            return false
+        }
+
+        private fun unwrapsSingleArray(raw: Class<*>, propFormat: JsonFormat.Value?): Boolean =
+            unwrapSingleElemArrays ||
+                propFormat?.getFeature(JsonFormat.Feature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED) == true ||
+                config.getDefaultPropertyFormat(raw)
+                    .getFeature(JsonFormat.Feature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED) == true
+
+        @Suppress("ReturnCount")
+        private fun beanConforms(type: JavaType, serializer: BeanSerializerBase, shape: Shape): Boolean {
+            if (!shape.admitsKind(JsonNodeType.OBJECT)) return false
+            if (!seen.add(type)) return false
+            try {
+                val beanDesc = context.introspectBeanDescription(type, introspector.introspectClassAnnotations(type))
+                if (beanDesc.findAnyGetter() != null || beanDesc.objectIdInfo != null) return false
+                if (config.annotationIntrospector.findFilterId(config, beanDesc.classInfo) != null) return false
+                val members = shape.members ?: return true
+                val properties = serializer.properties()
+                while (properties.hasNext()) {
+                    if (!propertyConforms(properties.next(), members)) return false
+                }
+                return true
+            } finally {
+                seen.remove(type)
+            }
+        }
+
+        @Suppress("ReturnCount")
+        private fun propertyConforms(prop: PropertyWriter, members: Members): Boolean {
+            if (prop.javaClass != BeanPropertyWriter::class.java) return false
+            val writer = prop as BeanPropertyWriter
+            if (writer.views?.isNotEmpty() == true) return false
+            if (writer.member != null && hasCustomMemberAnnotation(writer.member)) return false
+            val name = writer.name
+            if (members.declared != null && name !in members.declared) return false
+            val childShape = members.properties[name] ?: if (name !in members.named) members.values else null
+            return childShape == null || conformsProperty(writer, childShape)
+        }
+
+        private fun hasCustomMemberAnnotation(member: AnnotatedMember): Boolean =
+            config.annotationIntrospector.findNullSerializer(config, member) != null ||
+                config.annotationIntrospector.findPolymorphicTypeInfo(config, member) != null
+
+        private fun conformsProperty(writer: BeanPropertyWriter, childShape: Shape): Boolean = conforms(
+            type = writer.type,
+            shape = childShape,
+            propSerializer = if (writer.hasSerializer()) writer.serializer else null,
+            propTypeSerializer = writer.typeSerializer,
+            propFormat = writer.findPropertyFormat(config, writer.type.rawClass),
+        )
     }
 }
