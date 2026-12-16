@@ -318,6 +318,8 @@ export interface FormFieldDescriptor {
   readonly readOnly: boolean;
   readonly disabled: boolean;
   readonly sensitive?: boolean;
+  /** Optional dot/wildcard paths within this field (e.g. `'apiKey'`, `'connection.apiKey'`, `'*.secret'`, `'items.*.secret'`) that must be redacted on inspect and blocked on prefill. */
+  readonly sensitivePaths?: readonly string[];
   readonly description?: string;
   readonly placeholder?: string;
   readonly options?: readonly FormFieldOption[];
@@ -343,6 +345,8 @@ export interface FormSnapshot {
   readonly requiresManualHandling?: boolean;
   readonly submitBlockedReason: string | null;
   readonly fields: readonly FormFieldDescriptor[];
+  /** Optional form-level dot/wildcard paths (e.g. `'connection.apiKey'`, `'items.*.secret'`, `'headers.*.authorization'`) that must be redacted on inspect and blocked on prefill. */
+  readonly sensitivePaths?: readonly string[];
   readonly values: Readonly<Record<string, unknown>>;
   readonly displayValues?: Readonly<Record<string, string>>;
   readonly fieldErrors: Readonly<Record<string, string>>;

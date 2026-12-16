@@ -4440,6 +4440,7 @@ interface FormFieldDescriptor {
     readonly searchable?: boolean;
     // (undocumented)
     readonly sensitive?: boolean;
+    readonly sensitivePaths?: readonly string[];
     // (undocumented)
     readonly type: FormFieldType;
     // (undocumented)
@@ -4580,6 +4581,7 @@ interface FormSnapshot {
     readonly requiresManualHandling?: boolean;
     // (undocumented)
     readonly risk: FormRiskLevel;
+    readonly sensitivePaths?: readonly string[];
     readonly sessionId: string;
     // (undocumented)
     readonly submitBlockedReason: string | null;
