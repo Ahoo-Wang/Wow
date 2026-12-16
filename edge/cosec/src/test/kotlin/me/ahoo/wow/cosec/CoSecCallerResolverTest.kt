@@ -168,6 +168,38 @@ class CoSecCallerResolverTest {
     }
 
     @Test
+    fun `withPreResolvedCaller binds caller for the block, restores nested values, and cleans up on failure`() = runTest {
+        val exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/wow/internal/access/resolve"))
+        val request = ServerRequest.create(exchange, ServerCodecConfigurer.create().readers)
+        val initialAttributes = request.attributes().toMap()
+        val first = Caller.of(tenantId = "acme", subject = "alice")
+        val second = Caller.of(tenantId = "acme", subject = "bob")
+
+        resolver.resolve(request).assert().isNull()
+        CoSecCallerResolver.withPreResolvedCaller(request, first) {
+            resolver.resolve(request).assert().isEqualTo(first)
+            CoSecCallerResolver.withPreResolvedCaller(request, second) {
+                resolver.resolve(request).assert().isEqualTo(second)
+            }
+            // Restores outer caller after nested block exits.
+            resolver.resolve(request).assert().isEqualTo(first)
+        }
+        // Cleans up attribute after outer block exits.
+        resolver.resolve(request).assert().isNull()
+        request.attributes().assert().isEqualTo(initialAttributes)
+
+        // Cleans up attribute when block throws.
+        assertThrows<IllegalStateException> {
+            CoSecCallerResolver.withPreResolvedCaller(request, first) {
+                resolver.resolve(request).assert().isEqualTo(first)
+                error("boom")
+            }
+        }
+        resolver.resolve(request).assert().isNull()
+        request.attributes().assert().isEqualTo(initialAttributes)
+    }
+
+    @Test
     fun `options are not blank`() {
         assertThrows<IllegalArgumentException> { CoSecCallerOptions(defaultTenant = " ") }
     }
