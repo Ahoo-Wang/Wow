@@ -54,6 +54,7 @@ const userConfig = defineConfig({
         }
     },
     appearance: 'dark',
+    lastUpdated: true,
     themeConfig: {
         logo: '/images/logo.svg',
         siteTitle: '领域模型即服务 | Wow',
