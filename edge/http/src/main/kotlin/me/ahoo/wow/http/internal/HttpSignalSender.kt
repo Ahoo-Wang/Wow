@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent.SignalDropped.Reason
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import java.net.ConnectException
+import java.net.URI
 import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
@@ -49,7 +50,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.toJavaDuration
+import java.time.Duration as JavaDuration
 
 /**
  * Sends wait signals to the internal signal entry ([InternalHttp.SIGNALS_PATH]) of the node a wait started on,
@@ -198,6 +199,9 @@ class HttpSignalSender(
         }
     }
 
+    /** Immutable pair of resolved peer address and its validated signal endpoint URI, published atomically. */
+    private class CachedEndpoint(val address: String, val uri: URI)
+
     /** The queue of one origin and the coroutine that sends from it. */
     private inner class Outbox(val origin: Origin) {
         val queue = Channel<Pending>(options.queueCapacity) { pending ->
@@ -205,22 +209,30 @@ class HttpSignalSender(
         }
         private val permits = Semaphore(options.concurrency)
 
+        @Volatile
+        private var cachedEndpoint: CachedEndpoint? = null
+
         init {
             scope.launch { run() }
         }
 
+        /** Returns the validated signal endpoint URI for [address], caching the latest endpoint atomically. */
+        fun uriFor(address: String): URI? {
+            val cached = cachedEndpoint
+            if (cached != null && cached.address == address) {
+                return cached.uri
+            }
+            if (!NodeAddress.isAddress(address)) {
+                return null
+            }
+            val created = InternalHttp.uri(address, InternalHttp.SIGNALS_PATH)
+            cachedEndpoint = CachedEndpoint(address, created)
+            return created
+        }
+
         private suspend fun run() {
             while (true) {
-                var pending: Pending? = null
-                try {
-                    withTimeoutOrNull(options.idleTimeout) {
-                        pending = queue.receive()
-                    }
-                } catch (cancelled: CancellationException) {
-                    pending?.forEach { drop(origin, it.signal, Reason.CLOSED) }
-                    throw cancelled
-                }
-                val received = pending ?: break
+                val received = queue.tryReceive().getOrNull() ?: receiveOrIdle() ?: break
                 dispatch(batch(received))
             }
             // Idle: leave first, so new signals open a new queue, then send what came in meanwhile.
@@ -231,12 +243,38 @@ class HttpSignalSender(
             }
         }
 
+        private suspend fun receiveOrIdle(): Pending? {
+            var pending: Pending? = null
+            try {
+                withTimeoutOrNull(options.idleTimeout) {
+                    pending = queue.receive()
+                }
+            } catch (cancelled: CancellationException) {
+                pending?.forEach { drop(origin, it.signal, Reason.CLOSED) }
+                throw cancelled
+            }
+            return pending
+        }
+
         /**
          * [first] and what the queue holds behind it, until [maxBatch] signals: an entry is never split, so the last
          * one may take a batch past it by the few signals of a [sendAll].
          */
         private fun batch(first: Pending): List<Pending> {
-            val batch = ArrayList<Pending>(1)
+            if (first.group == null) {
+                val second = if (options.maxBatch > 1) queue.tryReceive().getOrNull() else null
+                if (second == null) {
+                    return listOf(first)
+                }
+                val batch = ArrayList<Pending>(minOf(options.maxBatch, INITIAL_BATCH_CAPACITY))
+                batch += first
+                second.forEach { batch += it }
+                while (batch.size < options.maxBatch) {
+                    (queue.tryReceive().getOrNull() ?: break).forEach { batch += it }
+                }
+                return batch
+            }
+            val batch = ArrayList<Pending>(minOf(options.maxBatch, INITIAL_BATCH_CAPACITY))
             first.forEach { batch += it }
             while (batch.size < options.maxBatch) {
                 (queue.tryReceive().getOrNull() ?: break).forEach { batch += it }
@@ -276,18 +314,10 @@ class HttpSignalSender(
      */
     private suspend fun deliver(outbox: Outbox, pending: List<Pending>, attempt: Int = 1) {
         val now = clock()
-        val live = ArrayList<Pending>(pending.size)
-        var latest = now
-        for (entry in pending) {
-            if (entry.deadline > now) {
-                live += entry
-                latest = maxOf(latest, entry.deadline)
-            } else {
-                drop(outbox.origin, entry.signal, Reason.EXPIRED, "its wait was over before it was sent")
-            }
-        }
-        if (live.isEmpty()) {
-            return
+        val live = filterLive(outbox, pending, now) ?: return
+        var latest = live[0].deadline
+        for (i in 1 until live.size) {
+            latest = maxOf(latest, live[i].deadline)
         }
         val address = try {
             currentCoroutineContext().ensureActive()
@@ -300,13 +330,12 @@ class HttpSignalSender(
             dropUnresolved(outbox.origin, live, "its origin could not be resolved")
             return
         }
-        if (!NodeAddress.isAddress(address)) {
+        val uri = outbox.uriFor(address)
+        if (uri == null) {
             dropUnresolved(outbox.origin, live, "its resolved address is not a host and a port")
             return
         }
-        val batch = live.map { it.signal }
-        val body = if (batch.size == 1) ClusterCodec.encode(batch.single()) else ClusterCodec.encodeSignals(batch)
-        when (val sent = post(address, body, latest - now)) {
+        when (val sent = post(uri, address, encodeLive(live), latest - now)) {
             is Sent.Answered -> answered(outbox, address, live, sent.status, attempt, latest)
             is Sent.Failed -> if (sent.failure.isTransient()) {
                 if (!sent.failure.isStreamLimit()) {
@@ -317,6 +346,38 @@ class HttpSignalSender(
                 live.forEach { drop(outbox.origin, it.signal, Reason.FAILED, sent.failure.toString()) }
             }
         }
+    }
+
+    /** Drops expired entries from [pending] and returns the remaining live entries, or null if none remain. */
+    private fun filterLive(outbox: Outbox, pending: List<Pending>, now: Long): List<Pending>? {
+        if (pending.size == 1) {
+            val single = pending[0]
+            if (single.deadline <= now) {
+                drop(outbox.origin, single.signal, Reason.EXPIRED, "its wait was over before it was sent")
+                return null
+            }
+            return pending
+        }
+        val active = ArrayList<Pending>(pending.size)
+        for (entry in pending) {
+            if (entry.deadline > now) {
+                active += entry
+            } else {
+                drop(outbox.origin, entry.signal, Reason.EXPIRED, "its wait was over before it was sent")
+            }
+        }
+        return active.ifEmpty { null }
+    }
+
+    private fun encodeLive(live: List<Pending>): ByteArray {
+        if (live.size == 1) {
+            return ClusterCodec.encode(live[0].signal)
+        }
+        val signals = ArrayList<WaitSignal>(live.size)
+        for (entry in live) {
+            signals += entry.signal
+        }
+        return ClusterCodec.encodeSignals(signals)
     }
 
     @Suppress("TooGenericExceptionCaught") // Resolver failures drop the signal cleanly rather than killing the outbox.
@@ -400,12 +461,12 @@ class HttpSignalSender(
         class Failed(val failure: Exception) : Sent
     }
 
-    /** The answer from [address] to [body], given [timeoutMillis], or the failure of the request. */
+    /** The answer from [address] ([uri]) to [body], given [timeoutMillis], or the failure of the request. */
     @Suppress("TooGenericExceptionCaught") // Whatever fails a request is retried or drops its signals.
-    private suspend fun post(address: String, body: ByteArray, timeoutMillis: Long): Sent = try {
+    private suspend fun post(uri: URI, address: String, body: ByteArray, timeoutMillis: Long): Sent = try {
         val timeout = timeoutMillis.milliseconds
-        val builder = HttpRequest.newBuilder(InternalHttp.uri(address, InternalHttp.SIGNALS_PATH))
-            .timeout(timeout.toJavaDuration())
+        val builder = HttpRequest.newBuilder(uri)
+            .timeout(JavaDuration.ofMillis(timeoutMillis))
             .header("Content-Type", InternalHttp.JSON)
         service?.let { builder.header(WowHeaders.SERVICE, it) }
         val request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
@@ -427,6 +488,7 @@ class HttpSignalSender(
         /** The longest wait between two attempts of a request. */
         val MAX_RETRY_BACKOFF: Duration = 800.milliseconds
         private const val MAX_DOUBLINGS = 16
+        private const val INITIAL_BATCH_CAPACITY = 8
 
         /** The answers of an origin that takes no signal for a while: unavailable, too many requests. */
         private val BUSY = setOf(503, 429)

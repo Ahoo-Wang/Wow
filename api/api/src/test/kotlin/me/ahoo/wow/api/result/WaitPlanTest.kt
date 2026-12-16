@@ -131,4 +131,36 @@ class WaitPlanTest {
         assertThrownBy<IllegalArgumentException> { FunctionInfo(FunctionKind.SAGA, "sales", " ", "x") }
         assertThrownBy<IllegalArgumentException> { ErrorInfo("", "no code") }
     }
+
+    @Test
+    fun `Hop and WaitPlan equality and hashCode match field values without allocations`() {
+        val h1 = Hop.handled("order.saga", "sales")
+        val h2 = Hop.handled("order.saga", "sales")
+        val hDifferentSub = Hop.handled("other.saga", "sales")
+        val hDifferentCtx = Hop.handled("order.saga", "payment")
+        val hNullCtx = Hop.handled("order.saga")
+        val hCommitted = Hop.committed("sales")
+        val hCommittedNull = Hop.committed()
+
+        h1.equals(h1).assert().isTrue()
+        h1.assert().isEqualTo(h2)
+        h1.hashCode().assert().isEqualTo(h2.hashCode())
+        h1.assert().isNotEqualTo(hDifferentSub)
+        h1.assert().isNotEqualTo(hDifferentCtx)
+        h1.assert().isNotEqualTo(hNullCtx)
+        h1.assert().isNotEqualTo(hCommitted)
+        h1.equals("not-a-hop").assert().isFalse()
+        hNullCtx.hashCode().assert().isEqualTo(Hop.handled("order.saga").hashCode())
+        hCommittedNull.hashCode().assert().isEqualTo(Hop.committed().hashCode())
+
+        val p1 = WaitPlan.of(Hop.committed(), h1).within(5.seconds)
+        val p2 = WaitPlan.of(Hop.committed(), h2).within(5.seconds)
+        p1.equals(p1).assert().isTrue()
+        p1.assert().isEqualTo(p2)
+        p1.hashCode().assert().isEqualTo(p2.hashCode())
+        p1.assert().isNotEqualTo(p1.within(6.seconds))
+        p1.assert().isNotEqualTo(WaitPlan.COMMITTED.within(5.seconds))
+        WaitPlan.DEFAULT.assert().isNotEqualTo(WaitPlan.SNAPSHOT)
+        p1.equals("not-a-plan").assert().isFalse()
+    }
 }

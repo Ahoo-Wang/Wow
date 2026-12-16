@@ -68,6 +68,7 @@ internal class ParkStates(
 
     /** Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it. Marked if it is. */
     fun holds(ref: AggregateRef, ordinal: Long): Boolean {
+        if (states.isEmpty()) return false
         val from = states[ref]?.fromOrdinal ?: return false
         return (ordinal >= from).also { if (it) held[ref] = checks }
     }
@@ -78,6 +79,7 @@ internal class ParkStates(
      * it in the lane (#8231).
      */
     fun holdsInLane(ref: AggregateRef, ordinal: Long): Boolean {
+        if (states.isEmpty()) return false
         if (holds(ref, ordinal)) return true
         val from = (states[ref] as? State.Retrying)?.heldInLaneFrom ?: return false
         return ordinal >= from
@@ -129,14 +131,17 @@ internal class ParkStates(
      * Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry already handled: a resolved retry, or an
      * active retry waiting for the checkpoint past it (#8967).
      */
-    fun retriedCopy(ref: AggregateRef, ordinal: Long): Boolean = when (val state = states[ref]) {
-        null -> retriedThrough[ref]?.let { ordinal <= it.ordinal } ?: false
-        is State.Retrying -> {
-            val from = state.handledFrom
-            val through = state.handledThrough
-            from != null && through != null && ordinal in from..through
+    fun retriedCopy(ref: AggregateRef, ordinal: Long): Boolean {
+        if (states.isEmpty() && retriedThrough.isEmpty()) return false
+        return when (val state = states[ref]) {
+            null -> retriedThrough[ref]?.let { ordinal <= it.ordinal } ?: false
+            is State.Retrying -> {
+                val from = state.handledFrom
+                val through = state.handledThrough
+                from != null && through != null && ordinal in from..through
+            }
+            else -> false
         }
-        else -> false
     }
 
     /**
@@ -154,6 +159,7 @@ internal class ParkStates(
      * ordinal order, so once a later one does, every entry after it is newer than what the retry read.
      */
     fun retriedCopyInLane(ref: AggregateRef, ordinal: Long): Boolean {
+        if (retriedThrough.isEmpty()) return false
         val retried = retriedThrough[ref] ?: return false
         if (ordinal <= retried.ordinal) {
             return true

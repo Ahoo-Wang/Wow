@@ -52,6 +52,7 @@ internal class LaneHolds(
 
     /** Called under [monitor]: an item was queued in [ref]'s lane, which asks for the save it waits for. */
     fun queued(ref: AggregateRef) {
+        if (holding.isEmpty()) return
         val sequence = holding[ref] ?: return
         waiting += ref
         if (sequence <= watermark()) saveSoon()
@@ -59,6 +60,7 @@ internal class LaneHolds(
 
     /** Called under [monitor] as an entry completes: the watermark may now be past what a waiting lane waits for. */
     fun moved() {
+        if (waiting.isEmpty()) return
         val at = watermark()
         if (waiting.any { holding.getValue(it) <= at }) saveSoon()
     }

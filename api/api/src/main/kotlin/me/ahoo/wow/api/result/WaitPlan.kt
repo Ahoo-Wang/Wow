@@ -101,11 +101,17 @@ class Hop @InternalWowApi constructor(
     ): Hop = Hop(stage, context, subscription)
 
     override fun equals(other: Any?): Boolean =
-        this === other || other is Hop && valueFields() == other.valueFields()
+        this === other || other is Hop &&
+            stage == other.stage &&
+            context == other.context &&
+            subscription == other.subscription
 
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    private fun valueFields(): List<Any?> = listOf(stage, context, subscription)
+    override fun hashCode(): Int {
+        var result = stage.hashCode()
+        result = 31 * result + (context?.hashCode() ?: 0)
+        result = 31 * result + (subscription?.hashCode() ?: 0)
+        return result
+    }
 
     companion object {
         /** [Stage.ACCEPTED] in [context]. */
@@ -181,13 +187,19 @@ class WaitPlan @InternalWowApi constructor(
     fun within(timeout: JavaDuration): WaitPlan = within(timeout.toKotlinDuration())
 
     override fun equals(other: Any?): Boolean =
-        this === other || other is WaitPlan && valueFields() == other.valueFields()
+        this === other || other is WaitPlan &&
+            isDefault == other.isDefault &&
+            timeout == other.timeout &&
+            hops == other.hops
 
-    override fun hashCode(): Int = valueFields().hashCode()
+    override fun hashCode(): Int {
+        var result = hops.hashCode()
+        result = 31 * result + timeout.hashCode()
+        result = 31 * result + isDefault.hashCode()
+        return result
+    }
 
     override fun toString(): String = "WaitPlan(hops=$hops, timeout=$timeout, isDefault=$isDefault)"
-
-    private fun valueFields(): List<Any?> = listOf(hops, timeout, isDefault)
 
     companion object {
         private val DEFAULT_HOPS = listOf(Hop.snapshot())

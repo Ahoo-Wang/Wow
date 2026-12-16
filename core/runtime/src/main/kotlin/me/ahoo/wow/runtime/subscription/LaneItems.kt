@@ -32,6 +32,10 @@ internal sealed interface LaneItem {
      */
     class Live(val entry: SourcedEntry, val slot: LaneSlot, val gap: Int? = null) : LaneItem {
         var observation: Observation? = null
+        var skipped: Boolean = false
+        var parked: Boolean = false
+        var prePopped: Boolean = false
+        var coalescedBatch: List<Taken<Live>>? = null
     }
 
     /** An operator's action on the aggregate, answered with [result]. */

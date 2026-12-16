@@ -87,6 +87,9 @@ internal class EntryHandling(
         observed: Observation = observation(sourced),
         replayed: Boolean = false,
     ): Result<HandledEntry> {
+        if (observed === Observation.NONE) {
+            return retried(sourced, slot, replayed)
+        }
         return observed.observe {
             retried(sourced, slot, replayed).also { handled -> handled.exceptionOrNull()?.let { observed.failed(it) } }
         }
@@ -94,6 +97,9 @@ internal class EntryHandling(
 
     /** The observation of a handling of [sourced], in the trace the entry carries; its caller ends it. */
     fun observation(sourced: SourcedEntry): Observation {
+        if (observer === Observer.NONE) {
+            return Observation.NONE
+        }
         val trace = sourced.transport?.trace.orEmpty()
         return observer.handling(group, subscription.name, subscription.context, sourced.stream, trace, source.topic)
     }
@@ -110,11 +116,13 @@ internal class EntryHandling(
      */
     @Suppress("TooGenericExceptionCaught") // A failure of the run is its result, whatever it is.
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
-        val probing = enter(first.stream.ref)
+        val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(first.stream.ref)
         val handled = try {
             val watch = watch
             if (watch == null) {
                 AttemptWatch.unwatched(slot) { block() }
+            } else if (slot is AggregateLanes.Lane<*>) {
+                slot.runWatched(watch, block) ?: RunHandled(0, timeoutOf(first))
             } else {
                 watch.run(slot) { block() } ?: RunHandled(0, timeoutOf(first))
             }
@@ -163,7 +171,7 @@ internal class EntryHandling(
         var failures = 0
         var pushedBack = 0
         while (true) {
-            val probing = enter(ref)
+            val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(ref)
             val failure = try {
                 val handled = attempt(sourced, slot, replayed)
                 succeeded(ref)
@@ -268,22 +276,47 @@ internal class EntryHandling(
 
     /** One attempt of the handler, recorded in [slot], within the budget's timeout when it has one. */
     private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot, replayed: Boolean = false): HandledEntry {
-        val watch = watch ?: return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced, replayed) }
+        val watch = watch
+        if (watch == null) {
+            return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced, replayed) }
+        }
+        if (slot is AggregateLanes.Lane<*>) {
+            return slot.runWatched(watch) { decodeAndHandle(sourced, replayed) } ?: throw timeoutOf(sourced)
+        }
         return watch.run(slot) { decodeAndHandle(sourced, replayed) } ?: throw timeoutOf(sourced)
     }
 
     private fun timeoutOf(sourced: SourcedEntry) =
         HandlerTimeoutException(subscription.name, sourced.stream.ref, sourced.stream.version, retry.timeout)
 
-    private suspend fun decodeAndHandle(sourced: SourcedEntry, replayed: Boolean = false): HandledEntry =
-        subscription.handle(decode(sourced, replayed))
+    private suspend fun decodeAndHandle(sourced: SourcedEntry, replayed: Boolean = false): HandledEntry {
+        val decoded = decode(sourced, replayed)
+        val unit = subscription.unitHandler
+        if (unit != null) {
+            unit(decoded)
+            return HandledEntry.NOTHING
+        }
+        return subscription.handle(decoded)
+    }
 
     /** [sourced] as its subscription's handler gets it: decoded, with its message, publication, import and replay marked. */
     suspend fun decode(sourced: SourcedEntry, replayed: Boolean = false): SubscribedEntry {
         (sourced.message as? UndecodableMessage)?.let { throw UndecodableEntryException(it.failure) }
-        val decoded = subscription.decoder.decode(sourced.stream, sourced.position, sourced.transport)
         val imported = sourced.published?.imported ?: (sourced.position.sequence <= importedThrough)
         val isReplayed = replayed || imported || sourced.stream.commitTime < startedAt
+        if (subscription.decoder === EntryDecoder.RECORDS) {
+            return SubscribedEntry(
+                stream = sourced.stream,
+                position = sourced.position,
+                events = sourced.stream.events,
+                transport = sourced.transport,
+                published = sourced.published,
+                message = sourced.message,
+                imported = imported,
+                replayed = isReplayed,
+            )
+        }
+        val decoded = subscription.decoder.decode(sourced.stream, sourced.position, sourced.transport)
         return if (sourced.published == null && sourced.message == null && !isReplayed) {
             decoded
         } else {

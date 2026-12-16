@@ -73,7 +73,8 @@ internal class PartitionPause(
     /** The callers waiting for the probe, first come first served, so the lanes take turns; guarded by the monitor. */
     private val probeTurns = ArrayDeque<CompletableDeferred<Unit>>()
 
-    /** Guarded by the monitor. */
+    /** Guarded by the monitor; volatile so the unpaused hot path reads without acquiring the monitor. */
+    @Volatile
     private var pause: Pause? = null
 
     /** Since the last success, when each aggregate that failed recoverably last failed. Guarded by the monitor. */
@@ -85,8 +86,18 @@ internal class PartitionPause(
      */
     private var counting = true
 
+    /**
+     * True while [pause] is null, [failing] is empty and [counting] is true: lets [succeeded] return without taking
+     * the monitor on the steady-state hot path.
+     */
+    @Volatile
+    private var clean = true
+
     /** Whether the partition is paused now. */
-    val isPaused: Boolean get() = synchronized(this) { pause != null }
+    val isPaused: Boolean get() = pause != null
+
+    /** Non-suspending fast check: true when the partition is not paused and the attempt proceeds without probing. */
+    fun tryAdmitFast(): Boolean = pause == null
 
     /** The pause now, null when the partition runs. */
     val state: PausedPartition?
@@ -173,9 +184,13 @@ internal class PartitionPause(
 
     /** An attempt for [ref] succeeded: the partition runs, and the recoverable failures counted so far are forgotten. */
     fun succeeded(ref: AggregateRef) {
+        if (clean) {
+            return
+        }
         val resumed = synchronized(this) {
             failing.clear()
             counting = true
+            clean = true
             pause.also { pause = null }
         } ?: return
         val pausedMillis = clock.millis() - resumed.since
@@ -213,6 +228,7 @@ internal class PartitionPause(
             }
             pause = null
             counting = false
+            clean = false
             current
         } ?: return pauses(ref, kind, failure)
         ranOut(ended, ref)
@@ -229,6 +245,7 @@ internal class PartitionPause(
             val reason = pausing(ref, kind, failure) ?: return false
             pause = Pause(clock.millis(), reason, failure.javaClass.name)
             failing.clear()
+            clean = false
             reason
         }
         val until = "it retries until a handling succeeds, parking nothing, or until ${options.maxInferredPause} " +
@@ -291,6 +308,7 @@ internal class PartitionPause(
         failing.remove(ref)
         failing[ref] = now
         failing.values.removeIf { it < since }
+        clean = false
         return failing.size >= options.failingAggregates
     }
 
