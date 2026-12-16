@@ -204,7 +204,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             }
         }
         val id = (0 until 64).map { "acc-$it" }.first {
-            Hrw.owner(Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), 16), names) == "node-2"
+            Hrw.owner(Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), 16), names, 16) == "node-2"
         }
 
         val result = one.gateway.execute(deposit(id = id, wait = WaitPlan.of(Hop.handled(PROJECTOR))))

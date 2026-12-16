@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.runtime.sink
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -49,6 +51,7 @@ import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -59,6 +62,8 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -607,6 +612,52 @@ class SinkSubscriptionTest {
         record.headers.assert().isEqualTo(headers)
         (record.transport === cleanTransport).assert().isTrue()
     }
+
+    @Test
+    fun `a TopicSink subscription uses default maxBatch 512 and runs up to writesInFlight concurrent sends`(): Unit =
+        runBlocking {
+            val gates = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+            val sent = CopyOnWriteArrayList<List<TopicMessage>>()
+            val producer = object : TopicProducer {
+                override suspend fun send(topic: String, messages: List<TopicMessage>) {
+                    val gate = CompletableDeferred<Unit>()
+                    gates += gate
+                    sent += messages
+                    gate.await()
+                }
+            }
+            val topicSink = TopicSink(producer, "shop.order.state", partitions = 4)
+            topicSink.maxBatch.assert().isEqualTo(512)
+            topicSink.writesInFlight.assert().isEqualTo(4)
+            topicSink.catchUpWritesInFlight.assert().isEqualTo(8)
+
+            val reader = SharedStateReader(NAME, listOf(model), kernel, codec, views)
+            val subscription = SinkSubscription(NAME, type, topicSink, reader, masks = null).subscription
+            subscription.maxRun.assert().isEqualTo(512)
+
+            // Four independent aggregate runs start 4 concurrent broker sends (writesInFlight = 4).
+            val runs = (1..5).map { i -> runOf(subscription, aggregate = type.ref("t", "topic-$i"), partition = i % 4) }
+            val inFlight = (0 until 4).map { i ->
+                async { subscription.runHandler!!(runs[i]) }.also {
+                    eventually { sent.size == i + 1 }
+                }
+            }
+            // Fifth run queues until one of the 4 concurrent sends completes.
+            val fifth = async { subscription.runHandler!!(runs[4]) }
+            yield()
+            sent.size.assert().isEqualTo(4)
+
+            gates.forEach { it.complete(Unit) }
+            // Release any subsequent send gate for the 5th run as soon as it enters.
+            eventually { gates.size == 5 }
+            gates[4].complete(Unit)
+
+            (inFlight + fifth).awaitAll().forEach {
+                it.done.assert().isEqualTo(3)
+                it.failure.assert().isNull()
+            }
+            sent.sumOf { it.size }.assert().isEqualTo(10)
+        }
 
     private companion object {
         const val NAME = "wow.transport-sink.order"

@@ -51,16 +51,20 @@ class PartitionRouterTest {
 
         PartitionRouter.DEFAULT_TENANT.assert().isEqualTo(Caller.DEFAULT_TENANT)
 
+        val wowAssignment = Hrw.assignment(nodeIds, partitions)
         val perPartitionOwners = (0 until partitions).map { router.ownerIndexOfPartition(it) }
-        perPartitionOwners.count { it == 0 }.assert().isEqualTo(21)
-        perPartitionOwners.count { it == 1 }.assert().isEqualTo(18)
-        perPartitionOwners.count { it == 2 }.assert().isEqualTo(25)
+        perPartitionOwners.count { it == 0 }.assert().isEqualTo(22)
+        perPartitionOwners.count { it == 1 }.assert().isEqualTo(21)
+        perPartitionOwners.count { it == 2 }.assert().isEqualTo(21)
+        for (partition in 0 until partitions) {
+            nodeIds[perPartitionOwners[partition]].assert().isEqualTo(wowAssignment[partition])
+        }
 
         for (index in 0 until 10_000) {
             val id = accountId(index)
             val ref = accountType.ref(Caller.DEFAULT_TENANT, id)
             val wowPartition = Partitioner.partitionOf(ref, partitions)
-            val wowOwner = requireNotNull(Hrw.owner(wowPartition, nodeIds))
+            val wowOwner = requireNotNull(wowAssignment[wowPartition])
 
             router.partitionOf(id).assert().isEqualTo(wowPartition)
             router.ownerNodeId(id).assert().isEqualTo(wowOwner)
@@ -89,10 +93,14 @@ class PartitionRouterTest {
         for (partitions in listOf(1, 4, 16, 64, 256, 4096)) {
             for (nodes in nodeSets) {
                 val router = PartitionRouter(nodeIds = nodes, partitions = partitions)
+                val wowAssignment = Hrw.assignment(nodes, partitions)
+                for (partition in 0 until partitions) {
+                    nodes[router.ownerIndexOfPartition(partition)].assert().isEqualTo(wowAssignment[partition])
+                }
                 for (id in sampleIds) {
                     val ref = accountType.ref(Caller.DEFAULT_TENANT, id)
                     val wowPartition = Partitioner.partitionOf(ref, partitions)
-                    val wowOwner = requireNotNull(Hrw.owner(wowPartition, nodes))
+                    val wowOwner = requireNotNull(Hrw.owner(wowPartition, nodes, partitions))
                     PartitionRouter.partitionOf(
                         TransferApi.CONTEXT,
                         TransferApi.AGGREGATE,

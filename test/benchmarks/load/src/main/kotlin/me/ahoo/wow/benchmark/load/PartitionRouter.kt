@@ -31,8 +31,8 @@ enum class RoutingMode(val label: String) {
 }
 
 /**
- * Deterministic Wow partition and HRW owner router for [TransferApi] accounts, matching
- * `me.ahoo.wow.spi.log.Partitioner.partitionOf` and `me.ahoo.wow.runtime.cluster.Hrw.owner` bit-for-bit with zero
+ * Deterministic Wow partition and bounded-load HRW owner router for [TransferApi] accounts, matching
+ * `me.ahoo.wow.spi.log.Partitioner.partitionOf` and `me.ahoo.wow.runtime.cluster.Hrw.assignment` bit-for-bit with zero
  * dependencies beyond the Kotlin standard library.
  *
  * Precomputes the partition-to-target index table once for [nodeIds] (aligned positionally with `--targets`) and
@@ -64,9 +64,7 @@ class PartitionRouter(
         hashByte(h, '/'.code)
     }
 
-    private val ownerByPartition: IntArray = IntArray(partitions) { partition ->
-        hrwOwnerIndex(partition, nodeIds)
-    }
+    private val ownerByPartition: IntArray = hrwAssignment(nodeIds, partitions)
 
     /** The Wow log partition of [aggregateId] in `0 until` [partitions]. */
     fun partitionOf(aggregateId: String): Int =
@@ -131,23 +129,79 @@ class PartitionRouter(
         fun hrwWeight(node: String, partition: Int): Long =
             mix(hashBytes("$node/$partition".encodeToByteArray()))
 
-        /** Positional index in [nodes] matching `Hrw.owner(partition, nodes)`. */
-        fun hrwOwnerIndex(partition: Int, nodes: List<String>): Int {
+        /**
+         * Positional indices in [nodes] for every partition in `0 until` [partitions], matching
+         * `Hrw.assignment(nodes, partitions)` bit-for-bit using global max-weight greedy bounded-load HRW.
+         */
+        fun hrwAssignment(nodes: List<String>, partitions: Int): IntArray {
             require(nodes.isNotEmpty()) { "At least one node id is required." }
-            var bestIndex = 0
-            var bestNode = nodes[0]
-            var bestWeight = hrwWeight(bestNode, partition)
-            for (index in 1 until nodes.size) {
-                val node = nodes[index]
-                val weight = hrwWeight(node, partition)
-                val order = java.lang.Long.compareUnsigned(weight, bestWeight)
-                if (order > 0 || (order == 0 && node < bestNode)) {
-                    bestIndex = index
-                    bestNode = node
-                    bestWeight = weight
+            if (partitions <= 0) {
+                return IntArray(0)
+            }
+            val sorted = nodes.distinct().sorted()
+            val nodeCount = sorted.size
+            val originalIndex = IntArray(nodeCount) { nodes.indexOf(sorted[it]) }
+            if (nodeCount == 1) {
+                return IntArray(partitions) { originalIndex[0] }
+            }
+            val caps = hrwCaps(sorted, partitions)
+            val candidates = Array(partitions * nodeCount) { index ->
+                val nodeIndex = index / partitions
+                val partition = index % partitions
+                Candidate(hrwWeight(sorted[nodeIndex], partition), nodeIndex, partition)
+            }
+            candidates.sort()
+            val loads = IntArray(nodeCount)
+            val owners = IntArray(partitions) { -1 }
+            var assigned = 0
+            for (candidate in candidates) {
+                val partition = candidate.partition
+                val nodeIndex = candidate.nodeIndex
+                if (owners[partition] == -1 && loads[nodeIndex] < caps[nodeIndex]) {
+                    owners[partition] = originalIndex[nodeIndex]
+                    loads[nodeIndex]++
+                    assigned++
+                    if (assigned == partitions) {
+                        break
+                    }
                 }
             }
-            return bestIndex
+            return owners
+        }
+
+        /** Positional index in [nodes] matching `Hrw.owner(partition, nodes, partitions)`. */
+        fun hrwOwnerIndex(partition: Int, nodes: List<String>, partitions: Int): Int {
+            require(partition in 0 until partitions) { "Partition $partition out of range 0 until $partitions." }
+            return hrwAssignment(nodes, partitions)[partition]
+        }
+
+        private fun hrwCaps(sorted: List<String>, partitions: Int): IntArray {
+            val nodeCount = sorted.size
+            val base = partitions / nodeCount
+            val remainder = partitions % nodeCount
+            val caps = IntArray(nodeCount) { base }
+            if (remainder > 0) {
+                val nodeHashes = LongArray(nodeCount) { mix(hashBytes(sorted[it].encodeToByteArray())) }
+                val ranked = Array(nodeCount) { it }
+                ranked.sortWith { a, b ->
+                    val order = java.lang.Long.compareUnsigned(nodeHashes[b], nodeHashes[a])
+                    if (order != 0) order else a.compareTo(b)
+                }
+                for (i in 0 until remainder) {
+                    caps[ranked[i]] = base + 1
+                }
+            }
+            return caps
+        }
+
+        private class Candidate(val weight: Long, val nodeIndex: Int, val partition: Int) : Comparable<Candidate> {
+            override fun compareTo(other: Candidate): Int {
+                val weightOrder = java.lang.Long.compareUnsigned(other.weight, weight)
+                if (weightOrder != 0) return weightOrder
+                val nodeOrder = nodeIndex.compareTo(other.nodeIndex)
+                if (nodeOrder != 0) return nodeOrder
+                return partition.compareTo(other.partition)
+            }
         }
 
         /** MurmurHash3 64-bit finalizer (`fmix64`), identical to `Partitioner.mix`. */

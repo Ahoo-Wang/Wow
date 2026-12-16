@@ -505,9 +505,15 @@ class PublishedSinksTest {
         sink.write(emptyList())
         topics.messages("t").assert().isEmpty()
         sink.toString().assert().isEqualTo("TopicSink(t)")
-        sink.maxBatch.assert().isEqualTo(TopicSink.DEFAULT_MAX_BATCH)
+        sink.maxBatch.assert().isEqualTo(TopicSink.DEFAULT_MAX_BATCH).isEqualTo(512)
+        sink.writesInFlight.assert().isEqualTo(TopicSink.DEFAULT_WRITES_IN_FLIGHT).isEqualTo(4)
+        sink.catchUpWritesInFlight.assert().isEqualTo(TopicSink.DEFAULT_CATCH_UP_WRITES_IN_FLIGHT).isEqualTo(8)
         assertThrows<IllegalArgumentException> { TopicSink(topics, " ", PARTITIONS) }
         assertThrows<IllegalArgumentException> { TopicSink(topics, "t", PARTITIONS, maxBatch = 0) }
+        assertThrows<IllegalArgumentException> { TopicSink(topics, "t", PARTITIONS, writesInFlight = 0) }
+        assertThrows<IllegalArgumentException> {
+            TopicSink(topics, "t", PARTITIONS, writesInFlight = 4, catchUpWritesInFlight = 2)
+        }
     }
 
     @Test
@@ -519,7 +525,7 @@ class PublishedSinksTest {
                 override suspend fun send(topic: String, messages: List<TopicMessage>) {
                     val keys = messages.map { EnvelopeCodec.stateEventOf(it.value).id }
                     batches += keys
-                    if (batches.size == 1) {
+                    if (!gate.isCompleted) {
                         gate.await()
                     }
                     require(keys.none { it.startsWith("shop.order/t/bad@") }) { "record too large" }
@@ -528,20 +534,25 @@ class PublishedSinksTest {
             }
             val node = node(gated)
             node.start()
-            node.place("first")
-            eventually { batches.size == 1 }
-            // While the first write is held, queue multiple aggregates including one that will fail.
+            // Fill every concurrent committer slot so subsequent orders queue together into a multi-record batch.
+            val initial = (1..TopicSink.DEFAULT_WRITES_IN_FLIGHT).map { "first-$it" }
+            initial.forEach { id ->
+                node.place(id)
+                eventually { batches.any { batch -> batch.any { it.startsWith("shop.order/t/$id@") } } }
+            }
+            // While all in-flight writes are held, queue multiple aggregates including one that will fail.
             listOf("ok-1", "bad", "ok-2", "ok-3").forEach { node.place(it) }
-            // Give lanes a moment to queue behind the in-flight send, then release.
+            // Give lanes a moment to queue behind the in-flight sends, then release.
             eventually {
                 backends.opened.getValue(SHOP).log.head(0)?.let { h0 ->
-                    backends.opened.getValue(SHOP).log.head(1)?.let { h1 -> h0 + h1 >= 5 }
+                    backends.opened.getValue(SHOP).log.head(1)?.let { h1 -> h0 + h1 >= initial.size + 4 }
                 } == true
             }
             gate.complete(Unit)
             // All good aggregates succeed and are published; only the bad aggregate is parked.
             eventually {
-                records("dev.wow.shop.order.state").map { it.ref.id }.toSet() == setOf("first", "ok-1", "ok-2", "ok-3")
+                records("dev.wow.shop.order.state").map { it.ref.id }.toSet() ==
+                    (initial + listOf("ok-1", "ok-2", "ok-3")).toSet()
             }
             eventually {
                 backends.opened.getValue(SHOP).ledger.isParked(

@@ -32,8 +32,9 @@ import me.ahoo.wow.spi.transport.TopicProducer
  * takes each where its header says ([EnvelopeCodec.placed]). The topic has at least the log's partitions, which
  * the node checks at its start.
  *
- * [maxBatch] defaults to [DEFAULT_MAX_BATCH] (64) so catch-ups and bursts publish up to 64 records per broker round
- * trip through [SinkWrites] instead of one record per acknowledgement (#7952), while [TopicProducer.send] keeps each
+ * [maxBatch] defaults to [DEFAULT_MAX_BATCH] (512), with [writesInFlight] defaulting to [DEFAULT_WRITES_IN_FLIGHT] (4)
+ * and [catchUpWritesInFlight] to [DEFAULT_CATCH_UP_WRITES_IN_FLIGHT] (8), so bursts and catch-ups fill broker partition
+ * batches and pipeline multiple broker round trips through [SinkWrites], while [TopicProducer.send] keeps each
  * aggregate's records in order and [SinkWrites] isolates a single refused record to its own aggregate.
  */
 internal class TopicSink(
@@ -41,11 +42,17 @@ internal class TopicSink(
     val topic: String,
     private val partitions: Int,
     override val maxBatch: Int = DEFAULT_MAX_BATCH,
+    val writesInFlight: Int = DEFAULT_WRITES_IN_FLIGHT,
+    val catchUpWritesInFlight: Int = DEFAULT_CATCH_UP_WRITES_IN_FLIGHT,
 ) : Sink {
     init {
         require(topic.isNotBlank()) { "A topic sink names its topic." }
         Partitioner.requirePartitions(partitions)
         require(maxBatch >= 1) { "A topic sink batch holds at least one record, not $maxBatch." }
+        require(writesInFlight >= 1) { "A topic sink runs at least one write in flight, not $writesInFlight." }
+        require(catchUpWritesInFlight >= writesInFlight) {
+            "A topic sink catches up with at least its writes in flight ($writesInFlight), not $catchUpWritesInFlight."
+        }
     }
 
     override suspend fun write(records: List<StateEventRecord>) {
@@ -58,7 +65,13 @@ internal class TopicSink(
     override fun toString(): String = "TopicSink($topic)"
 
     companion object {
-        /** Default records per [TopicProducer.send] batch (#7952). */
-        const val DEFAULT_MAX_BATCH: Int = 64
+        /** Default records per [TopicProducer.send] batch. */
+        const val DEFAULT_MAX_BATCH: Int = 512
+
+        /** Default concurrent [TopicProducer.send] batches in flight per topic sink. */
+        const val DEFAULT_WRITES_IN_FLIGHT: Int = 4
+
+        /** Default concurrent [TopicProducer.send] batches while catching up on a backlog. */
+        const val DEFAULT_CATCH_UP_WRITES_IN_FLIGHT: Int = 8
     }
 }

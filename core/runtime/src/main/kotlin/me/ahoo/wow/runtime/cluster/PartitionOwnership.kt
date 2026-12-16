@@ -527,7 +527,7 @@ class PartitionOwnership internal constructor(
         val routes = routes
         val owner = if (gates[partition]?.starting == false) {
             val others = routes.members.filter { it.node != node }
-            Hrw.owner(partition, others.map { it.node })?.let { next -> others.first { it.node == next } }
+            Hrw.owner(partition, others.map { it.node }, partitions)?.let { next -> others.first { it.node == next } }
         } else {
             routes.owners[partition]
         }

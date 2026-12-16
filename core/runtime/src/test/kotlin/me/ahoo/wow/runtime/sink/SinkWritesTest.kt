@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
 /** The batched writes of a sink subscription (D413): a group commit of the runs of all its lanes. */
@@ -322,4 +323,203 @@ class SinkWritesTest {
             withTimeout(5.seconds) { writes.write(run("b", 1)) }.done.assert().isEqualTo(1)
             sink.writes.assert().containsExactly(listOf("b@1"))
         }
+
+    /** Holds each write call on its own gate so a test can inspect concurrent in-flight batches deterministically. */
+    private class Held : Sink {
+        class Call(val names: List<String>) {
+            val gate = CompletableDeferred<Unit>()
+        }
+
+        val calls = CopyOnWriteArrayList<Call>()
+
+        @Volatile
+        private var open = false
+
+        @Volatile
+        var failMatching: ((List<String>) -> Throwable?)? = null
+
+        override suspend fun write(records: List<StateEventRecord>) {
+            val names = records.map { "${it.ref.id}@${it.version}" }
+            val call = Call(names).also { calls += it }
+            if (!open) call.gate.await()
+            failMatching?.invoke(names)?.let { throw it }
+        }
+
+        fun release(index: Int) {
+            calls[index].gate.complete(Unit)
+        }
+
+        fun releaseAll() {
+            open = true
+            calls.forEach { it.gate.complete(Unit) }
+        }
+    }
+
+    @Test
+    fun `multi-committer runs up to committers batches in parallel and scales up to catchUp when behind`(): Unit =
+        runBlocking {
+            val held = Held()
+            val writes = SinkWrites(held, maxBatch = 4, committers = 4, catchUp = 8)
+            // Start 4 concurrent batches (committers = 4), each of size 1 (not full, so limit stays 4).
+            val initial = (1..4).map { i ->
+                async { writes.write(run("a$i", 1)) }.also {
+                    eventually { held.calls.size == i }
+                }
+            }
+            // A 5th run waits because all 4 committers are busy and none took a full batch.
+            val fifth = async { writes.write(run("wait", 1)) }
+            eventually { writes.waiting == 1 }
+            held.calls.size.assert().isEqualTo(4)
+
+            // Queue enough runs so the next take is full (4 records) with more still waiting -> limit rises to 8.
+            val backlog = (1..20).map { i -> async { writes.write(run("b$i", 1)) } }
+            eventually { writes.waiting == 21 }
+            // Releasing one slot triggers a full take of 4, which raises the limit from 4 to catchUp (8) and
+            // cascades new leaders until 8 total writes are in flight (3 initial + 5 new = 8 in flight, 9 total calls).
+            held.release(0)
+            eventually { held.calls.size == 9 }
+            // All 8 slots are now occupied; remaining runs wait until a slot frees.
+            writes.waiting.assert().isEqualTo(1)
+
+            // Release all in-flight writes and drain.
+            held.releaseAll()
+            (initial + fifth + backlog).awaitAll().forEach {
+                it.done.assert().isEqualTo(1)
+                it.failure.assert().isNull()
+            }
+            writes.waiting.assert().isEqualTo(0)
+        }
+
+    @Test
+    fun `multi-committer retires back to committers after a take below retireBelow`(): Unit = runBlocking {
+        val gates = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+        val batches = CopyOnWriteArrayList<List<String>>()
+        val hold = AtomicBoolean(true)
+        val gatedSink = Sink { records ->
+            val gate = CompletableDeferred<Unit>()
+            gates += gate
+            batches += records.map { "${it.ref.id}@${it.version}" }
+            if (hold.get()) gate.await()
+        }
+        val writes = SinkWrites(gatedSink, maxBatch = 8, committers = 2, catchUp = 4)
+        val first = async { writes.write(run("a", 1)) }
+        eventually { batches.size == 1 }
+        val second = async { writes.write(run("b", 1)) }
+        eventually { batches.size == 2 }
+        // Queue 10 runs -> releasing first takes full batch of 8 (limit rises to 4) and spawns another leader for the 2.
+        val queued = (1..10).map { i -> async { writes.write(run("q$i", 1)) } }
+        eventually { writes.waiting == 10 }
+        gates[0].complete(Unit)
+        eventually { batches.size == 4 }
+        // Drain all 4 in flight.
+        hold.set(false)
+        gates.forEach { it.complete(Unit) }
+        (listOf(first, second) + queued).awaitAll().forEach { it.failure.assert().isNull() }
+        // A single-record take (size 1 < retireBelow = 2) retires limit back to committers = 2.
+        writes.write(run("retire", 1)).done.assert().isEqualTo(1)
+
+        // Re-enable gating: at most 2 concurrent writes run now, and the 3rd waits.
+        val before = batches.size
+        hold.set(true)
+        val c1 = async { writes.write(run("c1", 1)) }
+        eventually { batches.size == before + 1 }
+        val c2 = async { writes.write(run("c2", 1)) }
+        eventually { batches.size == before + 2 }
+        val c3 = async { writes.write(run("c3", 1)) }
+        eventually { writes.waiting == 1 }
+        batches.size.assert().isEqualTo(before + 2)
+        hold.set(false)
+        gates.forEach { it.complete(Unit) }
+        listOf(c1, c2, c3).awaitAll().forEach { it.done.assert().isEqualTo(1) }
+    }
+
+    @Test
+    fun `multi-committer preserves strict per-aggregate order across concurrent lanes`(): Unit = runBlocking {
+        val observed = CopyOnWriteArrayList<Pair<String, Int>>()
+        val writes = SinkWrites(
+            Sink { records ->
+                records.forEach { observed += it.ref.id to it.version }
+            },
+            maxBatch = 16,
+            committers = 4,
+            catchUp = 8,
+        )
+        // 16 aggregate lanes, each submitting 10 sequential versions (awaiting write() before its next run).
+        val lanes = (1..16).map { agg ->
+            async {
+                for (version in 1..10) {
+                    val result = writes.write(run("agg-$agg", version))
+                    result.done.assert().isEqualTo(1)
+                    result.failure.assert().isNull()
+                }
+            }
+        }
+        lanes.awaitAll()
+        for (agg in 1..16) {
+            observed.filter { it.first == "agg-$agg" }.map { it.second }
+                .assert().containsExactlyElementsOf((1..10).toList())
+        }
+    }
+
+    @Test
+    fun `multi-committer isolates failures and handles leader cancellation cleanly`(): Unit = runBlocking {
+        val held = Held()
+        val writes = SinkWrites(held, maxBatch = 8, committers = 4, catchUp = 8)
+        // Batch 1 fails with TransportUnavailableException; batch 2 succeeds; batch 3 isolates a refused record.
+        held.failMatching = { names ->
+            when {
+                names.any { it.startsWith("down@") } -> TransportUnavailableException("broker down")
+                names.any { it == "bad@2" } -> IllegalArgumentException("bad@2")
+                else -> null
+            }
+        }
+        val down = async { writes.write(run("down", 1)) }
+        eventually { held.calls.size == 1 }
+        val ok = async { writes.write(run("ok", 1)) }
+        eventually { held.calls.size == 2 }
+        val bad = async { writes.write(run("bad", 1, 2, 3)) }
+        eventually { held.calls.size == 3 }
+        val cancellingLeader = async { writes.write(run("cancel-me", 1)) }
+        eventually { held.calls.size == 4 }
+        // Follower waits behind all 4 busy committers.
+        val survivor = async { writes.write(run("survivor", 1)) }
+        eventually { writes.waiting == 1 }
+
+        // Release batch 0 (down), 1 (ok), 2 (bad); cancel leader 3 while in flight.
+        held.releaseAll()
+        cancellingLeader.cancelAndJoin()
+
+        val downResult = down.await()
+        downResult.done.assert().isEqualTo(0)
+        downResult.failure.assert().isInstanceOf(TransportUnavailableException::class.java)
+
+        val okResult = ok.await()
+        okResult.done.assert().isEqualTo(1)
+        okResult.failure.assert().isNull()
+
+        val badResult = bad.await()
+        badResult.done.assert().isEqualTo(1)
+        badResult.failure!!.message.assert().isEqualTo("bad@2")
+
+        val survivorResult = withTimeout(5.seconds) { survivor.await() }
+        survivorResult.done.assert().isEqualTo(1)
+        survivorResult.failure.assert().isNull()
+        writes.waiting.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `paced sink refuses multiple committers and invalid committer counts are rejected`() {
+        assertThrows<IllegalArgumentException> {
+            SinkWrites(sink, maxBatch = 8, interval = 1.seconds, committers = 2)
+        }
+        assertThrows<IllegalArgumentException> {
+            SinkWrites(sink, maxBatch = 8, interval = 1.seconds, committers = 1, catchUp = 2)
+        }
+        assertThrows<IllegalArgumentException> {
+            SinkWrites(sink, maxBatch = 8, committers = 0)
+        }
+        assertThrows<IllegalArgumentException> {
+            SinkWrites(sink, maxBatch = 8, committers = 4, catchUp = 2)
+        }
+    }
 }

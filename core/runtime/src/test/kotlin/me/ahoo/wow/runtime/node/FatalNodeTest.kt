@@ -144,7 +144,7 @@ class FatalNodeTest {
 
     /** The [n]th account node-1 owns while both nodes run. */
     private fun ownedByOne(n: Int = 0): String = (0 until 256).map { "acc-$it" }.filter { id ->
-        Hrw.owner(Partitioner.partitionOf(ref(id), PARTITIONS), names) == "node-1"
+        Hrw.owner(Partitioner.partitionOf(ref(id), PARTITIONS), names, PARTITIONS) == "node-1"
     }[n]
 
     private suspend fun startBoth(one: ServiceNode, two: ServiceNode) {

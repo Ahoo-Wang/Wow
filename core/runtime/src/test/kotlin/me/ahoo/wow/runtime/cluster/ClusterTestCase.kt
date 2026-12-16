@@ -29,5 +29,6 @@ abstract class ClusterTestCase {
         cluster.close()
     }
 
-    protected fun ownerOf(id: String): String = Hrw.owner(cluster.partitionOf(id), cluster.running.map { it.name })!!
+    protected fun ownerOf(id: String): String =
+        Hrw.owner(cluster.partitionOf(id), cluster.running.map { it.name }, cluster.partitions)!!
 }

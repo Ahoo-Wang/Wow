@@ -93,8 +93,7 @@ class ClusterProbes(
 
     /**
      * Whether the ordering's command partitions are held as its [replicas] ready nodes assign them: each by the node
-     * HRW gives it among them ([Hrw]), the share every node computes. HRW spreads the partitions without balancing
-     * them, so a node may hold none: with 8 partitions over 3 nodes, about one draw of the nodes' names in eight.
+     * bounded-load HRW gives it among them ([Hrw]), the share every node computes.
      */
     @OptIn(InternalWowApi::class)
     fun rebalanced(replicas: Int): Boolean {
@@ -102,9 +101,10 @@ class ClusterProbes(
         if (nodes.size != replicas) return false
         val now = System.currentTimeMillis()
         val leases = reads.leases("ordering")
+        val assignment = Hrw.assignment(nodes, partitions)
         return (0 until partitions).all { partition ->
             val lease = leases["$ORDERING_GROUP|$partition"]?.takeIf { (_, expires) -> expires > now }
-            lease?.first == Hrw.owner(partition, nodes)
+            lease?.first == assignment[partition]
         }
     }
 

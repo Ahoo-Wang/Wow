@@ -107,8 +107,11 @@ class RejectionAcrossNodesTest : ServiceNodeFixtures() {
             one.context(BANK).ownership.routes.owners.mapValues { it.value.node } == Hrw.assignment(names, PARTITIONS)
         }
         val id = (0 until 64).map { "acc-$it" }.first {
-            Hrw.owner(Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), PARTITIONS), names) ==
-                "node-2"
+            Hrw.owner(
+                Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), PARTITIONS),
+                names,
+                PARTITIONS,
+            ) == "node-2"
         }
         one.gateway.execute(deposit(id = id)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         return one to id
