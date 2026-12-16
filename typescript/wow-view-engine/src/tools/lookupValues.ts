@@ -22,13 +22,15 @@ import type {
   TextWords,
 } from '../model/index.js';
 import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
-import type {
-  FormRegistrationEntry,
-  SurfaceRegistrationEntry,
-  ViewToolRegistry,
-} from './types.js';
+import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
-import { lookupFromDashboardFilter } from './lookupDashboard.js';
+import {
+  lookupFromDashboardFilter,
+  lookupFromForm,
+  safeResolveOptionSource,
+  searchOptionSourcePage,
+} from './lookupDashboard.js';
+import { isSensitiveFieldDefinition } from './redact.js';
 import {
   buildTextResolver,
   resolveJsonText,
@@ -90,65 +92,6 @@ export interface LookupValuesDeps {
   readonly maxOutputBytes?: number;
 }
 
-async function lookupFromForm(
-  entry: FormRegistrationEntry,
-  field: string,
-  query: string,
-  cursor: string | undefined,
-  limit: number,
-  signal: AbortSignal,
-): Promise<ToolJsonObject> {
-  const snap = entry.handle.snapshot();
-  const descriptor = snap.fields.find(item => item.path === field);
-  if (!descriptor) {
-    return toolError(
-      'not_found',
-      `Field "${field}" was not found on form "${entry.formId}".`,
-      { availableFields: snap.fields.map(item => item.path) },
-    );
-  }
-  if (entry.handle.searchOptions && descriptor.searchable) {
-    const page = await entry.handle.searchOptions(field, query, {
-      ...(cursor ? { cursor } : {}),
-      limit,
-      signal,
-    });
-    return toToolJsonObject({
-      ok: true,
-      source: 'form',
-      formId: entry.formId,
-      field,
-      mode: 'remote_options',
-      items: page.items.slice(0, limit),
-      nextCursor: page.nextCursor,
-    });
-  }
-  if (descriptor.options) {
-    const needle = query.trim().toLowerCase();
-    const filtered = descriptor.options
-      .filter(
-        option =>
-          needle === '' ||
-          option.label.toLowerCase().includes(needle) ||
-          String(option.value).toLowerCase().includes(needle),
-      )
-      .slice(0, limit);
-    return toToolJsonObject({
-      ok: true,
-      source: 'form',
-      formId: entry.formId,
-      field,
-      mode: 'static_options',
-      items: filtered,
-      nextCursor: null,
-    });
-  }
-  return toolError(
-    'unsupported',
-    `Form field "${field}" does not expose static options or remote search.`,
-  );
-}
-
 async function lookupFromDataRuntime(
   runtime: ViewRuntime<DataViewConfig>,
   engine: ViewEngine,
@@ -170,6 +113,12 @@ async function lookupFromDataRuntime(
       'not_found',
       `Field "${fieldName}" was not found in definition "${runtime.definition.id}".`,
       { availableFields: runtime.definition.fields.map(entry => entry.name) },
+    );
+  }
+  if (isSensitiveFieldDefinition(fieldDef)) {
+    return toolError(
+      'forbidden',
+      `Field "${fieldName}" is sensitive and cannot be queried for lookup values.`,
     );
   }
 
@@ -201,8 +150,7 @@ async function lookupFromDataRuntime(
         items: resolved,
       });
     }
-    const optionSource =
-      runtime.optionSource(remote) ?? engine.optionSource(remote);
+    const optionSource = safeResolveOptionSource(runtime, engine, remote);
     if (optionSource?.resolve) {
       const resolvedOptions = await optionSource.resolve([...ids], { signal });
       const labelMap = new Map(
@@ -247,63 +195,72 @@ async function lookupFromDataRuntime(
         : 'value_candidates'
       : mode;
 
+  const buildStaticOptionsResponse = () => {
+    const needle = query.trim().toLowerCase();
+    const items = (fieldDef.options ?? [])
+      .filter(
+        option =>
+          needle === '' ||
+          resolveText(option.label, words, hostWords, engine)
+            .toLowerCase()
+            .includes(needle) ||
+          String(option.value).toLowerCase().includes(needle),
+      )
+      .slice(0, limit)
+      .map(option => ({
+        value: option.value,
+        label: resolveText(option.label, words, hostWords, engine),
+      }));
+    return toToolJsonObject({
+      ok: true,
+      source: 'surface',
+      field: fieldName,
+      mode: 'static_options',
+      items,
+      nextCursor: null,
+    });
+  };
+
   if (effectiveMode === 'remote_options') {
     if (!fieldDef.remote) {
       if (fieldDef.options) {
-        const needle = query.trim().toLowerCase();
-        const items = fieldDef.options
-          .filter(
-            option =>
-              needle === '' ||
-              resolveText(option.label, words, hostWords, engine)
-                .toLowerCase()
-                .includes(needle) ||
-              String(option.value).toLowerCase().includes(needle),
-          )
-          .slice(0, limit)
-          .map(option => ({
-            value: option.value,
-            label: resolveText(option.label, words, hostWords, engine),
-          }));
-        return toToolJsonObject({
-          ok: true,
-          source: 'surface',
-          field: fieldName,
-          mode: 'static_options',
-          items,
-          nextCursor: null,
-        });
+        return buildStaticOptionsResponse();
       }
       return toolError(
         'unsupported',
         `Field "${fieldName}" does not declare a remote optionSource.`,
       );
     }
-    const optionSource =
-      runtime.optionSource(fieldDef.remote) ??
-      engine.optionSource(fieldDef.remote);
+    const optionSource = safeResolveOptionSource(
+      runtime,
+      engine,
+      fieldDef.remote,
+    );
     if (!optionSource) {
       return toolError(
         'unsupported',
         `No OptionSource is wired for remote key "${fieldDef.remote}".`,
       );
     }
-    const result = await optionSource.search(
-      { query, ...(cursor ? { cursor } : {}) },
-      { signal },
+    const page = await searchOptionSourcePage(
+      optionSource,
+      query,
+      cursor,
+      limit,
+      signal,
     );
     return toToolJsonObject({
       ok: true,
       source: 'surface',
       field: fieldName,
       mode: 'remote_options',
-      items: result.items.slice(0, limit).map(option => ({
+      items: page.items.map(option => ({
         value: option.value,
         label: resolveText(option.label, words, hostWords, engine),
         group: option.group,
         disabled: option.disabled,
       })),
-      nextCursor: result.nextCursor ?? null,
+      nextCursor: page.nextCursor,
     });
   }
 
@@ -324,29 +281,7 @@ async function lookupFromDataRuntime(
   }
 
   if (fieldDef.options) {
-    const needle = query.trim().toLowerCase();
-    const values = fieldDef.options
-      .filter(
-        option =>
-          needle === '' ||
-          resolveText(option.label, words, hostWords, engine)
-            .toLowerCase()
-            .includes(needle) ||
-          String(option.value).toLowerCase().includes(needle),
-      )
-      .slice(0, limit)
-      .map(option => ({
-        value: option.value,
-        label: resolveText(option.label, words, hostWords, engine),
-      }));
-    return toToolJsonObject({
-      ok: true,
-      source: 'surface',
-      field: fieldName,
-      mode: 'static_options',
-      complete: true,
-      values,
-    });
+    return buildStaticOptionsResponse();
   }
 
   return toolError(
@@ -430,7 +365,9 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
           await lookupFromForm(
             formRes.entry,
             field,
+            mode,
             query,
+            ids,
             cursor,
             limit,
             ctx.signal,
@@ -453,7 +390,9 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
               await lookupFromForm(
                 formRes.entry,
                 field,
+                mode,
                 query,
+                ids,
                 cursor,
                 limit,
                 ctx.signal,
@@ -463,8 +402,21 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
         }
       }
 
-      const surfaceRes = deps.registry.resolveSurface(targetId);
+      const expectedKinds =
+        source === 'dashboard_filter' ? (['dashboard'] as const) : undefined;
+      const surfaceRes = deps.registry.resolveSurface(targetId, expectedKinds);
       if (surfaceRes.status !== 'ok') {
+        if (surfaceRes.status === 'kind_mismatch') {
+          return toolError(
+            'kind_mismatch',
+            `Surface "${surfaceRes.entry.targetId}" has kind "${surfaceRes.actualKind}", expected ${surfaceRes.expectedKinds.join(' or ')}.`,
+            {
+              targetId: surfaceRes.entry.targetId,
+              actualKind: surfaceRes.actualKind,
+              expectedKinds: surfaceRes.expectedKinds,
+            },
+          );
+        }
         return toolError(
           surfaceRes.status === 'ambiguous' ? 'ambiguous' : 'not_found',
           surfaceRes.status === 'ambiguous'
@@ -477,7 +429,7 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
 
       let dataRuntime: ViewRuntime<DataViewConfig>;
       if (binding.kind === 'dashboard') {
-        if (!panelId) {
+        if (source === 'dashboard_filter' || !panelId) {
           return finish(
             await lookupFromDashboardFilter(
               binding.runtime,
@@ -489,6 +441,8 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
               ctx.signal,
               binding.textWords ?? deps.textWords,
               hostWords,
+              mode,
+              ids,
             ),
             entry,
           );

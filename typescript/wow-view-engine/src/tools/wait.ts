@@ -72,16 +72,18 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
       if (status === 'loading') sawLoading = true;
       if (quiet) {
         if (
-          status === 'error' ||
-          (snap.query.requestId !== prevRequestId &&
-            snap.result !== prevResult) ||
+          (status === 'error' &&
+            (sawLoading || snap.query.requestId !== prevRequestId)) ||
           snap.result !== prevResult
         ) {
           finish(snap);
         }
         return;
       }
-      if (status === 'error') {
+      if (
+        status === 'error' &&
+        (sawLoading || snap.query.requestId !== prevRequestId)
+      ) {
         finish(snap);
         return;
       }
@@ -110,7 +112,8 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
       immediatelyAfter !== before &&
       ((!quiet && immediatelyAfter.query.requestId !== prevRequestId) ||
         immediatelyAfter.result !== prevResult ||
-        immediatelyAfter.query.status === 'error')
+        (immediatelyAfter.query.status === 'error' &&
+          (sawLoading || immediatelyAfter.query.requestId !== prevRequestId)))
     ) {
       finish(immediatelyAfter);
     } else if (!quiet) {

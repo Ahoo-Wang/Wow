@@ -53,9 +53,10 @@ const CATALOG_DISCOVER_SCHEMA: ToolSchemaObject = {
         'model_descriptor',
         'command_schema',
         'routes',
+        'list_routes',
       ],
       description:
-        'list: discover definitions, datasets, dashboards, views, aggregates, and commands; view_schema: expand one view definition; model_descriptor: fetch one QueryModelDescriptor; command_schema: expand one command schema; routes: list custom service routes.',
+        'list: discover definitions, datasets, dashboards, views, aggregates, and commands; view_schema: expand one view definition; model_descriptor: fetch one QueryModelDescriptor; command_schema: expand one command schema; routes / list_routes: list custom service routes.',
     },
     scope: {
       type: 'string',
@@ -176,24 +177,32 @@ async function executeCatalogList(
     engine &&
     (scope === 'all' || scope === 'definitions' || scope === 'dashboards')
   ) {
-    const defs = [...engine.definitions.values()]
-      .filter(def => (scope === 'dashboards' ? def.kind === 'dashboard' : true))
-      .filter(def =>
-        matchesKeyword(keyword, [
-          def.id,
-          resolveText(def.title, deps.textWords, hostCtx.textWords, engine),
-        ]),
-      )
-      .slice(0, limit)
-      .map(def =>
-        summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
-      );
+    const matched = [...engine.definitions.values()].filter(def =>
+      matchesKeyword(keyword, [
+        def.id,
+        resolveText(def.title, deps.textWords, hostCtx.textWords, engine),
+      ]),
+    );
     if (scope === 'dashboards') {
-      out.dashboards = defs;
+      out.dashboards = matched
+        .filter(def => def.kind === 'dashboard')
+        .slice(0, limit)
+        .map(def =>
+          summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
+        );
     } else {
-      out.definitions = defs;
+      out.definitions = matched
+        .slice(0, limit)
+        .map(def =>
+          summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
+        );
       if (scope === 'all') {
-        out.dashboards = defs.filter(item => item.kind === 'dashboard');
+        out.dashboards = matched
+          .filter(def => def.kind === 'dashboard')
+          .slice(0, limit)
+          .map(def =>
+            summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
+          );
       }
     }
   }
@@ -454,7 +463,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         }
       }
 
-      if (action === 'routes') {
+      if (action === 'routes' || action === 'list_routes') {
         if (!deps.catalogProvider) {
           return toolError(
             'unsupported',

@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-import type { WowToolErrorCode } from '@ahoo-wang/wow-client/dsl';
+import type {
+  ToolJsonObject,
+  WowToolErrorCode,
+} from '@ahoo-wang/wow-client/dsl';
 import type { RecordKey, TextResolver, TextWords } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
 import {
@@ -65,6 +68,7 @@ export type PlanOutcome =
       readonly ok: false;
       readonly code: WowToolErrorCode;
       readonly message: string;
+      readonly error?: ToolJsonObject;
     };
 
 function isActionWhitelisted(
@@ -296,13 +300,17 @@ export function buildActionPlan(
     typeof args.targetId === 'string' ? args.targetId : undefined;
   const surface = resolveSurfaceOrError(deps.registry, targetIdArg, ['record']);
   if (!surface.ok) {
+    const code: WowToolErrorCode =
+      typeof surface.error.code === 'string' ? surface.error.code : 'not_found';
+    const message =
+      typeof surface.error.message === 'string'
+        ? surface.error.message
+        : 'Target record surface was not found.';
     return {
       ok: false,
-      code: 'not_found',
-      message:
-        typeof surface.error.message === 'string'
-          ? surface.error.message
-          : 'Target record surface was not found.',
+      code,
+      message,
+      error: surface.error,
     };
   }
   const binding = surface.entry.binding as RecordSurfaceBinding;

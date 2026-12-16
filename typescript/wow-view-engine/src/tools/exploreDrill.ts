@@ -86,20 +86,24 @@ function handleCrossDatasetDrill(
       'No group in the selected row could be mapped onto target dataset fields.',
     );
   }
-  if (entry.binding.explore?.navigate) {
-    const baseRecord = defaultRecordConfig(targetDef);
-    const drilledConfig: RecordViewConfig = {
-      ...baseRecord,
-      filter: { op: baseRecord.filter.op, children: mapped.conditions },
-    };
-    entry.binding.explore.navigate({
-      kind: 'unsaved',
-      definitionId: targetDef.id,
-      title: resolveText(targetDef.title, resolver),
-      config: drilledConfig,
-      scopeFilter: null,
-    });
+  if (!entry.binding.explore?.navigate) {
+    return toolError(
+      'unsupported',
+      'This surface does not expose a workbench navigate bridge.',
+    );
   }
+  const baseRecord = defaultRecordConfig(targetDef);
+  const drilledConfig: RecordViewConfig = {
+    ...baseRecord,
+    filter: { op: baseRecord.filter.op, children: mapped.conditions },
+  };
+  entry.binding.explore.navigate({
+    kind: 'unsaved',
+    definitionId: targetDef.id,
+    title: resolveText(targetDef.title, resolver),
+    config: drilledConfig,
+    scopeFilter: null,
+  });
   return applyOutputBudget(
     resolveJsonText(
       toToolJsonObject({

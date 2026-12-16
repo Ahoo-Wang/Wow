@@ -754,7 +754,7 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     expect(unknownAction.ok).toBe(false);
     expect(unknownAction.code).toBe('invalid_arguments');
 
-    // cross_dataset_drill without explore.navigate bridge still returns matched summary
+    // cross_dataset_drill without explore.navigate bridge returns structured unsupported error
     const crossNoNav = (await explore.execute(
       {
         action: 'cross_dataset_drill',
@@ -763,8 +763,9 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(crossNoNav.ok).toBe(true);
-    expect(crossNoNav.targetDefinitionId).toBe('orders');
+    expect(crossNoNav.ok).toBe(false);
+    expect(crossNoNav.code).toBe('unsupported');
+    expect(String(crossNoNav.message)).toContain('navigate bridge');
 
     unregRef();
     engine.close(refRt);

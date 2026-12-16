@@ -109,8 +109,12 @@ async function runResolvedActionPlan(
   nowDate: Date,
   ctx: ToolCallContext,
 ): Promise<ToolJsonObject> {
-  if (plan.binding.actionProvider?.runAction) {
-    const result = await plan.binding.actionProvider.runAction({
+  const providerRunAction = plan.binding.actionProvider?.runAction;
+  if (
+    providerRunAction !== undefined &&
+    (plan.declaredAction === undefined || plan.hasForm)
+  ) {
+    const result = await providerRunAction({
       actionId: plan.actionId,
       place: plan.place,
       ...(plan.resolvedRowKeys.length > 0
@@ -294,7 +298,7 @@ export function createViewRunActionTool(
       const nowDate = new Date(now());
       const outcome = buildActionPlan(deps, args, nowDate);
       if (!outcome.ok) {
-        return toolError(outcome.code, outcome.message);
+        return outcome.error ?? toolError(outcome.code, outcome.message);
       }
       const { plan } = outcome;
 
