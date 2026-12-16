@@ -195,6 +195,7 @@ function optionalFigureMeta(source) {
     'storage',
     'durability',
     'topology',
+    'zone',
     'replicaTopology',
     'machines',
     'vpcRttMs',
@@ -367,6 +368,90 @@ export function m5maxSnapshot(root, report) {
       ...from,
     };
   };
+  const toScaleOutFigure = (label, m, defaultMeta = {}) => {
+    const store = STORES[m.backend ?? m.store] ?? m.backend ?? m.store;
+    const nodes = Number(m.nodes) || 1;
+    const from = {
+      commit: m.commit?.slice(0, 10) ?? commit,
+      cpu: m.cpu ?? cpu,
+      jdk: m.jdk ? jdkOf(m.jdk) : jdk,
+      source: m.source ?? `${report}/${label}`,
+    };
+    const meta = optionalFigureMeta({ ...defaultMeta, ...m });
+    if (m.kind === 'scaleout-open') {
+      return {
+        id: `scaleout.${store}.${nodes}.${label.split('/').pop()}`,
+        kind: 'scaleout-open',
+        store,
+        nodes,
+        scenario: m.scenario,
+        keys: m.keys ?? 'uniform',
+        ...(m.routing ? { routing: m.routing } : {}),
+        targetRate: round(m.targetRate),
+        value: round(m.achieved ?? m.throughput ?? m.value),
+        ok: m.ok,
+        failed: m.failed ?? 0,
+        errorPercent: round(m.errorPercent, 2),
+        p50Ms: round(m.p50Ms, 2),
+        p95Ms: round(m.p95Ms, 2),
+        p99Ms: round(m.p99Ms, 2),
+        ...(m.p999Ms !== undefined ? { p999Ms: round(m.p999Ms, 2) } : {}),
+        ...(m.medianSecP50Ms !== undefined
+          ? { medianSecP50Ms: round(m.medianSecP50Ms, 2) }
+          : {}),
+        ...(m.medianSecP99Ms !== undefined
+          ? { medianSecP99Ms: round(m.medianSecP99Ms, 2) }
+          : {}),
+        ...(m.secsLe100Ms !== undefined ? { secsLe100Ms: m.secsLe100Ms } : {}),
+        ...(m.totalSecs !== undefined ? { totalSecs: m.totalSecs } : {}),
+        ...(m.maxSendLagMs !== undefined
+          ? { maxSendLagMs: round(m.maxSendLagMs) }
+          : {}),
+        ...meta,
+        ...from,
+      };
+    }
+    return {
+      id: `scaleout.${store}.${nodes}.${label.split('/').pop()}`,
+      kind: 'scaleout',
+      store,
+      nodes,
+      scenario: m.scenario,
+      keys: m.keys ?? 'uniform',
+      ...(m.routing ? { routing: m.routing } : {}),
+      value: round(m.peak?.throughput ?? m.throughput ?? m.value),
+      clients: m.peak?.clients ?? m.clients,
+      ...(m.peak?.p50Ms !== undefined || m.p50Ms !== undefined
+        ? { p50Ms: round(m.peak?.p50Ms ?? m.p50Ms, 2) }
+        : {}),
+      ...(m.peak?.p99Ms !== undefined || m.p99Ms !== undefined
+        ? { p99Ms: round(m.peak?.p99Ms ?? m.p99Ms) }
+        : {}),
+      lowerBound: Boolean(m.peak?.lowerBound ?? m.lowerBound),
+      ...(m.peakLe1Pct
+        ? {
+            peakLe1Pct: {
+              value: round(m.peakLe1Pct.throughput ?? m.peakLe1Pct.value),
+              clients: m.peakLe1Pct.clients,
+              p50Ms: round(m.peakLe1Pct.p50Ms, 2),
+              p99Ms: round(m.peakLe1Pct.p99Ms),
+              failedShare: round(m.peakLe1Pct.failedShare, 4),
+            },
+          }
+        : {}),
+      sustainable: m.sustainable
+        ? {
+            value: round(m.sustainable.throughput ?? m.sustainable.value),
+            clients: m.sustainable.clients,
+            p50Ms: round(m.sustainable.p50Ms, 2),
+            p99Ms: round(m.sustainable.p99Ms),
+          }
+        : null,
+      ...(m.speedup !== undefined ? { speedup: round(m.speedup, 2) } : {}),
+      ...meta,
+      ...from,
+    };
+  };
   for (const [label, m] of Object.entries(summary.measurements ?? {})) {
     if (m.setAside) continue;
     const from = {
@@ -424,6 +509,24 @@ export function m5maxSnapshot(root, report) {
     for (const [label, m] of entries) {
       if (m.setAside) continue;
       figures.push(toScalingFigure(label, m));
+    }
+  }
+  if (summary.scaleOut && typeof summary.scaleOut === 'object') {
+    const defaultMeta =
+      !Array.isArray(summary.scaleOut) &&
+      summary.scaleOut.metadata &&
+      typeof summary.scaleOut.metadata === 'object'
+        ? summary.scaleOut.metadata
+        : {};
+    const entries = Array.isArray(summary.scaleOut)
+      ? summary.scaleOut.map((m, i) => [
+          m.label ?? `${(m.scenario ?? 'run').toLowerCase()}-${i + 1}`,
+          m,
+        ])
+      : Object.entries(summary.scaleOut).filter(([k]) => k !== 'metadata');
+    for (const [label, m] of entries) {
+      if (!m || typeof m !== 'object' || m.setAside) continue;
+      figures.push(toScaleOutFigure(label, m, defaultMeta));
     }
   }
   return figures;

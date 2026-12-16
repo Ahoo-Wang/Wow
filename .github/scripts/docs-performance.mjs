@@ -93,6 +93,18 @@ const WORDS = {
       'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against one store VM), measuring throughput gain over a single node.',
     scalingNoteRouting:
       'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing. The `0-err peak` column reports the highest zero-error closed-loop step (any higher `<=1%` 429 peak is noted in the prose below).',
+    scaleOutHead:
+      '| Store | Nodes | Scenario | Routing | 0-err peak | Sustainable (p99≤200ms) | Speedup vs 1N (22-vCPU PG) | CPU, JDK, build |',
+    scaleOutNote:
+      'Single-PostgreSQL horizontal scale-out ceiling on dedicated GCP VMs (4, 6 and 8 `c3-standard-8` Wow nodes with partition-aware zero-hop routing against one 44-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`). Kept strictly separate from the `1N / 2N / 3N` table above because the store VM doubles from 22 to 44 vCPU (`c3-standard-44-lssd`, 8×375 GiB Local NVMe RAID-0); `Speedup` is relative to the same-build 1-node baseline on the 22-vCPU PG store (`50,259.2/s` E1, `17,484.6/s` E3).',
+    scaleOutPeakLe1Pct: (r, clients, pct) =>
+      ` (<=1% peak: ${r}, at ${clients.toLocaleString('en-US')} clients, ${pct}% 429)`,
+    scaleOutOpenTitle:
+      '**8-node sustained open-loop (partition-aware E1, 45 s measured after 15 s warm-up)**',
+    scaleOutOpenNote:
+      'Both open-loop runs had `0` 5xx responses and `0` `stateRebuilt`/`overflow`, with 38–39 of 45 measured seconds holding `p99 ≤ 100 ms`; each recorded 2 brief 1-second `HTTP 429 wow.command.busy` admission bursts triggered by load-generator G1 GC send-lag spikes (`maxSendLagMs`).',
+    scaleOutOpenHead:
+      '| Nodes | Scenario | Target | Achieved (OK / 429) | Overall p50 / p95 / p99 | Median-sec p50 / p99 (≤100 ms secs) | Loadgen max send lag |',
     scalingMixedBuilds: builds =>
       `*Note: Rows span multiple builds (${builds.map(b => `\`${b}\``).join(', ')}). Each row's speedup is relative to its own build's 1-node baseline; absolute rates from different builds are not directly comparable.*`,
     routing: {
@@ -170,6 +182,18 @@ const WORDS = {
       'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存储 VM），衡量相对单节点的吞吐加速比。',
     scalingNoteRouting:
       'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。“零错误峰值”列记录最高零错误闭环档位（更高的 `<=1%` 429 峰值在下文说明）。',
+    scaleOutHead:
+      '| 存储 | 节点 | 场景 | 路由 | 零错误峰值 | 可持续（p99≤200ms） | 相对 1N 加速比（22 vCPU PG） | CPU、JDK、构建 |',
+    scaleOutNote:
+      'GCP 独立虚拟机上的单 PostgreSQL 水平扩展上限（4、6、8 个 `c3-standard-8` Wow 节点，分区感知零转发直连对接单台 44 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`）。因存储 VM 从 22 vCPU 翻倍至 44 vCPU（`c3-standard-44-lssd`，8×375 GiB 本地 NVMe RAID-0），本表与上方 `1N / 2N / 3N` 表严格分列；“加速比”按同构建 22 vCPU PG 单节点基线（E1 `50,259.2/s`、E3 `17,484.6/s`）计算。',
+    scaleOutPeakLe1Pct: (r, clients, pct) =>
+      `（<=1% 峰值：${r}，${clients.toLocaleString('en-US')} 个客户端，${pct}% 429）`,
+    scaleOutOpenTitle:
+      '**8 节点持续开环运行（分区感知直连 E1，15 s 预热后测量 45 s）**',
+    scaleOutOpenNote:
+      '两轮开环均录得 `0` 次 5xx、`0` 次 `stateRebuilt`/`overflow`，45 秒中有 38–39 秒保持 `p99 ≤ 100 ms`；各自因压测端 G1 GC 发送抖动（`maxSendLagMs`）触发了 2 次持续 1 秒的 `HTTP 429 wow.command.busy` 准入突发。',
+    scaleOutOpenHead:
+      '| 节点 | 场景 | 目标速率 | 实达速率（成功 / 429） | 全局 p50 / p95 / p99 | 中位秒 p50 / p99（≤100 ms 秒数） | 压测端最大发送延迟 |',
     scalingMixedBuilds: builds =>
       `*注：本表包含多个构建（${builds.map(b => `\`${b}\``).join('、')}）。每行的加速比均相对其所属构建的单节点基线计算；不同构建的绝对吞吐不可直接对比。*`,
     routing: {
@@ -442,6 +466,12 @@ function effectiveMetadata(baseMeta, figures) {
   const unique = field => [
     ...new Set(figures.map(f => f[field]).filter(v => v !== undefined)),
   ];
+  const machineMaps = figures
+    .map(f => f.machines)
+    .filter(v => v && typeof v === 'object');
+  if (machineMaps.length > 0) {
+    meta.machines = { ...(meta.machines ?? {}), ...machineMaps[0] };
+  }
   const storeMachines = unique('storeMachine');
   if (
     storeMachines.length > 0 &&
@@ -449,6 +479,14 @@ function effectiveMetadata(baseMeta, figures) {
     typeof meta.machines === 'object'
   ) {
     meta.machines.store = storeMachines.join(' / ');
+  }
+  const zones = unique('zone');
+  if (zones.length > 0) {
+    meta.zone = zones.join(' / ');
+  }
+  const rtts = unique('vpcRttMs');
+  if (rtts.length === 1) {
+    meta.vpcRttMs = rtts[0];
   }
   const storages = unique('storage');
   if (storages.length > 0) {
@@ -458,7 +496,16 @@ function effectiveMetadata(baseMeta, figures) {
   if (pools.length === 1) {
     meta.pool = pools[0];
   }
-  if (meta.durability && typeof meta.durability === 'object') {
+  const replicas = unique('replicaTopology');
+  if (replicas.length > 0) {
+    meta.replicaTopology = replicas.join(' / ');
+  }
+  const durabilities = figures
+    .map(f => f.durability)
+    .filter(v => v && typeof v === 'object');
+  if (durabilities.length > 0) {
+    meta.durability = { ...durabilities[0] };
+  } else if (meta.durability && typeof meta.durability === 'object') {
     const stores = new Set(unique('store'));
     if (stores.size > 0) {
       const noBus = figures.every(f => f.transport === 'none');
@@ -547,6 +594,127 @@ export function scalingBlock(locale, headlines) {
     '| --- | ---: | --- | --- | --- | --- | ---: | --- |',
     ...rows,
     ...(builds.length > 1 ? ['', words.scalingMixedBuilds(builds)] : []),
+  ].join('\n');
+}
+
+/** Multi-VM 4→6→8-node single-PG horizontal scale-out ceiling (`kind: 'scaleout'` + `'scaleout-open'`). */
+export function scaleOutBlock(locale, headlines) {
+  const words = WORDS[locale];
+  const headline = headlines.find(h =>
+    h.figures.some(figure => figure.kind === 'scaleout'),
+  );
+  if (!headline) return words.generated;
+  const figures = headline.figures
+    .filter(figure => figure.kind === 'scaleout')
+    .sort(
+      (a, b) =>
+        a.store.localeCompare(b.store) * -1 ||
+        String(a.scenario).localeCompare(String(b.scenario)) ||
+        a.nodes - b.nodes,
+    );
+  if (figures.length === 0) return words.generated;
+  const openFigures = headline.figures
+    .filter(figure => figure.kind === 'scaleout-open')
+    .sort(
+      (a, b) =>
+        String(a.scenario).localeCompare(String(b.scenario)) ||
+        a.nodes - b.nodes ||
+        (a.targetRate ?? 0) - (b.targetRate ?? 0),
+    );
+  const builds = [
+    ...new Set([...figures, ...openFigures].map(f => f.commit)),
+  ].sort();
+  const rows = figures.map(f => {
+    const peak = Number.isFinite(f.value)
+      ? {
+          value: f.value,
+          clients: f.clients,
+          p99Ms: f.p99Ms,
+          lowerBound: f.lowerBound,
+        }
+      : undefined;
+    let peakCell = cell(words, peak);
+    if (f.peakLe1Pct && Number.isFinite(f.peakLe1Pct.value)) {
+      const pct = Number((f.peakLe1Pct.failedShare * 100).toFixed(2));
+      peakCell += words.scaleOutPeakLe1Pct(
+        rate(f.peakLe1Pct.value),
+        f.peakLe1Pct.clients,
+        pct,
+      );
+    }
+    const speedup = Number.isFinite(f.speedup)
+      ? `${f.speedup.toFixed(2)}×`
+      : '–';
+    const cells = [
+      STORES[f.store] ?? f.store,
+      words.nodes(f.nodes),
+      f.scenario,
+      words.routing[f.routing] ?? f.routing ?? words.routing['partition-aware'],
+      peakCell,
+      cell(words, f.sustainable ?? undefined),
+      speedup,
+      [cpuName(f.cpu), words.jdk(f.jdk), `\`${f.commit}\``].join(
+        words.separator,
+      ),
+    ];
+    return `| ${cells.map(text => String(text).replaceAll('|', '\\|')).join(' | ')} |`;
+  });
+  const fmtNum = (v, digits = 2) =>
+    Number.isFinite(v)
+      ? v.toLocaleString('en-US', { maximumFractionDigits: digits })
+      : '–';
+  const openRows = openFigures.map(f => {
+    const achievedCell = `${rate(f.value)} (${f.ok.toLocaleString('en-US')} / ${f.failed.toLocaleString('en-US')} [${fmtNum(f.errorPercent)}%])`;
+    const overallLat = `${fmtNum(f.p50Ms)} / ${fmtNum(f.p95Ms)} / ${fmtNum(f.p99Ms)} ms`;
+    const medianLat =
+      Number.isFinite(f.medianSecP50Ms) && Number.isFinite(f.medianSecP99Ms)
+        ? `${fmtNum(f.medianSecP50Ms)} / ${fmtNum(f.medianSecP99Ms)} ms (${f.secsLe100Ms}/${f.totalSecs} s)`
+        : '–';
+    const lag = Number.isFinite(f.maxSendLagMs)
+      ? `${fmtNum(f.maxSendLagMs, 1)} ms`
+      : '–';
+    const cells = [
+      words.nodes(f.nodes),
+      f.scenario,
+      rate(f.targetRate),
+      achievedCell,
+      overallLat,
+      medianLat,
+      lag,
+    ];
+    return `| ${cells.map(text => String(text).replaceAll('|', '\\|')).join(' | ')} |`;
+  });
+  const meta = metadataLine(
+    words,
+    effectiveMetadata(headline.metadata, figures),
+  );
+  return [
+    words.generated,
+    '',
+    words.title(
+      headline,
+      words.environments[headline.environment] ?? headline.environment,
+      builds,
+    ),
+    ...(meta ? ['', meta] : []),
+    '',
+    words.scaleOutNote,
+    '',
+    words.scaleOutHead,
+    '| --- | ---: | --- | --- | --- | --- | ---: | --- |',
+    ...rows,
+    ...(openRows.length > 0
+      ? [
+          '',
+          words.scaleOutOpenTitle,
+          '',
+          words.scaleOutOpenNote,
+          '',
+          words.scaleOutOpenHead,
+          '| ---: | --- | ---: | --- | ---: | ---: | ---: |',
+          ...openRows,
+        ]
+      : []),
   ].join('\n');
 }
 
@@ -649,6 +817,7 @@ export const BLOCKS = {
   m5max: environmentBlock('m5max'),
   gcp: environmentBlock('gcp'),
   'gcp-scaling': scalingBlock,
+  'gcp-scaleout': scaleOutBlock,
   'gcp-ha': haBlock,
   'recovery-leases': leasesBlock,
   'recovery-handover': handoverBlock,
@@ -701,7 +870,8 @@ export function spanText(field, value) {
     .filter(key => !/^\d+$/.test(key))
     .at(-1);
   if (WHERE[field]) return WHERE[field](value);
-  if (last === 'value' || last === 'saturation') return rate(value);
+  if (last === 'value' || last === 'saturation' || last === 'targetRate')
+    return rate(value);
   if (last === 'speedup') return `${value.toFixed(2)}×`;
   if (last === 'lo' || last === 'hi')
     return value.toLocaleString('en-US', {
