@@ -12,7 +12,6 @@
  */
 
 import type {
-  ToolConfirmationLine,
   ToolConfirmationPrompt,
   ToolConfirmDecision,
   ToolJsonObject,
@@ -44,6 +43,11 @@ import {
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
+import {
+  buildRouteConfirmationPrompt,
+  buildRouteUnavailablePrompt,
+  type ToolLocale,
+} from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
 
 interface RouteConfirmationSnapshot {
@@ -150,10 +154,12 @@ export function createWowServiceRouteTool(
     readonly confirmationTtlMs?: number;
     readonly now?: () => number;
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
+    readonly locale?: ToolLocale;
   },
 ): WowTool {
   const maxBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const now = options?.now ?? Date.now;
+  const locale: ToolLocale = options?.locale ?? 'en';
   const snapshots = new ConfirmationSnapshotStore<RouteConfirmationSnapshot>({
     ttlMs: options?.confirmationTtlMs,
     now,
@@ -362,11 +368,7 @@ export function createWowServiceRouteTool(
     async confirmation(args, ctx): Promise<ToolConfirmationPrompt> {
       const checked = await validateAndResolve(args, ctx.signal);
       if (!checked.ok) {
-        return {
-          title: 'Service route cannot be called',
-          lines: [{ label: 'Reason', value: checked.message }],
-          tone: 'danger',
-        };
+        return buildRouteUnavailablePrompt(locale, checked.message);
       }
       const method = checked.resolved.route.route.method;
       const key = routeSnapshotKey(
@@ -393,35 +395,21 @@ export function createWowServiceRouteTool(
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? args.summary.trim()
           : undefined;
-      const lines: ToolConfirmationLine[] = [
-        { label: 'Service', value: checked.service },
-        { label: 'Route', value: checked.resolved.key },
-        {
-          label: 'Endpoint',
-          value: `${method} ${checked.resolved.route.route.path}`,
-        },
-        ...(summary === undefined
-          ? []
-          : [{ label: 'Summary', value: summary }]),
-        ...(checked.body === undefined
-          ? []
-          : [
-              {
-                label: 'Body',
-                value: truncateTextToBudget(
-                  JSON.stringify(redactToolValue(checked.body)),
-                  512,
-                ),
-              },
-            ]),
-      ];
-
-      return {
-        title: `Call service route: ${checked.resolved.key}`,
-        lines,
-        allowLabel: 'Call route',
-        tone: method === 'DELETE' ? 'danger' : 'default',
-      };
+      const bodyPreview =
+        checked.body === undefined
+          ? undefined
+          : truncateTextToBudget(
+              JSON.stringify(redactToolValue(checked.body)),
+              512,
+            );
+      return buildRouteConfirmationPrompt(locale, {
+        service: checked.service,
+        routeKey: checked.resolved.key,
+        method,
+        path: checked.resolved.route.route.path,
+        summary,
+        bodyPreview,
+      });
     },
 
     async execute(args, ctx): Promise<ToolJsonValue> {

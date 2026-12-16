@@ -13,7 +13,6 @@
 
 import type {
   ToolConfirmDecision,
-  ToolConfirmationLine,
   ToolConfirmationPrompt,
   ToolJsonObject,
   ToolSchemaObject,
@@ -34,6 +33,10 @@ import {
   stableFingerprint,
 } from './snapshots.js';
 import { buildTextResolver, resolveText, toolError } from './text.js';
+import {
+  buildManageViewConfirmationPrompt,
+  type ToolLocale,
+} from './titles.js';
 
 const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -76,6 +79,7 @@ export interface ManageViewDeps {
   readonly policy: ViewManagePolicy;
   readonly textWords?: TextWords;
   readonly now?: () => number;
+  readonly locale?: ToolLocale;
 }
 
 interface ManageSnapshot {
@@ -341,29 +345,20 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
           ? args.title
           : entry
             ? resolveText(entry.binding.runtime.getSnapshot().title, resolver)
-            : (state.instanceId ?? 'View');
-
-      const lines: ToolConfirmationLine[] = [
-        { label: 'Action', value: action },
-        { label: 'View', value: titleText },
-      ];
-      if (typeof args.audience === 'string') {
-        lines.push({ label: 'Audience', value: args.audience });
-      }
+            : (state.instanceId ?? undefined);
       const dashId = resolveDashboardId(args);
-      if (dashId) {
-        lines.push({ label: 'Dashboard', value: dashId });
-      }
       const danger =
         action === 'delete' ||
         action === 'publish_as_system' ||
         args.audience === 'shared';
 
-      return {
-        title: `Confirm view ${action}`,
-        lines,
-        tone: danger ? 'danger' : 'default',
-      };
+      return buildManageViewConfirmationPrompt(deps.locale ?? 'en', {
+        action,
+        viewTitle: titleText,
+        audience: typeof args.audience === 'string' ? args.audience : undefined,
+        dashboardId: dashId,
+        danger,
+      });
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

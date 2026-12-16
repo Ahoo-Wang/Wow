@@ -232,6 +232,16 @@ export interface CreateWowClientToolsOptions extends WowCatalogProviderOptions {
   readonly confirmationTtlMs?: number;
   /** Optional clock override in epoch milliseconds, primarily for deterministic tests. */
   readonly now?: () => number;
+  /**
+   * Locale used for built-in `WowTool.title` labels and confirmation prompt
+   * copy; defaults to `'en'`.
+   */
+  readonly locale?: 'zh-CN' | 'en';
+  /**
+   * Optional per-tool title overrides keyed by tool `name`. Non-empty trimmed
+   * values take precedence over built-in localized titles.
+   */
+  readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
 }
 
 /**

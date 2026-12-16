@@ -1,0 +1,204 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  ToolConfirmationLine,
+  ToolConfirmationPrompt,
+  WowTool,
+} from '../dsl/toolContract.js';
+
+/** Supported built-in localization locales for Wow tools. */
+export type ToolLocale = 'zh-CN' | 'en';
+
+/** Built-in Simplified Chinese titles for `@ahoo-wang/wow-client/tools`. */
+export const ZH_CN_CLIENT_TOOL_TITLES: Readonly<Record<string, string>> = {
+  catalog_discover: '发现服务目录',
+  wow_query: '查询业务数据',
+  wow_aggregate: '执行聚合分析',
+  wow_command_execute: '执行业务命令',
+  wow_service_route: '调用服务路由',
+};
+
+/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
+export function resolveClientToolTitle(
+  toolName: string,
+  defaultTitle: string,
+  locale: ToolLocale,
+  toolTitles?: Readonly<Partial<Record<string, string>>>,
+): string {
+  if (
+    toolTitles &&
+    Object.prototype.hasOwnProperty.call(toolTitles, toolName)
+  ) {
+    const custom = toolTitles[toolName];
+    if (typeof custom === 'string') {
+      const trimmed = custom.trim();
+      if (trimmed !== '') return trimmed;
+    }
+  }
+  if (locale === 'zh-CN') {
+    return ZH_CN_CLIENT_TOOL_TITLES[toolName] ?? defaultTitle;
+  }
+  return defaultTitle;
+}
+
+/** Applies locale and per-tool custom title overrides to a client tool list. */
+export function localizeClientTools(
+  tools: readonly WowTool[],
+  locale: ToolLocale,
+  toolTitles?: Readonly<Partial<Record<string, string>>>,
+): readonly WowTool[] {
+  if (locale === 'en' && !toolTitles) return tools;
+  return tools.map(tool => {
+    const title = resolveClientToolTitle(
+      tool.name,
+      tool.title,
+      locale,
+      toolTitles,
+    );
+    return title === tool.title ? tool : { ...tool, title };
+  });
+}
+
+/** Builds the localized error confirmation prompt when a command cannot be executed. */
+export function buildCommandUnavailablePrompt(
+  locale: ToolLocale,
+  reason: string,
+): ToolConfirmationPrompt {
+  return {
+    title: locale === 'zh-CN' ? '无法执行该命令' : 'Command cannot be executed',
+    lines: [{ label: locale === 'zh-CN' ? '原因' : 'Reason', value: reason }],
+    tone: 'danger',
+  };
+}
+
+/** Builds the localized confirmation prompt for `wow_command_execute`. */
+export function buildCommandConfirmationPrompt(
+  locale: ToolLocale,
+  input: {
+    readonly service: string;
+    readonly command: string;
+    readonly aggregateId?: string;
+    readonly expectedVersion?: number;
+    readonly summary?: string;
+    readonly payloadPreview: string;
+    readonly waitName: string;
+    readonly openForm: boolean;
+    readonly destructive: boolean;
+  },
+): ToolConfirmationPrompt {
+  const isZh = locale === 'zh-CN';
+  const lines: ToolConfirmationLine[] = [
+    { label: isZh ? '服务' : 'Service', value: input.service },
+    { label: isZh ? '命令' : 'Command', value: input.command },
+    ...(input.aggregateId === undefined
+      ? []
+      : [
+          {
+            label: isZh ? '聚合 ID' : 'Aggregate ID',
+            value: input.aggregateId,
+          },
+        ]),
+    ...(input.expectedVersion === undefined
+      ? []
+      : [
+          {
+            label: isZh ? '期望版本' : 'Expected Version',
+            value: String(input.expectedVersion),
+          },
+        ]),
+    ...(input.summary === undefined
+      ? []
+      : [{ label: isZh ? '摘要' : 'Summary', value: input.summary }]),
+    { label: isZh ? '参数内容' : 'Payload', value: input.payloadPreview },
+  ];
+
+  if (input.openForm) {
+    return {
+      title: isZh
+        ? `打开命令表单：${input.command}`
+        : `Open command form: ${input.command}`,
+      lines,
+      note: isZh
+        ? '仅打开并预填命令表单供您核对，不会直接提交执行。'
+        : 'This only opens and prefills the command form for your review; it will not submit the command directly.',
+      allowLabel: isZh ? '打开表单' : 'Open form',
+      tone: 'default',
+    };
+  }
+
+  return {
+    title: isZh
+      ? `执行命令：${input.command}`
+      : `Execute command: ${input.command}`,
+    lines: [
+      ...lines,
+      { label: isZh ? '等待策略' : 'Wait', value: input.waitName },
+    ],
+    allowLabel: isZh ? '确认执行' : 'Execute',
+    tone: input.destructive ? 'danger' : 'default',
+  };
+}
+
+/** Builds the localized error confirmation prompt when a service route cannot be called. */
+export function buildRouteUnavailablePrompt(
+  locale: ToolLocale,
+  reason: string,
+): ToolConfirmationPrompt {
+  return {
+    title:
+      locale === 'zh-CN'
+        ? '无法调用该服务路由'
+        : 'Service route cannot be called',
+    lines: [{ label: locale === 'zh-CN' ? '原因' : 'Reason', value: reason }],
+    tone: 'danger',
+  };
+}
+
+/** Builds the localized confirmation prompt for `wow_service_route`. */
+export function buildRouteConfirmationPrompt(
+  locale: ToolLocale,
+  input: {
+    readonly service: string;
+    readonly routeKey: string;
+    readonly method: string;
+    readonly path: string;
+    readonly summary?: string;
+    readonly bodyPreview?: string;
+  },
+): ToolConfirmationPrompt {
+  const isZh = locale === 'zh-CN';
+  const lines: ToolConfirmationLine[] = [
+    { label: isZh ? '服务' : 'Service', value: input.service },
+    { label: isZh ? '路由' : 'Route', value: input.routeKey },
+    {
+      label: isZh ? '接口地址' : 'Endpoint',
+      value: `${input.method} ${input.path}`,
+    },
+    ...(input.summary === undefined
+      ? []
+      : [{ label: isZh ? '摘要' : 'Summary', value: input.summary }]),
+    ...(input.bodyPreview === undefined
+      ? []
+      : [{ label: isZh ? '请求体' : 'Body', value: input.bodyPreview }]),
+  ];
+
+  return {
+    title: isZh
+      ? `调用服务路由：${input.routeKey}`
+      : `Call service route: ${input.routeKey}`,
+    lines,
+    allowLabel: isZh ? '确认调用' : 'Call route',
+    tone: input.method === 'DELETE' ? 'danger' : 'default',
+  };
+}

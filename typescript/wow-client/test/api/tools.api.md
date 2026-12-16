@@ -115,10 +115,12 @@ export function createWowClientTools(options: CreateWowClientToolsOptions): read
 export interface CreateWowClientToolsOptions extends WowCatalogProviderOptions {
     readonly confirmationTtlMs?: number;
     readonly includeCatalogTool?: boolean;
+    readonly locale?: 'zh-CN' | 'en';
     readonly now?: () => number;
     readonly profile?: ToolProfile;
     readonly queryLimits?: WowQueryLimits;
     readonly resolveDefinitionId?: (target: WowModelTarget) => string | null;
+    readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
 }
 
 // @public

@@ -21,6 +21,7 @@ import { createWowCommandTool } from './command.js';
 import { createWowQueryTool } from './query.js';
 import { createWowServiceRouteTool } from './route.js';
 import { ServiceRegistry } from './serviceRegistry.js';
+import { localizeClientTools, type ToolLocale } from './titles.js';
 import type { CreateWowClientToolsOptions } from './types.js';
 
 function allowsWrites(profile: ToolProfile): boolean {
@@ -39,6 +40,7 @@ export function createWowClientTools(
   options: CreateWowClientToolsOptions,
 ): readonly WowTool[] {
   const profile: ToolProfile = options.profile ?? 'full';
+  const locale: ToolLocale = options.locale ?? 'en';
   const registry = new ServiceRegistry(
     options.services,
     options.defaultService,
@@ -72,6 +74,7 @@ export function createWowClientTools(
         confirmationTtlMs: options.confirmationTtlMs,
         now: options.now,
         canAccess: options.canAccess,
+        locale,
       }),
     );
   }
@@ -83,11 +86,12 @@ export function createWowClientTools(
         confirmationTtlMs: options.confirmationTtlMs,
         now: options.now,
         canAccess: options.canAccess,
+        locale,
       }),
     );
   }
 
-  return tools;
+  return localizeClientTools(tools, locale, options.toolTitles);
 }
 
 export { createWowCatalogProvider } from './catalog.js';

@@ -765,12 +765,14 @@ export interface CreateViewEngineToolsOptions {
     readonly actionPolicy?: ViewActionPolicy;
     readonly allowDashboardDraftEdit?: boolean;
     readonly catalogProvider?: WowCatalogProvider;
+    readonly locale?: 'zh-CN' | 'en';
     readonly maxOutputBytes?: number;
     readonly now?: () => number;
     readonly profile?: ToolProfile;
     readonly registry: ViewToolRegistry;
     readonly submitPolicy?: FormSubmitPolicy;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
+    readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
     readonly viewManagePolicy?: ViewManagePolicy;
 }
 

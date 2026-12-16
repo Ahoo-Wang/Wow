@@ -13,7 +13,6 @@
 
 import type {
   ToolCallContext,
-  ToolConfirmationLine,
   ToolConfirmationPrompt,
   ToolJsonObject,
   ToolSchemaObject,
@@ -44,6 +43,11 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import {
+  buildActionUnavailableConfirmationPrompt,
+  buildViewActionConfirmationPrompt,
+  type ToolLocale,
+} from './titles.js';
 
 const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -85,44 +89,18 @@ interface PendingActionSnapshot {
 
 function buildActionConfirmationPrompt(
   plan: ResolvedActionPlan,
+  locale: ToolLocale,
 ): ToolConfirmationPrompt {
-  const lines: ToolConfirmationLine[] = [
-    { label: 'Action', value: `${plan.label} (${plan.actionId})` },
-    { label: 'View', value: plan.definitionId },
-    { label: 'Placement', value: plan.place },
-  ];
-  if (plan.resolvedRowKeys.length > 0) {
-    const preview = plan.resolvedRowKeys
-      .slice(0, 5)
-      .map(key => String(key))
-      .join(', ');
-    lines.push({
-      label: 'Rows',
-      value:
-        plan.resolvedRowKeys.length > 5
-          ? `${plan.resolvedRowKeys.length} rows (${preview}, …)`
-          : `${plan.resolvedRowKeys.length} (${preview})`,
-    });
-  }
-  if (plan.moveToLane !== undefined) {
-    lines.push({ label: 'Target Lane', value: plan.moveToLane });
-  }
-  if (plan.hasForm) {
-    lines.push({
-      label: 'Next Step',
-      value: 'Opens the action form for input; does not submit automatically.',
-    });
-  }
-  return {
-    title: `Run ${plan.label}`,
-    lines,
-    note:
-      plan.resolvedRowKeys.length > 0
-        ? `Run "${plan.label}" on ${plan.resolvedRowKeys.length} record(s).`
-        : `Run "${plan.label}" on ${plan.definitionId}.`,
+  return buildViewActionConfirmationPrompt(locale, {
+    label: plan.label,
+    actionId: plan.actionId,
+    definitionId: plan.definitionId,
+    place: plan.place,
+    rowKeys: plan.resolvedRowKeys,
+    moveToLane: plan.moveToLane,
+    hasForm: plan.hasForm,
     tone: plan.tone,
-    allowLabel: plan.hasForm ? 'Open Form' : plan.label,
-  };
+  });
 }
 
 async function runResolvedActionPlan(
@@ -237,8 +215,11 @@ async function runResolvedActionPlan(
 }
 
 /** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
-export function createViewRunActionTool(deps: RunActionDeps): WowTool {
+export function createViewRunActionTool(
+  deps: RunActionDeps & { readonly locale?: ToolLocale },
+): WowTool {
   const now = deps.now ?? Date.now;
+  const locale: ToolLocale = deps.locale ?? 'en';
   const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({
     now,
   });
@@ -262,11 +243,10 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
     confirmation: (args, ctx): ToolConfirmationPrompt => {
       const outcome = buildActionPlan(deps, args, new Date(now()));
       if (!outcome.ok) {
-        return {
-          title: 'Run Action',
-          lines: [{ value: outcome.message }],
-          tone: 'danger',
-        };
+        return buildActionUnavailableConfirmationPrompt(
+          locale,
+          outcome.message,
+        );
       }
       const { plan } = outcome;
       const snapshotKey =
@@ -292,7 +272,7 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
         },
         ctx.signal,
       );
-      return buildActionConfirmationPrompt(plan);
+      return buildActionConfirmationPrompt(plan, locale);
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

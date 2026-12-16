@@ -577,6 +577,18 @@ export interface CreateViewEngineToolsOptions {
   readonly actionPolicy?: ViewActionPolicy;
   /** Optional clock source used for anti-TOCTOU snapshot TTL checks. */
   readonly now?: () => number;
+  /**
+   * Locale used for built-in `WowTool.title` labels and confirmation prompt
+   * copy. When omitted, derives `'zh-CN'` automatically if `textWords` (or
+   * the registry's host `textWords`) contains Chinese wording; otherwise
+   * defaults to `'en'`.
+   */
+  readonly locale?: 'zh-CN' | 'en';
+  /**
+   * Optional per-tool title overrides keyed by tool `name`. Non-empty trimmed
+   * values take precedence over built-in localized titles.
+   */
+  readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
 }
 
 /** Options configuring {@link createViewToolRegistry}. */
