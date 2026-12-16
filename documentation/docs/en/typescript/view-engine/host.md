@@ -184,7 +184,12 @@ With a router port, the engine keeps the address and the application syncs nothi
 - **What is handed over goes in the history entry's state**: the view a board hands to the workbench, a board's filters and tab. With `boardsInAddress`, a board's filters and tab go into the address too, so a link opens the same board on the same day.
 - A path starting with `/` goes through the router; another site opens in a new window.
 
-`useReactRouter()` from `/react-router` makes React Router the port; React Router is an optional peer only that entry loads. Over any other router, write the two members of `ViewRouter`, `location` and `go`. **The contract is the object's identity**: a new object when the location moves, the same one while it does not:
+`useReactRouter()` from `/react-router` makes React Router the port; React Router is an optional peer only that entry loads.
+
+> [!TIP] Testing with Vitest and React Router 7
+> When testing components that call `useReactRouter()` under Vitest (`vmForks` or SSR module runners) with `react-router` 7+, add `test.server.deps.inline: [/@ahoo-wang\/wow-view-engine/]` in `vite.config.ts` / `vitest.config.ts`. Otherwise `/react-router` can resolve a separate module copy of `react-router` from your test's `<MemoryRouter>` and throw `useLocation() may be used only in the context of a <Router> component`.
+
+Over any other router, write the two members of `ViewRouter`, `location` and `go`. **The contract is the object's identity**: a new object when the location moves, the same one while it does not:
 
 <!-- typecheck: file=memoryRouter.ts -->
 

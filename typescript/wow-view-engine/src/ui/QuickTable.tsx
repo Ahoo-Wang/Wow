@@ -21,6 +21,8 @@ import type { RecordDetailOptions } from './workbench/RecordParts.js';
 import { Unopenable } from './workbench/Unopenable.js';
 import { EmbeddedView } from './EmbeddedView.js';
 import type { QuickDatasetProps } from './QuickAnalysis.js';
+import { resolveEmbedColorMode } from './embed/options.js';
+import { normalizeScopeFilter } from './embed/scopeFilter.js';
 import { useQuickDataset } from './embed/useQuickDataset.js';
 
 /**
@@ -54,6 +56,7 @@ export function QuickTable({
   basePath,
   title,
   config,
+  scopeFilter,
   interaction = 'interactive',
   openInWorkbench = false,
   withSearch = true,
@@ -70,11 +73,12 @@ export function QuickTable({
     title,
     config,
   });
+  const surfaceMode = resolveEmbedColorMode(rest.colorMode);
 
   if (quick.status === 'loading') {
     return (
       <ViewSurface
-        colorMode={rest.colorMode}
+        colorMode={surfaceMode}
         preset={rest.preset}
         density={rest.density}
         tokens={rest.tokens}
@@ -94,7 +98,7 @@ export function QuickTable({
   if (quick.status === 'error' || !quick.engine || !quick.instanceId) {
     return (
       <ViewSurface
-        colorMode={rest.colorMode}
+        colorMode={surfaceMode}
         preset={rest.preset}
         density={rest.density}
         tokens={rest.tokens}
@@ -117,6 +121,7 @@ export function QuickTable({
   return (
     <EmbeddedView
       {...rest}
+      scopeFilter={normalizeScopeFilter(scopeFilter)}
       engine={quick.engine}
       instanceId={quick.instanceId}
       interaction={interaction}

@@ -184,7 +184,12 @@ export const BINDINGS = [
 - **交接的东西放在历史记录的 state 里**：仪表盘交给工作台的视图、仪表盘的筛选和标签页。设置 `boardsInAddress` 后，仪表盘的筛选和标签页也进入地址，所以一个链接会在同一天打开同一个仪表盘。
 - 以 `/` 开头的路径经过路由；其他站点在新窗口中打开。
 
-`/react-router` 中的 `useReactRouter()` 让 React Router 成为这个端口；React Router 是只有这个入口才加载的可选 peer 依赖。对其他任何路由，写出 `ViewRouter` 的两个成员 `location` 和 `go`。**契约是对象的身份**：位置变化时是一个新对象，没变时是同一个：
+`/react-router` 中的 `useReactRouter()` 让 React Router 成为这个端口；React Router 是只有这个入口才加载的可选 peer 依赖。
+
+> [!TIP] 在 Vitest 中测试 React Router 7
+> 在 Vitest（`vmForks` 等模块运行环境）配合 `react-router` 7+ 测试调用 `useReactRouter()` 的组件时，请在 `vite.config.ts` 或 `vitest.config.ts` 中配置 `test.server.deps.inline: [/@ahoo-wang\/wow-view-engine/]`。否则 `/react-router` 可能解析到与测试 `<MemoryRouter>` 不同的 `react-router` 实例，导致抛出 `useLocation() may be used only in the context of a <Router> component`。
+
+对其他任何路由，写出 `ViewRouter` 的两个成员 `location` 和 `go`。**契约是对象的身份**：位置变化时是一个新对象，没变时是同一个：
 
 <!-- typecheck: file=memoryRouter.ts -->
 

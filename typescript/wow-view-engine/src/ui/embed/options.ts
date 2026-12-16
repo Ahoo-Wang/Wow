@@ -17,7 +17,21 @@ import type { PanelHeadingLevel } from '../dashboard/DashboardPanelCard.js';
 import type { ViewMessages } from '../kit/messages.js';
 import type { RenderFailureHandler } from '../kit/RenderBoundary.js';
 import type { ViewDensity, ViewPreset } from '../kit/presets.js';
-import type { ColorMode, ViewSurfaceProps } from '../kit/ViewSurface.js';
+import type {
+  ColorMode,
+  HostColorMode,
+  ViewSurfaceProps,
+} from '../kit/ViewSurface.js';
+
+/**
+ * Maps an embed's `HostColorMode` to `ViewSurface`'s pinned `ColorMode`:
+ * `'host'` leaves the attribute unset so the surface inherits the host document's theme.
+ */
+export function resolveEmbedColorMode(
+  colorMode: HostColorMode | undefined,
+): ColorMode | undefined {
+  return colorMode === 'host' ? undefined : colorMode;
+}
 
 /**
  * How far a reader may go with an embed. Either way nothing is
@@ -89,8 +103,12 @@ export interface EmbedBaseProps {
    * exist.
    */
   onNavigate?(to: ViewNavigation): void;
-  /** The mode, as `ViewSurface` takes it: follows the host when left out. */
-  colorMode?: ColorMode;
+  /**
+   * Light or dark mode, matching `ViewHost`: `'host'` or omitted follows the
+   * host document's theme without overriding; `'system'`, `'light'`, or `'dark'`
+   * pins the surface.
+   */
+  colorMode?: HostColorMode;
   /** A preset pinned on the surface and its popups (`ViewSurface`). */
   preset?: ViewPreset;
   /** How dense the tables, the view list and the panels sit (`ViewSurface`). */

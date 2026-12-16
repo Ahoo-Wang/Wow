@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/ui exports, generated from i
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/ui` exports — 164 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/ui` exports — 166 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
 
 ::: v-pre
 
@@ -96,6 +96,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 164 — with its kind and
 | `QuickAnalysisProps` | interface | Props of `QuickAnalysis`: full-featured L1 direct-embed dataset analysis chart/table with zero `ViewStore` and zero `instanceId`. | — |
 | `QuickDatasetProps` | interface | Shared dataset props for L1 direct-embed components (`<QuickAnalysis />`, `<QuickTable />`). | — |
 | `QuickDatasetTarget` | type | Dataset target accepted by `<QuickAnalysis />` and `<QuickTable />`. | — |
+| `QuickScopeFilter` | type | Locked outer scope accepted by L1 direct-embed components (`<QuickAnalysis />`, `<QuickTable />`): - a full `FilterTree` (`{ op: 'and', children: [...] }`), - a single `FilterLeaf` (`{ field, operator, value }`), or - a plain field-to-value equality map (`{ customer_id: 'C-1' }`, skipping entries whose value is `undefined`). | — |
 | `QuickTable` | function | Full-featured L1 direct-embed dataset table component: requires only `fetcher` + `dataset` (zero `ViewStore`, zero `instanceId`), resolves authoritative federated BFF `entry.path` via the fetcher-scoped directory cache, synthesizes the default detail table folding technical system columns, and keeps full sorting, paging, search, export, detail drawer, row actions, and boundary UI states intact. | — |
 | `QuickTableProps` | interface | Props of `QuickTable`: full-featured L1 direct-embed dataset detail table with zero `ViewStore` and zero `instanceId`. | — |
 | `RecordCards` | function | The same result as cards, drawn from the card half of the saved config. | — |
@@ -171,6 +172,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 164 — with its kind and
 | `formatIssue` | function | One issue as a sentence. | — |
 | `formatMessage` | function | One entry with its params filled in. | — |
 | `registerChartMap` | function | Offers a map to every map chart on the page, by name; a second one of the same name takes its place. | — |
+| `scopeEquals` | function | Builds a single-leaf equality `FilterTree` for `scopeFilter`, equivalent to `{ op: 'and', children: [{ field, operator: 'eq', value }] }`. | — |
 | `useColorMode` | function | The page's mode and a way to pick one, for the host's own switch (a menu in its top bar): what the `ViewHost` above paints. | — |
 | `useDashboardExtensions` | function | The board's extensions (`DashboardEditExtensions`) as the default workbench fills them: 「新建分析」 opens the dialog a board-owned analysis is made in, 「改这里的展示」 the visualization panel for one panel's look, 「恢复为视图的样子」 puts the view's own look back, 「另存为视图」 the save-as dialog that promotes an owned analysis, 「复制为共享视图并替换」 the same dialog copying a personal view for a shared board, and the tab bar. | — |
 | `useSay` | function | How a definition's keys (`text(key)`) are said here: in the wording in force — the nearest provider's `messages`, merged over the ones above — else in the words the engine was built with, else as the key itself. | — |
