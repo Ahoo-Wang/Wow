@@ -457,6 +457,9 @@ src/
     lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, and form option search
     manageView.ts             — Fail-closed `view_manage` tool with static user confirmation, permission checks, and anti-TOCTOU snapshots
     manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
+    normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
+    normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
+    normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion
     prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
     queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
     queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`

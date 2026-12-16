@@ -36,8 +36,10 @@ import {
 import { movingWindow } from '../analysis/derived.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
+import { countLeaves } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { AnalysisSurfaceBinding } from './types.js';
+import { validationIssueHint } from './normalizeDateValue.js';
 import { buildNextFilter } from './queryRecord.js';
 import {
   isRecordObject,
@@ -210,6 +212,7 @@ export async function handleAnalysisQuery(
         nextConfig.filter,
         args.clearFilter === true,
         filterArg,
+        def.fields,
       ),
     };
     configChanged = true;
@@ -288,12 +291,16 @@ export async function handleAnalysisQuery(
         'validation_failed',
         'Analysis configuration failed validation; current applied query was left unchanged.',
         {
-          issues: errors.map(found => ({
-            severity: found.severity,
-            code: found.code,
-            path: found.path.join('.'),
-            params: found.params,
-          })),
+          issues: errors.map(found => {
+            const hint = validationIssueHint(found.code);
+            return {
+              severity: found.severity,
+              code: found.code,
+              path: found.path.join('.'),
+              params: found.params,
+              ...(hint ? { hint } : {}),
+            };
+          }),
           hints: {
             recommendedChart:
               CHART_TYPES.find(type => fits[type].recommended === true) ?? null,
@@ -337,6 +344,8 @@ export async function handleAnalysisQuery(
     ok: true,
     targetId: binding.targetId,
     kind: 'analysis',
+    appliedToWorkbench: true,
+    filterConditionCount: countLeaves(finalState.draft.filter),
     layout: finalState.draft.layout,
     chartType: finalState.draft.chart.type,
     queryStatus: finalState.query.status,

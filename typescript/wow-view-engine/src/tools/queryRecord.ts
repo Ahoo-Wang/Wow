@@ -14,10 +14,9 @@
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import {
   FilterOperators,
-  type FilterLeaf,
-  type FilterOperatorName,
+  type FieldDefinition,
+  type FilterNode,
   type FilterTree,
-  type FilterValue,
   type RecordColumn,
   type RecordKey,
   type RecordLayout,
@@ -27,9 +26,20 @@ import {
   type RecordViewConfig,
   type SummaryFunction,
 } from '../model/index.js';
-import { searchFieldOf, withRootSearch } from '../filter/index.js';
+import {
+  countLeaves,
+  isFilterGroup,
+  operatorsOf,
+  searchFieldOf,
+  withRootSearch,
+} from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { RecordSurfaceBinding } from './types.js';
+import { validationIssueHint } from './normalizeDateValue.js';
+import {
+  normalizeFilterInput,
+  normalizeQueryCondition,
+} from './normalizeFilter.js';
 import {
   isRecordObject,
   normalizeSortDirection,
@@ -43,6 +53,7 @@ export function buildNextFilter(
   current: FilterTree,
   clearFilter: boolean,
   filterArg: Record<string, unknown> | null,
+  fields: readonly FieldDefinition[] = [],
 ): FilterTree {
   const base: FilterTree = clearFilter
     ? { op: FilterOperators.AND, children: [] }
@@ -52,30 +63,33 @@ export function buildNextFilter(
     filterArg.op === FilterOperators.OR
       ? FilterOperators.OR
       : FilterOperators.AND;
-  const rawConditions = Array.isArray(filterArg.conditions)
-    ? filterArg.conditions
-    : [];
-  const leaves: FilterLeaf[] = rawConditions
-    .filter(isRecordObject)
-    .filter(
-      item =>
-        typeof item.field === 'string' && typeof item.operator === 'string',
-    )
-    .map(item => ({
-      field: item.field as string,
-      operator: item.operator as FilterOperatorName,
-      value: (item.value === undefined ? null : item.value) as FilterValue,
-    }));
+
+  let nodes: FilterNode[];
+  if (Array.isArray(filterArg.conditions)) {
+    nodes = filterArg.conditions
+      .filter(isRecordObject)
+      .flatMap(item => normalizeQueryCondition(item, fields));
+  } else if (
+    filterArg.conditions === undefined &&
+    (Array.isArray(filterArg.children) ||
+      Array.isArray(filterArg.operands) ||
+      typeof filterArg.field === 'string')
+  ) {
+    const normalized = normalizeFilterInput(filterArg, fields);
+    nodes = isFilterGroup(normalized) ? normalized.children : [];
+  } else {
+    nodes = [];
+  }
 
   if (filterArg.mode === 'merge') {
-    if (base.children.length === 0) return { op, children: leaves };
-    if (base.op === op) return { op, children: [...base.children, ...leaves] };
+    if (base.children.length === 0) return { op, children: nodes };
+    if (base.op === op) return { op, children: [...base.children, ...nodes] };
     return {
       op: FilterOperators.AND,
-      children: [base, { op, children: leaves }],
+      children: [base, { op, children: nodes }],
     };
   }
-  return { op, children: leaves };
+  return { op, children: nodes };
 }
 
 function patchColumns(
@@ -307,6 +321,7 @@ export async function handleRecordQuery(
         nextConfig.filter,
         args.clearFilter === true,
         filterArg,
+        def.fields,
       ),
     };
     configChanged = true;
@@ -371,14 +386,26 @@ export async function handleRecordQuery(
         'validation_failed',
         'Record query configuration failed validation; current applied query was left unchanged.',
         {
-          issues: errors.map(found => ({
-            severity: found.severity,
-            code: found.code,
-            path: found.path.join('.'),
-            params: found.params,
-          })),
+          issues: errors.map(found => {
+            const hint = validationIssueHint(found.code);
+            return {
+              severity: found.severity,
+              code: found.code,
+              path: found.path.join('.'),
+              params: found.params,
+              ...(hint ? { hint } : {}),
+            };
+          }),
           hints: {
             validFields: def.fields.map(field => field.name),
+            filterableFields: def.fields
+              .filter(field => {
+                const kind = runtime.kinds.get(field.kind);
+                return (
+                  kind !== undefined && operatorsOf(field, kind).length > 0
+                );
+              })
+              .map(field => field.name),
             layouts: def.record?.layouts ?? ['table'],
             maxPageSize: runtime.limits.maxPageSize,
           },
@@ -450,6 +477,8 @@ export async function handleRecordQuery(
     ok: true,
     targetId: binding.targetId,
     kind: 'record',
+    appliedToWorkbench: true,
+    filterConditionCount: countLeaves(finalState.draft.filter),
     layout: finalState.draft.layout,
     queryStatus: finalState.query.status,
     ...(finalState.query.error

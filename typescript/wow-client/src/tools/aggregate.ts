@@ -23,8 +23,18 @@ import {
   type HavingExpression,
   WindowFunction,
 } from '../dsl/aggregation/index.js';
+import { DeletionState } from '../dsl/deletionState.js';
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
-import type { FilterExpression } from '../dsl/filter/index.js';
+import {
+  type FieldDescriptor,
+  QueryFieldRoles,
+} from '../dsl/fieldDescriptor.js';
+import {
+  type FilterExpression,
+  FilterOperator,
+  TimeUnit,
+} from '../dsl/filter/index.js';
+import { QuerySemanticTypes } from '../dsl/semanticTypes.js';
 import type { FieldSort } from '../dsl/sort.js';
 import type {
   ToolJsonObject,
@@ -325,9 +335,374 @@ function recommendChartType(
   return 'bar';
 }
 
+const CALENDAR_OP_TO_PRESET: Readonly<Record<string, string>> = {
+  [FilterOperator.TODAY]: 'today',
+  [FilterOperator.YESTERDAY]: 'yesterday',
+  [FilterOperator.TOMORROW]: 'tomorrow',
+  [FilterOperator.THIS_WEEK]: 'thisWeek',
+  [FilterOperator.LAST_WEEK]: 'lastWeek',
+  [FilterOperator.NEXT_WEEK]: 'nextWeek',
+  [FilterOperator.THIS_MONTH]: 'thisMonth',
+  [FilterOperator.LAST_MONTH]: 'lastMonth',
+  [FilterOperator.NEXT_MONTH]: 'nextMonth',
+  [FilterOperator.THIS_YEAR]: 'thisYear',
+  [FilterOperator.LAST_YEAR]: 'lastYear',
+  [FilterOperator.NEXT_YEAR]: 'nextYear',
+};
+
+const PRESENCE_FILTER_OPS: ReadonlySet<string> = new Set([
+  FilterOperator.IS_NULL,
+  FilterOperator.IS_NOT_NULL,
+  FilterOperator.EXISTS,
+  FilterOperator.NOT_EXISTS,
+  FilterOperator.IS_EMPTY,
+  FilterOperator.IS_EMPTY_STRING,
+  FilterOperator.IS_NOT_EMPTY_STRING,
+  FilterOperator.BEFORE_NOW,
+  FilterOperator.AFTER_NOW,
+]);
+
+function temporalInfoOf(fieldDesc: FieldDescriptor | undefined): {
+  readonly temporal: boolean;
+  readonly isSeconds: boolean;
+} {
+  if (!fieldDesc) return { temporal: false, isSeconds: false };
+  const semType = fieldDesc.semantic?.type;
+  if (
+    semType === QuerySemanticTypes.TEMPORAL_DATE ||
+    semType === QuerySemanticTypes.TEMPORAL_FORMATTED
+  ) {
+    return { temporal: true, isSeconds: false };
+  }
+  if (semType === QuerySemanticTypes.TEMPORAL_EPOCH) {
+    return {
+      temporal: true,
+      isSeconds: fieldDesc.semantic?.timeUnit === TimeUnit.SECONDS,
+    };
+  }
+  if (
+    fieldDesc.role === QueryFieldRoles.EVENT_TIME ||
+    fieldDesc.role === QueryFieldRoles.FIRST_EVENT_TIME
+  ) {
+    return { temporal: true, isSeconds: false };
+  }
+  return { temporal: false, isSeconds: false };
+}
+
+function toIsoDateBound(raw: unknown, isSeconds: boolean): string | null {
+  const scale = isSeconds ? 1000 : 1;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const date = new Date(raw * scale);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed === '') return null;
+    if (/^-?\d+$/.test(trimmed)) {
+      const date = new Date(Number(trimmed) * scale);
+      return Number.isNaN(date.getTime()) ? null : date.toISOString();
+    }
+    if (!Number.isNaN(Date.parse(trimmed))) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+function convertFilterNode(
+  expr: FilterExpression,
+  lookup: FieldLookup,
+  descriptor: QueryModelDescriptor,
+  scope?: string,
+): Record<string, unknown>[] {
+  if (expr.op === FilterOperator.MATCH_ALL) {
+    return [];
+  }
+  if (
+    expr.op === FilterOperator.AND ||
+    expr.op === FilterOperator.OR ||
+    expr.op === FilterOperator.NOR
+  ) {
+    const children: Record<string, unknown>[] = [];
+    for (const operand of expr.operands) {
+      for (const node of convertFilterNode(
+        operand,
+        lookup,
+        descriptor,
+        scope,
+      )) {
+        if (
+          expr.op === FilterOperator.AND &&
+          node.op === FilterOperator.AND &&
+          Array.isArray(node.children)
+        ) {
+          children.push(...(node.children as Record<string, unknown>[]));
+        } else {
+          children.push(node);
+        }
+      }
+    }
+    if (expr.op === FilterOperator.OR) {
+      const merged: Record<string, unknown>[] = [];
+      const inByField = new Map<string, Record<string, unknown>>();
+      for (const child of children) {
+        if (
+          typeof child.field === 'string' &&
+          child.operator === FilterOperator.IN &&
+          Array.isArray(child.value)
+        ) {
+          const existing = inByField.get(child.field);
+          if (existing) {
+            const values = existing.value as unknown[];
+            for (const v of child.value) {
+              if (!values.includes(v)) values.push(v);
+            }
+            continue;
+          }
+          const copy = { ...child, value: [...child.value] };
+          inByField.set(child.field, copy);
+          merged.push(copy);
+        } else {
+          merged.push(child);
+        }
+      }
+      if (merged.length === 1) return merged;
+      return [{ op: expr.op, children: merged }];
+    }
+    if (expr.op === FilterOperator.AND && children.length === 0) {
+      return [];
+    }
+    return [{ op: expr.op, children }];
+  }
+  if (expr.op === FilterOperator.DELETION) {
+    if (expr.state === DeletionState.ACTIVE) {
+      return [];
+    }
+    const deletedField = descriptor.fields.find(
+      f => f.role === QueryFieldRoles.DELETED,
+    );
+    return [
+      {
+        field: deletedField?.path ?? 'deleted',
+        operator: FilterOperator.DELETION,
+        value: expr.state,
+      },
+    ];
+  }
+  if (expr.op === FilterOperator.ELEMENT_MATCH) {
+    return [
+      {
+        field: expr.field,
+        operator: FilterOperator.ELEMENT_MATCH,
+        value: toFilterTree(expr.predicate, lookup, descriptor, expr.field),
+      },
+    ];
+  }
+  if (!('field' in expr) || typeof expr.field !== 'string') {
+    return [];
+  }
+
+  const field = expr.field;
+  const fieldDesc = lookup.resolve(field, scope);
+  const { temporal, isSeconds } = temporalInfoOf(fieldDesc);
+  const isEnum = Array.isArray(fieldDesc?.enum) && fieldDesc.enum.length > 0;
+
+  if (PRESENCE_FILTER_OPS.has(expr.op)) {
+    return [{ field, operator: expr.op, value: null }];
+  }
+  const calendarPreset = CALENDAR_OP_TO_PRESET[expr.op];
+  if (calendarPreset !== undefined) {
+    return [
+      {
+        field,
+        operator: FilterOperator.BETWEEN,
+        value: { type: 'preset', preset: calendarPreset },
+      },
+    ];
+  }
+  if (expr.op === FilterOperator.RECENT_DAYS) {
+    return [
+      {
+        field,
+        operator: FilterOperator.BETWEEN,
+        value: {
+          type: 'relative',
+          amount: expr.days,
+          unit: 'day',
+          direction: 'past',
+        },
+      },
+    ];
+  }
+  if (expr.op === FilterOperator.BETWEEN) {
+    if (temporal) {
+      const from = toIsoDateBound(expr.lowerBound, isSeconds);
+      const to = toIsoDateBound(expr.upperBound, isSeconds);
+      if (from !== null && to !== null) {
+        return [
+          {
+            field,
+            operator: FilterOperator.BETWEEN,
+            value: { type: 'absolute', from, to },
+          },
+        ];
+      }
+    }
+    return [
+      {
+        field,
+        operator: FilterOperator.BETWEEN,
+        value: [expr.lowerBound, expr.upperBound],
+      },
+    ];
+  }
+  if (
+    expr.op === FilterOperator.IN ||
+    expr.op === FilterOperator.NOT_IN ||
+    expr.op === FilterOperator.CONTAINS_ALL
+  ) {
+    return [{ field, operator: expr.op, value: expr.values }];
+  }
+  if (expr.op === FilterOperator.EQ || expr.op === FilterOperator.NE) {
+    if (expr.value === null) {
+      return [
+        {
+          field,
+          operator:
+            expr.op === FilterOperator.EQ
+              ? FilterOperator.IS_NULL
+              : FilterOperator.IS_NOT_NULL,
+          value: null,
+        },
+      ];
+    }
+    if (isEnum) {
+      return [
+        {
+          field,
+          operator:
+            expr.op === FilterOperator.EQ
+              ? FilterOperator.IN
+              : FilterOperator.NOT_IN,
+          value: [expr.value],
+        },
+      ];
+    }
+    if (temporal && expr.op === FilterOperator.EQ) {
+      const bound = toIsoDateBound(expr.value, isSeconds);
+      if (bound !== null) {
+        return [
+          {
+            field,
+            operator: FilterOperator.BETWEEN,
+            value: { type: 'absolute', from: bound, to: bound },
+          },
+        ];
+      }
+    }
+    return [{ field, operator: expr.op, value: expr.value }];
+  }
+  if (
+    expr.op === FilterOperator.GT ||
+    expr.op === FilterOperator.GTE ||
+    expr.op === FilterOperator.LT ||
+    expr.op === FilterOperator.LTE
+  ) {
+    if (temporal) {
+      const bound = toIsoDateBound(expr.value, isSeconds);
+      if (bound !== null) {
+        const mappedOp =
+          expr.op === FilterOperator.GT || expr.op === FilterOperator.GTE
+            ? FilterOperator.GTE
+            : FilterOperator.LTE;
+        return [
+          {
+            field,
+            operator: mappedOp,
+            value: { type: 'absolute', from: bound },
+          },
+        ];
+      }
+    }
+    return [{ field, operator: expr.op, value: expr.value }];
+  }
+  if (
+    expr.op === FilterOperator.CONTAINS ||
+    expr.op === FilterOperator.STARTS_WITH ||
+    expr.op === FilterOperator.ENDS_WITH
+  ) {
+    return [{ field, operator: expr.op, value: expr.value }];
+  }
+  return [];
+}
+
+function toFilterTree(
+  expr: FilterExpression | undefined,
+  lookup: FieldLookup,
+  descriptor: QueryModelDescriptor,
+  scope?: string,
+): Record<string, unknown> {
+  if (!expr) return { op: FilterOperator.AND, children: [] };
+  const nodes = convertFilterNode(expr, lookup, descriptor, scope);
+  if (nodes.length === 1 && Array.isArray(nodes[0].children)) {
+    return nodes[0];
+  }
+  return { op: FilterOperator.AND, children: nodes };
+}
+
+function isSimpleFilterTree(tree: Record<string, unknown>): boolean {
+  if (tree.op !== FilterOperator.AND || !Array.isArray(tree.children)) {
+    return false;
+  }
+  return tree.children.every(child => {
+    const node = child as Record<string, unknown>;
+    if (!Array.isArray(node.children)) return true;
+    return (
+      node.op === FilterOperator.NOR &&
+      node.children.length === 1 &&
+      !Array.isArray((node.children[0] as Record<string, unknown>).children)
+    );
+  });
+}
+
+function buildSuggestedChart(
+  chartType: string,
+  groups: readonly AggregationGroup[],
+  metrics: readonly AggregationMetric[],
+): Record<string, unknown> {
+  const firstMetric = metrics[0].alias;
+  if (chartType === 'metric') {
+    return { type: 'metric', metric: { metric: firstMetric } };
+  }
+  if (chartType === 'pie') {
+    return {
+      type: 'pie',
+      pie: { category: groups[0].alias, value: firstMetric },
+    };
+  }
+  if (chartType === 'heatmap') {
+    return {
+      type: 'heatmap',
+      heatmap: { x: groups[0].alias, y: groups[1].alias, value: firstMetric },
+    };
+  }
+  return {
+    type: chartType,
+    cartesian: {
+      x: groups[0].alias,
+      ...(groups.length >= 2 && metrics.length === 1
+        ? { splitBy: groups[1].alias }
+        : {}),
+      series: metrics.map(metric => ({ metric: metric.alias })),
+    },
+  };
+}
+
 function buildVisualSuggestion(
   target: WowModelTarget,
   admitted: AggregationQuery,
+  lookup: FieldLookup,
+  descriptor: QueryModelDescriptor,
   rowCount: number,
   resolveDefinitionId?: (target: WowModelTarget) => string | null,
 ): WowVisualSuggestion {
@@ -338,24 +713,46 @@ function buildVisualSuggestion(
     rowCount,
   );
   const definitionId = resolveDefinitionId ? resolveDefinitionId(target) : null;
+  const filterTree = toFilterTree(admitted.filter, lookup, descriptor);
+  const innerScope =
+    admitted.elements && admitted.elements.length > 0
+      ? admitted.elements[admitted.elements.length - 1].path
+      : undefined;
+  const elements = admitted.elements?.map(elem =>
+    elem.filter !== undefined
+      ? {
+          ...elem,
+          filter: toFilterTree(elem.filter, lookup, descriptor, elem.path),
+        }
+      : elem,
+  );
+  const metrics = admitted.metrics.map(metric =>
+    'filter' in metric && metric.filter !== undefined
+      ? {
+          ...metric,
+          filter: toFilterTree(metric.filter, lookup, descriptor, innerScope),
+        }
+      : metric,
+  );
   const suggestedAnalysisConfig = toToolJsonValue({
     kind: 'analysis',
-    ...(admitted.elements ? { elements: admitted.elements } : {}),
-    ...(admitted.filter ? { filter: admitted.filter } : {}),
+    filter: filterTree,
+    filterMode: isSimpleFilterTree(filterTree) ? 'simple' : 'advanced',
+    refresh: { interval: null },
+    ...(elements ? { elements } : {}),
     groups,
-    metrics: admitted.metrics,
+    metrics,
     ...(admitted.having ? { having: admitted.having } : {}),
-    ...(admitted.sort
-      ? {
-          sort: admitted.sort.map(entry => ({
-            alias: entry.field,
-            direction: entry.direction,
-          })),
-        }
-      : {}),
+    sort: admitted.sort
+      ? admitted.sort.map(entry => ({
+          alias: entry.field,
+          direction: entry.direction,
+        }))
+      : [],
     ...(admitted.limit !== undefined ? { limit: admitted.limit } : {}),
     layout: 'chart',
-    chart: { type: recommendedChartType },
+    table: { columns: [] },
+    chart: buildSuggestedChart(recommendedChartType, groups, admitted.metrics),
   }) as ToolJsonObject;
 
   return {
@@ -480,11 +877,50 @@ export function createWowAggregateTool(
           Math.min(maxAllowedLimit, requestedLimit),
         );
 
+        let sanitizedElements: AggregationElement[] | undefined;
+        if (Array.isArray(args.elements) && args.elements.length > 0) {
+          const elementIssues: string[] = [];
+          const allowedElementKeys = new Set(['path', 'filter']);
+          const built: AggregationElement[] = [];
+          for (let i = 0; i < args.elements.length; i += 1) {
+            const rawElem = args.elements[i];
+            if (
+              !isPlainObject(rawElem) ||
+              typeof rawElem.path !== 'string' ||
+              rawElem.path.trim() === ''
+            ) {
+              elementIssues.push(
+                `elements[${i}] must be an object with a non-empty string "path" (and optional "filter").`,
+              );
+              continue;
+            }
+            const unknownKeys = Object.keys(rawElem).filter(
+              key => !allowedElementKeys.has(key),
+            );
+            if (unknownKeys.length > 0) {
+              elementIssues.push(
+                `elements[${i}] contains unsupported property "${unknownKeys.join('", "')}". Each AggregationElement accepts only { "path": "<arrayPath>", "filter"?: FilterExpression } (do not copy capability metadata such as "aggregations").`,
+              );
+              continue;
+            }
+            built.push(rawElem as unknown as AggregationElement);
+          }
+          if (elementIssues.length > 0) {
+            return toToolJsonValue(
+              toolError('validation_failed', elementIssues.join(' '), {
+                details: { issues: elementIssues },
+                hints: [
+                  'Pass only { "path": "<arrayPath>", "filter"?: FilterExpression } in each elements[] entry.',
+                ],
+              }),
+            );
+          }
+          sanitizedElements = built;
+        }
+
         const candidate: AggregationQuery = {
           ...(effectiveFilter === undefined ? {} : { filter: effectiveFilter }),
-          ...(Array.isArray(args.elements) && args.elements.length > 0
-            ? { elements: args.elements as unknown as AggregationElement[] }
-            : {}),
+          ...(sanitizedElements ? { elements: sanitizedElements } : {}),
           ...(Array.isArray(args.groupBy) && args.groupBy.length > 0
             ? { groupBy: args.groupBy as unknown as AggregationGroup[] }
             : {}),
@@ -547,6 +983,8 @@ export function createWowAggregateTool(
             ? buildVisualSuggestion(
                 target,
                 admitted,
+                lookup,
+                descriptor,
                 rows.length,
                 options?.resolveDefinitionId,
               )
