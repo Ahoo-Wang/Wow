@@ -22,6 +22,7 @@ import {
   headlinesFor,
   performanceBlock,
   performancePages,
+  scaleOutBlock,
   scalingBlock,
   spanText,
   withFigures,
@@ -233,7 +234,7 @@ test('a named block replaces what is between its markers and nothing else', () =
 test('a block of no known name, or a marker without its pair, is refused, naming the page', () => {
   assert.throws(
     () => withFigures(`${begin('curves')}\n${END}\n`, 'en', [], 'p.md'),
-    /p\.md: no block is named curves \(snapshots, m5max, gcp, gcp-scaling, gcp-ha, recovery-leases, recovery-handover, recovery-bound, capacity-costs, capacity-sustainable, capacity-cold, capacity-light, capacity-cluster, capacity-hyperdisk\)/,
+    /p\.md: no block is named curves \(snapshots, m5max, gcp, gcp-scaling, gcp-scaleout, gcp-ha, recovery-leases, recovery-handover, recovery-bound, capacity-costs, capacity-sustainable, capacity-cold, capacity-light, capacity-cluster, capacity-hyperdisk\)/,
   );
   for (const text of [
     `${BEGIN}\nno end\n`,
@@ -878,6 +879,129 @@ test('GCP multi-VM headlines render GCP environment wording, remove single-host 
   assert.match(haEn, /3-member MongoDB RS \(w:majority\)/);
   assert.match(haBlock('zh', [gcpHa]), /Kafka 总线复制/);
   assert.match(haBlock('zh', [gcpHa]), /存储高可用/);
+
+  // Single-PG 4N/6N/8N scale-out block keeps its own 44-vCPU metadata and renders both saturation and open-loop tables in EN and ZH.
+  const scaleOutMeta = {
+    zone: 'us-central1-c (collocated single-zone VPC)',
+    machines: {
+      load: 'n2-highcpu-64',
+      app: '4/6/8×c3-standard-8',
+      store: 'c3-standard-44-lssd (44 vCPU, 176 GiB)',
+      bus: 'c3-standard-8-lssd',
+    },
+    vpcRttMs: 0.2,
+    storage: 'Local NVMe SSD (RAID-0, 8×375 GiB)',
+    durability: {
+      postgres: 'synchronous_commit=on, full_page_writes=on, fsync=on',
+      kafka: 'acks=all',
+    },
+    pool: 32,
+    replicaTopology: '1-node 44-vCPU PG 17 + 1-broker KRaft Kafka',
+  };
+  const scaleOutHeadline = {
+    ...gcpSnapshot,
+    figures: [
+      {
+        id: 'scaleout.postgres.8.8-node-e1-pa',
+        kind: 'scaleout',
+        store: 'postgres',
+        nodes: 8,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'partition-aware',
+        value: 225249.7,
+        clients: 8192,
+        p50Ms: 35.07,
+        p99Ms: 72.7,
+        peakLe1Pct: {
+          value: 225420.1,
+          clients: 16384,
+          p50Ms: 61.95,
+          p99Ms: 294.9,
+          failedShare: 0.0052,
+        },
+        sustainable: {
+          value: 225249.7,
+          clients: 8192,
+          p50Ms: 35.07,
+          p99Ms: 72.7,
+        },
+        speedup: 4.48,
+        ...scaleOutMeta,
+        ...gcpFrom,
+        commit: '826f205a09',
+      },
+      {
+        id: 'scaleout.postgres.8.8-node-e3-pa',
+        kind: 'scaleout',
+        store: 'postgres',
+        nodes: 8,
+        scenario: 'E3',
+        keys: 'uniform',
+        routing: 'partition-aware',
+        value: 66322.2,
+        clients: 16384,
+        p50Ms: 206.85,
+        p99Ms: 770,
+        sustainable: {
+          value: 59517.7,
+          clients: 4096,
+          p50Ms: 60.42,
+          p99Ms: 143.4,
+        },
+        speedup: 3.79,
+        ...scaleOutMeta,
+        ...gcpFrom,
+        commit: '826f205a09',
+      },
+      {
+        id: 'scaleout.postgres.8.8-node-e1-open-150k',
+        kind: 'scaleout-open',
+        store: 'postgres',
+        nodes: 8,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'partition-aware',
+        targetRate: 150000,
+        value: 147981.2,
+        ok: 6659153,
+        failed: 90847,
+        errorPercent: 1.35,
+        p50Ms: 14.72,
+        p95Ms: 57.6,
+        p99Ms: 184.32,
+        medianSecP50Ms: 13.82,
+        medianSecP99Ms: 60.93,
+        secsLe100Ms: 38,
+        totalSecs: 45,
+        maxSendLagMs: 101.7,
+        ...scaleOutMeta,
+        ...gcpFrom,
+        commit: '826f205a09',
+      },
+    ],
+  };
+  const scaleOutEn = scaleOutBlock('en', [scaleOutHeadline]);
+  assert.match(scaleOutEn, /load=n2-highcpu-64/);
+  assert.match(scaleOutEn, /store=c3-standard-44-lssd \(44 vCPU, 176 GiB\)/);
+  assert.match(scaleOutEn, /Local NVMe SSD \(RAID-0, 8×375 GiB\)/);
+  assert.match(scaleOutEn, /pool: 32/);
+  assert.match(scaleOutEn, /Speedup vs 1N \(22-vCPU PG\)/);
+  assert.match(
+    scaleOutEn,
+    /225,249\.7\/s, at 8,192 clients, p99 72\.7 ms \(<=1% peak: 225,420\.1\/s, at 16,384 clients, 0\.52% 429\)/,
+  );
+  assert.match(scaleOutEn, /66,322\.2\/s, at 16,384 clients, p99 770 ms/);
+  assert.match(scaleOutEn, /59,517\.7\/s, at 4,096 clients, p99 143\.4 ms/);
+  assert.match(scaleOutEn, /147,981\.2\/s \(6,659,153 \/ 90,847 \[1\.35%\]\)/);
+  assert.match(scaleOutEn, /13\.82 \/ 60\.93 ms \(38\/45 s\)/);
+  assert.match(scaleOutEn, /101\.7 ms/);
+  assert.doesNotMatch(scaleOutEn, /store=c3-standard-8-lssd/);
+  const scaleOutZh = scaleOutBlock('zh', [scaleOutHeadline]);
+  assert.match(scaleOutZh, /相对 1N 加速比（22 vCPU PG）/);
+  assert.match(scaleOutZh, /<=1% 峰值：225,420\.1\/s/);
+  assert.match(scaleOutZh, /8 节点持续开环运行/);
+  assert.equal(spanText('targetRate', 150000), '150,000/s');
 });
 
 test('performancePages switches cleanly to synthetic gcp-* reports when environment is gcp', () => {

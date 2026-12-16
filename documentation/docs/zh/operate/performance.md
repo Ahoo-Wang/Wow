@@ -211,6 +211,40 @@ GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU P
 - **然后是热点聚合**，无论节点多少，都停在它的上限（[第 4 节](#ceilings)）。
 - **然后是一种聚合的日志只在一个数据库上；** 拆分它计划在 10.x 中提供。
 
+### 单 PostgreSQL 水平扩展上限（4N / 6N / 8N） {#scaleout-ceiling}
+
+将 4、6、8 台 `c3-standard-8` Wow 节点（`pool=32`，分区感知零转发直连，构建 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:commit -->`826f205a09`<!-- /perf -->）对接到单台 44 vCPU `c3-standard-44-lssd` PostgreSQL 17 虚拟机（176 GiB 内存，8×375 GiB 本地 NVMe RAID-0，`synchronous_commit=on`、`full_page_writes=on`、`fsync=on`）与 `n2-highcpu-64` 压测端，测出了未分片 PostgreSQL 17 单主库的真实物理 WAL 上限（与上方 `1N / 2N / 3N` `c3-standard-22-lssd` 表严格分列）：
+
+<!-- performance:begin gcp-scaleout -->
+<!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
+
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `826f205a09`。
+
+拓扑: multi-vm，可用区: us-central1-c (collocated single-zone VPC)，虚拟机: load=n2-highcpu-64, app=4/6/8×c3-standard-8, store=c3-standard-44-lssd (44 vCPU, 176 GiB), bus=c3-standard-8-lssd，VPC RTT: 0.2 ms，存储: Local NVMe SSD (RAID-0, 8×375 GiB)，持久性: postgres=synchronous_commit=on, full_page_writes=on, fsync=on, kafka=acks=all，连接池: 32，副本拓扑: 1-node 44-vCPU PG 17 + 1-broker KRaft Kafka
+
+GCP 独立虚拟机上的单 PostgreSQL 水平扩展上限（4、6、8 个 `c3-standard-8` Wow 节点，分区感知零转发直连对接单台 44 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`）。因存储 VM 从 22 vCPU 翻倍至 44 vCPU（`c3-standard-44-lssd`，8×375 GiB 本地 NVMe RAID-0），本表与上方 `1N / 2N / 3N` 表严格分列；“加速比”按同构建 22 vCPU PG 单节点基线（E1 `50,259.2/s`、E3 `17,484.6/s`）计算。
+
+| 存储 | 节点 | 场景 | 路由 | 零错误峰值 | 可持续（p99≤200ms） | 相对 1N 加速比（22 vCPU PG） | CPU、JDK、构建 |
+| --- | ---: | --- | --- | --- | --- | ---: | --- |
+| PostgreSQL | 4 | E1 | 分区感知直连 | 165,143.8/s，4,096 个客户端，p99 69.1 ms | 165,143.8/s，4,096 个客户端，p99 69.1 ms | 3.29× | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 6 | E1 | 分区感知直连 | 223,389.3/s，8,192 个客户端，p99 87 ms | 223,389.3/s，8,192 个客户端，p99 87 ms | 4.44× | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 8 | E1 | 分区感知直连 | 225,249.7/s，8,192 个客户端，p99 72.7 ms（<=1% 峰值：225,420.1/s，16,384 个客户端，0.52% 429） | 225,249.7/s，8,192 个客户端，p99 72.7 ms | 4.48× | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 4 | E3 | 分区感知直连 | 39,121.2/s，4,096 个客户端，p99 380.9 ms | 38,873.7/s，2,048 个客户端，p99 115.7 ms | 2.24× | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 6 | E3 | 分区感知直连 | 55,230.5/s，4,096 个客户端，p99 147.5 ms | 55,230.5/s，4,096 个客户端，p99 147.5 ms | 3.16× | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+| PostgreSQL | 8 | E3 | 分区感知直连 | 66,322.2/s，16,384 个客户端，p99 770 ms | 59,517.7/s，4,096 个客户端，p99 143.4 ms | 3.79× | Xeon 8481C，JDK 25.0.5.1+2，`826f205a09` |
+
+**8 节点持续开环运行（分区感知直连 E1，15 s 预热后测量 45 s）**
+
+两轮开环均录得 `0` 次 5xx、`0` 次 `stateRebuilt`/`overflow`，45 秒中有 38–39 秒保持 `p99 ≤ 100 ms`；各自因压测端 G1 GC 发送抖动（`maxSendLagMs`）触发了 2 次持续 1 秒的 `HTTP 429 wow.command.busy` 准入突发。
+
+| 节点 | 场景 | 目标速率 | 实达速率（成功 / 429） | 全局 p50 / p95 / p99 | 中位秒 p50 / p99（≤100 ms 秒数） | 压测端最大发送延迟 |
+| ---: | --- | ---: | --- | ---: | ---: | ---: |
+| 8 | E1 | 100,000/s | 98,841.4/s (4,447,863 / 52,137 [1.16%]) | 6.62 / 38.4 / 458.75 ms | 6.56 / 30.21 ms (39/45 s) | 73.6 ms |
+| 8 | E1 | 150,000/s | 147,981.2/s (6,659,153 / 90,847 [1.35%]) | 14.72 / 57.6 / 184.32 ms | 13.82 / 60.93 ms (38/45 s) | 101.7 ms |
+<!-- performance:end -->
+
+- **单 PostgreSQL WAL 墙容量规划指引：** E1 在 6 节点前线性扩展至 <!-- perf:gcp-snapshot/scaleout.postgres.6.6-node-e1-pa:value -->223,389.3/s<!-- /perf -->，并在 8 节点收敛于零错误峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:value -->225,249.7/s<!-- /perf -->（p99 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:sustainable.p99Ms -->72.7 ms<!-- /perf -->；`<=1%` 峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-pa:peakLe1Pct.value -->225,420.1/s<!-- /perf -->），此时 8N 应用集群**仍有约 36% 空闲**（CPU `63.4%`），PostgreSQL 17 CPU 仅 `67.2–67.7%`，真正瓶颈是单库 WAL 串行刷盘（~240 s 扫描内 `wal_write_time + wal_sync_time = 173.3 s`、`635,622` 次 sync、`17.34 GB` WAL、`appendP90 20–28 ms`）。E3（每笔 Saga 持久化 3 个事件）在 6N 前仍受应用 CPU 约束，一路扩展至 8N 零错误峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:value -->66,322.2/s<!-- /perf -->（`c=4,096` 可持续 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:sustainable.value -->59,517.7/s<!-- /perf -->、p99 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:sustainable.p99Ms -->143.4 ms<!-- /perf -->），折合约 `199k` 持久化事件/秒，恰好贴近同一 `~200–225k` 单库 WAL 包络线。开环下，8N 在 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-100k:targetRate -->100,000/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:targetRate -->150,000/s<!-- /perf --> 目标下分别实达 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-100k:value -->98,841.4/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:value -->147,981.2/s<!-- /perf -->（应用 CPU `37.6%` / `46.1%`，0 次 5xx，0 `stateRebuilt`，Kafka 追赶 `1.0–1.1 s`；各有 2 次因压测端 GC 发送抖动导致的 1 秒 `429` 突发）。**容量规划准则：** 单台高耐久 PostgreSQL 17 主库（`synchronous_commit=on`、`full_page_writes=on`、本地 NVMe RAID-0）按最高 `~200–225k` 持久化事件/秒规划；越过该上限后，继续加 Wow 节点只会略降延迟而不再增加吞吐，应将不同聚合类型拆到独立存储或对存储水平分片。
+
 ### 分布式高可用开销 {#ha-overhead}
 
 在单可用区（约 0.22 ms VPC RTT）内为高可用生产集群做容量规划时，按各层实测复制开销独立核算（[`gcp-ha.md`](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-ha.md)）：
@@ -268,7 +302,7 @@ GCP 独立虚拟机（单可用区 VPC）上的解耦分布式高可用对比：
 
 **这些数字适用于：**
 
-- 所注明 CPU 规格的独立虚拟机（`Intel Xeon Platinum 8481C`：标准测试为 8 vCPU 应用与存储 VM，[第 6 节](#where-it-stops)的 `T2-Scale` 扩展测试为 22 vCPU `c3-standard-22-lssd` 存储 VM），位于低延迟单可用区 VPC 内（约 0.22 ms RTT）；
+- 所注明 CPU 规格的独立虚拟机（`Intel Xeon Platinum 8481C`：标准测试为 8 vCPU 应用与存储 VM，[第 6 节](#where-it-stops)的 `T2-Scale` 1N–3N 扩展测试为 22 vCPU `c3-standard-22-lssd` 存储 VM，4N–8N 单库扩展上限测试为 44 vCPU `c3-standard-44-lssd` 存储 VM 与 `n2-highcpu-64` 压测端），位于低延迟单可用区 VPC 内（约 0.20–0.22 ms RTT）；
 - 运行在本地 NVMe SSD 上的 PostgreSQL 17（`synchronous_commit=on`、`full_page_writes=on`、`fsync=on`，未注明时 `pool=10`）或 MongoDB 8.0.38（`w:majority, j:true`，`rseq=1`）；使用云盘时加上[第 2 节](#storage-calibration)中的 Hyperdisk 延迟增量；
 - 基准测试中小的事件与状态；
 - 除非注明，键均匀分布；

@@ -740,6 +740,71 @@ test('gcp-snapshot reads multi-VM metadata, sweeps (1-node and 3-node), and 1->2
           speedup: 2.55,
         },
       },
+      scaleOut: {
+        metadata: {
+          zone: 'us-central1-c (collocated single-zone VPC)',
+          machines: {
+            load: 'n2-highcpu-64',
+            app: '4/6/8×c3-standard-8',
+            store: 'c3-standard-44-lssd (44 vCPU, 176 GiB)',
+            bus: 'c3-standard-8-lssd',
+          },
+          vpcRttMs: 0.2,
+          storage: 'Local NVMe SSD (RAID-0, 8×375 GiB)',
+          pool: 32,
+        },
+        '8-node-e1-pa': {
+          kind: 'scaleout',
+          backend: 'postgres',
+          nodes: 8,
+          scenario: 'E1',
+          keys: 'uniform',
+          routing: 'partition-aware',
+          commit: '826f205a09',
+          peak: {
+            throughput: 225249.7,
+            clients: 8192,
+            p50Ms: 35.071,
+            p99Ms: 72.703,
+          },
+          peakLe1Pct: {
+            throughput: 225420.1,
+            clients: 16384,
+            p50Ms: 61.951,
+            p99Ms: 294.911,
+            failedShare: 0.0052,
+          },
+          sustainable: {
+            throughput: 225249.7,
+            clients: 8192,
+            p50Ms: 35.071,
+            p99Ms: 72.703,
+          },
+          speedup: 4.48,
+        },
+        '8-node-e1-open-150k': {
+          kind: 'scaleout-open',
+          backend: 'postgres',
+          nodes: 8,
+          scenario: 'E1',
+          keys: 'uniform',
+          routing: 'partition-aware',
+          commit: '826f205a09',
+          targetRate: 150000,
+          achieved: 147981.2,
+          ok: 6659153,
+          failed: 90847,
+          errorPercent: 1.35,
+          p50Ms: 14.719,
+          p95Ms: 57.599,
+          p99Ms: 184.319,
+          medianSecP50Ms: 13.823,
+          medianSecP99Ms: 60.927,
+          secsLe100Ms: 38,
+          totalSecs: 45,
+          maxSendLagMs: 101.678,
+        },
+      },
     },
     // Top-level diagnostic/ re-runs do not contaminate clean mode purity.
     'gcp-snapshot/diagnostic/summary.json': {
@@ -774,6 +839,11 @@ test('gcp-snapshot reads multi-VM metadata, sweeps (1-node and 3-node), and 1->2
     });
     assert.equal(headline.figures.filter(f => f.kind === 'sweep').length, 2);
     assert.equal(headline.figures.filter(f => f.kind === 'scaling').length, 3);
+    assert.equal(headline.figures.filter(f => f.kind === 'scaleout').length, 1);
+    assert.equal(
+      headline.figures.filter(f => f.kind === 'scaleout-open').length,
+      1,
+    );
     const scale3 = headline.figures.find(
       f => f.id === 'scaling.postgres.3.3-node-e1',
     );
@@ -781,6 +851,19 @@ test('gcp-snapshot reads multi-VM metadata, sweeps (1-node and 3-node), and 1->2
     assert.equal(scale3.speedup, 2.55);
     assert.equal(scale3.storeMachine, 'c3-standard-22-lssd');
     assert.equal(scale3.pool, 32);
+    const scaleOut8 = headline.figures.find(
+      f => f.id === 'scaleout.postgres.8.8-node-e1-pa',
+    );
+    assert.equal(scaleOut8.value, 225249.7);
+    assert.equal(scaleOut8.peakLe1Pct.value, 225420.1);
+    assert.equal(scaleOut8.machines.load, 'n2-highcpu-64');
+    assert.equal(scaleOut8.storage, 'Local NVMe SSD (RAID-0, 8×375 GiB)');
+    const scaleOutOpen = headline.figures.find(
+      f => f.id === 'scaleout.postgres.8.8-node-e1-open-150k',
+    );
+    assert.equal(scaleOutOpen.targetRate, 150000);
+    assert.equal(scaleOutOpen.value, 147981.2);
+    assert.equal(scaleOutOpen.maxSendLagMs, 101.7);
     // Mixing clean and diagnostic inside a non-diagnostic directory is refused.
     mkdirSync(join(root, REPORTS_DIR, 'gcp-snapshot', 'mixed'), {
       recursive: true,
