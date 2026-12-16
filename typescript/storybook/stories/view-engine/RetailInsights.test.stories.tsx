@@ -345,7 +345,9 @@ export const ProductProfileEmbedJourney: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
-    await expect(canvas.getByText('竹纤维浴巾 70×140')).toBeVisible();
+    await expect(
+      canvas.getByRole('heading', { name: '竹纤维浴巾 70×140' }),
+    ).toBeVisible();
     await chartsDrawn(canvasElement);
 
     const ordersTable = await findDataTable(canvasElement);
