@@ -2294,17 +2294,17 @@
       "keys": "uniform",
       "routing": "local",
       "pool": 32,
-      "commit": "f086f37694",
+      "commit": "e865fb7aff",
       "peak": {
-        "throughput": 23038.2,
+        "throughput": 27801,
         "clients": 1024,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 23038.2,
+        "throughput": 27801,
         "clients": 1024,
-        "p50Ms": 41.98,
-        "p99Ms": 109.57
+        "p50Ms": 35.327,
+        "p99Ms": 80.383
       },
       "speedup": 1,
       "source": "gcp-snapshot/summary.json#scaling/1-node-e1"
@@ -2363,19 +2363,19 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "f086f37694",
+      "commit": "e865fb7aff",
       "peak": {
-        "throughput": 34490.9,
+        "throughput": 57576.4,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 34490.9,
+        "throughput": 57576.4,
         "clients": 2048,
-        "p50Ms": 54.27,
-        "p99Ms": 141.31
+        "p50Ms": 33.279,
+        "p99Ms": 82.943
       },
-      "speedup": 1.5,
+      "speedup": 2.07,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e1-rr"
     },
     "3-node-e1-pa": {
@@ -2386,19 +2386,19 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "f086f37694",
+      "commit": "e865fb7aff",
       "peak": {
-        "throughput": 45931.1,
-        "clients": 4096,
-        "lowerBound": true
+        "throughput": 68675.2,
+        "clients": 1024,
+        "lowerBound": false
       },
       "sustainable": {
-        "throughput": 42286.4,
-        "clients": 2048,
-        "p50Ms": 43.52,
-        "p99Ms": 132.1
+        "throughput": 68675.2,
+        "clients": 1024,
+        "p50Ms": 13.183,
+        "p99Ms": 47.103
       },
-      "speedup": 1.99,
+      "speedup": 2.47,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e1-pa"
     },
     "1-node-e3": {
@@ -2409,17 +2409,17 @@
       "keys": "uniform",
       "routing": "local",
       "pool": 32,
-      "commit": "f086f37694",
+      "commit": "e865fb7aff",
       "peak": {
-        "throughput": 7645.5,
+        "throughput": 8546.8,
         "clients": 512,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 7645.5,
+        "throughput": 8546.8,
         "clients": 512,
-        "p50Ms": 64.51,
-        "p99Ms": 129.54
+        "p50Ms": 58.111,
+        "p99Ms": 104.447
       },
       "speedup": 1,
       "source": "gcp-snapshot/summary.json#scaling/1-node-e3"
@@ -2478,19 +2478,19 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "f086f37694",
+      "commit": "e865fb7aff",
       "peak": {
-        "throughput": 13310.5,
+        "throughput": 16560.2,
         "clients": 1024,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 13310.5,
+        "throughput": 16560.2,
         "clients": 1024,
-        "p50Ms": 74.75,
-        "p99Ms": 141.31
+        "p50Ms": 57.599,
+        "p99Ms": 121.343
       },
-      "speedup": 1.74,
+      "speedup": 1.94,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e3-rr"
     },
     "3-node-e3-pa": {
@@ -2501,19 +2501,19 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "f086f37694",
+      "commit": "e865fb7aff",
       "peak": {
-        "throughput": 14290.4,
+        "throughput": 21221,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 13710.1,
+        "throughput": 20439.6,
         "clients": 1024,
-        "p50Ms": 70.66,
-        "p99Ms": 159.74
+        "p50Ms": 47.615,
+        "p99Ms": 118.271
       },
-      "speedup": 1.87,
+      "speedup": 2.48,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e3-pa"
     }
   }
