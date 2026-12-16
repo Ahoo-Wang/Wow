@@ -18,6 +18,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
@@ -213,7 +214,7 @@ function datasetsState(
 }
 
 describe('DatasetWorkbench (D93)', () => {
-  it('opens the first dataset served, and another as the reader picks it', async () => {
+  it('opens the Data Plaza for multiple datasets, enters the chosen dataset, and switches cleanly without developer ids', async () => {
     const user = userEvent.setup();
     const onDatasetChange = vi.fn();
     render(
@@ -223,27 +224,45 @@ describe('DatasetWorkbench (D93)', () => {
         onDatasetChange={onDatasetChange}
       />,
     );
-    const picker = await screen.findByLabelText('Dataset');
-    expect(picker.textContent).toContain('Orders (shop.orders)');
+    // Multi-dataset workbench opens on Data Plaza by default.
+    expect(
+      await screen.findByRole('heading', { name: 'Data Plaza' }),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toContain('(shop.orders)');
+    expect(document.body.textContent).not.toContain('(crm.members)');
+
+    // Click "Explore" on Orders card.
+    const ordersCard = document.querySelector(
+      '[data-dataset-id="shop.orders"]',
+    ) as HTMLElement;
+    expect(ordersCard).not.toBeNull();
+    await user.click(
+      within(ordersCard).getByRole('button', { name: /Explore/ }),
+    );
+    expect(onDatasetChange).toHaveBeenCalledWith(ORDERS.id);
     expect(await screen.findByRole('heading', { name: 'Orders' })).toBeTruthy();
 
+    // Switch via searchable popover switcher to Members (clean title, no raw id).
+    const picker = await screen.findByRole('button', { name: /^Dataset / });
+    expect(picker.textContent).toContain('Orders');
+    expect(picker.textContent).not.toContain('shop.orders');
+
     await user.click(picker);
-    await user.click(
-      await screen.findByRole('option', { name: 'crm.members' }),
-    );
+    await user.click(await screen.findByRole('option', { name: /Members/ }));
     expect(onDatasetChange).toHaveBeenCalledWith(MEMBERS.id);
     expect(
       await screen.findByRole('heading', { name: 'Members' }),
     ).toBeTruthy();
   });
 
-  it("follows a host's route when it holds the dataset open", async () => {
+  it("follows a host's route when it holds the dataset open, and falls back to first dataset under defaultView='dataset'", async () => {
     const engine = engineOf();
     const { rerender } = render(
       <DatasetWorkbench
         engine={engine}
         datasets={datasetsState([ORDERS, MEMBERS])}
         datasetId={MEMBERS.id}
+        defaultView="dataset"
       />,
     );
     expect(
@@ -254,6 +273,7 @@ describe('DatasetWorkbench (D93)', () => {
         engine={engine}
         datasets={datasetsState([ORDERS, MEMBERS])}
         datasetId="shop.gone"
+        defaultView="dataset"
       />,
     );
     expect(await screen.findByRole('heading', { name: 'Orders' })).toBeTruthy();

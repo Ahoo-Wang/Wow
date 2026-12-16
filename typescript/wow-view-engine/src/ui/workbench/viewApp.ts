@@ -317,6 +317,8 @@ function primaryDatasetCatalog(
         context: entry.context,
         dataset: entry.dataset,
         ...(entry.title ? { title: entry.title } : {}),
+        ...(entry.description ? { description: entry.description } : {}),
+        ...(entry.tags && entry.tags.length > 0 ? { tags: entry.tags } : {}),
         ...(entry.version ? { version: entry.version } : {}),
       }));
     },

@@ -864,7 +864,7 @@ describe('AnalysisChart', () => {
         .filter(titled)
         .map(title => title.textContent);
       expect(titles).toContain('Orders');
-      expect(titles).toContain('Sum of Amount');
+      expect(titles).toContain('Amount的总和');
     });
 
     /**

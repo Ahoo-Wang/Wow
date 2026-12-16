@@ -60,6 +60,8 @@ export interface DescribedField {
   exactNumber?: boolean;
   /** Logical field group carried on `FieldDescriptor.group`. */
   group?: string;
+  /** Plain-language description carried on `FieldDescriptor.description`. */
+  description?: string;
   /** System field role carried on `FieldDescriptor.role`. */
   role?: QueryFieldRole;
   /** Set when the field is deprecated: still queryable, better avoided. */
@@ -121,6 +123,9 @@ export function describedField(
         ? {}
         : { exactNumber: field.exactNumber }),
       ...(field.group === undefined ? {} : { group: field.group }),
+      ...(field.description === undefined
+        ? {}
+        : { description: field.description }),
       ...(field.role === undefined ? {} : { role: field.role }),
       ...(field.deprecated
         ? {

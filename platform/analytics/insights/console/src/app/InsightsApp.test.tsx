@@ -298,8 +298,8 @@ describe("Wow Insights Portal", () => {
 
       // Recommended KPI metrics and privacy/access badges from live descriptor
       expect(screen.getByText("总成交额")).toBeTruthy();
-      expect(screen.getByText("按权限范围展示")).toBeTruthy();
-      expect(screen.getByText("含脱敏字段")).toBeTruthy();
+      expect(screen.getByText("权限范围内")).toBeTruthy();
+      expect(screen.getByText("部分字段已脱敏")).toBeTruthy();
 
       // Zero developer jargon on visible page
       const visibleText = document.body.textContent ?? "";
@@ -319,26 +319,25 @@ describe("Wow Insights Portal", () => {
       expect(screen.queryByText("订单销售宽表")).toBeNull();
 
       // Reset to all topics
-      await user.click(screen.getByRole("button", { name: "全部主题 (2)" }));
+      await user.click(screen.getByRole("button", { name: "全部" }));
       expect(screen.getByText("订单销售宽表")).toBeTruthy();
 
       // Favorite toggle + favorites-only filter
-      const favButtons = screen.getAllByRole("button", {
-        name: "收藏数据视图",
-      });
-      await user.click(favButtons[0]!);
-      await user.click(screen.getByRole("button", { name: "只看收藏" }));
+      await user.click(
+        screen.getByRole("button", { name: "收藏 订单销售宽表" }),
+      );
+      await user.click(screen.getByRole("button", { name: /仅看收藏/ }));
       expect(screen.getByText("订单销售宽表")).toBeTruthy();
       expect(screen.queryByText("库存健康视图")).toBeNull();
 
-      // Open Field Guide drawer ("口径说明")
-      await user.click(screen.getByRole("button", { name: "口径说明" }));
+      // Open Field Guide dialog ("查看口径说明")
+      await user.click(screen.getByRole("button", { name: /查看口径说明/ }));
       expect(screen.getByRole("dialog")).toBeTruthy();
       expect(screen.getByText("客户手机号")).toBeTruthy();
-      expect(screen.getByText("该字段已做隐私保护")).toBeTruthy();
+      expect(screen.getAllByText("部分字段已脱敏").length).toBeGreaterThan(0);
 
-      // Close drawer and toggle language to English
-      await user.click(screen.getAllByRole("button", { name: "关闭" })[0]!);
+      // Close dialog and toggle language to English
+      await user.keyboard("{Escape}");
       await user.click(
         screen.getByRole("button", { name: "Switch to English" }),
       );

@@ -1366,6 +1366,10 @@ interface DatasetDirectoryEntry {
     // (undocumented)
     dataset: string;
     // (undocumented)
+    description?: string;
+    // (undocumented)
+    tags?: readonly string[];
+    // (undocumented)
     title?: string;
     // (undocumented)
     version?: string;
@@ -1736,6 +1740,7 @@ interface FieldDefinition {
     deprecated?: {
         message?: string;
     };
+    description?: string;
     duration?: FieldDuration;
     elements?: FieldDefinition[];
     elementTitle?: string;

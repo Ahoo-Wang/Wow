@@ -426,6 +426,8 @@ export interface FieldDefinition {
   /** Wow query field path, e.g. `warehouse` or `address.city`. */
   name: string;
   label: string;
+  /** Optional plain-language description of what the field measures or holds. */
+  description?: string;
   kind: FieldKindId;
   /** Narrows the kind's default operator set. */
   operators?: FilterOperatorName[];

@@ -12,10 +12,15 @@
  */
 
 import { cn } from 'cn';
-import { useId, useState } from 'react';
-import { DatabaseIcon, RefreshCwIcon } from 'lucide-react';
+import {
+  ArrowLeftIcon,
+  BookOpenIcon,
+  DatabaseIcon,
+  RefreshCwIcon,
+} from 'lucide-react';
+import { useState } from 'react';
+import { useEngine } from '../react/engineContext.js';
 import type { DatasetsState } from '../react/useDatasets.js';
-import type { DatasetResource } from '../runtime/datasetResources.js';
 import { Alert, AlertDescription } from './components/alert.js';
 import { Button } from './components/button.js';
 import {
@@ -25,22 +30,22 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from './components/empty.js';
-import {
-  Select,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from './components/select.js';
 import { Spinner } from './components/spinner.js';
 import { DataWorkbench, type DataWorkbenchProps } from './DataWorkbench.js';
-import {
-  StartingWords,
-  useViewMessages,
-  type Say,
-} from './kit/MessagesProvider.js';
-import { SelectContent } from './kit/popups.js';
+import { DatasetPlaza } from './DatasetPlaza.js';
+import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { ViewSurface } from './kit/ViewSurface.js';
+import { DatasetFieldGuide } from './workbench/DatasetFieldGuide.js';
+import {
+  DatasetSwitcher,
+  datasetDefinitionOf,
+} from './workbench/DatasetSwitcher.js';
+
+/**
+ * Initial surface shown by {@link DatasetWorkbench} when multiple datasets exist and none is explicitly selected.
+ * @experimental
+ */
+export type DatasetWorkbenchDefaultView = 'plaza' | 'dataset';
 
 /**
  * A standalone dataset view's props: the datasets served, which one is
@@ -51,41 +56,44 @@ export interface DatasetWorkbenchProps extends Omit<
   'definitionId'
 > {
   /**
-   * The datasets served, as `useDatasets` reads them: the picker lists
-   * them, says while they are read and why the last read failed, and
-   * offers `refresh`, so a dataset published since appears without a
-   * reload.
+   * The datasets served, as `useDatasets` reads them: lists them, says while
+   * they are read and why the last read failed, and offers `refresh`, so a
+   * dataset published since appears without a reload.
    */
   datasets: DatasetsState;
   /**
    * Which dataset is open, by its definition id, as `value` is on an input:
-   * left out, the workbench owns it from the first dataset served on; given
-   * (`null` for the first), a host's route is in charge.
+   * left out, the workbench owns selection itself; given (`null` for none),
+   * a host's route is in charge.
    */
   datasetId?: string | null;
   /** Told which dataset the reader picked, so a host can write it into its route. */
   onDatasetChange?(id: string): void;
+  /**
+   * Initial view when multiple datasets are served and no `datasetId` is
+   * active: `'plaza'` (default) opens the Data Plaza discovery grid first;
+   * `'dataset'` opens straight into the first dataset's workbench.
+   */
+  defaultView?: DatasetWorkbenchDefaultView;
+  /** Called when the reader clicks "Data Plaza" to leave the active dataset. */
+  onBackToPlaza?(): void;
+  /** `localStorage` key used for Data Plaza favorites persistence. */
+  favoritesStorageKey?: string;
   /** Classes of the root, for the host's layout. */
   className?: string;
 }
 
-/** A dataset's name in the picker: its title, else its definition id. */
-function nameOf({ id, entry }: DatasetResource, say: Say): string {
-  return entry.title ? `${say(entry.title)} (${id})` : id;
-}
-
 /**
- * The standalone dataset view: a picker of the datasets
- * served — from one catalog or several — over the workbench of the one
- * open. For an application whose only navigation is its datasets; a host
- * with a navigation of its own binds the datasets there instead
- * (`datasetBindings`) and opens each in a `DataWorkbench`. A board over
- * datasets is an ordinary board whose panels name them.
+ * The standalone dataset view: pairs the Data Plaza discovery grid with a
+ * compact searchable dataset switcher over `DataWorkbench`. When multiple
+ * datasets are served and none is selected, opens on `<DatasetPlaza />`;
+ * single-dataset hosts or URL-selected datasets open directly into analysis.
  */
 export function DatasetWorkbench(input: DatasetWorkbenchProps) {
+  const hostedEngine = useEngine(input.engine);
   return (
-    <StartingWords engine={input.engine}>
-      <DatasetWorkbenchSurface {...input} />
+    <StartingWords engine={hostedEngine}>
+      <DatasetWorkbenchSurface {...input} engine={hostedEngine} />
     </StartingWords>
   );
 }
@@ -94,21 +102,90 @@ function DatasetWorkbenchSurface({
   datasets: served,
   datasetId,
   onDatasetChange,
+  defaultView = 'plaza',
+  onBackToPlaza,
+  favoritesStorageKey,
   className,
   ...workbench
 }: DatasetWorkbenchProps) {
   const { datasets, error, refresh } = served;
   const loading = served.status === 'loading';
   const messages = useViewMessages(workbench.messages, workbench.locale);
-  const labelId = useId();
   const [own, setOwn] = useState<string | null>(null);
-  const asked = datasetId === undefined ? own : datasetId;
-  const open =
-    datasets.find(({ id }) => id === asked)?.id ?? datasets[0]?.id ?? null;
+  const [inPlaza, setInPlaza] = useState<boolean>(false);
+  const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const [prevDatasetId, setPrevDatasetId] = useState(datasetId);
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  if (datasetId !== prevDatasetId) {
+    setPrevDatasetId(datasetId);
+    setDismissedId(null);
+  }
+
+  const controlled = datasetId !== undefined;
+  const asked = controlled ? datasetId : own;
+  const matched = asked ? datasets.find(({ id }) => id === asked) : undefined;
+  const multi = datasets.length > 1;
+
+  // Decide whether to render Data Plaza or open a dataset directly:
+  // - Explicit valid datasetId opens that dataset (unless the user navigated back to Plaza).
+  // - Single dataset opens directly without an extra Plaza step.
+  // - Multiple datasets with no valid active dataset open Plaza when defaultView === 'plaza'.
+  const showPlaza =
+    multi &&
+    ((defaultView === 'plaza' && !matched) ||
+      (!controlled && inPlaza) ||
+      (controlled && matched !== undefined && dismissedId === matched.id));
+
+  const open = showPlaza ? null : (matched?.id ?? datasets[0]?.id ?? null);
+  const activeDataset = open
+    ? (datasets.find(item => item.id === open) ?? null)
+    : null;
+
   const pick = (id: string) => {
-    if (datasetId === undefined) setOwn(id);
+    if (!controlled) setOwn(id);
+    setInPlaza(false);
+    setDismissedId(null);
+    setGuideOpen(false);
     onDatasetChange?.(id);
   };
+
+  const backToPlaza = () => {
+    setGuideOpen(false);
+    if (!controlled) {
+      setOwn(null);
+      setInPlaza(true);
+    } else if (matched) {
+      setDismissedId(matched.id);
+    }
+    onBackToPlaza?.();
+  };
+
+  if (showPlaza) {
+    return (
+      <div
+        data-slot="dataset-workbench"
+        className={cn(
+          'fve:flex fve:min-h-0 fve:flex-1 fve:flex-col',
+          className,
+        )}
+      >
+        <DatasetPlaza
+          datasets={served}
+          engine={workbench.engine}
+          onSelect={pick}
+          favoritesStorageKey={favoritesStorageKey}
+          colorMode={workbench.colorMode}
+          preset={workbench.preset}
+          density={workbench.density}
+          tokens={workbench.tokens}
+          messages={workbench.messages}
+          locale={workbench.locale}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       data-slot="dataset-workbench"
@@ -123,49 +200,61 @@ function DatasetWorkbenchSurface({
         messages={workbench.messages}
         locale={workbench.locale}
       >
-        <div className="fve:flex fve:items-center fve:gap-2 fve:border-b fve:px-3 fve:py-2">
-          <span id={labelId} className="fve:text-sm fve:text-muted-foreground">
-            {messages.label('label.dataset.picker')}
-          </span>
-          <Select
-            items={datasets.map(dataset => ({
-              value: dataset.id,
-              label: nameOf(dataset, messages.say),
-            }))}
-            value={open}
-            disabled={datasets.length === 0}
-            onValueChange={value => {
-              const next = datasets.find(({ id }) => id === value);
-              if (next) pick(next.id);
-            }}
-          >
-            <SelectTrigger size="sm" aria-labelledby={labelId}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {datasets.map(dataset => (
-                  <SelectItem key={dataset.id} value={dataset.id}>
-                    {nameOf(dataset, messages.say)}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {loading && (
-            <Spinner aria-label={messages.label('label.dataset.loading')} />
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={messages.label('label.dataset.refresh')}
-            title={messages.label('label.dataset.refresh')}
-            disabled={loading}
-            onClick={refresh}
-          >
-            <RefreshCwIcon />
-          </Button>
+        <div
+          data-slot="dataset-workbench-bar"
+          className="fve:flex fve:flex-wrap fve:items-center fve:justify-between fve:gap-2 fve:border-b fve:px-3 fve:py-1.5"
+        >
+          <div className="fve:flex fve:min-w-0 fve:items-center fve:gap-2">
+            {multi && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={backToPlaza}
+                data-slot="dataset-back-to-plaza"
+              >
+                <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+                {messages.label('label.dataset.plaza.back')}
+              </Button>
+            )}
+            <DatasetSwitcher
+              datasets={datasets}
+              value={open}
+              engine={workbench.engine}
+              loading={loading}
+              onSelect={pick}
+              onRefresh={refresh}
+            />
+            {loading && (
+              <Spinner aria-label={messages.label('label.dataset.loading')} />
+            )}
+          </div>
+
+          <div className="fve:flex fve:items-center fve:gap-1">
+            {activeDataset && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setGuideOpen(true)}
+                data-slot="dataset-open-guide"
+              >
+                <BookOpenIcon data-icon="inline-start" aria-hidden="true" />
+                {messages.label('label.dataset.plaza.guide')}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={messages.label('label.dataset.refresh')}
+              title={messages.label('label.dataset.refresh')}
+              disabled={loading}
+              onClick={refresh}
+            >
+              <RefreshCwIcon aria-hidden="true" />
+            </Button>
+          </div>
         </div>
         {/* Said above whatever was read before, which stays open. */}
         {error && (
@@ -175,6 +264,15 @@ function DatasetWorkbenchSurface({
             </Alert>
           </div>
         )}
+        <DatasetFieldGuide
+          dataset={guideOpen ? activeDataset : null}
+          definition={
+            activeDataset
+              ? datasetDefinitionOf(workbench.engine, activeDataset.id)
+              : undefined
+          }
+          onOpenChange={setGuideOpen}
+        />
       </ViewSurface>
       {open === null ? (
         // Nothing read yet is not "none served": the failure above says why.
@@ -189,7 +287,7 @@ function DatasetWorkbenchSurface({
             <Empty data-slot="dataset-empty">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
-                  <DatabaseIcon />
+                  <DatabaseIcon aria-hidden="true" />
                 </EmptyMedia>
                 <EmptyTitle>{messages.label('label.dataset.none')}</EmptyTitle>
                 <EmptyDescription>

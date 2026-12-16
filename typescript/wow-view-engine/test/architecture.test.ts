@@ -213,6 +213,7 @@ const UI_KIT = 'kit';
 const UI_ROOT: readonly string[] = [
   'DashboardWorkbench.tsx',
   'DataWorkbench.tsx',
+  'DatasetPlaza.tsx',
   'DatasetWorkbench.tsx',
   'EmbeddedDashboard.tsx',
   'EmbeddedView.tsx',

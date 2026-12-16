@@ -193,6 +193,13 @@ function buildField(
   if (numeric) field.numeric = numeric;
   const duration = durationOf(described.semantic);
   if (duration) field.duration = duration;
+  const rawDescription =
+    typeof described.description === 'string'
+      ? described.description.trim()
+      : '';
+  if (rawDescription && rawDescription !== field.label) {
+    field.description = rawDescription;
+  }
   const reference = referenceOf(described.semantic);
   if (reference) field.reference = reference;
   if (described.sensitivity)

@@ -118,6 +118,7 @@ function DiscoveryScene() {
           engine={session.engine}
           datasets={served}
           datasetId={activeDataset}
+          defaultView="dataset"
           onDatasetChange={setActiveDataset}
           {...HOST_LANGUAGE}
         />
@@ -170,6 +171,7 @@ function WordingScene() {
           engine={session.engine}
           datasets={served}
           datasetId={activeDataset}
+          defaultView="dataset"
           onDatasetChange={setActiveDataset}
           defaultSidebarOpen
           {...HOST_LANGUAGE}
@@ -345,11 +347,30 @@ function CrossDatasetScene() {
   );
 }
 
-type Scene = 'discovery' | 'wording' | 'cross-dataset';
+/**
+ * Story 4: Standalone `DatasetWorkbench` Data Plaza + searchable Switcher under
+ * `<ViewHost locale="zh-CN">` (without passing `messages={zhCN}`), verifying
+ * 100% Chinese localization, zero developer IDs, and non-overlapping popover layout.
+ */
+function PlazaWorkbenchScene() {
+  const [session] = useState(() => createDiscoverySession());
+  useEffect(() => () => session.dispose(), [session]);
+  const served = useDatasets(session.resources);
+  return (
+    <ViewHost engine={session.engine} locale="zh-CN">
+      <div className="host:flex host:h-full host:min-h-0 host:min-w-0 host:flex-col">
+        <DatasetWorkbench datasets={served} />
+      </div>
+    </ViewHost>
+  );
+}
+
+type Scene = 'discovery' | 'wording' | 'cross-dataset' | 'plaza';
 
 function DatasetIntegrationDemo({ scene }: { scene: Scene }) {
   if (scene === 'wording') return <WordingScene />;
   if (scene === 'cross-dataset') return <CrossDatasetScene />;
+  if (scene === 'plaza') return <PlazaWorkbenchScene />;
   return <DiscoveryScene />;
 }
 
@@ -418,4 +439,12 @@ export const WordingAndOverrides: Story = {
 export const CrossDatasetDashboard: Story = {
   name: '多目录与跨数据集仪表盘',
   args: { scene: 'cross-dataset' },
+};
+
+/**
+ * 独立工作台数据广场与可搜索切换器：仅设 `locale="zh-CN"` 即自动全中文、零技术 ID。
+ */
+export const DatasetPlazaWorkbench: Story = {
+  name: '数据广场与工作台切换器',
+  args: { scene: 'plaza' },
 };

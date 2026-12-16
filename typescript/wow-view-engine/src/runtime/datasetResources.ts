@@ -34,6 +34,8 @@ export interface DatasetDirectoryEntry {
   context: string;
   dataset: string;
   title?: string;
+  description?: string;
+  tags?: readonly string[];
   version?: string;
 }
 

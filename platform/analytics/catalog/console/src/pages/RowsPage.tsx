@@ -68,6 +68,7 @@ export default function RowsPage() {
               // It says while they are read, and why a read failed.
               datasets={served}
               datasetId={params.get(DATASET_PARAM)}
+              defaultView="dataset"
               onDatasetChange={onDatasetChange}
               instanceId={params.get(VIEW_PARAM)}
               onInstanceChange={onInstanceChange}

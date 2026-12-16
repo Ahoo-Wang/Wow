@@ -84,6 +84,7 @@ export function ExplorePage() {
         <DatasetWorkbench
           datasets={datasetsState}
           datasetId={datasetId}
+          defaultView="dataset"
           onDatasetChange={handleDatasetChange}
           instanceId={instanceId}
           onInstanceChange={handleInstanceChange}

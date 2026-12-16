@@ -32,8 +32,27 @@ import {
   type MessageKey,
   type ViewMessages,
 } from './messages.js';
+import { zhCN } from '../messages/zh-CN.js';
 
 const MessagesContext = createContext<ViewMessages>(defaultMessages);
+/** Whether an ancestor provider explicitly supplied a `messages` map. */
+const ExplicitMessagesContext = createContext(false);
+
+function builtInMessagesForLocale(
+  locale: string | undefined,
+): ViewMessages | undefined {
+  if (!locale) return undefined;
+  return /^zh(?:[-_]|$)/i.test(locale.trim()) ? zhCN : undefined;
+}
+
+function resolveBaseMessages(
+  inherited: ViewMessages,
+  explicit: boolean,
+  locale: string | undefined,
+): ViewMessages {
+  if (explicit || locale === undefined) return inherited;
+  return builtInMessagesForLocale(locale) ?? defaultMessages;
+}
 
 /**
  * The words the engine on hand was built with (`ViewEngineOptions.text`):
@@ -101,14 +120,20 @@ export function MessagesProvider({
   locale,
   children,
 }: MessagesProviderProps) {
-  const merged = useMerged(useMessages(), messages);
+  const outerExplicit = useContext(ExplicitMessagesContext);
+  const base = resolveBaseMessages(useMessages(), outerExplicit, locale);
+  const merged = useMerged(base, messages);
   const inherited = useContext(LocaleContext);
   return (
-    <MessagesContext.Provider value={merged}>
-      <LocaleContext.Provider value={locale ?? inherited}>
-        {children}
-      </LocaleContext.Provider>
-    </MessagesContext.Provider>
+    <ExplicitMessagesContext.Provider
+      value={outerExplicit || messages !== undefined}
+    >
+      <MessagesContext.Provider value={merged}>
+        <LocaleContext.Provider value={locale ?? inherited}>
+          {children}
+        </LocaleContext.Provider>
+      </MessagesContext.Provider>
+    </ExplicitMessagesContext.Provider>
   );
 }
 
@@ -121,8 +146,13 @@ function useMessages(): ViewMessages {
  * `MessagesProvider` given them would hand its children: what
  * `ViewHost` says a definition's keys in.
  */
-export function useMergedMessages(messages?: ViewMessages): ViewMessages {
-  return useMerged(useMessages(), messages);
+export function useMergedMessages(
+  messages?: ViewMessages,
+  locale?: string,
+): ViewMessages {
+  const outerExplicit = useContext(ExplicitMessagesContext);
+  const base = resolveBaseMessages(useMessages(), outerExplicit, locale);
+  return useMerged(base, messages);
 }
 
 /** A definition's words as they are shown; see `useSay`. */
@@ -312,7 +342,7 @@ export type SayWith = (
  * the surface whose provider holds the host's words.
  */
 export function useSayWith(messages?: ViewMessages, locale?: string): SayWith {
-  const merged = useMerged(useMessages(), messages);
+  const merged = useMergedMessages(messages, locale);
   const inherited = useContext(LocaleContext);
   const language = locale ?? inherited;
   const start = useContext(StartingWordsContext);
@@ -351,7 +381,7 @@ export function useViewMessages(
   messages?: ViewMessages,
   locale?: string,
 ): MessageFormatters {
-  const merged = useMerged(useMessages(), messages);
+  const merged = useMergedMessages(messages, locale);
   const inherited = useContext(LocaleContext);
   const start = useContext(StartingWordsContext);
   const language = locale ?? inherited;
