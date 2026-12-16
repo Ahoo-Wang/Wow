@@ -99,12 +99,19 @@ class PooledClusterChannelTest {
     fun `pooled channel sustains 256 concurrent in-flight forwards to one peer without an 84-stream stall`(): Unit =
         runBlocking {
             val total = 256
+            val waveSize = 64
+            val waveCount = total / waveSize
             val inFlight = AtomicInteger()
             val peak = AtomicInteger()
+            val waveReached = List(waveCount) { CompletableDeferred<Unit>() }
             val gate = CompletableDeferred<Unit>()
             val handler = ClusterChannelHandler { request ->
                 val current = inFlight.incrementAndGet()
                 peak.accumulateAndGet(current, ::maxOf)
+                val completedWave = current / waveSize - 1
+                if (current % waveSize == 0 && completedWave in waveReached.indices) {
+                    waveReached[completedWave].complete(Unit)
+                }
                 if (current >= total) {
                     gate.complete(Unit)
                 }
@@ -120,9 +127,17 @@ class PooledClusterChannelTest {
             channel.connect(address)
             channel.isConnected(address).assert().isTrue()
 
-            val replies = (1..total).map { n ->
-                async { channel.forward(address, forwardCommand("c-$n")) }
-            }.awaitAll()
+            // Open connections in waves below OS somaxconn (128 on macOS / default containers) while keeping every
+            // wave parked at `gate`, so all 256 forwards stay genuinely in flight concurrently without SYN overflow.
+            val jobs = (0 until waveCount).flatMap { wave ->
+                val start = wave * waveSize + 1
+                val batch = (start until start + waveSize).map { n ->
+                    async { channel.forward(address, forwardCommand("c-$n")) }
+                }
+                waveReached[wave].await()
+                batch
+            }
+            val replies = jobs.awaitAll()
 
             // All 256 forwards were genuinely in flight concurrently on the peer (well past the old 84-stream wall).
             peak.get().assert().isEqualTo(total)

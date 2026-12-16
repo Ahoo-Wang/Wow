@@ -64,7 +64,7 @@ import kotlin.time.Duration.Companion.seconds
  * [unsent][ClusterChannelException.unsent] too, so the sender runs the command itself, and logged as a warning.
  */
 @InternalWowApi
-class HttpClusterChannel private constructor(
+class HttpClusterChannel internal constructor(
     private val transport: ClusterTransport,
     private val clock: () -> Long,
     private val connectTimeout: Duration,
@@ -170,18 +170,8 @@ class HttpClusterChannel private constructor(
         }
     }
 
-    private fun open(address: String, peer: PeerEndpoints, now: Long): ConnectionEntry {
-        val future = transport.open(peer, connectTimeout)
-        val entry = ConnectionEntry(future, now)
-        future.whenComplete { _, failure ->
-            if (failure != null) {
-                connections.remove(address, entry)
-            } else {
-                entry.connected = true
-            }
-        }
-        return entry
-    }
+    private fun open(address: String, peer: PeerEndpoints, now: Long): ConnectionEntry =
+        ConnectionEntry(transport.open(peer, connectTimeout), now) { connections.remove(address, it) }
 
     private fun peerEndpoints(address: String): PeerEndpoints =
         endpoints[address] ?: endpoints.computeIfAbsent(address, ::PeerEndpoints)
@@ -258,9 +248,24 @@ class HttpClusterChannel private constructor(
         }
     }
 
-    private class ConnectionEntry(val future: CompletableFuture<*>, @Volatile var lastUsed: Long) {
+    private class ConnectionEntry(
+        raw: CompletableFuture<*>,
+        @Volatile var lastUsed: Long,
+        onFailure: (ConnectionEntry) -> Unit,
+    ) {
         @Volatile
         var connected: Boolean = false
+
+        // Awaiting this dependent stage instead of `raw` guarantees `connected = true` (or eviction on failure)
+        // happens-before any caller resuming from `connect` via `future.copy().await()`, regardless of
+        // CompletableFuture's LIFO completion stack order.
+        val future: CompletableFuture<*> = raw.whenComplete { _, failure ->
+            if (failure != null) {
+                onFailure(this)
+            } else {
+                connected = true
+            }
+        }
     }
 
     private class StreamPool(val semaphore: Semaphore, @Volatile var lastUsed: Long) {
