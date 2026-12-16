@@ -262,16 +262,11 @@ internal object DatasetBinder {
             }
             if (join.on.isEmpty()) problems += "$what has no key."
             val keys = join.on.mapNotNull { key ->
-                val left = ref(key.left, joined, "$what", checkDeclared = false)
-                val right = ref(key.right, setOf(join.alias), "$what", checkDeclared = false)
-                val badPath = (left != null && left.path.isNotEmpty() && left.alias !in unnests) ||
-                    (right != null && right.path.isNotEmpty())
+                val left = ref(key.left, joined, what)
+                val right = ref(key.right, setOf(join.alias), what)
                 val badRollupKey = right != null && rollups[right.alias]?.keyByName(right.column) == null &&
                     right.alias in rollups
-                if (badPath) {
-                    problems += "$what keys on ${key.left} = ${key.right}: a key is a whole column."
-                    null
-                } else if (badRollupKey) {
+                if (badRollupKey) {
                     problems += "$what keys on ${key.right}: a rollup join key must be a groupBy key."
                     null
                 } else if (left != null && right != null) {
@@ -606,7 +601,11 @@ internal object DatasetBinder {
         val tenant = keys.any { (left, right) ->
             val before = aliases[left.alias]?.state ?: return@any false
             val leftTenant = rollups[left.alias]?.tenantKeyName() ?: before.tenantColumn
-            !before.tenantless && left.column == leftTenant && right.column == rightTenant
+            !before.tenantless &&
+                left.path.isEmpty() &&
+                right.path.isEmpty() &&
+                left.column == leftTenant &&
+                right.column == rightTenant
         }
         return if (tenant) {
             null

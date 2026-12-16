@@ -144,10 +144,10 @@ class DatasetPublicationIntegrationTest {
             val id = AnalyticsCatalogContext.datasetIdOf("shop", "order_customers")
             val definition = """{"sources":[{"alias":"o","sourceId":"$orders"},{"alias":"c","sourceId":"$customers"}],""" +
                 """"subject":"o","joins":[{"alias":"c","kind":"LEFT","on":[{"left":"o.tenant_id","right":"c.tenant"},""" +
-                """{"left":"o.state.customerId","right":"c.id"}]}],"columns":[{"name":"order_id","from":"o.id"},""" +
+                """{"left":"o.state.undeclaredId","right":"c.id"}]}],"columns":[{"name":"order_id","from":"o.id"},""" +
                 """{"name":"order_phone","from":"o.state.phone"},{"name":"customer","from":"c.name"},""" +
                 """{"name":"customer_phone","from":"c.phone"}],"identity":"order_id"}"""
-            // A join key is a whole column: a value inside the state is refused.
+            // An undeclared JSON sub-path join key on a Wow source is refused.
             node.datasetCommand(
                 id,
                 "draft-dataset",
@@ -155,7 +155,7 @@ class DatasetPublicationIntegrationTest {
                 Who.EDITOR,
             ).assertProblem(BAD_REQUEST, "analytics.catalog.definition-invalid")
             val keyed = definition.replace(
-                """{"left":"o.state.customerId","right":"c.id"}""",
+                """{"left":"o.state.undeclaredId","right":"c.id"}""",
                 """{"left":"o.owner_id","right":"c.id"}""",
             )
             // An undeclared sub-path of the Wow source's JSON column is refused (#7829).

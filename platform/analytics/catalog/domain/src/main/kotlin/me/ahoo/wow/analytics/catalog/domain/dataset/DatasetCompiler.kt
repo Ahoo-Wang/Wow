@@ -186,7 +186,7 @@ object DatasetCompiler {
                 append(" ON ")
                 append(
                     join.on.joinToString(" AND ") { (left, right) ->
-                        "${expression(left, dataset)} = ${ref(right)}"
+                        "${expression(left, dataset)} = ${expression(right, dataset)}"
                     },
                 )
                 appendUnnestsFor(join.source.alias)

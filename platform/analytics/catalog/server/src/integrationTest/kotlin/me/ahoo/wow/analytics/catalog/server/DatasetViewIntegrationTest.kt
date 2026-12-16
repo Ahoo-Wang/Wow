@@ -260,6 +260,156 @@ class DatasetViewIntegrationTest {
         rows[2].hasValue("paid_total").assert().isFalse()
     }
 
+    private fun prepareNestedJoinKeySources(): Map<String, SourceState> {
+        execute(
+            "CREATE TABLE $DATABASE.erp__po__state (aggregate_id String, tenant_id String, version UInt32, state String) " +
+                "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
+        )
+        execute(
+            "CREATE TABLE $DATABASE.erp__supplier__state (aggregate_id String, tenant_id String, version UInt32, state String) " +
+                "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
+        )
+        execute(
+            "CREATE TABLE $DATABASE.erp__invoice__state (aggregate_id String, tenant_id String, version UInt32, state String) " +
+                "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
+        )
+        execute(
+            "INSERT INTO $DATABASE.erp__po__state VALUES " +
+                "('po-1', 't1', 1, '{\"supplierBusinessPartner\":{\"id\":\"sup-old\",\"code\":\"OLD\"}}'), " +
+                "('po-1', 't1', 2, '{\"supplierBusinessPartner\":{\"id\":\"sup-1\",\"code\":\"C1\"}}'), " +
+                "('po-2', 't1', 1, '{\"supplierBusinessPartner\":{\"id\":\"sup-missing\",\"code\":\"NONE\"}}'), " +
+                "('po-3', 't2', 1, '{\"supplierBusinessPartner\":{\"id\":\"sup-1\",\"code\":\"C1\"}}')",
+        )
+        execute(
+            "INSERT INTO $DATABASE.erp__supplier__state VALUES " +
+                "('sup-1', 't1', 1, '{\"name\":\"Acme Sensors\",\"profile\":{\"code\":\"C1\"}}'), " +
+                "('sup-1', 't2', 1, '{\"name\":\"Other Tenant Supplier\",\"profile\":{\"code\":\"C1\"}}')",
+        )
+        execute(
+            "INSERT INTO $DATABASE.erp__invoice__state VALUES " +
+                "('inv-1', 't1', 1, '{\"purchaseOrder\":{\"id\":\"po-1\"},\"amount\":\"120.00\"}'), " +
+                "('inv-2', 't2', 1, '{\"purchaseOrder\":{\"id\":\"po-1\"},\"amount\":\"999.00\"}')",
+        )
+        val poId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "erp__po__state")
+        val supId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "erp__supplier__state")
+        val invId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "erp__invoice__state")
+        return mapOf(
+            poId to wowNestedSource(
+                table = "erp__po__state",
+                aggregate = "po",
+                declaredPaths = listOf(
+                    "state.supplierBusinessPartner",
+                    "state.supplierBusinessPartner.id",
+                    "state.supplierBusinessPartner.code",
+                ),
+            ),
+            supId to wowNestedSource(
+                table = "erp__supplier__state",
+                aggregate = "supplier",
+                declaredPaths = listOf("state.name", "state.profile", "state.profile.code"),
+            ),
+            invId to wowNestedSource(
+                table = "erp__invoice__state",
+                aggregate = "invoice",
+                declaredPaths = listOf("state.purchaseOrder", "state.purchaseOrder.id", "state.amount"),
+            ),
+        )
+    }
+
+    private fun wowNestedSource(table: String, aggregate: String, declaredPaths: List<String>): SourceState =
+        SourceState().apply {
+            onSourcing(
+                WowEnrichmentAdopted(
+                    connection = "warehouse",
+                    engine = "clickhouse",
+                    database = DATABASE,
+                    table = table,
+                    tableUuid = "u-$aggregate",
+                    tableEngine = "ReplacingMergeTree",
+                    columns = listOf(
+                        SourceColumn("aggregate_id", "String"),
+                        SourceColumn("tenant_id", "String"),
+                        SourceColumn("version", "UInt32"),
+                        SourceColumn("state", "String"),
+                    ),
+                    enrichment = WowEnrichment("erp-service", "erp", aggregate, "state", "TENANT", "f", "w", "t", access = "default"),
+                    tenantColumn = "tenant_id",
+                    sensitivity = emptyList(),
+                    declaredPaths = declaredPaths,
+                ),
+            )
+        }
+
+    private fun nestedJoinKeyDefinition(): DatasetDefinition {
+        val poId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "erp__po__state")
+        val supId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "erp__supplier__state")
+        val invId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "erp__invoice__state")
+        return DatasetDefinition(
+            sources = listOf(
+                DatasetSource("po", poId),
+                DatasetSource("sup", supId),
+                DatasetSource("inv", invId),
+            ),
+            subject = "po",
+            joins = listOf(
+                DatasetJoin(
+                    alias = "sup",
+                    kind = DatasetJoinKind.LEFT,
+                    on = listOf(
+                        DatasetJoinKey("po.tenant_id", "sup.tenant_id"),
+                        DatasetJoinKey("po.state.supplierBusinessPartner.id", "sup.aggregate_id"),
+                        DatasetJoinKey("po.state.supplierBusinessPartner.code", "sup.state.profile.code"),
+                    ),
+                ),
+                DatasetJoin(
+                    alias = "inv",
+                    kind = DatasetJoinKind.LEFT,
+                    on = listOf(
+                        DatasetJoinKey("po.tenant_id", "inv.tenant_id"),
+                        DatasetJoinKey("po.aggregate_id", "inv.state.purchaseOrder.id"),
+                    ),
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("po_id", from = "po.aggregate_id"),
+                DatasetColumn("supplier_id", from = "sup.aggregate_id"),
+                DatasetColumn("supplier_name", from = "sup.state.name"),
+                DatasetColumn("invoice_id", from = "inv.aggregate_id"),
+                DatasetColumn("invoice_amount", from = "inv.state.amount"),
+            ),
+            identity = "po_id",
+        )
+    }
+
+    @Test
+    fun `compiled views with nested JSON sub-path join keys on left, right, and both sides execute on ClickHouse`() {
+        val sources = prepareNestedJoinKeySources()
+        val compiled = DatasetCompiler.compile(nestedJoinKeyDefinition(), sources, "erp", "po_supplier_invoice", 1)
+            as DatasetCompilation.Compiled
+        execute(compiled.artifact.ddl)
+        val rows = client.queryAll(
+            "SELECT tenant_id, po_id, supplier_id, supplier_name, invoice_id, invoice_amount " +
+                "FROM ${compiled.artifact.database}.${compiled.artifact.view} ORDER BY tenant_id, po_id",
+        )
+        rows.assert().hasSize(3)
+        // t1 / po-1: latest ReplacingMergeTree version matches t1 supplier and t1 invoice (never t2).
+        rows[0].getString("tenant_id").assert().isEqualTo("t1")
+        rows[0].getString("po_id").assert().isEqualTo("po-1")
+        rows[0].getString("supplier_id").assert().isEqualTo("sup-1")
+        rows[0].getString("supplier_name").assert().isEqualTo("Acme Sensors")
+        rows[0].getString("invoice_id").assert().isEqualTo("inv-1")
+        rows[0].getString("invoice_amount").assert().isEqualTo("120.00")
+        // t1 / po-2: unmatched supplier and invoice stay NULL under join_use_nulls = 1.
+        rows[1].getString("po_id").assert().isEqualTo("po-2")
+        rows[1].hasValue("supplier_id").assert().isFalse()
+        rows[1].hasValue("invoice_id").assert().isFalse()
+        // t2 / po-3: tenant isolation pairs only t2's supplier and no t1 invoice.
+        rows[2].getString("tenant_id").assert().isEqualTo("t2")
+        rows[2].getString("po_id").assert().isEqualTo("po-3")
+        rows[2].getString("supplier_name").assert().isEqualTo("Other Tenant Supplier")
+        rows[2].hasValue("invoice_id").assert().isFalse()
+    }
+
     private companion object {
         const val DATABASE = "wow_dataset_it"
         val MEMBERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__member__state")
