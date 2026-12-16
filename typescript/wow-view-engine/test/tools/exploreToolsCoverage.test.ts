@@ -470,7 +470,7 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     )) as ToolJsonObject;
     expect(recCsv.ok).toBe(true);
     const preview = recCsv.preview as string[];
-    expect(preview.some(line => line.includes('true'))).toBe(true);
+    expect(preview.some(line => line.includes('Yes'))).toBe(true);
     expect(preview.some(line => line.includes('nested'))).toBe(true);
     unregEmptyRec();
     engine.close(emptyRec);

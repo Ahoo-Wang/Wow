@@ -70,6 +70,7 @@ function validateOptionValue(
   field: FormFieldDescriptor,
   value: ToolJsonValue,
 ): boolean {
+  if (value === null) return !field.required;
   if (!field.options || field.options.length === 0) return true;
   if (field.type === 'multi_enum') {
     if (!Array.isArray(value)) return false;
@@ -82,6 +83,70 @@ function validateOptionValue(
   return field.options.some(
     option => !option.disabled && Object.is(option.value, value),
   );
+}
+
+function formatInvalidOptionMessage(
+  path: string,
+  field: FormFieldDescriptor,
+  value: ToolJsonValue,
+): string {
+  const selectable = (field.options ?? [])
+    .filter(option => !option.disabled)
+    .map(option => JSON.stringify(option.value));
+  const allowedSuffix =
+    selectable.length > 0
+      ? ` Allowed values: ${selectable.slice(0, 15).join(', ')}${selectable.length > 15 ? ', ...' : ''}${!field.required ? ' (or null to clear)' : ''}.`
+      : '';
+  if (value === null && field.required) {
+    return `Required field "${path}" cannot be cleared with null.${allowedSuffix}`;
+  }
+  return `Value for "${path}" is not among the field's selectable options.${allowedSuffix}`;
+}
+
+function filterAcceptedLabels(
+  rawLabels: unknown,
+  acceptedValues: Readonly<Record<string, ToolJsonValue>>,
+): Record<string, string | readonly string[]> | undefined {
+  if (!isRecordObject(rawLabels)) return undefined;
+  const acceptedLabels: Record<string, string | readonly string[]> = {};
+  for (const [path, label] of Object.entries(rawLabels)) {
+    if (Object.prototype.hasOwnProperty.call(acceptedValues, path)) {
+      acceptedLabels[path] = label as string | readonly string[];
+    }
+  }
+  return Object.keys(acceptedLabels).length > 0 ? acceptedLabels : undefined;
+}
+
+function buildPrefillFeedback(
+  allSkipped: FormPrefillResult['skipped'],
+  allRejected: FormPrefillResult['rejected'],
+): { readonly warnings?: readonly string[]; readonly hint?: string } {
+  const warnings: string[] = [];
+  if (allRejected.length > 0) {
+    warnings.push(
+      `Rejected ${allRejected.length} field(s): ${allRejected.map(entry => `${entry.path} (${entry.reason})`).join(', ')}.`,
+    );
+  }
+  if (allSkipped.length > 0) {
+    warnings.push(
+      `Skipped ${allSkipped.length} field(s): ${allSkipped.map(entry => `${entry.path} (${entry.reason})`).join(', ')}.`,
+    );
+  }
+  const hintParts: string[] = [];
+  if (allRejected.length > 0) {
+    hintParts.push(
+      'Call form_inspect to verify editable fields, options, and non-sensitive paths before retrying rejected fields.',
+    );
+  }
+  if (allSkipped.some(entry => entry.reason === 'user_dirty')) {
+    hintParts.push(
+      'Pass overwriteDirty: true to overwrite user-edited dirty fields if intended.',
+    );
+  }
+  return {
+    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(hintParts.length > 0 ? { hint: hintParts.join(' ') } : {}),
+  };
 }
 
 /** Creates the `form_prefill` draft tool that fills form fields safely without ever submitting. */
@@ -225,23 +290,21 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
           preRejected.push({
             path,
             reason: 'invalid_option',
-            message: `Value for "${path}" is not among the field's selectable options.`,
+            message: formatInvalidOptionMessage(path, field, val),
           });
           continue;
         }
         acceptedValues[path] = val;
       }
 
-      const labelsArg = isRecordObject(args.labels)
-        ? (args.labels as Readonly<Record<string, string | readonly string[]>>)
-        : undefined;
+      const filteredLabels = filterAcceptedLabels(args.labels, acceptedValues);
 
       let result: FormPrefillResult;
       if (Object.keys(acceptedValues).length > 0) {
         result = await handle.prefill(
           {
             values: acceptedValues,
-            ...(labelsArg ? { labels: labelsArg } : {}),
+            ...(filteredLabels ? { labels: filteredLabels } : {}),
           },
           {
             overwriteDirty,
@@ -261,17 +324,22 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
         };
       }
 
+      const allSkipped = [...preSkipped, ...result.skipped];
+      const allRejected = [...preRejected, ...result.rejected];
+      const feedback = buildPrefillFeedback(allSkipped, allRejected);
+
       return toToolJsonObject({
         ok: true,
         formId: snap.formId,
         submitted: false,
         applied: result.applied,
-        skipped: [...preSkipped, ...result.skipped],
-        rejected: [...preRejected, ...result.rejected],
+        skipped: allSkipped,
+        rejected: allRejected,
         valid: result.valid,
         dirtyFields: result.dirtyFields,
         fieldErrors: result.fieldErrors,
         formErrors: result.formErrors,
+        ...feedback,
       });
     },
   };

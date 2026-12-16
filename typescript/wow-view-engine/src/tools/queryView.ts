@@ -42,6 +42,11 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'string',
       description: 'Switch to a saved or system preset view ID.',
     },
+    forceDiscardDirty: {
+      type: 'boolean',
+      description:
+        'When switching views via presetId, discard unsaved draft changes if true (defaults to false).',
+    },
     reset: {
       type: 'boolean',
       description: 'Revert view draft to its saved baseline.',
@@ -256,7 +261,9 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
             `Surface "${binding.targetId}" does not support switching views.`,
           );
         }
-        const switched = await binding.switchView(args.presetId);
+        const switched = await binding.switchView(args.presetId, {
+          forceDiscardDirty: args.forceDiscardDirty === true,
+        });
         if (!switched.ok) {
           const code =
             switched.blockedBy === 'dirty'
@@ -266,6 +273,11 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
                 : 'refused';
           return toolError(code, switched.message, {
             blockedBy: switched.blockedBy,
+            ...(switched.blockedBy === 'dirty'
+              ? {
+                  hint: 'Pass forceDiscardDirty: true to switch views and discard unsaved draft changes.',
+                }
+              : {}),
           });
         }
         return resolveJsonText(
@@ -308,6 +320,31 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         binding.kind === 'record'
           ? await handleRecordQuery(binding, args, ctx.signal)
           : await handleAnalysisQuery(binding, args, ctx.signal);
+      if (result.ok === true) {
+        const warnings: string[] = [];
+        if (result.queryStatus === 'error') {
+          const errCode =
+            typeof result.queryError === 'string'
+              ? result.queryError
+              : 'unknown';
+          warnings.push(
+            `Query execution ended with status "error" (code: ${errCode}). Inspect the error or simplify filters/configuration before retrying.`,
+          );
+        }
+        const refusedScope = binding.runtime.refusedScopeFilter;
+        if (refusedScope.length > 0) {
+          const codes = refusedScope.map(item => item.code).join(', ');
+          warnings.push(
+            `Host scopeFilter was refused (${codes}); results are not narrowed by the refused host scope.`,
+          );
+        }
+        if (warnings.length > 0) {
+          return resolveJsonText(
+            toToolJsonObject({ ...result, warnings }),
+            resolver,
+          );
+        }
+      }
       return resolveJsonText(result, resolver);
     },
   };

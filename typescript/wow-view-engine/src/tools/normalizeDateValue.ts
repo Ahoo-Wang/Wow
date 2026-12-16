@@ -33,6 +33,14 @@ const ISSUE_HINTS: Readonly<Record<string, string>> = {
     'Use a DateTimeFilterValue object, e.g. { "type": "absolute", "from": "2026-09-17T00:00:00Z", "to": "2026-09-18T23:59:59Z" }, { "type": "relative", "amount": 7, "unit": "day", "direction": "past" }, or { "type": "preset", "preset": "lastMonth" }.',
   'filter.value.unparsable-date':
     'Provide a valid ISO-8601 date or timestamp in { "type": "absolute", "from": "2026-09-17T00:00:00Z", "to": "2026-09-18T23:59:59Z" }.',
+  'filter.value.expected-duration':
+    'Operator "expression" compares elapsed time between two time fields using DurationFilterValue: { "from": "<timeField>", "comparison": "gt", "value": 30, "unit": "day" } (units: "second" | "minute" | "hour" | "day"; comparisons: "gt" | "gte" | "lt" | "lte" | "eq" | "ne"). To filter a single date/datetime field by a time range, use operator "between" (or "gte"/"lte") with DateTimeFilterValue: { "type": "relative", "amount": 30, "unit": "day", "direction": "past" }, { "type": "preset", "preset": "lastMonth" }, or { "type": "absolute", "from": "2026-09-17T00:00:00Z", "to": "2026-09-18T23:59:59Z" }.',
+  'filter.value.duration-same-time':
+    'DurationFilterValue.from must name a different date/datetime field from the target field. To filter a single time field by a date range, use operator "between" (or "gte"/"lte") with DateTimeFilterValue.',
+  'filter.value.duration-from-unknown':
+    'DurationFilterValue.from must name an existing date/datetime field declared in the view definition (check view_inspect).',
+  'filter.value.duration-from-not-time':
+    'DurationFilterValue.from must reference a field whose kind is "date" or "datetime".',
   'filter.field.unknown':
     'Check the active view definition fields (via view_inspect or catalog_discover) and use only declared logical field names.',
   'config.filter.invalid':
