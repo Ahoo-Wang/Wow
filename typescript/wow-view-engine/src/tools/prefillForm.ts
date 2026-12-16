@@ -21,7 +21,12 @@ import type {
   FormPrefillResult,
   ViewToolRegistry,
 } from './types.js';
-import { isSensitiveFormField } from './redact.js';
+import {
+  findSensitiveNestedPaths,
+  isFormPathDeclaredSensitive,
+  isSensitiveFormField,
+  isSensitivePrefillPathTarget,
+} from './redact.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
 
 const FORM_PREFILL_SCHEMA: ToolSchemaObject = {
@@ -137,6 +142,21 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
       for (const [path, val] of Object.entries(rawValues)) {
         const field = fieldsByPath.get(path);
         if (!field) {
+          if (
+            isSensitivePrefillPathTarget(
+              path,
+              snap.fields,
+              val,
+              snap.sensitivePaths,
+            )
+          ) {
+            preRejected.push({
+              path,
+              reason: 'sensitive',
+              message: `Sensitive or secret path "${path}" cannot be prefilled by tools.`,
+            });
+            continue;
+          }
           preRejected.push({
             path,
             reason: 'unknown_path',
@@ -144,11 +164,27 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
           });
           continue;
         }
-        if (isSensitiveFormField(field)) {
+        if (
+          isSensitiveFormField(field) ||
+          isFormPathDeclaredSensitive(field.path, snap.sensitivePaths)
+        ) {
           preRejected.push({
             path,
             reason: 'sensitive',
             message: `Sensitive or secret field "${path}" cannot be prefilled by tools.`,
+          });
+          continue;
+        }
+        const nestedSensitivePaths = findSensitiveNestedPaths(
+          field,
+          val,
+          snap.sensitivePaths,
+        );
+        if (nestedSensitivePaths.length > 0) {
+          preRejected.push({
+            path,
+            reason: 'sensitive',
+            message: `Field "${path}" contains sensitive nested path(s) (${nestedSensitivePaths.join(', ')}) and cannot be prefilled by tools.`,
           });
           continue;
         }

@@ -18,8 +18,13 @@ import type {
 } from '@ahoo-wang/wow-client/dsl';
 import type { ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
-import { hasFormValue, isSensitiveFormField } from './redact.js';
-import { toolError, toToolJson, toToolJsonObject } from './text.js';
+import {
+  hasFormValue,
+  isFormPathDeclaredSensitive,
+  isSensitiveFormField,
+  redactFormValue,
+} from './redact.js';
+import { toolError, toToolJsonObject } from './text.js';
 
 const FORM_INSPECT_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -97,9 +102,15 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
       const fields = snap.fields
         .filter(field => includeHidden || field.visible)
         .map(field => {
-          const sensitive = isSensitiveFormField(field);
+          const sensitive =
+            isSensitiveFormField(field) ||
+            isFormPathDeclaredSensitive(field.path, snap.sensitivePaths);
           const rawValue = snap.values[field.path];
           const hasValue = hasFormValue(rawValue);
+          const nested = sensitive
+            ? undefined
+            : redactFormValue(field, rawValue, snap.sensitivePaths);
+          const redacted = sensitive || nested!.redacted;
           return toToolJsonObject({
             path: field.path,
             label: field.label,
@@ -110,18 +121,26 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
             readOnly: field.readOnly,
             disabled: field.disabled,
             sensitive,
+            sensitivePaths:
+              field.sensitivePaths && field.sensitivePaths.length > 0
+                ? field.sensitivePaths
+                : undefined,
             dirty: dirtySet.has(field.path),
             description: field.description,
             placeholder: field.placeholder,
             constraints: field.constraints,
             options: field.options,
             searchable: field.searchable === true,
-            value: sensitive ? null : toToolJson(rawValue),
-            displayValue: sensitive
+            value: sensitive ? null : nested!.value,
+            displayValue: redacted
               ? null
               : (snap.displayValues?.[field.path] ?? null),
             hasValue,
-            redacted: sensitive,
+            redacted,
+            redactedPaths:
+              nested && nested.redactedPaths.length > 0
+                ? nested.redactedPaths
+                : undefined,
             error: snap.fieldErrors[field.path] ?? null,
           });
         });
@@ -149,6 +168,10 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
             snap.submitBlockedReason === null &&
             snap.requiresManualHandling !== true,
           submitBlockedReason: snap.submitBlockedReason,
+          sensitivePaths:
+            snap.sensitivePaths && snap.sensitivePaths.length > 0
+              ? snap.sensitivePaths
+              : undefined,
           formErrors: snap.formErrors,
         },
         fields,
