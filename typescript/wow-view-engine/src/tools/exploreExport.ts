@@ -27,6 +27,8 @@ import type {
 } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { extractChartInsights } from './insights.js';
+import { normalizeAdHocConfig } from './normalizeConfig.js';
+import { validationIssueHint } from './normalizeDateValue.js';
 import { redactRecordCells } from './redact.js';
 import { resolveText, toolError, toToolJsonObject } from './text.js';
 import { waitForRuntimeQuery } from './wait.js';
@@ -178,7 +180,8 @@ export async function handleOpenAdHoc(
   adHoc: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<ToolJsonObject> {
-  const defId = targetDefinitionId ?? entry?.binding.runtime.definition.id;
+  const activeDefId = entry?.binding.runtime.definition.id;
+  const defId = targetDefinitionId ?? activeDefId;
   if (!defId) {
     return toolError(
       'invalid_arguments',
@@ -192,7 +195,12 @@ export async function handleOpenAdHoc(
       `Data view definition "${defId}" was not found.`,
     );
   }
-  const config = adHoc.config as DataViewConfig;
+  const config = normalizeAdHocConfig(
+    def,
+    engine.limits,
+    adHoc.kind,
+    adHoc.config as Record<string, unknown>,
+  );
   const issues = validateDataConfig(
     { definition: def, kinds: engine.kinds, limits: engine.limits },
     config,
@@ -203,11 +211,15 @@ export async function handleOpenAdHoc(
       'validation_failed',
       'Ad-hoc view config failed validation.',
       {
-        issues: errors.map(found => ({
-          severity: found.severity,
-          code: found.code,
-          path: found.path.join('.'),
-        })),
+        issues: errors.map(found => {
+          const hint = validationIssueHint(found.code);
+          return {
+            severity: found.severity,
+            code: found.code,
+            path: found.path.join('.'),
+            ...(hint ? { hint } : {}),
+          };
+        }),
       },
     );
   }
@@ -217,8 +229,9 @@ export async function handleOpenAdHoc(
       ? adHoc.title.trim()
       : `${def.title} (Ad-hoc)`;
   const showInWorkbench = adHoc.showInWorkbench !== false;
+  const sameDefinition = entry !== null && activeDefId === defId;
 
-  if (showInWorkbench && entry?.binding.explore?.follow) {
+  if (showInWorkbench && sameDefinition && entry.binding.explore?.follow) {
     await entry.binding.explore.follow(config, title, []);
     return toToolJsonObject({
       ok: true,
@@ -246,6 +259,18 @@ export async function handleOpenAdHoc(
       kind: config.kind,
       title,
     });
+  }
+
+  if (showInWorkbench && entry !== null && !sameDefinition) {
+    return toolError(
+      'definition_mismatch',
+      `Active workbench definition "${activeDefId}" does not match targetDefinitionId "${defId}", and no cross-definition navigation bridge is available.`,
+      {
+        activeDefinitionId: activeDefId,
+        targetDefinitionId: defId,
+        hint: `Navigate to a "${defId}" page first, or re-run view_explore(action: "open_ad_hoc") with adHoc.showInWorkbench: false to compute headlessly.`,
+      },
+    );
   }
 
   const runtime = engine.create(defId, {

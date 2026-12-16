@@ -83,8 +83,16 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
       properties: {
         title: { type: 'string', maxLength: 120 },
         kind: { type: 'string', enum: ['record', 'analysis'] },
-        config: { type: 'object' },
-        showInWorkbench: { type: 'boolean' },
+        config: {
+          type: 'object',
+          description:
+            'Partial or complete RecordViewConfig / AnalysisViewConfig (including wow_aggregate visualSuggestion.suggestedAnalysisConfig). Omitted defaults (filter, filterMode: "simple", refresh: { interval: null }, table, sort, limit, chart slots) are filled automatically. filter accepts either a FilterTree ({ op: "and" | "or", children: [{ field, operator, value }] }) or a Wow DSL FilterExpression. On date/datetime fields, values accept DateTimeFilterValue ({ type: "absolute", from, to? } | { type: "relative", amount, unit, direction? } | { type: "preset", preset }) as well as ISO-8601 strings, epoch ms, or [from, to] tuples.',
+        },
+        showInWorkbench: {
+          type: 'boolean',
+          description:
+            'When true (default), displays in the active workbench if targetDefinitionId matches or navigates cross-definition when supported; set false to compute headlessly without altering the active workbench.',
+        },
       },
     },
     navigation: {

@@ -81,7 +81,10 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
             properties: {
               field: { type: 'string' },
               operator: { type: 'string' },
-              value: {},
+              value: {
+                description:
+                  'Condition value. For date/datetime fields, accepts DateTimeFilterValue ({ type: "absolute", from, to? } | { type: "relative", amount, unit, direction? } | { type: "preset", preset }) as well as ISO-8601 strings, epoch ms, or [from, to] tuples.',
+              },
             },
           },
         },
