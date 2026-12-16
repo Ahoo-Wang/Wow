@@ -32,8 +32,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The catalog on a ClickHouse server (decision D241): the tables and views of a database as sources (not its
- * materialized views nor `wow_catalog`), their columns, and the `wow_catalog` rows as the Sink writes them (design
- * 08 §8), its `writer` the inserting account; then the catalog service adopting a Wow table from them.
+ * materialized views, dot-prefixed internal tables nor `wow_catalog`), their columns, and the `wow_catalog` rows as
+ * the Sink writes them (design 08 §8), its `writer` the inserting account; then the catalog service adopting a Wow
+ * table from them.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ClickHouseCatalogIntegrationTest {
@@ -297,6 +298,26 @@ class ClickHouseCatalogIntegrationTest {
                 execute("DROP DATABASE IF EXISTS $db")
             }
         }
+
+    @Test
+    fun `dot-prefixed internal and temporary tables are excluded from tables and table lookups`(): Unit = runBlocking {
+        val dotTables = listOf(".tmp.inner_id.test", ".inner_id.test")
+        try {
+            dotTables.forEach { table ->
+                execute("CREATE TABLE $DATABASE.`$table` (id String) ENGINE = MergeTree ORDER BY id")
+            }
+            catalog.tables(DATABASE).map { it.name }.assert().containsExactly("orders", "orders_view", STATE)
+            dotTables.forEach { table ->
+                catalog.table(DATABASE, table).assert().isNull()
+            }
+            val orders = checkNotNull(catalog.table(DATABASE, "orders"))
+            orders.tableEngine.assert().isEqualTo("MergeTree")
+        } finally {
+            dotTables.forEach { table ->
+                execute("DROP TABLE IF EXISTS $DATABASE.`$table`")
+            }
+        }
+    }
 
     private fun createPreMigrationCatalog(db: String) {
         execute(
