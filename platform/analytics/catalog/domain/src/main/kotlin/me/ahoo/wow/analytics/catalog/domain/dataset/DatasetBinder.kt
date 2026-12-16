@@ -543,13 +543,38 @@ internal object DatasetBinder {
     }
 
     /**
-     * Why the Wow source [id] ([state]) is not one a dataset of the catalog reads: its aggregate's rows are read by
-     * an access policy of its own, or its `wow_catalog` row does not say they are not, and only the service that has
-     * the policy can evaluate it.
+     * Why the governed Wow source [id] ([state]) cannot be bound into a catalog-hosted dataset:
+     * distinguishes missing `wow_catalog.access_attributes` metadata or missing physical `access`/`access_*` columns
+     * from sources without usable row-level policy projection metadata.
      */
     private fun governed(id: String, state: SourceState): String {
         val enrichment = state.enrichment
         val aggregate = enrichment?.let { "${it.context}.${it.aggregate}" } ?: "its aggregate"
+        if (enrichment?.access == POLICY_RULE) {
+            val columnNames = state.columns.mapTo(HashSet()) { it.name }
+            if (enrichment.accessAttributes.isNotEmpty()) {
+                val missing = buildList {
+                    if (ACCESS_COLUMN !in columnNames) add(ACCESS_COLUMN)
+                    enrichment.accessAttributes
+                        .map { "$ACCESS_ATTR_PREFIX${it.name}" }
+                        .filterTo(this) { it !in columnNames }
+                }
+                return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
+                    "$aggregate requires physical columns ${missing.joinToString(", ")}, which are missing from " +
+                    "the ClickHouse table. Sync the owning service's ClickHouse Sink table schema and re-sync the " +
+                    "source in the catalog, or serve this dataset from that service with a dataset file bound to " +
+                    "$aggregate (scope.access)."
+            }
+            val hasPhysicalAccess = ACCESS_COLUMN in columnNames ||
+                columnNames.any { it.startsWith(ACCESS_ATTR_PREFIX) }
+            if (hasPhysicalAccess) {
+                return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
+                    "$aggregate decides its rows and physical access columns exist, but its wow_catalog row has no " +
+                    "access_attributes metadata yet. Upgrade the owning service's ClickHouse Sink so it syncs " +
+                    "wow_catalog.access_attributes and re-sync the source in the catalog, or serve this dataset " +
+                    "from that service with a dataset file bound to $aggregate (scope.access)."
+            }
+        }
         val why = if (enrichment?.access.isNullOrEmpty()) {
             "its wow_catalog row does not say whether an access policy decides the rows of $aggregate, which reads " +
                 "as one does: that service's Sink says so when its node runs the query engine"

@@ -32,6 +32,7 @@ import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
+import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
@@ -381,6 +382,112 @@ class DatasetBinderTest {
             problems(members, SOURCES + (MEMBERS_ID to DatasetFixtures.members(access = access))).single().assert()
                 .contains("the access policy of shop.member decides its rows")
         }
+    }
+
+    @Test
+    fun `governed source with physical access columns but missing access_attributes metadata emits actionable diagnostic`() {
+        fun governedMembers(
+            extraColumns: List<SourceColumn>,
+            accessAttributes: List<me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute> = emptyList(),
+        ): SourceState = SourceState().apply {
+            val baseColumns = listOf(
+                SourceColumn("id", "String"),
+                SourceColumn("tenant_id", "String"),
+                SourceColumn("owner_id", "String"),
+                SourceColumn("space_id", "String"),
+                SourceColumn("state", "String"),
+                SourceColumn("version", "UInt32"),
+            )
+            onSourcing(
+                me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted(
+                    connection = FakeCatalog.CONNECTION,
+                    engine = "clickhouse",
+                    database = FakeCatalog.DATABASE,
+                    table = "shop__member__state",
+                    tableUuid = "uuid-members",
+                    tableEngine = "ReplacingMergeTree",
+                    columns = baseColumns + extraColumns,
+                    enrichment = me.ahoo.wow.analytics.catalog.api.source.WowEnrichment(
+                        service = "shop-service",
+                        context = "shop",
+                        aggregate = "member",
+                        role = "state",
+                        ownership = "TENANT",
+                        fingerprint = "f",
+                        writer = "wow_sink",
+                        writtenAt = "t",
+                        access = "policy",
+                        accessAttributes = accessAttributes,
+                    ),
+                    tenantColumn = "tenant_id",
+                    ownerColumn = "owner_id",
+                    spaceColumn = "space_id",
+                ),
+            )
+        }
+
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("m", MEMBERS_ID)),
+            subject = "m",
+            columns = listOf(DatasetColumn("id", from = "m.id")),
+        )
+
+        // Case 1: Physical access / access_* columns exist, but owning service has not synced access_attributes yet.
+        val missingMetadata = governedMembers(
+            extraColumns = listOf(
+                SourceColumn("access", "String"),
+                SourceColumn("access_region", "String"),
+            ),
+            accessAttributes = emptyList(),
+        )
+        val missingMetadataResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to missingMetadata))
+            as DatasetBinder.Result.Invalid
+        missingMetadataResult.forbidden.assert().isTrue()
+        missingMetadataResult.problems.single().assert()
+            .contains("wow_catalog")
+            .contains("access_attributes")
+            .contains("ClickHouse Sink")
+            .doesNotContain("only the service that owns shop.member can evaluate the policy")
+
+        // Case 2: access_attributes is populated, but one or more physical access/access_* columns are missing.
+        val missingAttrColumn = governedMembers(
+            extraColumns = listOf(SourceColumn("access", "String")),
+            accessAttributes = listOf(
+                me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute("region", "string"),
+            ),
+        )
+        val missingAttrResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to missingAttrColumn))
+            as DatasetBinder.Result.Invalid
+        missingAttrResult.forbidden.assert().isTrue()
+        missingAttrResult.problems.single().assert()
+            .contains("access_region")
+            .contains("ClickHouse")
+            .doesNotContain("only the service that owns shop.member can evaluate the policy")
+
+        val missingRawAccessColumn = governedMembers(
+            extraColumns = listOf(SourceColumn("access_region", "String")),
+            accessAttributes = listOf(
+                me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute("region", "string"),
+            ),
+        )
+        val missingRawAccessResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to missingRawAccessColumn))
+            as DatasetBinder.Result.Invalid
+        missingRawAccessResult.forbidden.assert().isTrue()
+        missingRawAccessResult.problems.single().assert()
+            .contains("access")
+            .contains("ClickHouse")
+
+        // Case 3: Physical access_* column exists without raw access column and without access_attributes metadata.
+        val attrOnlyMissingMetadata = governedMembers(
+            extraColumns = listOf(SourceColumn("access_region", "String")),
+            accessAttributes = emptyList(),
+        )
+        val attrOnlyResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to attrOnlyMissingMetadata))
+            as DatasetBinder.Result.Invalid
+        attrOnlyResult.forbidden.assert().isTrue()
+        attrOnlyResult.problems.single().assert()
+            .contains("wow_catalog")
+            .contains("access_attributes")
     }
 
     @Test

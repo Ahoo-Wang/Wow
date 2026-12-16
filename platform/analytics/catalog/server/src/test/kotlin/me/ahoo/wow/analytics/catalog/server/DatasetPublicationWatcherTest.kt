@@ -23,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
@@ -287,6 +288,55 @@ class DatasetPublicationWatcherTest {
         }
 
     @Test
+    fun `watcher propagates distribution tags and re-applies distribution-only changes without a new publish`(): Unit =
+        runBlocking {
+            val orders = AggregateType("shop", "orders")
+            rows = listOf(row("orders", 1, at = now, tags = setOf("insights", "crm")))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.tags.assert().containsExactly("crm", "insights")
+
+            // Unchanged version and tags: no-op.
+            now += 1_000
+            watcher.sync().assert().isEqualTo(0)
+
+            // Distribution-only update changing tags on the same version re-applies immediately.
+            now += 1_000
+            rows = listOf(row("orders", 1, at = now, tags = setOf("finance")))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.tags.assert().containsExactly("finance")
+
+            // Clearing tags on the same version also re-applies immediately.
+            now += 1_000
+            rows = listOf(row("orders", 1, at = now, tags = emptySet()))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.tags.assert().isEmpty()
+
+            // Promoting stable channel to another published version updates the served table while preserving tags.
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, tags = setOf("crm"), stableChannelVersion = 1))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v1")
+            datasets[orders]!!.tags.assert().containsExactly("crm")
+
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, tags = setOf("crm"), stableChannelVersion = 2))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v2")
+            datasets[orders]!!.tags.assert().containsExactly("crm")
+
+            // Toggling catalogHosted false -> true removes and restores the dataset with its tags.
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, catalogHosted = false, tags = setOf("crm")))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNull()
+
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, catalogHosted = true, tags = setOf("crm", "ops")))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.tags.assert().containsExactly("crm", "ops")
+        }
+
+    @Test
     fun `the watcher should start and stop`() {
         rows = emptyList()
         watcher.start()
@@ -321,18 +371,25 @@ class DatasetPublicationWatcherTest {
         revision: Boolean? = null,
         context: String = "shop",
         catalogHosted: Boolean = true,
+        tags: Set<String> = emptySet(),
+        stableChannelVersion: Int? = null,
     ): Snapshot<DatasetState> {
         val definition =
             DatasetDefinition(listOf(DatasetSource("o", "s")), "o", listOf(DatasetColumn("phone", from = "o.p")))
         val state = DatasetState().apply {
             onSourcing(DatasetDrafted(context, name, definition, listOf("s")))
             (1..version).forEach { onSourcing(DatasetPublished(artifact(name, it, context), definition)) }
-            if (!catalogHosted) {
+            if (!catalogHosted || tags.isNotEmpty()) {
                 onSourcing(
                     DatasetDistributionConfigured(
-                        DatasetDistribution(targets = DatasetDistributionTargets(catalogHosted = false)),
+                        DatasetDistribution(
+                            targets = DatasetDistributionTargets(catalogHosted = catalogHosted, tags = tags),
+                        ),
                     ),
                 )
+            }
+            if (stableChannelVersion != null) {
+                onSourcing(DatasetChannelPromoted(DatasetDistribution.STABLE_CHANNEL, stableChannelVersion))
             }
             if (retired) onSourcing(DatasetRetired(version))
             revision?.let { onSourcing(DatasetNeedsRevision(listOf("a source changed"), serving = it)) }

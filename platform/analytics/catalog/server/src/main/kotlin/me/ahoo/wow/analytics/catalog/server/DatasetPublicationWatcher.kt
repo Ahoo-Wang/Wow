@@ -66,7 +66,12 @@ class DatasetPublicationWatcher(
     private val reconcileInterval: Duration,
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
-    private val applied = HashMap<AggregateType, Int>()
+    private data class AppliedPublication(
+        val version: Int,
+        val tags: Set<String>,
+    )
+
+    private val applied = HashMap<AggregateType, AppliedPublication>()
     private val refusedVersions = HashMap<AggregateType, Pair<Int, String>>()
     private val files: Set<AggregateType> = datasets.all.map { it.name }.toSet()
     private var watermark = 0L
@@ -149,6 +154,7 @@ class DatasetPublicationWatcher(
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }
         // A dataset that needs revision is served unavailable: a version of its own, never one a publication has.
         val version = serving?.version?.let { if (revision) -it else it }
+        val target = version?.let { AppliedPublication(it, state.distribution.targets.tags) }
         return when {
             serving == null && name in applied -> remove(name)
             serving == null -> {
@@ -156,7 +162,7 @@ class DatasetPublicationWatcher(
                 false
             }
 
-            applied[name] == version -> {
+            applied[name] == target -> {
                 clearRefused(name)
                 false
             }
@@ -164,7 +170,7 @@ class DatasetPublicationWatcher(
             else -> put(
                 name = name,
                 serving = serving,
-                version = checkNotNull(version),
+                target = checkNotNull(target),
                 revision = revision,
                 problems = state.problems,
                 eventTime = row.lastEventTime,
@@ -178,16 +184,16 @@ class DatasetPublicationWatcher(
     private fun put(
         name: AggregateType,
         serving: DatasetArtifact,
-        version: Int,
+        target: AppliedPublication,
         revision: Boolean,
         problems: List<String>,
         eventTime: Long,
         now: Long,
         measured: Boolean,
     ): Boolean = try {
-        val dataset = datasetOf(serving).let { if (revision) it.withUnavailable(NEEDS_REVISION) else it }
+        val dataset = datasetOf(serving, target.tags).let { if (revision) it.withUnavailable(NEEDS_REVISION) else it }
         datasets.put(dataset)
-        applied[name] = version
+        applied[name] = target
         clearRefused(name)
         if (revision) {
             logger.warn { "$name needs revision, its queries refused: $problems" }
@@ -202,7 +208,7 @@ class DatasetPublicationWatcher(
         @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
         failure: Exception,
     ) {
-        recordRefused(name, version, failure)
+        recordRefused(name, target.version, failure)
         false
     }
 
@@ -292,7 +298,9 @@ class DatasetPublicationWatcher(
          * The dataset a query node serves for [artifact]: its version's view, its scope, its fields' protection, which
          * the catalog compiled from its sources' (`QueryDatasetLineage.DECLARED`), via the storage-neutral descriptor.
          */
-        fun datasetOf(artifact: DatasetArtifact): QueryDataset =
-            PublishedDatasetDescriptors.toQueryDataset(PublishedDatasetDescriptors.fromArtifact(artifact))
+        fun datasetOf(artifact: DatasetArtifact, tags: Set<String> = emptySet()): QueryDataset =
+            PublishedDatasetDescriptors.toQueryDataset(
+                PublishedDatasetDescriptors.fromArtifact(artifact, tags = tags),
+            )
     }
 }
