@@ -65,7 +65,7 @@ const WORDS = {
       'Open loop, by bisection: the highest offered rate with at most 1% errors and p99 within 200 ms. Not comparable with the closed-loop table of E1 and E3.',
     coldHead: '| Store | Operation | Rate | p50 | p99 | CPU per command |',
     coldNote: accounts =>
-      `${accounts.toLocaleString('en-US')} accounts with uniform keys, so the caches miss; open loop at fixed rates.`,
+      `${accounts.toLocaleString('en-US')} accounts with uniform keys, ≥90% cache misses (\`state-cache.capacity=100,000\`); open loop at fixed rates.`,
     clusterNote:
       'Three nodes on this one host, requests round-robin, 90 s measured a run; in the hand-over run node 2 is stopped (SIGTERM) 25 s into the measured phase, its partitions taken over by the other two, and restarted 20 s later. A row with two readings gives their range. The three nodes, the stores and the load generator share the cores: the figures say what a hand-over costs here, not what a cluster on separate machines gains.',
     clusterNoteGcp:
@@ -74,11 +74,13 @@ const WORDS = {
       "| Store | Scenario | Rate | Run | Readings | p50 | p99 | Worst second's p99 | Seconds below half the rate | Failed |",
     runs: { steady: 'steady', handover: 'node 2 stopped and restarted' },
     lightHead: '| Store | Rate | p50 | p99 |',
-    lightNote: 'E3 saga steps in open loop at fixed light rates, 60 s each.',
+    lightNote:
+      'E3 saga steps in open loop at fixed light rates, 45 s measured (after 15 s warm-up).',
     hyperdiskHead:
       '| Store | Storage | Scenario | Rate | Throughput | p50 | p99 | CPU per command | WAL bytes |',
     hyperdiskNote:
       'Local NVMe SSD vs Hyperdisk Balanced on identical C3 VMs and durability settings, isolating storage latency and fsync cost.',
+    storageVs: ' vs ',
     metaVpcRtt: msValue => `VPC RTT ${msValue} ms`,
     metaPool: pool => `pool ${pool}`,
     metaSeparator: ', ',
@@ -128,7 +130,7 @@ const WORDS = {
       '开环，二分查找：错误不超过 1% 且 p99 不超过 200 ms 的最高给定速率。与 E1、E3 的闭环表不可比较。',
     coldHead: '| 存储 | 操作 | 速率 | p50 | p99 | 每条命令 CPU |',
     coldNote: accounts =>
-      `${accounts.toLocaleString('en-US')} 个账户，键均匀分布，缓存全部未命中；开环，固定速率。`,
+      `${accounts.toLocaleString('en-US')} 个账户，键均匀分布，缓存未命中率 ≥90%（\`state-cache.capacity=100,000\`）；开环，固定速率。`,
     clusterNote:
       '同一台主机上的三个节点，请求轮询分发，每次运行测量 90 s；在移交运行中，节点 2 在测量阶段开始 25 s 后被停止（SIGTERM），它的分区由另外两个节点接管，20 s 后重新启动。一行有两次读数时给出其范围。三个节点、存储与压测客户端共用这些核心：这些数字说明的是移交在这里的代价，而不是跨多台机器的集群带来的收益。',
     clusterNoteGcp:
@@ -137,11 +139,13 @@ const WORDS = {
       '| 存储 | 场景 | 速率 | 运行 | 读数 | p50 | p99 | 最差一秒的 p99 | 低于半速的秒数 | 失败 |',
     runs: { steady: '稳定', handover: '停止并重启节点 2' },
     lightHead: '| 存储 | 速率 | p50 | p99 |',
-    lightNote: 'E3 Saga 一步，开环，固定的低速率，每档 60 s。',
+    lightNote:
+      'E3 Saga 一步，开环，固定的低速率，每档测量 45 s（15 s 预热后）。',
     hyperdiskHead:
       '| 存储 | 存储介质 | 场景 | 速率 | 吞吐 | p50 | p99 | 每条命令 CPU | WAL 字节 |',
     hyperdiskNote:
       '相同 C3 虚拟机与持久性配置下对比本地 NVMe SSD 与 Hyperdisk Balanced，单独衡量磁盘延迟与 fsync 代价。',
+    storageVs: ' 对比 ',
     metaVpcRtt: msValue => `VPC RTT ${msValue} ms`,
     metaPool: pool => `连接池 ${pool}`,
     metaSeparator: '，',
@@ -205,14 +209,14 @@ function metadataDetail(words, metadata) {
   return parts.join(words.metaSeparator);
 }
 
-function whereOf(words, headline, figures) {
+function whereOf(words, headline, figures, metadataOverride) {
   const first = figures[0];
   if (headline?.environment === 'gcp') {
     return words.whereGcp(
       cpuModel(first.cpu),
       first.jdk,
       first.commit,
-      metadataDetail(words, headline.metadata),
+      metadataDetail(words, metadataOverride ?? headline.metadata),
     );
   }
   return words.where(cpuModel(first.cpu), first.jdk, first.commit);
@@ -389,6 +393,40 @@ export function hyperdiskBlock(locale, headlines) {
   if (figures.length === 0) return words.generated;
   const storageName = key =>
     words.storage[String(key).toLowerCase()] ?? String(key);
+  const storages = [...new Set(figures.map(f => storageName(f.storage)))];
+  const storeMachines = [
+    ...new Set(figures.map(f => f.storeMachine).filter(Boolean)),
+  ];
+  const baseMeta = headline?.metadata;
+  const hyperdiskMeta = baseMeta
+    ? {
+        ...baseMeta,
+        ...(baseMeta.machines && typeof baseMeta.machines === 'object'
+          ? {
+              machines: {
+                ...baseMeta.machines,
+                ...(storeMachines.length > 0
+                  ? { store: storeMachines.join(' / ') }
+                  : typeof baseMeta.machines.store === 'string' &&
+                      baseMeta.machines.store.endsWith('-lssd') &&
+                      figures.some(
+                        f =>
+                          String(f.storage).toLowerCase() ===
+                          'hyperdisk-balanced',
+                      )
+                    ? {
+                        store: `${baseMeta.machines.store.replace(/-lssd$/, '')} / ${baseMeta.machines.store}`,
+                      }
+                    : {}),
+              },
+            }
+          : {}),
+        storage:
+          storages.length === 2
+            ? storages.join(words.storageVs)
+            : storages.join(' / '),
+      }
+    : undefined;
   const rows = figures.map(f => {
     const rateCell = Number.isFinite(f.rate) ? rate(f.rate) : words.none;
     const valueCell = Number.isFinite(f.value) ? rate(f.value) : words.none;
@@ -403,7 +441,7 @@ export function hyperdiskBlock(locale, headlines) {
   return [
     words.generated,
     '',
-    whereOf(words, headline, figures),
+    whereOf(words, headline, figures, hyperdiskMeta),
     words.hyperdiskNote,
     '',
     words.hyperdiskHead,

@@ -14,7 +14,7 @@
       "store": "c3-standard-8-lssd"
     },
     "durability": {
-      "postgres": "synchronous_commit=on"
+      "postgres": "synchronous_commit=on, full_page_writes=on, fsync=on"
     },
     "replicaTopology": "1-node PostgreSQL 17, no bus"
   },

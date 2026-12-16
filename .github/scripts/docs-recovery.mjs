@@ -54,6 +54,8 @@ const WORDS = {
     leasesGcp: (where, store, lost, rounds, nodes = 1) =>
       `${where}, dedicated GCP VMs, ${store}, ${nodes === 1 ? 'one node that loses' : `${nodes} nodes that lose`} all ${lost} of their leases; ${rounds} rounds. Each time runs from store unpause to lease re-acquisition.`,
     leasesHead: "| Build | First back | Last back | Back at each round's end |",
+    leasesSingleTick: lost =>
+      `*All ${lost} leases were re-acquired in a single reconcile tick in every round (so First back equals Last back).*`,
     notAllBack: 'not all back',
     of: (counts, lost) => `${counts} of ${lost}`,
     handover: (where, nodes, sent) =>
@@ -103,6 +105,8 @@ const WORDS = {
     leasesGcp: (where, store, lost, rounds, nodes = 1) =>
       `${where}，GCP 独立虚拟机，${store}，${nodes === 1 ? '一个节点' : `${nodes} 个节点`}失去全部 ${lost} 个租约；共 ${rounds} 轮。每个时间从存储恢复起，到重新获得租约为止。`,
     leasesHead: '| 构建 | 第一个恢复 | 最后一个恢复 | 每轮结束时已恢复 |',
+    leasesSingleTick: lost =>
+      `*每轮中全部 ${lost} 个租约均在同一次调和周期内重新获取（因此“第一个恢复”与“最后一个恢复”相同）。*`,
     notAllBack: '未全部恢复',
     of: (counts, lost) => `${counts}（共 ${lost}）`,
     handover: (where, nodes, sent) =>
@@ -234,6 +238,13 @@ export function leasesBlock(locale, headlines) {
         figures[0].nodes ?? 1,
       )
     : words.leases(where, lost, rounds);
+  const allSingleTick = figures.every(
+    f =>
+      Array.isArray(f.firstBackSeconds) &&
+      Array.isArray(f.lastBackSeconds) &&
+      f.firstBackSeconds[0] === f.lastBackSeconds[0] &&
+      f.firstBackSeconds[1] === f.lastBackSeconds[1],
+  );
   return [
     words.generated,
     '',
@@ -249,6 +260,7 @@ export function leasesBlock(locale, headlines) {
         words.of(f.backAtEnd.join(words.list), lost),
       ]),
     ),
+    ...(allSingleTick ? ['', words.leasesSingleTick(lost)] : []),
   ].join('\n');
 }
 

@@ -263,8 +263,31 @@ test('gcp-recovery renders current-HEAD multi-VM lost-leases and handover tables
     leasesEn,
     /\| current build `c1d2e3f4a5` \| 2\.1–2\.3 s \| 2\.8–3\.1 s \| 64, 64, 64 of 64 \|/,
   );
+  assert.doesNotMatch(leasesEn, /single reconcile tick/);
   assert.match(leasesBlock('zh', gcpRecovery), /GCP 独立虚拟机，MongoDB/);
   assert.match(leasesBlock('zh', gcpRecovery), /当前构建 `c1d2e3f4a5`/);
+
+  // When all leases return in one reconcile tick (firstBack === lastBack), note it explicitly.
+  const singleTick = [
+    {
+      ...gcpRecovery[0],
+      figures: [
+        {
+          ...gcpRecovery[0].figures[0],
+          firstBackSeconds: [1.2, 1.4],
+          lastBackSeconds: [1.2, 1.4],
+        },
+      ],
+    },
+  ];
+  assert.match(
+    leasesBlock('en', singleTick),
+    /All 64 leases were re-acquired in a single reconcile tick/,
+  );
+  assert.match(
+    leasesBlock('zh', singleTick),
+    /全部 64 个租约均在同一次调和周期内重新获取/,
+  );
 
   const handoverEn = handoverBlock('en', gcpRecovery);
   assert.match(

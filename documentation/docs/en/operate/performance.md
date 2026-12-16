@@ -6,7 +6,7 @@ outline: deep
 
 # Capacity Planning
 
-This page turns your load into a deployment: how many nodes, how much database, what storage and ecosystem sinks cost, and where adding nodes stops helping. Every number on it is written from a committed benchmark report when the documentation is built, and names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
+This page turns your load into a deployment: how many nodes, how much database, what storage and ecosystem sinks cost, and where adding nodes stops helping. Every table and inline headline figure on it is generated from committed benchmark reports when the documentation is built (with auxiliary metrics cited directly from those same committed reports), and names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
 
 - **Four inputs, storage per aggregate and unit costs, sustainable rates, storage and ecosystem calibration, ceilings, then the formulas.**
 - **Every figure comes from dedicated GCP C3 VMs** (`Intel(R) Xeon(R) Platinum 8481C`), with each Wow node, the database, Kafka, optional sinks, and the load generator on separate VMs over a single-zone VPC (~0.22 ms RTT). [When the numbers transfer](#transfer) says when they hold for yours, and how to measure your own.
@@ -24,7 +24,7 @@ The domain is the benchmark's own: accounts, and a transfer between two of them 
 | E4 point read | One account's state, read by id from the snapshots | The state is returned |
 | Mixed | E1 writes (50%), E4 point reads (40%) and lists of ten accounts (10%) | Each as its own scenario |
 
-Standard runs use `c3-standard-8` (8 vCPU, 31 GiB, `-Xms4g -Xmx4g`) for each Wow node, `c3-standard-8-lssd` (2×375 GiB Local NVMe RAID-0) for the store and Kafka, and `c3-highcpu-22` (22 vCPU) for the load generator.
+Standard runs use `c3-standard-8` (8 vCPU, 31 GiB, `-Xms4g -Xmx4g`) for each Wow node, `c3-standard-8-lssd` (2×375 GiB Local NVMe RAID-0; PostgreSQL 17 with `synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, and MongoDB 8.0.38 with `w:majority, j:true`) for the store and Kafka (`acks=all`), and `c3-highcpu-22` (22 vCPU) for the load generator, in **clean** measurement mode (fresh primed database, settled queues before each run, `anomalies=[]`, as distinct from long-aged steady state).
 
 ## 1. Your four inputs {#inputs}
 
@@ -39,7 +39,7 @@ Standard runs use `c3-standard-8` (8 vCPU, 31 GiB, `-Xms4g -Xmx4g`) for each Wow
 
 **Per aggregate, small events (indexes included):**
 
-- **PostgreSQL 17** (`gcp-axon` same-rate session, build <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:commit -->`fdbd9dd709`<!-- /perf -->, <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:cpu -->Xeon 8481C<!-- /perf -->): an event in the log takes <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerEvent.0 -->583<!-- /perf --> bytes (`645.8 B` after full `cost-1` mix with 160.7 B indexes in [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md)); a snapshot, rewritten in place, takes <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.0 -->334<!-- /perf -->–371 bytes.
+- **PostgreSQL 17** (`gcp-axon-peak-e1` sessions, build <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:commit -->`fdbd9dd709`<!-- /perf -->, <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:cpu -->Xeon 8481C<!-- /perf -->): an event in the log takes <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerEvent.0 -->583<!-- /perf --> bytes (`645.8 B` after full `cost-1` mix with 160.7 B indexes in [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md)); a snapshot, rewritten in place, takes <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.0 -->334<!-- /perf -->–<!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.1 -->336<!-- /perf --> bytes (`335.2 B` average in `gcp-axon`; `370.7 B` after `cost-1` in `gcp-capacity`).
 - **MongoDB 8.0.38** (WiredTiger Snappy compression, [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md)): **632.4 B** logical / **332.3 B** on disk per event (indexes included); **373.9 B** logical / **220.2 B** on disk per snapshot.
 
 ### Unit costs per command {#unit-costs}
@@ -68,12 +68,12 @@ CPU in milliseconds per command over the measured window; commits and WAL bytes 
 
 ### Storage calibration: Hyperdisk Balanced vs Local NVMe SSD {#storage-calibration}
 
-Comparing attached GCP **Hyperdisk Balanced** (`200 GiB, 10,000 IOPS, 500 MB/s`) against **Local NVMe SSD** (`2×375 GiB RAID-0`) on identical `c3-standard-8` VMs with PostgreSQL 17 `synchronous_commit=on`:
+Comparing attached GCP **Hyperdisk Balanced** (`200 GiB, 10,000 IOPS, 500 MB/s` on `c3-standard-8`) against **Local NVMe SSD** (`2×375 GiB RAID-0` on `c3-standard-8-lssd`) with PostgreSQL 17 (`synchronous_commit=on`, `full_page_writes=on`, `fsync=on`):
 
 <!-- performance:begin capacity-hyperdisk -->
 <!-- Generated by .github/scripts/docs-capacity.mjs from the sizing report's headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
 
-Xeon 8481C, JDK 25.0.5.1+2, build `fdbd9dd709`; dedicated GCP VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC (load c3-highcpu-22, app c3-standard-8, store c3-standard-8-lssd, bus c3-standard-8-lssd, Local NVMe SSD (RAID-0, 2x375 GiB), VPC RTT 0.22 ms, pool 10).
+Xeon 8481C, JDK 25.0.5.1+2, build `fdbd9dd709`; dedicated GCP VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC (load c3-highcpu-22, app c3-standard-8, store c3-standard-8 / c3-standard-8-lssd, bus c3-standard-8-lssd, Hyperdisk Balanced vs Local NVMe SSD, VPC RTT 0.22 ms, pool 10).
 Local NVMe SSD vs Hyperdisk Balanced on identical C3 VMs and durability settings, isolating storage latency and fsync cost.
 
 | Store | Storage | Scenario | Rate | Throughput | p50 | p99 | CPU per command | WAL bytes |
@@ -84,11 +84,11 @@ Local NVMe SSD vs Hyperdisk Balanced on identical C3 VMs and durability settings
 | PostgreSQL | Local NVMe SSD | E3 saga step | 1,500/s | 1,500/s | 3.84 ms | 21.76 ms | 3.039 ms | 4,353 |
 <!-- performance:end -->
 
-Mean `wal_sync` time moves from **0.156 ms** (Local NVMe) to **0.645 ms** (Hyperdisk Balanced), adding `+0.95 ms` to E1 p50 and `+1.88 ms` to E3 p50 while preserving burst ceilings (`17,894/s` E1, `6,307/s` E3) through group commit.
+Mean `wal_sync` time moves from **0.156 ms** (Local NVMe) to **0.645 ms** (Hyperdisk Balanced), adding `+1.01 ms` to E1 p50 (`+0.99 ms` across the 2-repeat calibration mean) and `+1.89 ms` to E3 p50 (`+1.86 ms` 2-repeat mean) on the table above while preserving burst ceilings (`17,894/s` E1, `6,307/s` E3) through group commit.
 
 ### Subscriptions, sinks, and idle store overhead {#ecosystem}
 
-Measured on dedicated GCP C3 VMs (build `fdbd9dd709`, [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md) and [gcp-idle](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-idle.md)):
+Measured on dedicated GCP C3 VMs (build <!-- perf:gcp-capacity/light.postgres.50:commit -->`fdbd9dd709`<!-- /perf -->, [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md) and [gcp-idle](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-idle.md)):
 
 | Component | Workload | Measured cost / ceiling | Notes |
 | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ Each figure is from the build, the JDK and the machine its row names. The scenar
 
 **GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), build `fdbd9dd709`.
 
-topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all, pool: 10, replicas: 1-node store + 1-broker KRaft Kafka
+topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, full_page_writes=on, fsync=on, mongo=w:majority, j:true, kafka=acks=all, pool: 10, replicas: 1-node store + 1-broker KRaft Kafka
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ Three nodes on dedicated VMs: each Wow node, the store, Kafka and the load gener
 | MongoDB | 3 | E3 | uniform | 6,551.2/s, at 512 clients | 6,551.2/s, at 512 clients, p99 191.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
 <!-- performance:end -->
 
-MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). Verified on native Linux x86_64 (`Intel Xeon Platinum 8481C`), the shipped `mongo:8.0.38` image (`rseq=0`) dropped single-node uniform E1 peak by 45.6% (9,772.0/s vs 17,973.2/s mean) ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb.md#mongodb-8-0-s-allocator)).
+MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). Verified on native Linux x86_64 (`Intel Xeon Platinum 8481C`), the shipped `mongo:8.0.38` image (`rseq=0`) dropped single-node uniform E1 peak by 45.6% (9,772.0/s vs 17,973.2/s mean) ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb#mongodb-8-0-s-allocator)).
 
 ### Sustainable rates in open loop {#sustainable-open-loop}
 
@@ -188,11 +188,11 @@ Nodes add throughput until either inter-node forwarding saturates the app CPUs o
 
 **GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), builds `69fa8a295d`, `f086f37694`.
 
-topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all, pool: 10, replicas: 1-node store + 1-broker KRaft Kafka
+topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-22-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 4×375 GiB), durability: postgres=synchronous_commit=on, full_page_writes=on, fsync=on, kafka=acks=all, pool: 32, replicas: 1-node store + 1-broker KRaft Kafka
 
-Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing.
+Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing. The `0-err peak` column reports the highest zero-error closed-loop step (any higher `<=1%` 429 peak is noted in the prose below).
 
-| Store | Nodes | Scenario | Routing | Peak | Sustainable | Speedup | CPU, JDK, build |
+| Store | Nodes | Scenario | Routing | 0-err peak | Sustainable | Speedup | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | ---: | --- |
 | PostgreSQL | one | E1 | 1-node (0-hop) | 39,935.7/s, at 2,048 clients | 39,935.7/s, at 2,048 clients, p99 104.4 ms | 1.00× | Xeon 8481C, JDK 25.0.5.1+2, `69fa8a295d` |
 | PostgreSQL | 2 | E1 | round-robin | 25,397.9/s, at 2,048 clients | 24,769/s, at 1,024 clients, p99 103.9 ms | 1.10× | Xeon 8481C, JDK 25.0.5.1+2, `f086f37694` |
@@ -204,9 +204,11 @@ Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-v
 | PostgreSQL | 2 | E3 | partition-aware | 11,517.3/s, at 1,024 clients | 10,074.9/s, at 512 clients, p99 109.6 ms | 1.51× | Xeon 8481C, JDK 25.0.5.1+2, `f086f37694` |
 | PostgreSQL | 3 | E3 | round-robin | 18,621.8/s, at 1,024 clients | 18,621.8/s, at 1,024 clients, p99 100.9 ms | 1.31× | Xeon 8481C, JDK 25.0.5.1+2, `69fa8a295d` |
 | PostgreSQL | 3 | E3 | partition-aware | 26,920.9/s, at 2,048 clients | 26,920.9/s, at 2,048 clients, p99 190.5 ms | 1.90× | Xeon 8481C, JDK 25.0.5.1+2, `69fa8a295d` |
+
+*Note: Rows span multiple builds (`69fa8a295d`, `f086f37694`). Each row's speedup is relative to its own build's 1-node baseline; absolute rates from different builds are not directly comparable.*
 <!-- performance:end -->
 
-- **Forwarding, append-merger & partition-balance bound (`#9635` + `#9637`, `69fa8a295d`):** Direct Reactor Netty `FastCommandHandler` ingress, UTF-8 state reuse, bounded-load HRW (`22/21/21` exact partition split across 3 nodes), and adaptive burst mergers (`2 → 8` on `pool=32`) in `PartitionAppendQueue` lift 1N PG+Kafka E1 to **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->39,935.7/s<!-- /perf -->** (`0` errors through `c=4,096`, `0 stateRebuilt`) and 1N E3 to **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:value -->14,201.3/s<!-- /perf -->** (sustainable **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->13,667.9/s<!-- /perf -->**). Even with blind round-robin lifting to **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:value -->73,471/s<!-- /perf -->** E1 (`1.84×`) and **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:value -->18,621.8/s<!-- /perf -->** E3 (`1.31×`), `(N-1)/N` of commands (66.7% at 3 nodes) still pay an inter-node HTTP hop (`0.908 ms/op` app CPU, `79.7 KiB/op` at `10,000/s`, `p50 1.46 ms`). Routing ingress traffic by aggregate ID (partition-aware consistent hashing) removes that hop: 3 nodes reach the true 24-vCPU app ceiling at **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:value -->115,009/s<!-- /perf -->** zero-error E1 (`2.88×`, `p99 91.6 ms`, `90–94%` app CPU, `80–81.5%` of 22-vCPU PG, `115,714.5/s` peak at `c=8,192`) and **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:value -->26,920.9/s<!-- /perf -->** zero-error E3 (`1.90×`, sustainable at `p99 190.5 ms`, 0 errors through `c=4,096`), and sustain **25,000/s** (`0.374 ms/op`, `44.8 KiB/op`, `3.16 / 3.10 / 3.10` cores, PG at 23.9% CPU), **50,000/s** (`p50 5.47 ms`, `0.245 ms/op`, 50.8% app CPU, PG at 29.4% CPU), and **70,000/s** (`p50 9.09 ms`, `p99 150.53 ms`, `0.208 ms/op`, 60.3% app CPU, PG at 34.9% CPU) open-loop with `0 stateRebuilt` and `0 overflow`. (The 2-node rows remain on `f086f37694` with speedups relative to `f086f37694`'s 1-node baseline.)
+- **Forwarding, append-merger & partition-balance bound (`#9635` + `#9637`, <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:commit -->`69fa8a295d`<!-- /perf -->):** Direct Reactor Netty `FastCommandHandler` ingress, UTF-8 state reuse, bounded-load HRW (`22/21/21` exact partition split across 3 nodes), and adaptive burst mergers (`2 → 8` on `pool=32`) in `PartitionAppendQueue` lift 1N PG+Kafka E1 to **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:value -->39,935.7/s<!-- /perf -->** `0-err peak` (`0` errors through `c=4,096`, `0 stateRebuilt`) and 1N E3 to **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:value -->14,201.3/s<!-- /perf -->** `0-err peak` (sustainable **<!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->13,667.9/s<!-- /perf -->**). Even with blind round-robin lifting to **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:value -->73,471/s<!-- /perf -->** `0-err peak` E1 (<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:speedup -->1.84×<!-- /perf -->) and **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:value -->18,621.8/s<!-- /perf -->** `0-err peak` E3 (<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:speedup -->1.31×<!-- /perf -->; `20,102.4/s` `<=1%` peak at `c=2,048` with `0.11%` 429), `(N-1)/N` of commands (66.7% at 3 nodes) still pay an inter-node HTTP hop (`0.908 ms/op` app CPU, `79.7 KiB/op` at `10,000/s`, `p50 1.46 ms`). Routing ingress traffic by aggregate ID (partition-aware consistent hashing) removes that hop: 3 nodes reach the true 24-vCPU app ceiling at **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:value -->115,009/s<!-- /perf -->** `0-err peak` E1 (<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:speedup -->2.88×<!-- /perf -->, p99 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-pa:sustainable.p99Ms -->91.6 ms<!-- /perf -->, `90–94%` app CPU, `80–81.5%` of 22-vCPU PG, `115,714.5/s` `<=1%` peak at `c=8,192` with `0.59%` 429) and **<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:value -->26,920.9/s<!-- /perf -->** `0-err peak` E3 (<!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:speedup -->1.90×<!-- /perf -->, sustainable at p99 <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-pa:sustainable.p99Ms -->190.5 ms<!-- /perf -->, 0 errors through `c=4,096`). In open loop, 3-node partition-aware E1 sustains **25,000/s** with zero errors (`1,125,000` ok / `0` failed, `0.374 ms/op`, `44.8 KiB/op`, `3.16 / 3.10 / 3.10` cores, PG at 23.9% CPU), and runs within `<=1%` admission at **50,000/s** (`49,892.6/s` achieved, `0.21%` / `4,834` `HTTP 429 wow.command.busy` bursts across 2–3 of 45 seconds, `0` 5xx, `0` generator-overload, `p50 5.47 ms`, `p99 190.46 ms`, `0.245 ms/op`, 50.8% app CPU, PG at 29.4% CPU) and **70,000/s** (`69,496.0/s` achieved, `0.72%` / `22,679` `HTTP 429 wow.command.busy` bursts across 2–3 of 45 seconds, `0` 5xx, `0` generator-overload, `p50 9.09 ms`, `p99 150.53 ms`, `0.208 ms/op`, 60.3% app CPU, PG at 34.9% CPU) with `0 stateRebuilt` and `0 overflow`. (The 2-node rows remain on <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:commit -->`f086f37694`<!-- /perf --> with speedups relative to `f086f37694`'s 1-node baseline of `23,038.2/s` E1 and `7,645.5/s` E3.)
 - **The database bound:** the service's rate ≤ the database's CPU ÷ the database CPU per command, from a run at your own rate. Past it, more nodes add nothing; the next step is a bigger or less shared database.
 - **Then a hot aggregate,** at its ceiling ([section 4](#ceilings)) whatever the node count.
 - **Then one aggregate type's log on one database;** splitting it is planned for 10.x.
@@ -220,7 +222,7 @@ When sizing replicated production clusters in a single zone (~0.22 ms VPC RTT), 
 
 **GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-ha](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-ha.md), build `fdbd9dd709`.
 
-topology: multi-vm, zone: us-central1-a (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8 (x3), store=c3-standard-8-lssd (1-3 nodes), bus=c3-standard-8-lssd (1-3 brokers), VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on (sync_state=sync on standby), mongo=w:majority, j:true, kafka=acks=all (RF=3, min.ISR=2 on 3-broker), pool: 10, replicas: Decoupled HA axes: 3-broker Kafka RF=3 | 3-member MongoDB RS | PG Primary + Sync Standby
+topology: multi-vm, zone: us-central1-a (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8 (x3), store=c3-standard-8-lssd (1-3 nodes), bus=c3-standard-8-lssd (1-3 brokers), VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, full_page_writes=on, fsync=on (sync_state=sync on standby), mongo=w:majority, j:true, kafka=acks=all (RF=3, min.ISR=2 on 3-broker), pool: 10, replicas: Decoupled HA axes: 3-broker Kafka RF=3 | 3-member MongoDB RS | PG Primary + Sync Standby
 
 Decoupled distributed HA comparisons on dedicated GCP VMs (single-zone VPC): each section changes one replication layer at a time while holding the others fixed.
 
@@ -268,8 +270,8 @@ Fixed Kafka bus topology; compares standalone storage against 3-member MongoDB R
 
 **The figures hold for:**
 
-- dedicated VMs of the stated CPU class (`Intel Xeon Platinum 8481C`, 8 vCPU app and store VMs) over low-latency single-zone VPC (~0.22 ms RTT);
-- PostgreSQL 17 (`synchronous_commit=on`, `pool=10` unless noted) or MongoDB 8.0.38 (`w:majority, j:true`, `rseq=1`) on Local NVMe SSD (or add the Hyperdisk calibration delta from [section 2](#storage-calibration) for cloud block disks);
+- dedicated VMs of the stated CPU class (`Intel Xeon Platinum 8481C`: 8 vCPU app and store VMs for standard runs; 22 vCPU `c3-standard-22-lssd` store VM for `T2-Scale` in [section 6](#where-it-stops)) over low-latency single-zone VPC (~0.22 ms RTT);
+- PostgreSQL 17 (`synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `pool=10` unless noted) or MongoDB 8.0.38 (`w:majority, j:true`, `rseq=1`) on Local NVMe SSD (or add the Hyperdisk calibration delta from [section 2](#storage-calibration) for cloud block disks);
 - the benchmark's small events and states;
 - uniform keys unless named;
 - JDK 25, a 4 GB heap (`-Xms4g -Xmx4g`), G1;
