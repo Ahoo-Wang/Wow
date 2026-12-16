@@ -14,6 +14,13 @@
 package me.ahoo.wow.spring.boot.transport
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
@@ -21,6 +28,8 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.sink.PreparableSink
+import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
@@ -28,12 +37,14 @@ import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.node.AggregateProperties
+import me.ahoo.wow.spring.boot.node.WowLifecycles
 import me.ahoo.wow.spring.boot.query.HostEventStores
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
 import me.ahoo.wow.spring.boot.store.HostBackends
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.context.SmartLifecycle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
@@ -74,6 +85,7 @@ class SinkAutoConfiguration {
         // Each Sink recorded as it is opened: one failing to open closes those opened before it ([Closing]).
         val opened = ArrayList<StreamSinks>()
         return Closing.onFailure(opened) {
+            val targets = ArrayList<SinkPreparationTarget>()
             ProvidedSinks(
                 configs.map { (provider, config) ->
                     val streams = config.streams?.let(::streamsOf) ?: published
@@ -82,14 +94,26 @@ class SinkAutoConfiguration {
                             "(${config.key})."
                     }
                     val sinks = PortProviders.configured(config.key) { provider.open(config) }.also(opened::add)
+                    streams.forEach { (context, contextStreams) ->
+                        contextStreams.forEach { stream ->
+                            targets += SinkPreparationTarget("${sinks.processor}.${stream.aggregate}") {
+                                sinks.sinkOf(context, stream.aggregate)
+                            }
+                        }
+                    }
                     // A Sink writes into a store of the owner's, which masks what a read of it returns: as committed.
                     sinks to PublishedSinks(streams, sinks.processor, masks = null) { context, stream ->
                         sinks.sinkOf(context, stream.aggregate)
                     }
                 },
+                targets,
             )
         }
     }
+
+    @Bean
+    internal fun wowSinkPreparationLifecycle(providedSinks: ProvidedSinks): SinkPreparationLifecycle =
+        SinkPreparationLifecycle(providedSinks.targets)
 
     internal companion object {
         private val logger = KotlinLogging.logger {}
@@ -150,12 +174,100 @@ class SinkAutoConfiguration {
  * ([Closing.inReverse]) when the context closes (#8039).
  */
 @InternalWowApi
-class ProvidedSinks internal constructor(private val opened: List<Pair<StreamSinks, PublishedSinks>>) : AutoCloseable {
+class ProvidedSinks internal constructor(
+    private val opened: List<Pair<StreamSinks, PublishedSinks>>,
+    internal val targets: List<SinkPreparationTarget> = emptyList(),
+) : AutoCloseable {
     /** Each Sink's published streams, as the node takes them. */
     val sinks: List<PublishedSinks> get() = opened.map { it.second }
 
     /** Closes the opened Sinks, each once, in reverse order of opening ([Closing.inReverse]). */
     override fun close() {
         Closing.inReverse(opened.map { it.first })
+    }
+}
+
+internal data class SinkPreparationTarget(val name: String, val sink: () -> Sink)
+
+/**
+ * Eagerly prepares every [PreparableSink] opened by [SinkAutoConfiguration] when the host starts, so warehouse tables
+ * and `wow_catalog` metadata are migrated and refreshed even for idle aggregates that receive no new events.
+ *
+ * Runs asynchronously in a supervised coroutine cancelled cleanly on [stop]: a failure (such as a temporarily
+ * unreachable warehouse during boot) is logged as a warning without blocking or failing startup, leaving each sink's
+ * lazy `prepare()` on write as the automatic fallback.
+ */
+@InternalWowApi
+class SinkPreparationLifecycle internal constructor(
+    private val targets: List<SinkPreparationTarget>,
+) : SmartLifecycle {
+    @Volatile
+    private var running = false
+
+    @Volatile
+    private var scope: CoroutineScope? = null
+
+    @Volatile
+    private var job: Job? = null
+
+    override fun start() {
+        if (running) return
+        running = true
+        if (targets.isEmpty()) return
+        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = started
+        job = started.launch {
+            prepareAll()
+        }
+    }
+
+    internal suspend fun prepareAll() {
+        for (target in targets) {
+            val sink = try {
+                target.sink()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Startup sink preparation degrades gracefully; writes retry.
+                failure: Exception,
+            ) {
+                logger.warn(failure) {
+                    "Startup resolution of sink ${target.name} failed; it will retry on the next write."
+                }
+                continue
+            }
+            if (sink !is PreparableSink) continue
+            try {
+                sink.prepare()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Startup sink preparation degrades gracefully; writes retry.
+                failure: Exception,
+            ) {
+                logger.warn(failure) {
+                    "Startup preparation of sink ${target.name} failed; it will retry on the next write."
+                }
+            }
+        }
+    }
+
+    internal suspend fun awaitPrepared() {
+        job?.join()
+    }
+
+    override fun stop() {
+        running = false
+        scope?.cancel("The node stopped.")
+        scope = null
+        job = null
+    }
+
+    override fun isRunning(): Boolean = running
+
+    override fun getPhase(): Int = WowLifecycles.SINK_PREPARATION_PHASE
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
     }
 }

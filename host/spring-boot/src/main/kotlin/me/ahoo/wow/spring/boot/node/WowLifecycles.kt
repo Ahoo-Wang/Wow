@@ -65,6 +65,9 @@ internal object WowLifecycles {
     /** [ServiceNodeLifecycle]: before the public server starts, after it stops. */
     const val NODE_PHASE: Int = PUBLIC_SERVER_PHASE - 1024
 
+    /** [me.ahoo.wow.spring.boot.transport.SinkPreparationLifecycle]: after the node starts, before it stops. */
+    const val SINK_PREPARATION_PHASE: Int = NODE_PHASE + 256
+
     /** [InternalServerLifecycle]: before the node starts, after it stops. */
     const val INTERNAL_SERVER_PHASE: Int = NODE_PHASE - 1024
 

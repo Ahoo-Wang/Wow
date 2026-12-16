@@ -445,6 +445,94 @@ class ClickHouseCatalogTest {
         ClickHouseCatalog.columnsHash(listOf(ClickHouseColumn("id", "String"))).assert()
             .isEqualTo(ClickHouseCatalog.sha256("id String"))
     }
+
+    @Test
+    fun `prepare should add missing additive wow_catalog columns on upgrade and stay idempotent (#9607)`(): Unit =
+        runTest {
+            val legacyColumns = ClickHouseCatalog.COLUMNS.filterNot {
+                it.name in setOf(
+                    ClickHouseCatalog.ACCESS_ATTRIBUTES,
+                    ClickHouseCatalog.ACCESS_POLICY_MODE,
+                    ClickHouseCatalog.ACCESS_POLICY_DIGEST,
+                    ClickHouseCatalog.ACCESS_POLICY_RULE,
+                )
+            } + ClickHouseColumn("operator_note", "String")
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = legacyColumns
+
+            val sink = sinks().sinkOf("crm", "member")
+            statements.create(sink.schema)
+            sink.prepare()
+
+            val alters = statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }
+            alters.assert().containsExactly(
+                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_attributes` Array(Tuple(name String, type String, multiple Bool))",
+                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_mode` LowCardinality(String)",
+                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_digest` String",
+                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_rule` String",
+            )
+            // Custom operator columns are never altered or dropped.
+            statements.executed.none { it.contains("operator_note") }.assert().isTrue()
+
+            // Simulate ClickHouse having applied the additive columns and verify a second prepare emits no ALTER.
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] =
+                ClickHouseCatalog.COLUMNS + ClickHouseColumn("operator_note", "String")
+            statements.executed.clear()
+            sinks().sinkOf("crm", "member").prepare()
+            statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }.assert().isEmpty()
+        }
+
+    @Test
+    fun `addColumns should include ON CLUSTER for Distributed wow_catalog and leave foreign tables untouched (#9607)`(): Unit =
+        runTest {
+            val engine = ClickHouseEngine(
+                engine = "ReplacingMergeTree",
+                version = "written_at",
+                sortingKey = "database, table, fingerprint",
+                partitionKey = "",
+                ttl = null,
+                table = "`analytics`.`wow_catalog_local`",
+                cluster = "prod_cluster",
+            )
+            val missing = ClickHouseCatalog.lacking(
+                ClickHouseCatalog.COLUMNS.filterNot { it.name == ClickHouseCatalog.ACCESS_ATTRIBUTES },
+            )
+            ClickHouseCatalog.addColumns("analytics", missing, engine).assert().containsExactly(
+                "ALTER TABLE `analytics`.`wow_catalog_local` ON CLUSTER prod_cluster " +
+                    "ADD COLUMN IF NOT EXISTS `access_attributes` Array(Tuple(name String, type String, multiple Bool))",
+                "ALTER TABLE `analytics`.`wow_catalog` ON CLUSTER prod_cluster " +
+                    "ADD COLUMN IF NOT EXISTS `access_attributes` Array(Tuple(name String, type String, multiple Bool))",
+            )
+            ClickHouseCatalog.addColumns("analytics", emptyList(), engine).assert().isEmpty()
+
+            // A foreign table named wow_catalog without format/fingerprint columns is never altered.
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = listOf(ClickHouseColumn("id", "String"))
+            val sink = sinks().sinkOf("crm", "member")
+            statements.create(sink.schema)
+            sink.prepare()
+            statements.executed.filter { it.startsWith("ALTER TABLE") && it.contains("wow_catalog") }.assert().isEmpty()
+        }
+
+    @Test
+    fun `a failed wow_catalog ALTER should warn without failing sink writes and sinkOf should reuse instances`(): Unit =
+        runTest {
+            val legacy = ClickHouseCatalog.COLUMNS.filterNot { it.name == ClickHouseCatalog.ACCESS_ATTRIBUTES }
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = legacy
+            val failingAlter = object : ClickHouseStatements by statements {
+                override suspend fun execute(sql: String) {
+                    if (sql.startsWith("ALTER TABLE `default`.`wow_catalog`")) {
+                        throw IllegalStateException("no ALTER privilege on wow_catalog")
+                    }
+                    statements.execute(sql)
+                }
+            }
+            val sinks = ClickHouseSinks(failingAlter, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())
+            val first = sinks.sinkOf("crm", "member")
+            val second = sinks.sinkOf("crm", "member")
+            (first === second).assert().isTrue()
+            statements.create(first.schema)
+            first.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            statements.inserts.size.assert().isEqualTo(1)
+        }
 }
 
 /** A member aggregate whose schemas mark sensitive values and references, for the catalog's tests. */

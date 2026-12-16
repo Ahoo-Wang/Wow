@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.query.policy.GovernedAggregates
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -44,6 +45,7 @@ class ClickHouseSinks internal constructor(
     private val tables = SinkTables(manifest, options)
     private val ambiguousFormer: Map<String, List<AggregateType>> = FormerTables.ambiguousOf(tables.types)
     private val versionChecked = AtomicBoolean(false)
+    private val instances = ConcurrentHashMap<AggregateType, ClickHouseSink>()
 
     init {
         val collisions = ClickHouseSinkSchema.collisionsOf(tables.types)
@@ -55,24 +57,26 @@ class ClickHouseSinks internal constructor(
         }
     }
 
-    /** The Sink of [aggregate] of [context]. */
+    /** The Sink of [aggregate] of [context], cached per aggregate type so startup preparation and writes share state. */
     fun sinkOf(context: String, aggregate: String): ClickHouseSink {
         val type = AggregateType(context, aggregate)
-        val schema = schemaOf(type)
-        // The entries are asked for when the Sink describes its tables: whether a policy governs the aggregate is the
-        // query engine's to say, which the node assembling its sinks has not built yet.
-        return ClickHouseSink(
-            schema,
-            statements,
-            options.ddl,
-            options.batchSize,
-            options.insertInterval,
-            catalog = { catalogOf(schema) },
-            maxBatchBytes = options.maxBatchBytes,
-            ambiguousFormer = ambiguousFormer,
-            checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
-            includeClientFacts = options.includeClientFacts,
-        )
+        return instances.computeIfAbsent(type) {
+            val schema = schemaOf(type)
+            // The entries are asked for when the Sink describes its tables: whether a policy governs the aggregate is the
+            // query engine's to say, which the node assembling its sinks has not built yet.
+            ClickHouseSink(
+                schema,
+                statements,
+                options.ddl,
+                options.batchSize,
+                options.insertInterval,
+                catalog = { catalogOf(schema) },
+                maxBatchBytes = options.maxBatchBytes,
+                ambiguousFormer = ambiguousFormer,
+                checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
+                includeClientFacts = options.includeClientFacts,
+            )
+        }
     }
 
     /** The `wow_catalog` entries of [type]'s tables. */
