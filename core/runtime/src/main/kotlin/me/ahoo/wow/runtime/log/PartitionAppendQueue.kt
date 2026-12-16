@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -65,12 +66,21 @@ class AppendQueueOptions @InternalWowApi constructor(
     /** The most streams waiting that a committer still takes all of, rather than its share. */
     @property:InternalWowApi
     val shareFloor: Int = DEFAULT_SHARE_FLOOR,
+    /**
+     * The most committers merging concurrently under backlog, or `0` to follow the log's own ceiling
+     * ([AppendConcurrency.catchUpAppendsInFlight]) when it declares one and stay at [mergers] otherwise.
+     */
+    @property:InternalWowApi
+    val catchUpMergers: Int = DEFAULT_CATCH_UP_MERGERS,
 ) {
     init {
         require(maxBatch >= 1) { "A batch takes at least one append." }
         require(mergers >= 1) { "Merging takes at least one committer." }
         require(mergeMax >= maxBatch) { "A merged call takes at least one partition's batch." }
         require(shareFloor >= 0) { "The share's floor is never negative." }
+        require(catchUpMergers == DEFAULT_CATCH_UP_MERGERS || catchUpMergers >= mergers) {
+            "Catch-up committers ($catchUpMergers) cannot be fewer than steady committers ($mergers)."
+        }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -79,9 +89,10 @@ class AppendQueueOptions @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "AppendQueueOptions(maxBatch=$maxBatch, mergers=$mergers, mergeMax=$mergeMax, shareFloor=$shareFloor)"
+        "AppendQueueOptions(maxBatch=$maxBatch, mergers=$mergers, mergeMax=$mergeMax, shareFloor=$shareFloor, " +
+            "catchUpMergers=$catchUpMergers)"
 
-    private fun valueFields(): List<Any?> = listOf(maxBatch, mergers, mergeMax, shareFloor)
+    private fun valueFields(): List<Any?> = listOf(maxBatch, mergers, mergeMax, shareFloor, catchUpMergers)
 
     companion object {
         const val DEFAULT_MAX_BATCH: Int = 64
@@ -103,6 +114,10 @@ class AppendQueueOptions @InternalWowApi constructor(
          */
         @InternalWowApi
         const val DEFAULT_SHARE_FLOOR: Int = 32
+
+        /** Follows the log's [AppendConcurrency.catchUpAppendsInFlight], or stays at [mergers] when it declares none. */
+        @InternalWowApi
+        const val DEFAULT_CATCH_UP_MERGERS: Int = 0
     }
 }
 
@@ -174,14 +189,50 @@ class PartitionAppendQueue(
     /** Whether the lanes' groups go to the log merged, several partitions a call. */
     val merging: Boolean get() = log.appendsAcrossPartitions
 
+    /** The ceiling on concurrent mergers under backlog: [AppendQueueOptions.mergers] steady, up to this under burst. */
+    internal val maxMergers: Int = if (!merging) {
+        0
+    } else if (options.catchUpMergers > 0) {
+        options.catchUpMergers
+    } else {
+        maxOf(options.mergers, (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: options.mergers)
+    }
+
+    /** Remaining backlog streams needed before waking another burst merger; at least one partition batch. */
+    private val wakeFloor: Int = maxOf(options.maxBatch, options.shareFloor)
+
+    /** A burst merger committing fewer streams than this with light remaining backlog retires cleanly. */
+    private val retireBelow: Int = maxOf(options.shareFloor, wakeFloor / 2)
+
     private val handed = Channel<Handed>(Channel.UNLIMITED)
 
     /** The streams of the batches [handed] that no committer took yet. */
     private val handedStreams = AtomicInteger()
 
+    /** The mergers currently active (steady base mergers plus any woken burst mergers). */
+    private val activeMergers = AtomicInteger(if (merging) options.mergers else 0)
+
+    /** The current number of active mergers, for diagnostics and tests. */
+    internal val activeMergerCount: Int get() = activeMergers.get()
+
+    /** Wake tokens for parked burst mergers; null when burst scaling is disabled. */
+    private val burstWake: Channel<Unit>? =
+        if (maxMergers > options.mergers) Channel(maxMergers - options.mergers) else null
+
     // Before the lanes' workers, which hand their groups to it.
-    private val mergers: List<Job> =
-        if (merging) List(options.mergers) { scope.launchWorker("append merger") { merge() } } else emptyList()
+    private val mergers: List<Job> = if (!merging) {
+        emptyList()
+    } else {
+        val base = List(options.mergers) { scope.launchWorker("append merger") { mergeBase() } }
+        val wake = burstWake
+        if (wake == null) {
+            base
+        } else {
+            base + List(maxMergers - options.mergers) {
+                scope.launchWorker("append burst merger") { mergeBurst(wake) }
+            }
+        }
+    }
 
     private val workers: List<Job> = lanes.mapIndexed { partition, lane ->
         val queued = ArrayDeque<Pending>()
@@ -206,33 +257,117 @@ class PartitionAppendQueue(
     fun counts(): AppendQueueCounts =
         counting.get() ?: AppendQueueCounts().let { fresh -> counting.compareAndExchange(null, fresh) ?: fresh }
 
-    /**
-     * Commits a group of the lanes' groups with one call: the oldest handed, and those after it in turn, up to this
-     * committer's share of the streams handed and not taken (over the committers, rounded up; the oldest group whatever
-     * its size), at most [AppendQueueOptions.mergeMax]; each lane then takes its next group. False once closed.
-     */
-    private suspend fun merge(): Boolean {
+    /** Steady-state merger round: blocks on [handed] until closed. */
+    private suspend fun mergeBase(): Boolean {
         val first = handed.receiveCatching().getOrNull() ?: return false
-        val waiting = first.streams + handedStreams.addAndGet(-first.streams)
-        val limit = if (waiting <= options.shareFloor) {
-            options.mergeMax
-        } else {
-            minOf(options.mergeMax, (waiting + options.mergers - 1) / options.mergers)
+        mergeGroup(first)
+        return true
+    }
+
+    /**
+     * Burst merger round: stays parked on [wake] with zero CPU cost until backlog wakes it, commits queued groups
+     * while backlog persists, and retires cleanly once [handed] empties or batches shrink below [retireBelow].
+     */
+    private suspend fun mergeBurst(wake: Channel<Unit>): Boolean {
+        wake.receiveCatching().getOrNull() ?: return false
+        try {
+            var first = handed.tryReceive().getOrNull()
+            while (first != null) {
+                val streams = mergeGroup(first)
+                first = if (streams < retireBelow && handedStreams.get() < wakeFloor) {
+                    null
+                } else {
+                    handed.tryReceive().getOrNull()
+                }
+            }
+            return true
+        } finally {
+            activeMergers.decrementAndGet()
         }
-        val group = arrayListOf(first)
+    }
+
+    /**
+     * Commits [first] and any further queued groups up to this committer's share of waiting streams (over active
+     * mergers, rounded up, floored at [AppendQueueOptions.shareFloor] and capped at [AppendQueueOptions.mergeMax]).
+     * Returns the total streams committed by this call.
+     */
+    private suspend fun mergeGroup(first: Handed): Int {
+        val afterFirst = handedStreams.addAndGet(-first.streams)
+        val active = activeMergers.get()
+        val limit = shareLimit(first.streams + afterFirst, active)
+        var extra: ArrayList<Handed>? = null
         var streams = first.streams
+        var remaining = afterFirst
         while (streams < limit) {
             val next = handed.tryReceive().getOrNull() ?: break
-            handedStreams.addAndGet(-next.streams)
-            group += next
+            remaining = handedStreams.addAndGet(-next.streams)
+            val list = extra ?: ArrayList<Handed>().also {
+                it.add(first)
+                extra = it
+            }
+            list.add(next)
             streams += next.streams
         }
-        group.forEach { it.counted?.taken(it.streams) }
+        val wake = burstWake
+        if (wake != null && active < maxMergers && remaining >= wakeFloor) {
+            wakeBurst(wake)
+        }
+        val batch = prepareBatch(first, extra)
         val call = counting.get()?.let { it.clock.start() }
-        val called = commit(group.flatMap { it.batch }, call?.marks)
-        group.forEach { it.done.complete(Unit) }
+        val called = commit(batch, call?.marks)
+        completeGroup(first, extra)
         if (called) call?.done()
-        return true
+        return streams
+    }
+
+    private fun shareLimit(waiting: Int, active: Int): Int = if (waiting <= options.shareFloor) {
+        options.mergeMax
+    } else {
+        minOf(options.mergeMax, maxOf(options.shareFloor, (waiting + active - 1) / active))
+    }
+
+    private fun prepareBatch(first: Handed, group: ArrayList<Handed>?): List<Pending> {
+        if (group == null) {
+            first.counted?.taken(first.streams)
+            return first.batch
+        }
+        var units = 0
+        for (i in group.indices) {
+            val item = group[i]
+            item.counted?.taken(item.streams)
+            units += item.batch.size
+        }
+        return ArrayList<Pending>(units).apply {
+            for (i in group.indices) {
+                addAll(group[i].batch)
+            }
+        }
+    }
+
+    private fun completeGroup(first: Handed, group: ArrayList<Handed>?) {
+        if (group == null) {
+            first.done.complete(Unit)
+        } else {
+            for (i in group.indices) {
+                group[i].done.complete(Unit)
+            }
+        }
+    }
+
+    private fun maybeWakeBurst(queuedStreams: Int) {
+        val wake = burstWake ?: return
+        val active = activeMergers.get()
+        if (active < maxMergers && queuedStreams >= wakeFloor.toLong() * active) {
+            wakeBurst(wake)
+        }
+    }
+
+    private fun wakeBurst(wake: Channel<Unit>) {
+        if (activeMergers.getAndUpdate { if (it < maxMergers) it + 1 else it } < maxMergers) {
+            if (!wake.trySend(Unit).isSuccess) {
+                activeMergers.decrementAndGet()
+            }
+        }
     }
 
     private val waiting = AtomicInteger()
@@ -249,7 +384,7 @@ class PartitionAppendQueue(
      * ([EventLog.append]).
      */
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-        val outcome = await(listOf(enqueue(listOf(Append.of(stream, transport))))).single().single()
+        val outcome = awaitSingle(enqueue(listOf(Append.of(stream, transport)))).single()
         if (outcome is AppendOutcome.Unwritable) throw outcome.cause
         return outcome
     }
@@ -311,14 +446,16 @@ class PartitionAppendQueue(
         return pending
     }
 
+    private suspend fun awaitSingle(pending: Pending): List<AppendOutcome> = try {
+        pending.outcome.await()
+    } catch (cancelled: CancellationException) {
+        pending.withdraw()
+        throw cancelled
+    }
+
     private suspend fun await(queued: List<Pending>): List<List<AppendOutcome>> {
         if (queued.size == 1) {
-            return try {
-                listOf(queued.first().outcome.await())
-            } catch (cancelled: CancellationException) {
-                queued.first().withdraw()
-                throw cancelled
-            }
+            return listOf(awaitSingle(queued[0]))
         }
         val settled = ArrayList<Result<List<AppendOutcome>>>(queued.size)
         try {
@@ -388,6 +525,7 @@ class PartitionAppendQueue(
         lanes.forEach { it.close() }
         workers.joinAll()
         handed.close()
+        burstWake?.close()
         mergers.joinAll()
         root.cancel()
     }
@@ -406,8 +544,9 @@ class PartitionAppendQueue(
                 // One group of the partition in flight: its next waits, so the partition's order holds.
                 val handing = Handed(batch, counting.get())
                 handing.counted?.handed(handing.streams)
-                handedStreams.addAndGet(handing.streams)
+                val queuedStreams = handedStreams.addAndGet(handing.streams)
                 handed.send(handing)
+                maybeWakeBurst(queuedStreams)
                 handing.done.await()
             } else {
                 val call = counting.get()?.let { it.clock.start() }
@@ -475,7 +614,19 @@ class PartitionAppendQueue(
         val live = batch.filter { it.startCommit() }
         if (live.isEmpty()) return false
         withContext(if (marks == null) NonCancellable else NonCancellable + marks) {
-            val streams = live.flatMap { it.streams }
+            val streams = if (live.size == 1) {
+                live[0].streams
+            } else {
+                var total = 0
+                for (i in live.indices) {
+                    total += live[i].streams.size
+                }
+                ArrayList<Append>(total).apply {
+                    for (i in live.indices) {
+                        addAll(live[i].streams)
+                    }
+                }
+            }
             counting.get()?.called(streams.size, if (merging) options.mergeMax else options.maxBatch)
             val outcomes = try {
                 log.appendAll(streams).also {

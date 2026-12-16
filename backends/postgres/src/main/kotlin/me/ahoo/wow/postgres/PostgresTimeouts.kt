@@ -55,6 +55,15 @@ object PostgresTimeouts {
     fun timed(dataSource: DataSource, timeout: Duration = OPERATION): DataSource =
         timedSources.computeIfAbsent(dataSource to timeout) { TimedDataSource(dataSource, timeout) }
 
+    /** The underlying [DataSource] behind any [timed] wrapper, or [dataSource] itself. */
+    internal fun unwrap(dataSource: DataSource): DataSource {
+        var current = dataSource
+        while (current is TimedDataSource) {
+            current = current.delegate
+        }
+        return current
+    }
+
     private val timedSources = ConcurrentHashMap<Pair<DataSource, Duration>, DataSource>()
 
     /** Runs [block] with [connection] bounded by [DDL], then gives it back the timeout it had. */
@@ -190,7 +199,7 @@ object PostgresTimeouts {
  * pool such as HikariCP gives a connection its own default back when it is returned, so the next borrower of the pool
  * sees it unchanged.
  */
-private class TimedDataSource(private val delegate: DataSource, timeout: Duration) : DataSource by delegate {
+private class TimedDataSource(val delegate: DataSource, timeout: Duration) : DataSource by delegate {
     private val millis = timeout.inWholeMilliseconds.toInt()
 
     override fun getConnection(): Connection = delegate.connection.bounded()

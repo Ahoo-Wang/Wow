@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -286,10 +287,14 @@ private open class TrackedEventLog(
     private val log: EventLog,
     val activity: StoreActivity,
     private val pressure: StoreWritePressure?,
-) : EventLog {
+) : EventLog,
+    AppendConcurrency {
     override val partitions: Int get() = log.partitions
 
     override val appendsAcrossPartitions: Boolean get() = log.appendsAcrossPartitions
+
+    override val catchUpAppendsInFlight: Int
+        get() = (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
         timed { activity.call(::unavailable) { log.append(stream, transport) } }.also(::record)
