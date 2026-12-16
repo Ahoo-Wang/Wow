@@ -1,7 +1,7 @@
 {
   "name": "wow-analytics-insights-console",
   "private": true,
-  "version": "10.0.0-rc.20",
+  "version": "10.0.0-rc.21",
   "type": "module",
   "scripts": {
     "dev": "vite",
