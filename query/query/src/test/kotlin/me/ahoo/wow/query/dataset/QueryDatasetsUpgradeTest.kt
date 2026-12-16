@@ -345,4 +345,81 @@ class QueryDatasetsUpgradeTest {
                 .list(listQuery {}, QueryCaller.IN_PROCESS).toList()
             v2Rows.map { it["amount"].asInt() }.assert().containsExactly(25)
         }
+
+    @Test
+    fun `CatalogDatasetPublications should propagate accessSources service, role, mode, ownership, and declarative rule`() {
+        val descriptor = CatalogDatasetPublications.Descriptor(
+            name = "analytics.orders_with_customer",
+            context = "analytics",
+            dataset = "orders_with_customer",
+            schema = CatalogDatasetPublications.Schema(
+                mapOf("tenant_id" to CatalogDatasetPublications.Field(types = listOf("string"))),
+            ),
+            scope = CatalogDatasetPublications.Scope(tenant = "tenant_id"),
+            storage = CatalogDatasetPublications.Storage("clickhouse", "wow_datasets.orders_with_customer"),
+            accessSources = listOf(
+                CatalogDatasetPublications.AccessSource(
+                    alias = "o",
+                    context = "ordering",
+                    aggregate = "order",
+                    role = "PRIMARY",
+                    accessMode = "RESTRICT",
+                    allowUnmatched = false,
+                    accessColumnPrefix = "__access_o_",
+                    rawAccessColumn = "__access_o__raw",
+                    dependentColumns = listOf("order_id"),
+                    ownership = "owner",
+                    policyMode = "declarative",
+                    policyRule = """{"type":"allow"}""",
+                    service = "ordering-service",
+                ),
+                CatalogDatasetPublications.AccessSource(
+                    alias = "c",
+                    context = "crm",
+                    aggregate = "customer",
+                    joinKind = "LEFT",
+                    role = "LEFT",
+                    accessMode = "MASK_COLUMNS",
+                    accessColumnPrefix = "__access_c_",
+                    rawAccessColumn = "__access_c__raw",
+                    dependentColumns = listOf("customer_name"),
+                    ownership = "tenant",
+                    policyMode = "delegated",
+                    service = "crm-service",
+                ),
+                CatalogDatasetPublications.AccessSource(alias = "", context = "ignored", aggregate = "bad"),
+            ),
+        )
+        val sources = CatalogDatasetPublications.toQueryDataset(descriptor).scope.accessSources
+        sources.size.assert().isEqualTo(2)
+        sources[0].service.assert().isEqualTo("ordering-service")
+        sources[0].role.assert().isEqualTo(DatasetAccessSourceRole.PRIMARY)
+        sources[0].accessRule.assert().isNotNull()
+        sources[1].service.assert().isEqualTo("crm-service")
+        sources[1].role.assert().isEqualTo(DatasetAccessSourceRole.LEFT)
+        sources[1].mode.assert().isEqualTo(DatasetJoinAccessMode.MASK_COLUMNS)
+        sources[1].accessRule.assert().isNull()
+    }
+
+    @Test
+    fun `QueryDatasetAccessSource should normalize blank service to null and include service in value semantics`() {
+        val blankSvc = QueryDatasetAccessSource.of(
+            alias = "c",
+            aggregate = AggregateType("crm", "customer"),
+            accessColumnPrefix = "__access_c_",
+            rawAccessColumn = "__access_c__raw",
+            service = "  ",
+        )
+        blankSvc.service.assert().isNull()
+        val withSvc = QueryDatasetAccessSource.of(
+            alias = "c",
+            aggregate = AggregateType("crm", "customer"),
+            accessColumnPrefix = "__access_c_",
+            rawAccessColumn = "__access_c__raw",
+            service = "crm-service",
+        )
+        withSvc.service.assert().isEqualTo("crm-service")
+        withSvc.toString().assert().contains("crm-service")
+        withSvc.assert().isNotEqualTo(blankSvc)
+    }
 }

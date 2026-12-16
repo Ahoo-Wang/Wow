@@ -282,6 +282,7 @@ object DatasetCompiler {
                 policyMode = enrichment.accessPolicyMode,
                 policyDigest = enrichment.accessPolicyDigest,
                 policyRule = enrichment.accessPolicyRule,
+                service = enrichment.service,
             )
         }
 

@@ -57,6 +57,20 @@ fun interface EndpointResolver {
     /** Hears that no base URL of [context]'s [port] took a connection, so a resolver may look again before it would. */
     fun unreachable(context: String, port: Port) = Unit
 
+    /**
+     * Base URL of [service]'s [port] when a caller knows the owning service name directly (for example from a
+     * governed dataset's catalog metadata) without a context-to-service contract on the class path. `null` by default.
+     */
+    suspend fun resolveService(service: String, port: Port): URI? = null
+
+    /**
+     * Every base URL of [service]'s [port]. [resolveService]'s alone by default.
+     */
+    suspend fun resolveAllService(service: String, port: Port): List<URI> = listOfNotNull(resolveService(service, port))
+
+    /** Hears that no base URL of [service]'s [port] took a connection, so a resolver may look again before it would. */
+    fun unreachableService(service: String, port: Port) = Unit
+
     companion object {
         /** Resolves nothing: every call fails for want of an address. */
         @JvmField

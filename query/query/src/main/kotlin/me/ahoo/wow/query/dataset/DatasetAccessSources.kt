@@ -78,6 +78,7 @@ class QueryDatasetAccessSource @InternalWowApi constructor(
     val dependentColumns: Set<String> = emptySet(),
     val accessRule: AccessRule? = null,
     val ownership: Ownership = Ownership.OWNER,
+    val service: String? = null,
 ) {
     init {
         require(alias.isNotBlank()) { "Access source alias must not be blank." }
@@ -103,7 +104,7 @@ class QueryDatasetAccessSource @InternalWowApi constructor(
         "QueryDatasetAccessSource(alias=$alias, aggregate=$aggregate, role=$role, mode=$mode, " +
             "allowUnmatched=$allowUnmatched, accessColumnPrefix=$accessColumnPrefix, " +
             "rawAccessColumn=$rawAccessColumn, dependentColumns=$dependentColumns, " +
-            "accessRule=$accessRule, ownership=$ownership)"
+            "accessRule=$accessRule, ownership=$ownership, service=$service)"
 
     private fun valueFields(): List<Any?> = listOf(
         alias,
@@ -116,6 +117,7 @@ class QueryDatasetAccessSource @InternalWowApi constructor(
         dependentColumns,
         accessRule,
         ownership,
+        service,
     )
 
     companion object {
@@ -133,6 +135,7 @@ class QueryDatasetAccessSource @InternalWowApi constructor(
             dependentColumns: Set<String> = emptySet(),
             accessRule: AccessRule? = null,
             ownership: Ownership = Ownership.OWNER,
+            service: String? = null,
         ): QueryDatasetAccessSource = QueryDatasetAccessSource(
             alias = alias,
             aggregate = aggregate,
@@ -144,6 +147,7 @@ class QueryDatasetAccessSource @InternalWowApi constructor(
             dependentColumns = dependentColumns.toSet(),
             accessRule = accessRule,
             ownership = ownership,
+            service = service?.takeIf(String::isNotBlank),
         )
     }
 }

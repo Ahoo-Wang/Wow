@@ -76,6 +76,18 @@ internal class PeerEndpoints(
         }
     }
 
+    override suspend fun resolveService(service: String, port: Port): URI? =
+        resolveAllService(service, port).firstOrNull()
+
+    override suspend fun resolveAllService(service: String, port: Port): List<URI> =
+        if (port == Port.INTERNAL) targetsOfService(service) else emptyList()
+
+    override fun unreachableService(service: String, port: Port) {
+        if (port == Port.INTERNAL) {
+            serviceUnreachable(service)
+        }
+    }
+
     override suspend fun reaches(context: String, port: Port): Boolean =
         checked.resolve(context, port) != null || port == Port.INTERNAL && discovers && serviceOf(context) != null
 

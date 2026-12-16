@@ -393,6 +393,7 @@ internal object PublishedDatasetDescriptors {
             dependentColumns = source.dependentColumns.toSet(),
             accessRule = rule,
             ownership = ownership,
+            service = source.service.takeIf(String::isNotBlank),
         )
     }
 

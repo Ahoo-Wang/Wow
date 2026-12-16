@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.query.schema.NumericFormat
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryMask
@@ -162,8 +164,17 @@ object CatalogDatasetPublications {
         val context: String = "",
         val aggregate: String = "",
         val joinKind: String = "INNER",
+        val role: String = "",
+        val accessMode: String = "",
+        val allowUnmatched: Boolean = true,
         val accessColumnPrefix: String? = null,
         val rawAccessColumn: String? = null,
+        val dependentColumns: List<String> = emptyList(),
+        val ownership: String = "",
+        val policyMode: String = "",
+        val policyDigest: String = "",
+        val policyRule: String = "",
+        val service: String = "",
     )
 
     @InternalWowApi
@@ -262,6 +273,7 @@ object CatalogDatasetPublications {
             storage(buildStorageNode(descriptor.storage))
             // Trusted catalog endpoint boundary: catalog compiled protection from wow_catalog lineage.
             lineage(QueryDatasetLineage.DECLARED)
+            descriptor.accessSources.forEach { source -> toQueryAccessSource(source)?.let(::accessSource) }
             applyFields(this, descriptor.schema.fields)
             descriptor.metrics.forEach { m ->
                 m.toAggregationMetric()?.let { agg ->
@@ -364,4 +376,38 @@ object CatalogDatasetPublications {
     private fun parseSensitivityLevel(raw: String): SensitivityLevel? =
         WireNames.entryOf<SensitivityLevel>(raw.lowercase())
             ?: SensitivityLevel.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+
+    private fun toQueryAccessSource(source: AccessSource): QueryDatasetAccessSource? {
+        if (source.alias.isBlank() || source.context.isBlank() || source.aggregate.isBlank()) return null
+        val role = parseAccessRole(source.role, source.joinKind)
+        val mode = parseAccessMode(source.accessMode)
+        val ownership = WireNames.entryOf<Ownership>(source.ownership) ?: Ownership.OWNER
+        val rule = source.policyRule.takeIf { it.isNotBlank() && source.policyMode == "declarative" }
+            ?.let(AccessRuleJson::fromJson)
+        return QueryDatasetAccessSource.of(
+            alias = source.alias,
+            aggregate = AggregateType(source.context, source.aggregate),
+            role = role,
+            mode = mode,
+            allowUnmatched = source.allowUnmatched,
+            accessColumnPrefix = source.accessColumnPrefix,
+            rawAccessColumn = source.rawAccessColumn,
+            dependentColumns = source.dependentColumns.toSet(),
+            accessRule = rule,
+            ownership = ownership,
+            service = source.service.takeIf(String::isNotBlank),
+        )
+    }
+
+    private fun parseAccessRole(rawRole: String, joinKind: String): DatasetAccessSourceRole =
+        DatasetAccessSourceRole.entries.firstOrNull { it.name.equals(rawRole, ignoreCase = true) }
+            ?: if (joinKind.equals("LEFT", ignoreCase = true)) {
+                DatasetAccessSourceRole.LEFT
+            } else {
+                DatasetAccessSourceRole.INNER
+            }
+
+    private fun parseAccessMode(rawMode: String): DatasetJoinAccessMode =
+        DatasetJoinAccessMode.entries.firstOrNull { it.name.equals(rawMode, ignoreCase = true) }
+            ?: DatasetJoinAccessMode.RESTRICT
 }
