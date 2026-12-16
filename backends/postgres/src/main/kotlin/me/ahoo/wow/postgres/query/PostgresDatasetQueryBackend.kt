@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
@@ -77,6 +78,7 @@ import java.sql.Date as SqlDate
  * [PostgresDatasetSchemaAdapter]. Every query executes in a `REPEATABLE READ, READ ONLY` transaction bounded by the
  * query's timeout and cancelled on coroutine cancellation.
  */
+@ExperimentalWowApi
 class PostgresDatasetBindings @JvmOverloads constructor(
     private val dataSource: DataSource,
     private val options: PostgresDatasetOptions = PostgresDatasetOptions(),

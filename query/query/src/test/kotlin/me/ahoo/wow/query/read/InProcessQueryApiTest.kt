@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.problem.WowProblemException
@@ -515,6 +516,7 @@ class InProcessQueryApiTest {
             .assert().isEqualTo("cmd-1")
     }
 
+    @OptIn(ExperimentalWowApi::class)
     @Test
     fun `a model the node does not serve should be refused when it is asked for`() {
         val api = api()

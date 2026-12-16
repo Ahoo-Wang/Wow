@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.descriptor
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
@@ -62,8 +63,10 @@ data class QueryModelDescriptor(
      * Predefined business metrics (KPIs) declared on a dataset, kept at the top level so they never collide with
      * `analysis.metrics` (`AggregationMetricType` wire names). Absent when none are declared.
      */
+    @ExperimentalWowApi
     val metrics: List<SemanticMetricDescriptor>? = null,
     /** Caller-scoped row/column access summary for a dataset when access scoping or column masking is active. */
+    @ExperimentalWowApi
     val access: DatasetAccessDescriptor? = null,
 )
 
@@ -72,6 +75,7 @@ data class QueryModelDescriptor(
  * [QueryModelDescriptor.metrics] so it stays distinct from `analysis.metrics`.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@ExperimentalWowApi
 class SemanticMetricDescriptor @InternalWowApi constructor(
     val name: String,
     val metric: AggregationMetric,

@@ -16,6 +16,7 @@ package me.ahoo.wow.api.read
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -118,10 +119,11 @@ interface QueryModels {
 
     /**
      * The rows of the dataset [name] (`context.dataset`), decoded as [rowType]: a class of the dataset's
-     * columns, or [ObjectNode].
+     * columns, or [ObjectNode]. Experimental, as the dataset surface is.
      *
      * @throws IllegalArgumentException when no dataset of that name is served to this reader.
      */
+    @ExperimentalWowApi
     fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R>
 }
 
@@ -310,6 +312,7 @@ interface TenantSnapshotQueries<S : Any> : SnapshotQueries<S> {
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an
  * application does not give, so members may be added in a minor release.
  */
+@ExperimentalWowApi
 @SubclassOptInRequired(InternalWowApi::class)
 interface DatasetQueries<R : Any> : RowQueries<R> {
     /** The dataset these queries read. */
@@ -338,9 +341,11 @@ inline fun <reified S : Any> Queries.snapshots(): TenantSnapshotQueries<S> = sna
 inline fun <reified S : Any> TrustedQueries.snapshots(): SnapshotQueries<S> = snapshots(S::class.java)
 
 /** The rows of the dataset [name] decoded as [R]; see [QueryModels.datasets]. */
+@ExperimentalWowApi
 inline fun <reified R : Any> QueryModels.datasets(name: DatasetName): DatasetQueries<R> = datasets(name, R::class.java)
 
 /** These dataset queries with each row decoded as [T]; see [DatasetQueries.dynamic]. */
+@ExperimentalWowApi
 inline fun <reified T : Any> DatasetQueries<*>.dynamic(): DatasetQueries<T> = dynamic(T::class.java)
 
 /** These queries with each row decoded as [T]; see [ModelQueries.dynamic]. */

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.internal.withRefusingPort
@@ -43,6 +44,7 @@ import kotlin.time.Duration.Companion.seconds
  * unknown upstream 404, and transparent relay for query, descriptor, SSE, row actions, and relative `{field}/state`
  * live preview with zero response-body rewriting.
  */
+@OptIn(ExperimentalWowApi::class)
 class FederatedDatasetBffTest {
     private fun directoryRoutes(
         name: String,

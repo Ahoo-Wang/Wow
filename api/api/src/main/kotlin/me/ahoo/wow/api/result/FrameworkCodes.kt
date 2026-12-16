@@ -94,11 +94,12 @@ object FrameworkCodes {
 
     /**
      * A served dataset (or a snapshot model whose snapshots were removed from their store) cannot be queried now.
+     * Dataset queries are currently an experimental feature.
      */
     const val QUERY_DATASET_UNAVAILABLE: String = "wow.query.dataset-unavailable"
     const val QUERY_NOT_FOUND: String = "wow.query.not-found"
 
-    /** No dataset of the requested name is served to the caller. */
+    /** No dataset of the requested name is served to the caller. Currently thrown by experimental dataset queries. */
     const val QUERY_DATASET_NOT_FOUND: String = "wow.query.dataset-not-found"
 
     /** An unsorted aggregation exceeded its group limit. */

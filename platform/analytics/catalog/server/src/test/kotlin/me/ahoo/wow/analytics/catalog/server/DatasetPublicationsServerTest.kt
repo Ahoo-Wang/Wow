@@ -23,6 +23,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -50,7 +51,7 @@ class DatasetPublicationsServerTest {
 
     class DatasetBindingsConfiguration {
         @Bean
-        @OptIn(WowSpi::class)
+        @OptIn(ExperimentalWowApi::class, WowSpi::class)
         fun datasetBindings(): QueryBindings<QueryDataset> = QueryBindings { dataset ->
             val backend = mockk<QueryBackend>(relaxed = true) {
                 every { aggregateType } returns dataset.name

@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.query
 import com.clickhouse.client.api.Client
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.query.backend.QueryBindings
@@ -74,7 +75,7 @@ class HostClickHouseDatasetsTest {
     }
 
     @Test
-    @OptIn(InternalWowApi::class)
+    @OptIn(ExperimentalWowApi::class, InternalWowApi::class)
     fun `several available dataset backends should route by storage backend and refuse duplicate provider types`() {
         val otherSeen = mutableListOf<QueryDataset>()
         val other = object : QueryDatasetProvider {

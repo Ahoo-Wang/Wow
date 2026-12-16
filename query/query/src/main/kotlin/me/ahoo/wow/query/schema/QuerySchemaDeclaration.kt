@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -28,6 +29,7 @@ import tools.jackson.databind.JsonNode
  * A declaration states a fact or leaves it unset, and there is nothing in between. No case is added within 10.x, so a
  * `when` over it may name every case.
  */
+@ExperimentalWowApi
 sealed interface DeclarationValue<out T> {
     data object Unset : DeclarationValue<Nothing>
 
@@ -67,6 +69,7 @@ data class QuerySchemaRegistration(
  * What one source declares about a model's fields, by logical field, and the [indexes] it declares of the model (a
  * state's `x-wow-index`, its access attributes'), which a storage that sorts by its indexes alone reports from.
  */
+@ExperimentalWowApi
 class QuerySchemaDeclaration @InternalWowApi constructor(
     val fields: Map<QueryField<*>, QueryFieldDeclaration>,
     val indexes: List<QueryIndexDeclaration> = emptyList(),
@@ -94,6 +97,7 @@ class QuerySchemaDeclaration @InternalWowApi constructor(
  * [Unset][DeclarationValue.Unset] for a source of lower priority to state. A source of higher priority cannot drop
  * a sensitivity a lower one declares: replacing a protected structure keeps its masks, or fails.
  */
+@ExperimentalWowApi
 class QueryFieldDeclaration @InternalWowApi constructor(
     val title: DeclarationValue<String?> = DeclarationValue.Unset,
     val description: DeclarationValue<String?> = DeclarationValue.Unset,

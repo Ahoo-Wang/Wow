@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
@@ -160,8 +161,9 @@ internal object WowPaths {
     /**
      * The datasets the caller sees, and the root of each dataset's query route,
      * `/wow/dataset/{context}/{dataset}/query`: a dataset is not an aggregate of the Manifest, so its routes live
-     * under the framework's context rather than its own.
+     * under the framework's context rather than its own. Experimental, as dataset queries are.
      */
+    @ExperimentalWowApi
     const val DATASETS: String = "/wow/dataset"
 
     /** The last segment of a state read: `GET /{context}/{aggregate}/{id}/state`. */

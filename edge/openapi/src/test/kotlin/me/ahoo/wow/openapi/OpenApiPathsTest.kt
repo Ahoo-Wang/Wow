@@ -273,27 +273,29 @@ class OpenApiPathsTest {
     }
 
     @Test
-    fun `the dataset routes should be documented only for a host that serves them, without x-wow-experimental`() {
+    fun `the dataset routes should be documented only for a host that serves them, each marked experimental`() {
         paths("/wow/dataset", ManifestOpenApi.write(MANIFEST)).assert().isEmpty()
         val datasets = listOf(
             operation("get", "/wow/dataset"),
             operation("post", "/wow/dataset/{context}/{dataset}/query"),
             operation("get", "/wow/dataset/{context}/{dataset}/query"),
         )
-        datasets.forEach { it.assert().doesNotContainKey("x-wow-experimental") }
+        datasets.forEach { it["x-wow-experimental"].assert().isEqualTo(true) }
+        // A model's query (including aggregate) and state read are stable public API.
         operation("post", "/shop/cart/snapshot/query").assert().doesNotContainKey("x-wow-experimental")
         operation("get", "/shop/cart/{id}/state").assert().doesNotContainKey("x-wow-experimental")
     }
 
     @Test
-    fun `query and dataset descriptor schemas should be stable without x-wow-experimental`() {
+    fun `a query's kind aggregate should be stable without x-wow-experimental`() {
         @Suppress("UNCHECKED_CAST")
         val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
         val stable = listOf(
-            WowSchemas.QUERY_REQUEST, WowSchemas.LIST_RESULT, WowSchemas.COUNT_RESULT,
-            WowSchemas.AGGREGATION_RESULT, QueryRequestSchemas.AGGREGATION_QUERY_REQUEST,
-            "wow.QuerySemanticType", "wow.SemanticMetricDescriptor",
-            "wow.DatasetJoinMaskDescriptor", "wow.DatasetAccessDescriptor",
+            WowSchemas.QUERY_REQUEST,
+            WowSchemas.LIST_RESULT,
+            WowSchemas.COUNT_RESULT,
+            WowSchemas.AGGREGATION_RESULT,
+            QueryRequestSchemas.AGGREGATION_QUERY_REQUEST,
         )
         stable.forEach { schemas.getValue(it).assert().describedAs(it).doesNotContainKey("x-wow-experimental") }
         val req = schemas.getValue(WowSchemas.QUERY_REQUEST)

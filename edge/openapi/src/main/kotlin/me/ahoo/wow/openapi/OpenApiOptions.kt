@@ -23,8 +23,9 @@ import java.util.Locale
  * - [servers] are the base URLs of the document's `servers`; none by default, so a client reads the routes relative
  *   to where it fetched the document.
  * - [datasets] documents the dataset routes (`/wow/dataset`), which a node serves when it has a dataset
- *   backend: off unless the host says it serves them, as the document says what the node serves. [manifestEndpoint]
- *   `GET /wow/manifest`; [openApiEndpoint] `GET /wow/openapi`.
+ *   backend: off unless the host says it serves them, as the document says what the node serves; the routes are
+ *   marked experimental (`x-wow-experimental`). [manifestEndpoint] `GET /wow/manifest`; [openApiEndpoint]
+ *   `GET /wow/openapi`.
  * - [errorStatuses] are the statuses the host configures for error codes (`wow.http.errors.[<code>].status`),
  *   which win over the Manifest's tables as they do at the edge.
  * - [securitySchemes] ([withSecuritySchemes]) are how a caller presents its identity, which the host fills from its

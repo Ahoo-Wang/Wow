@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(InternalWowApi::class)
+@file:OptIn(ExperimentalWowApi::class, InternalWowApi::class)
 
 package me.ahoo.wow.spring.boot.query
 
@@ -19,6 +19,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications

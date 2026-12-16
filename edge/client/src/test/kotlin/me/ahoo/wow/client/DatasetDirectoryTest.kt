@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.problem.WowProblemException
@@ -38,6 +39,7 @@ import kotlin.time.Duration.Companion.seconds
  * [DatasetEntry] metadata, describing by [DatasetName] or authoritative [DatasetEntry.path], querying through
  * [DatasetDirectory.queries], and propagating RFC 9457 problems.
  */
+@OptIn(ExperimentalWowApi::class)
 class DatasetDirectoryTest {
     private val peer = FakePeer()
 

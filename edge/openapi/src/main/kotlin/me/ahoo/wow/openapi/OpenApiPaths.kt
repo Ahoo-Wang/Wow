@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.constString
 import me.ahoo.wow.openapi.Json.enumString
+import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.objectSchema
@@ -109,28 +110,30 @@ internal class OpenApiPaths(
         "responses" to ok(content) + errors.of("framework", ErrorResponses.FRAMEWORK),
     )
 
-    /** The dataset routes. */
+    /** The dataset routes, each operation marked [Json.EXPERIMENTAL]: datasets may still change in a 10.x minor. */
     private fun datasetRoutes() {
         add(
             GET,
             Http.DATASETS_PATH,
-            obj(
-                "tags" to listOf(ManifestOpenApi.FRAMEWORK_TAG),
-                "summary" to "The datasets the caller sees.",
-                "operationId" to "wow.dataset.list",
-                "parameters" to listOf(
-                    Http.SCOPE_HEADER,
-                    Http.TAG_PARAMETER,
-                    Http.IF_NONE_MATCH_HEADER,
-                ).map(OpenApiParameters::ref),
-                "responses" to obj(
-                    "200" to obj(
-                        "description" to "The datasets the caller sees; its ETag is a digest of the response.",
-                        "headers" to tagged(rebuilt = false),
-                        "content" to json(schemaRef(WowSchemas.DATASET_LIST)),
-                    ),
-                    "304" to notModified("Not Modified: the dataset list is still the one If-None-Match names."),
-                ) + errors.of("datasets", ErrorResponses.DATASET_LIST),
+            experimental(
+                obj(
+                    "tags" to listOf(ManifestOpenApi.FRAMEWORK_TAG),
+                    "summary" to "The datasets the caller sees.",
+                    "operationId" to "wow.dataset.list",
+                    "parameters" to listOf(
+                        Http.SCOPE_HEADER,
+                        Http.TAG_PARAMETER,
+                        Http.IF_NONE_MATCH_HEADER,
+                    ).map(OpenApiParameters::ref),
+                    "responses" to obj(
+                        "200" to obj(
+                            "description" to "The datasets the caller sees; its ETag is a digest of the response.",
+                            "headers" to tagged(rebuilt = false),
+                            "content" to json(schemaRef(WowSchemas.DATASET_LIST)),
+                        ),
+                        "304" to notModified("Not Modified: the dataset list is still the one If-None-Match names."),
+                    ) + errors.of("datasets", ErrorResponses.DATASET_LIST),
+                ),
             ),
         )
         val path = "${Http.DATASETS_PATH}/{${OpenApiParameters.DATASET_CONTEXT}}/{${OpenApiParameters.DATASET}}/" +
@@ -139,16 +142,18 @@ internal class OpenApiPaths(
         add(
             POST,
             path,
-            query(
-                "wow.dataset.query",
-                "Queries a dataset, as a snapshot model is queried.",
-                null,
-                type("object"),
-                parameters,
-                dataset = true,
+            experimental(
+                query(
+                    "wow.dataset.query",
+                    "Queries a dataset, as a snapshot model is queried.",
+                    null,
+                    type("object"),
+                    parameters,
+                    dataset = true,
+                ),
             ),
         )
-        add(GET, path, describe("wow.dataset.describe", null, parameters, dataset = true))
+        add(GET, path, experimental(describe("wow.dataset.describe", null, parameters, dataset = true)))
     }
 
     /**

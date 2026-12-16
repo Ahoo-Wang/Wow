@@ -30,6 +30,7 @@ import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -60,6 +61,7 @@ class AnalyticsCatalogServerTest {
     private val warehouse = node.context.getBean(MemoryWarehouse::class.java)
     private val views = node.context.getBean(MemoryDatasetWarehouse::class.java)
 
+    @OptIn(ExperimentalWowApi::class)
     private val datasets = node.context.getBean(QueryDatasets::class.java)
 
     @AfterAll
@@ -214,6 +216,7 @@ class AnalyticsCatalogServerTest {
     }
 
     @Test
+    @OptIn(ExperimentalWowApi::class)
     fun `an editor should draft a dataset over a reviewed source, its definition checked against the catalog`() {
         warehouse.put(INVOICES)
         val source = AnalyticsCatalogContext.sourceIdOf("warehouse", MemoryWarehouse.DATABASE, INVOICES.name)

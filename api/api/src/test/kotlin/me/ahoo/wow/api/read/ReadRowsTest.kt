@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -64,6 +65,7 @@ class ReadRowsTest {
         valueSemantics({ Positioned.of("row", "p-1") }, Positioned.of("row", null))
     }
 
+    @OptIn(ExperimentalWowApi::class)
     @Test
     fun `the reified entries should pass their type argument's class`() {
         val snapshots = mockk<TenantSnapshotQueries<String>>()

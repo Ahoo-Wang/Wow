@@ -30,6 +30,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -63,6 +64,7 @@ import java.util.concurrent.TimeUnit
  * Converts compiled catalog artifacts into storage-neutral [PublishedDatasetDescriptor] contracts and materializes
  * them into runtime [QueryDataset] instances.
  */
+@OptIn(ExperimentalWowApi::class)
 internal object PublishedDatasetDescriptors {
     private const val DIGEST_HEX_LENGTH = 16
 

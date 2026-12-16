@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -33,6 +34,7 @@ import tools.jackson.databind.node.ObjectNode
  * One dataset entry returned by `GET /wow/dataset`: its `{context}.{dataset}` [name], human [title], authoritative
  * query route [path], and optional metadata ([description], [version], [tags], and row-actions route [actionsPath]).
  */
+@ExperimentalWowApi
 class DatasetEntry @InternalWowApi constructor(
     val name: String,
     val context: String,
@@ -96,6 +98,7 @@ class DatasetEntry @InternalWowApi constructor(
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], so members may
  * be added in a minor release.
  */
+@ExperimentalWowApi
 @SubclassOptInRequired(InternalWowApi::class)
 interface DatasetDirectory {
     /** Lists the datasets visible and describable to the caller, optionally filtered by [tag]. */
@@ -115,14 +118,16 @@ interface DatasetDirectory {
 }
 
 /** Typed [DatasetQueries] targeting [entry]'s authoritative [DatasetEntry.path]; see [DatasetDirectory.queries]. */
+@ExperimentalWowApi
 inline fun <reified R : Any> DatasetDirectory.queries(entry: DatasetEntry): DatasetQueries<R> =
     queries(entry, R::class.java)
 
 /** Typed [DatasetQueries] targeting [name] on this peer; see [DatasetDirectory.queries]. */
+@ExperimentalWowApi
 inline fun <reified R : Any> DatasetDirectory.queries(name: DatasetName): DatasetQueries<R> =
     queries(name, R::class.java)
 
-@OptIn(InternalWowApi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
 internal class HttpDatasetDirectory(
     private val peer: String,
     private val caller: Caller,
