@@ -218,6 +218,7 @@ class PublishedDatasetDescriptorsTest {
                     policyMode = "declarative",
                     policyDigest = AccessRuleJson.digest(orderRule),
                     policyRule = AccessRuleJson.toCanonicalJson(orderRule),
+                    service = "shop-service",
                 ),
                 PublishedDatasetAccessSource(
                     alias = "c",
@@ -231,6 +232,7 @@ class PublishedDatasetDescriptorsTest {
                     dependentColumns = listOf("phone"),
                     ownership = "tenant",
                     policyMode = "delegated",
+                    service = "crm-service",
                 ),
                 PublishedDatasetAccessSource(
                     alias = "r",
@@ -254,6 +256,7 @@ class PublishedDatasetDescriptorsTest {
         sources[2].role.assert().isEqualTo(DatasetAccessSourceRole.INNER)
         sources[2].mode.assert().isEqualTo(DatasetJoinAccessMode.REFERENCE_ONLY)
         sources[2].accessColumnPrefix.assert().isNull()
+        sources.map { it.service }.assert().containsExactly("shop-service", "crm-service", null)
     }
 
     @Test

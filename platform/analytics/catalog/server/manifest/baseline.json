@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "a5780887af2370a1"
+        "fingerprint" : "d13a3df597e8f802"
       },
       "snapshot" : {
         "enabled" : true
@@ -1400,6 +1400,9 @@
                 "type" : "string",
                 "enum" : [ "PRIMARY", "INNER", "LEFT" ],
                 "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole"
+              },
+              "service" : {
+                "type" : "string"
               }
             },
             "required" : [ "aggregate", "alias", "context" ],

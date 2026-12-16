@@ -102,6 +102,18 @@ class OriginResolutionWiringTest {
             unreachableCalls.get().assert().isEqualTo(0)
             endpoints.serviceUnreachable("discovered-service")
             unreachableCalls.get().assert().isEqualTo(1)
+
+            // EndpointResolver.resolveService / resolveAllService / unreachableService delegate on INTERNAL port only
+            endpoints.resolveService("basket-service", Port.INTERNAL).assert()
+                .isEqualTo(URI.create("http://127.0.0.1:9092"))
+            endpoints.resolveService("discovered-service", Port.INTERNAL).assert()
+                .isEqualTo(URI.create("http://10.0.5.1:9095"))
+            endpoints.resolveService("discovered-service", Port.PUBLIC).assert().isNull()
+            endpoints.resolveAllService("discovered-service", Port.PUBLIC).assert().isEmpty()
+            endpoints.unreachableService("discovered-service", Port.PUBLIC)
+            unreachableCalls.get().assert().isEqualTo(1)
+            endpoints.unreachableService("discovered-service", Port.INTERNAL)
+            unreachableCalls.get().assert().isEqualTo(2)
         }
 
     private fun originResolver(

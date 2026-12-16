@@ -202,6 +202,7 @@ class GovernedDatasetAccessTest {
         artifact.accessSources.size.assert().isEqualTo(2)
         val primary = artifact.accessSources[0]
         primary.alias.assert().isEqualTo("o")
+        primary.service.assert().isEqualTo("shop-service")
         primary.role.assert().isEqualTo(DatasetAccessRole.PRIMARY)
         primary.accessMode.assert().isEqualTo(JoinAccessMode.RESTRICT)
         primary.accessColumnPrefix.assert().isEqualTo("__access_o_")
@@ -210,6 +211,7 @@ class GovernedDatasetAccessTest {
 
         val joined = artifact.accessSources[1]
         joined.alias.assert().isEqualTo("c")
+        joined.service.assert().isEqualTo("crm-service")
         joined.role.assert().isEqualTo(DatasetAccessRole.LEFT)
         joined.accessMode.assert().isEqualTo(JoinAccessMode.MASK_COLUMNS)
         joined.accessColumnPrefix.assert().isEqualTo("__access_c_")
@@ -287,6 +289,7 @@ class GovernedDatasetAccessTest {
         artifact.approvals.joinToString(" ").assert().contains("REFERENCE_ONLY")
         artifact.select.assert().doesNotContain("__access_s_")
         val storeAccess = artifact.accessSources.single { it.alias == "s" }
+        storeAccess.service.assert().isEqualTo("org-service")
         storeAccess.accessMode.assert().isEqualTo(JoinAccessMode.REFERENCE_ONLY)
         storeAccess.accessColumnPrefix.assert().isNull()
 

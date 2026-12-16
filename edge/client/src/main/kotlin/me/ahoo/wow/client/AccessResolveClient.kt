@@ -49,6 +49,7 @@ class AccessResolveRequest @InternalWowApi constructor(
     val aggregate: AggregateType,
     val queryType: String,
     val policyVersion: String = "",
+    val service: String? = null,
 ) {
     init {
         require(queryType in KNOWN_QUERY_TYPES) {
@@ -62,9 +63,10 @@ class AccessResolveRequest @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "AccessResolveRequest(aggregate=$aggregate, queryType=$queryType, policyVersion=$policyVersion)"
+        "AccessResolveRequest(aggregate=$aggregate, queryType=$queryType, policyVersion=$policyVersion, " +
+            "service=$service)"
 
-    private fun valueFields(): List<Any?> = listOf(aggregate, queryType, policyVersion)
+    private fun valueFields(): List<Any?> = listOf(aggregate, queryType, policyVersion, service)
 
     companion object {
         private val KNOWN_QUERY_TYPES: Set<String> = setOf(
@@ -86,10 +88,12 @@ class AccessResolveRequest @InternalWowApi constructor(
             aggregate: AggregateType,
             queryType: String,
             policyVersion: String = "",
+            service: String? = null,
         ): AccessResolveRequest = AccessResolveRequest(
             aggregate = aggregate,
             queryType = queryType.lowercase(Locale.ROOT),
             policyVersion = policyVersion,
+            service = service?.takeIf(String::isNotBlank),
         )
     }
 }
@@ -198,6 +202,16 @@ class AccessResolveClient(
         val policyVersion: String,
     )
 
+    private data class BatchKey(
+        val context: String,
+        val service: String?,
+    )
+
+    private data class ResolvedEndpoint(
+        val base: URI,
+        val viaService: Boolean,
+    )
+
     private class CacheEntry(
         val result: AccessResolveResult,
         val expiresAt: ComparableTimeMark,
@@ -241,10 +255,10 @@ class AccessResolveClient(
         if (misses.isEmpty()) return results
 
         val headers = validatedIdentityHeaders(caller)
-        val byContext = misses.groupBy { it.aggregate.context }
+        val byTarget = misses.groupBy { BatchKey(it.aggregate.context, it.service?.takeIf(String::isNotBlank)) }
         val fetched = coroutineScope {
-            byContext.map { (context, batch) ->
-                async { fetchBatch(context, batch, headers) }
+            byTarget.map { (target, batch) ->
+                async { fetchBatch(target, batch, headers) }
             }.awaitAll()
         }
         val afterFetch = timeSource.markNow()
@@ -301,17 +315,12 @@ class AccessResolveClient(
 
     @Suppress("ThrowsCount") // Each fail-closed transport/protocol refusal raises AccessResolveException.
     private suspend fun fetchBatch(
-        context: String,
+        target: BatchKey,
         batch: List<AccessResolveRequest>,
         headers: Map<String, String>,
     ): Pair<List<AccessResolveRequest>, Map<AggregateType, AccessResolveResult>> {
-        val base = endpoints.resolve(context, Port.INTERNAL)
-            ?: throw AccessResolveException(
-                status = null,
-                code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "No internal endpoint available for context '$context'.",
-            )
-        val uri = URI.create("${base.toString().trimEnd('/')}$ACCESS_RESOLVE_PATH")
+        val resolved = resolveEndpoint(target)
+        val uri = URI.create("${resolved.base.toString().trimEnd('/')}$ACCESS_RESOLVE_PATH")
         val payload = WowJson.mapper.createObjectNode().apply {
             val array = putArray("requests")
             batch.forEach { req ->
@@ -330,7 +339,11 @@ class AccessResolveClient(
         val response = try {
             httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray()).await()
         } catch (ex: IOException) {
-            endpoints.unreachable(context, Port.INTERNAL)
+            if (resolved.viaService && target.service != null) {
+                endpoints.unreachableService(target.service, Port.INTERNAL)
+            } else {
+                endpoints.unreachable(target.context, Port.INTERNAL)
+            }
             throw AccessResolveException(
                 status = null,
                 code = FrameworkCodes.PEER_UNAVAILABLE,
@@ -351,6 +364,47 @@ class AccessResolveClient(
             )
         }
         return batch to parseResults(response.body(), uri)
+    }
+
+    private suspend fun resolveEndpoint(target: BatchKey): ResolvedEndpoint {
+        endpoints.resolve(target.context, Port.INTERNAL)?.let { uri ->
+            return ResolvedEndpoint(checkedEndpoint(uri, "context '${target.context}'"), viaService = false)
+        }
+        val targetService = target.service
+        if (targetService != null) {
+            if (!SERVICE_NAME_PATTERN.matches(targetService)) {
+                throw AccessResolveException(
+                    status = null,
+                    code = FrameworkCodes.PEER_UNAVAILABLE,
+                    message = "Invalid peer service name for context '${target.context}'.",
+                )
+            }
+            endpoints.resolveService(targetService, Port.INTERNAL)?.let { uri ->
+                return ResolvedEndpoint(checkedEndpoint(uri, "service '$targetService'"), viaService = true)
+            }
+        }
+        val detail = if (targetService != null) {
+            "No internal endpoint available for context '${target.context}' (service '$targetService')."
+        } else {
+            "No internal endpoint available for context '${target.context}'."
+        }
+        throw AccessResolveException(
+            status = null,
+            code = FrameworkCodes.PEER_UNAVAILABLE,
+            message = detail,
+        )
+    }
+
+    private fun checkedEndpoint(uri: URI, target: String): URI {
+        val validScheme = uri.scheme == "http" || uri.scheme == "https"
+        if (!validScheme || uri.host.isNullOrBlank()) {
+            throw AccessResolveException(
+                status = null,
+                code = FrameworkCodes.PEER_UNAVAILABLE,
+                message = "Resolved internal endpoint for $target is not a valid http or https URL.",
+            )
+        }
+        return withoutUserInfo(uri)
     }
 
     @Suppress("ThrowsCount") // Each fail-closed response validation refusal raises AccessResolveException.
@@ -425,6 +479,7 @@ class AccessResolveClient(
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
         private const val DEFAULT_MAX_CACHE_ENTRIES = 4096
+        private val SERVICE_NAME_PATTERN = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
         private val DEFAULT_CONNECT_TIMEOUT: Duration = 2.seconds
         private val DEFAULT_REQUEST_TIMEOUT: Duration = 5.seconds
         private val DEFAULT_MAX_CACHE_TTL: Duration = 30.seconds

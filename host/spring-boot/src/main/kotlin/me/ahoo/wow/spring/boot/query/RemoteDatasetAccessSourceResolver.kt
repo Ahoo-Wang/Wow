@@ -47,6 +47,7 @@ class RemoteDatasetAccessSourceResolver(
         val request = AccessResolveRequest.of(
             aggregate = source.aggregate,
             queryType = operation.name.lowercase(Locale.ROOT),
+            service = source.service,
         )
         val resolved = try {
             client.resolve(caller, listOf(request))[source.aggregate]

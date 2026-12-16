@@ -72,7 +72,7 @@ export interface ConfigureDatasetDistribution {
 
 /** - key: `analytics-catalog.dataset.DatasetArtifact` */
 export interface DatasetArtifact {
-  accessSources?: { accessColumnPrefix?: string | null; accessMode?: JoinAccessMode; aggregate: string; alias: string; allowUnmatched?: boolean; attributes?: SourceAccessAttribute[]; context: string; dependentColumns?: string[]; joinKind?: DatasetJoinKind; ownership?: string; policyDigest?: string; policyMode?: string; policyRule?: string; rawAccessColumn?: string | null; role?: 'PRIMARY' | 'INNER' | 'LEFT'; }[];
+  accessSources?: { accessColumnPrefix?: string | null; accessMode?: JoinAccessMode; aggregate: string; alias: string; allowUnmatched?: boolean; attributes?: SourceAccessAttribute[]; context: string; dependentColumns?: string[]; joinKind?: DatasetJoinKind; ownership?: string; policyDigest?: string; policyMode?: string; policyRule?: string; rawAccessColumn?: string | null; role?: 'PRIMARY' | 'INNER' | 'LEFT'; service?: string; }[];
   approvals?: string[];
   columns?: SourceColumn[];
   context: string;

@@ -187,6 +187,7 @@ data class PublishedDatasetAccessSource(
     val policyMode: String = "",
     val policyDigest: String = "",
     val policyRule: String = "",
+    val service: String = "",
 )
 
 /** Pre-declared semantic KPI metric attached to a dataset. */

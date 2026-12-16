@@ -22,6 +22,7 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -312,11 +313,14 @@ class AccessResolveClientTest {
 
     @Test
     fun `AccessResolveRequest and AccessResolveResult enforce invariants and value semantics`() {
-        val r1 = AccessResolveRequest.of(document, "LIST", "v1")
-        val r2 = AccessResolveRequest.of(document, "list", "v1")
+        val r1 = AccessResolveRequest.of(document, "LIST", "v1", service = "docs-service")
+        val r2 = AccessResolveRequest.of(document, "list", "v1", service = "docs-service")
+        val r3 = AccessResolveRequest.of(document, "list", "v1", service = "   ")
         r1.assert().isEqualTo(r2)
         r1.hashCode().assert().isEqualTo(r2.hashCode())
-        r1.toString().assert().isNotBlank()
+        r1.service.assert().isEqualTo("docs-service")
+        r1.toString().assert().contains("docs-service")
+        r3.service.assert().isNull()
         assertThrows<IllegalArgumentException> { AccessResolveRequest.of(document, "unknown") }
 
         val res1 = AccessResolveResult.of(
@@ -347,5 +351,178 @@ class AccessResolveClientTest {
         assertThrows<IllegalArgumentException> {
             AccessResolveResult.of(document, true, "err", AccessPredicate.Allowed, "v1", 10)
         }
+    }
+
+    @Test
+    fun `falls back to resolveService when context URL is absent and preserves explicit context override precedence`() =
+        runTest {
+            val serviceHits = AtomicInteger(0)
+            val overrideHits = AtomicInteger(0)
+            val (serviceServer, serviceUrl) = startServer { _, _ ->
+                serviceHits.incrementAndGet()
+                200 to """{"results":[{
+                    "aggregate":"crm.customer",
+                    "authorized":true,
+                    "predicate":{"type":"allowed"},
+                    "policyVersion":"v1",
+                    "ttlSeconds":0
+                }]}"""
+            }
+            val (overrideServer, overrideUrl) = startServer { _, _ ->
+                overrideHits.incrementAndGet()
+                200 to """{"results":[{
+                    "aggregate":"crm.customer",
+                    "authorized":true,
+                    "predicate":{"type":"allowed"},
+                    "policyVersion":"v1",
+                    "ttlSeconds":0
+                }]}"""
+            }
+            try {
+                val customer = AggregateType("crm", "customer")
+                val resolveServiceCalls = AtomicInteger(0)
+                val serviceOnlyEndpoints = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? = null
+                    override suspend fun resolveService(service: String, port: Port): URI? {
+                        resolveServiceCalls.incrementAndGet()
+                        return if (service == "crm-service" && port == Port.INTERNAL) {
+                            URI.create(serviceUrl.replace("http://", "http://user:pass@"))
+                        } else {
+                            null
+                        }
+                    }
+                }
+                EndpointResolver.NONE.resolveService("crm-service", Port.INTERNAL).assert().isNull()
+                EndpointResolver.NONE.resolveAllService("crm-service", Port.INTERNAL).assert().isEmpty()
+                EndpointResolver.NONE.unreachableService("crm-service", Port.INTERNAL)
+                serviceOnlyEndpoints.resolveAllService("crm-service", Port.INTERNAL).size.assert().isEqualTo(1)
+
+                val fallbackClient = AccessResolveClient(
+                    service = "analytics-catalog-service",
+                    endpoints = serviceOnlyEndpoints,
+                    identityHeaders = { mapOf("CoSec-Identity" to "token") },
+                )
+                val req = AccessResolveRequest.of(customer, "list", service = "crm-service")
+                fallbackClient.resolve(alice, listOf(req)).getValue(customer).authorized.assert().isTrue()
+                serviceHits.get().assert().isEqualTo(1)
+                resolveServiceCalls.get().assert().isEqualTo(2)
+
+                // Explicit context URL overrides source.service without invoking resolveService.
+                val overrideServiceCalls = AtomicInteger(0)
+                val overrideEndpoints = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? =
+                        if (context == "crm" && port == Port.INTERNAL) URI.create(overrideUrl) else null
+
+                    override suspend fun resolveService(service: String, port: Port): URI? {
+                        overrideServiceCalls.incrementAndGet()
+                        return URI.create(serviceUrl)
+                    }
+                }
+                val overrideClient = AccessResolveClient(
+                    service = "analytics-catalog-service",
+                    endpoints = overrideEndpoints,
+                    identityHeaders = { mapOf("CoSec-Identity" to "token") },
+                )
+                overrideClient.resolve(alice, listOf(req)).getValue(customer).authorized.assert().isTrue()
+                overrideHits.get().assert().isEqualTo(1)
+                serviceHits.get().assert().isEqualTo(1)
+                overrideServiceCalls.get().assert().isEqualTo(0)
+            } finally {
+                serviceServer.stop(0)
+                overrideServer.stop(0)
+            }
+        }
+
+    @Test
+    fun `fails closed on invalid service names and invalid resolved URIs without leaking lookups`() = runTest {
+        val customer = AggregateType("crm", "customer")
+        val serviceLookups = AtomicInteger(0)
+        val permissiveEndpoints = object : EndpointResolver {
+            override suspend fun resolve(context: String, port: Port): URI? = null
+            override suspend fun resolveService(service: String, port: Port): URI? {
+                serviceLookups.incrementAndGet()
+                return URI.create("http://127.0.0.1:9099")
+            }
+        }
+        val strictClient = AccessResolveClient(
+            service = "analytics-catalog-service",
+            endpoints = permissiveEndpoints,
+            identityHeaders = { mapOf("CoSec-Identity" to "token") },
+        )
+        val invalidServices = listOf(
+            "-leading",
+            "trailing-",
+            "UpperCase",
+            "crm.evil.com",
+            "crm/path",
+            "crm:9090",
+            "user@crm",
+            "crm service",
+            "a".repeat(64),
+        )
+        invalidServices.forEach { unsafeService ->
+            val req = AccessResolveRequest.of(customer, "list", service = unsafeService)
+            val ex = assertThrows<AccessResolveException> { strictClient.resolve(alice, listOf(req)) }
+            ex.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        }
+        // Blank service normalizes to null and fails closed without calling resolveService.
+        val blankReq = AccessResolveRequest.of(customer, "list", service = "   ")
+        assertThrows<AccessResolveException> { strictClient.resolve(alice, listOf(blankReq)) }
+            .code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        serviceLookups.get().assert().isEqualTo(0)
+
+        // Non-http/https or hostless resolved URI fails closed.
+        listOf("ftp://127.0.0.1:9090", "file:///etc/passwd", "http:///no-host").forEach { badUri ->
+            val badClient = AccessResolveClient(
+                service = "analytics-catalog-service",
+                endpoints = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? = null
+                    override suspend fun resolveService(service: String, port: Port): URI? = URI.create(badUri)
+                },
+                identityHeaders = { mapOf("CoSec-Identity" to "token") },
+            )
+            val req = AccessResolveRequest.of(customer, "list", service = "crm-service")
+            assertThrows<AccessResolveException> { badClient.resolve(alice, listOf(req)) }
+                .code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        }
+    }
+
+    @Test
+    fun `fails closed on missing service endpoint and notifies unreachableService on IO failure`() = runTest {
+        val customer = AggregateType("crm", "customer")
+        val req = AccessResolveRequest.of(customer, "list", service = "crm-service")
+        val emptyClient = AccessResolveClient(
+            service = "analytics-catalog-service",
+            endpoints = EndpointResolver.NONE,
+            identityHeaders = { mapOf("CoSec-Identity" to "token") },
+        )
+        val missingEx = assertThrows<AccessResolveException> { emptyClient.resolve(alice, listOf(req)) }
+        missingEx.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        missingEx.message.assert().contains("crm").contains("crm-service")
+
+        val (deadServer, deadUrl) = startServer { _, _ -> 200 to "{}" }
+        deadServer.stop(0)
+        val unreachableServiceCalls = AtomicInteger(0)
+        val unreachableContextCalls = AtomicInteger(0)
+        val deadEndpoints = object : EndpointResolver {
+            override suspend fun resolve(context: String, port: Port): URI? = null
+            override suspend fun resolveService(service: String, port: Port): URI? = URI.create(deadUrl)
+            override fun unreachable(context: String, port: Port) {
+                unreachableContextCalls.incrementAndGet()
+            }
+
+            override fun unreachableService(service: String, port: Port) {
+                unreachableServiceCalls.incrementAndGet()
+            }
+        }
+        val deadClient = AccessResolveClient(
+            service = "analytics-catalog-service",
+            endpoints = deadEndpoints,
+            identityHeaders = { mapOf("CoSec-Identity" to "token") },
+        )
+        assertThrows<AccessResolveException> { deadClient.resolve(alice, listOf(req)) }
+            .code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        unreachableServiceCalls.get().assert().isEqualTo(1)
+        unreachableContextCalls.get().assert().isEqualTo(0)
     }
 }

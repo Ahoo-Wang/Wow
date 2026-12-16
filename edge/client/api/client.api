@@ -26,16 +26,19 @@ public final class me/ahoo/wow/client/AccessResolveRequest {
 	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
 	public final fun getPolicyVersion ()Ljava/lang/String;
 	public final fun getQueryType ()Ljava/lang/String;
+	public final fun getService ()Ljava/lang/String;
 	public fun hashCode ()I
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/client/AccessResolveRequest$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
-	public static synthetic fun of$default (Lme/ahoo/wow/client/AccessResolveRequest$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public static synthetic fun of$default (Lme/ahoo/wow/client/AccessResolveRequest$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/client/AccessResolveRequest;
 }
 
 public final class me/ahoo/wow/client/AccessResolveResult {
@@ -111,7 +114,10 @@ public abstract interface class me/ahoo/wow/client/EndpointResolver {
 	public fun reaches (Ljava/lang/String;Lme/ahoo/wow/client/Port;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun resolve (Ljava/lang/String;Lme/ahoo/wow/client/Port;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun resolveAll (Ljava/lang/String;Lme/ahoo/wow/client/Port;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun resolveAllService (Ljava/lang/String;Lme/ahoo/wow/client/Port;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun resolveService (Ljava/lang/String;Lme/ahoo/wow/client/Port;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun unreachable (Ljava/lang/String;Lme/ahoo/wow/client/Port;)V
+	public fun unreachableService (Ljava/lang/String;Lme/ahoo/wow/client/Port;)V
 }
 
 public final class me/ahoo/wow/client/EndpointResolver$Companion {
