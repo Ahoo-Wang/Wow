@@ -29,6 +29,17 @@ it('preserves public Wow types under NodeNext without skipping declaration check
       type Problem,
       WowProblemError as SubpathWowProblemError,
     } from '@ahoo-wang/wow-client/errors';
+    import {
+      type CommandFormOpener,
+      type ToolJsonObject,
+      type WowCatalogProvider,
+      type WowTool,
+    } from '@ahoo-wang/wow-client/dsl';
+    import {
+      createWowCatalogProvider,
+      createWowClientTools,
+      type WowServiceEndpoint,
+    } from '@ahoo-wang/wow-client/tools';
     const stage: Stage = Stage.COMMITTED;
     // @ts-expect-error The declarations keep the typed stages.
     const typo: Stage = 'PROCESSSED';
@@ -49,7 +60,17 @@ it('preserves public Wow types under NodeNext without skipping declaration check
     // @ts-expect-error CommandResult is a real interface, not an unresolved type.
     const invalidResult: CommandResult = {};
     const send = (commands: CommandClient) => commands.wait({ command: 'shop.order.Create' });
-    void [valid, empty, invalidResult, stage, typo, expression, isProblem, narrowError, sameClass, badRejection, send];
+    const buildTools = (endpoint: WowServiceEndpoint, opener: CommandFormOpener): readonly WowTool[] => {
+      const catalog: WowCatalogProvider = createWowCatalogProvider({ services: { main: endpoint } });
+      void catalog;
+      const sample: ToolJsonObject = { ok: true };
+      void sample;
+      return createWowClientTools({
+        services: { main: endpoint },
+        commandPolicy: { enabled: true, allowedCommands: [], preferFormOpener: opener },
+      });
+    };
+    void [valid, empty, invalidResult, stage, typo, expression, isProblem, narrowError, sameClass, badRejection, send, buildTools];
   `;
   const options: ts.CompilerOptions = {
     noEmit: true,

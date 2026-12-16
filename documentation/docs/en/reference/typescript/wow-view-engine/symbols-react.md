@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/react exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/react` exports — 107 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/react` exports — 115 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
 
 ::: v-pre
 
@@ -55,6 +55,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 107 — with its kind 
 | `OpenViewOptions` | interface | How `useOpenView` opens: what narrows the view, and what it opens on. | [React Hooks](./react#api-useOpenView) |
 | `OpenViewState` | interface | — | [React Hooks](./react#api-useOpenView) |
 | `PendingAction` | interface | An action pressed and waiting on the reader: its question, its form. | — |
+| `PendingActionFormOptions` | interface | Options configuring `useRegisterPendingActionForm`. | — |
 | `PendingFieldOptions` | type | Resolution state of an action form field whose options come from `ActionFormField.optionsFor`. | — |
 | `PreferencesUnread` | class | A preferences write that failed, and the read after it that failed too: what the store holds is not known. | — |
 | `QuestionEditing` | interface | The edits to the question: the dimensions, the metrics, and what keeps a group. | — |
@@ -89,6 +90,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 107 — with its kind 
 | `SplitOption` | interface | A dimension a group can be split by: a field the result is not grouped on. | — |
 | `ToggleSelectionOptions` | interface | How `RecordTableController.toggle` treats the rows around one. | — |
 | `ToggleSortOptions` | interface | How `RecordTableController.toggleSort` treats the other columns. | — |
+| `ToolRegistryContext` | const | Context cascading an active `ViewToolRegistry` from `ViewHost` to nested surfaces. | — |
 | `UseDatasetsOptions` | interface | When `useDatasets` reads the directories. | — |
 | `UseViewListOptions` | interface | What `useViewList` reads of the list beside the definition. | — |
 | `ViewListPreferences` | interface | The reader's preferences for the definition, read beside the list. | [React Hooks](./react#api-useViewList) |
@@ -117,7 +119,13 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 107 — with its kind 
 | `useRecordExport` | function | Exporting the result: the rows that are picked, or everything the applied conditions match. | — |
 | `useRecordKanban` | function | The kanban's lanes over a record view's result, and a way to ask a lane for more. | — |
 | `useRecordTable` | function | A record view as a table renders it, with no vendor types in sight. | [React Hooks](./react#api-useRecordTable) |
+| `useRegisterDashboard` | function | Registers a dashboard surface into the active `ViewToolRegistry`. | — |
+| `useRegisterForm` | function | Registers a mounted command or action form handle into the active `ViewToolRegistry`. | — |
+| `useRegisterPendingActionForm` | function | Auto-registers an active `RecordActionsController.pending` action dialog form into the `ViewToolRegistry`. | — |
+| `useRegisterSurface` | function | Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into the active `ViewToolRegistry`. | — |
+| `useRegisterWorkbench` | function | Registers a record or analysis workbench surface into the active `ViewToolRegistry`. | — |
 | `useSaveCommands` | function | The write commands of one open view, with the permissions that decide which buttons are live. | [React Hooks](./react#api-useSaveCommands) |
+| `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry. | — |
 | `useViewList` | function | The list, the preferences and the permissions of one definition. | [React Hooks](./react#api-useViewList) |
 | `useViewManager` | function | Managing the views a list shows, rather than the one that is open: rename, move to the other audience, delete, reorder and choose a default, with the recovery actions for writes that no runtime owns. | [React Hooks](./react#api-useViewList) |
 | `useViewRuntime` | function | Subscribes to a runtime. | [React Hooks](./react#api-useOpenView) |

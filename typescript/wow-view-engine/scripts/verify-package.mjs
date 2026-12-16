@@ -972,8 +972,10 @@ try {
       `declare const store: ViewStore;`,
       `declare const config: RecordViewConfig;`,
       `import { memorySource, matches } from '${name}/testing';`,
+      `import { createViewToolRegistry, createViewEngineTools } from '${name}/tools';`,
       `void [engine, store, config, MemoryViewStore, validateDashboard];`,
       `void [memorySource([]), matches({}, { op: 'MATCH_ALL' } as never)];`,
+      `void createViewEngineTools({ registry: createViewToolRegistry() });`,
       '',
     ].join('\n'),
   );
@@ -1034,6 +1036,7 @@ for (const file of visited) {
 const SURFACE_LISTS = {
   [name]: 'test/surface/root.txt',
   [`${name}/react`]: 'test/surface/react.txt',
+  [`${name}/tools`]: 'test/surface/tools.txt',
   [`${name}/ui`]: 'test/surface/ui.txt',
   [`${name}/ui/embed`]: 'test/surface/ui-embed.txt',
   [`${name}/ui/workbench`]: 'test/surface/ui-workbench.txt',
@@ -1158,6 +1161,7 @@ assert.ok(
 for (const entry of [
   '.',
   './react',
+  './tools',
   './ui',
   './ui/embed',
   './ui/workbench',
@@ -1203,6 +1207,7 @@ assert.ok(
 for (const entry of [
   '.',
   './react',
+  './tools',
   './ui',
   './ui/embed',
   './ui/workbench',
@@ -1233,7 +1238,13 @@ for (const peer of ['@base-ui/react', 'lucide-react', 'react-error-boundary']) {
     uiFiles.some(importsPeer),
     `/ui no longer imports ${peer}: drop the optional peer, or say why it stays`,
   );
-  for (const entry of ['.', './react', './testing', './react-router']) {
+  for (const entry of [
+    '.',
+    './react',
+    './tools',
+    './testing',
+    './react-router',
+  ]) {
     const files = entryFiles(entry);
     const reached = [...files, ...lazyChunks(files)];
     const offending = reached.filter(importsPeer);
@@ -1359,6 +1370,7 @@ const sizes = checkSizes({
   measured: {
     '.': gzippedSize(entryFiles('.')),
     './react': gzippedSize(entryFiles('./react')),
+    './tools': gzippedSize(entryFiles('./tools')),
     './ui': gzippedSize(uiFiles),
     './ui/embed': gzippedSize(entryFiles('./ui/embed')),
     './ui/workbench': gzippedSize(entryFiles('./ui/workbench')),

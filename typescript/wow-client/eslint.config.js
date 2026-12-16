@@ -49,15 +49,17 @@ export default tseslint.config(
 function layerBoundaries() {
   const layer = {
     dsl: '(^|/)dsl(/|\\.js$|$)',
+    tools: '(^|/)tools(/|\\.js$|$)',
     // A module of the client, from inside the DSL: `../http.js`, `../../index.js`.
     client:
-      '^(\\.\\./)+(commands|datasetActions|datasets|descriptorNumbers|developmentCaller|dsl|http|index|manifest|problem|queries|readAllPages|state|streams|wait|wire)\\.js$',
+      '^(\\.\\./)+(commands|datasetActions|datasets|descriptorNumbers|developmentCaller|dsl|http|index|manifest|problem|queries|readAllPages|routes|state|streams|tools|wait|wire)\\.js$',
   };
   const packages = {
     fetcher: '^@ahoo-wang/fetcher',
     decorator: '^@ahoo-wang/fetcher-decorator',
     reflect: '^reflect-metadata',
     runner: '^(vitest|@vitest/|jest|@jest/|mocha)',
+    react: '^react(/|$)',
   };
   const deny = (from, target, extra = {}) => ({
     regex: target,
@@ -72,6 +74,7 @@ function layerBoundaries() {
       files: ['src/dsl/**/*.ts'],
       rules: rule([
         deny('dsl/', layer.client),
+        deny('dsl/', layer.tools),
         deny('dsl/', packages.fetcher),
         deny('dsl/', packages.reflect),
       ]),
@@ -87,6 +90,17 @@ function layerBoundaries() {
       ]),
     },
     {
+      // The /tools entry is headless TypeScript for browsers, Node, MCP, and
+      // CLIs: it loads no React, test runner, decorators, or reflect-metadata.
+      files: ['src/tools/**/*.ts'],
+      rules: rule([
+        deny('tools/', packages.react),
+        deny('tools/', packages.runner),
+        deny('tools/', packages.decorator),
+        deny('tools/', packages.reflect),
+      ]),
+    },
+    {
       // The /errors entry is a lightweight, side-effect-free entry for error
       // classes and problem helpers: it loads no HTTP client code and no
       // fetcher package.
@@ -94,7 +108,7 @@ function layerBoundaries() {
       rules: rule([
         deny(
           'errors',
-          '^\\./(commands|datasetActions|datasets|descriptorNumbers|dsl|http|index|manifest|queries|readAllPages|routes|state|streams)\\.js$',
+          '^\\./(commands|datasetActions|datasets|descriptorNumbers|dsl|http|index|manifest|queries|readAllPages|routes|state|streams|tools)\\.js$',
         ),
         deny('errors', packages.fetcher),
         deny('errors', packages.decorator),
@@ -108,9 +122,11 @@ function layerBoundaries() {
         'src/dsl.ts',
         'src/errors.ts',
         'src/testing.ts',
+        'src/tools.ts',
       ],
       rules: rule([
         deny('The client', layer.dsl, { allowTypeImports: true }),
+        deny('The client', layer.tools),
         deny('The client', packages.decorator),
         deny('The client', packages.reflect),
       ]),

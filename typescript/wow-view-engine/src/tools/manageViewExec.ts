@@ -1,0 +1,306 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import type { ViewAudience, ViewScope } from '../model/index.js';
+import type { ViewEngine } from '../runtime/index.js';
+import type { WriteHandle } from '../runtime/write.js';
+import type { SurfaceRegistrationEntry } from './types.js';
+import { toolError, toToolJsonObject } from './text.js';
+
+function resolveDashboardId(args: ToolJsonObject): string | undefined {
+  if (typeof args.dashboardId === 'string' && args.dashboardId) {
+    return args.dashboardId;
+  }
+  if (typeof args.boardId === 'string' && args.boardId) {
+    return args.boardId;
+  }
+  return undefined;
+}
+
+async function executeSaveAndCopyActions(
+  action: string,
+  args: ToolJsonObject,
+  entry: SurfaceRegistrationEntry | undefined,
+  engine: ViewEngine,
+  signal: AbortSignal,
+): Promise<ToolJsonObject | null> {
+  if (action === 'save') {
+    if (!entry) return toolError('not_found', 'No active view surface.');
+    const saved = await engine.save(entry.binding.runtime);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      instanceId: saved.id,
+      title: saved.title,
+      scope: saved.scope,
+      revision: saved.revision,
+    });
+  }
+
+  if (action === 'save_as') {
+    if (!entry) return toolError('not_found', 'No active view surface.');
+    const title = typeof args.title === 'string' ? args.title : '';
+    const scope: ViewScope = args.audience === 'shared' ? 'shared' : 'personal';
+    const saved = await engine.saveAs(entry.binding.runtime, {
+      title,
+      scope,
+    });
+    return toToolJsonObject({
+      ok: true,
+      action,
+      instanceId: saved.id,
+      title: saved.title,
+      scope: saved.scope,
+      revision: saved.revision,
+    });
+  }
+
+  if (action === 'rename') {
+    const instanceId =
+      (typeof args.instanceId === 'string' ? args.instanceId : undefined) ??
+      entry?.binding.runtime.getSnapshot().saved?.id;
+    const title = typeof args.title === 'string' ? args.title : '';
+    if (!instanceId || !title) {
+      return toolError(
+        'invalid_arguments',
+        'rename requires instanceId and title.',
+      );
+    }
+    const saved = await engine.rename(instanceId, title);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      instanceId: saved.id,
+      title: saved.title,
+      revision: saved.revision,
+    });
+  }
+
+  if (action === 'duplicate') {
+    const scope: ViewScope = args.audience === 'shared' ? 'shared' : 'personal';
+    const title = typeof args.title === 'string' ? args.title : '';
+    if (
+      entry?.binding.kind === 'dashboard' &&
+      typeof args.panelId === 'string'
+    ) {
+      const copied = await engine.copyPanelView(
+        entry.binding.runtime,
+        args.panelId,
+        { title, scope },
+      );
+      return toToolJsonObject({
+        ok: true,
+        action,
+        instanceId: copied.id,
+        title: copied.title,
+        scope: copied.scope,
+      });
+    }
+    const sourceId = typeof args.instanceId === 'string' ? args.instanceId : '';
+    if (!sourceId) {
+      return toolError(
+        'invalid_arguments',
+        'duplicate requires instanceId (or dashboard panelId).',
+      );
+    }
+    const opened = await engine.open(sourceId, { signal });
+    try {
+      const copyTitle = title || `${opened.getSnapshot().title} (Copy)`;
+      const saved = await engine.saveAs(opened, {
+        title: copyTitle,
+        scope,
+      });
+      return toToolJsonObject({
+        ok: true,
+        action,
+        instanceId: saved.id,
+        title: saved.title,
+        scope: saved.scope,
+      });
+    } finally {
+      engine.close(opened);
+    }
+  }
+
+  return null;
+}
+
+/** Dispatches confirmed `view_manage` mutations against `ViewEngine`. */
+export async function executeManageAction(
+  action: string,
+  args: ToolJsonObject,
+  entry: SurfaceRegistrationEntry | undefined,
+  engine: ViewEngine,
+  signal: AbortSignal,
+): Promise<ToolJsonObject> {
+  const handled = await executeSaveAndCopyActions(
+    action,
+    args,
+    entry,
+    engine,
+    signal,
+  );
+  if (handled) return handled;
+
+  if (action === 'change_audience') {
+    const instanceId =
+      (typeof args.instanceId === 'string' ? args.instanceId : undefined) ??
+      entry?.binding.runtime.getSnapshot().saved?.id;
+    const audience: ViewAudience =
+      args.audience === 'shared' ? 'shared' : 'personal';
+    if (!instanceId) {
+      return toolError(
+        'invalid_arguments',
+        'change_audience requires instanceId.',
+      );
+    }
+    const saved = await engine.changeAudience(instanceId, audience);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      instanceId: saved.id,
+      scope: saved.scope,
+    });
+  }
+
+  if (action === 'publish_as_system') {
+    const instanceId =
+      (typeof args.instanceId === 'string' ? args.instanceId : undefined) ??
+      entry?.binding.runtime.getSnapshot().saved?.id;
+    if (!instanceId) {
+      return toolError(
+        'invalid_arguments',
+        'publish_as_system requires instanceId.',
+      );
+    }
+    const saved = await engine.publishAsSystem(instanceId);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      instanceId: saved.id,
+      scope: saved.scope,
+    });
+  }
+
+  if (action === 'set_default') {
+    const defId =
+      (typeof args.definitionId === 'string' ? args.definitionId : undefined) ??
+      entry?.binding.runtime.definition.id;
+    if (!defId) {
+      return toolError(
+        'invalid_arguments',
+        'set_default requires definitionId.',
+      );
+    }
+    const instanceId =
+      typeof args.instanceId === 'string' ? args.instanceId : null;
+    const prefs = await engine.setDefault(defId, instanceId);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      definitionId: defId,
+      defaultInstanceId: prefs.defaultInstanceId,
+    });
+  }
+
+  if (action === 'add_to_dashboard') {
+    const dashboardId = resolveDashboardId(args);
+    const instanceId =
+      (typeof args.instanceId === 'string' ? args.instanceId : undefined) ??
+      entry?.binding.runtime.getSnapshot().saved?.id;
+    if (!dashboardId || !instanceId) {
+      return toolError(
+        'invalid_arguments',
+        'add_to_dashboard requires dashboardId and instanceId.',
+      );
+    }
+    const updated = await engine.addToDashboard(dashboardId, instanceId);
+    return toToolJsonObject({
+      ok: true,
+      action,
+      dashboardId: updated.id,
+      instanceId,
+    });
+  }
+
+  if (action === 'save_owned_view') {
+    if (entry?.binding.kind !== 'dashboard') {
+      return toolError(
+        'kind_mismatch',
+        'save_owned_view requires an active dashboard surface.',
+      );
+    }
+    const panelId = typeof args.panelId === 'string' ? args.panelId : '';
+    const title = typeof args.title === 'string' ? args.title : '';
+    if (!panelId || !title) {
+      return toolError(
+        'invalid_arguments',
+        'save_owned_view requires panelId and title.',
+      );
+    }
+    const scope: ViewScope = args.audience === 'shared' ? 'shared' : 'personal';
+    const saved = await engine.saveOwnedView(entry.binding.runtime, panelId, {
+      title,
+      scope,
+    });
+    return toToolJsonObject({
+      ok: true,
+      action,
+      panelId,
+      instanceId: saved.id,
+      title: saved.title,
+      scope: saved.scope,
+    });
+  }
+
+  if (action === 'delete') {
+    const instanceId =
+      typeof args.instanceId === 'string' ? args.instanceId : '';
+    if (!instanceId) {
+      return toolError('invalid_arguments', 'delete requires instanceId.');
+    }
+    await engine.delete(instanceId);
+    return toToolJsonObject({ ok: true, action, deletedId: instanceId });
+  }
+
+  if (action === 'resolve_conflict') {
+    const resolution =
+      typeof args.conflictResolution === 'string'
+        ? args.conflictResolution
+        : '';
+    const pendingId = [...engine.pendingWrites().keys()][0];
+    if (!pendingId) {
+      return toolError('not_found', 'No pending write conflict exists.');
+    }
+    const handle: WriteHandle = { id: pendingId };
+    if (resolution === 'retry') {
+      await engine.retryWrite(handle);
+    } else if (resolution === 'abandon') {
+      engine.abandonWrite(handle);
+    } else if (resolution === 'reload' || resolution === 'overwrite') {
+      await engine.resolveConflict(handle, resolution);
+    } else {
+      return toolError(
+        'invalid_arguments',
+        'resolve_conflict requires conflictResolution ("reload" | "overwrite" | "retry" | "abandon").',
+      );
+    }
+    return toToolJsonObject({ ok: true, action, resolution });
+  }
+
+  return toolError(
+    'invalid_arguments',
+    `Unsupported view_manage action "${action}".`,
+  );
+}

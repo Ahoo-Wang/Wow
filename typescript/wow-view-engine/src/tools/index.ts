@@ -1,0 +1,200 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolProfile, WowTool } from '@ahoo-wang/wow-client/dsl';
+import type { CreateViewEngineToolsOptions } from './types.js';
+import { createCatalogDiscoverTool } from './catalog.js';
+import { createDashboardControlTool } from './controlDashboard.js';
+import { createViewExploreTool } from './exploreView.js';
+import { createFormInspectTool } from './inspectForm.js';
+import { createViewInspectTool } from './inspectView.js';
+import { createFieldLookupValuesTool } from './lookupValues.js';
+import { createViewManageTool } from './manageView.js';
+import { createFormPrefillTool } from './prefillForm.js';
+import { createViewQueryTool } from './queryView.js';
+import { createViewRunActionTool } from './runAction.js';
+import { createFormSubmitTool } from './submitForm.js';
+
+/**
+ * Builds the headless, framework-neutral `wow-view-engine` toolset for the
+ * active {@link ViewToolRegistry}.
+ *
+ * Profiles control which tools are included by default:
+ * - `'readonly'`: `catalog_discover`, `field_lookup_values`, `view_inspect`,
+ *   `view_query`, and read-only `dashboard_control`.
+ * - `'analyst'`: `readonly` + `view_explore` + draft-enabled `dashboard_control`
+ *   (+ `view_manage` when `viewManagePolicy.enabled === true`).
+ * - `'operator'` (default): `readonly` + `view_explore` + `form_inspect` +
+ *   `form_prefill` (+ `view_manage` / `form_submit` / `view_run_action` when
+ *   their respective policies explicitly set `enabled: true`).
+ * - `'full'`: all tools with draft dashboard editing enabled; mutation tools
+ *   still require their corresponding policy `enabled: true` (fail-closed).
+ */
+export function createViewEngineTools(
+  options: CreateViewEngineToolsOptions,
+): readonly WowTool[] {
+  const profile: ToolProfile = options.profile ?? 'operator';
+  const allowDraftEdit =
+    options.allowDashboardDraftEdit ??
+    (profile === 'analyst' || profile === 'full');
+
+  const tools: WowTool[] = [
+    createCatalogDiscoverTool({
+      registry: options.registry,
+      catalogProvider: options.catalogProvider,
+      textWords: options.textWords,
+      maxOutputBytes: options.maxOutputBytes,
+    }),
+    createFieldLookupValuesTool({
+      registry: options.registry,
+      textWords: options.textWords,
+    }),
+    createViewInspectTool({
+      registry: options.registry,
+      textWords: options.textWords,
+      maxOutputBytes: options.maxOutputBytes,
+    }),
+    createViewQueryTool({
+      registry: options.registry,
+      textWords: options.textWords,
+    }),
+  ];
+
+  if (profile !== 'readonly') {
+    tools.push(
+      createViewExploreTool({
+        registry: options.registry,
+        textWords: options.textWords,
+        maxOutputBytes: options.maxOutputBytes,
+      }),
+    );
+  }
+
+  tools.push(
+    createDashboardControlTool({
+      registry: options.registry,
+      allowDraftEdit,
+      textWords: options.textWords,
+    }),
+  );
+
+  if (profile === 'operator' || profile === 'full') {
+    tools.push(
+      createFormInspectTool({
+        registry: options.registry,
+      }),
+      createFormPrefillTool({
+        registry: options.registry,
+      }),
+    );
+  }
+
+  if (profile !== 'readonly' && options.viewManagePolicy?.enabled === true) {
+    tools.push(
+      createViewManageTool({
+        registry: options.registry,
+        policy: options.viewManagePolicy,
+        textWords: options.textWords,
+        now: options.now,
+      }),
+    );
+  }
+
+  if (
+    (profile === 'operator' || profile === 'full') &&
+    options.submitPolicy?.enabled === true
+  ) {
+    tools.push(
+      createFormSubmitTool({
+        registry: options.registry,
+        policy: options.submitPolicy,
+        now: options.now,
+      }),
+    );
+  }
+
+  if (
+    (profile === 'operator' || profile === 'full') &&
+    options.actionPolicy?.enabled === true
+  ) {
+    tools.push(
+      createViewRunActionTool({
+        registry: options.registry,
+        policy: options.actionPolicy,
+        textWords: options.textWords,
+        now: options.now,
+      }),
+    );
+  }
+
+  return tools;
+}
+
+export { createViewToolRegistry } from './registry.js';
+
+export type {
+  AnalysisSurfaceBinding,
+  CreateViewEngineToolsOptions,
+  CreateViewToolRegistryOptions,
+  DashboardSurfaceBinding,
+  FormFieldConstraints,
+  FormFieldDescriptor,
+  FormFieldOption,
+  FormFieldType,
+  FormMode,
+  FormOptionCandidate,
+  FormOptionSearchResult,
+  FormPrefillOptions,
+  FormPrefillPatch,
+  FormPrefillResult,
+  FormRegistrationEntry,
+  FormRiskLevel,
+  FormSnapshot,
+  FormSubmitPolicy,
+  FormSubmitResult,
+  FormToolHandle,
+  HostDatasetSummary,
+  RecordDetailBridge,
+  RecordSurfaceBinding,
+  RegistryResolveResult,
+  SurfaceBindingBase,
+  SurfaceKind,
+  SurfaceRegistrationEntry,
+  SurfaceResolveResult,
+  SurfaceRole,
+  SurfaceToolBinding,
+  ToolHostContext,
+  ViewActionPolicy,
+  ViewManagePolicy,
+  ViewToolRegistry,
+  WorkbenchActionDescriptor,
+  WorkbenchActionPlace,
+  WorkbenchActionProvider,
+  WorkbenchActionRunInput,
+  WorkbenchActionRunResult,
+  WorkbenchActionTone,
+  WorkbenchBulkActionSummary,
+  WorkbenchExploreBridge,
+  WorkbenchSwitchResult,
+} from './types.js';
+
+export type {
+  AnalysisInspectOutput,
+  DashboardInspectOutput,
+  RecordInspectOutput,
+  RecordInspectPaging,
+  ViewInspectBase,
+  ViewInspectOutput,
+  ViewInspectTargetSummary,
+  ViewInspectViewEntry,
+} from './inspectTypes.js';

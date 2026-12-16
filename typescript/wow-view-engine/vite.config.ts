@@ -181,6 +181,7 @@ export default defineConfig({
       entry: {
         index: 'src/index.ts',
         react: 'src/react/index.ts',
+        tools: 'src/tools/index.ts',
         ui: 'src/ui/index.ts',
         'ui/embed': 'src/ui/embed.ts',
         'ui/workbench': 'src/ui/workbench.ts',

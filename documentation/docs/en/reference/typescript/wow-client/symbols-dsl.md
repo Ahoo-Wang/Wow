@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 165 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 189 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -42,6 +42,9 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 165 — with its kind and the
 | `BinaryAggregationExpression` | interface | `left operator right`; `aggregation.add`, `aggregation.subtract`, `aggregation.multiply`, `aggregation.divide`. | — |
 | `CalendarFilter` | type | Matches times in a calendar window relative to now: `[start, end)` in the configured time zone. | — |
 | `CollectionFilter` | type | `IN`, `NOT_IN` or `CONTAINS_ALL` on a field against a non-empty list of non-null scalars. | — |
+| `CommandFormOpenInput` | interface | Input parameters for `CommandFormOpener.open`. | — |
+| `CommandFormOpenResult` | type | Result returned by `CommandFormOpener.open`. | — |
+| `CommandFormOpener` | interface | Optional host-registered opener allowing command execution tools to open and prefill an interactive command form instead of issuing a raw HTTP command. | — |
 | `ComparableFilterLiteral` | type | Non-null JSON scalar accepted by comparison, range and collection filters. | — |
 | `ComparisonFilter` | type | `GT`, `GTE`, `LT` or `LTE` on a field against a non-null scalar. | — |
 | `ComparisonOperator` | type, const | A `ComparisonOperator` value. | — |
@@ -168,8 +171,29 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 165 — with its kind and the
 | `TermsAggregationGroup` | type | One group per distinct value of a field, or of an expression; `aggregation.terms`. | — |
 | `TermsAggregationOptions` | interface | The options of `aggregation.terms`. | — |
 | `TimeUnit` | type, const | A `TimeUnit` value. | — |
+| `ToolCallContext` | interface | Runtime context passed to a tool's confirmation builder and executor. | — |
+| `ToolConfirmDecision` | type | Decision returned by a host-side `WowTool.precheck` gate. | — |
+| `ToolConfirmationLine` | interface | Single summary line rendered on a user confirmation prompt. | — |
+| `ToolConfirmationPrompt` | interface | Structured confirmation prompt presented to the user before running a write tool. | — |
+| `ToolJsonArray` | type | Readonly JSON array accepted and returned by protocol-neutral tools. | — |
+| `ToolJsonObject` | type | Readonly JSON object accepted and returned by protocol-neutral tools. | — |
+| `ToolJsonValue` | type | Recursive readonly JSON value compatible with standard JSON Schema and downstream read-only tool protocols. | — |
+| `ToolPrecheckContext` | interface | Context passed to a tool's optional host-side `WowTool.precheck` gate. | — |
+| `ToolProfile` | type | Preset capability profile controlling which tools are enabled by default. | — |
+| `ToolSafety` | type | Side-effect safety classification of a Wow tool: - `'read'`: read-only inspection, querying, aggregation, or exploration with zero persistence writes. | — |
+| `ToolSchemaObject` | type | JSON Schema 2020-12 object describing a tool's top-level input parameters. | — |
 | `TotalMode` | type | How a paged query counts its total (`TotalMode`). | — |
 | `WindowFunction` | type, const | A `WindowFunction` value. | — |
+| `WowCatalogDescribeCommandInput` | interface | Input parameters for `WowCatalogProvider.describeCommand`. | — |
+| `WowCatalogDescribeModelInput` | interface | Input parameters for `WowCatalogProvider.describeModel`. | — |
+| `WowCatalogListInput` | interface | Input parameters for `WowCatalogProvider.listCatalog`. | — |
+| `WowCatalogListRoutesInput` | interface | Input parameters for `WowCatalogProvider.listRoutes`. | — |
+| `WowCatalogModelKind` | type | Query model kind accepted by `WowCatalogProvider.describeModel`. | — |
+| `WowCatalogProvider` | interface | Protocol-side catalog discovery port implemented by `@ahoo-wang/wow-client/tools` and optionally injected into `@ahoo-wang/wow-view-engine/tools` without creating a circular dependency. | — |
+| `WowCatalogScope` | type | Catalog listing scope accepted by `WowCatalogProvider.listCatalog`. | — |
+| `WowTool` | interface | Protocol-neutral tool contract shared by `@ahoo-wang/wow-client/tools` and `@ahoo-wang/wow-view-engine/tools` with zero third-party AI SDK dependencies. | — |
+| `WowToolDomain` | type | Capability domain a Wow tool belongs to. | — |
+| `WowToolErrorCode` | type | Standard machine-readable error codes returned by Wow tools. | — |
 | `aggregation` | const | Builders of an `AggregationQuery`: its elements, groups, metrics and the arithmetic expressions metrics compute over. | — |
 | `asc` | function | Creates a sort object with ascending direction for the specified field. | — |
 | `cursorQuery` | function | Builds the body of a cursor query, with the defaults filled in: every record, all fields, no sort, from the start. | — |

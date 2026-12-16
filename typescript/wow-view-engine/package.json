@@ -41,6 +41,11 @@
       "import": "./dist/react.js",
       "default": "./dist/react.js"
     },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "import": "./dist/tools.js",
+      "default": "./dist/tools.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui.js",

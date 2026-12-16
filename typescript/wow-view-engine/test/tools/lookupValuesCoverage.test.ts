@@ -1,0 +1,582 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  ToolCallContext,
+  ToolJsonObject,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  emptyDashboardConfig,
+  text,
+} from '../../src/index.js';
+import type { OptionSource } from '../../src/runtime/index.js';
+import { memorySource } from '../../src/testing/index.js';
+import { createViewToolRegistry } from '../../src/tools/index.js';
+import { createFieldLookupValuesTool } from '../../src/tools/lookupValues.js';
+import type { FormToolHandle } from '../../src/tools/types.js';
+import { ordersDefinition } from '../fixtures.js';
+
+function callCtx(extra: Partial<ToolCallContext> = {}): ToolCallContext {
+  return {
+    signal: new AbortController().signal,
+    ...extra,
+  };
+}
+
+function makeOrdersWithRefs() {
+  return ordersDefinition({
+    fields: [
+      ...ordersDefinition().fields,
+      {
+        name: 'customerId',
+        label: 'Customer',
+        kind: 'reference',
+        remote: 'customers',
+      },
+      {
+        name: 'searchOnlyRef',
+        label: 'Search Only',
+        kind: 'reference',
+        remote: 'search-only',
+      },
+      {
+        name: 'unwiredRef',
+        label: 'Unwired Ref',
+        kind: 'reference',
+        remote: 'unwired',
+      },
+      {
+        name: 'regionCode',
+        label: 'Region',
+        kind: 'enum',
+        options: [
+          { value: 'EAST', label: text('region.east') },
+          { value: 'WEST', label: 'Western Hub' },
+          { value: 'NORTH', label: 'Northern Hub' },
+        ],
+      },
+    ],
+  });
+}
+
+function makeFormHandle(
+  fields: ReturnType<FormToolHandle['snapshot']>['fields'],
+  searchOptions?: FormToolHandle['searchOptions'],
+): FormToolHandle {
+  return {
+    formId: 'order-form',
+    isOpen: () => true,
+    snapshot: () => ({
+      formId: 'order-form',
+      sessionId: 'sess-1',
+      title: 'Order Form',
+      mode: 'action',
+      risk: 'confirm',
+      readOnly: false,
+      submitting: false,
+      dirty: false,
+      dirtyFields: [],
+      valid: true,
+      submitBlockedReason: null,
+      fields,
+      values: {},
+      fieldErrors: {},
+      formErrors: [],
+    }),
+    validate: () => Promise.resolve([]),
+    prefill: () => ({
+      applied: [],
+      skipped: [],
+      rejected: [],
+      valid: true,
+      dirtyFields: [],
+      fieldErrors: {},
+      formErrors: [],
+    }),
+    ...(searchOptions ? { searchOptions } : {}),
+  };
+}
+
+describe('field_lookup_values coverage', () => {
+  it('routes auto source to an open form when the form owns the field and falls back to surface otherwise', async () => {
+    const def = makeOrdersWithRefs();
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: def,
+          source: memorySource([
+            {
+              id: '1',
+              warehouse: 'CN',
+              status: 'PAID',
+              amount: 100,
+              customerId: 'c1',
+            },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const rt = await engine.open('system:orders:all');
+    if (rt.kind !== 'record') throw new Error('expected record');
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders-main',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+    });
+
+    const searchOptions = vi.fn(
+      (
+        _field: string,
+        query: string,
+        opts: { cursor?: string; limit: number; signal: AbortSignal },
+      ) =>
+        Promise.resolve({
+          items: [
+            { value: 'u1', label: `User ${query} ${opts.cursor ?? ''}`.trim() },
+            { value: 'u2', label: 'Second User' },
+            { value: 'u3', label: 'Third User' },
+          ],
+          nextCursor: 'next-2',
+        }),
+    );
+
+    registry.registerForm(
+      makeFormHandle(
+        [
+          {
+            path: 'assigneeId',
+            label: 'Assignee',
+            type: 'enum',
+            searchable: true,
+            required: false,
+            visible: true,
+            disabled: false,
+            readOnly: false,
+          },
+        ],
+        searchOptions,
+      ),
+    );
+
+    const lookup = createFieldLookupValuesTool({ registry });
+
+    // Auto source resolves to open form when field exists on form, passing cursor and floored limit
+    const autoForm = (await lookup.execute(
+      { field: 'assigneeId', query: 'alice', cursor: 'cur-1', limit: 2.9 },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(autoForm.ok).toBe(true);
+    expect(autoForm.source).toBe('form');
+    expect(autoForm.mode).toBe('remote_options');
+    expect(autoForm.nextCursor).toBe('next-2');
+    expect((autoForm.items as unknown[]).length).toBe(2);
+    expect(searchOptions).toHaveBeenCalledWith(
+      'assigneeId',
+      'alice',
+      expect.objectContaining({ cursor: 'cur-1', limit: 2 }),
+    );
+
+    // Explicit formId that does not exist returns named form not_found error
+    const missingForm = (await lookup.execute(
+      { source: 'form', formId: 'ghost-form', field: 'assigneeId' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(missingForm.ok).toBe(false);
+    expect(missingForm.code).toBe('not_found');
+    expect(missingForm.message).toContain('ghost-form');
+
+    // Auto source with a field NOT on the open form falls through to active surface
+    const fallthrough = (await lookup.execute(
+      { field: 'regionCode', mode: 'auto' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(fallthrough.ok).toBe(true);
+    expect(fallthrough.source).toBe('surface');
+    expect(fallthrough.mode).toBe('static_options');
+  });
+
+  it('handles surface resolution errors (not_found and ambiguous)', async () => {
+    const registry = createViewToolRegistry();
+    const lookup = createFieldLookupValuesTool({ registry });
+
+    // No surfaces registered -> not_found
+    const noSurface = (await lookup.execute(
+      { field: 'status' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(noSurface.ok).toBe(false);
+    expect(noSurface.code).toBe('not_found');
+    expect(noSurface.message).toBe('No matching view surface was found.');
+
+    // Two surfaces of equal priority -> ambiguous
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition(),
+          source: memorySource([]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const rt1 = await engine.open('system:orders:all');
+    const rt2 = await engine.open('system:orders:all');
+    if (rt1.kind !== 'record' || rt2.kind !== 'record') {
+      throw new Error('expected record');
+    }
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'wb-1',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt1,
+    });
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'wb-2',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt2,
+    });
+
+    const ambiguous = (await lookup.execute(
+      { field: 'status' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(ambiguous.ok).toBe(false);
+    expect(ambiguous.code).toBe('ambiguous');
+    expect(ambiguous.message).toContain('targetId');
+  });
+
+  it('covers resolve_ids with non-remote, partial remote + label cache, and search-only remote option sources', async () => {
+    const def = makeOrdersWithRefs();
+    const customerSource: OptionSource = {
+      search: ({ query, cursor }) =>
+        Promise.resolve({
+          items: [
+            {
+              value: 'c1',
+              label: `Acme ${query} ${cursor ?? ''}`.trim(),
+              group: 'VIP',
+              disabled: false,
+            },
+          ],
+          nextCursor: cursor ? null : 'page-2',
+        }),
+      resolve: ids =>
+        Promise.resolve(
+          ids
+            .filter(id => id === 'c1')
+            .map(id => ({ value: id, label: 'Acme Corp' })),
+        ),
+    };
+    const searchOnlySource = {
+      search: () =>
+        Promise.resolve({
+          items: [{ value: 's1', label: 'Search Item 1' }],
+          nextCursor: null,
+        }),
+    } as unknown as OptionSource;
+
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: def,
+          source: memorySource([
+            {
+              id: '1',
+              warehouse: 'CN',
+              status: 'PAID',
+              amount: 100,
+              customerId: 'c1',
+              searchOnlyRef: 's1',
+            },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+      optionSource: key => {
+        if (key === 'customers') return customerSource;
+        if (key === 'search-only') return searchOnlySource;
+        return undefined as unknown as OptionSource;
+      },
+      text: key => (key === 'region.east' ? 'Eastern Region' : undefined),
+    });
+
+    const rt = await engine.open('system:orders:all');
+    if (rt.kind !== 'record') throw new Error('expected record');
+
+    // Mock runtime.optionSource returning null so engine.optionSource fallback is exercised
+    const runtimeOptionSpy = vi.spyOn(rt, 'optionSource').mockReturnValue(null);
+
+    // Mock runtime.labels.label to simulate resolved cached labels and unresolved ids
+    vi.spyOn(rt.labels, 'label').mockImplementation((remote, id) => {
+      if (remote === 'customers' && id === 'c-cached') {
+        return {
+          status: 'resolved',
+          option: { value: 'c-cached', label: 'Cached Customer' },
+        };
+      }
+      if (remote === 'search-only' && id === 's-cached') {
+        return {
+          status: 'resolved',
+          option: { value: 's-cached', label: 'Cached Search Label' },
+        };
+      }
+      return { status: 'unresolved' };
+    });
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders-ref',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+    });
+    const lookup = createFieldLookupValuesTool({ registry });
+
+    // 1. Non-remote field resolve_ids: hits option match, numeric id fallback, and ignores non-string/number items
+    const nonRemote = (await lookup.execute(
+      {
+        field: 'regionCode',
+        mode: 'resolve_ids',
+        ids: ['EAST', 999, null as unknown as string],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(nonRemote.ok).toBe(true);
+    expect(nonRemote.items).toEqual([
+      { id: 'EAST', label: 'Eastern Region' },
+      { id: 999, label: '999' },
+    ]);
+
+    // 2. Remote field with resolve(): covers labelMap hit, runtime.labels cache fallback, and String(id) fallback
+    const remoteResolved = (await lookup.execute(
+      {
+        field: 'customerId',
+        mode: 'resolve_ids',
+        ids: ['c1', 'c-cached', 'c-unknown'],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(remoteResolved.ok).toBe(true);
+    expect(remoteResolved.items).toEqual([
+      { id: 'c1', label: 'Acme Corp' },
+      { id: 'c-cached', label: 'Cached Customer' },
+      { id: 'c-unknown', label: 'c-unknown' },
+    ]);
+    expect(runtimeOptionSpy).toHaveBeenCalledWith('customers');
+
+    // 3. Remote field WITHOUT optionSource.resolve: uses runtime.labels cache or String(id)
+    const searchOnlyResolved = (await lookup.execute(
+      {
+        field: 'searchOnlyRef',
+        mode: 'resolve_ids',
+        ids: ['s-cached', 's-miss'],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(searchOnlyResolved.ok).toBe(true);
+    expect(searchOnlyResolved.items).toEqual([
+      { id: 's-cached', label: 'Cached Search Label' },
+      { id: 's-miss', label: 's-miss' },
+    ]);
+
+    // 4. remote_options with cursor and engine.optionSource fallback
+    const pagedRemote = (await lookup.execute(
+      {
+        field: 'customerId',
+        mode: 'remote_options',
+        query: 'ac',
+        cursor: 'c-next',
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(pagedRemote.ok).toBe(true);
+    expect(pagedRemote.mode).toBe('remote_options');
+    expect(pagedRemote.nextCursor).toBeNull();
+    expect(pagedRemote.items).toEqual([
+      { value: 'c1', label: 'Acme ac c-next', group: 'VIP', disabled: false },
+    ]);
+
+    // 5. remote_options on non-remote field WITHOUT options -> unsupported
+    const noRemoteNoOpts = (await lookup.execute(
+      { field: 'amount', mode: 'remote_options' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(noRemoteNoOpts.ok).toBe(false);
+    expect(noRemoteNoOpts.code).toBe('unsupported');
+    expect(noRemoteNoOpts.message).toContain('remote optionSource');
+
+    // 6. remote_options on remote field with NO OptionSource wired -> unsupported
+    const unwired = (await lookup.execute(
+      { field: 'unwiredRef', mode: 'remote_options' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(unwired.ok).toBe(false);
+    expect(unwired.code).toBe('unsupported');
+    expect(unwired.message).toContain('No OptionSource is wired');
+  });
+
+  it('covers value_candidates fallback to static_options (empty, label match, value match) and unsupported field', async () => {
+    const def = makeOrdersWithRefs();
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: def,
+          source: memorySource([
+            { id: '1', warehouse: 'CN', status: 'PAID', amount: 100 },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+      text: key => (key === 'region.east' ? 'Eastern Region' : undefined),
+    });
+    const rt = await engine.open('system:orders:all');
+    if (rt.kind !== 'record') throw new Error('expected record');
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders-static',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+    });
+    const lookup = createFieldLookupValuesTool({ registry });
+
+    // Empty query lists all static options (up to limit)
+    const allStatic = (await lookup.execute(
+      { field: 'regionCode', mode: 'value_candidates', limit: 2 },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(allStatic.ok).toBe(true);
+    expect(allStatic.mode).toBe('static_options');
+    expect(allStatic.complete).toBe(true);
+    expect(allStatic.values).toEqual([
+      { value: 'EAST', label: 'Eastern Region' },
+      { value: 'WEST', label: 'Western Hub' },
+    ]);
+
+    // Query matching resolved label
+    const byLabel = (await lookup.execute(
+      { field: 'regionCode', mode: 'value_candidates', query: 'eastern' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(byLabel.values).toEqual([
+      { value: 'EAST', label: 'Eastern Region' },
+    ]);
+
+    // Query matching option value when label differs
+    const byValue = (await lookup.execute(
+      { field: 'regionCode', mode: 'value_candidates', query: 'north' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(byValue.values).toEqual([{ value: 'NORTH', label: 'Northern Hub' }]);
+
+    // Query matching only value (label doesn't contain 'west' if we test 'east' vs value)
+    // Add exact value-only match via status enum where value is 'PAID' and label is 'Paid'
+    const noMatch = (await lookup.execute(
+      { field: 'regionCode', mode: 'value_candidates', query: 'zzzz' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(noMatch.values).toEqual([]);
+
+    // Field with neither valueCandidates nor static options (number field) -> unsupported
+    const unsupported = (await lookup.execute(
+      { field: 'amount', mode: 'value_candidates' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(unsupported.ok).toBe(false);
+    expect(unsupported.code).toBe('unsupported');
+    expect(unsupported.message).toContain(
+      'does not support value candidates or static options',
+    );
+  });
+
+  it('resolves dashboard panelId to the panel data runtime and reports missing panels', async () => {
+    const def = makeOrdersWithRefs();
+    const baseDash = emptyDashboardConfig();
+    const dashConfig = {
+      ...baseDash,
+      panels: [
+        {
+          id: 'p-orders',
+          kind: 'view' as const,
+          instanceId: 'system:orders:all',
+          bindings: [],
+          layout: { x: 0, y: 0, w: 12, h: 6 },
+        },
+      ],
+    };
+
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: def,
+          source: memorySource([
+            { id: '1', warehouse: 'CN', status: 'PAID', amount: 100 },
+          ]),
+        },
+        {
+          definition: {
+            id: 'sales-board',
+            title: 'Sales Board',
+            kind: 'dashboard',
+            views: [{ id: 'main', title: 'Main', config: dashConfig }],
+          },
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const dashRt = await engine.open('system:sales-board:main');
+    if (dashRt.kind !== 'dashboard') throw new Error('expected dashboard');
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'dash-1',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: dashRt,
+    });
+    const lookup = createFieldLookupValuesTool({ registry });
+
+    // Missing panelId -> not_found
+    const missingPanel = (await lookup.execute(
+      { targetId: 'dash-1', panelId: 'p-missing', field: 'regionCode' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(missingPanel.ok).toBe(false);
+    expect(missingPanel.code).toBe('not_found');
+    expect(missingPanel.message).toContain('p-missing');
+
+    // Active data panel -> runs lookupFromDataRuntime against the panel's runtime
+    const panelLookup = (await lookup.execute(
+      { targetId: 'dash-1', panelId: 'p-orders', field: 'regionCode' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(panelLookup.ok).toBe(true);
+    expect(panelLookup.source).toBe('surface');
+    expect(panelLookup.mode).toBe('static_options');
+    expect((panelLookup.values as unknown[]).length).toBe(3);
+  });
+});

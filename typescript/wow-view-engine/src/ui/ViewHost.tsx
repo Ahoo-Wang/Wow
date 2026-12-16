@@ -11,10 +11,12 @@
  * limitations under the License.
  */
 
-import { useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewDestination, ViewRouter } from '../runtime/routes.js';
 import type { ViewRolePreset } from '../runtime/viewStoreCapabilities.js';
+import { ToolRegistryContext, useToolRegistry } from '../react/toolRegistry.js';
+import type { ViewToolRegistry } from '../tools/types.js';
 import {
   routerNavigate,
   useAddressedDetail,
@@ -117,6 +119,12 @@ export interface ViewHostProps {
   colorMode?: HostColorMode;
   /** `localStorage` key remembering the reader's chosen color mode. */
   rememberColorMode?: string;
+  /**
+   * Optional headless tool registry cascading to nested workbenches, embeds,
+   * dashboards, and action dialogs so embedded AI assistants can inspect and
+   * control mounted views.
+   */
+  toolRegistry?: ViewToolRegistry;
   children: ReactNode;
 }
 
@@ -146,9 +154,11 @@ export function ViewHost({
   brand,
   colorMode,
   rememberColorMode,
+  toolRegistry,
   children,
 }: ViewHostProps) {
   const outer = useHosted();
+  const activeToolRegistry = useToolRegistry(toolRegistry);
   const detail = useAddressedDetail(own);
   const engine = ownEngine ?? app?.engine;
   const bindings = useMemo(() => {
@@ -172,7 +182,15 @@ export function ViewHost({
     [navigate, hasRouter, latest],
   );
   useHostTheme(!outer, tokenSource, preset, brand);
-  return (
+  useEffect(() => {
+    if (!activeToolRegistry) return;
+    activeToolRegistry.setHostContext({
+      ...(engine ? { engine } : {}),
+      ...(own ? { router: own } : {}),
+      ...(messages ? { textWords: messages } : {}),
+    });
+  }, [activeToolRegistry, engine, own, messages]);
+  const content = (
     <ViewEngineProvider
       engine={engine}
       locale={locale}
@@ -198,6 +216,12 @@ export function ViewHost({
         {children}
       </ColorModeHost>
     </ViewEngineProvider>
+  );
+  if (toolRegistry === undefined) return content;
+  return (
+    <ToolRegistryContext.Provider value={toolRegistry}>
+      {content}
+    </ToolRegistryContext.Provider>
   );
 }
 

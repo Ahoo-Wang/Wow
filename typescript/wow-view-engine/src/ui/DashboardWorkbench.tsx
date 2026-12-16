@@ -11,15 +11,36 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
 import {
   audienceOf,
   type DashboardFilters,
   type DashboardViewConfig,
   type FieldOption,
 } from '../model/index.js';
-import type { ViewNavigation, ViewEngine } from '../runtime/index.js';
-import { useDashboard, useWorkbench } from '../react/index.js';
+import type {
+  DashboardRuntime,
+  ViewEngine,
+  ViewNavigation,
+} from '../runtime/index.js';
+import {
+  useDashboard,
+  useRegisterDashboard,
+  useToolRegistry,
+  useWorkbench,
+  type WorkbenchController,
+} from '../react/index.js';
+import type {
+  DashboardSurfaceBinding,
+  WorkbenchSwitchResult,
+} from '../tools/types.js';
 import { SurfaceAnnouncer, useAnnouncer } from './kit/Announcer.js';
 import { DashboardBoard } from './dashboard/Board.js';
 import { RefreshControl } from './workbench/RefreshControl.js';
@@ -311,6 +332,15 @@ function DashboardWorkbenchBody({
   // opens read — and the board's timer waits on it (D26 Q39).
   const editing = board !== null && dashboard.building;
   const canEdit = board !== null && workbench.commands.can.save;
+  useDashboardWorkbenchToolRegistration({
+    engine,
+    definitionId,
+    board,
+    canEdit,
+    workbench,
+    wording,
+    onNavigate,
+  });
   const setEditing = dashboard.setBuilding;
   // 「编辑」, the keyboard going back to it, and the host told of the tab
   // and the filters. The leave guard is `useWorkbench`'s, over the whole
@@ -462,4 +492,110 @@ function DashboardWorkbenchBody({
       {view}
     </FailureSink>
   );
+}
+
+function useDashboardWorkbenchToolRegistration({
+  engine,
+  definitionId,
+  board,
+  canEdit,
+  workbench,
+  wording,
+  onNavigate,
+}: {
+  engine: ViewEngine;
+  definitionId: string;
+  board: DashboardRuntime | null;
+  canEdit: boolean;
+  workbench: WorkbenchController;
+  wording: ViewMessages | undefined;
+  onNavigate: ((to: ViewNavigation) => void) | undefined;
+}): void {
+  const toolRegistry = useToolRegistry();
+  const uid = useId();
+  const binding = useMemo<DashboardSurfaceBinding | null>(() => {
+    if (!toolRegistry || !board) return null;
+    const switchView = (
+      targetInstanceId: string,
+      options?: { readonly forceDiscardDirty?: boolean },
+    ): Promise<WorkbenchSwitchResult> => {
+      const target = workbench.list.items.find(
+        item => item.id === targetInstanceId,
+      );
+      if (!target) {
+        return Promise.resolve({
+          ok: false,
+          blockedBy: 'not_found',
+          message: `Dashboard "${targetInstanceId}" was not found in "${definitionId}".`,
+        });
+      }
+      const dirty = board.getSnapshot().dirty;
+      if (dirty && options?.forceDiscardDirty !== true) {
+        return Promise.resolve({
+          ok: false,
+          blockedBy: 'dirty',
+          message:
+            'Current dashboard has unsaved changes; pass forceDiscardDirty: true to discard them.',
+        });
+      }
+      if (dirty && options?.forceDiscardDirty === true) {
+        board.revert();
+      }
+      workbench.choose(targetInstanceId);
+      return Promise.resolve({
+        ok: true,
+        instanceId: target.id,
+        title: target.title,
+      });
+    };
+    const openPanelInWorkbench = onNavigate
+      ? (panelId: string): boolean => {
+          const panelRt = board.panelRuntime(panelId);
+          if (!panelRt) return false;
+          const panelSnap = panelRt.getSnapshot();
+          const savedId = panelSnap.saved?.id;
+          if (savedId) {
+            onNavigate({
+              kind: 'view',
+              definitionId: panelRt.definition.id,
+              instanceId: savedId,
+              scopeFilter: panelRt.scopeFilter,
+              filter: null,
+            });
+            return true;
+          }
+          onNavigate({
+            kind: 'unsaved',
+            definitionId: panelRt.definition.id,
+            title: panelSnap.title,
+            config: panelSnap.applied,
+            scopeFilter: panelRt.scopeFilter,
+          });
+          return true;
+        }
+      : undefined;
+    return {
+      kind: 'dashboard',
+      targetId: `dashboard-workbench:${definitionId}:${uid}`,
+      surfaceRole: 'workbench',
+      editable: canEdit,
+      engine,
+      runtime: board,
+      ...(wording ? { textWords: wording } : {}),
+      listViews: () => workbench.list.items,
+      switchView,
+      ...(openPanelInWorkbench ? { openPanelInWorkbench } : {}),
+    };
+  }, [
+    toolRegistry,
+    board,
+    definitionId,
+    uid,
+    canEdit,
+    engine,
+    wording,
+    workbench,
+    onNavigate,
+  ]);
+  useRegisterDashboard(binding, toolRegistry);
 }

@@ -34,3 +34,29 @@ export * from './dsl/descriptor.js';
 export * from './dsl/fieldDescriptor.js';
 export * from './dsl/semanticTypes.js';
 export * from './dsl/queryErrorCodes.js';
+export type {
+  CommandFormOpener,
+  CommandFormOpenInput,
+  CommandFormOpenResult,
+  ToolCallContext,
+  ToolConfirmationLine,
+  ToolConfirmationPrompt,
+  ToolConfirmDecision,
+  ToolJsonArray,
+  ToolJsonObject,
+  ToolJsonValue,
+  ToolPrecheckContext,
+  ToolProfile,
+  ToolSafety,
+  ToolSchemaObject,
+  WowCatalogDescribeCommandInput,
+  WowCatalogDescribeModelInput,
+  WowCatalogListInput,
+  WowCatalogListRoutesInput,
+  WowCatalogModelKind,
+  WowCatalogProvider,
+  WowCatalogScope,
+  WowTool,
+  WowToolDomain,
+  WowToolErrorCode,
+} from './dsl/toolContract.js';

@@ -105,10 +105,12 @@ export const ENTRIES = [
   ['@ahoo-wang/wow-client/errors', 'WowProblemError'],
   ['@ahoo-wang/wow-client/testing', 'developmentCaller'],
   ['@ahoo-wang/wow-client/routes', 'ServiceRoutes'],
+  ['@ahoo-wang/wow-client/tools', 'createWowClientTools'],
   ['@ahoo-wang/wow-react', 'usePagedQuery'],
   ['@ahoo-wang/wow-generator', 'CodeGenerator'],
   ['@ahoo-wang/wow-view-engine', 'ViewEngine'],
   ['@ahoo-wang/wow-view-engine/react', 'browserRuntimeEnvironment'],
+  ['@ahoo-wang/wow-view-engine/tools', 'createViewEngineTools'],
   ['@ahoo-wang/wow-view-engine/ui', 'AnalysisChart'],
   ['@ahoo-wang/wow-view-engine/ui/embed', 'QuickAnalysis'],
   ['@ahoo-wang/wow-view-engine/ui/workbench', 'createWowViewApp'],
@@ -235,6 +237,7 @@ import { filter } from '@ahoo-wang/wow-client/dsl';
 import { WowProblemError, isWowProblemError, isCommandRejectedError } from '@ahoo-wang/wow-client/errors';
 import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import { ServiceRoutes } from '@ahoo-wang/wow-client/routes';
+import { createWowClientTools } from '@ahoo-wang/wow-client/tools';
 import { CodeGenerator } from '@ahoo-wang/wow-generator';
 
 // A condition is not a number.
@@ -251,6 +254,8 @@ export const commands = new CommandClient(42);
 export const caller = developmentCaller({ tenant: 't' });
 // @ts-expect-error the service routes take client options, not a number
 export const routes = new ServiceRoutes(42);
+// @ts-expect-error client tools take options, not a number
+export const clientTools = createWowClientTools(42);
 `;
 const REACT = `import { usePagedQuery } from '@ahoo-wang/wow-react';
 
@@ -259,6 +264,7 @@ export const query = () => usePagedQuery(42);
 `;
 const VIEWS = `import { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { browserRuntimeEnvironment } from '@ahoo-wang/wow-view-engine/react';
+import { createViewEngineTools } from '@ahoo-wang/wow-view-engine/tools';
 import { AnalysisChart } from '@ahoo-wang/wow-view-engine/ui';
 import { ActionRefusedError } from '@ahoo-wang/wow-view-engine/testing';
 import { useReactRouter } from '@ahoo-wang/wow-view-engine/react-router';
@@ -270,6 +276,8 @@ export const engine = new ViewEngine(42);
 export const store = new WowViewStore(42);
 // @ts-expect-error the engine's exports must not be any
 export const chart: number = AnalysisChart;
+// @ts-expect-error view engine tools take options, not a number
+export const viewTools = createViewEngineTools(42);
 export const entries = [browserRuntimeEnvironment, ActionRefusedError, useReactRouter];
 `;
 const CONSUMERS = {

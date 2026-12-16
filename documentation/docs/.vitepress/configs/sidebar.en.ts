@@ -50,6 +50,7 @@ const viewEngineReference: DefaultTheme.SidebarItem[] = [
                 items: [
                     {text: 'Root entry', link: 'symbols'},
                     {text: '/react', link: 'symbols-react'},
+                    {text: '/tools', link: 'symbols-tools'},
                     {text: '/ui', link: 'symbols-ui'},
                     {text: '/testing', link: 'symbols-testing'},
                     {text: '/react-router', link: 'symbols-react-router'},
@@ -98,6 +99,7 @@ const typescriptEn: DefaultTheme.SidebarItem[] = [
             {text: '/errors', link: 'symbols-errors'},
             {text: '/routes', link: 'symbols-routes'},
             {text: '/testing', link: 'symbols-testing'},
+            {text: '/tools', link: 'symbols-tools'},
         ],
     },
     {

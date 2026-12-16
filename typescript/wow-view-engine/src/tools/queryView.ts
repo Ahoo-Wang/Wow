@@ -1,0 +1,311 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolSchemaObject, WowTool } from '@ahoo-wang/wow-client/dsl';
+import {
+  CHART_TYPES,
+  FilterOperators,
+  type DataViewConfig,
+  type TextWords,
+} from '../model/index.js';
+import type {
+  AnalysisSurfaceBinding,
+  RecordSurfaceBinding,
+  ViewToolRegistry,
+} from './types.js';
+import { handleAnalysisQuery } from './queryAnalysis.js';
+import { handleRecordQuery } from './queryRecord.js';
+import {
+  buildTextResolver,
+  resolveJsonText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
+import { resolveSurfaceOrError, waitForRuntimeQuery } from './wait.js';
+
+const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    targetId: { type: 'string' },
+    presetId: {
+      type: 'string',
+      description: 'Switch to a saved or system preset view ID.',
+    },
+    reset: {
+      type: 'boolean',
+      description: 'Revert view draft to its saved baseline.',
+    },
+    refresh: {
+      type: 'boolean',
+      description: 'Force a fresh query execution.',
+    },
+    removeUnavailable: {
+      type: 'boolean',
+      description: 'Remove filter/config parts no longer admitted by source.',
+    },
+    search: {
+      type: ['string', 'null'],
+      description: 'Update or clear the root search box text (record views).',
+    },
+    clearFilter: {
+      type: 'boolean',
+      description: 'Clear user filters without altering locked scopeFilter.',
+    },
+    filter: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        mode: { type: 'string', enum: ['merge', 'replace'] },
+        op: {
+          type: 'string',
+          enum: [FilterOperators.AND, FilterOperators.OR],
+        },
+        conditions: {
+          type: 'array',
+          maxItems: 20,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['field', 'operator'],
+            properties: {
+              field: { type: 'string' },
+              operator: { type: 'string' },
+              value: {},
+            },
+          },
+        },
+      },
+    },
+    sort: {
+      type: 'array',
+      maxItems: 5,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['field', 'direction'],
+        properties: {
+          field: { type: 'string' },
+          direction: { type: 'string', enum: ['asc', 'desc'] },
+        },
+      },
+    },
+    record: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        page: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            index: { type: 'integer', minimum: 1 },
+            size: { type: 'integer', minimum: 1, maximum: 200 },
+            cursor: { type: ['string', 'null'] },
+          },
+        },
+        layout: { type: 'string', enum: ['table', 'card', 'kanban'] },
+        columns: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            show: { type: 'array', items: { type: 'string' } },
+            hide: { type: 'array', items: { type: 'string' } },
+            order: { type: 'array', items: { type: 'string' } },
+            pin: { type: 'array', items: { type: 'string' } },
+            unpin: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        summaries: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['field', 'function'],
+            properties: {
+              field: { type: 'string' },
+              function: {
+                type: ['string', 'null'],
+                enum: ['sum', 'avg', 'min', 'max', 'count', null],
+              },
+            },
+          },
+        },
+        kanban: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            laneField: { type: 'string' },
+            loadMoreLaneId: { type: 'string' },
+          },
+        },
+        selection: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['mode'],
+          properties: {
+            mode: {
+              type: 'string',
+              enum: ['replace', 'add', 'remove', 'clear'],
+            },
+            keys: {
+              type: 'array',
+              maxItems: 50,
+              items: { type: ['string', 'number'] },
+            },
+          },
+        },
+        detail: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['action'],
+          properties: {
+            action: { type: 'string', enum: ['open', 'close'] },
+            rowKey: { type: ['string', 'number'] },
+          },
+        },
+      },
+    },
+    analysis: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        elements: { type: 'array', items: { type: 'object' } },
+        groups: { type: 'array', items: { type: 'object' } },
+        metrics: { type: 'array', items: { type: 'object' } },
+        having: { type: ['object', 'null'] },
+        top: {
+          type: ['object', 'null'],
+          additionalProperties: false,
+          required: ['within', 'metric', 'count'],
+          properties: {
+            within: { type: 'string' },
+            metric: { type: 'string' },
+            count: { type: 'integer', minimum: 1 },
+            direction: { type: 'string', enum: ['asc', 'desc'] },
+          },
+        },
+        limit: { type: 'integer', minimum: 1, maximum: 500 },
+        totals: { type: 'boolean' },
+        layout: { type: 'string', enum: ['table', 'chart'] },
+        chart: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            type: { type: 'string', enum: [...CHART_TYPES] },
+            options: { type: 'object' },
+          },
+        },
+      },
+    },
+  },
+};
+
+export interface QueryViewDeps {
+  readonly registry: ViewToolRegistry;
+  readonly textWords?: TextWords;
+}
+
+/** Creates the polymorphic `view_query` tool for driving record and analysis views without modifying `scopeFilter`. */
+export function createViewQueryTool(deps: QueryViewDeps): WowTool {
+  return {
+    name: 'view_query',
+    title: 'Query & Configure Active View',
+    description:
+      'Filter, search, sort, page, switch presets/layouts/columns/summaries/selection/detail on record views, or configure elements/groups/metrics/having/top/charts on analysis views. Validates via validateDataConfig before applying and never alters host scopeFilter.',
+    domain: 'view',
+    safety: 'read',
+    parameters: VIEW_QUERY_SCHEMA,
+    execute: async (args, ctx) => {
+      if (ctx.signal.aborted) {
+        return toolError('aborted', 'View query was aborted.');
+      }
+      const targetId =
+        typeof args.targetId === 'string' ? args.targetId : undefined;
+      const resolved = resolveSurfaceOrError(deps.registry, targetId, [
+        'record',
+        'analysis',
+      ]);
+      if (!resolved.ok) return resolved.error;
+      const { entry } = resolved;
+      const binding = entry.binding as
+        RecordSurfaceBinding | AnalysisSurfaceBinding;
+      const hostWords = deps.registry.getHostContext().textWords;
+      const resolver = buildTextResolver(
+        binding.textWords ?? deps.textWords,
+        hostWords,
+        binding.engine,
+      );
+
+      if (typeof args.presetId === 'string') {
+        if (!binding.switchView) {
+          return toolError(
+            'unsupported',
+            `Surface "${binding.targetId}" does not support switching views.`,
+          );
+        }
+        const switched = await binding.switchView(args.presetId);
+        if (!switched.ok) {
+          const code =
+            switched.blockedBy === 'dirty'
+              ? 'blocked_dirty'
+              : switched.blockedBy === 'not_found'
+                ? 'not_found'
+                : 'refused';
+          return toolError(code, switched.message, {
+            blockedBy: switched.blockedBy,
+          });
+        }
+        return resolveJsonText(
+          toToolJsonObject({
+            ok: true,
+            targetId: binding.targetId,
+            switchedTo: switched.instanceId,
+            title: switched.title,
+          }),
+          resolver,
+        );
+      }
+
+      if (args.reset === true) {
+        await waitForRuntimeQuery<DataViewConfig>(
+          binding.runtime,
+          () => binding.runtime.revert(),
+          { signal: ctx.signal },
+        );
+      }
+
+      if (args.removeUnavailable === true) {
+        binding.runtime.removeUnavailable();
+        await waitForRuntimeQuery<DataViewConfig>(
+          binding.runtime,
+          () => binding.runtime.apply(),
+          { signal: ctx.signal },
+        );
+      }
+
+      if (args.refresh === true) {
+        await waitForRuntimeQuery<DataViewConfig>(
+          binding.runtime,
+          () => binding.runtime.refresh(),
+          { signal: ctx.signal },
+        );
+      }
+
+      const result =
+        binding.kind === 'record'
+          ? await handleRecordQuery(binding, args, ctx.signal)
+          : await handleAnalysisQuery(binding, args, ctx.signal);
+      return resolveJsonText(result, resolver);
+    },
+  };
+}

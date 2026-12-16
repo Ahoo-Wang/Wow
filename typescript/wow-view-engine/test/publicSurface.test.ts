@@ -45,6 +45,7 @@ import { raisedCodes } from './fixtures/issueCodes.js';
 const LISTS: Record<Entry, string> = {
   '@ahoo-wang/wow-view-engine': 'surface/root.txt',
   '@ahoo-wang/wow-view-engine/react': 'surface/react.txt',
+  '@ahoo-wang/wow-view-engine/tools': 'surface/tools.txt',
   '@ahoo-wang/wow-view-engine/ui': 'surface/ui.txt',
   '@ahoo-wang/wow-view-engine/ui/embed': 'surface/ui-embed.txt',
   '@ahoo-wang/wow-view-engine/ui/workbench': 'surface/ui-workbench.txt',
@@ -61,6 +62,7 @@ const LISTS: Record<Entry, string> = {
 const PRIMARY_ENTRIES: readonly Entry[] = [
   '@ahoo-wang/wow-view-engine',
   '@ahoo-wang/wow-view-engine/react',
+  '@ahoo-wang/wow-view-engine/tools',
   '@ahoo-wang/wow-view-engine/ui',
   '@ahoo-wang/wow-view-engine/testing',
   '@ahoo-wang/wow-view-engine/react-router',

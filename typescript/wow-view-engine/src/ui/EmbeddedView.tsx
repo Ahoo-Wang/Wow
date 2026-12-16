@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import type { DataViewConfig, FilterTree, ViewKind } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
 import {
@@ -23,8 +23,12 @@ import { drawnResultIssues } from '../runtime/execute.js';
 import {
   useAnalysisEditor,
   useOpenView,
+  useRegisterSurface,
+  useToolRegistry,
   useViewRuntime,
 } from '../react/index.js';
+import type { SurfaceToolBinding } from '../tools/types.js';
+import { useIsInDetailLayer } from './record/RecordDetail.js';
 import { Button } from './components/button.js';
 import { analysisIssueNamer } from './analysis/issueNames.js';
 import { recordIssueNamer } from './record/issueNames.js';
@@ -190,6 +194,45 @@ function EmbeddedData({
   } = props;
   const data = runtime as ViewRuntime<DataViewConfig>;
   const state = useViewRuntime(data);
+  const toolRegistry = useToolRegistry();
+  const inDetailLayer = useIsInDetailLayer();
+  const surfaceUid = useId();
+  const engineForTools = props.engine;
+  const surfaceBinding = useMemo<SurfaceToolBinding | null>(() => {
+    if (!toolRegistry || !engineForTools) return null;
+    const surfaceRole: 'modal' | 'embed' = inDetailLayer ? 'modal' : 'embed';
+    const base = {
+      targetId: `embed:${data.definition.id}:${surfaceUid}`,
+      surfaceRole,
+      engine: engineForTools,
+      ...(props.messages ? { textWords: props.messages } : {}),
+      ...(onNavigate
+        ? {
+            explore: {
+              canBack: false,
+              canReturnToDashboard: false,
+              navigate: onNavigate,
+            },
+          }
+        : {}),
+    };
+    if (runtime.kind === 'analysis') {
+      return { ...base, kind: 'analysis', runtime };
+    }
+    return isRecordRuntime(data)
+      ? { ...base, kind: 'record', runtime: data }
+      : null;
+  }, [
+    toolRegistry,
+    engineForTools,
+    data,
+    runtime,
+    surfaceUid,
+    inDetailLayer,
+    props.messages,
+    onNavigate,
+  ]);
+  useRegisterSurface(surfaceBinding, toolRegistry);
   const messages = useViewMessages();
   const reading = useBindings()(data.definition.id)?.detail;
   const interactive = interaction === 'interactive';

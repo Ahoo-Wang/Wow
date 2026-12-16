@@ -110,6 +110,11 @@ interface DetailLayer {
 
 const DetailLayerContext = createContext<DetailLayer | null>(null);
 
+/** Returns `true` when rendered inside an open record detail sheet layer. */
+export function useIsInDetailLayer(): boolean {
+  return useContext(DetailLayerContext) !== null;
+}
+
 /**
  * One record read whole, beside the list it was opened from.
  *

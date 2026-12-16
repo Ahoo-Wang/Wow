@@ -172,3 +172,13 @@ export {
   useLeaveGuard,
 } from './workbench/leaveGuard.js';
 export type { NewViewOptions } from './workbench/newView.js';
+export {
+  type PendingActionFormOptions,
+  ToolRegistryContext,
+  useRegisterDashboard,
+  useRegisterForm,
+  useRegisterPendingActionForm,
+  useRegisterSurface,
+  useRegisterWorkbench,
+  useToolRegistry,
+} from './toolRegistry.js';

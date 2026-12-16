@@ -59,6 +59,7 @@ const SURFACE_LISTS = {
   './errors': 'test/surface/errors.txt',
   './testing': 'test/surface/testing.txt',
   './routes': 'test/surface/routes.txt',
+  './tools': 'test/surface/tools.txt',
 };
 
 /** The code entries: every `exports` key but `./package.json`. */
@@ -168,11 +169,16 @@ for (const path of [
   }
 }
 
-// 4b. The testing entry loads no test runner, so any runner, a story or a
-//     tool imports it.
+// 4b. The testing and tools entries load no test runner (and tools loads no
+//     React), so any runner, Node host, MCP server, or browser imports them.
 const RUNNERS =
   /from\s*["'](vitest|@vitest\/[^"']*|jest|@jest\/[^"']*|mocha)["']|require\(["'](vitest|@vitest\/[^"']*|jest|@jest\/[^"']*|mocha)["']\)/;
-for (const path of [manifest.exports['./testing'].import]) {
+const REACT_PACKAGES =
+  /from\s*["'](react(?:\/[^"']*)?)["']|require\(["'](react(?:\/[^"']*)?)["']\)/;
+for (const path of [
+  manifest.exports['./testing'].import,
+  manifest.exports['./tools'].import,
+]) {
   const seen = new Set();
   const pending = [new URL(path, packageRoot)];
   while (pending.length > 0) {
@@ -186,6 +192,14 @@ for (const path of [manifest.exports['./testing'].import]) {
       null,
       `${path} reaches ${runner?.[1] ?? runner?.[2]} through ${url.pathname}`,
     );
+    if (path === manifest.exports['./tools'].import) {
+      const react = REACT_PACKAGES.exec(code);
+      assert.equal(
+        react,
+        null,
+        `${path} reaches ${react?.[1] ?? react?.[2]} through ${url.pathname}`,
+      );
+    }
     for (const [, relative] of code.matchAll(
       /(?:from\s*|require\()["'](\.\.?\/[^"']+)["']/g,
     ))
@@ -229,14 +243,18 @@ const sizes = checkSizes({
   packageName: name,
   budgetFile: fileURLToPath(new URL('scripts/size-budget.json', packageRoot)),
   measured: Object.fromEntries(
-    ['.', './dsl', './errors', './testing', './routes'].map(subpath => [
-      subpath,
-      gzippedSize(
-        staticClosure(
-          fileURLToPath(new URL(manifest.exports[subpath].import, packageRoot)),
+    ['.', './dsl', './errors', './testing', './routes', './tools'].map(
+      subpath => [
+        subpath,
+        gzippedSize(
+          staticClosure(
+            fileURLToPath(
+              new URL(manifest.exports[subpath].import, packageRoot),
+            ),
+          ),
         ),
-      ),
-    ]),
+      ],
+    ),
   ),
 });
 
