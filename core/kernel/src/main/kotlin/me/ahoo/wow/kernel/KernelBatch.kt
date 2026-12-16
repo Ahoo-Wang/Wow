@@ -110,7 +110,7 @@ internal class Batching(
             val requests = checks.of(model, decider, command, commandType, lease)
             val reach = requests.reach
             if (!joins(requests, command)) break
-            val current = state ?: source.load(model, requests).first.also {
+            val current = state ?: source.load(model, requests).also {
                 state = it
                 caching = requests.caching
             }

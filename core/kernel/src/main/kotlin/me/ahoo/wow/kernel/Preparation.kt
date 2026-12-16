@@ -116,8 +116,7 @@ internal class Preparation(
         // A rejection releases nothing ([AttemptScope.transport]) and deletes nothing ([Decisions]).
         if (rejection == null) KernelLifecycle.refuseKeylessRestore(model, command.body, domain, scope.releasedKeys)
         // A rejection commits its own events alone: what the refused decision scheduled is not.
-        val schedules = if (rejection == null) scope.scheduleEvents() else emptyList()
-        val events = domain + schedules
+        val events = combinedEvents(domain, rejection, scope)
         if (events.isEmpty()) {
             return Prepared.Done(CommandOutcome.Unchanged(version))
         }
@@ -129,6 +128,14 @@ internal class Preparation(
         return appended(model, loaded, command, commandType, events, rejection, scope.now, reach, writtenAt).also {
             if (trial && it is Prepared.Append) observation.end()
         }
+    }
+
+    private fun combinedEvents(domain: List<Any>, rejection: Rejection?, scope: AttemptScope): List<Any> {
+        if (rejection != null) {
+            return domain
+        }
+        val schedules = scope.scheduleEvents()
+        return if (schedules.isEmpty()) domain else domain + schedules
     }
 
     /**
@@ -182,7 +189,10 @@ internal class Preparation(
         val metadata = metadataAfter(model, loaded, command, events)
         // Read before the events evolve the state, which may change it in place, and them with it.
         val before = if (reach.governed) loaded.declared(model) else emptyMap()
-        val records = events.map { codec.encode(model, it) }
+        val records = when (events.size) {
+            1 -> listOf(codec.encode(model, events[0]))
+            else -> events.map { codec.encode(model, it) }
+        }
         val evolved = evolveDecided(model, state, events, command, commandType, version + 1, commitTime, metadata.scope)
         val declared = model.accessOf(evolved)
         leaves(command, reach, version, metadata.scope, before, declared)?.let {
@@ -241,7 +251,11 @@ internal class Preparation(
         } else {
             null
         }
-        return events.fold(state) { current, event -> model.evolve(current, event, commit) }
+        var current = state
+        for (i in events.indices) {
+            current = model.evolve(current, events[i], commit)
+        }
+        return current
     }
 
     /**
@@ -256,8 +270,12 @@ internal class Preparation(
         loaded: CachedState,
         command: Command<*>,
         events: List<Any>,
-    ): KernelLifecycle.Metadata = events.fold(metadataBefore(model, loaded, command)) { metadata, event ->
-        KernelLifecycle.evolve(metadata, event, model, command.body)
+    ): KernelLifecycle.Metadata {
+        var metadata = metadataBefore(model, loaded, command)
+        for (i in events.indices) {
+            metadata = KernelLifecycle.evolve(metadata, events[i], model, command.body)
+        }
+        return metadata
     }
 
     /** The aggregate's metadata [command]'s events start from: [loaded]'s, in the caller's scope when it creates it. */

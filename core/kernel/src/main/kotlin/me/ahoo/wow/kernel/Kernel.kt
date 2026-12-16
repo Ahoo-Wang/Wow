@@ -387,7 +387,7 @@ class Kernel(
         val deciding = DecidingCommand(command.ref, command.requestId)
         var attempts = 0
         while (attempts < maxAttempts) {
-            val (loaded, cached) = try {
+            val loaded = try {
                 source.load(model, requests)
             } catch (unavailable: StorageUnavailableException) {
                 throw unavailable
@@ -397,6 +397,7 @@ class Kernel(
             ) {
                 return requests.loadFailed(failure)
             }
+            val cached = requests.loadedFromCache
             // Checked after every load: a reload may hold the request another node committed meanwhile.
             requests.beforeDeciding(loaded)?.let { return it }
             val refused = try {

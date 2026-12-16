@@ -89,8 +89,11 @@ internal class SinkWrites(
     override suspend fun writeBatch(batch: List<Run>) {
         // The leader's own cancellation puts the batch back (ensureActive); anything else is the sink's failure.
         try {
-            sink.write(batch.flatMap { it.records })
-            batch.forEach { it.end(Written(it.records.size, null)) }
+            sink.write(recordsOf(batch))
+            for (i in batch.indices) {
+                val run = batch[i]
+                run.end(Written(run.records.size, null))
+            }
         } catch (unavailable: StorageUnavailableException) {
             currentCoroutineContext().ensureActive()
             batch.forEach { it.end(Written(0, unavailable)) }
@@ -103,6 +106,21 @@ internal class SinkWrites(
                 NodeFatals.isFatal(failure) -> batch.forEach { it.end(Written(0, failure)) }
                 batch.size > 1 -> batch.forEach { it.end(alone(it.records)) }
                 else -> batch.single().end(recordByRecord(batch.single().records, failure))
+            }
+        }
+    }
+
+    private fun recordsOf(batch: List<Run>): List<StateEventRecord> {
+        if (batch.size == 1) {
+            return batch[0].records
+        }
+        var total = 0
+        for (i in batch.indices) {
+            total += batch[i].records.size
+        }
+        return ArrayList<StateEventRecord>(total).apply {
+            for (i in batch.indices) {
+                addAll(batch[i].records)
             }
         }
     }

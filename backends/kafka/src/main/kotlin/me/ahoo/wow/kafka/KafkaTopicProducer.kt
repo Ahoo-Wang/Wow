@@ -33,6 +33,8 @@ import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
@@ -115,23 +117,74 @@ class KafkaTopicProducer(
 
     /**
      * Distinct-key fast path: hands every message to the producer in one [dispatcher] dispatch without grouping or
-     * per-key coroutines, waits for every acknowledgement, and throws the earliest-index failure if any failed.
+     * per-key coroutines, waits for every acknowledgement through a single completion barrier, and throws the
+     * earliest-index failure if any failed.
      */
     private suspend fun sendDistinct(topic: String, messages: List<TopicMessage>) {
-        val outcomes = withContext(dispatcher) {
-            Array(messages.size) { index -> write(topic, messages[index]) }
-        }
-        var firstFailure: Throwable? = null
-        for (outcome in outcomes) {
-            val failure = outcome.await()
-            if (failure != null && firstFailure == null) {
-                firstFailure = failure
+        val remaining = AtomicInteger(messages.size)
+        val done = CompletableDeferred<Unit>()
+        val earliestFailure = AtomicReference<IndexedFailure?>(null)
+        withContext(dispatcher) {
+            for (index in messages.indices) {
+                writeIntoBatch(topic, messages[index], index, remaining, done, earliestFailure)
             }
         }
-        if (firstFailure != null) {
-            throw firstFailure
+        done.await()
+        earliestFailure.get()?.let { throw it.failure }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A synchronous producer failure ends this send, as a callback's does.
+    private fun writeIntoBatch(
+        topic: String,
+        message: TopicMessage,
+        index: Int,
+        remaining: AtomicInteger,
+        done: CompletableDeferred<Unit>,
+        earliestFailure: AtomicReference<IndexedFailure?>,
+    ) {
+        val record = ProducerRecord(
+            topic,
+            message.partition,
+            message.key,
+            message.value,
+            KafkaHeaders.of(message.headers),
+        )
+        try {
+            producer.send(record) { _, failure ->
+                if (failure != null) {
+                    evictIfUncertain(topic, failure)
+                    recordEarliestFailure(earliestFailure, index, KafkaFailures.translate(failure))
+                }
+                if (remaining.decrementAndGet() == 0) {
+                    done.complete(Unit)
+                }
+            }
+        } catch (failure: Exception) {
+            evictIfUncertain(topic, failure)
+            recordEarliestFailure(earliestFailure, index, KafkaFailures.translate(failure))
+            if (remaining.decrementAndGet() == 0) {
+                done.complete(Unit)
+            }
         }
     }
+
+    private fun recordEarliestFailure(
+        slot: AtomicReference<IndexedFailure?>,
+        index: Int,
+        failure: Throwable,
+    ) {
+        while (true) {
+            val current = slot.get()
+            if (current != null && current.index <= index) {
+                return
+            }
+            if (slot.compareAndSet(current, IndexedFailure(index, failure))) {
+                return
+            }
+        }
+    }
+
+    private class IndexedFailure(val index: Int, val failure: Throwable)
 
     /**
      * Verifies [topic] exists before the producer ever requests its metadata (which would trigger broker
