@@ -31,7 +31,7 @@ import {
 } from 'react';
 import type { ColorMode, HostColorMode } from './kit/ViewSurface.js';
 
-export type { HostColorMode };
+export type { HostColorMode } from './kit/ViewSurface.js';
 
 /** What `useColorMode` hands a host's switch. */
 export interface ColorModeControl {
