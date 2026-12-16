@@ -22,8 +22,14 @@ import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
-const eslint = new ESLint({ cwd });
 const RULE = '@typescript-eslint/no-restricted-imports';
+const eslint = new ESLint({
+  cwd,
+  // Only run the layer-boundary rule; every assertion in this file filters to
+  // RULE, so running the rest of eslint.config.js on every source file is
+  // wasted CPU work under parallel CI coverage runs.
+  ruleFilter: ({ ruleId }) => ruleId === RULE,
+});
 
 async function restricted(file: string, code: string): Promise<boolean> {
   const [result] = await eslint.lintText(code, { filePath: `${cwd}${file}` });
@@ -95,6 +101,8 @@ describe('layer boundaries', () => {
     expect(await restricted(file, code)).toBe(false);
   });
 
+  // Linting all of src/**/*.ts is whole-source CPU work that can exceed
+  // Vitest's 5 s default when running concurrently under CI V8 coverage.
   it('holds the current source', async () => {
     const results = await eslint.lintFiles(['src/**/*.ts']);
     const violations = results.flatMap(result =>
@@ -103,5 +111,5 @@ describe('layer boundaries', () => {
         .map(message => `${result.filePath}: ${message.message}`),
     );
     expect(violations).toEqual([]);
-  });
+  }, 30_000);
 });
