@@ -378,6 +378,8 @@ function firstGroups(
  * refuses a `sort` without a `groupBy`, and the default must not carry one.
  * `limits` are the ones a host sets (`ViewEngineOptions.limits`), each the
  * default where it is absent.
+ *
+ * @experimental
  */
 export function defaultAnalysisConfig(
   definition: DataViewDefinition,

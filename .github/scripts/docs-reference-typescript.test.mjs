@@ -326,64 +326,45 @@ test('the compatibility page lists the packages’ experimental declarations by 
     [],
   );
   const experimental = experimentalOf(declarations);
-  // Track 1 (aggregation protocol) and Track 2 (datasets, query schema, view-engine analysis) graduated to stable in 10.0.0.
-  assert.deepEqual(experimental, []);
-  const allNamed = new Set(
-    declarations.map(({ name, entry }) => `${entry} ${name}`),
-  );
-  for (const graduated of [
+  const named = experimental.map(({ name, entry }) => `${entry} ${name}`);
+  for (const expected of [
     '@ahoo-wang/wow-client DatasetClient',
-    '@ahoo-wang/wow-client DatasetActionsClient',
     '@ahoo-wang/wow-client/dsl QuerySemanticType',
     '@ahoo-wang/wow-client/dsl QuerySemanticTypes',
     '@ahoo-wang/wow-client/dsl QueryValueType',
     '@ahoo-wang/wow-client/dsl QueryValueTypes',
-    '@ahoo-wang/wow-client/dsl SemanticMetricDescriptor',
-    '@ahoo-wang/wow-react useDatasets',
-    '@ahoo-wang/wow-react useDatasetActions',
     '@ahoo-wang/wow-view-engine AggregationFunctionName',
     '@ahoo-wang/wow-view-engine AnalysisViewConfig',
     '@ahoo-wang/wow-view-engine compileAnalysis',
     '@ahoo-wang/wow-view-engine ViewSource.aggregate',
     '@ahoo-wang/wow-view-engine WindowFunctionName',
-    '@ahoo-wang/wow-view-engine/ui createWowViewApp',
     '@ahoo-wang/wow-view-store datasetCatalogOf',
   ])
-    assert.ok(allNamed.has(graduated), graduated);
-  const emptyPage = withExperimental(
+    assert.ok(named.includes(expected), expected);
+  // Stable declarations (including Track 1 graduated aggregation protocol) stay out.
+  assert.ok(
+    !named.some(name =>
+      / (?:QueryModelClient\.aggregate|AggregationQuery|FilterOperator\.EXPRESSION|filter\.expression|useAggregateQuery|FilterOperator\.EQ|SnapshotQueryClient|useSingleQuery|ViewSource|ViewSource\.paged|RecordViewConfig)$/.test(
+        name,
+      ),
+    ),
+  );
+  const datasetClient = experimental.filter(
+    ({ entry, name }) =>
+      entry === '@ahoo-wang/wow-client' && name === 'DatasetClient',
+  );
+  const page = withExperimental(
     `# Page\n\n${BEGIN}\nstale\n${END}\n\nAfter.\n`,
     'en',
-    experimental,
-    'page.md',
-  );
-  assert.match(emptyPage, /No declaration is experimental\./);
-  assert.doesNotMatch(emptyPage, /stale/);
-  assert.match(emptyPage, /After\.\n$/);
-  const emptyZhPage = withExperimental(
-    `# 页面\n\n${BEGIN}\nstale\n${END}\n\n后文。\n`,
-    'zh',
-    experimental,
-    'page.md',
-  );
-  assert.match(emptyZhPage, /没有实验性的声明。/);
-  const samplePage = withExperimental(
-    `# Page\n\n${BEGIN}\nstale\n${END}\n\nAfter.\n`,
-    'en',
-    [
-      {
-        name: 'PreviewClient',
-        kind: 'class',
-        entry: '@ahoo-wang/wow-client',
-      },
-    ],
+    datasetClient,
     'page.md',
   );
   assert.match(
-    samplePage,
-    /\| `PreviewClient` \| class \| `@ahoo-wang\/wow-client` \|/,
+    page,
+    /\| `DatasetClient` \| class \| `@ahoo-wang\/wow-client` \|/,
   );
-  assert.doesNotMatch(samplePage, /stale/);
-  assert.match(samplePage, /After\.\n$/);
+  assert.doesNotMatch(page, /stale/);
+  assert.match(page, /After\.\n$/);
   assert.throws(
     () => withExperimental('# Page\n', 'en', [], 'page.md'),
     /page\.md must hold <!-- experimental:begin -->/,

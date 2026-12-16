@@ -263,6 +263,8 @@ export interface RecordViewRuntime<
 
 /**
  * An analysis view: a question asked of one source, and its answer.
+ *
+ * @experimental
  */
 export type AnalysisViewRuntime = ViewRuntime<AnalysisViewConfig>;
 

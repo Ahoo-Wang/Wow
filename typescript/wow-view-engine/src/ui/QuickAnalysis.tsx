@@ -31,6 +31,8 @@ import {
 /**
  * Shared dataset props for L1 direct-embed components (`<QuickAnalysis />`,
  * `<QuickTable />`).
+ *
+ * @experimental
  */
 export interface QuickDatasetProps extends Omit<
   EmbeddedViewProps,
@@ -60,6 +62,8 @@ export interface QuickDatasetProps extends Omit<
 /**
  * Props of {@link QuickAnalysis}: full-featured L1 direct-embed dataset
  * analysis chart/table with zero `ViewStore` and zero `instanceId`.
+ *
+ * @experimental
  */
 export interface QuickAnalysisProps extends QuickDatasetProps {
   /** Optional custom analysis config overriding the synthesized default overview view. */
@@ -73,6 +77,8 @@ export interface QuickAnalysisProps extends QuickDatasetProps {
  * synthesizes the default trend overview, and preserves full interactive
  * charts, table switching, sorting, zoom, drill follow-ups, and boundary UI
  * states (`access` info strip, `403` neutral lock, `409` clock + retry).
+ *
+ * @experimental
  */
 export function QuickAnalysis({
   fetcher,
