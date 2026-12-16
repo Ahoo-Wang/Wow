@@ -13,7 +13,6 @@
 
 import {
   aggregation,
-  type AggregationElement,
   type AggregationExpression,
   type AggregationGroup,
   AggregationGroupType,
@@ -42,6 +41,10 @@ import type {
   ToolSchemaObject,
   WowTool,
 } from '../dsl/toolContract.js';
+import {
+  buildEffectiveConfidentialPaths,
+  validateAggregationInputs,
+} from './aggregateValidation.js';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   toToolJsonValue,
@@ -110,24 +113,107 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
     elements: {
       type: 'array',
       maxItems: 5,
-      items: { type: 'object' },
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['path'],
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Array field path to expand (e.g. "state.items").',
+          },
+          filter: {
+            type: 'object',
+            description: 'Optional element-scoped FilterExpression.',
+          },
+        },
+      },
       description:
-        'Optional array element expansion chain (AggregationElement[]).',
+        'Optional array element expansion chain: [{ path, filter? }].',
     },
     groupBy: {
       type: 'array',
       maxItems: 8,
-      items: { type: 'object' },
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['type', 'alias'],
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['terms', 'histogram', 'date-histogram', 'date-part'],
+          },
+          alias: { type: 'string' },
+          field: { type: 'string' },
+          expression: { type: 'object' },
+          scope: { type: 'string', enum: ['element', 'root'] },
+          missingKey: { type: 'string' },
+          interval: { type: 'number' },
+          unit: {
+            type: 'string',
+            enum: [
+              'year',
+              'quarter',
+              'month',
+              'week',
+              'day',
+              'hour',
+              'minute',
+              'second',
+            ],
+          },
+          part: {
+            type: 'string',
+            enum: [
+              'day-of-week',
+              'day-of-month',
+              'hour-of-day',
+              'month-of-year',
+            ],
+          },
+          timeZone: { type: 'string' },
+          dense: { type: 'boolean' },
+        },
+      },
       description:
-        'Grouping definitions using V10 lowercase kebab-case types: "terms" | "histogram" | "date-histogram" | "date-part".',
+        'Grouping definitions: terms ({ type, alias, field|expression, missingKey?, scope? }), histogram ({ type, alias, field|expression, interval, scope? }), date-histogram ({ type, alias, field, unit, timeZone?, dense?, scope? }), date-part ({ type, alias, field, part, timeZone?, dense?, scope? }).',
     },
     metrics: {
       type: 'array',
       minItems: 1,
       maxItems: 16,
-      items: { type: 'object' },
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['type', 'alias'],
+        properties: {
+          type: {
+            type: 'string',
+            enum: [
+              'count',
+              'numeric',
+              'distinct-count',
+              'percentile',
+              'any',
+              'first',
+              'last',
+              'derived',
+            ],
+          },
+          alias: { type: 'string' },
+          filter: { type: 'object' },
+          function: {
+            type: 'string',
+            enum: ['sum', 'avg', 'min', 'max', 'stddev', 'variance'],
+          },
+          expression: { type: 'object' },
+          percentile: { type: 'number' },
+          field: { type: 'string' },
+          orderBy: { type: 'string' },
+        },
+      },
       description:
-        'Metric definitions using V10 lowercase kebab-case types: "count" | "numeric" | "distinct-count" | "percentile" | "any" | "first" | "last" | "derived".',
+        'Metric definitions: count ({ type, alias, filter? }), numeric ({ type, function, expression, alias, filter? }), distinct-count ({ type, expression, alias, filter? }), percentile ({ type, expression, percentile, alias, filter? }), any ({ type, field, alias, filter? }), first|last ({ type, field, alias, orderBy?, filter? }), derived ({ type, expression, alias }).',
     },
     having: {
       type: 'object',
@@ -877,46 +963,20 @@ export function createWowAggregateTool(
           Math.min(maxAllowedLimit, requestedLimit),
         );
 
-        let sanitizedElements: AggregationElement[] | undefined;
-        if (Array.isArray(args.elements) && args.elements.length > 0) {
-          const elementIssues: string[] = [];
-          const allowedElementKeys = new Set(['path', 'filter']);
-          const built: AggregationElement[] = [];
-          for (let i = 0; i < args.elements.length; i += 1) {
-            const rawElem = args.elements[i];
-            if (
-              !isPlainObject(rawElem) ||
-              typeof rawElem.path !== 'string' ||
-              rawElem.path.trim() === ''
-            ) {
-              elementIssues.push(
-                `elements[${i}] must be an object with a non-empty string "path" (and optional "filter").`,
-              );
-              continue;
-            }
-            const unknownKeys = Object.keys(rawElem).filter(
-              key => !allowedElementKeys.has(key),
-            );
-            if (unknownKeys.length > 0) {
-              elementIssues.push(
-                `elements[${i}] contains unsupported property "${unknownKeys.join('", "')}". Each AggregationElement accepts only { "path": "<arrayPath>", "filter"?: FilterExpression } (do not copy capability metadata such as "aggregations").`,
-              );
-              continue;
-            }
-            built.push(rawElem as unknown as AggregationElement);
-          }
-          if (elementIssues.length > 0) {
-            return toToolJsonValue(
-              toolError('validation_failed', elementIssues.join(' '), {
-                details: { issues: elementIssues },
-                hints: [
-                  'Pass only { "path": "<arrayPath>", "filter"?: FilterExpression } in each elements[] entry.',
-                ],
-              }),
-            );
-          }
-          sanitizedElements = built;
+        const inputValidation = validateAggregationInputs(
+          args.elements,
+          args.groupBy,
+          args.metrics,
+        );
+        if (!inputValidation.ok) {
+          return toToolJsonValue(
+            toolError('validation_failed', inputValidation.issues.join(' '), {
+              details: { issues: [...inputValidation.issues] },
+              hints: [...inputValidation.hints],
+            }),
+          );
         }
+        const sanitizedElements = inputValidation.elements;
 
         const candidate: AggregationQuery = {
           ...(effectiveFilter === undefined ? {} : { filter: effectiveFilter }),
@@ -971,11 +1031,16 @@ export function createWowAggregateTool(
           .queryClientOf(serviceName, target.kind, target.context, target.name)
           .withDescriptor(descriptor);
         const result = await client.aggregate(admitted, { signal: ctx.signal });
+        const effectiveConfidential = buildEffectiveConfidentialPaths(
+          admitted,
+          confidential,
+          lookup,
+        );
         const rows = result.rows.map(
           row =>
             redactToolValue(
               toToolJsonValue(row),
-              confidential,
+              effectiveConfidential,
             ) as ToolJsonObject,
         );
         const visualSuggestion =

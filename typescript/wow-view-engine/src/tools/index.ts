@@ -67,6 +67,7 @@ export function createViewEngineTools(
     createFieldLookupValuesTool({
       registry: options.registry,
       textWords: options.textWords,
+      maxOutputBytes: options.maxOutputBytes,
     }),
     createViewInspectTool({
       registry: options.registry,
@@ -102,6 +103,7 @@ export function createViewEngineTools(
     tools.push(
       createFormInspectTool({
         registry: options.registry,
+        maxOutputBytes: options.maxOutputBytes,
       }),
       createFormPrefillTool({
         registry: options.registry,
@@ -131,6 +133,7 @@ export function createViewEngineTools(
         policy: options.submitPolicy,
         now: options.now,
         locale,
+        maxOutputBytes: options.maxOutputBytes,
       }),
     );
   }

@@ -22,8 +22,8 @@
       "reason": "Raised 2026-12-10 to 6,100 B, about 17% over the 5,221 B measured then, as typescript/AGENTS.md sets a ceiling: problem.ts now redacts fetcher exchanges and request objects from error causes (src/sanitizeError.ts, #8458), which ./testing reaches through problem.ts. Raised 2026-11-25 to 5,000 B, about 16% over the 4,314 B measured then, as typescript/AGENTS.md sets a ceiling: problemOf and problemResponse build a problem as a service writes it (#7036), its retry and Retry-After from the catalog and its title from the catalog's titles, generated into src/testing/frameworkTitles.ts, a module only this entry imports, so the root entry and ./routes carry none of it. The entry serves tests and development runs. Set 2026-10-27, about 17% over the 2,995 B measured then: the development caller and the wire builders, which load the problem module for its framework codes."
     },
     "./tools": {
-      "gzip": 61000,
-      "reason": "Set 2026-12-16 at 61,000 B, about 17% over the 51,956 B static closure measured (which combines the headless protocol tools with the root client, query DSL, and service routes modules they compose), kept on its own subpath so the root, ./dsl, ./errors, ./routes and ./testing ceilings stay unaffected."
+      "gzip": 72000,
+      "reason": "Raised 2026-12-16 to 72,000 B, about 17% over the 61,463 B measured, as typescript/AGENTS.md sets a ceiling: ./tools accumulated localized tool titles (#9666), FilterExpression-to-FilterTree visualSuggestion translation (#9669), policy/redaction hardening (#9671), local manifest target validation and prefix normalization (#9672), and strict WOW_AGGREGATE_PARAMETERS schemas + per-type unknown-key validation + alias redaction (#9660/#9663). Set 2026-12-16 at 61,000 B, about 17% over the 51,956 B static closure measured (which combines the headless protocol tools with the root client, query DSL, and service routes modules they compose), kept on its own subpath so the root, ./dsl, ./errors, ./routes and ./testing ceilings stay unaffected."
     }
   }
 }

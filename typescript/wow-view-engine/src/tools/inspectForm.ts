@@ -145,6 +145,55 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
           });
         });
 
+      const sensitiveFieldPaths = snap.fields
+        .filter(
+          field =>
+            isSensitiveFormField(field) ||
+            isFormPathDeclaredSensitive(field.path, snap.sensitivePaths),
+        )
+        .map(field => field.path);
+      const hasSensitiveFields = sensitiveFieldPaths.length > 0;
+      const submitBlockReasons: string[] = [];
+      if (hasSensitiveFields) submitBlockReasons.push('sensitive_fields');
+      if (snap.readOnly) submitBlockReasons.push('read_only');
+      if (snap.submitting) submitBlockReasons.push('submitting');
+      if (snap.requiresManualHandling === true) {
+        submitBlockReasons.push('requires_manual_handling');
+      }
+      if (snap.submitBlockedReason !== null) {
+        submitBlockReasons.push('submit_blocked');
+      }
+      if (!snap.valid) submitBlockReasons.push('validation_errors');
+
+      const canSubmit = submitBlockReasons.length === 0;
+      const effectiveBlockedReason =
+        snap.submitBlockedReason ??
+        (hasSensitiveFields
+          ? `Form "${snap.formId}" contains sensitive or secret field(s) (${sensitiveFieldPaths.join(', ')}) and cannot be submitted by tools.`
+          : null);
+      const submitHintParts: string[] = [];
+      if (hasSensitiveFields) {
+        submitHintParts.push(
+          `form_submit is blocked because this form contains sensitive field(s) (${sensitiveFieldPaths.join(', ')}); ask the operator to review and submit it directly in the UI.`,
+        );
+      }
+      if (snap.requiresManualHandling === true) {
+        submitHintParts.push(
+          'This form requires manual operator handling and cannot be submitted by tools.',
+        );
+      }
+      if (snap.readOnly) {
+        submitHintParts.push('This form is read-only and cannot be submitted.');
+      }
+      if (snap.submitting) {
+        submitHintParts.push('Wait for the in-flight submission to finish.');
+      }
+      if (!snap.valid) {
+        submitHintParts.push(
+          'Fix the reported fieldErrors/formErrors via form_prefill before attempting submission.',
+        );
+      }
+
       const payload: ToolJsonObject = toToolJsonObject({
         ok: true,
         openForms,
@@ -161,13 +210,12 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
           dirty: snap.dirty,
           dirtyFields: snap.dirtyFields,
           valid: snap.valid,
-          canSubmit:
-            !snap.readOnly &&
-            !snap.submitting &&
-            snap.valid &&
-            snap.submitBlockedReason === null &&
-            snap.requiresManualHandling !== true,
-          submitBlockedReason: snap.submitBlockedReason,
+          canSubmit,
+          submitBlockedReason: effectiveBlockedReason,
+          ...(submitBlockReasons.length > 0 ? { submitBlockReasons } : {}),
+          ...(submitHintParts.length > 0
+            ? { hint: submitHintParts.join(' ') }
+            : {}),
           sensitivePaths:
             snap.sensitivePaths && snap.sensitivePaths.length > 0
               ? snap.sensitivePaths

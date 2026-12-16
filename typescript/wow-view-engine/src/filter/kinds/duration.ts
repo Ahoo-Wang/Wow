@@ -47,15 +47,30 @@ export function holdsTime(field: Pick<FieldDefinition, 'kind'>): boolean {
   return (TEMPORAL_FIELD_KIND_IDS as readonly string[]).includes(field.kind);
 }
 
-/** Still being written: no earlier moment picked yet. */
+const DURATION_VALUE_KEYS: ReadonlySet<string> = new Set([
+  'from',
+  'comparison',
+  'value',
+  'unit',
+]);
+
+/**
+ * Still being written: no earlier moment picked yet.
+ *
+ * Only empty scalars (`null`, `undefined`, `''`) or a partial duration draft
+ * whose explicit `from` is `''` and whose remaining keys belong to
+ * `DurationFilterValue` (`from`, `comparison`, `value`, `unit`) count as blank.
+ * Any non-empty object missing `from` or carrying unknown keys (such as
+ * `{ amount: 30, unit: 'day' }`) is NOT blank so `validateDuration` fails with
+ * `filter.value.expected-duration` instead of silently dropping the filter.
+ */
 export function isBlankDuration(value: unknown): boolean {
-  return (
-    value === null ||
-    value === undefined ||
-    (typeof value === 'object' &&
-      !Array.isArray(value) &&
-      ((value as { from?: unknown }).from ?? '') === '')
-  );
+  if (value === null || value === undefined || value === '') return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0) return false;
+  return record.from === '' && keys.every(key => DURATION_VALUE_KEYS.has(key));
 }
 
 /**

@@ -303,7 +303,9 @@ describe('view_query edge cases (record, analysis, dashboard panelId, presets)',
         )) as ToolJsonObject
       ).ok,
     ).toBe(true);
-    expect(switchOk).toHaveBeenCalledWith('system:orders:all');
+    expect(switchOk).toHaveBeenCalledWith('system:orders:all', {
+      forceDiscardDirty: false,
+    });
     expect(
       (
         (await query.execute(
