@@ -308,7 +308,7 @@ class OpenLoop(
         } else {
             0
         }
-        nodes.run(scenario, client, op, account, other).handle { error, failure ->
+        nodes.run(scenario, client.pinned(op), op, account, other).handle { error, failure ->
             if (error == null && failure == null) measured.sentOk.increment() else measured.sentFailed.increment()
             if (inMeasure) measured.complete(second, scheduled, error, failure, scenario.takeIf { mix.mixed })
             outgoing.decrementAndGet()

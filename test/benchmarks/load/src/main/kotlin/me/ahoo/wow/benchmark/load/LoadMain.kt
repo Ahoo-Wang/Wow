@@ -21,6 +21,7 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,9 +46,7 @@ fun main(args: Array<String>) {
     val command = args.firstOrNull() ?: usage()
     val options = Options.parse(args.drop(1))
     val targets = options.required("targets").split(',').map { URI.create(it.trim().trimEnd('/')) }
-    val executor = Executors.newFixedThreadPool(
-        options.int("client-threads", Runtime.getRuntime().availableProcessors())
-    )
+    val executor = buildClientExecutor(options)
     val client = buildClient(options, executor)
     // A failure, an OutOfMemoryError among them, ends the process too: the client's threads would keep it alive, and
     // the harness waiting on it, until the job's timeout.
@@ -65,6 +64,7 @@ fun main(args: Array<String>) {
         System.err.println(failure.stackTraceToString())
         1
     } finally {
+        client.close()
         executor.shutdownNow()
     }
     exitProcess(status)
@@ -398,6 +398,16 @@ private fun keyChooser(options: Options, seed: Long): KeyChooser = KeyChooser(
     hotFraction = options.double("hot-fraction", KeyChooser.DEFAULT_HOT_FRACTION),
     hotKeys = options.int("hot-keys", 1),
 )
+
+/**
+ * Builds the work-stealing [ExecutorService] backing `--http-clients` [HttpClient] instances so high-concurrency
+ * selector threads do not contend on a single `LinkedBlockingQueue` lock.
+ */
+internal fun buildClientExecutor(options: Options): ExecutorService {
+    val threads = options.int("client-threads", Runtime.getRuntime().availableProcessors())
+    require(threads >= 1) { "--client-threads must be at least 1, got $threads." }
+    return Executors.newWorkStealingPool(threads)
+}
 
 /** Builds a [Client] backed by `--http-clients` independent [HttpClient] instances sharing [executor]. */
 internal fun buildClient(options: Options, executor: Executor): Client {

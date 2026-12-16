@@ -121,15 +121,16 @@ class ClosedLoop(
     private fun step(concurrency: Int, best: Double): Step {
         val latency = Histogram()
         val errors = ConcurrentHashMap<String, LongAdder>()
-        val ok = AtomicLong()
+        val ok = LongAdder()
         val measuring = AtomicBoolean(false)
         val running = AtomicBoolean(true)
         val picks = AtomicLong()
         // The warm-up's too: every operation that reached its completion point, and every one that failed.
-        val sentOk = AtomicLong()
-        val sentFailed = AtomicLong()
+        val sentOk = LongAdder()
+        val sentFailed = LongAdder()
         val workers = (0 until concurrency).map { worker ->
             val keys = keysOf(worker)
+            val workerClient = client.pinned(worker)
             val finished = CompletableFuture<Unit>()
             fun next() {
                 if (!running.get()) {
@@ -141,14 +142,14 @@ class ClosedLoop(
                 val account = keys.next()
                 val other = if (scenario.transfers) keys.nextOtherThan(account) else account
                 val sent = System.nanoTime()
-                val execution = routedTargets?.run(scenario, client, pickIndex, account, other)
-                    ?: scenario.run(client, Target(targets[worker % targets.size], account, other))
+                val execution = routedTargets?.run(scenario, workerClient, pickIndex, account, other)
+                    ?: scenario.run(workerClient, Target(targets[worker % targets.size], account, other))
                 execution.handle { error, failure ->
-                    if (error == null && failure == null) sentOk.incrementAndGet() else sentFailed.incrementAndGet()
+                    if (error == null && failure == null) sentOk.increment() else sentFailed.increment()
                     if (measuring.get()) {
                         val kind = error ?: failure?.let { "exception-${OpenLoop.rootCause(it).javaClass.simpleName}" }
                         if (kind == null) {
-                            ok.incrementAndGet()
+                            ok.increment()
                             latency.record((System.nanoTime() - sent) / OpenLoop.NANOS_PER_MICRO)
                         } else {
                             errors.computeIfAbsent(kind) { LongAdder() }.increment()
@@ -164,20 +165,20 @@ class ClosedLoop(
         measuring.set(true)
         val cpuBefore = cpuSeconds()
         val wallBefore = System.nanoTime()
-        val seconds = measure(wallBefore, best) { ok.get() to errors.values.sumOf { it.sum() } }
+        val seconds = measure(wallBefore, best) { ok.sum() to errors.values.sumOf { it.sum() } }
         val cores = (cpuSeconds() - cpuBefore) / ((System.nanoTime() - wallBefore) / NANOS_PER_SECOND)
         measuring.set(false)
         running.set(false)
         CompletableFuture.allOf(*workers.toTypedArray()).join()
         return Step(
             concurrency,
-            ok.get(),
+            ok.sum(),
             errors.mapValues { it.value.sum() },
             seconds,
             latency,
             cores,
-            sentOk.get(),
-            sentFailed.get(),
+            sentOk.sum(),
+            sentFailed.sum(),
         )
     }
 

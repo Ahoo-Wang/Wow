@@ -120,9 +120,10 @@ enum class Scenario(val description: String, val transfers: Boolean = false, val
 
 /**
  * The HTTP client of a run, speaking [TransferApi]. Holds one or more independent [HttpClient] instances
- * (`--http-clients`, each with its own `SelectorManager` thread) and dispatches requests round-robin across them.
+ * (`--http-clients`, each with its own `SelectorManager` thread) and dispatches requests round-robin across them
+ * (or pinned per worker/operation via [pinned] to avoid shared counter contention and maximize keep-alive reuse).
  */
-class Client(val clients: List<HttpClient>) {
+class Client(val clients: List<HttpClient>) : AutoCloseable {
     init {
         require(clients.isNotEmpty()) { "At least one HttpClient is required." }
     }
@@ -134,6 +135,10 @@ class Client(val clients: List<HttpClient>) {
 
     private val next = AtomicLong()
 
+    private val pinnedViews: List<Client> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (clients.size == 1) listOf(this) else clients.map(::Client)
+    }
+
     /** Picks the next [HttpClient] in round-robin order. */
     internal fun pick(): HttpClient =
         if (clients.size == 1) {
@@ -141,6 +146,20 @@ class Client(val clients: List<HttpClient>) {
         } else {
             clients[Math.floorMod(next.getAndIncrement(), clients.size.toLong()).toInt()]
         }
+
+    /**
+     * Returns a single-[HttpClient] view pinned to `index % clients.size` with no shared atomic counter, preserving
+     * per-client HTTP/1.1 keep-alive connection locality for closed-loop workers and sharded open-loop pacers.
+     */
+    internal fun pinned(index: Long): Client =
+        if (clients.size == 1) {
+            this
+        } else {
+            pinnedViews[Math.floorMod(index, clients.size.toLong()).toInt()]
+        }
+
+    /** Returns a single-[HttpClient] view pinned to `index % clients.size`. */
+    internal fun pinned(index: Int): Client = pinned(index.toLong())
 
     fun send(request: HttpRequest): CompletableFuture<HttpResponse<String>> =
         pick().sendAsync(request, HttpResponse.BodyHandlers.ofString())
@@ -152,4 +171,9 @@ class Client(val clients: List<HttpClient>) {
     /** A read: null once answered 200. */
     fun read(request: HttpRequest): CompletableFuture<String?> =
         send(request).thenApply { TransferApi.readError(it.statusCode(), it.body()) }
+
+    /** Terminates all pooled [HttpClient] instances and their `SelectorManager` threads promptly. */
+    override fun close() {
+        clients.forEach { it.shutdownNow() }
+    }
 }
