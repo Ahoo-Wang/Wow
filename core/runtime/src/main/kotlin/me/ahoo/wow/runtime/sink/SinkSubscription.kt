@@ -38,7 +38,9 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.wait.WaitContext
+import tools.jackson.databind.ObjectReader
 import java.time.Clock
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The subscription that writes the commits of one aggregate [type] to a [sink]:
@@ -161,12 +163,18 @@ internal class SinkSubscription(
     private suspend fun writeRun(run: List<RunEntry>): RunHandled {
         val records = ArrayList<StateEventRecord>(run.size)
         // The run's index of the entry each record is of.
-        val owners = ArrayList<Int>(run.size)
+        val owners = IntArray(run.size)
+        var ownerCount = 0
         var built = run.size
         var unbuilt: Throwable? = null
-        for ((index, item) in run.withIndex()) {
+        for (index in run.indices) {
+            val item = run[index]
             val record = try {
-                withContext(item.context) { recordOf(item.entry) }
+                if (item.context === EmptyCoroutineContext) {
+                    recordOf(item.entry)
+                } else {
+                    withContext(item.context) { recordOf(item.entry) }
+                }
             } catch (failure: Throwable) {
                 if (NodeFatals.isFatal(failure)) {
                     throw failure
@@ -178,7 +186,7 @@ internal class SinkSubscription(
             }
             if (record != null) {
                 records += record
-                owners += index
+                owners[ownerCount++] = index
             }
         }
         val written = checkNotNull(writes) { "A sink of maxBatch 1 runs no run." }.write(records)
@@ -252,7 +260,7 @@ internal class SinkSubscription(
     private fun stateOf(version: Int, text: String): PublishedState {
         val fingerprint = stateFingerprint
         val mask = masks?.state ?: return PublishedState.ofText(version, fingerprint, text)
-        val masked = mask(WowJson.mapper.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
+        val masked = mask(TREE_READER.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
         return PublishedState.of(version, fingerprint, masked)
     }
 
@@ -286,7 +294,7 @@ internal class SinkSubscription(
         if (!imported && mask == null) {
             return StateEventPayload.ofText(current.name, current.revision, text)
         }
-        val payload = WowJson.mapper.readTree(text)
+        val payload = TREE_READER.readTree(text)
         val masked = mask?.invoke(payload)
         if (!imported && masked == null) {
             return StateEventPayload.ofText(current.name, current.revision, text)
@@ -336,5 +344,7 @@ internal class SinkSubscription(
     private companion object {
         /** The request facts of where a request came from, which a published record leaves out: the client's. */
         val CLIENT_FACTS: Set<String> = RequestFacts.STANDARD - RequestFacts.PROPAGATED
+
+        val TREE_READER: ObjectReader = WowJson.mapper.reader()
     }
 }

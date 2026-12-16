@@ -403,4 +403,48 @@ class KafkaTopicProducerTest {
             failure.assert().isInstanceOf(TransportRefusedException::class.java)
             failure!!.cause!!.message.assert().isEqualTo("b1-earliest")
         }
+
+    @Test
+    fun `distinct-key barrier picks earliest-index failure even when later index fails first`(): Unit = runBlocking {
+        val callbacks = CopyOnWriteArrayList<Callback>()
+        val rawProducer = mockk<Producer<String, ByteArray>> {
+            every { send(any(), any<Callback>()) } answers {
+                callbacks += secondArg<Callback>()
+                CompletableFuture.completedFuture(null)
+            }
+        }
+        val fast = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined)
+        val messages = listOf(message("k0", 1), message("k1", 1), message("k2", 1))
+        val sending = async(Dispatchers.Default) { runCatching { fast.send(topic, messages) } }
+        withTimeout(10.seconds) { while (callbacks.size < 3) delay(1) }
+
+        // Index 2 fails first, then index 1 succeeds, then index 0 fails last: index 0 must win.
+        callbacks[2].onCompletion(null, RecordTooLargeException("idx-2"))
+        callbacks[1].onCompletion(null, null)
+        callbacks[0].onCompletion(null, RecordTooLargeException("idx-0"))
+
+        val failure = sending.await().exceptionOrNull()
+        failure.assert().isInstanceOf(TransportRefusedException::class.java)
+        failure!!.cause!!.message.assert().isEqualTo("idx-0")
+    }
+
+    @Test
+    fun `distinct-key barrier completes immediately when final message fails synchronously`(): Unit = runBlocking {
+        val calls = AtomicInteger(0)
+        val rawProducer = mockk<Producer<String, ByteArray>> {
+            every { send(any(), any<Callback>()) } answers {
+                val i = calls.getAndIncrement()
+                if (i == 1) {
+                    throw TimeoutException("sync-last")
+                }
+                secondArg<Callback>().onCompletion(null, null)
+                CompletableFuture.completedFuture(null)
+            }
+        }
+        val fast = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined)
+        val failure = assertThrows<TransportUnavailableException> {
+            fast.send(topic, listOf(message("k0", 1), message("k1", 1)))
+        }
+        failure.cause.assert().isInstanceOf(TimeoutException::class.java)
+    }
 }

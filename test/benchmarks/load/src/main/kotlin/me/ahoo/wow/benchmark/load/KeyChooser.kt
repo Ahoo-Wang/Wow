@@ -23,17 +23,31 @@ import java.util.concurrent.ConcurrentHashMap
  * aggregate, whose published stream is one partition's, #7109). Draws come from a seeded generator, so a run's sequence
  * of keys is the same on both versions.
  */
-class KeyChooser(
+class KeyChooser private constructor(
     val distribution: String,
     val accounts: Int,
-    seed: Long,
-    private val zipfExponent: Double = DEFAULT_ZIPF_EXPONENT,
-    private val hotFraction: Double = DEFAULT_HOT_FRACTION,
-    private val hotKeys: Int = 1,
+    private val random: SplittableRandom,
+    private val zipfExponent: Double,
+    private val hotFraction: Double,
+    private val hotKeys: Int,
+    private val zipfCumulative: DoubleArray?,
 ) {
-    private val random = SplittableRandom(seed)
-    private val zipfCumulative: DoubleArray? =
-        if (distribution == ZIPF) sharedZipfCumulative(accounts, zipfExponent) else null
+    constructor(
+        distribution: String,
+        accounts: Int,
+        seed: Long,
+        zipfExponent: Double = DEFAULT_ZIPF_EXPONENT,
+        hotFraction: Double = DEFAULT_HOT_FRACTION,
+        hotKeys: Int = 1,
+    ) : this(
+        distribution = distribution,
+        accounts = accounts,
+        random = SplittableRandom(seed),
+        zipfExponent = zipfExponent,
+        hotFraction = hotFraction,
+        hotKeys = hotKeys,
+        zipfCumulative = if (distribution == ZIPF) sharedZipfCumulative(accounts, zipfExponent) else null,
+    )
 
     init {
         require(accounts > 0) { "At least one account." }
@@ -41,6 +55,20 @@ class KeyChooser(
         require(hotKeys in 1..accounts) { "The hot keys are 1 to $accounts." }
         require(hotFraction in 0.0..1.0) { "The hot fraction is 0 to 1, not $hotFraction." }
     }
+
+    /**
+     * Splits an independent [KeyChooser] with the same distribution and shared Zipf cumulative table, backed by
+     * [SplittableRandom.split], so concurrent pacer threads draw without sharing mutable RNG state.
+     */
+    fun split(): KeyChooser = KeyChooser(
+        distribution = distribution,
+        accounts = accounts,
+        random = random.split(),
+        zipfExponent = zipfExponent,
+        hotFraction = hotFraction,
+        hotKeys = hotKeys,
+        zipfCumulative = zipfCumulative,
+    )
 
     /** Whether [next] draws a single account only, so a transfer's target is drawn among the others instead. */
     private val single = distribution == SINGLE || (distribution == HOT && hotFraction == 1.0 && hotKeys == 1)

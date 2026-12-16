@@ -52,29 +52,32 @@ internal class StateSourcing(
     private val snapshotTails = SnapshotTailReads(log, snapshotTailReaders, observer, loadTimeout)
 
     /**
-     * The aggregate's committed state, version and scope: cached, else from its snapshot and tail, else replayed; and
-     * whether it came from the cache. A state loaded from the log carries the aggregate's recent requests,
-     * which [requests] derives from what was read; see [RequestCheck.cached] for when a cached state is used.
+     * The aggregate's committed state, version and scope: cached, else from its snapshot and tail, else replayed;
+     * records whether it came from the cache on [RequestCheck.loadedFromCache]. A state loaded from the log carries the
+     * aggregate's recent requests, which [requests] derives from what was read; see [RequestCheck.cached] for when a
+     * cached state is used.
      */
-    internal suspend fun <S : Any> load(model: AggregateModel<S>, requests: RequestCheck): Pair<CachedState, Boolean> {
+    internal suspend fun <S : Any> load(model: AggregateModel<S>, requests: RequestCheck): CachedState {
         val ref = requests.ref
         requests.cached()?.let {
             observer.observed(ObservedEvent.StateCache(ref.type.context, ObservedEvent.StateCache.Outcome.HIT))
-            return it to true
+            requests.loadedFromCache = true
+            return it
         }
+        requests.loadedFromCache = false
         observer.observed(ObservedEvent.StateCache(ref.type.context, ObservedEvent.StateCache.Outcome.MISS))
         val read = loading?.let { snapshotTails.read(ref, it, requests.earlier) }
         read?.snapshot?.let { snapshot ->
             stateOf(model, snapshot)?.let { restored ->
                 fromSnapshot(model, snapshot, restored, read.tail.streams.asFlow())?.let { loaded ->
-                    return requests.derived(loaded, read.tail) to false
+                    return requests.derived(loaded, read.tail)
                 }
             }
         }
         // Without a snapshot the read holds every stream; with one that does not fit, the log is read again whole.
         val streams = read?.takeIf { it.snapshot == null }?.tail?.streams ?: log.read(ref).toList()
         val replayed = replay(model, CachedState(model.initialState(ref), 0), streams)
-        return requests.derived(replayed, AggregateTail.of(streams, emptyList())) to false
+        return requests.derived(replayed, AggregateTail.of(streams, emptyList()))
     }
 
     /**

@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres.snapshot
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.OperatorFields
+import tools.jackson.core.io.JsonStringEncoder
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 
@@ -37,13 +38,19 @@ internal object PostgresOperators {
 
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
-    /** [operator] as its stored JSON object text. */
-    fun encode(operator: Operator): String = WowJson.mapper.writeValueAsString(
-        nodes.objectNode()
-            .put(ID, operator.id)
-            .put(TENANT_ID, operator.tenantId)
-            .put(ACTED_ELSEWHERE, operator.actedElsewhere),
-    )
+    /** [operator] as its stored JSON object text, written directly without building an intermediate `ObjectNode`. */
+    fun encode(operator: Operator): String {
+        val encoder = JsonStringEncoder.getInstance()
+        val out = StringBuilder(48 + operator.id.length + operator.tenantId.length)
+        out.append("""{"id":"""")
+        encoder.quoteAsString(operator.id, out)
+        out.append("""","tenant_id":"""")
+        encoder.quoteAsString(operator.tenantId, out)
+        out.append("""","acted_elsewhere":""")
+        out.append(operator.actedElsewhere)
+        out.append('}')
+        return out.toString()
+    }
 
     /** The operator [text] holds. */
     fun decode(text: String): Operator {

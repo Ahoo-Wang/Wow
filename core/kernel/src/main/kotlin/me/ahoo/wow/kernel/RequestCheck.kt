@@ -81,6 +81,10 @@ internal class RequestCheck(
     /** The version a lookup found the request committed at; 0 when none did. */
     private var foundAt = 0
 
+    /** Whether the state most recently loaded by [StateSourcing.load] came from the cache. */
+    var loadedFromCache: Boolean = false
+        internal set
+
     /**
      * The duplicate answer when the request id is committed, the voided answer when it was voided ([voided]),
      * [CommandOutcome.Unknown] when the lookup fails with a non-fatal failure other than [StorageUnavailableException],

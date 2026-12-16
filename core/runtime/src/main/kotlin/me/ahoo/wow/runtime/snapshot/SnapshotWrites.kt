@@ -134,25 +134,50 @@ internal class SnapshotWrites(
 
     /** Writes [batch] with one [SnapshotStore.saveAll], the highest version of each aggregate only, and ends its saves. */
     override suspend fun writeBatch(batch: List<Write>) {
-        val latest = LinkedHashMap<AggregateRef, Write>()
-        batch.forEach { write ->
-            latest.merge(write.snapshot.ref, write) { held, other ->
-                if (other.snapshot.version > held.snapshot.version) other else held
+        val latest: LinkedHashMap<AggregateRef, Write>?
+        val writes: List<Write>
+        if (batch.size == 1) {
+            latest = null
+            writes = batch
+        } else {
+            val byRef = LinkedHashMap.newLinkedHashMap<AggregateRef, Write>(batch.size)
+            var coalesced = false
+            for (i in batch.indices) {
+                val write = batch[i]
+                val ref = write.snapshot.ref
+                val held = byRef.putIfAbsent(ref, write)
+                if (held != null) {
+                    coalesced = true
+                    if (write.snapshot.version > held.snapshot.version) {
+                        byRef[ref] = write
+                    }
+                }
+            }
+            if (coalesced) {
+                latest = byRef
+                writes = ArrayList(byRef.values)
+            } else {
+                latest = null
+                writes = batch
             }
         }
-        val writes = latest.values.toList()
         val counts = if (counting) counted else null
         val call = counts?.start(batch.size, writes.size)
         try {
             val savedOutcomes = saved(writes, call?.marks)
             call?.marks?.returned()
             val outcomes = markRebuildingForRefused(writes, savedOutcomes)
-            writes.forEachIndexed { index, write -> write.end(outcomes[index]) }
-            batch.forEach { write ->
-                val covering = latest.getValue(write.snapshot.ref)
-                if (covering !== write) {
-                    val outcome = outcomes[writes.indexOf(covering)]
-                    write.end(if (outcome is SnapshotSaveOutcome.Failed) outcome else SnapshotSaveOutcome.Refused)
+            for (index in writes.indices) {
+                writes[index].end(outcomes[index])
+            }
+            if (latest != null) {
+                for (i in batch.indices) {
+                    val write = batch[i]
+                    val covering = latest.getValue(write.snapshot.ref)
+                    if (covering !== write) {
+                        val outcome = outcomes[writes.indexOf(covering)]
+                        write.end(if (outcome is SnapshotSaveOutcome.Failed) outcome else SnapshotSaveOutcome.Refused)
+                    }
                 }
             }
             call?.done()

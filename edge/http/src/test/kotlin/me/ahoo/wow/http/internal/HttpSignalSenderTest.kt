@@ -521,6 +521,27 @@ class HttpSignalSenderTest {
     }
 
     @Test
+    fun `cached origin URI updates cleanly when the resolved address changes`(): Unit = runBlocking {
+        val secondReceived = CopyOnWriteArrayList<WaitSignal>()
+        InternalServer(internalRoutes(refusing, { secondReceived += it })).use { second ->
+            val current = AtomicReference(server.address)
+            val sender = HttpSignalSender(
+                origins = OriginResolver { current.get() },
+            ).also { senders += it }
+
+            sender.send(origin(), signal(1), deadline())
+            eventually { received.size == 1 }
+            received.single().waitId.assert().isEqualTo("w-1")
+
+            current.set(second.address)
+            sender.send(origin(), signal(2), deadline())
+            eventually { secondReceived.size == 1 }
+            secondReceived.single().waitId.assert().isEqualTo("w-2")
+            sender.dropped.assert().isZero()
+        }
+    }
+
+    @Test
     fun `a stalled response body past the wait deadline times out, drops the signal, releases the permit, and does not hang close`(): Unit =
         runBlocking {
             val client = InternalHttp.client()

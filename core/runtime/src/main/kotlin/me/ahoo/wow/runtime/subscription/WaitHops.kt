@@ -42,7 +42,8 @@ internal class WaitHops(
     /** Whether a wait on [entry] waits for this subscription next. */
     fun waitsHere(entry: SourcedEntry): Boolean {
         val hop = entry.transport?.wait?.nextHandled ?: return false
-        return hop.subscription in subscription.hopsOf(entry.stream.ref.type) &&
+        val sub = hop.subscription ?: return false
+        return subscription.answersHop(entry.stream.ref.type, sub) &&
             (hop.context ?: subscription.context) == subscription.context
     }
 

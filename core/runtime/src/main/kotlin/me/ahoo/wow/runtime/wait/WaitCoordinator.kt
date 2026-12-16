@@ -477,7 +477,12 @@ class WaitCoordinator(
         }
         // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
         // hop that the commit lets apply is not held for its grace in between.
-        waiting.offerAll(settlement.reached + settlement.committed)
+        val reached = settlement.reached
+        when (reached.size) {
+            0 -> waiting.offer(settlement.committed)
+            1 -> waiting.offerPair(reached[0], settlement.committed)
+            else -> waiting.offerAll(reached + settlement.committed)
+        }
     }
 
     /**

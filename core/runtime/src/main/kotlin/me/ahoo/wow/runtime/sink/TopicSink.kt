@@ -18,6 +18,7 @@ import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
+import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 
 /**
@@ -55,11 +56,21 @@ internal class TopicSink(
         }
     }
 
+    private val encoder = StateEventEnvelopeEncoder(partitions)
+
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) {
             return
         }
-        producer.send(topic, records.map { EnvelopeCodec.placed(it, partitions) })
+        val messages = when (records.size) {
+            1 -> listOf(encoder.placed(records[0]))
+            else -> ArrayList<TopicMessage>(records.size).apply {
+                for (i in records.indices) {
+                    add(encoder.placed(records[i]))
+                }
+            }
+        }
+        producer.send(topic, messages)
     }
 
     override fun toString(): String = "TopicSink($topic)"

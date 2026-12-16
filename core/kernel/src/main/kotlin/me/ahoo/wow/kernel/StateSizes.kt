@@ -33,7 +33,7 @@ class StateSizes {
 
     /** A state of [type] written or read as [length] characters of JSON. */
     fun record(type: Class<*>, length: Int) {
-        means.computeIfAbsent(type) { Mean() }.add(length)
+        (means[type] ?: means.computeIfAbsent(type) { Mean() }).add(length)
     }
 
     /** The mean JSON length of the states of [type], or null before one is measured. */
@@ -58,9 +58,12 @@ class StateSizes {
         private var count = 0
 
         fun add(length: Int) {
-            val n = minOf(count + 1, WINDOW)
+            val current = count
+            val n = if (current < WINDOW) current + 1 else WINDOW
             value += (length - value) / n
-            count = n
+            if (current < WINDOW) {
+                count = n
+            }
         }
     }
 

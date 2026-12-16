@@ -63,7 +63,7 @@ internal class PublicRequests(
     /** The host's own-space header: when not `Wow-Space`, `Wow-Space` is refused instead of dropped. */
     private val spaceHeader: String = WowHeaders.SPACE,
 ) : HandlerFilterFunction<ServerResponse, ServerResponse> {
-    private val known: Set<String> = (KNOWN + listed).toCollection(TreeSet(String.CASE_INSENSITIVE_ORDER))
+    private val known: Set<String> = knownHeaders(listed)
     private val matrix = MatrixParameters(statuses)
     private val query = RouteQuery(statuses)
 
@@ -141,6 +141,27 @@ internal class PublicRequests(
             parameters: RouteParameters = RouteParameters(),
         ): PublicRequests =
             PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters, options.spaceHeader)
+
+        /** Builds the case-insensitive set of `Wow-*` headers accepted on the public port. */
+        internal fun knownHeaders(listed: Collection<String>): Set<String> =
+            (KNOWN + listed).toCollection(TreeSet(String.CASE_INSENSITIVE_ORDER))
+
+        /**
+         * Whether a single occurrence of a `Wow-*` header [name] is accepted on the public port for [known] and
+         * [spaceHeader]; matches [header]'s refusal conditions without allocating a [Problem].
+         */
+        internal fun isAllowedPublicWowHeader(
+            name: String,
+            known: Set<String>,
+            spaceHeader: String,
+        ): Boolean = !name.equals(WowHeaders.CALL, ignoreCase = true) &&
+            !name.equals(WowHeaders.REVEAL, ignoreCase = true) &&
+            !name.equals(WowHeaders.SERVICE, ignoreCase = true) &&
+            !(
+                name.equals(WowHeaders.SPACE, ignoreCase = true) &&
+                    !spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true)
+                ) &&
+            name in known
 
         /** The prefix of Wow's headers, which no other header may take on the public port. */
         const val PREFIX: String = "Wow-"

@@ -14,21 +14,40 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.kernel.AttemptWatch
+import me.ahoo.wow.kernel.TimedOutAttempt
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchWorker
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.intrinsics.intercepted
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 /**
- * The lanes of one [SubscriptionWorker], [name]d: one an aggregate with items queued, drained in [scope] one item after
- * another, in their order, until the lane is empty; the aggregate's next item opens a new lane. Each item is run by
- * [handle], which handles its own failures. Whatever escapes it, but the scope's stop, is told to [stopped] with the
- * aggregate, and ends the lane as a loop of the node ends ([launchWorker]), the worker's lanes named once: the node's
- * liveness is `DOWN`, or the node fatal for a fatal error.
+ * The lanes of one [SubscriptionWorker], [name]d: one per aggregate with items queued, drained in [scope] one item
+ * after another, in their order, until the lane is empty; the aggregate's next item opens a new lane. Each item is run
+ * by [handle], which handles its own failures. Whatever escapes it, but the scope's stop, is told to [stopped] with
+ * the aggregate, and ends the worker as a loop of the node ends ([launchWorker]), the worker's lanes named once: the
+ * node's liveness is `DOWN`, or the node fatal for a fatal error.
  * The lane stays active, so the aggregate's later entries wait behind the one it did not settle rather than run past
  * it, until a restart reads the partition again from its checkpoint. Every section runs under [monitor], the worker's.
+ *
+ * A small core of warm worker coroutines ([CORE_IDLE_WORKERS]) is reused across lanes without spawning a new coroutine
+ * per entry, and each worker reuses one child attempt [Job] across watched attempts (replaced only when timed out),
+ * avoiding per-event `coroutineScope` / `ChildHandleNode` allocation while keeping exact timeout cancellation.
  *
  * Each lane is its running attempt's record ([AttemptSlot]): with a [watch], a loop of [scope] sweeps the lanes
  * ([attempts]) every [AttemptWatch.period], timing out an attempt that ran past its timeout.
@@ -41,20 +60,35 @@ internal class AggregateLanes<I : Any>(
     private val stopped: (ref: AggregateRef, item: I, failure: Throwable) -> Unit,
     /** What times out the lanes' attempts; null when they have no timeout. */
     watch: AttemptWatch?,
+    /** Optional hook invoked under [monitor] immediately after popping [item] from [lane]. */
+    private val onPopLocked: ((lane: Lane<I>, item: I) -> Unit)? = null,
 ) {
     private val active = HashMap<AggregateRef, Lane<I>>()
 
     /** The lanes [clear] forgot while an item of theirs ran, until it ends: their attempts are still swept. */
     private val draining = HashSet<Lane<I>>()
 
+    /** Newly opened lanes waiting for a worker coroutine to drain them. Guarded by [monitor]. */
+    private val ready = ArrayDeque<Lane<I>>()
+
+    /** Warm worker coroutines parked waiting for the next lane. Guarded by [monitor]. */
+    private val idleWorkers = ArrayDeque<WorkerWaiter<I>>()
+
+    /** Live worker coroutines currently owned by this instance. Guarded by [monitor]. */
+    private var workers = 0
+
     /** The loop name of every lane, made once: a lane opens for nearly every entry. */
     private val loop = "lanes of $name"
 
     init {
-        watch?.let {
+        watch?.let { watched ->
+            val timeoutNanos = watched.timeout.inWholeNanoseconds
             scope.launchWorker("attempt watch of $name") {
-                delay(it.period)
-                it.sweep(attempts())
+                delay(watched.period)
+                val now = watched.nanos.asLong
+                for (lane in attempts()) {
+                    lane.sweep(now, timeoutNanos)
+                }
                 true
             }
         }
@@ -62,59 +96,329 @@ internal class AggregateLanes<I : Any>(
 
     /** One aggregate's ([ref]) queued items, and the attempt it runs. */
     class Lane<I>(val ref: AggregateRef) : AttemptSlot() {
-        val items = ArrayDeque<I>()
+        val items = ArrayDeque<I>(INITIAL_LANE_CAPACITY)
+
+        /** The pooled worker currently draining this lane; null outside [drainLane]. */
+        internal var activeWorker: WorkerState? = null
+
+        /** Monotonic token for fast watched attempts on this lane (0 = idle, >0 = active, -1 = timed out). */
+        private val fastState = AtomicLong(IDLE)
+        private var nextFastToken = 0L
+
+        /** Start reading from the attempt watch's own [AttemptWatch.nanos] clock; published by [fastState]. */
+        private var fastStartedAt = 0L
+
+        /** The reusable attempt job for the active fast attempt; published by [fastState]. */
+        @Volatile
+        private var fastJob: CompletableJob? = null
+
+        /** Sweeps this lane at [now] ([AttemptWatch.nanos]) against [timeoutNanos], cancelling an overdue attempt. */
+        internal fun sweep(now: Long, timeoutNanos: Long) {
+            val token = fastState.get()
+            if (token > 0L) {
+                val started = fastStartedAt
+                val job = fastJob
+                if (fastState.get() == token && now - started >= timeoutNanos) {
+                    if (fastState.compareAndSet(token, TIMED_OUT)) {
+                        job?.cancel(TimedOutAttempt())
+                    }
+                }
+                return
+            }
+            overdue(now, timeoutNanos)?.cancel(TimedOutAttempt())
+        }
+
+        /**
+         * Runs [block] as a watched attempt using the lane worker's reusable child [Job], avoiding per-event
+         * `coroutineScope` / `ChildHandleNode` allocation while preserving exact timeout and cancellation semantics.
+         */
+        @Suppress("TooGenericExceptionCaught")
+        internal suspend fun <T : Any> runWatched(watch: AttemptWatch, block: suspend () -> T): T? {
+            val worker = activeWorker ?: return watch.run(this) { block() }
+            val job = worker.ensureAttemptJob()
+            val attemptContext = worker.contextFor(currentCoroutineContext(), job)
+            val token = ++nextFastToken
+            var timedOut = false
+            var threw: Throwable? = null
+            val result: T? = AttemptWatch.unwatched(this) {
+                fastStartedAt = watch.nanos.asLong
+                fastJob = job
+                fastState.set(token)
+                try {
+                    runInContext(attemptContext, block)
+                } catch (failure: Throwable) {
+                    threw = failure
+                    null
+                } finally {
+                    val clean = fastState.compareAndSet(token, IDLE)
+                    if (!clean || job.isCancelled) {
+                        timedOut = true
+                        worker.clearAttemptJob()
+                        fastState.set(IDLE)
+                    }
+                    fastJob = null
+                }
+            }
+            val failure = threw
+            if (failure != null) {
+                currentCoroutineContext().ensureActive()
+                if (timedOut && !NodeFatals.isFatal(failure)) {
+                    return null
+                }
+                throw failure
+            }
+            if (timedOut) {
+                currentCoroutineContext().ensureActive()
+                return null
+            }
+            return result
+        }
     }
 
-    /** Called under the monitor: queues [item] on [ref]'s lane, [first] or last, opening the lane when it has none. */
-    fun enqueue(ref: AggregateRef, item: I, first: Boolean) {
-        val lane = active[ref] ?: Lane<I>(ref).also {
-            active[ref] = it
-            scope.launchWorker(loop) { next(ref, it) }
+    /**
+     * Called under [monitor]: queues [item] on [ref]'s lane, [first] or last, opening the lane when it has none.
+     * Returns an opaque action to pass to [dispatch] AFTER releasing [monitor] so worker wake/spawn never holds it.
+     */
+    fun enqueueLocked(ref: AggregateRef, item: I, first: Boolean): Any? {
+        val existing = active[ref]
+        if (existing != null) {
+            if (first) existing.items.addFirst(item) else existing.items.addLast(item)
+            return null
         }
-        if (first) lane.items.addFirst(item) else lane.items.addLast(item)
+        val lane = Lane<I>(ref)
+        active[ref] = lane
+        lane.items.addLast(item)
+        val idle = idleWorkers.removeLastOrNull()
+        if (idle != null) {
+            idle.lane = lane
+            return idle
+        }
+        ready.addLast(lane)
+        workers++
+        return SPAWN_WORKER
+    }
+
+    /** Completes the wake or spawn returned by [enqueueLocked]; must be called OUTSIDE [monitor]. */
+    @Suppress("UNCHECKED_CAST")
+    fun dispatch(action: Any?) {
+        when {
+            action == null -> Unit
+            action === SPAWN_WORKER -> spawnWorker()
+            action is WorkerWaiter<*> -> {
+                val waiter = action as WorkerWaiter<I>
+                waiter.signal.complete(waiter.lane)
+            }
+        }
+    }
+
+    /** Convenience for callers holding [monitor]: enqueues [item] and dispatches its worker immediately. */
+    fun enqueue(ref: AggregateRef, item: I, first: Boolean) {
+        dispatch(enqueueLocked(ref, item, first))
     }
 
     /**
      * Called under the monitor: forgets every lane and empties it, returning the items still queued in them; a lane
      * running ends after the item it runs, its attempt swept until then.
      */
-    fun clear(): List<I> = active.values.flatMap { lane -> lane.items.toList().also { lane.items.clear() } }
-        .also {
-            draining += active.values
-            active.clear()
+    fun clear(): List<I> {
+        val queued = ArrayList<I>()
+        val unstarted = if (ready.isNotEmpty()) HashSet(ready) else null
+        for (lane in active.values) {
+            if (lane.items.isNotEmpty()) {
+                queued.addAll(lane.items)
+                lane.items.clear()
+            }
+            if (unstarted == null || lane !in unstarted) {
+                draining += lane
+            }
         }
+        active.clear()
+        ready.clear()
+        while (idleWorkers.isNotEmpty()) {
+            val waiter = idleWorkers.removeFirst()
+            waiter.lane = null
+            waiter.signal.complete(null)
+        }
+        return queued
+    }
 
     /** The lanes whose attempts may run now: those active, and those [clear] forgot whose item has not ended. */
-    fun attempts(): List<Lane<I>> = synchronized(monitor) { active.values + draining }
+    fun attempts(): List<Lane<I>> = synchronized(monitor) {
+        if (draining.isEmpty()) {
+            ArrayList(active.values)
+        } else {
+            ArrayList<Lane<I>>(active.size + draining.size).apply {
+                addAll(active.values)
+                addAll(draining)
+            }
+        }
+    }
 
     /**
      * The lane whose running attempt has run longest at [now] ([System.nanoTime]), with how long, null while none runs:
      * what reports a stalled partition reads.
      */
-    fun oldestAttempt(now: Long): Pair<Lane<I>, Long>? = attempts()
-        .mapNotNull { lane -> lane.runningSince()?.let { lane to now - it } }
-        .maxByOrNull { it.second }
-
-    /** Runs the next item of [ref]'s [lane]: false once the lane is empty, and forgotten. */
-    @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the lane, its action answered first.
-    private suspend fun next(ref: AggregateRef, lane: Lane<I>): Boolean {
-        val item = synchronized(monitor) {
-            lane.items.removeFirstOrNull() ?: run {
-                active.remove(ref)
-                if (draining.isNotEmpty()) {
-                    draining.remove(lane)
-                }
-                null
+    fun oldestAttempt(now: Long): Pair<Lane<I>, Long>? {
+        var oldest: Lane<I>? = null
+        var longest = Long.MIN_VALUE
+        for (lane in attempts()) {
+            val since = lane.runningSince() ?: continue
+            val age = now - since
+            if (oldest == null || age > longest) {
+                oldest = lane
+                longest = age
             }
-        } ?: return false
+        }
+        return oldest?.let { it to longest }
+    }
+
+    private fun spawnWorker() {
+        scope.launchWorker(loop) {
+            workerLoop()
+            false
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun workerLoop() {
+        val worker = WorkerState(currentCoroutineContext())
+        var failed = false
         try {
-            handle(ref, lane, item)
+            var lane = acquireLane()
+            while (lane != null) {
+                drainLane(lane, worker)
+                lane = if (currentCoroutineContext().isActive) acquireLane() else null
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            stopped(ref, item, failure)
+            failed = true
             throw failure
+        } finally {
+            worker.close()
+            var spawnReplacement = false
+            synchronized(monitor) {
+                workers--
+                if (failed && ready.isNotEmpty() && idleWorkers.isEmpty()) {
+                    workers++
+                    spawnReplacement = true
+                }
+            }
+            if (spawnReplacement) {
+                spawnWorker()
+            }
         }
-        return true
+    }
+
+    private suspend fun acquireLane(): Lane<I>? {
+        val waiter = synchronized(monitor) {
+            ready.removeFirstOrNull()?.let { return it }
+            if (workers > CORE_IDLE_WORKERS) {
+                return null
+            }
+            WorkerWaiter<I>().also { idleWorkers.addLast(it) }
+        }
+        return try {
+            waiter.signal.await()
+        } catch (cancelled: CancellationException) {
+            synchronized(monitor) {
+                idleWorkers.remove(waiter)
+            }
+            throw cancelled
+        }
+    }
+
+    /** Drains every item of [lane] in order until empty, then forgets the lane under [monitor]. */
+    @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the worker, its action answered first.
+    private suspend fun drainLane(lane: Lane<I>, worker: WorkerState) {
+        lane.activeWorker = worker
+        try {
+            var item = pollItem(lane)
+            while (item != null) {
+                try {
+                    handle(lane.ref, lane, item)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    stopped(lane.ref, item, failure)
+                    throw failure
+                }
+                item = if (currentCoroutineContext().isActive) pollItem(lane) else null
+            }
+        } finally {
+            lane.activeWorker = null
+        }
+    }
+
+    private fun pollItem(lane: Lane<I>): I? = synchronized(monitor) {
+        val popped = lane.items.removeFirstOrNull()
+        if (popped != null) {
+            onPopLocked?.invoke(lane, popped)
+            popped
+        } else {
+            active.remove(lane.ref, lane)
+            if (draining.isNotEmpty()) {
+                draining.remove(lane)
+            }
+            null
+        }
+    }
+
+    internal class WorkerState(val baseContext: CoroutineContext) {
+        private val parentJob: Job = baseContext.job
+        private var attemptJob: CompletableJob? = null
+        private var cachedContext: CoroutineContext? = null
+
+        fun ensureAttemptJob(): CompletableJob =
+            attemptJob?.takeIf { it.isActive } ?: Job(parentJob).also {
+                attemptJob = it
+                cachedContext = baseContext + it
+            }
+
+        fun contextFor(callerContext: CoroutineContext, job: CompletableJob): CoroutineContext =
+            if (callerContext === baseContext) {
+                cachedContext ?: (baseContext + job).also { cachedContext = it }
+            } else {
+                callerContext + job
+            }
+
+        fun clearAttemptJob() {
+            attemptJob?.cancel()
+            attemptJob = null
+            cachedContext = null
+        }
+
+        fun close() {
+            attemptJob?.cancel()
+            attemptJob = null
+            cachedContext = null
+        }
+    }
+
+    private class WorkerWaiter<I> {
+        val signal = CompletableDeferred<Lane<I>?>()
+        var lane: Lane<I>? = null
+    }
+
+    private class AttemptContinuation<T>(
+        private val outer: Continuation<T>,
+        override val context: CoroutineContext,
+    ) : Continuation<T> {
+        override fun resumeWith(result: Result<T>) {
+            outer.intercepted().resumeWith(result)
+        }
+    }
+
+    private companion object {
+        const val INITIAL_LANE_CAPACITY = 2
+        const val CORE_IDLE_WORKERS = 4
+        const val IDLE = 0L
+        const val TIMED_OUT = -1L
+        val SPAWN_WORKER = Any()
+
+        suspend fun <T : Any> runInContext(context: CoroutineContext, block: suspend () -> T): T =
+            suspendCoroutineUninterceptedOrReturn { outer ->
+                block.startCoroutineUninterceptedOrReturn(AttemptContinuation(outer, context))
+            }
     }
 }

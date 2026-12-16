@@ -27,9 +27,13 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import tools.jackson.core.JacksonException
+import tools.jackson.core.util.ByteArrayBuilder
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectReader
+import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
+import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -43,6 +47,10 @@ import java.util.concurrent.ConcurrentHashMap
 @InternalWowApi
 class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val stateFingerprints = ConcurrentHashMap<Class<*>, String>()
+    private val factory = mapper.tokenStreamFactory()
+    private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
+    private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
+    private val treeReader: ObjectReader = mapper.reader()
 
     /** The sizes of the states this codec writes and reads, which a state cache weighs them by. */
     val sizes: StateSizes = StateSizes()
@@ -50,7 +58,7 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
     /** [event] as a record of [model]. */
     fun encode(model: AggregateModel<*>, event: Any): EventRecord {
         val type = model.eventType(event.javaClass)
-        return EventRecord(type.name, type.revision, mapper.writeValueAsString(event))
+        return EventRecord(type.name, type.revision, writeJsonText(event))
     }
 
     /**
@@ -64,17 +72,18 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         check(record.revision <= type.revision) {
             "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
         }
+        val reader = readerFor(type.type)
         if (record.revision == type.revision) {
-            return mapper.readValue(record.body, type.type)
+            return reader.readValue(record.body)
         }
         // A tree of the Wow mapper keeps every number as written (WowJson): `2.50` reaches the event as `2.50`.
-        var payload = mapper.readTree(record.body)
+        var payload = treeReader.readTree(record.body)
         for (revision in record.revision until type.revision) {
             payload = type.upgrades.getValue(revision).upgrade(payload)
         }
         // Bound from its text, as a record of the current revision is, so the upgrade path reads every value the same
         // way, whatever nodes an upgrade put in the tree.
-        return mapper.readValue(mapper.writeValueAsString(payload), type.type)
+        return reader.readValue(writeJsonText(payload))
     }
 
     /**
@@ -91,11 +100,11 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         if (record.revision > type.revision || record.revision == type.revision && record.name == type.name) {
             return record
         }
-        var payload = mapper.readTree(record.body)
+        var payload = treeReader.readTree(record.body)
         for (revision in record.revision until type.revision) {
             payload = type.upgrades.getValue(revision).upgrade(payload)
         }
-        return EventRecord(type.name, type.revision, mapper.writeValueAsString(payload))
+        return EventRecord(type.name, type.revision, writeJsonText(payload))
     }
 
     /**
@@ -132,7 +141,7 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
 
     /** [state] as text, to tell whether something changed it, and as a snapshot holds it; its length is measured. */
     fun stateText(state: Any): String {
-        val text = mapper.writeValueAsString(state)
+        val text = writeJsonText(state)
         sizes.record(state.javaClass, text.length)
         return text
     }
@@ -158,8 +167,8 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
      * cannot take back, is still refused.
      */
     fun <S : Any> decodeState(model: AggregateModel<S>, text: String): S {
-        val state = mapper.readValue(text, model.stateType)
-        require(sameJson(mapper.readTree(stateText(state)), mapper.readTree(text))) {
+        val state: S = readerFor(model.stateType).readValue(text)
+        require(sameJson(treeReader.readTree(stateText(state)), treeReader.readTree(text))) {
             "A ${model.stateType.name} read from this text does not hold all of it."
         }
         return state
@@ -290,7 +299,36 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         if (model.accessAttributes.isEmpty()) {
             return emptyMap()
         }
-        return accessOf(model, mapper.readValue(stateText, model.stateType))
+        return accessOf(model, readerFor(model.stateType).readValue(stateText))
+    }
+
+    private fun writerFor(type: Class<*>): ObjectWriter =
+        writers[type] ?: writers.computeIfAbsent(type) { mapper.writerFor(it) }
+
+    private fun readerFor(type: Class<*>): ObjectReader =
+        readers[type] ?: readers.computeIfAbsent(type) { mapper.readerFor(it) }
+
+    /**
+     * Serializes [value] directly through Jackson's UTF-8 generator into a pooled [ByteArrayBuilder] and decodes the
+     * UTF-8 bytes straight into a [String], avoiding UTF-16 `WriterBasedJsonGenerator` and `StringUTF16.compress` while
+     * skipping intermediate byte-array copies whenever the JSON fits in the initial recycled segment.
+     */
+    private fun writeJsonText(value: Any): String {
+        val writer = writerFor(value.javaClass)
+        val recycler = factory._getBufferRecycler()
+        val buffer = ByteArrayBuilder(recycler)
+        try {
+            writer.writeValue(buffer as OutputStream, value)
+            val segmentLength = buffer.currentSegmentLength
+            return if (buffer.size() == segmentLength) {
+                String(buffer.currentSegment, 0, segmentLength, Charsets.UTF_8)
+            } else {
+                String(buffer.toByteArray(), Charsets.UTF_8)
+            }
+        } finally {
+            buffer.release()
+            recycler.releaseToPool()
+        }
     }
 
     /**

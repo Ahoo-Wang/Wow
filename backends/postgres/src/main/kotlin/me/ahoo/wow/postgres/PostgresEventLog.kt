@@ -189,21 +189,55 @@ class PostgresEventLog(
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
-        val deadline = PostgresAppendDeadline(appendMillis)
-        if (streams.size <= 1) {
-            return streams.map { appendOne(it.stream, it.transport, marks, grouped = true) }
+        if (streams.isEmpty()) {
+            return emptyList()
         }
-        require(streams.all { it.stream.ref.type.context == context }) {
-            "A group commit appends streams of $context."
+        if (streams.size == 1) {
+            val only = streams[0]
+            return listOf(appendOne(only.stream, only.transport, marks, grouped = true))
+        }
+        val deadline = PostgresAppendDeadline(appendMillis)
+        for (i in streams.indices) {
+            require(streams[i].stream.ref.type.context == context) {
+                "A group commit appends streams of $context."
+            }
         }
         requireChains(streams)
-        val parts = streams.map { Partitioner.partitionOf(it.stream.ref, partitions) }
+        val parts = IntArray(streams.size) { Partitioner.partitionOf(streams[it].stream.ref, partitions) }
         return dispatcher.jdbc {
             marks?.onThread()
             groups.appendAll(parts, streams, marks, deadline).also { marks?.released() }
         }.also { outcomes ->
-            parts.withIndex().filter { outcomes[it.index] is AppendOutcome.Committed }.map { it.value }.distinct()
-                .forEach(pacer::committed)
+            notifyCommitted(parts, outcomes)
+        }
+    }
+
+    /** Wakes each partition's tail pacer at most once for every committed outcome, without boxing partition ints. */
+    private fun notifyCommitted(parts: IntArray, outcomes: List<AppendOutcome>) {
+        if (partitions <= Long.SIZE_BITS) {
+            var notified = 0L
+            for (i in parts.indices) {
+                if (outcomes[i] is AppendOutcome.Committed) {
+                    val partition = parts[i]
+                    val bit = 1L shl partition
+                    if (notified and bit == 0L) {
+                        notified = notified or bit
+                        pacer.committed(partition)
+                    }
+                }
+            }
+        } else {
+            var notified: BooleanArray? = null
+            for (i in parts.indices) {
+                if (outcomes[i] is AppendOutcome.Committed) {
+                    val partition = parts[i]
+                    val seen = notified ?: BooleanArray(partitions).also { notified = it }
+                    if (!seen[partition]) {
+                        seen[partition] = true
+                        pacer.committed(partition)
+                    }
+                }
+            }
         }
     }
 

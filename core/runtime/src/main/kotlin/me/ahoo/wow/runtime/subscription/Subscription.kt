@@ -79,7 +79,8 @@ class Subscription private constructor(
     val decoder: EntryDecoder,
     models: Collection<AggregateModel<*>>,
     val kind: FunctionKind,
-    private val handler: EntryHandler,
+    private val handler: EntryHandler?,
+    internal val unitHandler: (suspend (SubscribedEntry) -> Unit)? = null,
     internal val coalesces: Boolean = false,
     /** The most entries a run of a subscription made [batching] holds. */
     internal val maxRun: Int = 1,
@@ -164,10 +165,8 @@ class Subscription private constructor(
         decoder,
         models,
         kind.also { require(it != FunctionKind.SAGA) { "A saga reports what it derived: make it with saga()." } },
-        EntryHandler { entry ->
-            handler(entry)
-            HandledEntry.NOTHING
-        },
+        handler = null,
+        unitHandler = handler,
         context = context,
         retry = retry,
     )
@@ -192,13 +191,29 @@ class Subscription private constructor(
     /** The names a wait's hop gives this subscription for an aggregate of [type]; none when no hop names it. */
     internal fun hopsOf(type: AggregateType): Set<String> = answers?.invoke(type) ?: named
 
+    /** Whether a wait hop naming [hopSubscription] for [type] is answered by this subscription. */
+    internal fun answersHop(type: AggregateType, hopSubscription: String): Boolean {
+        val custom = answers
+        if (custom != null) {
+            return hopSubscription in custom(type)
+        }
+        return if (memberNames.isEmpty()) hopSubscription == name else hopSubscription in named
+    }
+
     private val named: Set<String> = (listOf(name) + memberNames).toSet()
 
     /** Whether a lane runs its live entries together: a subscription that [coalesces] or is made [batching]. */
     internal val runsTogether: Boolean get() = coalesces || runHandler != null
 
     /** Handles [entry]; returns what it did: a saga's derived commands and the rejection that ended its hop. */
-    internal suspend fun handle(entry: SubscribedEntry): HandledEntry = handler.handle(entry)
+    internal suspend fun handle(entry: SubscribedEntry): HandledEntry {
+        val unit = unitHandler
+        if (unit != null) {
+            unit(entry)
+            return HandledEntry.NOTHING
+        }
+        return checkNotNull(handler).handle(entry)
+    }
 
     /**
      * Whether [stream] is this subscription's to handle: its [filter] matches it, or it takes every entry. The entry of
@@ -266,10 +281,8 @@ class Subscription private constructor(
             decoder,
             emptyList(),
             kind,
-            EntryHandler { entry ->
-                handler(entry)
-                HandledEntry.NOTHING
-            },
+            handler = null,
+            unitHandler = handler,
             coalesces = true,
             takesEventless = true,
             answers = answers,
@@ -308,10 +321,8 @@ class Subscription private constructor(
                 decoder,
                 models,
                 FunctionKind.SYSTEM,
-                EntryHandler { entry ->
-                    handler(entry)
-                    HandledEntry.NOTHING
-                },
+                handler = null,
+                unitHandler = handler,
                 maxRun = maxRun,
                 runHandler = runHandler,
                 minRunInterval = minRunInterval,
@@ -341,10 +352,8 @@ class Subscription private constructor(
             decoder,
             emptyList(),
             FunctionKind.SYSTEM,
-            EntryHandler { entry ->
-                handler(entry)
-                HandledEntry.NOTHING
-            },
+            handler = null,
+            unitHandler = handler,
             takesEventless = takesEventless,
             externalSink = true,
         )
@@ -365,10 +374,8 @@ class Subscription private constructor(
             EntryDecoder.RECORDS,
             emptyList(),
             kind,
-            EntryHandler { entry ->
-                handler(entry)
-                HandledEntry.NOTHING
-            },
+            handler = null,
+            unitHandler = handler,
             takesEventless = true,
         )
 

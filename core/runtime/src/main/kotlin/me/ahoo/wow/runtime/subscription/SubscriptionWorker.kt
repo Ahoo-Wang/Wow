@@ -188,7 +188,15 @@ internal class SubscriptionWorker(
     private val pending = ArrayDeque<LaneSlot>()
     private val outstanding = ZeroAwaitingCounter()
     private val lanesName = "${subscription.name} partition $partition"
-    private val queued = AggregateLanes<LaneItem>(lanesName, this, lanes, ::handle, ::stopped, handling.watch)
+    private val queued = AggregateLanes<LaneItem>(
+        lanesName,
+        this,
+        lanes,
+        ::handle,
+        ::stopped,
+        handling.watch,
+        ::onPopLocked,
+    )
 
     /** Its lane whose attempt has run longest at [now] ([System.nanoTime]), with how long; null while none runs. */
     fun oldestAttempt(now: Long): Pair<AggregateLanes.Lane<LaneItem>, Long>? = queued.oldestAttempt(now)
@@ -297,9 +305,15 @@ internal class SubscriptionWorker(
      * Refuses [entry] when it lies past [cursor] and carries a broker leader epoch lower than the epoch already
      * persisted or observed by this worker.
      */
-    fun requireLeaderEpoch(entry: SourcedEntry) = synchronized(this) {
-        if (entry.position.sequence > cursor) {
-            requireLeaderEpochLocked(entry)
+    fun requireLeaderEpoch(entry: SourcedEntry) {
+        val entryEpoch = entry.leaderEpoch ?: return
+        if (entry.position.sequence <= cursor) {
+            return
+        }
+        synchronized(this) {
+            if (entry.position.sequence > cursor) {
+                requireLeaderEpochLocked(entry, entryEpoch)
+            }
         }
     }
 
@@ -326,28 +340,38 @@ internal class SubscriptionWorker(
         admit(entry)
     }
 
-    private fun admit(entry: SourcedEntry) = synchronized(this) {
-        requireLeaderEpochLocked(entry)
-        val stream = entry.stream
-        cursor = entry.position.sequence
-        if (entry.leaderEpoch != null) {
-            cursorLeaderEpoch = entry.leaderEpoch
-        }
-        val slot = LaneSlot(entry.position.sequence, entry.leaderEpoch)
-        pending.addLast(slot)
-        outstanding.set(pending.size)
-        // A gap parks its aggregate, whatever the subscription takes of the entry: an earlier version may be one it does.
-        val gap = gapOf(entry)
-        val passed = !subscription.takes(stream) || skippedOnAdmit(entry) || passesOverLive(entry)
-        if (gap == null && passed) {
-            complete(slot)
-            if (hops.waitsHere(entry) || hops.toldOfHeld && parkedAt(entry)) {
-                val parked = parkedAt(entry)
-                lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), parked) }
+    private fun admit(entry: SourcedEntry) {
+        var dispatchAction: Any? = null
+        var signalParked = false
+        var shouldSignal = false
+        synchronized(this) {
+            entry.leaderEpoch?.let { requireLeaderEpochLocked(entry, it) }
+            val stream = entry.stream
+            cursor = entry.position.sequence
+            if (entry.leaderEpoch != null) {
+                cursorLeaderEpoch = entry.leaderEpoch
             }
-        } else {
-            enqueue(stream.ref, LaneItem.Live(entry, slot, gap), first = false)
+            val slot = LaneSlot(entry.position.sequence, entry.leaderEpoch)
+            pending.addLast(slot)
+            outstanding.set(pending.size)
+            // A gap parks its aggregate, whatever the subscription takes of the entry: an earlier version may be one it does.
+            val gap = gapOf(entry)
+            val passed = !subscription.takes(stream) || skippedOnAdmit(entry) || passesOverLive(entry)
+            if (gap == null && passed) {
+                complete(slot)
+                val parked = parkedAt(entry)
+                if (hops.waitsHere(entry) || hops.toldOfHeld && parked) {
+                    signalParked = parked
+                    shouldSignal = true
+                }
+            } else {
+                dispatchAction = enqueueLocked(stream.ref, LaneItem.Live(entry, slot, gap), first = false)
+            }
         }
+        if (shouldSignal) {
+            lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), signalParked) }
+        }
+        queued.dispatch(dispatchAction)
     }
 
     /** Called under the monitor: the version missing before [entry], which its aggregate parks at; null for none. */
@@ -372,20 +396,21 @@ internal class SubscriptionWorker(
     private fun parkedInLane(entry: SourcedEntry): Boolean =
         parking.holdsInLane(entry.stream.ref, source.ordinalOf(entry))
 
-    /** Called under the monitor. */
-    private fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) = queued.enqueue(ref, item, first).also {
+    /** Called under the monitor: queues [item] and returns the dispatch action to run after releasing the monitor. */
+    private fun enqueueLocked(ref: AggregateRef, item: LaneItem, first: Boolean): Any? {
+        val action = queued.enqueueLocked(ref, item, first)
         holds.queued(ref)
-        if (item is LaneItem.Live) {
+        if (item is LaneItem.Live && earlierWakes.isNotEmpty()) {
             earlierWakes[ref]?.takeIf { source.ordinalOf(item.entry) < it.beforeOrdinal }?.let {
                 earlierWakes.remove(ref)
                 it.signal.complete(Unit)
             }
         }
+        return action
     }
 
     /** Called under the monitor: rejects an entry whose broker leader epoch regressed below [cursorLeaderEpoch]. */
-    private fun requireLeaderEpochLocked(entry: SourcedEntry) {
-        val entryEpoch = entry.leaderEpoch ?: return
+    private fun requireLeaderEpochLocked(entry: SourcedEntry, entryEpoch: Int) {
         val knownEpoch = cursorLeaderEpoch ?: return
         if (entryEpoch < knownEpoch) {
             throw LeaderEpochRegressionException(
@@ -396,6 +421,47 @@ internal class SubscriptionWorker(
                 epoch = entryEpoch,
                 expected = knownEpoch,
             )
+        }
+    }
+
+    /** Called under the monitor immediately after [AggregateLanes] pops [item] from [lane]. */
+    private fun onPopLocked(lane: Lane<LaneItem>, item: LaneItem) {
+        if (item !is LaneItem.Live) return
+        if (runs == null) {
+            val skipped = skippedInLane(item.entry)
+            item.skipped = skipped
+            item.parked = if (skipped) parkedInLane(item.entry) else false
+            item.prePopped = true
+        } else if (subscription.coalesces && item.gap == null) {
+            val next = lane.items.firstOrNull() as? LaneItem.Live
+            if (next == null || next.gap != null) {
+                val skipped = skippedInLane(item.entry)
+                item.skipped = skipped
+                item.parked = if (skipped) parkedInLane(item.entry) else false
+                item.coalescedBatch = null
+                item.prePopped = true
+            } else {
+                item.coalescedBatch = takeBatchLocked(item, lane, Int.MAX_VALUE)
+                item.prePopped = true
+            }
+        }
+    }
+
+    /** Called under the monitor: takes [first] and up to [max] live non-gap items queued behind it in [lane]. */
+    private fun takeBatchLocked(
+        first: LaneItem.Live,
+        lane: Lane<LaneItem>,
+        max: Int,
+    ): List<Taken<LaneItem.Live>> {
+        val items = arrayListOf(first)
+        // A gap ends the batch: it parks alone ([LaneRuns.live]).
+        while (items.size < max && (lane.items.firstOrNull() as? LaneItem.Live)?.let { it.gap == null } == true) {
+            items += lane.items.removeFirst() as LaneItem.Live
+        }
+        // In version order, as skippedInLane expects.
+        return items.map {
+            val skipped = skippedInLane(it.entry)
+            Taken(it, it.entry, skipped, if (skipped) parkedInLane(it.entry) else false)
         }
     }
 
@@ -425,7 +491,17 @@ internal class SubscriptionWorker(
         running.started()
         val unrecorded = try {
             when (item) {
-                is LaneItem.Live -> if (runs == null) runLive(item, lane) else runs.live(item, lane).let { null }
+                is LaneItem.Live -> when {
+                    runs == null -> runLive(item, lane)
+                    item.prePopped && item.coalescedBatch == null -> {
+                        runLive(item, lane)
+                        null
+                    }
+                    else -> {
+                        runs.live(item, lane)
+                        null
+                    }
+                }
                 is LaneItem.Retry -> retryRun.runRetry(ref, item, lane)
                 is LaneItem.Skip -> skipRun.runSkip(ref, item).let { null }
             }
@@ -542,10 +618,23 @@ internal class SubscriptionWorker(
         }
     }
 
+    /** Populates [item]'s skip/park flags under the monitor when it was not pre-populated by [onPopLocked]. */
+    private fun ensureSkipState(item: LaneItem.Live) {
+        if (item.prePopped) return
+        synchronized(this) {
+            val skipped = skippedInLane(item.entry)
+            item.skipped = skipped
+            item.parked = if (skipped) parkedInLane(item.entry) else false
+            item.prePopped = true
+        }
+    }
+
     /** Handles [item]: the sequence its lane waits to see stored when it ended unrecorded, else null. */
     private suspend fun runLive(item: LaneItem.Live, lane: AttemptSlot): Long? {
         val entry = item.entry
-        val (skipped, parked) = synchronized(this) { skippedInLane(entry) to parkedInLane(entry) }
+        ensureSkipState(item)
+        val skipped = item.skipped
+        val parked = item.parked
         // A run that did not finish it started its observation, which its handling goes on in; a skipped entry,
         // not handled, ends it as skipped before it completes (ObservedOutcome.SKIPPED).
         val held = item.observation?.also { item.observation = null }
@@ -569,15 +658,12 @@ internal class SubscriptionWorker(
     /** The worker's side of [runs]: its monitor sections, its path of an entry alone, and its parking. */
     private inner class Ops : LaneOps<LaneItem.Live, Lane<LaneItem>> {
         override fun take(first: LaneItem.Live, lane: Lane<LaneItem>, max: Int): List<Taken<LaneItem.Live>> {
-            synchronized(this@SubscriptionWorker) {
-                val items = arrayListOf(first)
-                // A gap ends the batch: it parks alone ([LaneRuns.live]).
-                while (items.size < max && (lane.items.firstOrNull() as? LaneItem.Live)?.let { it.gap == null } == true) {
-                    items += lane.items.removeFirst() as LaneItem.Live
-                }
-                // In version order, as skippedInLane expects.
-                return items.map { Taken(it, it.entry, skippedInLane(it.entry), parkedInLane(it.entry)) }
+            val preTaken = first.coalescedBatch
+            if (preTaken != null) {
+                first.coalescedBatch = null
+                return preTaken
             }
+            return synchronized(this@SubscriptionWorker) { takeBatchLocked(first, lane, max) }
         }
 
         override fun settle(
@@ -587,11 +673,17 @@ internal class SubscriptionWorker(
             rest: List<Taken<LaneItem.Live>>,
         ): Boolean = synchronized(this@SubscriptionWorker) {
             if (handled) {
-                done.filterNot { it.skipped }.forEach { remember(it.entry) }
+                for (taken in done) {
+                    if (!taken.skipped) {
+                        remember(taken.entry)
+                    }
+                }
             }
-            done.forEach { complete(it.item.slot) }
+            for (taken in done) {
+                complete(taken.item.slot)
+            }
             // Abandoned, the worker forgot its lanes: the rest would wait in one no stop reaches ([abandon]).
-            if (!abandoned) {
+            if (!abandoned && rest.isNotEmpty()) {
                 // Actions go first in a lane and live entries last, so the first live entry ends the actions.
                 val behindActions = lane.items.indexOfFirst { it is LaneItem.Live }.takeIf { it >= 0 } ?: lane.items.size
                 lane.items.addAll(behindActions, rest.map { it.item })
@@ -692,6 +784,7 @@ internal class SubscriptionWorker(
         val before = synchronized(this) { parking.heldOf(ref) }
         val entry = ledger.parked(subscription.id, ref)
         var replayed: ParkStates.Held? = null
+        var dispatchAction: Any? = null
         val result = synchronized(this) {
             if (abandoned) return RetryOutcome.NOT_HERE
             if (failedAt != null && entry != null && entry.failedAt != failedAt) {
@@ -700,16 +793,20 @@ internal class SubscriptionWorker(
             parking.running(ref, hasLedgerEntry = entry != null, failedAt = failedAt) ?: run {
                 if (entry == null) {
                     val held = before?.takeIf { failedAt == null || it.entry.failedAt == failedAt }
-                    val replay = held?.let { replaying(it) } ?: return RetryOutcome.NOT_PARKED
+                    val (replay, action) = held?.let { replaying(it) } ?: return RetryOutcome.NOT_PARKED
                     replayed = held
+                    dispatchAction = action
                     return@run replay
                 }
                 if (entry.skipOnly) {
                     return RetryOutcome.PARKED
                 }
-                queueRetry(ref, entry, acceptGaps, failedAt)
+                val (queuedResult, action) = queueRetry(ref, entry, acceptGaps, failedAt)
+                dispatchAction = action
+                queuedResult
             }
         }
+        queued.dispatch(dispatchAction)
         replayed?.let(::toldReplayed)
         if (replayed?.entry?.skipOnly == true) return RetryOutcome.NOT_PARKED
         return awaitRetryOutcome(result, failedAt)
@@ -720,11 +817,10 @@ internal class SubscriptionWorker(
         entry: ParkedAggregate,
         acceptGaps: Boolean,
         failedAt: Long?,
-    ): CompletableDeferred<RetryOutcome> {
+    ): Pair<CompletableDeferred<RetryOutcome>, Any?> {
         val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, failedAt = failedAt)
         parking.retrying(ref, item.result, source.ordinalOf(entry), entry.failedAt)
-        enqueue(ref, item, first = true)
-        return item.result
+        return item.result to enqueueLocked(ref, item, first = true)
     }
 
     private suspend fun awaitRetryOutcome(result: Deferred<RetryOutcome>, failedAt: Long?): RetryOutcome {
@@ -772,7 +868,18 @@ internal class SubscriptionWorker(
                 false
             }
             if (gone) {
-                val result = synchronized(this) { if (abandoned) null else replaying(aggregate) }
+                var dispatchAction: Any? = null
+                val result = synchronized(this) {
+                    if (abandoned) {
+                        null
+                    } else {
+                        replaying(aggregate)?.let { (deferred, action) ->
+                            dispatchAction = action
+                            deferred
+                        }
+                    }
+                }
+                queued.dispatch(dispatchAction)
                 if (result != null) {
                     handedOff = true
                     result.invokeOnCompletion { retryPermits.release() }
@@ -791,14 +898,13 @@ internal class SubscriptionWorker(
      * park, a retry or a skip of this worker's since wins), as a retry ([ParkedRetryRun]), marked retrying and queued in
      * one step, so its new entries queue behind it; one that can only be skipped is cleared, its answer false at once.
      */
-    private fun replaying(held: ParkStates.Held): CompletableDeferred<RetryOutcome>? {
+    private fun replaying(held: ParkStates.Held): Pair<CompletableDeferred<RetryOutcome>, Any?>? {
         if (held.entry.skipOnly) {
-            return CompletableDeferred(RetryOutcome.PARKED).takeIf { parking.cleared(held) }
+            return (CompletableDeferred(RetryOutcome.PARKED) to null).takeIf { parking.cleared(held) }
         }
         val item = LaneItem.Retry(held.entry, CompletableDeferred(), acceptGaps = false, replay = true)
         if (!parking.replaying(held, item.result)) return null
-        enqueue(held.ref, item, first = true)
-        return item.result
+        return item.result to enqueueLocked(held.ref, item, first = true)
     }
 
     private fun toldReplayed(held: ParkStates.Held) {
@@ -828,13 +934,17 @@ internal class SubscriptionWorker(
      * than [failedAt], a retry or skip of it runs, or it stopped here.
      */
     suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean {
+        var dispatchAction: Any? = null
         val result = synchronized(this) {
             if (abandoned) return false
             if (!parking.skipping(ref)) {
                 return false
             }
-            LaneItem.Skip(CompletableDeferred(), failedAt).also { enqueue(ref, it, first = true) }.result
+            val item = LaneItem.Skip(CompletableDeferred(), failedAt)
+            dispatchAction = enqueueLocked(ref, item, first = true)
+            item.result
         }
+        queued.dispatch(dispatchAction)
         return result.await()
     }
 

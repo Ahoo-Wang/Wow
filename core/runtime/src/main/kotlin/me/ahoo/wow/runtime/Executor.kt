@@ -110,6 +110,7 @@ class Executor(
 ) {
     private val lanes = ConcurrentHashMap<AggregateRef, Lane>()
     private val inFlight = AtomicInteger()
+    private val expectCallbacks = ConcurrentHashMap<AggregateModel<*>, (EventStreamRecord, CachedState) -> Unit>()
 
     @Volatile
     private var closed = false
@@ -201,23 +202,38 @@ class Executor(
      * whose callers were cancelled meanwhile are dropped instead, as unfinished means nothing of theirs committed.
      */
     private suspend fun lead(lane: Lane, own: Queued): BatchOutcome {
-        val batch = synchronized(lane) {
+        val batch: List<Queued>? = synchronized(lane) {
             check(lane.queue.first() === own) { "The leader's command heads its lane." }
-            List(minOf(maxBatch, lane.queue.size)) { lane.queue.removeFirst() }
+            if (maxBatch == 1 || lane.queue.size == 1) {
+                lane.queue.removeFirst()
+                null
+            } else {
+                List(minOf(maxBatch, lane.queue.size)) { lane.queue.removeFirst() }
+            }
         }
         val model = own.model
+        return if (batch == null) leadSingle(lane, own, model) else leadBatch(lane, own, batch, model)
+    }
+
+    private suspend fun leadBatch(
+        lane: Lane,
+        own: Queued,
+        batch: List<Queued>,
+        model: AggregateModel<*>,
+    ): BatchOutcome {
         var outcomes: List<BatchOutcome>? = null
         try {
             val appending = views?.let { expecting(it, model) }
-            outcomes = if (batch.size == 1) {
-                listOf(BatchOutcome.Done(kernel.execute(model, own.command, own.wait, lane, appending)))
-            } else {
-                kernel.executeBatch(model, batch.map { QueuedCommand(it.command, it.wait, it.trace) }, lane, appending)
-            }
+            outcomes = kernel.executeBatch(
+                model,
+                batch.map { QueuedCommand(it.command, it.wait, it.trace) },
+                lane,
+                appending,
+            )
             if (views != null) {
-                outcomes.forEach { outcome ->
+                for (outcome in outcomes) {
                     ((outcome as? BatchOutcome.Done)?.outcome as? CommandOutcome.Committed)?.let {
-                        recordView(views, model, it, expectedOnly = batch.size > 1)
+                        recordView(views, model, it, expectedOnly = true)
                     }
                 }
             }
@@ -242,6 +258,30 @@ class Executor(
         }
     }
 
+    /** Single-command fast path: avoids batch/outcome list allocations and skips redundant [SharedStates.forget]. */
+    private suspend fun leadSingle(lane: Lane, own: Queued, model: AggregateModel<*>): BatchOutcome {
+        var pendingCleared = false
+        try {
+            val appending = views?.let { expecting(it, model) }
+            val outcome = kernel.execute(model, own.command, own.wait, lane, appending)
+            if (views != null && outcome is CommandOutcome.Committed) {
+                pendingCleared = recordView(views, model, outcome, expectedOnly = false)
+            }
+            return BatchOutcome.Done(outcome)
+        } catch (fatal: VirtualMachineError) {
+            // The node's fatal error, unless it is a stack overflow; its caller fails with it, and the lane moves on.
+            fatals.record(Component.EXECUTOR, model.type.toString(), fatal)
+            throw fatal
+        } finally {
+            if (!pendingCleared) {
+                views?.forget(own.command.ref)
+            }
+            synchronized(lane) {
+                handOff(lane)
+            }
+        }
+    }
+
     /** Hands [lane] to the command at the head of its queue, or leaves it without a leader; under [lane]'s monitor. */
     private fun handOff(lane: Lane) {
         val next = lane.queue.firstOrNull()
@@ -252,8 +292,14 @@ class Executor(
         }
     }
 
-    /** What the kernel calls before each append of [model]'s aggregate: [SharedStates.expect] of its state. */
+    /** What the kernel calls before each append of [model]'s aggregate: cached once per model. */
     private fun expecting(views: SharedStates, model: AggregateModel<*>): (EventStreamRecord, CachedState) -> Unit =
+        expectCallbacks[model] ?: expectCallbacks.computeIfAbsent(model) { createExpecting(views, it) }
+
+    private fun createExpecting(
+        views: SharedStates,
+        model: AggregateModel<*>,
+    ): (EventStreamRecord, CachedState) -> Unit =
         { stream, state -> expectView(views, model, stream, state) }
 
     @Suppress("TooGenericExceptionCaught") // Whatever fails, the append goes on; the consumers rebuild the state.
@@ -278,17 +324,16 @@ class Executor(
         model: AggregateModel<*>,
         committed: CommandOutcome.Committed,
         expectedOnly: Boolean,
-    ) {
-        try {
-            views.record(model, committed, expectedOnly)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            val stream = committed.stream
-            logger.warn(
-                failure
-            ) { "Failed to take the shared state of ${stream.ref}@${stream.version}; skipping it." }
-        }
+    ): Boolean = try {
+        views.recordCommitted(model, committed, expectedOnly)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        val stream = committed.stream
+        logger.warn(
+            failure
+        ) { "Failed to take the shared state of ${stream.ref}@${stream.version}; skipping it." }
+        false
     }
 
     /**

@@ -52,21 +52,23 @@ class DevelopmentCallerResolver @InternalWowApi constructor(
 ) : CallerResolver {
     private val anonymous = if (defaultTenant == Caller.DEFAULT_TENANT) Caller.ANONYMOUS else Caller(defaultTenant)
 
-    override suspend fun resolve(request: ServerRequest): Caller {
-        val headers = request.headers()
-        val app = headers.firstHeader(APP).value()?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty()
-        val user = headers.firstHeader(USER).value()
+    override suspend fun resolve(request: ServerRequest): Caller =
+        resolveDirect { request.headers().firstHeader(it) }
+
+    internal fun resolveDirect(firstHeader: (String) -> String?): Caller {
+        val app = firstHeader(APP).value()?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty()
+        val user = firstHeader(USER).value()
         if (user == null) {
-            val ignored = IDENTITY.filter { headers.firstHeader(it) != null }
+            val ignored = IDENTITY.filter { firstHeader(it) != null }
             if (ignored.isNotEmpty()) {
                 logger.debug { "No $USER header: the anonymous caller, ignoring ${ignored.joinToString()}." }
             }
             return if (app.isEmpty()) anonymous else Caller.of(tenantId = defaultTenant, attributes = app)
         }
-        val roles = headers.firstHeader(ROLES)?.split(',')?.mapNotNull { it.value() }.orEmpty()
+        val roles = firstHeader(ROLES)?.split(',')?.mapNotNull { it.value() }.orEmpty()
         return Caller.of(
-            tenantId = headers.firstHeader(TENANT).value() ?: defaultTenant,
-            scope = headers.firstHeader(OWNER).value()?.let { Scope(ownerId = it) } ?: Scope.NONE,
+            tenantId = firstHeader(TENANT).value() ?: defaultTenant,
+            scope = firstHeader(OWNER).value()?.let { Scope(ownerId = it) } ?: Scope.NONE,
             subject = user,
             attributes = app,
             roles = roles,

@@ -197,12 +197,15 @@ object PostgresFormat {
         }
         val verified = HashSet<String>(stored.size)
         for ((structure, version) in structures) {
-            val actual = stored[structure]
-            if (actual == null) {
-                check(!tableOrMissing(connection, structure)) {
+            val actual = stored[structure] ?: if (tableOrMissing(connection, structure)) {
+                // Re-read wow_format after observing the table so a concurrent schema-creation transaction that
+                // committed both between recordedAll and tableOrMissing is not mistaken for an unrecorded table.
+                val reread = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
+                checkNotNull(reread) {
                     "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
                         "Drop it, or restore its record with it."
                 }
+            } else {
                 continue
             }
             check(actual == version) {
@@ -219,8 +222,11 @@ object PostgresFormat {
      * exists without a record.
      */
     fun validate(connection: Connection, structure: String, version: Int): Boolean {
-        val stored = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
+        // Check table existence before wow_format: schema creation claims wow_format and creates the table in one
+        // atomic transaction (under CREATION_LOCK), so reading exists first guarantees an autocommit reader can never
+        // observe a missing format record before a concurrent commit and then observe the created table after it.
         val exists = tableOrMissing(connection, structure)
+        val stored = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
         if (stored == null) {
             check(!exists) {
                 "$structure exists without a format record: Wow did not record its layout, so it is not read. " +

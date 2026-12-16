@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.ConcurrentHashMap
 
 /** One attempt's registrations. Allocates its lists only when a decide function registers something. */
 internal class AttemptScope(
@@ -272,8 +273,13 @@ internal class AttemptScopes(
      */
     private val guardedIds: Ids = GuardedIds(ids)
 
-    /** How the attempts of a command of [model] store the commands they schedule: one for all of the command's attempts. */
+    private val encoders = ConcurrentHashMap<AggregateModel<*>, (AggregateRef, Any) -> Pair<String, ObjectNode>>()
+
+    /** How the attempts of a command of [model] store the commands they schedule: cached once per model. */
     fun encoder(model: AggregateModel<*>): (AggregateRef, Any) -> Pair<String, ObjectNode> =
+        encoders[model] ?: encoders.computeIfAbsent(model, ::createEncoder)
+
+    private fun createEncoder(model: AggregateModel<*>): (AggregateRef, Any) -> Pair<String, ObjectNode> =
         { target: AggregateRef, body: Any -> scheduledCommand(model, target, body) }
 
     /**

@@ -94,7 +94,7 @@ class SharedStateReader(
 
     /** The state after [stream] from the views alone, reading no store (1. and 2.); null without its base there. */
     private fun held(stream: EventStreamRecord): SerializedState? =
-        views.get(stream)?.also { pass(stream.ref, stream.version) } ?: inHand(stream)
+        views.getAndPass(reader, stream) ?: inHand(stream)
 
     /**
      * The state after [stream] rebuilt (3. and 4.), by this reader or, when another reader's rebuild of the aggregate
