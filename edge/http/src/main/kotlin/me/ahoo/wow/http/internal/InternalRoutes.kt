@@ -23,10 +23,13 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.WowRouterDsl
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.http.jsonBytesResponse
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.tooLargeProblem
+import me.ahoo.wow.http.wowRouter
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -44,7 +47,6 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
-import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.core.JacksonException
 
 /**
@@ -98,41 +100,40 @@ private fun routes(
     service: String?,
     standby: StandbyControl?,
     members: (() -> ClusterMembers)?,
-): RouterFunction<ServerResponse> = coRouter {
-    POST(InternalHttp.FORWARD_PATH) { request ->
-        request.refusal(service, anyService = false)?.let { return@POST it.respond() }
+): RouterFunction<ServerResponse> = wowRouter {
+    post(InternalHttp.FORWARD_PATH) { request ->
+        request.refusal(service, anyService = false)?.let { return@post it.toResponse() }
         val command = try {
-            request.decode(ClusterCodec::decodeCommand) ?: return@POST refused(Refusal.MALFORMED)
+            request.decode(ClusterCodec::decodeCommand) ?: return@post refused(Refusal.MALFORMED)
         } catch (tooLarge: DataBufferLimitException) {
             logger.warn { "A forward on ${request.path()} is larger than the internal port takes: ${tooLarge.message}" }
-            return@POST refused(Refusal.TOO_LARGE)
+            return@post refused(Refusal.TOO_LARGE)
         } catch (unknown: UnknownFormatException) {
             logger.warn { "Refused a forward on ${request.path()}: ${unknown.message}" }
-            return@POST refused(Refusal.UNKNOWN_FORMAT)
+            return@post refused(Refusal.UNKNOWN_FORMAT)
         }
         val reply = scope.async { forward.forward(command) }.await()
-        ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(ClusterCodec.encode(reply))
+        jsonBytesResponse(HttpStatus.OK, ClusterCodec.encode(reply))
     }
-    POST(InternalHttp.PARKED_PATH) { handleParked(it, forward, scope, service) }
-    POST(InternalHttp.SIGNALS_PATH) { request ->
-        request.refusal(service, anyService = true)?.let { return@POST it.respond() }
+    post(InternalHttp.PARKED_PATH) { handleParked(it, forward, scope, service) }
+    post(InternalHttp.SIGNALS_PATH) { request ->
+        request.refusal(service, anyService = true)?.let { return@post it.toResponse() }
         val batch = try {
             request.decode(ClusterCodec::decodeSignals)
-                ?: return@POST malformed("The body is not a wait signal or a batch of them.")
+                ?: return@post malformed("The body is not a wait signal or a batch of them.")
         } catch (_: DataBufferLimitException) {
-            return@POST tooLargeProblem().respond()
+            return@post tooLargeProblem().toResponse()
         } catch (unknown: UnknownFormatException) {
             logger.warn { "Refused the signals on ${request.path()}: ${unknown.message}" }
-            return@POST malformed("The body holds a signal of a format this node does not read: ${unknown.message}")
+            return@post malformed("The body holds a signal of a format this node does not read: ${unknown.message}")
         }
         signals(batch)
         ServerResponse.noContent().buildAndAwait()
     }
     if (members != null) {
-        GET(InternalHttp.MEMBERS_PATH) { request ->
-            request.refusal(service, anyService = true)?.let { return@GET it.respond() }
-            ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
-                .bodyValueAndAwait(ClusterCodec.encode(members()))
+        get(InternalHttp.MEMBERS_PATH) { request ->
+            request.refusal(service, anyService = true)?.let { return@get it.toResponse() }
+            jsonBytesResponse(HttpStatus.OK, ClusterCodec.encode(members()))
         }
     }
     if (standby != null) {
@@ -162,24 +163,24 @@ private suspend fun handleParked(
     return ServerResponse.noContent().buildAndAwait()
 }
 
-private fun org.springframework.web.reactive.function.server.CoRouterFunctionDsl.standbyRoutes(
+private fun WowRouterDsl.standbyRoutes(
     service: String?,
     standby: StandbyControl,
 ) {
-    GET(InternalHttp.STANDBY_PATH) { request ->
-        request.refusal(service, anyService = false)?.let { return@GET it.respond() }
+    get(InternalHttp.STANDBY_PATH) { request ->
+        request.refusal(service, anyService = false)?.let { return@get it.toResponse() }
         ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.status())
     }
-    POST(InternalHttp.ACTIVATE_PATH) { request ->
-        request.refusal(service, anyService = false)?.let { return@POST it.respond() }
+    post(InternalHttp.ACTIVATE_PATH) { request ->
+        request.refusal(service, anyService = false)?.let { return@post it.toResponse() }
         val body = request.decode { HttpJson.failures.requestReader.readTree(it) }
         val by = body?.get("by")?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
-            ?: return@POST Problem(
+            ?: return@post Problem(
                 HttpStatus.BAD_REQUEST.value(),
                 HttpStatus.BAD_REQUEST.reasonPhrase,
                 "An activation names who activates the node, for the audit: {\"by\": \"…\", \"reason\": \"…\"}.",
                 FrameworkCodes.COMMAND_MALFORMED,
-            ).respond()
+            ).toResponse()
         val reason = body.get("reason")?.takeIf { it.isString }?.stringValue()
         ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.activate(by, reason))
     }
@@ -275,5 +276,5 @@ private suspend fun malformed(detail: String): ServerResponse = Problem(
 ).respond()
 
 /** The forward refused with [code]: this node did not run it. */
-private suspend fun refused(code: String): ServerResponse = ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
-    .bodyValueAndAwait(ClusterCodec.encode(ForwardReply.refused(code)))
+private fun refused(code: String): ServerResponse =
+    jsonBytesResponse(HttpStatus.OK, ClusterCodec.encode(ForwardReply.refused(code)))

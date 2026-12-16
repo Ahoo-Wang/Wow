@@ -283,7 +283,10 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
      * declares now.
      */
     fun accessAfter(model: AggregateModel<*>, stream: EventStreamRecord, stateText: String): Map<String, Any?> {
-        stream.access?.let(AccessValues::declared)?.takeIf { it.keys == model.accessNames }?.let { return it }
+        val streamAccess = stream.access
+        if (streamAccess != null && AccessValues.hasDeclaredNames(streamAccess, model.accessNames)) {
+            return AccessValues.declared(streamAccess)
+        }
         if (model.accessAttributes.isEmpty()) {
             return emptyMap()
         }

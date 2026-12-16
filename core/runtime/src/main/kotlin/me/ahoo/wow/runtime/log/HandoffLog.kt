@@ -208,23 +208,68 @@ class HandoffLog(
     }
 
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
-        val tickets = streams.map { Partitioner.partitionOf(it.stream.ref, log.partitions) }.distinct()
-            .map { it to inFlight[it].open() }
-        var handed = false
-        try {
-            return log.appendAll(streams).also { outcomes ->
-                handed = outcomes.size == streams.size
-                outcomes.forEachIndexed { index, outcome ->
-                    streams.getOrNull(index)?.let { entry ->
-                        val stream = entry.stream
-                        val transport = entry.transport
-                        handed = handOver(outcome, stream, transport) && handed
-                    }
+        if (streams.isEmpty()) {
+            return log.appendAll(streams)
+        }
+        val firstPartition = Partitioner.partitionOf(streams[0].stream.ref, log.partitions)
+        var singlePartition = true
+        for (index in 1 until streams.size) {
+            if (Partitioner.partitionOf(streams[index].stream.ref, log.partitions) != firstPartition) {
+                singlePartition = false
+                break
+            }
+        }
+        if (singlePartition) {
+            val ticket = inFlight[firstPartition].open()
+            var handed = false
+            try {
+                return log.appendAll(streams).also { outcomes -> handed = handOverAll(streams, outcomes) }
+            } finally {
+                settle(firstPartition, ticket, handed)
+            }
+        }
+        return appendAllMultiPartition(streams, firstPartition)
+    }
+
+    private suspend fun appendAllMultiPartition(streams: List<Append>, firstPartition: Int): List<AppendOutcome> {
+        val partitions = IntArray(streams.size)
+        val tickets = LongArray(streams.size)
+        partitions[0] = firstPartition
+        var count = 1
+        for (index in 1 until streams.size) {
+            val partition = Partitioner.partitionOf(streams[index].stream.ref, log.partitions)
+            var seen = false
+            for (existing in 0 until count) {
+                if (partitions[existing] == partition) {
+                    seen = true
+                    break
                 }
             }
-        } finally {
-            tickets.forEach { (partition, ticket) -> settle(partition, ticket, handed) }
+            if (!seen) {
+                partitions[count++] = partition
+            }
         }
+        for (index in 0 until count) {
+            tickets[index] = inFlight[partitions[index]].open()
+        }
+        var handed = false
+        try {
+            return log.appendAll(streams).also { outcomes -> handed = handOverAll(streams, outcomes) }
+        } finally {
+            for (index in 0 until count) {
+                settle(partitions[index], tickets[index], handed)
+            }
+        }
+    }
+
+    private fun handOverAll(streams: List<Append>, outcomes: List<AppendOutcome>): Boolean {
+        var handed = outcomes.size == streams.size
+        outcomes.forEachIndexed { index, outcome ->
+            streams.getOrNull(index)?.let { entry ->
+                handed = handOver(outcome, entry.stream, entry.transport) && handed
+            }
+        }
+        return handed
     }
 
     /**

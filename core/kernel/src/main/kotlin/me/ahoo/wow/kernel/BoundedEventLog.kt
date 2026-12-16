@@ -53,12 +53,17 @@ internal class BoundedEventLog(
         val action = "reading streams of $ref"
         val outcome: Outcome<Unit> = coroutineScope {
             val pull = Channel<Unit>(Channel.RENDEZVOUS)
-            val items = Channel<Outcome<EventStreamRecord>>(Channel.RENDEZVOUS)
+            val items = Channel<Any>(Channel.RENDEZVOUS)
             val producer = launchReader(ref, fromVersion, toVersion, pull, items)
+            var producerDone = false
             try {
-                drain(action, pull, items)
+                val drained = drain(action, pull, items)
+                producerDone = drained.producerDone
+                drained.outcome
             } finally {
-                producer.cancel()
+                if (!producerDone && producer.isActive) {
+                    producer.cancel()
+                }
                 pull.close()
                 items.close()
             }
@@ -69,24 +74,25 @@ internal class BoundedEventLog(
     private suspend fun FlowCollector<EventStreamRecord>.drain(
         action: String,
         pull: Channel<Unit>,
-        items: Channel<Outcome<EventStreamRecord>>,
-    ): Outcome<Unit> {
+        items: Channel<Any>,
+    ): Drained {
         var remaining = timeout
         while (true) {
             val waited = timeSource.markNow()
             val result = withTimeoutOrNull(remaining) {
                 pull.send(Unit)
                 items.receiveCatching()
-            } ?: return Outcome.Thrown(timedOut(action))
+            } ?: return Drained(Outcome.Thrown(timedOut(action)), producerDone = false)
             remaining -= waited.elapsedNow()
             if (result.isClosed) {
                 currentCoroutineContext().ensureActive()
-                return result.exceptionOrNull()?.let { Outcome.Thrown(it) } ?: Outcome.Value(Unit)
+                val outcome = result.exceptionOrNull()?.let { Outcome.Thrown(it) } ?: Outcome.Value(Unit)
+                return Drained(outcome, producerDone = true)
             }
             when (val item = result.getOrThrow()) {
-                is Outcome.Thrown -> return item
-                is Outcome.Value -> try {
-                    emit(item.unwrap())
+                is Failure -> return Drained(Outcome.Thrown(item.cause), producerDone = true)
+                is EventStreamRecord -> try {
+                    emit(item)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (
@@ -94,7 +100,7 @@ internal class BoundedEventLog(
                     @Suppress("TooGenericExceptionCaught")
                     failure: Throwable,
                 ) {
-                    return Outcome.Thrown(failure)
+                    return Drained(Outcome.Thrown(failure), producerDone = false)
                 }
             }
         }
@@ -105,12 +111,12 @@ internal class BoundedEventLog(
         fromVersion: Int,
         toVersion: Int,
         pull: Channel<Unit>,
-        items: Channel<Outcome<EventStreamRecord>>,
+        items: Channel<Any>,
     ) = launch {
         try {
             pull.receive()
             log.read(ref, fromVersion, toVersion).collect { record ->
-                items.send(Outcome.Value(record))
+                items.send(record)
                 pull.receive()
             }
         } catch (cancelled: CancellationException) {
@@ -121,10 +127,10 @@ internal class BoundedEventLog(
             @Suppress("TooGenericExceptionCaught")
             failure: Throwable,
         ) {
-            items.send(Outcome.Thrown(failure))
+            items.send(Failure(failure))
         } finally {
-            items.close()
             pull.close()
+            items.close()
         }
     }
 
@@ -158,6 +164,12 @@ internal class BoundedEventLog(
     }
 
     private fun timedOut(action: String) = StorageUnavailableException("Timed out after $timeout while $action.")
+
+    /** Result of [drain], noting whether the upstream producer already terminated so [read] avoids cancelling it. */
+    private class Drained(val outcome: Outcome<Unit>, val producerDone: Boolean)
+
+    /** Wraps an upstream non-cancellation failure sent across the untyped items channel. */
+    private class Failure(val cause: Throwable)
 
     /** Distinguishes a returned nullable value, a thrown failure, and a timeout (`null` from [withTimeoutOrNull]). */
     private sealed interface Outcome<out T> {

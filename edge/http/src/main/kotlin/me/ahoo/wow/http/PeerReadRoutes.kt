@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.reactor.mono
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -54,14 +53,11 @@ import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.state.StateReads
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
-import org.springframework.http.MediaType
-import org.springframework.web.reactive.function.server.CoRouterFunctionDsl
 import org.springframework.web.reactive.function.server.HandlerFilterFunction
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.coRouter
+import reactor.core.publisher.Mono
 import java.util.Locale
 
 /**
@@ -133,10 +129,10 @@ fun peerReadRoutes(
     val states = StateHandler(reads, authenticator, headers, statuses, targets, queries, masks)
     val document = HttpJson.write(ManifestTree.write(manifest))
     val parameters = RouteParameters()
-    return coRouter {
-        GET(WowPaths.MANIFEST) { request ->
+    return wowRouter {
+        get(WowPaths.MANIFEST) { request ->
             roots.reading(request, model = null) {
-                ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(document)
+                jsonBytesResponse(HttpStatus.OK, document)
             }
         }
         manifest.contexts.forEach { context ->
@@ -144,7 +140,7 @@ fun peerReadRoutes(
                 val type = AggregateType(context.name, aggregate.name)
                 val statePath = "/${context.name}/${aggregate.name}/${CommandRoutes.ID}/${WowPaths.STATE}"
                 parameters.own(statePath)
-                GET(statePath) { request ->
+                get(statePath) { request ->
                     roots.reading(request, "$type.${WowPaths.STATE}") { states.handle(request, type) }
                 }
                 peerQueryRoutes(type, aggregate.queries, queries, roots, queryHandler, parameters)
@@ -159,13 +155,13 @@ fun peerReadRoutes(
             val unknownQuery = "/$context/*/*/${QueryRoutes.SEGMENT}"
             val unknownState = "/$context/*/${CommandRoutes.ID}/${WowPaths.STATE}"
             listOf(unknownQuery, unknownState).forEach(parameters::noRoute)
-            POST(unknownQuery) { request ->
+            post(unknownQuery) { request ->
                 roots.reading(request, model = null) { internalUnknownRoute(request, statuses) }
             }
-            GET(unknownQuery) { request ->
+            get(unknownQuery) { request ->
                 roots.reading(request, model = null) { internalUnknownRoute(request, statuses) }
             }
-            GET(unknownState) { request ->
+            get(unknownState) { request ->
                 roots.reading(request, model = null) { internalUnknownRoute(request, statuses) }
             }
         }
@@ -173,7 +169,7 @@ fun peerReadRoutes(
 }
 
 /** Query model routes of one aggregate on the internal port, each refusing query parameters (#7789, #7930). */
-private fun CoRouterFunctionDsl.peerQueryRoutes(
+private fun WowRouterDsl.peerQueryRoutes(
     type: AggregateType,
     models: List<me.ahoo.wow.manifest.QueryManifest>,
     queries: HttpQueries,
@@ -188,7 +184,7 @@ private fun CoRouterFunctionDsl.peerQueryRoutes(
         query.routes.forEach { route ->
             parameters.read(route.path)
             val httpMethod = HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))
-            (method(httpMethod) and path(route.path)).invoke { request ->
+            route(httpMethod, route.path) { request ->
                 roots.reading(request, model) {
                     when {
                         !served -> notServed(model)
@@ -202,27 +198,27 @@ private fun CoRouterFunctionDsl.peerQueryRoutes(
 }
 
 /** Dataset listing, query and descriptor routes on the internal port, refusing blank segments after auth (#7789). */
-private fun CoRouterFunctionDsl.peerDatasetRoutes(
+private fun WowRouterDsl.peerDatasetRoutes(
     roots: PeerRoots,
     queryHandler: QueryHandler,
     datasetListing: PeerDatasetListing,
     parameters: RouteParameters,
 ) {
     parameters.own(WowPaths.DATASETS)
-    GET(WowPaths.DATASETS) { request ->
+    get(WowPaths.DATASETS) { request ->
         roots.reading(request, model = null) {
             datasetListing.list(request, PeerRoots.serviceOf(request))
         }
     }
     val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
     parameters.read(path)
-    POST(path) { request ->
+    post(path) { request ->
         val name = datasetNameOrNull(request)
         roots.reading(request, name?.toString()) {
             name?.let { queryHandler.queryDataset(request, it) } ?: queryHandler.noDataset(request)
         }
     }
-    GET(path) { request ->
+    get(path) { request ->
         val name = datasetNameOrNull(request)
         roots.reading(request, name?.toString()) {
             name?.let { queryHandler.describeDataset(request, it) } ?: queryHandler.noDataset(request)
@@ -243,7 +239,7 @@ private fun peerReadFilter(
             RouteParameters.Rule.NONE -> routeQuery.parameterRefusal(request, FrameworkCodes.REQUEST_MALFORMED)
             else -> null
         }
-        refusal?.let { problem -> mono { problem.respond() } } ?: next.handle(request)
+        refusal?.let { problem -> Mono.just(problem.toResponse()) } ?: next.handle(request)
     }
 }
 

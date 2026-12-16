@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http
 
-import kotlinx.coroutines.reactor.mono
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
@@ -69,19 +68,20 @@ internal class PublicRequests(
     private val query = RouteQuery(statuses)
 
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
-        val response = refusal(request)?.let { mono { it.respond() } } ?: next.handle(request)
+        val response = refusal(request)?.let { Mono.just(it.toResponse()) } ?: next.handle(request)
         return response.map(SecurityHeaders::wrap)
     }
 
     /** The problem [request] is refused with, or null when it goes on to its route. */
     fun refusal(request: ServerRequest): Problem? {
-        var refusal: Problem? = null
-        request.headers().asHttpHeaders().forEach { name, values ->
-            if (refusal == null && name.startsWith(PREFIX, ignoreCase = true)) {
-                refusal = header(name, values.size)
+        val headers = request.headers().asHttpHeaders()
+        for (name in headers.headerNames()) {
+            if (name.startsWith(PREFIX, ignoreCase = true)) {
+                val lines = headers.get(name)?.size ?: 0
+                header(name, lines)?.let { return it }
             }
         }
-        return refusal ?: matrix.refusal(request) ?: outsideTheBody(request)
+        return matrix.refusal(request) ?: outsideTheBody(request)
     }
 
     /** The problem of what [request] carries outside its body that its route does not read, or null. */

@@ -80,9 +80,11 @@ internal class RouteQuery(private val statuses: ErrorStatuses) {
      * query routes' including cross-tenant reads; whether a route takes several tenants stays the route's to say.
      */
     fun scopeRefusal(request: ServerRequest): Problem? {
-        val lines = request.headers().header(WowHeaders.SCOPE).takeIf { it.isNotEmpty() } ?: return null
+        val lines = request.headers().header(WowHeaders.SCOPE)
+        if (lines.isEmpty()) return null
+        val combined = if (lines.size == 1) lines[0].trim() else lines.joinToString(", ") { it.trim() }
         return try {
-            ScopeHeader.parseQuery(lines.joinToString(", ") { it.trim() })
+            ScopeHeader.parseQuery(combined)
             null
         } catch (invalid: IllegalArgumentException) {
             // ScopeHeader names what does not parse in every refusal of its own.
@@ -92,7 +94,9 @@ internal class RouteQuery(private val statuses: ErrorStatuses) {
 
     /** The problem of [request]'s first query parameter, refused as [code], when it carries one. */
     fun parameterRefusal(request: ServerRequest, code: String): Problem? {
-        val name = request.queryParams().keys.firstOrNull() ?: return null
+        val params = request.queryParams()
+        if (params.isEmpty()) return null
+        val name = params.keys.firstOrNull() ?: return null
         val detail = "'$name' is a query parameter, which this route does not take: it reads none."
         return statuses.problemOf(code, detail).copyWith(violations = listOf(Violation(name, code, detail)))
     }

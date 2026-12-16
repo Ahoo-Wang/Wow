@@ -210,4 +210,57 @@ class WowJsonTest {
         WowJson.readerBuilder().build().readValue<Tally>(screaming).byStage.assert()
             .isEqualTo(mapOf(Stage.UNKNOWN to 1))
     }
+
+    @Test
+    fun `the hybrid recycler pool uses thread-local pooling on platform threads and bounded striped pooling on virtual threads`() {
+        val pool = WowJson.HybridRecyclerPool
+        WowJson.mapper.tokenStreamFactory()._getRecyclerPool().assert().isSameAs(pool)
+        val constrained = WowJson.withRequestReadConstraints(WowJson.mapper)
+        constrained.tokenStreamFactory()._getRecyclerPool().assert().isSameAs(pool)
+
+        // Platform thread path: thread-local recycler is unlinked, reused on the same platform thread, and never
+        // aliased into the virtual-thread slots when released via releasePooled().
+        pool.clear().assert().isTrue()
+        pool.pooledCount().assert().isEqualTo(0)
+        val platformFirst = pool.acquireAndLinkPooled()
+        platformFirst.isLinkedWithPool.assert().isFalse()
+        val platformSecond = pool.acquirePooled()
+        platformSecond.assert().isSameAs(platformFirst)
+        platformFirst.releaseToPool()
+        pool.releasePooled(platformSecond)
+        pool.pooledCount().assert().isEqualTo(0)
+
+        // Virtual thread path: linked to HybridRecyclerPool, recycled in bounded stripes, and cleared cleanly.
+
+        var virtualLinked = false
+        var virtualPooledDirectly = false
+        var virtualRoundTrip = ""
+        val threads = (1..16).map { idx ->
+            Thread.ofVirtual().start {
+                val acquired = pool.acquireAndLinkPooled()
+                if (acquired.isLinkedWithPool) {
+                    virtualLinked = true
+                }
+                acquired.releaseToPool()
+                val direct = pool.acquirePooled()
+                if (!direct.isLinkedWithPool) {
+                    virtualPooledDirectly = true
+                }
+                pool.releasePooled(direct)
+                val encoded = WowJson.mapper.writeValueAsString(mapOf("id" to idx, "tag" to "vt-$idx"))
+                if (idx == 1) {
+                    virtualRoundTrip = encoded
+                }
+                WowJson.mapper.readTree(encoded)["id"].intValue().assert().isEqualTo(idx)
+            }
+        }
+        threads.forEach { it.join() }
+
+        virtualLinked.assert().isTrue()
+        virtualPooledDirectly.assert().isTrue()
+        virtualRoundTrip.assert().isEqualTo("""{"id":1,"tag":"vt-1"}""")
+        (pool.pooledCount() in 1..64).assert().isTrue()
+        pool.clear().assert().isTrue()
+        pool.pooledCount().assert().isEqualTo(0)
+    }
 }

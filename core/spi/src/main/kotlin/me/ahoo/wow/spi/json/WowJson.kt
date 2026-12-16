@@ -24,6 +24,9 @@ import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.core.StreamReadConstraints
 import tools.jackson.core.json.JsonFactory
+import tools.jackson.core.util.BufferRecycler
+import tools.jackson.core.util.JsonRecyclerPools
+import tools.jackson.core.util.RecyclerPool
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
@@ -39,6 +42,7 @@ import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.KotlinFeature
 import tools.jackson.module.kotlin.KotlinModule
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
  * The one JSON mapper configuration of Wow: the kernel's event codec, the cluster codec and every
@@ -106,6 +110,7 @@ object WowJson {
     private const val MAX_NUMBER_LENGTH = MAX_STORED_INTEGER_DIGITS + MAX_STORED_FRACTION_DIGITS + 16
 
     private val STORED_JSON_FACTORY: JsonFactory = JsonFactory.builder()
+        .recyclerPool(HybridRecyclerPool)
         .streamReadConstraints(StreamReadConstraints.builder().maxNumberLength(MAX_NUMBER_LENGTH).build())
         .build()
 
@@ -242,4 +247,69 @@ object WowJson {
     private const val NAME = "name"
     private const val TENANT_ID = "tenantId"
     private const val ID = "id"
+
+    /**
+     * Low-contention [BufferRecycler] pool replacing Jackson 3's default single-queue `ConcurrentDequePool`, whose
+     * shared CAS becomes a multi-percent CPU hotspot under concurrent platform and virtual threads.
+     *
+     * Platform threads (Netty event loops, coroutine workers, Kafka producer threads) use Jackson's soft-referenced
+     * [JsonRecyclerPools.threadLocalPool] with zero atomic contention and safe re-entrancy. Virtual threads never touch
+     * the thread-local (avoiding per-virtual-thread buffer retention) and instead draw from a strictly bounded
+     * 64-stripe lock-free array.
+     */
+    internal object HybridRecyclerPool : RecyclerPool<BufferRecycler> {
+        private const val serialVersionUID = 1L
+        private const val STRIPES = 64
+        private const val STRIPE_SHIFT = 26
+        private const val HASH_MIX = -1640531527 // 0x9E3779B9 golden-ratio multiplier
+
+        private val threadLocal: RecyclerPool<BufferRecycler> = JsonRecyclerPools.threadLocalPool()
+        private val virtualSlots = AtomicReferenceArray<BufferRecycler>(STRIPES)
+
+        override fun acquireAndLinkPooled(): BufferRecycler {
+            if (!Thread.currentThread().isVirtual) {
+                return threadLocal.acquireAndLinkPooled()
+            }
+            val pooled = virtualSlots.getAndSet(stripeIndex(), null) ?: BufferRecycler()
+            return pooled.withPool(this)
+        }
+
+        override fun acquirePooled(): BufferRecycler {
+            if (!Thread.currentThread().isVirtual) {
+                return threadLocal.acquirePooled()
+            }
+            return virtualSlots.getAndSet(stripeIndex(), null) ?: BufferRecycler()
+        }
+
+        override fun releasePooled(pooled: BufferRecycler) {
+            if (Thread.currentThread().isVirtual) {
+                virtualSlots.compareAndSet(stripeIndex(), null, pooled)
+            }
+        }
+
+        override fun pooledCount(): Int {
+            var count = 0
+            for (i in 0 until STRIPES) {
+                if (virtualSlots.get(i) != null) {
+                    count++
+                }
+            }
+            return count
+        }
+
+        override fun clear(): Boolean {
+            for (i in 0 until STRIPES) {
+                virtualSlots.set(i, null)
+            }
+            return true
+        }
+
+        private fun stripeIndex(): Int {
+            val id = Thread.currentThread().threadId()
+            return ((id xor (id ushr 32)).toInt() * HASH_MIX) ushr STRIPE_SHIFT
+        }
+
+        @Suppress("UnusedPrivateMember")
+        private fun readResolve(): Any = HybridRecyclerPool
+    }
 }

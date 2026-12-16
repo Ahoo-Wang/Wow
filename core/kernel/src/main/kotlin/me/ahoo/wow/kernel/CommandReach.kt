@@ -93,23 +93,28 @@ internal class CommandReach(
 
     private val trusted = command.isDerived || policy != null && command.caller?.service == true
 
-    private val write: AccessPredicate by lazy(LazyThreadSafetyMode.NONE) {
-        predicate { policy, caller -> policy.write(caller, model.ownership) }
-    }
+    private var writePredicate: AccessPredicate? = null
+    private var readPredicate: AccessPredicate? = null
 
-    private val read: AccessPredicate by lazy(LazyThreadSafetyMode.NONE) {
-        predicate { policy, caller -> policy.read(caller, model.ownership) }
-    }
+    private fun write(): AccessPredicate = writePredicate ?: predicate { p, caller ->
+        p.write(caller, model.ownership)
+    }.also { writePredicate = it }
+
+    private fun read(): AccessPredicate = readPredicate ?: predicate { p, caller ->
+        p.read(caller, model.ownership)
+    }.also { readPredicate = it }
 
     /** Whether the caller may change [aggregate], as the kernel holds it. */
-    fun writes(aggregate: CachedState): Boolean = trusted || write.allows { valueOf(it, aggregate) }
+    fun writes(aggregate: CachedState): Boolean =
+        trusted || if (policy == null) scopeAllows(aggregate.scope) else write().allows { valueOf(it, aggregate) }
 
     /** Whether the caller may read [aggregate], as the kernel holds it. */
-    fun reads(aggregate: CachedState): Boolean = trusted || read.allows { valueOf(it, aggregate) }
+    fun reads(aggregate: CachedState): Boolean =
+        trusted || if (policy == null) scopeAllows(aggregate.scope) else read().allows { valueOf(it, aggregate) }
 
     /** Whether the caller may change an aggregate in [scope] whose declared attributes are [declared]. */
     fun writes(scope: Scope, declared: Map<String, Any?>): Boolean =
-        trusted || write.allows { valueOf(it, scope, declared) }
+        trusted || if (policy == null) scopeAllows(scope) else write().allows { valueOf(it, scope, declared) }
 
     /**
      * Whether the caller of a retry may be answered [existing], which committed its request: by the default rule on
@@ -126,8 +131,15 @@ internal class CommandReach(
         val access = existing.access ?: return false
         val stamped = AccessValues.declared(access)
         val declared = codec.declaredOf(model, stamped)
-        return read.reading { it.name in AccessAttribute.BUILT_IN || it.name in stamped }
+        return read().reading { it.name in AccessAttribute.BUILT_IN || it.name in stamped }
             .allows { valueOf(it, before, declared) }
+    }
+
+    /** The default rule ([ScopeAccess]) evaluated directly without allocating an [AccessPredicate] tree or lambda. */
+    private fun scopeAllows(target: Scope): Boolean {
+        val required = command.scope
+        return (required.ownerId == null || required.ownerId == target.ownerId) &&
+            (required.spaceId == null || required.spaceId == target.spaceId)
     }
 
     private fun predicate(of: (AccessPolicy<*>, Caller) -> AccessPredicate): AccessPredicate {

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http
 
-import kotlinx.coroutines.reactor.mono
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
@@ -36,16 +35,21 @@ internal class MatrixParameters(private val statuses: ErrorStatuses) :
     HandlerFilterFunction<ServerResponse, ServerResponse> {
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
         val refusal = refusal(request) ?: return next.handle(request)
-        return mono { refusal.respond() }
+        return Mono.just(refusal.toResponse())
     }
 
     /** The problem of a path segment with matrix parameters, any `;` in its raw value, or null when it has none. */
     fun refusal(request: ServerRequest): Problem? {
-        val segment = request.requestPath().pathWithinApplication().elements()
-            .firstOrNull { it is PathContainer.PathSegment && ';' in it.value() } ?: return null
-        return statuses.problemOf(
-            FrameworkCodes.REQUEST_MALFORMED,
-            "The path segment '${segment.value()}' has matrix parameters, which no route of Wow takes.",
-        )
+        val elements = request.requestPath().pathWithinApplication().elements()
+        for (i in elements.indices) {
+            val element = elements[i]
+            if (element is PathContainer.PathSegment && element.value().indexOf(';') >= 0) {
+                return statuses.problemOf(
+                    FrameworkCodes.REQUEST_MALFORMED,
+                    "The path segment '${element.value()}' has matrix parameters, which no route of Wow takes.",
+                )
+            }
+        }
+        return null
     }
 }

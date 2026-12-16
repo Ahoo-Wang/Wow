@@ -373,6 +373,72 @@ class SharedStatesTest {
         view(3).toString().assert().isEqualTo("SerializedState(version=3)")
     }
 
+    @Test
+    fun `already-passed views are evicted before unpassed views under capacity and byte pressure`() {
+        val carol = CART.ref(TENANT, "carol")
+        // Capacity = 2 (single stripe): alice@1 is unpassed (older), bob@1 is passed by both readers (newer).
+        // When carol@1 is put, bob@1 (already passed) is evicted first so active readers keep alice@1!
+        val views = views(capacity = 2)
+        views.put(alice, view(1))
+        views.put(bob, view(1))
+        views.pass(SNAPSHOT, bob, 1)
+        views.pass(PROJECTION, bob, 1)
+        // bob@1 stays readable until pressure evicts it.
+        views.get(bob, 1).assert().isNotNull()
+
+        views.put(carol, view(1))
+        views.size.assert().isEqualTo(2)
+        views.get(bob, 1).assert().isNull()
+        views.get(alice, 1).assert().isNotNull()
+        views.get(carol, 1).assert().isNotNull()
+        views.evictions.capacity.assert().isEqualTo(1L)
+
+        // When a view is passed to a later version while its prior version was already in `passed`, it evicts as passedByAll.
+        views.put(alice, view(2))
+        // alice@1 was evicted by capacity? Wait: capacity=2, so putting alice@2 evicted alice@1 (oldest unpassed).
+        views.size.assert().isEqualTo(2)
+        views.pass(SNAPSHOT, alice, 2)
+        views.pass(PROJECTION, alice, 2)
+        views.get(alice, 2).assert().isNotNull()
+        views.pass(SNAPSHOT, alice, 3)
+        views.pass(PROJECTION, alice, 3)
+        views.get(alice, 2).assert().isNull()
+        views.evictions.passed.assert().isEqualTo(1L)
+
+        // Putting a view whose readers already passed == its version (edge case: keep protection on capacity = 1).
+        val one = SharedStates(
+            codec,
+            mapOf(SNAPSHOT to setOf(CART)),
+            SharedStateOptions(capacity = 2, maxBytes = 40),
+            time,
+        )
+        one.put(alice, SerializedState(1, "a".repeat(8)))
+        one.pass(SNAPSHOT, alice, 1)
+        one.put(bob, SerializedState(1, "b".repeat(8)))
+        // Both fit (32 <= 40 bytes). Putting carol@1 (16 bytes -> 48 > 40) evicts alice@1 (passed) before bob@1 (unpassed).
+        one.put(carol, SerializedState(1, "c".repeat(8)))
+        one.get(alice, 1).assert().isNull()
+        one.get(bob, 1).assert().isNotNull()
+        one.get(carol, 1).assert().isNotNull()
+    }
+
+    @Test
+    fun `monotonic time source expires passed and unpassed views once their ttl elapses`() {
+        val views = SharedStates(
+            codec,
+            mapOf(SNAPSHOT to setOf(CART)),
+            SharedStateOptions(capacity = 16, ttl = kotlin.time.Duration.parse("1ms")),
+        )
+        views.put(alice, view(1))
+        views.pass(SNAPSHOT, alice, 1)
+        views.put(bob, view(1))
+        Thread.sleep(10)
+        views.put(CART.ref(TENANT, "carol"), view(1))
+        views.get(alice, 1).assert().isNull()
+        views.get(bob, 1).assert().isNull()
+        views.evictions.ttl.assert().isEqualTo(2L)
+    }
+
     private object AggregateTypes {
         val MAIL = me.ahoo.wow.api.aggregate.AggregateType("shop", "mail")
     }

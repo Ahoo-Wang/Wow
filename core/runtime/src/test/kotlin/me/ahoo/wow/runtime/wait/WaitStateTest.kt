@@ -350,4 +350,35 @@ class WaitStateTest {
         registry.remove("w-1")
         registry.size.assert().isEqualTo(0)
     }
+
+    @Test
+    fun `duplicate first signal and repeated root commits are deduplicated before allocating seen sets`() {
+        val state = WaitState(listOf(committed, snapshot), "root")
+        val first = result("root", committed)
+        state.offer(first)!!.assert().containsExactly(first)
+        // Duplicate of the very first signal hits the inline firstSeen check and allocates nothing.
+        state.offer(first).assert().isNull()
+        // Second distinct signal allocates moreSeen; duplicate of it is also dropped.
+        val nonTarget = result("root", Hop.accepted("shop"))
+        state.offer(nonTarget)!!.assert().isEmpty()
+        state.offer(nonTarget).assert().isNull()
+        // Final hop completes cleanly.
+        val done = result("root", snapshot, snapshotFunction)
+        state.offer(done)!!.assert().containsExactly(done)
+        state.outcome.assert().isEqualTo(done)
+    }
+
+    @Test
+    fun `holders returns empty when buffered entries are not held for commit, and tracks held commands cleanly`() {
+        val state = WaitState(listOf(committed, snapshot), "root")
+        state.holders().assert().isEmpty()
+        // Early derived command buffered before its generation is known: not a holder of the current generation.
+        state.offer(result("d-1", snapshot, snapshotFunction))!!.assert().isEmpty()
+        state.holders().assert().isEmpty()
+        // Held HANDLED hop of root before COMMITTED arrives: reported as holder, then cleared once COMMITTED arrives.
+        state.offer(result("root", snapshot, snapshotFunction))!!.assert().isEmpty()
+        state.holders().assert().containsExactly("root")
+        state.offer(result("root", committed))!!.map { it.hop }.assert().containsExactly(committed, snapshot)
+        state.holders().assert().isEmpty()
+    }
 }

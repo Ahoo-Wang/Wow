@@ -20,15 +20,15 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.problemBytesResponse
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
-import org.springframework.http.MediaType
+import org.springframework.http.HttpStatusCode
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import kotlin.math.ceil
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -110,10 +110,17 @@ class Problem @InternalWowApi constructor(
     }
 
     /** This problem as a response, with `Retry-After` when a retry may get past it ([retryAfterHeader]). */
-    suspend fun respond(): ServerResponse {
-        val response = ServerResponse.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON)
-        retryAfterHeader?.let { response.header(HttpHeaders.RETRY_AFTER, it.toString()) }
-        return response.bodyValueAndAwait(body())
+    suspend fun respond(): ServerResponse = toResponse()
+
+    /** Synchronous counterpart of [respond] for hot-path filters and pre-serialized responses. */
+    internal fun toResponse(): ServerResponse {
+        val retryAfterSeconds = retryAfterHeader
+        return problemBytesResponse(
+            statusCode = HttpStatusCode.valueOf(status),
+            body = body(),
+            extraHeaderName = if (retryAfterSeconds != null) HttpHeaders.RETRY_AFTER else null,
+            extraHeaderValue = retryAfterSeconds?.toString(),
+        )
     }
 
     /** The body [respond] writes: [members] as JSON, for a writer of its own status and headers. */

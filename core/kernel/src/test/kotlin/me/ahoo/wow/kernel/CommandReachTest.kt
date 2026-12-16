@@ -199,4 +199,38 @@ class CommandReachTest {
         // A node of some of the service's contexts leaves a policy of an aggregate it does not host.
         WritePolicies.of(listOf(policy), listOf(cartModel), strict = false).assert().isSameAs(WritePolicies.NONE)
     }
+
+    @Test
+    fun `without a policy, the default scope rule checks owner and space directly for reads, writes and retries`() {
+        val aliceInS1 = Caller.of("acme", scope = Scope("alice", "s1"), subject = "alice")
+        val reach = CommandReach(model, null, command(aliceInS1))
+        reach.governed.assert().isFalse()
+
+        val match = CachedState(Shelf("s-1"), 1, Scope("alice", "s1"))
+        val wrongOwner = CachedState(Shelf("s-1"), 1, Scope("bob", "s1"))
+        val wrongSpace = CachedState(Shelf("s-1"), 1, Scope("alice", "s2"))
+        val noScope = CachedState(Shelf("s-1"), 1, Scope.NONE)
+
+        reach.writes(match).assert().isTrue()
+        reach.reads(match).assert().isTrue()
+        reach.writes(Scope("alice", "s1"), emptyMap()).assert().isTrue()
+        reach.retries(stream(null), Scope("alice", "s1"), codec).assert().isTrue()
+
+        reach.writes(wrongOwner).assert().isFalse()
+        reach.reads(wrongOwner).assert().isFalse()
+        reach.writes(wrongSpace).assert().isFalse()
+        reach.reads(wrongSpace).assert().isFalse()
+        reach.writes(noScope).assert().isFalse()
+        reach.retries(stream(null), Scope("bob", "s1"), codec).assert().isFalse()
+
+        // Scope.NONE reaches any scope; space-only or owner-only checks only the specified field.
+        val tenantWide = CommandReach(model, null, command(Caller.of("acme", scope = Scope.NONE, subject = "admin")))
+        tenantWide.writes(match).assert().isTrue()
+        tenantWide.reads(noScope).assert().isTrue()
+
+        val spaceCaller = Caller.of("acme", scope = Scope(spaceId = "s1"), subject = "s")
+        val spaceOnly = CommandReach(model, null, command(spaceCaller))
+        spaceOnly.writes(wrongOwner).assert().isTrue()
+        spaceOnly.writes(wrongSpace).assert().isFalse()
+    }
 }

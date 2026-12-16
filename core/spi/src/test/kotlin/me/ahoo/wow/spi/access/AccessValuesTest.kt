@@ -118,4 +118,52 @@ class AccessValuesTest {
         // Reading back an existing record does not reject a legacy over-long value.
         AccessValues.parse("""{"orgPath":"$overAscii"}""").assert().isEqualTo(mapOf("orgPath" to overAscii))
     }
+
+    @Test
+    fun `streaming text and parse handle empty, escaped, scalar variants, single-element arrays, and invalid shapes`() {
+        AccessValues.text(emptyMap()).assert().isEqualTo("{}")
+        AccessValues.parse("null").assert().isNull()
+        AccessValues.parse("").assert().isNull()
+        AccessValues.parse("   ").assert().isNull()
+        AccessValues.parse("  null  ").assert().isNull()
+
+        val special = linkedMapOf<String, Any?>(
+            "quote" to """a"b\c""" + "\n中😀",
+            "int" to 7,
+            "short" to 2.toShort(),
+            "byte" to 1.toByte(),
+            "flag" to false,
+            "single" to listOf("only"),
+            "nullOnly" to emptyList<String>(),
+            "mixed" to listOf(true, 1L, "z"),
+            "big" to java.math.BigInteger.valueOf(99L),
+        )
+        val encoded = AccessValues.text(special)
+        val reparsed = AccessValues.parse(encoded)!!
+        reparsed["quote"].assert().isEqualTo("""a"b\c""" + "\n中😀")
+        reparsed["int"].assert().isEqualTo(7L)
+        reparsed["short"].assert().isEqualTo(2L)
+        reparsed["byte"].assert().isEqualTo(1L)
+        reparsed["flag"].assert().isEqualTo(false)
+        reparsed["single"].assert().isEqualTo(listOf("only"))
+        reparsed["nullOnly"].assert().isEqualTo(emptyList<Any>())
+        reparsed["mixed"].assert().isEqualTo(listOf(true, 1L, "z"))
+        reparsed["big"].assert().isEqualTo(99L)
+
+        // Single-element, null-filtered, and big-integer streaming parse branches.
+        AccessValues.parse("""{"only":[null,"x",null],"empty":[null],"big":9223372036854775808}""").assert().isEqualTo(
+            mapOf("only" to listOf("x"), "empty" to emptyList<Any>(), "big" to Long.MIN_VALUE),
+        )
+        assertThrownBy<IllegalArgumentException> { AccessValues.text(mapOf("bad" to listOf(0.5))) }
+        assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"arr":[[1]]}""") }.hasMessageContaining("arr")
+        assertThrownBy<IllegalArgumentException> { AccessValues.parse(""""not-object"""") }
+
+        // Zero-allocation declared() and hasDeclaredNames() checks.
+        AccessValues.declared(emptyMap()).assert().isEmpty()
+        AccessValues.declared(mapOf("owner" to "alice", "space" to "s1")).assert().isEmpty()
+        AccessValues.hasDeclaredNames(mapOf("owner" to "alice", "space" to null), emptySet()).assert().isTrue()
+        AccessValues.hasDeclaredNames(mapOf("owner" to "alice", "region" to "east"), setOf("region")).assert().isTrue()
+        AccessValues.hasDeclaredNames(mapOf("owner" to "alice", "region" to "east"), emptySet()).assert().isFalse()
+        AccessValues.hasDeclaredNames(mapOf("owner" to "alice"), setOf("region")).assert().isFalse()
+    }
 }

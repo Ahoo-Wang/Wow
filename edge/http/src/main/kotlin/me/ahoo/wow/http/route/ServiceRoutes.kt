@@ -33,6 +33,7 @@ import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
+import me.ahoo.wow.http.jsonBytesResponse
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.kernel.AggregateIds
@@ -54,10 +55,9 @@ import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import org.springframework.http.HttpMethod
-import org.springframework.http.MediaType
+import org.springframework.http.HttpStatus
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
@@ -221,7 +221,7 @@ internal class ServiceRouteHandling(
             handler.handle(call, Parameters(request, body))
         }
         if (answer == null || answer == Unit) return ServerResponse.noContent().buildAndAwait()
-        return ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(HttpJson.write(answer))
+        return jsonBytesResponse(HttpStatus.OK, HttpJson.write(answer))
     }
 
     /**
