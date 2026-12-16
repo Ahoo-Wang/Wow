@@ -1,0 +1,45 @@
+# @ahoo-wang/wow-view-engine/tool-registry — 42 names, from src/tool-registry/index.ts.
+# Written by test/publicSurface.test.ts; a change here is a change to
+# the public surface (README「Entries」, docs/design/decisions.md D29).
+type  AnalysisSurfaceBinding
+type  CreateViewToolRegistryOptions
+type  DashboardSurfaceBinding
+type  FormFieldConstraints
+type  FormFieldDescriptor
+type  FormFieldOption
+type  FormFieldType
+type  FormMode
+type  FormOptionCandidate
+type  FormOptionSearchResult
+type  FormPrefillOptions
+type  FormPrefillPatch
+type  FormPrefillResult
+type  FormRegistrationEntry
+type  FormRiskLevel
+type  FormSnapshot
+type  FormSubmitResult
+type  FormToolHandle
+type  HostDatasetSummary
+type  RecordDetailBridge
+type  RecordSurfaceBinding
+type  RegistryResolveResult
+type  SurfaceBindingBase
+type  SurfaceKind
+type  SurfaceRegistrationEntry
+type  SurfaceResolveResult
+type  SurfaceRole
+type  SurfaceToolBinding
+type  ToolHostContext
+value ToolRegistryContext
+type  ViewToolRegistry
+type  WorkbenchActionDescriptor
+type  WorkbenchActionPlace
+type  WorkbenchActionProvider
+type  WorkbenchActionRunInput
+type  WorkbenchActionRunResult
+type  WorkbenchActionTone
+type  WorkbenchBulkActionSummary
+type  WorkbenchExploreBridge
+type  WorkbenchSwitchResult
+value createViewToolRegistry
+value useToolRegistry

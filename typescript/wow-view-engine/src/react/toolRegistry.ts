@@ -11,7 +11,8 @@
  * limitations under the License.
  */
 
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useToolRegistry } from '../tool-registry/context.js';
 import type {
   AnalysisSurfaceBinding,
   DashboardSurfaceBinding,
@@ -26,16 +27,10 @@ import {
   type PendingSubmitWaiter,
 } from './pendingActionForm.js';
 
-/** Context cascading an active {@link ViewToolRegistry} from `ViewHost` to nested surfaces. */
-export const ToolRegistryContext = createContext<ViewToolRegistry | null>(null);
-
-/** Returns an explicit `own` registry if provided, otherwise the nearest {@link ToolRegistryContext} registry. */
-export function useToolRegistry(
-  own?: ViewToolRegistry | null,
-): ViewToolRegistry | null {
-  const inherited = useContext(ToolRegistryContext);
-  return own ?? inherited;
-}
+export {
+  ToolRegistryContext,
+  useToolRegistry,
+} from '../tool-registry/context.js';
 
 /**
  * Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into

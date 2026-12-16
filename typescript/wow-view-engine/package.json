@@ -46,6 +46,11 @@
       "import": "./dist/tools.js",
       "default": "./dist/tools.js"
     },
+    "./tool-registry": {
+      "types": "./dist/tool-registry/index.d.ts",
+      "import": "./dist/tool-registry.js",
+      "default": "./dist/tool-registry.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui.js",

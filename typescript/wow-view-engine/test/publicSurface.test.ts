@@ -46,6 +46,7 @@ const LISTS: Record<Entry, string> = {
   '@ahoo-wang/wow-view-engine': 'surface/root.txt',
   '@ahoo-wang/wow-view-engine/react': 'surface/react.txt',
   '@ahoo-wang/wow-view-engine/tools': 'surface/tools.txt',
+  '@ahoo-wang/wow-view-engine/tool-registry': 'surface/tool-registry.txt',
   '@ahoo-wang/wow-view-engine/ui': 'surface/ui.txt',
   '@ahoo-wang/wow-view-engine/ui/embed': 'surface/ui-embed.txt',
   '@ahoo-wang/wow-view-engine/ui/workbench': 'surface/ui-workbench.txt',
@@ -148,6 +149,25 @@ describe('the public surface of each entry', () => {
         .map(([name, kind]) => `${sub}: ${kind} ${name}`);
       expect(missing).toEqual([]);
     }
+
+    // `/tool-registry` is a lightweight sub-entry re-exporting only the
+    // registry factory, React context, hook, and pure registry types from
+    // `/tools` and `/react` with zero runtime overhead (`verify-package` holds
+    // every shared runtime value to `Object.is` identity across built chunks).
+    const reactExports = entryExports('@ahoo-wang/wow-view-engine/react');
+    const toolsExports = entryExports('@ahoo-wang/wow-view-engine/tools');
+    const toolRegistryMissing = [
+      ...entryExports('@ahoo-wang/wow-view-engine/tool-registry'),
+    ]
+      .filter(
+        ([name, kind]) =>
+          reactExports.get(name) !== kind && toolsExports.get(name) !== kind,
+      )
+      .map(
+        ([name, kind]) =>
+          `@ahoo-wang/wow-view-engine/tool-registry: ${kind} ${name}`,
+      );
+    expect(toolRegistryMissing).toEqual([]);
   });
 
   /**
