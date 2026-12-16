@@ -37,6 +37,8 @@ import type { DatasetEntry, DatasetList } from './wire.js';
 
 /**
  * Options for listing datasets (`GET /wow/dataset`).
+ *
+ * @experimental
  */
 export interface DatasetListOptions extends RequestOptions {
   /** Optional discovery tag filter (`?tag=<tag>`). */
@@ -47,6 +49,8 @@ export interface DatasetListOptions extends RequestOptions {
  * Conditional read result of `GET /wow/dataset` (`ETag` / `304`): the dataset
  * list and its current entity tag, or `notModified` when the caller's version
  * is still current.
+ *
+ * @experimental
  */
 export type DatasetListResult =
   | {
@@ -63,6 +67,8 @@ export type DatasetListResult =
  * Identifies a dataset to open with {@link DatasetClient.open}: either a
  * {@link DatasetEntry} (whose authoritative `path` is used verbatim,
  * preserving federated BFF prefixes) or a `{ context, dataset }` pair.
+ *
+ * @experimental
  */
 export type DatasetTarget =
   | Pick<DatasetEntry, 'path'>
@@ -72,6 +78,8 @@ export type DatasetTarget =
  * Result of {@link DatasetClient.open}: the dataset's capability descriptor,
  * its `ETag` version when provided, and a query client pre-configured via
  * {@link QueryModelClient.withDescriptor}.
+ *
+ * @experimental
  */
 export interface DatasetOpenResult<
   R = Record<string, unknown>,
@@ -86,6 +94,8 @@ export interface DatasetOpenResult<
  * The datasets of a Wow service: registered at run
  * time, so not in the Manifest. Lists those the caller sees and queries
  * each as a snapshot model is queried.
+ *
+ * @experimental
  */
 export class DatasetClient {
   /** @param options - How the service is reached */

@@ -35,7 +35,10 @@ import type {
  *
  * A V10 directory lists only the datasets it serves and names no version of
  * them, so a changed dataset is told by its descriptor's version, which the
- * engine checks on its own schedule.
+ * engine checks on its own schedule. Experimental, as the client's
+ * `DatasetClient` it reads through: dataset queries may still change in 10.x.
+ *
+ * @experimental
  */
 export function datasetCatalogOf(
   client: DatasetClient,

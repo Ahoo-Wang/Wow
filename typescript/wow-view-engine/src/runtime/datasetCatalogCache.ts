@@ -48,6 +48,8 @@ function cacheKey(
  * Lists dataset directory entries through a fetcher-scoped cache so sibling
  * `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset`
  * lookup. Rejected promises are evicted so retries recover cleanly.
+ *
+ * @experimental
  */
 export function listDatasetsCached(
   fetcher: HttpFetcherLike,
@@ -92,6 +94,8 @@ export function listDatasetsCached(
  * or an explicit `DatasetEntry`) through the fetcher-scoped directory cache,
  * returning the authoritative `DatasetEntry` (preserving federated BFF `path`
  * and `actionsPath`) or `null` when absent from the directory.
+ *
+ * @experimental
  */
 export async function resolveDatasetEntry(
   fetcher: HttpFetcherLike,

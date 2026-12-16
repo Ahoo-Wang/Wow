@@ -29,6 +29,8 @@ import { useTaggedResource } from '../internal/useTaggedResource.js';
 
 /**
  * Options for {@link useDatasetActions}.
+ *
+ * @experimental
  */
 export interface UseDatasetActionsOptions {
   /** Whether to fetch on mount and when inputs change; `true` by default. */
@@ -39,6 +41,8 @@ export interface UseDatasetActionsOptions {
 
 /**
  * Return value of {@link useDatasetActions}.
+ *
+ * @experimental
  */
 export interface UseDatasetActionsReturn {
   /** Discovered reference actions, or `undefined` when absent or not yet loaded. */
@@ -91,6 +95,7 @@ function actionsPathOf(
  * @param client - The {@link DatasetActionsClient} to call through
  * @param entry - A {@link DatasetEntry} (or `actionsPath` string), or `null`/`undefined`
  * @param options - Optional enable flag and request options
+ * @experimental
  */
 export function useDatasetActions(
   client: DatasetActionsClient | null | undefined,

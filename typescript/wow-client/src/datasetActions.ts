@@ -34,6 +34,8 @@ import type {
 
 /**
  * One input property of a dataset reference command's flat body.
+ *
+ * @experimental
  */
 export interface CommandInput {
   /** Property name in the command body. */
@@ -57,6 +59,8 @@ export interface CommandInput {
 
 /**
  * One command offered on the aggregate a dataset reference field points to.
+ *
+ * @experimental
  */
 export interface ReferenceCommand {
   /** Command name accepted by `POST {actionsPath}/{field}/{command}`. */
@@ -70,6 +74,8 @@ export interface ReferenceCommand {
 /**
  * One reference field of a dataset, the target aggregate it points to,
  * whether live state preview is available, and the commands offered on it.
+ *
+ * @experimental
  */
 export interface ReferenceField {
   /** Logical field path on the dataset row holding the target aggregate id. */
@@ -94,6 +100,8 @@ export interface ReferenceField {
 /**
  * What `GET {actionsPath}` answers: the reference fields of a dataset and
  * their available row commands.
+ *
+ * @experimental
  */
 export interface ReferenceActions {
   /** `{context}.{dataset}` identifier of the dataset. */
@@ -106,6 +114,8 @@ export interface ReferenceActions {
  * Conditional read result of `GET {actionsPath}` (`ETag` / `304`): the
  * discovered actions and current entity tag, or `notModified` when the
  * caller's version is still current.
+ *
+ * @experimental
  */
 export type ReferenceActionsResult =
   | {
@@ -121,6 +131,8 @@ export type ReferenceActionsResult =
 /**
  * Identifies the target aggregate instance for a dataset row action or live
  * state preview.
+ *
+ * @experimental
  */
 export interface DatasetActionTarget {
   /** Target aggregate id read from the dataset row's reference field. */
@@ -131,6 +143,8 @@ export interface DatasetActionTarget {
 
 /**
  * Request body sent to `POST {actionsPath}/{field}/{command}`.
+ *
+ * @experimental
  */
 export interface DatasetActionRequest {
   /** The target aggregate instance to send the command to. */
@@ -143,6 +157,8 @@ export interface DatasetActionRequest {
  * Options for {@link DatasetActionsClient.send}: forwards `Wow-Request-Id`,
  * `Wow-Wait` / `Wow-Wait-Timeout`, `If-Match`, exact-number marks for the
  * command payload, and standard request options.
+ *
+ * @experimental
  */
 export interface DatasetActionSendOptions extends RequestOptions {
   /** `Wow-Request-Id`; generated with {@link newRequestId} when absent. */
@@ -160,6 +176,8 @@ export interface DatasetActionSendOptions extends RequestOptions {
 /**
  * Identifies a dataset's actions route: either a {@link DatasetEntry} (using
  * its authoritative `actionsPath`) or an `actionsPath` string directly.
+ *
+ * @experimental
  */
 export type DatasetActionsSource = Pick<DatasetEntry, 'actionsPath'> | string;
 
@@ -201,6 +219,8 @@ function resolveWaitPlan(
  * Treats `actionsPath` as an authoritative route prefix (supporting federated
  * BFF rewritten prefixes) and always resolves state preview via the relative
  * `{actionsPath}/{field}/state` subpath.
+ *
+ * @experimental
  */
 export class DatasetActionsClient {
   /** @param options - How the service or BFF is reached */

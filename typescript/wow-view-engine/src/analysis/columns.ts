@@ -62,6 +62,8 @@ import {
 
 /**
  * A column of the result table; groups come first, then metrics.
+ *
+ * @experimental
  */
 export interface AnalysisColumnView {
   alias: string;
