@@ -135,6 +135,8 @@ export const FIGURES = {
       'axon.gcp-axon-pool-32-e3.e3.peak',
       'axon.gcp-axon-contention-e1-zipf.e1-zipf.peak',
       'axon.gcp-axon-contention-e1-hot.e1-hot.peak',
+      'axon.gcp-axon-contention-e3-zipf.e3-zipf.peak',
+      'axon.gcp-axon-contention-e3-zipf.e3-zipf.sustainable',
     ],
   },
 };
@@ -295,7 +297,8 @@ function sweepFigure(definition, words, headlines, name) {
 const caseOf = (figure, words) =>
   `${figure.scenario}${words.keys[figure.keys] ?? ''}${figure.suite.includes('pool-32') ? words.pools : ''}, ` +
   words.measure[figure.measure];
-const range = figure => `${figure.bound === '≥' ? '≥ ' : ''}${figure.lo}–${figure.hi}`;
+const range = figure =>
+  `${figure.bound === '≥' ? '≥ ' : figure.bound === '~' ? '~' : ''}${figure.lo}–${figure.hi}`;
 
 function ratioFigure(definition, words, headlines, name) {
   const figures = figuresOf(headlines, definition.report, definition.rows, name);

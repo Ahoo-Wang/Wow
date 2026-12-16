@@ -9,7 +9,7 @@
   "vpcRttMs": 0.22,
   "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)",
   "durability": {
-    "postgres": "synchronous_commit=on"
+    "postgres": "synchronous_commit=on, full_page_writes=on, fsync=on"
   },
   "pool": 10,
   "replicaTopology": "1-node PostgreSQL 17, no bus"

@@ -36,14 +36,14 @@ Found by open-loop bisection on 100,000 primed accounts:
 
 ## 3. Light Load (`E3` 50–500/s) and Cold Cache (1,000,000 Accounts)
 
-### Light load (`E3` open loop, fixed rates)
+### Light load (`E3` open loop, fixed rates, 45 s measured after 15 s warm-up)
 
 | Rate | PostgreSQL 17 p50 / p99 | MongoDB 8.0.38 p50 / p99 |
 | ---: | ---: | ---: |
 | 50/s | 2.29 ms / 2.64 ms | 3.10 ms / 4.64 ms |
-| 100/s | 2.26 ms / 2.75 ms | 3.15 ms / 5.18 ms |
-| 200/s | 2.24 ms / 2.74 ms | 3.09 ms / 5.22 ms |
-| 350/s | 2.09 ms / 2.54 ms | 2.91 ms / 6.75 ms |
+| 100/s | 1.98 ms / 2.33 ms | 3.04 ms / 4.38 ms |
+| 200/s | 1.90 ms / 2.11 ms | 2.72 ms / 4.19 ms |
+| 350/s | 1.87 ms / 2.27 ms | 2.77 ms / 5.09 ms |
 | 500/s | 1.81 ms / 2.21 ms | 2.81 ms / 7.04 ms |
 
 ### Cold cache (1,000,000 accounts, `--wow.state-cache.capacity=100000`, uniform keys, ≥90% cache misses)
@@ -66,16 +66,16 @@ Measured on small benchmark events after `cost-1` settled (100,000 accounts, ~1M
 
 ## 5. Storage Calibration: Hyperdisk Balanced (10k IOPS) vs Local NVMe SSD
 
-PostgreSQL 17 (`synchronous_commit=on`, `pool=10`) on `c3-standard-8` comparing attached GCP **Hyperdisk Balanced** (`200 GiB, 10,000 IOPS, 500 MB/s`) against **Local NVMe SSD** (`2×375 GiB RAID-0`):
+PostgreSQL 17 (`synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `pool=10`) comparing attached GCP **Hyperdisk Balanced** (`200 GiB, 10,000 IOPS, 500 MB/s` on `c3-standard-8`) against **Local NVMe SSD** (`2×375 GiB RAID-0` on `c3-standard-8-lssd`):
 
 | Storage | Scenario | Rate | p50 | p99 | Mean `wal_sync` | CPU/op | WAL B/op | Burst Peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Local NVMe SSD | E1 write | 4,000/s | 1.69–1.72 ms | 8.64–10.24 ms | **0.156 ms** | 1.253–1.269 ms | 1,239–1,255 | 17,375/s |
-| Hyperdisk Balanced | E1 write | 4,000/s | **2.69–2.70 ms** (+0.95 ms) | 8.10–8.45 ms | **0.645 ms** | 1.078–1.080 ms | 1,223–1,251 | **17,894/s** |
+| Hyperdisk Balanced | E1 write | 4,000/s | **2.69–2.70 ms** (+0.99 ms mean; +1.01 ms committed run) | 8.10–8.45 ms | **0.645 ms** | 1.078–1.080 ms | 1,223–1,251 | **17,894/s** |
 | Local NVMe SSD | E3 saga | 1,500/s | 3.84–3.90 ms | 21.76–23.55 ms | **0.187 ms** | 3.001–3.039 ms | 4,353–4,510 | 6,461/s |
-| Hyperdisk Balanced | E3 saga | 1,500/s | **5.73 ms** (+1.88 ms) | 18.05–19.07 ms | **0.657 ms** | 2.723–2.728 ms | 4,385–4,471 | **6,307/s** |
+| Hyperdisk Balanced | E3 saga | 1,500/s | **5.73 ms** (+1.86 ms mean; +1.89 ms committed run) | 18.05–19.07 ms | **0.657 ms** | 2.723–2.728 ms | 4,385–4,471 | **6,307/s** |
 
-Hyperdisk Balanced adds `+0.49 ms` per `wal_sync`, translating directly into `+0.95 ms` on E1 p50 and `+1.88 ms` on E3 p50 while matching Local NVMe burst ceilings through group commit.
+Hyperdisk Balanced adds `+0.49 ms` per `wal_sync`, translating directly into `+0.99 ms` on E1 p50 (`+1.01 ms` on the committed single run) and `+1.86 ms` on E3 p50 (`+1.89 ms` on the committed single run) while matching Local NVMe burst ceilings through group commit. *(The table above reports 2-repeat ranges from the calibration campaign; [`gcp-capacity/hyperdisk/`](gcp-capacity/hyperdisk/) commits one representative clean run per case, which `headline.json` quotes.)*
 
 ## 6. Three-Node Cluster Steady vs SIGTERM Handover (`e5` & `e5-2`)
 

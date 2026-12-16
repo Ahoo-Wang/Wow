@@ -133,9 +133,17 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 ## MongoDB 8.0 的内存分配器 {#mongodb-8-0-s-allocator}
 
-官方 `mongo:8.0` 镜像以 `GLIBC_TUNABLES=glibc.pthread.rseq=0` 启动 `mongod`，好让其 TCMalloc 使用按 CPU 的缓存。在此处测量的主机上，无论透明大页取虚拟机默认值，还是按 `mongod` 启动警告的要求设置，原样的 8.0.38 镜像在 1,024 个及以上客户端时每次提交的 MongoDB CPU 为三到四倍（每 1,000 次提交 0.65 核秒，设该变量为 0.17，7.0.45 为 0.19），Wow 的写入上限减半；同一镜像设 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 后达到或超过不设此变量的 7.0.45（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)）。按 CPU 缓存的模式为何在这台主机上代价如此之大，尚未查明。
+官方 `mongo:8.0` 镜像以 `GLIBC_TUNABLES=glibc.pthread.rseq=0` 启动 `mongod`，好让其 TCMalloc 使用按 CPU 的缓存。在高写入并发下，无论在原生 Linux x86_64 还是在 Apple M5 Max Linux 虚拟机上，原样 `mongo:8.0.38` 镜像（`rseq=0`）都会使 Wow 的写入上限几乎腰斩，而设置 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 可将吞吐恢复至达到或超过 `mongo:7.0.45` 的水平（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)）。
 
-测量环境：Apple M5 Max 上的 OrbStack（16 个 CPU 的 Linux 虚拟机；透明大页 `enabled=madvise`、`defrag=madvise`，`mongod` 的启动警告把 `enabled` 报为 `never`），Wow `d64fb61ad0`，一个节点，E1，100,000 个账户上的均匀键，已预热，闭环每级 30 s。每项两轮：
+**原生 Linux x86_64（GCP C3）：** 测于独立 GCP 虚拟机（`c3-standard-8-lssd`、`Intel(R) Xeon(R) Platinum 8481C`、Linux `7.0.0-1021-gcp`、Wow `fdbd9dd709`、单节点 `mongo:8.0.38`、100,000 预热账户均匀 E1，见 [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)）：
+
+| 负载 | 原样 `mongo:8.0.38`（`rseq=0`） | 设 `rseq=1` 的 `mongo:8.0.38` | `rseq=0` 的影响 |
+| --- | --- | --- | --- |
+| E1 闭环峰值 | `9,772.0/s`（128 个客户端） | 均值 `17,973.2/s`（`r1` `18,203.6/s`） | 突发峰值下降 **45.6%** |
+| E1 4,096 个客户端 | `6,104.8/s` | `18,203.6/s` | 吞吐暴跌 **2.9 倍** |
+| E1 开环 2,500/s | `p50 2.86 ms`，MongoDB CPU `157.1%` | `p50 2.14 ms`，MongoDB CPU `135.9%` | p50 上升 **+33.6%**（`rseq=1` 降 p50 **25%**、降 CPU **13.5%**） |
+
+**早期工作站对比（Apple M5 Max 上的 OrbStack）：** 在 16 CPU Linux 虚拟机上（透明大页 `enabled=madvise`、`defrag=madvise`，`mongod` 的启动警告把 `enabled` 报为 `never`），Wow `d64fb61ad0`，一个节点，E1，100,000 个预热账户均匀键，闭环每级 30 s；原样 `8.0.38` 镜像在 1,024 个及以上客户端时每次提交的 MongoDB CPU 达三到四倍（每 1,000 次提交 `0.65` 核秒，设 `rseq=1` 为 `0.17`，`7.0.45` 为 `0.19`）。每项两轮：
 
 | 版本 | 客户端 | 吞吐（两轮） | p99 ms（两轮） | 每 1,000 次提交的核秒（两轮） |
 | --- | --- | --- | --- | --- |
@@ -149,16 +157,12 @@ db.getCollection("wow_log__shop__order").insertOne(
 | 8.0.38 设 `rseq=1` | 1,024 | 29,109.7 / 29,359.9/s | 67.6 / 68.6 | 0.174 / 0.172 |
 | 8.0.38 设 `rseq=1` | 4,096 | 30,605.2 / 30,202.8/s | 319.5 / 270.3 | 0.165 / 0.169 |
 
-不设该变量时，256 个客户端以上快照订阅的写入也会落后，并从存储重新加载每个条目的快照，使存储的读翻倍（[#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)）。
-
-该现象已在原生 Linux x86_64 生产级写入负载下复现（GCP `c3-standard-8-lssd`、`Intel(R) Xeon(R) Platinum 8481C`、Linux `7.0.0-1021-gcp`、Wow `fdbd9dd709`、单节点 `mongo:8.0.38`、100,000 预热账户均匀 E1，见 [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)）：`rseq=0` 使单节点突发峰值下降 **45.6%**（128 个客户端 `9,772.0/s`，而 `rseq=1` 均值为 `17,973.2/s`），在 4,096 个客户端时吞吐暴跌 **2.9 倍**（`6,104.8/s` 对比 `18,203.6/s`）。即使在 `2,500/s` 开环负载下，`rseq=1` 也将 p50 延迟降低 **25%**（`2.14 ms` 对比 `2.86 ms`），MongoDB CPU 降低 **13.5%**（`135.9%` 对比 `157.1%`）。此前在 4 vCPU GitHub Actions 运行器（[48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)）上两种设置均在约 4,000/s 饱和，远低于分配器瓶颈显现的负载。
-
-在这台主机上，按 MongoDB 要求设置透明大页不能代替该变量。同样的 A B B A（`d64fb61ad0` 服务端，基准工具 `5617e69f50`，256、1,024 与 4,096 个客户端）在改变虚拟机透明大页后又跑了两次，每轮前后都读取其取值：一次只设 `enabled=always`（`defrag=madvise`、`khugepaged/max_ptes_none=511`），一次设齐启动警告要求的三个值（`enabled=always`、`defrag=defer+madvise`、`khugepaged/max_ptes_none=0`），此后 `mongod` 不再打印透明大页警告。在 1,024 个客户端，原样的 `rseq=0` 分别为 10,823.0 / 11,709.8/s 与 11,256.0 / 12,830.1/s，`rseq=1` 为 29,406.0 / 29,955.4/s 与 29,906.7 / 30,222.9/s：该变量的作用完整保留，透明大页没有让任一设置超出其两轮自身的差距。
+不设该变量时，256 个客户端以上快照订阅的写入也会落后，并从存储重新加载每个条目的快照，使存储的读翻倍（[#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)）。在该虚拟机上，按 MongoDB 要求设置透明大页也不能代替该变量：同样的 A B B A（`d64fb61ad0` 服务端，基准工具 `5617e69f50`，256、1,024 与 4,096 个客户端）无论只设 `enabled=always`，还是设齐启动警告要求的全部三个值（`enabled=always`、`defrag=defer+madvise`、`khugepaged/max_ptes_none=0`），1,024 客户端下原样 `rseq=0` 仍仅为 10,823.0 / 11,709.8/s 与 11,256.0 / 12,830.1/s，对比 `rseq=1` 的 29,406.0 / 29,955.4/s 与 29,906.7 / 30,222.9/s。此前在 4 vCPU GitHub Actions 运行器（[48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)）上两种设置均在约 4,000/s 饱和，远低于分配器瓶颈显现的负载。
 
 做法：
 
 - 读 `mongod` 的启动警告（`db.adminCommand({getLog: "startupWarnings"})`）：在 8.0 上它会列出分配器需要的透明大页文件与取值。
-- 以 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 运行 `mongod`：此处正是它恢复了上限，部署清单（`deploy/mongodb/statefulset.yaml`）与基准的存储都设了它。MongoDB 对该分配器的建议是按其启动警告设置透明大页；在此处并无帮助：三个值都设好后，原样镜像仍只有该变量下约 0.4 的速率。
+- 以 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 运行 `mongod`：它在原生 Linux x86_64 与 OrbStack 虚拟机上都恢复了上限，部署清单（`deploy/mongodb/statefulset.yaml`）与基准的存储都设了它。MongoDB 对该分配器的建议是按其启动警告设置透明大页；三个值都设好后，原样镜像仍只有该变量下约 0.4 的速率。
 - 症状：MongoDB 每次提交的 CPU 随连接数上升，快照集合（`wow_snapshot__…`）上出现约每条命令一次的 `find`，而跟得上的节点几乎不发。
 
 ## 空闲节点读取什么 {#what-an-idle-node-reads}

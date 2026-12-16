@@ -133,9 +133,17 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 ## MongoDB 8.0's allocator {#mongodb-8-0-s-allocator}
 
-The official `mongo:8.0` image starts `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=0`, so that its TCMalloc can use per-CPU caches. On the host measured here, with transparent huge pages at the VM's defaults and set as `mongod`'s startup warnings ask alike, the shipped 8.0.38 image spent three to four times MongoDB's CPU per commit at 1,024 clients and more (0.65 core-seconds per 1,000 commits against 0.17 with the variable and 0.19 on 7.0.45) and halved Wow's write ceiling, and the same image with `GLIBC_TUNABLES=glibc.pthread.rseq=1` ran at or above 7.0.45, which sets no such variable ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)). Why the per-CPU mode costs this much on this host is not established.
+The official `mongo:8.0` image starts `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=0`, so that its TCMalloc can use per-CPU caches. Under high write concurrency, both on native Linux x86_64 and on an Apple M5 Max Linux VM, the shipped `mongo:8.0.38` image (`rseq=0`) nearly halves Wow's write ceiling, while setting `GLIBC_TUNABLES=glibc.pthread.rseq=1` restores full throughput at or above `mongo:7.0.45` ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)).
 
-Measured on an Apple M5 Max under OrbStack (a Linux VM with 16 CPUs; transparent huge pages `enabled=madvise`, `defrag=madvise`, which `mongod`'s startup warning reports as `enabled` `never`), Wow at `d64fb61ad0`, one node, E1 with uniform keys over 100,000 accounts, primed, closed-loop steps of 30 s. Two sweeps each:
+**Native Linux x86_64 (GCP C3):** measured on dedicated GCP VMs (`c3-standard-8-lssd`, `Intel(R) Xeon(R) Platinum 8481C`, Linux `7.0.0-1021-gcp`, Wow `fdbd9dd709`, 1-node `mongo:8.0.38`, uniform E1 over 100,000 primed accounts, [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)):
+
+| Workload | `mongo:8.0.38` as shipped (`rseq=0`) | `mongo:8.0.38` with `rseq=1` | Impact of `rseq=0` |
+| --- | --- | --- | --- |
+| E1 closed-loop peak | `9,772.0/s` (at 128 clients) | `17,973.2/s` mean (`18,203.6/s` r1) | **-45.6%** burst peak |
+| E1 at 4,096 clients | `6,104.8/s` | `18,203.6/s` | **2.9×** throughput collapse |
+| E1 open-loop at 2,500/s | `p50 2.86 ms`, MongoDB CPU `157.1%` | `p50 2.14 ms`, MongoDB CPU `135.9%` | **+33.6%** p50 (`rseq=1` cuts p50 **-25%** and CPU **-13.5%**) |
+
+**Earlier workstation comparison (Apple M5 Max under OrbStack):** on a 16-CPU Linux VM (transparent huge pages `enabled=madvise`, `defrag=madvise`, which `mongod`'s startup warning reports as `enabled` `never`), Wow at `d64fb61ad0`, one node, E1 with uniform keys over 100,000 primed accounts, closed-loop steps of 30 s, the shipped `8.0.38` image spent three to four times MongoDB's CPU per commit at 1,024 clients and more (`0.65` core-seconds per 1,000 commits against `0.17` with `rseq=1` and `0.19` on `7.0.45`). Two sweeps each:
 
 | Version | Clients | Throughput (two sweeps) | p99 ms (two sweeps) | Core-s per 1,000 commits (two sweeps) |
 | --- | --- | --- | --- | --- |
@@ -149,16 +157,12 @@ Measured on an Apple M5 Max under OrbStack (a Linux VM with 16 CPUs; transparent
 | 8.0.38 with `rseq=1` | 1,024 | 29,109.7 / 29,359.9/s | 67.6 / 68.6 | 0.174 / 0.172 |
 | 8.0.38 with `rseq=1` | 4,096 | 30,605.2 / 30,202.8/s | 319.5 / 270.3 | 0.165 / 0.169 |
 
-With the variable unset, the snapshot subscription's writes also fell behind above 256 clients and reloaded each entry's snapshot from the store, which doubled the store's reads ([#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)).
-
-Reproduced on native Linux x86_64 at production write load (GCP `c3-standard-8-lssd`, `Intel(R) Xeon(R) Platinum 8481C`, Linux `7.0.0-1021-gcp`, Wow at `fdbd9dd709`, 1-node `mongo:8.0.38`, uniform E1 over 100,000 primed accounts, [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)): `rseq=0` dropped the single-node burst peak by **-45.6%** (`9,772.0/s` at 128 clients vs `17,973.2/s` mean with `rseq=1`) and collapsed 4,096-client throughput by **2.9×** (`6,104.8/s` vs `18,203.6/s`). Even in open loop at `2,500/s`, `rseq=1` reduced p50 latency by **-25%** (`2.14 ms` vs `2.86 ms`) and MongoDB CPU by **-13.5%** (`135.9%` vs `157.1%`). On an earlier 4-vCPU GitHub Actions runner ([48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)), both settings saturated near 4,000/s — far below the load where the allocator bottleneck dominates.
-
-Transparent huge pages set as MongoDB asks did not substitute for the variable on this host. The same A B B A (the `d64fb61ad0` server, the benchmark's harness at `5617e69f50`, 256, 1,024 and 4,096 clients) ran twice more with the VM's transparent huge pages changed, each sweep's values read before and after it: once with `enabled=always` alone (`defrag=madvise`, `khugepaged/max_ptes_none=511`), and once with all three values the startup warnings ask for (`enabled=always`, `defrag=defer+madvise`, `khugepaged/max_ptes_none=0`), after which `mongod` printed no transparent huge page warning. At 1,024 clients the shipped `rseq=0` ran 10,823.0 / 11,709.8/s and 11,256.0 / 12,830.1/s, and `rseq=1` 29,406.0 / 29,955.4/s and 29,906.7 / 30,222.9/s: the variable kept its whole effect, and the huge pages moved neither setting beyond its own two sweeps' spread.
+With the variable unset, the snapshot subscription's writes also fell behind above 256 clients and reloaded each entry's snapshot from the store, which doubled the store's reads ([#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)). Transparent huge pages set as MongoDB asks did not substitute for the variable on that VM: in the same A B B A (`d64fb61ad0` server, harness `5617e69f50`, 256, 1,024 and 4,096 clients) with `enabled=always` alone and with all three values the startup warnings ask for (`enabled=always`, `defrag=defer+madvise`, `khugepaged/max_ptes_none=0`), 1,024-client `rseq=0` stayed at 10,823.0 / 11,709.8/s and 11,256.0 / 12,830.1/s against `rseq=1` at 29,406.0 / 29,955.4/s and 29,906.7 / 30,222.9/s. On an earlier 4-vCPU GitHub Actions runner ([48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)), both settings saturated near 4,000/s — far below the load where the allocator bottleneck dominates.
 
 What to do:
 
 - Read `mongod`'s startup warnings (`db.adminCommand({getLog: "startupWarnings"})`): on 8.0 they name the transparent huge page files and the values the allocator wants.
-- Run `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=1`: that is what restored the ceiling here, and the deployment manifest (`deploy/mongodb/statefulset.yaml`) and the benchmark's store set it. MongoDB's own guidance for this allocator is transparent huge pages set as its startup warnings ask; here that did not help: with all three values set, the shipped image still ran at about 0.4 of the variable's rate.
+- Run `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=1`: that is what restored the ceiling on both native Linux x86_64 and the OrbStack VM, and the deployment manifest (`deploy/mongodb/statefulset.yaml`) and the benchmark's store set it. MongoDB's own guidance for this allocator is transparent huge pages set as its startup warnings ask; with all three values set, the shipped image still ran at about 0.4 of the variable's rate.
 - The symptom: MongoDB's CPU per commit rises with the number of connections, and `find` commands appear on the snapshot collections (`wow_snapshot__…`) at about one per command, where a node that keeps up sends almost none.
 
 ## What an idle node reads {#what-an-idle-node-reads}

@@ -2294,17 +2294,19 @@
       "keys": "uniform",
       "routing": "local",
       "pool": 32,
-      "commit": "69fa8a295d",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 39935.7,
-        "clients": 2048,
+        "throughput": 50259.2,
+        "clients": 512,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 39935.7,
-        "clients": 2048,
-        "p50Ms": 49.151,
-        "p99Ms": 104.447
+        "throughput": 50259.2,
+        "clients": 512,
+        "p50Ms": 9.471,
+        "p99Ms": 24.703
       },
       "speedup": 1,
       "source": "gcp-snapshot/summary.json#scaling/1-node-e1"
@@ -2317,19 +2319,21 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "f086f37694",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 25397.9,
-        "clients": 2048,
+        "throughput": 61658.3,
+        "clients": 1024,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 24769,
+        "throughput": 61658.3,
         "clients": 1024,
-        "p50Ms": 37.89,
-        "p99Ms": 103.94
+        "p50Ms": 15.039,
+        "p99Ms": 53.247
       },
-      "speedup": 1.1,
+      "speedup": 1.23,
       "source": "gcp-snapshot/summary.json#scaling/2-node-e1-rr"
     },
     "2-node-e1-pa": {
@@ -2340,19 +2344,21 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "f086f37694",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 37528.3,
-        "clients": 2048,
+        "throughput": 93913.5,
+        "clients": 4096,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 37528.3,
-        "clients": 2048,
-        "p50Ms": 50.43,
-        "p99Ms": 135.17
+        "throughput": 93913.5,
+        "clients": 4096,
+        "p50Ms": 39.935,
+        "p99Ms": 120.831
       },
-      "speedup": 1.63,
+      "speedup": 1.87,
       "source": "gcp-snapshot/summary.json#scaling/2-node-e1-pa"
     },
     "3-node-e1-rr": {
@@ -2363,19 +2369,21 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "69fa8a295d",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 73471,
+        "throughput": 81136.2,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 73471,
+        "throughput": 81136.2,
         "clients": 2048,
-        "p50Ms": 25.727,
-        "p99Ms": 61.951
+        "p50Ms": 22.143,
+        "p99Ms": 63.231
       },
-      "speedup": 1.84,
+      "speedup": 1.61,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e1-rr"
     },
     "3-node-e1-pa": {
@@ -2386,19 +2394,21 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "69fa8a295d",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 115009,
+        "throughput": 132088.6,
         "clients": 4096,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 115009,
+        "throughput": 132088.6,
         "clients": 4096,
-        "p50Ms": 31.871,
-        "p99Ms": 91.647
+        "p50Ms": 28.415,
+        "p99Ms": 77.823
       },
-      "speedup": 2.88,
+      "speedup": 2.63,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e1-pa"
     },
     "1-node-e3": {
@@ -2409,17 +2419,19 @@
       "keys": "uniform",
       "routing": "local",
       "pool": 32,
-      "commit": "69fa8a295d",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 14201.3,
+        "throughput": 17484.6,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 13667.9,
-        "clients": 1024,
-        "p50Ms": 72.191,
-        "p99Ms": 135.167
+        "throughput": 17484.6,
+        "clients": 2048,
+        "p50Ms": 111.615,
+        "p99Ms": 199.679
       },
       "speedup": 1,
       "source": "gcp-snapshot/summary.json#scaling/1-node-e3"
@@ -2432,19 +2444,21 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "f086f37694",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 9820.1,
-        "clients": 1024,
+        "throughput": 17693.5,
+        "clients": 512,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 8914.7,
+        "throughput": 17693.5,
         "clients": 512,
-        "p50Ms": 54.78,
-        "p99Ms": 118.78
+        "p50Ms": 27.391,
+        "p99Ms": 66.559
       },
-      "speedup": 1.28,
+      "speedup": 1.01,
       "source": "gcp-snapshot/summary.json#scaling/2-node-e3-rr"
     },
     "2-node-e3-pa": {
@@ -2455,19 +2469,21 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "f086f37694",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 11517.3,
-        "clients": 1024,
+        "throughput": 21446.9,
+        "clients": 512,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 10074.9,
+        "throughput": 21446.9,
         "clients": 512,
-        "p50Ms": 48.64,
-        "p99Ms": 109.57
+        "p50Ms": 22.143,
+        "p99Ms": 56.575
       },
-      "speedup": 1.51,
+      "speedup": 1.23,
       "source": "gcp-snapshot/summary.json#scaling/2-node-e3-pa"
     },
     "3-node-e3-rr": {
@@ -2478,19 +2494,21 @@
       "keys": "uniform",
       "routing": "round-robin",
       "pool": 32,
-      "commit": "69fa8a295d",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 18621.8,
+        "throughput": 21443.7,
         "clients": 1024,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 18621.8,
+        "throughput": 21443.7,
         "clients": 1024,
-        "p50Ms": 50.175,
-        "p99Ms": 100.863
+        "p50Ms": 42.751,
+        "p99Ms": 151.551
       },
-      "speedup": 1.31,
+      "speedup": 1.23,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e3-rr"
     },
     "3-node-e3-pa": {
@@ -2501,19 +2519,21 @@
       "keys": "uniform",
       "routing": "partition-aware",
       "pool": 32,
-      "commit": "69fa8a295d",
+      "storeMachine": "c3-standard-22-lssd",
+      "storage": "Local NVMe SSD (RAID-0, 4×375 GiB)",
+      "commit": "826f205a09",
       "peak": {
-        "throughput": 26920.9,
+        "throughput": 31585.3,
         "clients": 2048,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 26920.9,
+        "throughput": 31585.3,
         "clients": 2048,
-        "p50Ms": 67.071,
-        "p99Ms": 190.463
+        "p50Ms": 57.855,
+        "p99Ms": 163.839
       },
-      "speedup": 1.9,
+      "speedup": 1.81,
       "source": "gcp-snapshot/summary.json#scaling/3-node-e3-pa"
     }
   }

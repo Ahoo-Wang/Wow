@@ -3,7 +3,8 @@
   "kind": "hyperdisk",
   "measurement": "clean",
   "storage": "local-nvme",
-  "durability": "synchronous_commit=on",
+  "storeMachine": "c3-standard-8-lssd",
+  "durability": "synchronous_commit=on, full_page_writes=on, fsync=on",
   "pool": 10,
   "arms": [
     {

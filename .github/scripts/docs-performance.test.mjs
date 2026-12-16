@@ -281,6 +281,12 @@ test("an inline span is its figure's number, a rate, a time or a count, rewritte
   assert.equal(spanText('p50Ms', 4.7), '4.7 ms');
   // One arm's figure of a list is printed as the list's field.
   assert.equal(spanText('readyMs.0', 1793), '1,793 ms');
+  // Ratio bounds keep 2 decimals so ranges like 2.15–2.22 never collapse to 2.2–2.2.
+  assert.equal(spanText('lo', 2.15), '2.15');
+  assert.equal(spanText('hi', 2.22), '2.22');
+  assert.equal(spanText('lo', 4.9), '4.90');
+  assert.equal(spanText('speedup', 2.88), '2.88×');
+  assert.equal(spanText('speedup', 1.9), '1.90×');
 });
 
 test("a pinned process's CPUs print as how many the harness gave it", () => {
@@ -785,14 +791,82 @@ test('GCP multi-VM headlines render GCP environment wording, remove single-host 
     ],
   };
   const routedEn = scalingBlock('en', [routedScaling]);
-  assert.match(routedEn, /\| Routing \|/);
+  assert.match(routedEn, /\| Routing \| 0-err peak \|/);
   assert.match(routedEn, /\| 1-node \(0-hop\) \| 23,038\.2\/s/);
   assert.match(routedEn, /\| round-robin \| 34,490\.9\/s/);
   assert.match(routedEn, /\| partition-aware \| ≥ 45,931\.1\/s/);
+  assert.doesNotMatch(routedEn, /Rows span multiple builds/);
   const routedZh = scalingBlock('zh', [routedScaling]);
-  assert.match(routedZh, /\| 路由 \|/);
+  assert.match(routedZh, /\| 路由 \| 零错误峰值 \|/);
   assert.match(routedZh, /\| 轮询转发 \|/);
   assert.match(routedZh, /\| 分区感知直连 \|/);
+  assert.doesNotMatch(routedZh, /本表包含多个构建/);
+
+  // Scaling section metadata overrides (storeMachine, storage, pool, narrowed durability) and mixed-build footnote.
+  const scaledWithOverrides = {
+    ...gcpSnapshot,
+    metadata: {
+      ...gcpSnapshot.metadata,
+      storage: 'Local NVMe SSD (RAID-0, 2x375 GiB)',
+      durability: {
+        postgres: 'synchronous_commit=on, full_page_writes=on, fsync=on',
+        mongo: 'w:majority, j:true',
+        kafka: 'acks=all',
+      },
+    },
+    figures: [
+      {
+        id: 'scaling.postgres.1.1-node-e1',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 1,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'local',
+        pool: 32,
+        storeMachine: 'c3-standard-22-lssd',
+        storage: 'Local NVMe SSD (RAID-0, 4×375 GiB)',
+        value: 39935.7,
+        clients: 2048,
+        speedup: 1,
+        ...gcpFrom,
+        commit: '69fa8a295d',
+      },
+      {
+        id: 'scaling.postgres.2.2-node-e1-pa',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 2,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'partition-aware',
+        pool: 32,
+        storeMachine: 'c3-standard-22-lssd',
+        storage: 'Local NVMe SSD (RAID-0, 4×375 GiB)',
+        value: 37528.3,
+        clients: 2048,
+        speedup: 1.63,
+        ...gcpFrom,
+        commit: 'f086f37694',
+      },
+    ],
+  };
+  const overrideEn = scalingBlock('en', [scaledWithOverrides]);
+  assert.match(overrideEn, /store=c3-standard-22-lssd/);
+  assert.match(overrideEn, /Local NVMe SSD \(RAID-0, 4×375 GiB\)/);
+  assert.match(overrideEn, /pool: 32/);
+  assert.doesNotMatch(overrideEn, /store=c3-standard-8-lssd/);
+  assert.doesNotMatch(overrideEn, /2x375 GiB/);
+  assert.doesNotMatch(overrideEn, /pool: 10/);
+  assert.doesNotMatch(overrideEn, /mongo=/);
+  assert.match(
+    overrideEn,
+    /Rows span multiple builds \(`69fa8a295d`, `f086f37694`\)/,
+  );
+  const overrideZh = scalingBlock('zh', [scaledWithOverrides]);
+  assert.match(overrideZh, /store=c3-standard-22-lssd/);
+  assert.match(overrideZh, /连接池: 32/);
+  assert.match(overrideZh, /本表包含多个构建（`69fa8a295d`、`f086f37694`）/);
 
   const haEn = haBlock('en', [gcpHa]);
   assert.match(

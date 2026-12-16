@@ -199,11 +199,19 @@ test('the bisection, cold and light tables quote their ok figures alone, and say
   assert.doesNotMatch(sustainable, /PostgreSQL/);
   assert.match(
     coldBlock('en', headlines(figures)),
-    /1,000,000 accounts[\s\S]*\| PostgreSQL \| E1 write \| 200\/s \| 3\.68 ms \| 6\.98 ms \| 1\.2 ms \|/,
+    /1,000,000 accounts with uniform keys, ≥90% cache misses \(`state-cache\.capacity=100,000`\);[\s\S]*\| PostgreSQL \| E1 write \| 200\/s \| 3\.68 ms \| 6\.98 ms \| 1\.2 ms \|/,
+  );
+  assert.match(
+    coldBlock('zh', headlines(figures)),
+    /缓存未命中率 ≥90%（`state-cache\.capacity=100,000`）/,
   );
   assert.match(
     lightBlock('en', headlines(figures)),
-    /\| PostgreSQL \| 50\/s \| 8\.9 ms \| 16\.06 ms \|/,
+    /45 s measured \(after 15 s warm-up\)[\s\S]*\| PostgreSQL \| 50\/s \| 8\.9 ms \| 16\.06 ms \|/,
+  );
+  assert.match(
+    lightBlock('zh', headlines(figures)),
+    /每档测量 45 s（15 s 预热后）/,
   );
   // Without the report, each block is its generated line alone.
   assert.equal(lightBlock('en', []).split('\n').length, 1);
@@ -269,6 +277,7 @@ test('GCP capacity blocks use dedicated-VM wording without single-host caveats a
           app: 'c3-standard-8',
           store: 'c3-standard-8-lssd',
         },
+        storage: 'Local NVMe SSD (RAID-0, 2x375 GiB)',
         vpcRttMs: 0.23,
         pool: 10,
       },
@@ -297,6 +306,7 @@ test('GCP capacity blocks use dedicated-VM wording without single-host caveats a
           kind: 'hyperdisk',
           store: 'postgres',
           storage: 'local-nvme',
+          storeMachine: 'c3-standard-8-lssd',
           scenario: 'E1',
           rate: 5000,
           value: 5000,
@@ -313,6 +323,7 @@ test('GCP capacity blocks use dedicated-VM wording without single-host caveats a
           kind: 'hyperdisk',
           store: 'postgres',
           storage: 'hyperdisk-balanced',
+          storeMachine: 'c3-standard-8',
           scenario: 'E1',
           rate: 5000,
           value: 4980.2,
@@ -342,6 +353,9 @@ test('GCP capacity blocks use dedicated-VM wording without single-host caveats a
   assert.doesNotMatch(clusterZh, /而不是跨多台机器的集群带来的收益/);
 
   const hdEn = hyperdiskBlock('en', gcpHeadline);
+  assert.match(hdEn, /store c3-standard-8 \/ c3-standard-8-lssd/);
+  assert.match(hdEn, /Hyperdisk Balanced vs Local NVMe SSD/);
+  assert.doesNotMatch(hdEn, /RAID-0, 2x375 GiB/);
   assert.match(hdEn, /Local NVMe SSD vs Hyperdisk Balanced/);
   assert.match(
     hdEn,
@@ -352,6 +366,9 @@ test('GCP capacity blocks use dedicated-VM wording without single-host caveats a
     /\| PostgreSQL \| Local NVMe SSD \| E1 write \| 5,000\/s \| 5,000\/s \| 1\.8 ms \| 5\.2 ms \| 0\.42 ms \| 1,250 \|/,
   );
   const hdZh = hyperdiskBlock('zh', gcpHeadline);
+  assert.match(hdZh, /store c3-standard-8 \/ c3-standard-8-lssd/);
+  assert.match(hdZh, /Hyperdisk Balanced 对比 本地 NVMe SSD/);
+  assert.doesNotMatch(hdZh, /RAID-0, 2x375 GiB/);
   assert.match(hdZh, /\| 存储 \| 存储介质 \| 场景 \|/);
   assert.match(hdZh, /本地 NVMe SSD/);
 });

@@ -88,11 +88,13 @@ const WORDS = {
     scalingHead:
       '| Store | Nodes | Scenario | Keys | Peak | Sustainable | Speedup | CPU, JDK, build |',
     scalingHeadRouting:
-      '| Store | Nodes | Scenario | Routing | Peak | Sustainable | Speedup | CPU, JDK, build |',
+      '| Store | Nodes | Scenario | Routing | 0-err peak | Sustainable | Speedup | CPU, JDK, build |',
     scalingNote:
       'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against one store VM), measuring throughput gain over a single node.',
     scalingNoteRouting:
-      'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing.',
+      'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing. The `0-err peak` column reports the highest zero-error closed-loop step (any higher `<=1%` 429 peak is noted in the prose below).',
+    scalingMixedBuilds: builds =>
+      `*Note: Rows span multiple builds (${builds.map(b => `\`${b}\``).join(', ')}). Each row's speedup is relative to its own build's 1-node baseline; absolute rates from different builds are not directly comparable.*`,
     routing: {
       local: '1-node (0-hop)',
       'round-robin': 'round-robin',
@@ -163,11 +165,13 @@ const WORDS = {
     scalingHead:
       '| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |',
     scalingHeadRouting:
-      '| 存储 | 节点 | 场景 | 路由 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |',
+      '| 存储 | 节点 | 场景 | 路由 | 零错误峰值 | 可持续 | 加速比 | CPU、JDK、构建 |',
     scalingNote:
       'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存储 VM），衡量相对单节点的吞吐加速比。',
     scalingNoteRouting:
-      'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。',
+      'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。“零错误峰值”列记录最高零错误闭环档位（更高的 `<=1%` 429 峰值在下文说明）。',
+    scalingMixedBuilds: builds =>
+      `*注：本表包含多个构建（${builds.map(b => `\`${b}\``).join('、')}）。每行的加速比均相对其所属构建的单节点基线计算；不同构建的绝对吞吐不可直接对比。*`,
     routing: {
       local: '单节点（零转发）',
       'round-robin': '轮询转发',
@@ -420,6 +424,55 @@ export function performanceBlock(locale, headlines) {
 
 const ROUTING_ORDER = { local: 0, 'round-robin': 1, 'partition-aware': 2 };
 
+/**
+ * Effective metadata for a subset of figures (e.g., `scalingBlock`), overlaying figure-level overrides
+ * (`storeMachine`, `machines`, `storage`, `pool`, and store-scoped `durability`) onto the report's top-level metadata.
+ */
+function effectiveMetadata(baseMeta, figures) {
+  if (!baseMeta || typeof baseMeta !== 'object') return baseMeta;
+  const meta = {
+    ...baseMeta,
+    ...(baseMeta.machines && typeof baseMeta.machines === 'object'
+      ? { machines: { ...baseMeta.machines } }
+      : {}),
+    ...(baseMeta.durability && typeof baseMeta.durability === 'object'
+      ? { durability: { ...baseMeta.durability } }
+      : {}),
+  };
+  const unique = field => [
+    ...new Set(figures.map(f => f[field]).filter(v => v !== undefined)),
+  ];
+  const storeMachines = unique('storeMachine');
+  if (
+    storeMachines.length > 0 &&
+    meta.machines &&
+    typeof meta.machines === 'object'
+  ) {
+    meta.machines.store = storeMachines.join(' / ');
+  }
+  const storages = unique('storage');
+  if (storages.length > 0) {
+    meta.storage = storages.join(' / ');
+  }
+  const pools = unique('pool');
+  if (pools.length === 1) {
+    meta.pool = pools[0];
+  }
+  if (meta.durability && typeof meta.durability === 'object') {
+    const stores = new Set(unique('store'));
+    if (stores.size > 0) {
+      const noBus = figures.every(f => f.transport === 'none');
+      const filtered = Object.fromEntries(
+        Object.entries(meta.durability).filter(
+          ([k]) => stores.has(k) || (k === 'kafka' && !noBus),
+        ),
+      );
+      if (Object.keys(filtered).length > 0) meta.durability = filtered;
+    }
+  }
+  return meta;
+}
+
 /** Multi-VM 1→2→3-node horizontal scaling table (`kind: 'scaling'`). */
 export function scalingBlock(locale, headlines) {
   const words = WORDS[locale];
@@ -474,7 +527,10 @@ export function scalingBlock(locale, headlines) {
     ];
     return `| ${cells.map(text => String(text).replaceAll('|', '\\|')).join(' | ')} |`;
   });
-  const meta = metadataLine(words, headline.metadata);
+  const meta = metadataLine(
+    words,
+    effectiveMetadata(headline.metadata, figures),
+  );
   return [
     words.generated,
     '',
@@ -490,6 +546,7 @@ export function scalingBlock(locale, headlines) {
     hasRouting ? words.scalingHeadRouting : words.scalingHead,
     '| --- | ---: | --- | --- | --- | --- | ---: | --- |',
     ...rows,
+    ...(builds.length > 1 ? ['', words.scalingMixedBuilds(builds)] : []),
   ].join('\n');
 }
 
@@ -645,6 +702,12 @@ export function spanText(field, value) {
     .at(-1);
   if (WHERE[field]) return WHERE[field](value);
   if (last === 'value' || last === 'saturation') return rate(value);
+  if (last === 'speedup') return `${value.toFixed(2)}×`;
+  if (last === 'lo' || last === 'hi')
+    return value.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
   if (/Ms$/.test(last))
     return `${value.toLocaleString('en-US', { maximumFractionDigits: 1 })} ms`;
   return value.toLocaleString('en-US', { maximumFractionDigits: 1 });

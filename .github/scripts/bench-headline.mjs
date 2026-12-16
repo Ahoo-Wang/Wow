@@ -453,6 +453,7 @@ export function recovery(root, report) {
   const figures = [];
   for (const [arm, a] of Object.entries(summary.lostLeases ?? {})) {
     const all = a.rounds.every(r => r.back === r.lost);
+    const commandRecoveryMs = range(a.rounds.map(r => r.commandRecoveryMs));
     figures.push({
       id: `lost-leases.${arm}`,
       kind: 'lost-leases',
@@ -463,6 +464,7 @@ export function recovery(root, report) {
       lastBackSeconds: all
         ? secondsRange(a.rounds.map(r => r.lastBackMs))
         : null,
+      ...(commandRecoveryMs ? { commandRecoveryMs } : {}),
       backAtEnd: a.rounds.map(r => r.back),
       rounds: a.rounds.length,
       commit: a.commit,

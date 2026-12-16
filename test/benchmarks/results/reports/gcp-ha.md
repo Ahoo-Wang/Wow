@@ -21,7 +21,7 @@ Decoupled single-zone distributed high-availability measurements on dedicated GC
 
 ## Axis 1 — Kafka Bus Replication (1-Broker vs 3-Broker KRaft `RF=3, min.ISR=2`)
 
-**Fixed layers:** 3 Wow app nodes + 1 PostgreSQL 17 VM (`pool=10`, `synchronous_commit=on`).
+**Fixed layers:** 3 Wow app nodes + 1 PostgreSQL 17 VM (`pool=10`, `synchronous_commit=on`, `full_page_writes=on`, `fsync=on`).
 **Varied layer:** 1-broker KRaft Kafka (`RF=1`) vs 3-broker KRaft Kafka (`RF=3`, `min.insync.replicas=2`, `acks=all`).
 
 **Live verification (`kafka-rf3-proof.txt`):** 3 online brokers (`id=1,2,3`); topic `wow.transfer.account.state` verified with `PartitionCount=64`, `ReplicationFactor=3`, `min.insync.replicas=2`, and `Isr: 1,2,3` on all 64 partitions.
@@ -62,7 +62,7 @@ Decoupled single-zone distributed high-availability measurements on dedicated GC
 ## Axis 3 — PostgreSQL Store HA (Single PG 17 vs Primary + Synchronous Standby)
 
 **Fixed layers:** 3 Wow app nodes (`pool=10`) + 1-broker KRaft Kafka (`acks=all`).
-**Varied layer:** Single PostgreSQL 17 VM vs 2-node PostgreSQL 17 streaming Primary + Synchronous Standby (`synchronous_standby_names='standby1'`, `synchronous_commit=on`, `sync_state='sync'`).
+**Varied layer:** Single PostgreSQL 17 VM vs 2-node PostgreSQL 17 streaming Primary + Synchronous Standby (`synchronous_standby_names='standby1'`, `synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `sync_state='sync'`).
 
 **Live verification (`pg-sync-proof.txt` & `pg-sync-post-proof.txt`):** `pg_stat_replication` confirmed `standby1 | streaming | sync | sync_priority=1` and `pg_is_in_recovery() = t`. Post-run verification after ~3 GB of WAL confirmed identical `sent_lsn = write_lsn = flush_lsn = replay_lsn = 0/B5511E58` (**0-byte WAL lag**).
 

@@ -238,7 +238,7 @@ test('gcp-sweep renders 1-node and 3-node multi-VM saturation panels, multi-node
     assert.match(zh, /GCP 独立虚拟机/)
 })
 
-test('gcp-axon renders all 8 ratio cases matching m5max-axon layout with GCP metadata in EN and ZH, with no overlapping grid lines', () => {
+test('gcp-axon renders all 10 ratio cases (including E3 Zipf) with GCP metadata in EN and ZH, with no overlapping grid lines', () => {
     const ratio = (suite, slug, scenario, keys, measure, lo, hi, extra = {}) => ({
         id: `axon.${suite}.${slug}.${measure}`,
         kind: 'ratio',
@@ -279,6 +279,15 @@ test('gcp-axon renders all 8 ratio cases matching m5max-axon layout with GCP met
                 ratio('gcp-axon-pool-32-e3', 'e3', 'E3', 'uniform', 'peak', 3.2, 3.6),
                 ratio('gcp-axon-contention-e1-zipf', 'e1-zipf', 'E1', 'zipf', 'peak', 4.9, 5.2, {bound: '≥'}),
                 ratio('gcp-axon-contention-e1-hot', 'e1-hot', 'E1', 'hot', 'peak', 12.1, 13.0, {bound: '≥'}),
+                ratio('gcp-axon-contention-e3-zipf', 'e3-zipf', 'E3', 'zipf', 'peak', 0.89, 1.0, {
+                    bound: '~',
+                    band: 0.061,
+                    verdict: 'undetermined (both lower bounds)',
+                }),
+                ratio('gcp-axon-contention-e3-zipf', 'e3-zipf', 'E3', 'zipf', 'sustainable', 0.82, 0.83, {
+                    band: 0.011,
+                    verdict: 'axon higher',
+                }),
             ],
         },
     }
@@ -287,7 +296,10 @@ test('gcp-axon renders all 8 ratio cases matching m5max-axon layout with GCP met
         assert.match(html, /<svg class="perf-chart perf-wide"[\s\S]*<svg class="perf-chart perf-narrow"/)
         assert.match(html, /Xeon 8481C/)
         assert.match(html, /VPC RTT 0\.23 ms/)
-        assert.equal(html.match(/<tr><td>/g).length, 8)
+        assert.equal(html.match(/<tr><td>/g).length, 10)
+        assert.match(html, />~0\.89–1</)
+        assert.match(html, />0\.82–0\.83</)
+        assert.match(html, /<td>axon higher<\/td>/)
         for (const layout of html.match(/<svg class="perf-chart perf-(?:wide|narrow)"[\s\S]*?<\/svg>/g)) {
             const narrow = layout.includes('perf-narrow')
             const texts = [

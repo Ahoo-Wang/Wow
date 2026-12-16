@@ -429,7 +429,7 @@ spec:
 
 A network plugin that does not enforce network policies ignores them. Then keep the internal port off every network but the platform's by other means, such as the nodes' firewall, because nothing else closes it. The same holds for the public port: no policy keeps it to the gateway, and a service in gateway mode must not state that only the gateway reaches it.
 
-**Encryption.** The internal port speaks plaintext HTTP/2 (h2c) by design. When traffic inside the platform must be encrypted, run the services in a service mesh with mutual TLS, such as Istio or Linkerd. Wow has no native TLS on the internal port, and none is planned.
+**Encryption.** The internal port speaks plaintext HTTP/1.1 and HTTP/2 (h2c) by design. When traffic inside the platform must be encrypted, run the services in a service mesh with mutual TLS, such as Istio or Linkerd. Wow has no native TLS on the internal port, and none is planned.
 
 ### `DISPLAY` values on the internal port {#display-values-on-the-internal-port}
 
