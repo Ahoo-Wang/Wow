@@ -204,6 +204,47 @@ class DatabaseAutoConfigurationTest {
     }
 
     @Test
+    fun `a postgresql datasource url should default tcpKeepAlive to true unless configured or non-postgresql`() {
+        hostAlone.withPropertyValues("spring.datasource.url=jdbc:postgresql://db:5432/shop").run { context ->
+            val dataSource = context.getBean(DataSource::class.java) as HikariDataSource
+            dataSource.dataSourceProperties.getProperty("tcpKeepAlive").assert().isEqualTo("true")
+            dataSource.dataSourceProperties.getProperty("reWriteBatchedInserts").assert().isNull()
+            // Keeps HikariCP's 10-connection default instead of raising it automatically.
+            dataSource.maximumPoolSize.assert().isEqualTo(10)
+        }
+        hostAlone.withPropertyValues(
+            "spring.datasource.url=JDBC:POSTGRESQL://db:5432/shop?ssl=true&otherTcpKeepAlive=false#frag",
+        ).run { context ->
+            val dataSource = context.getBean(DataSource::class.java) as HikariDataSource
+            dataSource.dataSourceProperties.getProperty("tcpKeepAlive").assert().isEqualTo("true")
+        }
+        hostAlone.withPropertyValues(
+            "spring.datasource.url=jdbc:postgresql://db:5432/shop",
+            "spring.datasource.hikari.data-source-properties.tcpKeepAlive=false",
+        ).run { context ->
+            val dataSource = context.getBean(DataSource::class.java) as HikariDataSource
+            dataSource.dataSourceProperties.getProperty("tcpKeepAlive").assert().isEqualTo("false")
+        }
+        hostAlone.withPropertyValues(
+            "spring.datasource.url=jdbc:postgresql://db:5432/shop",
+            "spring.datasource.hikari.data-source-properties.tcpkeepalive=false",
+        ).run { context ->
+            val dataSource = context.getBean(DataSource::class.java) as HikariDataSource
+            dataSource.dataSourceProperties.getProperty("tcpkeepalive").assert().isEqualTo("false")
+            dataSource.dataSourceProperties.getProperty("tcpKeepAlive").assert().isNull()
+        }
+        hostAlone.withPropertyValues("spring.datasource.url=jdbc:postgresql://db:5432/shop?ssl=true&tcpKeepAlive=false")
+            .run { context ->
+                val dataSource = context.getBean(DataSource::class.java) as HikariDataSource
+                dataSource.dataSourceProperties.getProperty("tcpKeepAlive").assert().isNull()
+            }
+        hostAlone.withPropertyValues("spring.datasource.url=jdbc:h2:mem:shop").run { context ->
+            val dataSource = context.getBean(DataSource::class.java) as HikariDataSource
+            dataSource.dataSourceProperties.getProperty("tcpKeepAlive").assert().isNull()
+        }
+    }
+
+    @Test
     fun `a mongodb uri should give a MongoClient`() {
         hostAlone.withPropertyValues("spring.mongodb.uri=mongodb://mongo:27017/shop").run { context ->
             context.getBeansOfType(MongoClient::class.java).keys.assert().containsExactly("wowMongoClient")

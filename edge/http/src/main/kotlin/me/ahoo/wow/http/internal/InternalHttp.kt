@@ -82,8 +82,11 @@ object InternalHttp {
         return limit.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
-    /** The default connect timeout of [client]: a peer that does not accept a connection by then is unreachable. */
-    val DEFAULT_CONNECT_TIMEOUT: Duration = 1.seconds
+    /**
+     * The default connect timeout of [client] and [HttpClusterChannel]: 2 seconds clears Linux's 1-second initial TCP
+     * SYN retransmit window while keeping unreachable-peer failure detection fast.
+     */
+    val DEFAULT_CONNECT_TIMEOUT: Duration = 2.seconds
 
     /**
      * The streams the internal port takes on one HTTP/2 connection at a time, which it advertises

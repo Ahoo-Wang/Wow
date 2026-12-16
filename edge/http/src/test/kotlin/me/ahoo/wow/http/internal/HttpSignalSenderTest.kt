@@ -69,7 +69,9 @@ class HttpSignalSenderTest {
         concurrency: Int = HttpSignalSenderOptions.DEFAULT_CONCURRENCY,
         idle: Duration = HttpSignalSenderOptions.DEFAULT_IDLE_TIMEOUT,
         maxBatch: Int = HttpSignalSenderOptions.DEFAULT_MAX_BATCH,
+        client: java.net.http.HttpClient = InternalHttp.client(),
     ) = HttpSignalSender(
+        client = client,
         options = HttpSignalSenderOptions(
             queueCapacity = queueCapacity,
             concurrency = concurrency,
@@ -283,6 +285,7 @@ class HttpSignalSenderTest {
         }
         withRefusingPort { gone ->
             val sender = HttpSignalSender(
+                client = InternalHttp.client(connectTimeout = 200.milliseconds),
                 observer = observer,
                 origins = OriginResolver { "127.0.0.1:$gone" },
             ).also { senders += it }
@@ -306,7 +309,7 @@ class HttpSignalSenderTest {
                 eventually { sender.dropped == 1L }
             }
         withRefusingPort { gone ->
-            val sender = sender("127.0.0.1:$gone")
+            val sender = sender("127.0.0.1:$gone", client = InternalHttp.client(connectTimeout = 200.milliseconds))
             sender.send(origin(), signal(2), deadline())
             eventually { sender.dropped == 1L }
         }

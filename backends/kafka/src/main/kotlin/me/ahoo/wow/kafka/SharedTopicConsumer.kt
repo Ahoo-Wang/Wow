@@ -396,7 +396,7 @@ internal class SharedTopicConsumer(
     }
 
     private companion object {
-        const val DEFAULT_BUFFER = 512
+        const val DEFAULT_BUFFER = 1_024
         val logger = LoggerFactory.getLogger(SharedTopicConsumer::class.java)
     }
 }

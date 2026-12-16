@@ -780,7 +780,7 @@
     "type" : "java.time.Duration",
     "description" : "How long a peer has to accept a connection of the cluster channel or the signal sender.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.InternalProperties",
-    "defaultValue" : "PT1S"
+    "defaultValue" : "PT2S"
   }, {
     "name" : "wow.internal.host",
     "type" : "java.lang.String",
@@ -797,7 +797,7 @@
     "type" : "java.lang.Integer",
     "description" : "The wait signals queued per origin node before they are dropped, so a slow or unreachable node cannot hold the sender's memory.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.InternalProperties",
-    "defaultValue" : 1024
+    "defaultValue" : 4096
   }, {
     "name" : "wow.kafka.bootstrap-servers",
     "type" : "java.lang.String",

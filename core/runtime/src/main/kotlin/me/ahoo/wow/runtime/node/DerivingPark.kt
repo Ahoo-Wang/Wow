@@ -265,7 +265,10 @@ internal class DerivingPark(
     private companion object {
         const val REMEMBERED: Int = 4_096
         private const val LOAD_FACTOR = 0.75f
-        private val DEFAULT_NOTIFY_TIMEOUT = 2.seconds
+
+        /** Aligned with `HttpClusterChannel.DEFAULT_NOTIFY_TIMEOUT` (3 s), strictly above the 2 s connect timeout. */
+        private val DEFAULT_NOTIFY_TIMEOUT = 3.seconds
+
         private val NO_CHANNEL = ClusterChannel { _, _ -> error("No cluster channel.") }
         private val logger = KotlinLogging.logger {}
     }

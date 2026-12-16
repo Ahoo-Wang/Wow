@@ -14,6 +14,7 @@
 package me.ahoo.wow.kafka
 
 import me.ahoo.test.asserts.assert
+import org.apache.kafka.clients.producer.ProducerConfig
 import org.junit.jupiter.api.Test
 
 /** The options are a plain class (decision D216) that keeps a data class's equality, hash and string. */
@@ -34,6 +35,16 @@ class KafkaOptionsTest {
         KafkaOptions("user:$secret@k:9092").toString().assert()
             .contains("(not shown)")
             .doesNotContain(secret)
+    }
+
+    @Test
+    fun `producerConfig should default batch size to 64 KiB and preserve user overrides`() {
+        val defaults = KafkaOptions("k:9092").producerConfig()
+        defaults[ProducerConfig.BATCH_SIZE_CONFIG].assert().isEqualTo(KafkaOptions.DEFAULT_BATCH_SIZE)
+        defaults[ProducerConfig.BATCH_SIZE_CONFIG].assert().isEqualTo(65_536)
+
+        val overridden = KafkaOptions("k:9092", mapOf(ProducerConfig.BATCH_SIZE_CONFIG to "131072")).producerConfig()
+        overridden[ProducerConfig.BATCH_SIZE_CONFIG].assert().isEqualTo("131072")
     }
 
     private fun valueSemantics(value: Any, same: Any, other: Any) {
