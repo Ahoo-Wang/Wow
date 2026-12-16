@@ -157,9 +157,9 @@ describe("the rows page", () => {
       served: SERVED,
     });
     expect(await screen.findByText("Hangzhou")).toBeVisible();
-    expect(screen.getByLabelText("Dataset")).toHaveTextContent(
-      "Orders (shop.order_wide)",
-    );
+    const switcher = screen.getByRole("button", { name: /^Dataset / });
+    expect(switcher).toHaveTextContent("Orders");
+    expect(switcher).not.toHaveTextContent("shop.order_wide");
     act(() => callers.set({ ...EDITOR, user: "bob" }));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
   });
