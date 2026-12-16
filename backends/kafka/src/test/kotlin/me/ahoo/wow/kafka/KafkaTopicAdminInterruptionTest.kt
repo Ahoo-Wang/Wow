@@ -13,14 +13,12 @@
 
 package me.ahoo.wow.kafka
 
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import org.apache.kafka.clients.admin.Admin
@@ -28,13 +26,16 @@ import org.apache.kafka.clients.admin.Config
 import org.apache.kafka.clients.admin.CreateTopicsResult
 import org.apache.kafka.clients.admin.DescribeConfigsResult
 import org.apache.kafka.clients.admin.DescribeTopicsResult
+import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.admin.TopicDescription
 import org.apache.kafka.common.KafkaFuture
 import org.apache.kafka.common.Node
 import org.apache.kafka.common.TopicPartitionInfo
 import org.apache.kafka.common.config.ConfigResource
+import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,20 +46,67 @@ import kotlin.time.Duration.Companion.seconds
  * [KafkaTopicAdmin] runs its blocking [KafkaFuture.get] calls interruptibly, so cancelling the caller or hitting
  * `withTimeout` (as `KafkaTransportProvider.Durability.checkQuietly` does at startup) interrupts the blocked thread
  * immediately instead of waiting out the AdminClient's default API timeout.
+ *
+ * Uses lightweight direct Kafka subclasses and a JDK dynamic proxy for [Admin] rather than MockK, because MockK's
+ * first-call `kotlin-reflect` member scan of [Admin] and ByteBuddy proxy generation can exceed the 15-second JUnit
+ * `@Timeout` on a cold JVM under CI load.
  */
 class KafkaTopicAdminInterruptionTest {
-    private fun <T> blockingFuture(entered: CountDownLatch, interrupted: AtomicBoolean): KafkaFuture<T> = mockk {
-        every { get() } answers {
-            entered.countDown()
-            try {
-                Thread.sleep(BLOCK_MILLIS)
-            } catch (cancelled: InterruptedException) {
-                interrupted.set(true)
-                throw cancelled
+    private fun <T> blockingFuture(entered: CountDownLatch, interrupted: AtomicBoolean): KafkaFuture<T> =
+        object : KafkaFutureImpl<T>() {
+            override fun get(): T {
+                entered.countDown()
+                try {
+                    Thread.sleep(BLOCK_MILLIS)
+                } catch (cancelled: InterruptedException) {
+                    interrupted.set(true)
+                    throw cancelled
+                }
+                error("Future was not interrupted before sleeping out.")
             }
-            error("Future was not interrupted before sleeping out.")
         }
-    }
+
+    private fun createTopicsResult(values: Map<String, KafkaFuture<Void>>): CreateTopicsResult =
+        object : CreateTopicsResult(emptyMap()) {
+            override fun values(): Map<String, KafkaFuture<Void>> = values
+        }
+
+    private fun describeTopicsResult(values: Map<String, KafkaFuture<TopicDescription>>): DescribeTopicsResult =
+        object : DescribeTopicsResult(null, values) {}
+
+    private fun describeConfigsResult(all: KafkaFuture<Map<ConfigResource, Config>>): DescribeConfigsResult =
+        object : DescribeConfigsResult(emptyMap()) {
+            override fun all(): KafkaFuture<Map<ConfigResource, Config>> = all
+        }
+
+    private fun stubAdmin(
+        onDescribeTopics: ((Collection<String>) -> DescribeTopicsResult)? = null,
+        onCreateTopics: ((Collection<NewTopic>) -> CreateTopicsResult)? = null,
+        onDescribeConfigs: ((Collection<ConfigResource>) -> DescribeConfigsResult)? = null,
+    ): Admin = Proxy.newProxyInstance(
+        Admin::class.java.classLoader,
+        arrayOf(Admin::class.java),
+    ) { proxy, method, args ->
+        @Suppress("UNCHECKED_CAST")
+        when (method.name) {
+            "describeTopics" -> requireNotNull(onDescribeTopics) { "Unexpected Admin.describeTopics call." }(
+                args[0] as Collection<String>,
+            )
+
+            "createTopics" -> requireNotNull(onCreateTopics) { "Unexpected Admin.createTopics call." }(
+                args[0] as Collection<NewTopic>,
+            )
+
+            "describeConfigs" -> requireNotNull(onDescribeConfigs) { "Unexpected Admin.describeConfigs call." }(
+                args[0] as Collection<ConfigResource>,
+            )
+
+            "toString" -> "StubAdmin"
+            "hashCode" -> System.identityHashCode(proxy)
+            "equals" -> proxy === args?.firstOrNull()
+            else -> throw UnsupportedOperationException("Unexpected Admin.${method.name} call.")
+        }
+    } as Admin
 
     private suspend fun assertInterruptsOnCancel(
         entered: CountDownLatch,
@@ -67,8 +115,8 @@ class KafkaTopicAdminInterruptionTest {
     ) {
         val job = coroutineScope {
             val running = launch(Dispatchers.Default) { call() }
-            withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) }.assert().isTrue()
-            withTimeout(1.seconds) { running.cancelAndJoin() }
+            runInterruptible(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) }.assert().isTrue()
+            withTimeout(5.seconds) { running.cancelAndJoin() }
             running
         }
         job.isCancelled.assert().isTrue()
@@ -81,10 +129,11 @@ class KafkaTopicAdminInterruptionTest {
         val entered = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
         val stuck = blockingFuture<TopicDescription>(entered, interrupted)
-        val describe = mockk<DescribeTopicsResult> {
-            every { topicNameValues() } returns mapOf("orders" to stuck)
-        }
-        val admin = mockk<Admin> { every { describeTopics(setOf("orders")) } returns describe }
+        val describe = describeTopicsResult(mapOf("orders" to stuck))
+        val admin = stubAdmin(onDescribeTopics = { topics ->
+            topics.assert().isEqualTo(setOf("orders"))
+            describe
+        })
         assertInterruptsOnCancel(entered, interrupted) {
             KafkaTopicAdmin(admin).partitions(setOf("orders"))
         }
@@ -96,10 +145,11 @@ class KafkaTopicAdminInterruptionTest {
         val entered = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
         val stuck = blockingFuture<TopicDescription>(entered, interrupted)
-        val describe = mockk<DescribeTopicsResult> {
-            every { topicNameValues() } returns mapOf("orders" to stuck)
-        }
-        val admin = mockk<Admin> { every { describeTopics(setOf("orders")) } returns describe }
+        val describe = describeTopicsResult(mapOf("orders" to stuck))
+        val admin = stubAdmin(onDescribeTopics = { topics ->
+            topics.assert().isEqualTo(setOf("orders"))
+            describe
+        })
         assertInterruptsOnCancel(entered, interrupted) {
             KafkaTopicAdmin(admin).topicId("orders")
         }
@@ -111,10 +161,8 @@ class KafkaTopicAdminInterruptionTest {
         val entered = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
         val stuck = blockingFuture<Void>(entered, interrupted)
-        val created = mockk<CreateTopicsResult> {
-            every { values() } returns mapOf("orders" to stuck)
-        }
-        val admin = mockk<Admin> { every { createTopics(any()) } returns created }
+        val created = createTopicsResult(mapOf("orders" to stuck))
+        val admin = stubAdmin(onCreateTopics = { created })
         assertInterruptsOnCancel(entered, interrupted) {
             KafkaTopicAdmin(admin).create(mapOf("orders" to 4))
         }
@@ -132,23 +180,24 @@ class KafkaTopicAdminInterruptionTest {
             emptyList()
         )
         val description = TopicDescription("orders", false, listOf(partition))
-        val describeTopics = mockk<DescribeTopicsResult> {
-            every { topicNameValues() } returns mapOf("orders" to KafkaFuture.completedFuture(description))
-        }
+        val describeTopics = describeTopicsResult(mapOf("orders" to KafkaFuture.completedFuture(description)))
         val stuckConfigs = blockingFuture<Map<ConfigResource, Config>>(entered, interrupted)
-        val describeConfigs = mockk<DescribeConfigsResult> { every { all() } returns stuckConfigs }
-        val admin = mockk<Admin> {
-            every { describeTopics(setOf("orders")) } returns describeTopics
-            every { describeConfigs(any()) } returns describeConfigs
-        }
+        val describeConfigs = describeConfigsResult(stuckConfigs)
+        val admin = stubAdmin(
+            onDescribeTopics = { topics ->
+                topics.assert().isEqualTo(setOf("orders"))
+                describeTopics
+            },
+            onDescribeConfigs = { describeConfigs },
+        )
         val durability = KafkaTransportProvider.Durability(
             replicationFactor = null,
             minInsyncReplicas = null,
             dev = false
         )
 
-        val warnings = withTimeout(1.seconds) {
-            durability.checkQuietly(timeout = 100.milliseconds) {
+        val warnings = withTimeout(5.seconds) {
+            durability.checkQuietly(timeout = 250.milliseconds) {
                 KafkaTopicAdmin(admin).durability(setOf("orders"))
             }
         }
@@ -158,6 +207,6 @@ class KafkaTopicAdminInterruptionTest {
     }
 
     private companion object {
-        const val BLOCK_MILLIS = 5_000L
+        const val BLOCK_MILLIS = 10_000L
     }
 }
