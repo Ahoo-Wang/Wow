@@ -135,6 +135,13 @@ const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
   },
 };
 
+function normalizeConfirmDecision(decision: ToolConfirmDecision): {
+  readonly allowed: boolean;
+  readonly reason?: string;
+} {
+  return typeof decision === 'boolean' ? { allowed: decision } : decision;
+}
+
 function resolveWaitPlan(
   waitName: WaitOptionName,
   defaultWait?: WaitPlan,
@@ -315,6 +322,25 @@ export function createWowCommandTool(
     ttlMs: options?.confirmationTtlMs,
     now,
   });
+
+  const checkPolicyCanExecute = async (checked: {
+    readonly service: string;
+    readonly resolved: ResolvedManifestCommand;
+    readonly aggregateId?: string;
+    readonly body: ToolJsonObject;
+  }): Promise<{ readonly allowed: boolean; readonly reason?: string }> => {
+    if (!policy.canExecute) {
+      return { allowed: true };
+    }
+    return normalizeConfirmDecision(
+      await policy.canExecute({
+        service: checked.service,
+        command: checked.resolved.fullName,
+        aggregateId: checked.aggregateId,
+        body: checked.body,
+      }),
+    );
+  };
 
   const validateAndResolve = async (
     args: ToolJsonObject,
@@ -558,15 +584,7 @@ export function createWowCommandTool(
         if (!checked.ok) {
           return { allowed: false, reason: checked.message };
         }
-        if (policy.canExecute) {
-          return await policy.canExecute({
-            service: checked.service,
-            command: checked.resolved.fullName,
-            aggregateId: checked.aggregateId,
-            body: checked.body,
-          });
-        }
-        return { allowed: true };
+        return await checkPolicyCanExecute(checked);
       } catch (error) {
         return {
           allowed: false,
@@ -579,6 +597,24 @@ export function createWowCommandTool(
       const checked = await validateAndResolve(args, ctx.signal);
       if (!checked.ok) {
         return buildCommandUnavailablePrompt(locale, checked.message);
+      }
+      if (policy.canExecute) {
+        let decision: { readonly allowed: boolean; readonly reason?: string };
+        try {
+          decision = await checkPolicyCanExecute(checked);
+        } catch (error) {
+          decision = {
+            allowed: false,
+            reason: formatClientError(error, ctx.signal).message,
+          };
+        }
+        if (!decision.allowed) {
+          return buildCommandUnavailablePrompt(
+            locale,
+            decision.reason ??
+              `Command "${checked.resolved.fullName}" is forbidden by policy.`,
+          );
+        }
       }
       const canOpenForm =
         checked.preferForm &&
@@ -660,6 +696,30 @@ export function createWowCommandTool(
           bodyFingerprint,
         );
         const snapshot = snapshots.consume(key);
+
+        if (policy.canExecute) {
+          let decision: { readonly allowed: boolean; readonly reason?: string };
+          try {
+            decision = await checkPolicyCanExecute(checked);
+          } catch (error) {
+            const formatted = formatClientError(error, ctx.signal);
+            return toToolJsonValue(
+              formatted.code === 'aborted'
+                ? formatted
+                : toolError('forbidden', formatted.message),
+            );
+          }
+          if (!decision.allowed) {
+            return toToolJsonValue(
+              toolError(
+                'forbidden',
+                decision.reason ??
+                  `Command "${checked.resolved.fullName}" is forbidden by policy.`,
+              ),
+            );
+          }
+        }
+
         if (!snapshot) {
           return toToolJsonValue(
             toolError(

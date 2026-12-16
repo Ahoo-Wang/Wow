@@ -390,8 +390,10 @@ describe('tools/descriptorValidation', () => {
       projection: { exclude: ['state.ssn'] },
     });
     expect(validateProjection({ include: ['state.ssn'] }, lookup)).toEqual({
-      ok: true,
-      projection: undefined,
+      ok: false,
+      issues: [
+        '"projection.include" has no remaining non-confidential fields after stripping confidential fields.',
+      ],
     });
 
     expect(parseModelTarget(null).ok).toBe(false);
