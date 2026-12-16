@@ -28,6 +28,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -173,7 +174,11 @@ class HandoffLog(
      * quick, and never throwing.
      */
     private val readBack: (LogEntry) -> Unit = {},
-) : EventLog by log {
+) : EventLog by log,
+    AppendConcurrency {
+    override val catchUpAppendsInFlight: Int
+        get() = (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
+
     /**
      * The one caller of [log]'s [EventLog.appendedElsewhere], and it must stay so: each round asks about the partition
      * of every open tail at once, busy or idle, since a store may answer from what it remembers of its previous answers

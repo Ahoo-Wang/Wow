@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres.query
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.postgres.PostgresStore
+import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -93,10 +94,13 @@ internal class PostgresPool(private val dataSource: DataSource, private val quer
  * The most connections this pool opens, when it says (HikariCP's `getMaximumPoolSize`, read without depending on
  * HikariCP); null for a pool that does not.
  */
-internal fun DataSource.maximumPoolSize(): Int? = try {
-    (javaClass.getMethod("getMaximumPoolSize").invoke(this) as? Int)?.takeIf { it > 0 }
-} catch (ignored: ReflectiveOperationException) {
-    null
+internal fun DataSource.maximumPoolSize(): Int? {
+    val source = PostgresTimeouts.unwrap(this)
+    return try {
+        (source.javaClass.getMethod("getMaximumPoolSize").invoke(source) as? Int)?.takeIf { it > 0 }
+    } catch (ignored: ReflectiveOperationException) {
+        null
+    }
 }
 
 /**
