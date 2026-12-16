@@ -22,7 +22,7 @@
     }
   ],
   "refs": {
-    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+    "headSha": "826f205a09f06dff6927940ddc47b9fa4e3f8dd3"
   },
   "runner": {
     "cpu": "Intel(R) Xeon(R) Platinum 8481C",
@@ -38,17 +38,17 @@
       "label": "E3 zipf",
       "status": "ok",
       "peak": {
-        "throughput": 2508.7,
+        "throughput": 2957.2,
         "concurrency": 4096,
         "top": true,
-        "generatorCores": 0.33799089621521,
+        "generatorCores": 0.40498975234180135,
         "generatorCpus": 22,
         "lowerBound": true
       },
       "sustainable": {
-        "throughput": 2200.8,
-        "concurrency": 16,
-        "p99": 22.783,
+        "throughput": 2476,
+        "concurrency": 32,
+        "p99": 76.799,
         "lowerBound": false
       }
     },
@@ -61,17 +61,17 @@
       "label": "E3 zipf",
       "status": "ok",
       "peak": {
-        "throughput": 2657.2,
-        "concurrency": 16,
+        "throughput": 2799.7,
+        "concurrency": 256,
         "top": false,
-        "generatorCores": 0.32099161993597675,
+        "generatorCores": 0.328991147539101,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 2657.2,
+        "throughput": 2707.8,
         "concurrency": 16,
-        "p99": 30.591,
+        "p99": 30.975,
         "lowerBound": false
       }
     },
@@ -84,17 +84,17 @@
       "label": "E3 zipf",
       "status": "ok",
       "peak": {
-        "throughput": 2806.4,
-        "concurrency": 4096,
-        "top": true,
-        "generatorCores": 0.3289915744270814,
+        "throughput": 2806,
+        "concurrency": 64,
+        "top": false,
+        "generatorCores": 0.35799103375656904,
         "generatorCpus": 22,
-        "lowerBound": true
+        "lowerBound": false
       },
       "sustainable": {
-        "throughput": 2685.6,
-        "concurrency": 32,
-        "p99": 82.943,
+        "throughput": 2806,
+        "concurrency": 64,
+        "p99": 166.911,
         "lowerBound": false
       }
     },
@@ -107,17 +107,17 @@
       "label": "E3 zipf",
       "status": "ok",
       "peak": {
-        "throughput": 2662,
+        "throughput": 3015.2,
         "concurrency": 4096,
         "top": true,
-        "generatorCores": 0.32799276464360844,
+        "generatorCores": 0.4079891869401816,
         "generatorCpus": 22,
         "lowerBound": true
       },
       "sustainable": {
-        "throughput": 2216.7,
-        "concurrency": 16,
-        "p99": 22.399,
+        "throughput": 2666.4,
+        "concurrency": 32,
+        "p99": 67.583,
         "lowerBound": false
       }
     }

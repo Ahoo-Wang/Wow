@@ -39,7 +39,7 @@ outline: deep
 
 **每个聚合，小事件（含索引）：**
 
-- **PostgreSQL 17**（`gcp-axon-peak-e1` 会话，构建 <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:commit -->`fdbd9dd709`<!-- /perf -->，<!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:cpu -->Xeon 8481C<!-- /perf -->）：日志中的一个事件占 <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerEvent.0 -->583<!-- /perf --> 字节（在 [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md) 完整 `cost-1` 混合负载后为 `645.8 B`，其中索引 `160.7 B`）；一个快照（原地重写）占 <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.0 -->334<!-- /perf -->–<!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.1 -->336<!-- /perf --> 字节（`gcp-axon` 均值 `335.2 B`；`gcp-capacity` `cost-1` 后 `370.7 B`）。
+- **PostgreSQL 17**（`gcp-axon-peak-e1` 会话，构建 <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:commit -->`826f205a09`<!-- /perf -->，<!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:cpu -->Xeon 8481C<!-- /perf -->）：日志中的一个事件占 <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerEvent.0 -->591<!-- /perf --> 字节（在 [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md) 完整 `cost-1` 混合负载后为 `645.8 B`，其中索引 `160.7 B`）；一个快照（原地重写）占 <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.0 -->385<!-- /perf --> 字节（`gcp-axon` 均值 `385.2 B`；`gcp-capacity` `cost-1` 后 `370.7 B`）。
 - **MongoDB 8.0.38**（WiredTiger Snappy 压缩，[gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md)）：每个事件逻辑大小 **632.4 B** / 落盘 **332.3 B**（含索引）；每个快照逻辑大小 **373.9 B** / 落盘 **220.2 B**。
 
 ### 每条命令的单位成本 {#unit-costs}
