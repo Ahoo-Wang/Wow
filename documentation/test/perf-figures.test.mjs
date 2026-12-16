@@ -133,12 +133,12 @@ test('a ratio draws each case in its A/A band, a level case hollow and a lower b
                 }
         }
         assert.equal(html.match(/>E1, sustainable</g).length, 3, "each layout labels the case, and so does the table")
-        assert.match(html, />≥ 1\.1–1\.3</)
+        assert.match(html, />≥ 1\.10–1\.30</)
         assert.equal(html.match(/perf-dot perf-series-1 perf-hollow/g).length, 4, 'the level case, in each layout')
         assert.equal(html.match(/<rect class="perf-band/g).length, 4, 'no band for a case not compared, in each layout')
         assert.match(html, />not compared: a data check failed</)
-        assert.match(html, /<td>E1, peak<\/td><td>≥ 1\.1–1\.3<\/td><td>±5\.0%<\/td><td>wow higher<\/td><td>205\.0<\/td><td>105\.0<\/td>/)
-        assert.match(html, /<td>E1, sustainable<\/td><td>1\.1–1\.3<\/td><td>±5\.0%<\/td><td>level \(within the A\/A spread\)<\/td><td>205\.0<\/td><td>105\.0<\/td>/)
+        assert.match(html, /<td>E1, peak<\/td><td>≥ 1\.10–1\.30<\/td><td>±5\.0%<\/td><td>wow higher<\/td><td>205\.0<\/td><td>105\.0<\/td>/)
+        assert.match(html, /<td>E1, sustainable<\/td><td>1\.10–1\.30<\/td><td>±5\.0%<\/td><td>level \(within the A\/A spread\)<\/td><td>205\.0<\/td><td>105\.0<\/td>/)
     } finally {
         FIGURES['m5max-axon'].rows = original
     }
@@ -235,7 +235,8 @@ test('gcp-sweep renders 1-node and 3-node multi-VM saturation panels, multi-node
     assert.match(zh, />E1（1 节点）</)
     assert.match(zh, />E3（3 节点）</)
     assert.match(zh, /<th>节点<\/th>/)
-    assert.match(zh, /GCP 独立虚拟机/)
+    assert.match(zh, /。GCP 独立虚拟机/)
+    assert.doesNotMatch(zh, /。 /)
 })
 
 test('gcp-axon renders all 10 ratio cases (including E3 Zipf) with GCP metadata in EN and ZH, with no overlapping grid lines', () => {
@@ -269,6 +270,7 @@ test('gcp-axon renders all 10 ratio cases (including E3 Zipf) with GCP metadata 
                 machines: {load: 'c3-highcpu-22', app: 'c3-standard-8', store: 'c3-standard-8-lssd'},
                 storage: 'Local NVMe SSD',
                 vpcRttMs: 0.23,
+                pool: 10,
             },
             figures: [
                 ratio('gcp-axon-peak-e1', 'e1', 'E1', 'uniform', 'peak', 5.8, 6.1),
@@ -297,9 +299,18 @@ test('gcp-axon renders all 10 ratio cases (including E3 Zipf) with GCP metadata 
         assert.match(html, /Xeon 8481C/)
         assert.match(html, /VPC RTT 0\.23 ms/)
         assert.equal(html.match(/<tr><td>/g).length, 10)
-        assert.match(html, />~0\.89–1</)
+        assert.match(html, />~0\.89–1\.00</)
         assert.match(html, />0\.82–0\.83</)
         assert.match(html, /<td>axon higher<\/td>/)
+        if (locale === 'en') {
+            assert.match(html, /pool 10 unless labeled pool 32\.<\/figcaption>/)
+        } else {
+            assert.match(html, /<td>E1，Zipf 键，峰值<\/td>/)
+            assert.doesNotMatch(html, /，Zipf 键, 峰值/)
+            assert.match(html, /。GCP 独立虚拟机/)
+            assert.doesNotMatch(html, /。 /)
+            assert.match(html, /除标明连接池 32 外均为连接池 10。<\/figcaption>/)
+        }
         for (const layout of html.match(/<svg class="perf-chart perf-(?:wide|narrow)"[\s\S]*?<\/svg>/g)) {
             const narrow = layout.includes('perf-narrow')
             const texts = [

@@ -6,7 +6,7 @@ Measured on 2026-12-16 on dedicated GCP C3 virtual machines (`T4` topology: `1×
 
 - **Strict W A A W ordering:** every case ran fresh PostgreSQL 17 containers in alternating `w1 → a1 → a2 → w2` order (28 saturation sweeps, 16 open-loop runs, 8 `inspect.sql` checks, 36 startup records).
 - **Identical runtime & client settings:** JDK `25.0.5.1+2`, `-Xms4g -Xmx4g -XX:+UseG1GC`, 100,000 seeded and primed accounts, 10 s command timeout, symmetric `--http-clients=24` on both arms, PostgreSQL `synchronous_commit=on`, `full_page_writes=on`, `fsync=on`.
-- **Fair configuration:** Wow ran with `--wow.transport=none` (`--no-bus`, since Axon publishes no Kafka events) and verified direct Reactor Netty `FastCommandHandler` ingress across all 19 Wow launches; Axon 4.13.2 (`axon-bom` 4.13.3, Spring Boot 3.5.16) ran with JDBC event & token stores, a 16-segment tracking processor, strong-reference `BoundedCache`, and snapshotting every 100 events. Both used Spring Boot's default `pool=10`, plus dedicated `pool=32` runs.
+- **Fair configuration:** Wow ran with `--wow.transport=none` (`--no-bus`, since Axon publishes no Kafka events) and verified direct Reactor Netty `FastCommandHandler` ingress across all 19 Wow launches (the 18 measured `w1`/`w2` sessions—yielding 36 startup records across both arms—plus the initial cluster-up activation check); Axon 4.13.2 (`axon-bom` 4.13.3, Spring Boot 3.5.16) ran with JDBC event & token stores, a 16-segment tracking processor, strong-reference `BoundedCache`, and snapshotting every 100 events. Both used Spring Boot's default `pool=10`, plus dedicated `pool=32` runs.
 - **Correctness:** `inspect.sql` verified exact balance and event conservation on all 8 open-loop sessions (`Prepared == AmountLocked == AmountEntered == Confirmed`, `AccountOpened == 100,000`; exact `1,034,001` events across all four `same-rate` sessions, with `0` failed requests across all 16 open-loop runs).
 
 ## 1. Saturation Sweeps (W A A W, `1..4,096`)
@@ -21,7 +21,7 @@ Measured on 2026-12-16 on dedicated GCP C3 virtual machines (`T4` topology: `1×
 | E1 hot (1-key) | 10 | 29,128.8 / 29,918.6/s | 4,724.8 / 4,605.9/s | **≥ 6.17–6.50×** | ±2.7% | wow higher | **3.35–3.43×** |
 | E3 Zipf | 10 | 2,957.2 / 3,015.2/s | 2,799.7 / 2,806.0/s | **≥ 1.05–1.08×** | ±2.0% | wow higher | **0.88–0.98×** (level) |
 
-*Reference row — Wow with Kafka publishing enabled ([`gcp-snapshot`](gcp-snapshot.md)):* on the same Wave 5 commit `826f205a09` (`T2-Scale` 1N, `pool=32`, 22-vCPU `c3-standard-22-lssd` store), Wow reaches **50,259.2/s** E1 and **17,484.6/s** E3 with Kafka publishing enabled (differing only in store VM size `22-vCPU` vs `8-vCPU` and Kafka transport). On the earlier `fdbd9dd709` baseline (`T1` 8-vCPU PG 17 + Kafka): `pool=10` E1 **16,642–17,375/s**, E3 **6,461–6,601/s**; `pool=32` E1 **19,973–20,135/s**, E3 **6,670–6,789/s**.
+*Reference row — Wow with Kafka publishing enabled ([`gcp-snapshot`](gcp-snapshot.md)):* on the same Wave 5 commit `826f205a09` against the same 8-vCPU `c3-standard-8-lssd` PostgreSQL 17 store + KRaft Kafka, single-node Wow reaches **28,784.5/s** E1 and **8,685.9/s** E3 at `pool=10`, and **47,871.0/s** E1 and **16,650.5/s** E3 at `pool=32`; against the 22-vCPU `c3-standard-22-lssd` store (`T2-Scale` 1N, `pool=32`, Kafka enabled), it reaches **50,259.2/s** E1 and **17,484.6/s** E3.
 
 ## 2. Open-Loop `same-rate` and `own-share` (`pool=10`, 45 s Measured)
 

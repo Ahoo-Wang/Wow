@@ -29,4 +29,4 @@ With 3 dedicated-VM Wow nodes serving round-robin traffic (45 s measured after 1
 | MongoDB 8.0.38 | E1 write | 2,000/s | 90,000 | **0, 0** (100% ok) | 2.30–2.37 ms | 577.5–794.6 ms | 1,122.3–1,310.7 ms |
 | MongoDB 8.0.38 | E3 saga | 750/s | 33,750 | **1, 0** (99.997% ok) | 5.09 ms | 577.5–2,719.7 ms | 1,212.4–3,833.9 ms |
 
-Unlike earlier pre-fix builds on MongoDB that saw 1–15 timed-out saga waits per round, current HEAD (`fdbd9dd709`) recorded **zero timed-out saga waits** on both PostgreSQL and MongoDB across light and production rates (the three single-request failures at 750–3,000/s were `EOFException`s on the closing socket of the stopped node).
+Unlike earlier pre-fix builds on MongoDB that saw 1–15 timed-out saga waits per round, the measured build (`fdbd9dd709`) recorded **zero timed-out saga waits** on both PostgreSQL and MongoDB across light and production rates (the three single-request failures at 750–3,000/s were `EOFException`s on the closing socket of the stopped node).

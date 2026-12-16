@@ -35,7 +35,7 @@ const WORDS = {
       leases: {
         fix: 'fix',
         base: 'before the fix',
-        head: 'current build',
+        head: 'build',
         current: 'current build',
       },
       handover: {
@@ -43,7 +43,7 @@ const WORDS = {
         fix: 'first fix',
         6412: 'first fix',
         patch: 'the code that ships',
-        head: 'current build',
+        head: 'build',
         current: 'current build',
       },
     },
@@ -86,7 +86,7 @@ const WORDS = {
       leases: {
         fix: '修复',
         base: '修复之前',
-        head: '当前构建',
+        head: '构建',
         current: '当前构建',
       },
       handover: {
@@ -94,7 +94,7 @@ const WORDS = {
         fix: '第一次修复',
         6412: '第一次修复',
         patch: '发布的代码',
-        head: '当前构建',
+        head: '构建',
         current: '当前构建',
       },
     },
