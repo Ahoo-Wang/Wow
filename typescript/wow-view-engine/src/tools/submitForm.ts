@@ -14,6 +14,7 @@
 import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,
+  ToolJsonValue,
   ToolSchemaObject,
   WowTool,
   WowToolErrorCode,
@@ -24,13 +25,23 @@ import type {
   FormToolHandle,
   ViewToolRegistry,
 } from './types.js';
-import { isSensitiveFormField } from './redact.js';
+import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
+import {
+  isSensitiveFormField,
+  isSensitiveKeyName,
+  REDACTED_VALUE,
+} from './redact.js';
 import {
   ConfirmationSnapshotStore,
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
-import { toolError, toToolJsonObject, truncateText } from './text.js';
+import {
+  toolError,
+  toToolJson,
+  toToolJsonObject,
+  truncateText,
+} from './text.js';
 import {
   buildFormSubmitConfirmationPrompt,
   buildFormUnavailableConfirmationPrompt,
@@ -62,6 +73,7 @@ export interface SubmitFormDeps {
   readonly policy: FormSubmitPolicy;
   readonly now?: () => number;
   readonly locale?: ToolLocale;
+  readonly maxOutputBytes?: number;
 }
 
 interface PendingSubmitSnapshot {
@@ -263,10 +275,30 @@ function buildConfirmationLines(
   return lines;
 }
 
+function redactSensitiveJson(value: ToolJsonValue): ToolJsonValue {
+  if (Array.isArray(value)) {
+    const items = value as readonly ToolJsonValue[];
+    return items.map(item => redactSensitiveJson(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, ToolJsonValue> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (isSensitiveKeyName(key)) {
+        out[key] = entry === null || entry === '' ? null : REDACTED_VALUE;
+      } else {
+        out[key] = redactSensitiveJson(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 /** Creates the fail-closed `form_submit` write tool with static confirmation and anti-TOCTOU snapshot validation. */
 export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
   const now = deps.now ?? Date.now;
   const locale: ToolLocale = deps.locale ?? 'en';
+  const maxBytes = deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const snapshots = new ConfirmationSnapshotStore<PendingSubmitSnapshot>({
     now,
   });
@@ -357,13 +389,11 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
 
       const explicitFormId =
         typeof args.formId === 'string' ? args.formId : undefined;
-      const fallbackKey = explicitFormId
-        ? stableFingerprint({ formId: explicitFormId })
-        : undefined;
       const callKey = snapshotKeyOf(ctx);
-      const frozen =
-        (callKey ? snapshots.take(callKey) : undefined) ??
-        (fallbackKey ? snapshots.take(fallbackKey) : undefined);
+      let frozen = callKey ? snapshots.take(callKey) : undefined;
+      if (!frozen && explicitFormId) {
+        frozen = snapshots.take(stableFingerprint({ formId: explicitFormId }));
+      }
 
       const formId = explicitFormId ?? frozen?.formId;
       const resolved = deps.registry.resolveForm(formId);
@@ -383,6 +413,11 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       }
 
       const currentSnap = gate.snapshot;
+      if (!frozen && !explicitFormId) {
+        frozen = snapshots.take(
+          stableFingerprint({ formId: currentSnap.formId }),
+        );
+      }
       const currentFingerprint = computeFormFingerprint(currentSnap);
       if (
         !frozen ||
@@ -416,7 +451,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         });
       }
 
-      return toToolJsonObject({
+      const payload = toToolJsonObject({
         ok: true,
         formId: currentSnap.formId,
         ...(result.commandId !== undefined
@@ -426,8 +461,16 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
           ? { aggregateId: result.aggregateId }
           : {}),
         ...(result.message !== undefined ? { message: result.message } : {}),
-        ...(result.data !== undefined ? { data: result.data } : {}),
+        ...(result.data !== undefined
+          ? { data: redactSensitiveJson(toToolJson(result.data)) }
+          : {}),
       });
+      return applyOutputBudget(payload, maxBytes, [
+        current =>
+          current.data === undefined
+            ? null
+            : { ...current, data: '[truncated]' },
+      ]);
     },
   };
 }

@@ -470,8 +470,8 @@ describe('field_lookup_values coverage', () => {
     )) as ToolJsonObject;
     expect(allStatic.ok).toBe(true);
     expect(allStatic.mode).toBe('static_options');
-    expect(allStatic.complete).toBe(true);
-    expect(allStatic.values).toEqual([
+    expect(allStatic.nextCursor).toBeNull();
+    expect(allStatic.items).toEqual([
       { value: 'EAST', label: 'Eastern Region' },
       { value: 'WEST', label: 'Western Hub' },
     ]);
@@ -481,16 +481,14 @@ describe('field_lookup_values coverage', () => {
       { field: 'regionCode', mode: 'value_candidates', query: 'eastern' },
       callCtx(),
     )) as ToolJsonObject;
-    expect(byLabel.values).toEqual([
-      { value: 'EAST', label: 'Eastern Region' },
-    ]);
+    expect(byLabel.items).toEqual([{ value: 'EAST', label: 'Eastern Region' }]);
 
     // Query matching option value when label differs
     const byValue = (await lookup.execute(
       { field: 'regionCode', mode: 'value_candidates', query: 'north' },
       callCtx(),
     )) as ToolJsonObject;
-    expect(byValue.values).toEqual([{ value: 'NORTH', label: 'Northern Hub' }]);
+    expect(byValue.items).toEqual([{ value: 'NORTH', label: 'Northern Hub' }]);
 
     // Query matching only value (label doesn't contain 'west' if we test 'east' vs value)
     // Add exact value-only match via status enum where value is 'PAID' and label is 'Paid'
@@ -498,7 +496,7 @@ describe('field_lookup_values coverage', () => {
       { field: 'regionCode', mode: 'value_candidates', query: 'zzzz' },
       callCtx(),
     )) as ToolJsonObject;
-    expect(noMatch.values).toEqual([]);
+    expect(noMatch.items).toEqual([]);
 
     // Field with neither valueCandidates nor static options (number field) -> unsupported
     const unsupported = (await lookup.execute(
@@ -577,6 +575,7 @@ describe('field_lookup_values coverage', () => {
     expect(panelLookup.ok).toBe(true);
     expect(panelLookup.source).toBe('surface');
     expect(panelLookup.mode).toBe('static_options');
-    expect((panelLookup.values as unknown[]).length).toBe(3);
+    expect(panelLookup.nextCursor).toBeNull();
+    expect((panelLookup.items as unknown[]).length).toBe(3);
   });
 });

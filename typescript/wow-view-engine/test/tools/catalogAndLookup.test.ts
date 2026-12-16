@@ -63,6 +63,14 @@ describe('catalog_discover and field_lookup_values', () => {
           reference: { contextName: 'crm', aggregateName: 'customer' },
           sensitivity: { level: 'pii', comparable: false },
         },
+        {
+          name: 'accountId',
+          label: 'Account',
+          kind: 'reference',
+          remote: 'customers',
+          description: 'Owning account',
+          reference: { contextName: 'crm', aggregateName: 'account' },
+        },
       ],
     });
     const dashDef = {
@@ -241,9 +249,17 @@ describe('catalog_discover and field_lookup_values', () => {
       runtime: rt,
     });
 
-    // remote_options
-    const remoteRes = (await lookup.execute(
+    // sensitive field is blocked from field_lookup_values
+    const sensitiveRes = (await lookup.execute(
       { field: 'customerId', query: 'acme' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(sensitiveRes.ok).toBe(false);
+    expect(sensitiveRes.code).toBe('forbidden');
+
+    // remote_options on non-sensitive reference field
+    const remoteRes = (await lookup.execute(
+      { field: 'accountId', query: 'acme' },
       callCtx(),
     )) as ToolJsonObject;
     expect(remoteRes.ok).toBe(true);
@@ -252,7 +268,7 @@ describe('catalog_discover and field_lookup_values', () => {
 
     // resolve_ids
     const resolvedIds = (await lookup.execute(
-      { field: 'customerId', mode: 'resolve_ids', ids: ['c1', 'c2'] },
+      { field: 'accountId', mode: 'resolve_ids', ids: ['c1', 'c2'] },
       callCtx(),
     )) as ToolJsonObject;
     expect(resolvedIds.ok).toBe(true);
