@@ -186,7 +186,7 @@ class DatasetBinderTest {
             joins = listOf(DEFINITION.joins[0], DatasetJoin("r", listOf(DatasetJoinKey("o.region", "o.region")))),
         )
         problems(crossed).assert().contains("The join of r reads o.region before o is joined.")
-        val path = DEFINITION.copy(
+        val undeclaredPath = DEFINITION.copy(
             joins = listOf(
                 DatasetJoin(
                     "m",
@@ -195,9 +195,8 @@ class DatasetBinderTest {
                 DEFINITION.joins[1],
             ),
         )
-        problems(
-            path
-        ).assert().containsExactly("The join of m keys on o.member_id = m.state.id: a key is a whole column.")
+        problems(undeclaredPath).assert()
+            .containsExactly("The join of m reads m.state.id: state.id is not declared by the schema of shop.member.")
         val expression = DEFINITION.copy(
             joins = listOf(DEFINITION.joins[0], DatasetJoin("r", listOf(DatasetJoinKey("lower(o.region)", "r.code")))),
         )

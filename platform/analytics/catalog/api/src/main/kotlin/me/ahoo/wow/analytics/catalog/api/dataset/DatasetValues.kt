@@ -215,7 +215,7 @@ enum class JoinAccessMode {
 }
 
 /**
- * Brings the source [alias] in, matched by [on]: each key pairs a column of the sources before it ([DatasetJoinKey.left])
+ * Brings the source [alias] in, matched by [on]: each key pairs a value of the sources before it ([DatasetJoinKey.left])
  * with one of [alias] ([DatasetJoinKey.right]).
  */
 data class DatasetJoin(
@@ -226,7 +226,10 @@ data class DatasetJoin(
     val allowUnmatched: Boolean = true,
 )
 
-/** One key of a join: the [left] column (`<alias>.<column>` of a source joined before) equals the [right] one. */
+/**
+ * One key of a join: the [left] value (`<alias>.<column>[.<path>]` of a source joined before) equals the [right] one
+ * (`<alias>.<column>[.<path>]` of the joined source).
+ */
 data class DatasetJoinKey(val left: String, val right: String)
 
 /**
