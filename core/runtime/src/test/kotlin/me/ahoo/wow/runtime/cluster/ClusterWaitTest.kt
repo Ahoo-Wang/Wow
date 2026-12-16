@@ -52,7 +52,8 @@ class ClusterWaitTest {
         val (one, two) = cluster.start("node-1", "node-2")
         cluster.awaitStable()
         val names = cluster.running.map { it.name }
-        val id = (0 until 64).map { "acc-$it" }.first { Hrw.owner(cluster.partitionOf(it), names) == two.name }
+        val id = (0 until 64).map { "acc-$it" }
+            .first { Hrw.owner(cluster.partitionOf(it), names, cluster.partitions) == two.name }
         return Triple(one, two, id)
     }
 
@@ -105,7 +106,11 @@ class ClusterWaitTest {
         // its own partition, as an admitted command does (G32).
         val names = cluster.running.map { it.name }
         derived.forEach { derivedId ->
-            val owner = Hrw.owner(cluster.partitionOf("$id-d-${derivedId.substringAfterLast('-')}"), names)
+            val owner = Hrw.owner(
+                cluster.partitionOf("$id-d-${derivedId.substringAfterLast('-')}"),
+                names,
+                cluster.partitions,
+            )
             cluster.node(owner!!).decided.assert().describedAs(derivedId).contains(derivedId)
             cluster.nodes.values.filter { it.name != owner }.forEach { it.decided.assert().doesNotContain(derivedId) }
         }
@@ -120,8 +125,8 @@ class ClusterWaitTest {
             val names = cluster.running.map { it.name }
             // A deposit node-1 owns, whose saga derives a deposit node-2 owns (G32).
             val id = (0 until 256).map { "acc-$it" }.first {
-                Hrw.owner(cluster.partitionOf(it), names) == one.name &&
-                    Hrw.owner(cluster.partitionOf("$it-d-1"), names) == two.name
+                Hrw.owner(cluster.partitionOf(it), names, cluster.partitions) == one.name &&
+                    Hrw.owner(cluster.partitionOf("$it-d-1"), names, cluster.partitions) == two.name
             }
             cluster.derives[id] = 1
             val command = one.command(id, wait = WaitPlan.of(Hop.handled(SAGA), Hop.committed()))

@@ -148,11 +148,14 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     }
 
     /** An order whose log partition `sales-1` holds, and whose receipts partition the other node holds, or `sales-1`. */
-    private suspend fun orderOf(receiptsElsewhere: Boolean): AggregateRef =
-        generateSequence(0) { it + 1 }.map { ORDER.ref(TENANT, "o-$it") }.first { ref ->
-            Hrw.owner(Partitioner.partitionOf(ref, PARTITIONS), names) == "sales-1" &&
-                (Hrw.owner(topics.partitionOf(RECEIPTS, ref.toString()), names) != "sales-1") == receiptsElsewhere
+    private suspend fun orderOf(receiptsElsewhere: Boolean): AggregateRef {
+        val receiptsPartitions = topics.partitions(RECEIPTS).size
+        return generateSequence(0) { it + 1 }.map { ORDER.ref(TENANT, "o-$it") }.first { ref ->
+            Hrw.owner(Partitioner.partitionOf(ref, PARTITIONS), names, PARTITIONS) == "sales-1" &&
+                (Hrw.owner(topics.partitionOf(RECEIPTS, ref.toString()), names, receiptsPartitions) != "sales-1") ==
+                receiptsElsewhere
         }
+    }
 
     private suspend fun parked(order: AggregateRef): ParkedAggregate? = inner.parked(SAGA_SUBSCRIPTION, order)
 

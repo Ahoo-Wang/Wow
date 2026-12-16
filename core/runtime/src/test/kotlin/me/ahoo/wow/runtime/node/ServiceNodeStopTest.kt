@@ -142,7 +142,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             one.context(BANK).ownership.routes.owners.mapValues { it.value.node } == Hrw.assignment(names, 16)
         }
         val id = (0 until 64).map { "acc-$it" }.first {
-            Hrw.owner(Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), 16), names) == "node-2"
+            Hrw.owner(Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), 16), names, 16) == "node-2"
         }
         replyGate = CompletableDeferred()
 

@@ -194,7 +194,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             val hashed = topics.partitionOf(topic, ref.toString())
             val other = "node-2"
             val here = generateSequence(1) { it + 1 }.map { "node-a$it" }.first {
-                Hrw.owner(hashed, listOf(it, other)) == other && Hrw.owner(1 - hashed, listOf(it, other)) == it
+                Hrw.owner(hashed, listOf(it, other), LOG) == other && Hrw.owner(1 - hashed, listOf(it, other), LOG) == it
             }
             val asked = reading(topic, node = here)
             reading(topic, node = other)

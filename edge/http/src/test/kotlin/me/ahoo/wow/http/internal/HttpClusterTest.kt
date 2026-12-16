@@ -258,7 +258,7 @@ class HttpCluster(forwardTimeout: Duration) : AutoCloseable {
             }
         }
         val id = (0 until 64).map { "acc-$it" }
-            .first { Hrw.owner(Partitioner.partitionOf(ref(it), partitions), names) == two.name }
+            .first { Hrw.owner(Partitioner.partitionOf(ref(it), partitions), names, partitions) == two.name }
         return Triple(one, two, id)
     }
 

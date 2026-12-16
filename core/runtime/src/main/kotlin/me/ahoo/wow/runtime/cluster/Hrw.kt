@@ -17,40 +17,122 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.log.Partitioner
 
 /**
- * Highest random weight (rendezvous) assignment of partitions to nodes: `owner(p) = argmax
- * weight(node, p)`. Every node computes the same assignment from the same member list without a leader, and a change
- * of members moves only the partitions the joining node wins or the leaving node held, about P/N of them.
+ * Bounded-load highest random weight (rendezvous) assignment of partitions to nodes. Every node computes the same
+ * assignment from the same member set without a leader, balancing partitions so every node holds within one of an
+ * equal share (`max - min <= 1`), while keeping churn near `P / N` when a member joins or leaves.
  *
  * The weight is part of the cluster protocol, so nodes of adjacent versions agree: the 64-bit FNV-1a hash the
  * log partitions by ([Partitioner.hash]) of `node/partition`, finished with MurmurHash3's 64-bit mixer
- * ([Partitioner.mix]) so that keys differing only in their last characters still spread over all bits. Weights compare
- * as unsigned numbers; a tie goes to the smaller node id.
+ * ([Partitioner.mix]) so that keys differing only in their last characters still spread over all bits.
+ *
+ * Assignment (`B-exact`, global max-weight greedy):
+ * 1. Deduplicate and sort `nodes` (`N` distinct members). Give each node a base cap `P / N`; rank the sorted nodes by
+ *    `Partitioner.mix(Partitioner.hash(node))` unsigned descending (tie-breaking on smaller node id) and give the top
+ *    `P % N` nodes `base + 1`.
+ * 2. Sort all `P * N` `(weight(node, partition), node, partition)` candidates by `(weight unsigned descending,
+ *    node ascending, partition ascending)` and greedily assign each unassigned partition to the first node still below
+ *    its cap until all `P` partitions are assigned.
  */
 @InternalWowApi
 object Hrw {
     /** The weight of [node] for [partition]. */
     fun weight(node: String, partition: Int): Long = Partitioner.mix(Partitioner.hash("$node/$partition"))
 
-    /** The owner of [partition] among [nodes], or null when there is none. */
-    fun owner(partition: Int, nodes: Collection<String>): String? {
-        var best: String? = null
-        var bestWeight = 0L
-        for (node in nodes) {
-            val weight = weight(node, partition)
-            val order = if (best == null) 1 else java.lang.Long.compareUnsigned(weight, bestWeight)
-            if (order > 0 || (order == 0 && node < best!!)) {
-                best = node
-                bestWeight = weight
-            }
+    /** The owner of [partition] among [partitions] when [nodes] are the members, or null when none applies. */
+    fun owner(partition: Int, nodes: Collection<String>, partitions: Int): String? {
+        if (partition !in 0 until partitions || nodes.isEmpty()) {
+            return null
         }
-        return best
+        return assign(nodes, partitions)[partition]
     }
 
     /** The partitions among [partitions] that [node] owns when [nodes] are the members. */
-    fun partitionsOf(node: String, nodes: Collection<String>, partitions: Int): Set<Int> =
-        (0 until partitions).filterTo(LinkedHashSet()) { owner(it, nodes) == node }
+    fun partitionsOf(node: String, nodes: Collection<String>, partitions: Int): Set<Int> {
+        val owners = assign(nodes, partitions)
+        return buildSet {
+            for (partition in owners.indices) {
+                if (owners[partition] == node) {
+                    add(partition)
+                }
+            }
+        }
+    }
 
     /** The owner of every partition among [partitions] when [nodes] are the members. */
-    fun assignment(nodes: Collection<String>, partitions: Int): Map<Int, String> =
-        (0 until partitions).mapNotNull { partition -> owner(partition, nodes)?.let { partition to it } }.toMap()
+    fun assignment(nodes: Collection<String>, partitions: Int): Map<Int, String> {
+        val owners = assign(nodes, partitions)
+        if (owners.isEmpty()) {
+            return emptyMap()
+        }
+        return LinkedHashMap<Int, String>(owners.size).apply {
+            for (partition in owners.indices) {
+                put(partition, owners[partition])
+            }
+        }
+    }
+
+    private fun assign(nodes: Collection<String>, partitions: Int): Array<String> {
+        if (nodes.isEmpty() || partitions <= 0) {
+            return emptyArray()
+        }
+        val sorted = nodes.distinct().sorted()
+        val nodeCount = sorted.size
+        if (nodeCount == 1) {
+            val only = sorted[0]
+            return Array(partitions) { only }
+        }
+        val caps = capsOf(sorted, partitions)
+        val candidates = Array(partitions * nodeCount) { index ->
+            val nodeIndex = index / partitions
+            val partition = index % partitions
+            Candidate(weight(sorted[nodeIndex], partition), nodeIndex, partition)
+        }
+        candidates.sort()
+        val loads = IntArray(nodeCount)
+        val owners = arrayOfNulls<String>(partitions)
+        var assigned = 0
+        for (candidate in candidates) {
+            val partition = candidate.partition
+            val nodeIndex = candidate.nodeIndex
+            if (owners[partition] == null && loads[nodeIndex] < caps[nodeIndex]) {
+                owners[partition] = sorted[nodeIndex]
+                loads[nodeIndex]++
+                assigned++
+                if (assigned == partitions) {
+                    break
+                }
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        return owners as Array<String>
+    }
+
+    private fun capsOf(sorted: List<String>, partitions: Int): IntArray {
+        val nodeCount = sorted.size
+        val base = partitions / nodeCount
+        val remainder = partitions % nodeCount
+        val caps = IntArray(nodeCount) { base }
+        if (remainder > 0) {
+            val nodeHashes = LongArray(nodeCount) { Partitioner.mix(Partitioner.hash(sorted[it])) }
+            val ranked = Array(nodeCount) { it }
+            ranked.sortWith { a, b ->
+                val order = java.lang.Long.compareUnsigned(nodeHashes[b], nodeHashes[a])
+                if (order != 0) order else a.compareTo(b)
+            }
+            for (i in 0 until remainder) {
+                caps[ranked[i]] = base + 1
+            }
+        }
+        return caps
+    }
+
+    private class Candidate(val weight: Long, val nodeIndex: Int, val partition: Int) : Comparable<Candidate> {
+        override fun compareTo(other: Candidate): Int {
+            val weightOrder = java.lang.Long.compareUnsigned(other.weight, weight)
+            if (weightOrder != 0) return weightOrder
+            val nodeOrder = nodeIndex.compareTo(other.nodeIndex)
+            if (nodeOrder != 0) return nodeOrder
+            return partition.compareTo(other.partition)
+        }
+    }
 }

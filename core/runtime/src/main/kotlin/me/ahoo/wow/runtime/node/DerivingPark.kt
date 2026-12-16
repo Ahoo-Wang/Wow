@@ -245,7 +245,7 @@ internal class DerivingPark(
 
     private fun hrwOwnerOf(partition: Int): Member? {
         val members = context.ownership.routes.members
-        val owner = Hrw.owner(partition, members.map { it.node }) ?: return null
+        val owner = Hrw.owner(partition, members.map { it.node }, context.ownership.partitions) ?: return null
         return members.firstOrNull { it.node == owner && it.node != context.ownership.node }
     }
 

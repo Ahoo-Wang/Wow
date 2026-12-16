@@ -82,22 +82,27 @@ class ClusterTest : ClusterTestCase() {
     }
 
     @Test
-    fun `a joining node takes about P over N partitions, and only from their owners`(): Unit = runBlocking {
-        cluster.close()
-        cluster = TestCluster(partitions = 32)
-        cluster.start("node-1", "node-2")
-        cluster.awaitStable()
-        val before = cluster.owners()
-        cluster.start("node-3")
-        cluster.awaitStable()
-        val after = cluster.owners()
-        val moved = (0 until 32).filter { before[it] != after[it] }
-        moved.forEach { after[it].assert().isEqualTo("node-3") }
-        moved.toSet().assert().isEqualTo(Hrw.partitionsOf("node-3", listOf("node-1", "node-2", "node-3"), 32))
-        moved.size.assert().isBetween(32 / 3 / 2, 32 / 3 * 2)
-        // Each moved partition was handed off: released by its old owner before the new one acquired it.
-        moved.forEach { cluster.events.assert().contains("release $it ${before[it]}") }
-    }
+    fun `a joining node balances partitions within one with bounded rebalance moves cleanly released`(): Unit =
+        runBlocking {
+            cluster.close()
+            cluster = TestCluster(partitions = 32)
+            cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val before = cluster.owners()
+            cluster.start("node-3")
+            cluster.awaitStable()
+            val after = cluster.owners()
+            val nodes = listOf("node-1", "node-2", "node-3")
+            val shares = nodes.map { node -> after.values.count { it == node } }
+            (shares.max() - shares.min()).assert().isLessThanOrEqualTo(1)
+            val taken = Hrw.partitionsOf("node-3", nodes, 32)
+            taken.size.assert().isEqualTo(11)
+            val moved = (0 until 32).filter { before[it] != after[it] }
+            moved.toSet().assert().containsAll(taken)
+            moved.size.assert().isBetween(taken.size, 32 / 3 * 2)
+            // Each moved partition (including any bounded rebalance move) was handed off cleanly by its old owner.
+            moved.forEach { cluster.events.assert().contains("release $it ${before[it]}") }
+        }
 
     @Test
     fun `a graceful leave hands off in order - stop accepting, drain, save checkpoints, release`(): Unit =
@@ -117,7 +122,7 @@ class ClusterTest : ClusterTestCase() {
             val leaving = async(Dispatchers.Default) { three.leave() }
 
             eventually { !three.ownership.accepts(partition) }
-            val next = cluster.node(Hrw.owner(partition, listOf("node-1", "node-2"))!!)
+            val next = cluster.node(Hrw.owner(partition, listOf("node-1", "node-2"), cluster.partitions)!!)
             eventually { partition in next.ownership.target }
             // Stopped accepting: a new command for the partition goes to the next owner, even through node-3.
             three.hold = null

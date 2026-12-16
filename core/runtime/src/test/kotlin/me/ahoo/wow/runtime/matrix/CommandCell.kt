@@ -128,7 +128,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
     }
 
     private fun owner(cluster: TestCluster, id: String): String =
-        Hrw.owner(cluster.partitionOf(id), cluster.running.map { it.name })!!
+        Hrw.owner(cluster.partitionOf(id), cluster.running.map { it.name }, cluster.partitions)!!
 
     private fun commandOf(id: String, sent: Sent): Command<Any> =
         Command("c-$id", "r-$id", TestNode.ref(id), sent.body, wait = WaitPlan.COMMITTED)

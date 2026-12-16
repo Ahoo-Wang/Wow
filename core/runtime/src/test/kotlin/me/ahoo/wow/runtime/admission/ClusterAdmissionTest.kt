@@ -88,7 +88,7 @@ class ClusterAdmissionTest {
             val (one, two) = cluster.start("node-1", "node-2")
             cluster.awaitStable()
             val id = (0 until 64).map { "acc-$it" }
-                .first { Hrw.owner(cluster.partitionOf(it), listOf("node-1", "node-2")) == "node-2" }
+                .first { Hrw.owner(cluster.partitionOf(it), listOf("node-1", "node-2"), cluster.partitions) == "node-2" }
             val alice = Caller("t", Scope("alice"), subject = "alice")
 
             val result = gateway(one).execute(request(id, alice))
@@ -121,7 +121,7 @@ class ClusterAdmissionTest {
                 val (one, two) = stalling.start("node-1", "node-2")
                 stalling.awaitStable()
                 val id = (0 until 64).map { "acc-$it" }
-                    .first { Hrw.owner(stalling.partitionOf(it), listOf("node-1", "node-2")) == "node-2" }
+                    .first { Hrw.owner(stalling.partitionOf(it), listOf("node-1", "node-2"), stalling.partitions) == "node-2" }
                 val alice = Caller("t", Scope("alice"), subject = "alice")
 
                 clock.stall()

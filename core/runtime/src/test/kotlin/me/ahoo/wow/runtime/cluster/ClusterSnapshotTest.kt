@@ -50,7 +50,8 @@ class ClusterSnapshotTest {
         val (one, two) = cluster.start("node-1", "node-2")
         cluster.awaitStable()
         val names = cluster.running.map { it.name }
-        val id = (0 until 64).map { "acc-$it" }.first { Hrw.owner(cluster.partitionOf(it), names) == two.name }
+        val id = (0 until 64).map { "acc-$it" }
+            .first { Hrw.owner(cluster.partitionOf(it), names, cluster.partitions) == two.name }
 
         val first = one.deposit(id, wait = WaitPlan.SNAPSHOT)
         first.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)

@@ -150,7 +150,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             // Two nodes, the one that sees the growth first owning the added partition 3 among both.
             val slowNode = "node-slow"
             val fastNode = generateSequence(1) { it + 1 }.map { "node-$it" }
-                .first { Hrw.owner(PARTITIONS - 1, listOf(it, slowNode)) == it }
+                .first { Hrw.owner(PARTITIONS - 1, listOf(it, slowNode), PARTITIONS) == it }
             val shown = object : PartitionedSource by topics {
                 @Volatile
                 var grown = false
