@@ -21,7 +21,6 @@ import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
@@ -62,7 +61,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
 
-@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
+@OptIn(InternalWowApi::class, WowSpi::class)
 class DatasetAccessSourcesPolicyTest {
     private data class OrderState(val id: String)
     private data class CustomerState(val id: String)

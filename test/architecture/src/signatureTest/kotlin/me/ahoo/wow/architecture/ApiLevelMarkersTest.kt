@@ -33,24 +33,34 @@ class ApiLevelMarkersTest {
             .canonicalFile
 
     @Test
-    fun `JavaRowQueries aggregate methods should be public without ExperimentalWowApi`() {
+    fun `JavaRowQueries and dataset client declarations should be public without ExperimentalWowApi`() {
         val methods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaRowQueries")
         methods.getValue("aggregate").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
         methods.getValue("aggregateAsync").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
         val modelMethods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaQueryModels")
-        modelMethods.getValue("datasets").assert().contains(EXPERIMENTAL)
-        classAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaDatasetQueries")
-            .assert().contains(EXPERIMENTAL)
+        modelMethods.getValue("datasets").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        listOf(
+            "me/ahoo/wow/client/java/JavaDatasetQueries",
+            "me/ahoo/wow/client/DatasetDirectory",
+            "me/ahoo/wow/client/DatasetEntry",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.CLIENT, internalName)
+                .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        }
+        val clientMethods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/WowClient")
+        clientMethods.getValue("datasetsOf").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
     }
 
     @Test
-    fun `RowQueries aggregate and aggregation protocol declarations should be public while datasets remain experimental`() {
+    fun `RowQueries aggregate, dataset, and aggregation protocol declarations should be public without ExperimentalWowApi`() {
         val rowMethods = methodAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/RowQueries")
         rowMethods.getValue("aggregate").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
         val modelMethods = methodAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/QueryModels")
-        modelMethods.getValue("datasets").assert().contains(EXPERIMENTAL)
-        classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetName").assert().contains(EXPERIMENTAL)
-        classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetQueries").assert().contains(EXPERIMENTAL)
+        modelMethods.getValue("datasets").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetName")
+            .assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetQueries")
+            .assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
 
         listOf(
             "me/ahoo/wow/api/query/AggregationQuery",
@@ -102,14 +112,34 @@ class ApiLevelMarkersTest {
     }
 
     @Test
-    fun `QueryDatasetLineage DECLARED should carry WowSpi while the enum remains ExperimentalWowApi`() {
+    fun `QueryDatasetLineage DECLARED should carry WowSpi while the enum and dataset declarations are stable public API`() {
         val classMarks = classAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/QueryDatasetLineage")
-        classMarks.assert().contains(EXPERIMENTAL).doesNotContain(WOW_SPI)
+        classMarks.assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
 
         val fields = fieldAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/QueryDatasetLineage")
         fields.getValue("DECLARED").assert().contains(WOW_SPI)
         fields.getValue("SOURCE").assert().doesNotContain(WOW_SPI)
         fields.getValue("NONE").assert().doesNotContain(WOW_SPI)
+
+        listOf(
+            "me/ahoo/wow/query/dataset/QueryDataset",
+            "me/ahoo/wow/query/dataset/QueryDatasets",
+            "me/ahoo/wow/query/dataset/DatasetVisibility",
+            "me/ahoo/wow/query/schema/QuerySchemaDeclaration",
+            "me/ahoo/wow/query/schema/QuerySemanticType",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.QUERY, internalName)
+                .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        }
+        classAnnotations(ArchitectureRules.HTTP, "me/ahoo/wow/http/bff/FederatedDatasetBffOptions")
+            .assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        listOf(
+            "me/ahoo/wow/spring/boot/http/DatasetBffAutoConfiguration",
+            "me/ahoo/wow/spring/boot/store/ClickHouseClientAutoConfiguration",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.SPRING_BOOT, internalName)
+                .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        }
     }
 
     @Test

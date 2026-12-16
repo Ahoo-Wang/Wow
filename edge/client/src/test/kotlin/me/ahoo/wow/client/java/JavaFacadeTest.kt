@@ -108,14 +108,12 @@ class JavaFacadeTest {
             every { events(type) } returns events
             every { unbounded() } returns unbounded
             every { revealed() } returns revealed
-            @OptIn(me.ahoo.wow.api.annotation.ExperimentalWowApi::class)
             every { datasets(sales, String::class.java) } returns datasets
         }
         val api = JavaQueryApi.of(mockk<NodeQueryApi> { every { trusted() } returns trusted })
         val queries = api.trusted()
         queries.events(type).type.assert().isEqualTo(type)
         queries.events(type).dynamic(String::class.java).list(ListQuery(all)).assert().containsExactly("a", "b")
-        @OptIn(me.ahoo.wow.api.annotation.ExperimentalWowApi::class)
         queries.datasets(sales, String::class.java).also {
             it.name.assert().isEqualTo(sales)
             it.single(SingleQuery(all)).assert().isEqualTo("one")

@@ -11,12 +11,11 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalWowApi::class, InternalWowApi::class)
+@file:OptIn(InternalWowApi::class)
 
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric

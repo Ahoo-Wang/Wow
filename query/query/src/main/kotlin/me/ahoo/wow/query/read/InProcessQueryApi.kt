@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -157,7 +156,6 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override fun events(type: AggregateType): EventQueries = Events(type) { caller }
 
-        @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
             // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
             mapped(name.context) { QueryTargets.checkSubject(caller) }
@@ -181,7 +179,6 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override fun events(type: AggregateType): EventQueries = Events(type) { admit(type) }
 
-        @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
             val type = name.toAggregateType()
             datasetGateway(name, admit(type))
@@ -450,7 +447,6 @@ class InProcessQueryApi @InternalWowApi constructor(
         ): RowQueries<T> = Rows(context, gatewayOf, callerOf) { decode(it, rowType) }
     }
 
-    @OptIn(ExperimentalWowApi::class)
     private inner class Datasets<R : Any>(
         override val name: DatasetName,
         gatewayOf: (QueryCaller) -> QueryGateway,
@@ -496,7 +492,6 @@ class InProcessQueryApi @InternalWowApi constructor(
     /** This flow, its failures as [problemOf] maps them. */
     private fun <T> Flow<T>.mapped(context: String? = null): Flow<T> = catch { throw problemOf(it, context) }
 
-    @OptIn(ExperimentalWowApi::class)
     private fun datasetGateway(name: DatasetName, caller: QueryCaller): QueryGateway =
         engine.datasets[name]?.takeIf {
             engine.datasetVisibility.visible(it.dataset, caller)

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.clickhouse.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.QueryDataset
 import java.time.Duration
@@ -29,7 +28,6 @@ import java.time.Duration
  * `deduplicate` is `NONE` (the default) or `FINAL`, which merges a replacing or collapsing engine's rows at read time.
  * The Sink's `_state_flat` view already reads `_state FINAL`, so a dataset over it needs no `deduplicate`.
  */
-@ExperimentalWowApi
 internal data class ClickHouseDatasetStorage(
     val database: String,
     val table: String,
@@ -74,7 +72,6 @@ internal data class ClickHouseDatasetStorage(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
-@ExperimentalWowApi
 class ClickHouseDatasetOptions @InternalWowApi constructor(
     /** The database of a dataset whose `table` names none: `wow.clickhouse.database`, as the Sink writes there. */
     val database: String = "default",

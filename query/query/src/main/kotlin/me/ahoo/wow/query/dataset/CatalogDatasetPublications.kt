@@ -15,7 +15,6 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
@@ -48,7 +47,7 @@ import java.util.concurrent.TimeUnit
  * (`GET /analytics-catalog/publications`) and its on-disk Last-Known-Good (LKG) snapshot.
  */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class, WowSpi::class)
+@OptIn(WowSpi::class)
 object CatalogDatasetPublications {
     const val DEFAULT_CHANNEL: String = "stable"
     const val STATUS_PUBLISHED: String = "PUBLISHED"

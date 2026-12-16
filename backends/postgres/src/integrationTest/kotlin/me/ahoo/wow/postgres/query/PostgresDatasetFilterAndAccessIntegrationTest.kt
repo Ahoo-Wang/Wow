@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalWowApi::class)
-
 package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.flow.toList
@@ -22,7 +20,6 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression

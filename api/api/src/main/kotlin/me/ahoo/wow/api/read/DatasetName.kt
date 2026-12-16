@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.read
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
 
@@ -23,7 +22,6 @@ import me.ahoo.wow.api.naming.NameRules
  * Both [context] and [name] follow the model naming rule (a letter, then letters, digits, `_` and `-`),
  * keeping them unambiguous on the wire and safe as URL path segments.
  */
-@ExperimentalWowApi
 class DatasetName @InternalWowApi constructor(val context: String, val name: String) {
     init {
         NameRules.nameProblem(context)?.let { problem ->

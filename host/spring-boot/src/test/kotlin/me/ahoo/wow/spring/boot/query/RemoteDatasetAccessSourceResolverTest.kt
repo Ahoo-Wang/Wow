@@ -19,7 +19,6 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.AccessResolveClient
@@ -33,7 +32,6 @@ import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import org.junit.jupiter.api.Test
 import org.springframework.web.reactive.function.server.ServerRequest
 
-@OptIn(ExperimentalWowApi::class)
 class RemoteDatasetAccessSourceResolverTest {
     private val customerType = AggregateType("crm", "customer")
     private val source = QueryDatasetAccessSource(

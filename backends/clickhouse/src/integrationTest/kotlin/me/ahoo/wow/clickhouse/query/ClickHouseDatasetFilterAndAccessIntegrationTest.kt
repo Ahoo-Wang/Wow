@@ -20,7 +20,6 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -69,7 +68,6 @@ import org.junit.jupiter.api.TestInstance
  * (PRIMARY, LEFT MASK_COLUMNS, LEFT RESTRICT with allowUnmatched, REFERENCE_ONLY, StartsWith/In/Contains/ContainsAny/Not),
  * and [ClickHouseMaterializedView] mismatch and SQL normalization checks against real `system.tables`.
  */
-@OptIn(ExperimentalWowApi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ClickHouseDatasetFilterAndAccessIntegrationTest {
     private data class OrderState(val id: String)

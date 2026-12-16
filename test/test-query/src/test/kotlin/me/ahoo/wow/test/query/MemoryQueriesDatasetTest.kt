@@ -20,7 +20,6 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.problem.WowProblemException
@@ -60,7 +59,6 @@ import tools.jackson.databind.node.ObjectNode
  * aggregate `access`), sensitivity masking and source lineage, provisional and unavailable lifecycle transitions, and
  * processor spec integration.
  */
-@OptIn(ExperimentalWowApi::class)
 class MemoryQueriesDatasetTest {
     data class SaleRow(
         val id: String,

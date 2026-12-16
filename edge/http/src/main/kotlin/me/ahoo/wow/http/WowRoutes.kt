@@ -20,7 +20,6 @@ import kotlinx.coroutines.SupervisorJob
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.ProblemMapper
@@ -601,9 +600,8 @@ private fun WowRouterDsl.queryRoutes(
 
 /**
  * The dataset routes: the list, and each dataset's query and descriptor by its path variables; none reads a query
- * parameter ([parameters]). Experimental, as dataset queries are: they may still change in a 10.x minor.
+ * parameter ([parameters]).
  */
-@ExperimentalWowApi
 private fun WowRouterDsl.datasetRoutes(
     handler: QueryHandler,
     actions: DatasetActionsHandler?,

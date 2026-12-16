@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -160,7 +159,6 @@ internal class HttpQueryApi(
 
         override fun events(type: AggregateType): EventQueries = Events(type, this)
 
-        @ExperimentalWowApi
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
             Datasets(name, this) { decode(it, rowType) }
 
@@ -530,7 +528,6 @@ internal class HttpQueryApi(
             Rows(context, path, scoped) { decode(it, rowType) }
     }
 
-    @OptIn(ExperimentalWowApi::class)
     private inner class Datasets<R : Any>(
         override val name: DatasetName,
         scoped: Scoped,
@@ -585,7 +582,6 @@ internal class HttpQueryApi(
         private fun statePath(type: AggregateType, id: String, query: String) =
             "/${encode(type.context)}/${encode(type.name)}/${encode(id)}/state$query"
 
-        @OptIn(ExperimentalWowApi::class)
         internal fun datasetPath(name: DatasetName): String = datasetPath(name.context, name.name)
 
         internal fun datasetPath(context: String, dataset: String): String =
