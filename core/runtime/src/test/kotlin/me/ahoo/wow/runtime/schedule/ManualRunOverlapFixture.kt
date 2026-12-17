@@ -74,7 +74,8 @@ internal class ManualRunOverlapFixture {
     private val channel = object : ClusterChannel {
         override suspend fun forward(address: String, request: ForwardCommand): ForwardReply {
             val reply = loopback.forward(address, request)
-            if (holdReplyFor.compareAndSet(request.command.requestId, null)) {
+            val requestId = request.command.requestId
+            if (holdReplyFor.getAndUpdate { if (it == requestId) null else it } == requestId) {
                 replyRelease.await()
             }
             return reply
@@ -84,13 +85,13 @@ internal class ManualRunOverlapFixture {
             loopback.notifyParked(address, notification)
         }
     }
+    private val nodes = CopyOnWriteArrayList<ServiceNode>()
+    private val gates = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
 
     /** Holds the reply to the next forward carrying [requestId] until [replyRelease]: its sender gives up first. */
     fun holdReplyFor(requestId: String) {
         holdReplyFor.set(requestId)
     }
-    private val nodes = CopyOnWriteArrayList<ServiceNode>()
-    private val gates = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
 
     /** Opens every gate and stops every node. */
     suspend fun close() {
