@@ -268,8 +268,10 @@ export function validateFilterExpression(
     }
     if (op === FilterOperator.ELEMENT_MATCH) {
       const field = expr.field;
-      if (typeof field !== 'string' || field === '') {
-        issues.push('Filter "element-match" requires a string "field".');
+      if (typeof field !== 'string' || field.trim() === '') {
+        issues.push(
+          'Filter "element-match" requires a non-empty string "field" and a "predicate" filter object (e.g. { "op": "element-match", "field": "<arrayField>", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }).',
+        );
         return;
       }
       const elem = descriptor.elements.find(e => e.path === field);
@@ -279,9 +281,13 @@ export function validateFilterExpression(
         );
         return;
       }
-      if (expr.predicate !== undefined) {
-        visit(expr.predicate, field);
+      if (!isPlainObject(expr.predicate)) {
+        issues.push(
+          `Filter "element-match" on field "${field}" requires a "predicate" filter object. Use { "op": "element-match", "field": "${field}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.`,
+        );
+        return;
       }
+      visit(expr.predicate, field);
       return;
     }
     if (op === FilterOperator.SEARCH) {
@@ -691,7 +697,18 @@ export function buildFilterValidationFeedback(
       for (const child of node.operands) inspect(child, scope);
       return;
     }
-    if (op === FilterOperator.ELEMENT_MATCH && typeof node.field === 'string') {
+    if (op === FilterOperator.ELEMENT_MATCH) {
+      const hasElemField =
+        typeof node.field === 'string' && node.field.trim() !== '';
+      const sampleElemField = hasElemField
+        ? (node.field as string)
+        : (descriptor.elements.find(e => e.filter)?.path ?? '<arrayField>');
+      if (!hasElemField) {
+        hints.push(
+          `Use { "op": "element-match", "field": "${sampleElemField}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.`,
+        );
+        return;
+      }
       const elem = descriptor.elements.find(e => e.path === node.field);
       if (elem && !elem.filter) {
         const allowed = descriptor.elements
@@ -702,8 +719,19 @@ export function buildFilterValidationFeedback(
             ? `Element-match filtering is only enabled on: ${formatBoundedList(allowed)}.`
             : 'This model does not support element-match filtering on array fields.',
         );
+        return;
       }
-      if (node.predicate !== undefined) inspect(node.predicate, node.field);
+      if (
+        !isPlainObject(node.predicate) ||
+        typeof node.predicate.op !== 'string' ||
+        node.predicate.op.trim() === ''
+      ) {
+        hints.push(
+          `Use { "op": "element-match", "field": "${sampleElemField}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.`,
+        );
+        return;
+      }
+      inspect(node.predicate, node.field as string);
       return;
     }
     if (

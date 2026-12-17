@@ -163,6 +163,69 @@ function readHttpStatus(error: WowToolErrorOutput): number | undefined {
   return undefined;
 }
 
+interface ErrorViolationLike {
+  readonly path?: string;
+  readonly code?: string;
+  readonly message?: string;
+}
+
+function readViolations(
+  error: WowToolErrorOutput,
+): readonly ErrorViolationLike[] {
+  const details = error.details;
+  if (
+    details !== null &&
+    typeof details === 'object' &&
+    !Array.isArray(details)
+  ) {
+    const violations = (details as ToolJsonObject).violations;
+    if (Array.isArray(violations)) {
+      return violations.filter(
+        (v): v is ErrorViolationLike =>
+          v !== null && typeof v === 'object' && !Array.isArray(v),
+      );
+    }
+  }
+  return [];
+}
+
+function deriveElementScopeParts(
+  fieldPath: string | undefined,
+  descriptor: QueryModelDescriptor | undefined,
+): { readonly arrayPath: string; readonly relativeField: string } {
+  const elements = descriptor?.elements ?? [];
+  if (fieldPath) {
+    const matchedElem = elements
+      .filter(e => fieldPath.startsWith(`${e.path}.`))
+      .sort((a, b) => b.path.length - a.path.length)[0];
+    if (matchedElem) {
+      return {
+        arrayPath: matchedElem.path,
+        relativeField: fieldPath.slice(matchedElem.path.length + 1),
+      };
+    }
+    const segments = fieldPath.split('.');
+    if (segments[0] === 'state' && segments.length >= 3) {
+      return {
+        arrayPath: `${segments[0]}.${segments[1]}`,
+        relativeField: segments.slice(2).join('.'),
+      };
+    }
+    if (segments.length >= 2) {
+      return {
+        arrayPath: segments[0],
+        relativeField: segments.slice(1).join('.'),
+      };
+    }
+  }
+  const fallbackArrayPath =
+    elements.find(e => e.aggregate)?.path ?? elements[0]?.path ?? '<arrayPath>';
+  return {
+    arrayPath: fallbackArrayPath,
+    relativeField: 'skuId.brandName',
+  };
+}
+
 function appendUniqueHint(hints: string[], candidate: string): void {
   if (!hints.includes(candidate)) {
     hints.push(candidate);
@@ -189,6 +252,7 @@ export function enrichClientError(
   }
   const hints: string[] = [...(error.hints ?? [])];
   const status = readHttpStatus(error);
+  const violations = readViolations(error);
   const message = error.message;
 
   const unknownFieldMatch = /Unknown logical field \[([^\]]+)\]/i.exec(message);
@@ -225,12 +289,50 @@ export function enrichClientError(
     /Unknown property \[([^\]]+)\]|Unknown property "([^"]+)"/i.exec(message);
   if (unknownPropMatch) {
     const badProp = unknownPropMatch[1] ?? unknownPropMatch[2];
-    const schemaHint = context?.command
-      ? ` Inspect the command schema with catalog_discover(action: "command_schema", command: "${context.command}").`
-      : '';
+    const isMetricScope =
+      badProp === 'scope' &&
+      (/\bmetrics\[\d+\]/i.test(message) ||
+        violations.some(
+          v => typeof v.path === 'string' && /^metrics\[\d+\]/i.test(v.path),
+        ));
+    if (isMetricScope) {
+      appendUniqueHint(
+        hints,
+        '"scope" is only supported on groupBy items (e.g. { "type": "terms", "field": "...", "scope": "root", "alias": "..." }), not on metrics or metrics[].expression. Remove "scope" from metrics.',
+      );
+    } else {
+      const schemaHint = context?.command
+        ? ` Inspect the command schema with catalog_discover(action: "command_schema", command: "${context.command}").`
+        : '';
+      appendUniqueHint(
+        hints,
+        `Remove undocumented property "${badProp}" and match the tool parameter schema (do not pass capability metadata such as "aggregations").${schemaHint}`,
+      );
+    }
+  }
+
+  const elemScopeViolation = violations.find(
+    v => v.code === 'element-scope-required',
+  );
+  const elemScopeMsgMatch =
+    /Field \[([^\]]+)\] requires its declared element scope/i.exec(message);
+  if (
+    elemScopeViolation !== undefined ||
+    elemScopeMsgMatch !== null ||
+    /\belement-scope-required\b/i.test(message)
+  ) {
+    const failingField =
+      (typeof elemScopeViolation?.path === 'string' &&
+      elemScopeViolation.path.trim() !== ''
+        ? elemScopeViolation.path.trim()
+        : undefined) ?? elemScopeMsgMatch?.[1];
+    const { arrayPath, relativeField } = deriveElementScopeParts(
+      failingField,
+      context?.descriptor,
+    );
     appendUniqueHint(
       hints,
-      `Remove undocumented property "${badProp}" and match the tool parameter schema (do not pass capability metadata such as "aggregations").${schemaHint}`,
+      `Add elements: [{ "path": "${arrayPath}" }] to wow_aggregate and use relative field names (e.g. "${relativeField}") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).`,
     );
   }
 
@@ -299,6 +401,17 @@ export function enrichClientError(
     appendUniqueHint(
       hints,
       'Use { "op": "before-today", "field": "<field>", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "<field>" } for anything before the current instant.',
+    );
+  }
+
+  if (
+    !unknownFieldMatch &&
+    (/(?:invalid|missing)[^\n]*\[[^\n]*\.predicate\]/i.test(message) ||
+      /\b(?:element-match|ELEMENT_MATCH)\b[^\n]*\bpredicate\b/i.test(message))
+  ) {
+    appendUniqueHint(
+      hints,
+      'Use { "op": "element-match", "field": "<arrayField>", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
     );
   }
 

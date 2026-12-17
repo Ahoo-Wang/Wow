@@ -2136,4 +2136,694 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
       'other.qty',
     ]);
   });
+
+  it('validates element-match predicate client-side and enriches backend .predicate 400s', async () => {
+    const elemDescriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      elements: [
+        { path: 'state.items', filter: true, aggregate: true },
+        { path: 'state.locked', filter: false, aggregate: false },
+      ],
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        {
+          path: 'state.items.sku',
+          types: ['string'],
+          kind: 'scalar',
+          nullable: false,
+          project: true,
+          filter: { operators: [FilterOperator.EQ, FilterOperator.IN] },
+          sort: { paged: false, cursor: false },
+          aliases: [],
+        },
+      ],
+    };
+    const lookup = buildFieldLookup(elemDescriptor);
+    const noElemDescriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      elements: [],
+    };
+    const noElemLookup = buildFieldLookup(noElemDescriptor);
+
+    // 1. Missing or blank field on element-match
+    for (const badField of [undefined, '', '   ', 42]) {
+      const issues = validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          ...(badField === undefined ? {} : { field: badField }),
+          predicate: { op: FilterOperator.EQ, field: 'sku', value: 'A1' },
+        },
+        elemDescriptor,
+        lookup,
+      );
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toContain('"op": "element-match"');
+      expect(issues[0]).toContain('"predicate"');
+    }
+
+    // 2. Missing or non-object predicate on element-match rejected client-side
+    for (const badPredicate of [undefined, null, 'eq', 123, []]) {
+      const issues = validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          ...(badPredicate === undefined ? {} : { predicate: badPredicate }),
+        },
+        elemDescriptor,
+        lookup,
+      );
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toContain(
+        'Use { "op": "element-match", "field": "state.items", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+      );
+    }
+
+    // Plain object predicate missing op is rejected via recursion
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          predicate: {},
+        },
+        elemDescriptor,
+        lookup,
+      )[0],
+    ).toContain('missing a valid string "op"');
+
+    // Valid element-match passes
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          predicate: { op: FilterOperator.EQ, field: 'sku', value: 'A1' },
+        },
+        elemDescriptor,
+        lookup,
+      ),
+    ).toEqual([]);
+
+    // 3. buildFilterValidationFeedback hints for missing field, missing/malformed predicate, and inner operator errors
+    expect(
+      buildFilterValidationFeedback(
+        { op: FilterOperator.ELEMENT_MATCH },
+        elemDescriptor,
+        lookup,
+      ).hints[0],
+    ).toBe(
+      'Use { "op": "element-match", "field": "state.items", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    expect(
+      buildFilterValidationFeedback(
+        { op: FilterOperator.ELEMENT_MATCH, field: '   ' },
+        noElemDescriptor,
+        noElemLookup,
+      ).hints[0],
+    ).toBe(
+      'Use { "op": "element-match", "field": "<arrayField>", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    expect(
+      buildFilterValidationFeedback(
+        { op: FilterOperator.ELEMENT_MATCH, field: 'state.items' },
+        elemDescriptor,
+        lookup,
+      ).hints[0],
+    ).toBe(
+      'Use { "op": "element-match", "field": "state.items", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    expect(
+      buildFilterValidationFeedback(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          predicate: { op: '  ' },
+        },
+        elemDescriptor,
+        lookup,
+      ).hints[0],
+    ).toBe(
+      'Use { "op": "element-match", "field": "state.items", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    const innerOpFb = buildFilterValidationFeedback(
+      {
+        op: FilterOperator.ELEMENT_MATCH,
+        field: 'state.items',
+        predicate: { op: FilterOperator.GT, field: 'sku', value: 'A' },
+      },
+      elemDescriptor,
+      lookup,
+    );
+    expect(innerOpFb.allowedOperators?.sku).toEqual(['eq', 'in']);
+
+    // 4. enrichClientError fallback for backend .predicate 400s
+    const backendPred400 = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Invalid or missing value at [filter.operands[2].predicate].',
+        { details: { status: 400 } },
+      ),
+    );
+    expect(backendPred400.hints?.[0]).toBe(
+      'Use { "op": "element-match", "field": "<arrayField>", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    const backendElemMatchMsg = enrichClientError(
+      toolError(
+        'validation_failed',
+        'ELEMENT_MATCH predicate cannot contain root filters.',
+        { details: { status: 400 } },
+      ),
+    );
+    expect(backendElemMatchMsg.hints?.[0]).toBe(
+      'Use { "op": "element-match", "field": "<arrayField>", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    // Unknown logical field ending in .predicate must NOT emit element-match hint
+    const unknownPredField = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Unknown logical field [state.predicate]',
+        { details: { status: 400 } },
+      ),
+      { descriptor: elemDescriptor },
+    );
+    expect(unknownPredField.hints?.join(' ')).not.toContain('element-match');
+
+    // 5. End-to-end wow_query rejects missing predicate before sending POST
+    let postCalls = 0;
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(elemDescriptor);
+      }
+      postCalls += 1;
+      return jsonResponse({ list: [] });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const queryTool = tools.find(t => t.name === 'wow_query')!;
+    const signal = new AbortController().signal;
+    const res = (await queryTool.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        mode: 'list',
+        filter: {
+          op: FilterOperator.AND,
+          operands: [
+            { op: FilterOperator.EQ, field: 'state.status', value: 'active' },
+            { op: FilterOperator.ELEMENT_MATCH, field: 'state.items' },
+          ],
+        },
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('validation_failed');
+    expect((res.hints as string[])[0]).toBe(
+      'Use { "op": "element-match", "field": "state.items", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.',
+    );
+    expect(postCalls).toBe(0);
+  });
+
+  it('enrichClientError provides actionable 1-step hints for element-scope-required violations and messages', async () => {
+    const elemDescriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      elements: [
+        { path: 'state.items', filter: true, aggregate: true },
+        { path: 'state.order', filter: true, aggregate: false },
+        { path: 'state.order.lines', filter: true, aggregate: true },
+      ],
+    };
+
+    // 1. Violation code element-scope-required with descriptor match
+    const fromViolation = enrichClientError(
+      toolError(
+        'validation_failed',
+        "Field [state.items.skuId.brandName] requires its declared element scope: reach it through ELEMENT_MATCH in a filter, or expand it with the aggregation's elements.",
+        {
+          details: {
+            status: 400,
+            violations: [
+              null,
+              {
+                path: 'state.items.skuId.brandName',
+                code: 'element-scope-required',
+                message:
+                  'Field [state.items.skuId.brandName] requires its declared element scope.',
+              },
+            ],
+          },
+        },
+      ),
+      { descriptor: elemDescriptor },
+    );
+    expect(fromViolation.hints?.[0]).toBe(
+      'Add elements: [{ "path": "state.items" }] to wow_aggregate and use relative field names (e.g. "skuId.brandName") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+
+    // 2. Longest matching nested element wins
+    const nestedElem = enrichClientError(
+      toolError('validation_failed', 'element-scope-required', {
+        details: {
+          status: 400,
+          violations: [
+            {
+              path: 'state.order.lines.sku',
+              code: 'element-scope-required',
+              message: 'element-scope-required',
+            },
+          ],
+        },
+      }),
+      { descriptor: elemDescriptor },
+    );
+    expect(nestedElem.hints?.[0]).toBe(
+      'Add elements: [{ "path": "state.order.lines" }] to wow_aggregate and use relative field names (e.g. "sku") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+
+    // 3. Heuristic derivation without descriptor: state.<array>.<rest> and <root>.<rest>
+    const heuristicState = enrichClientError(
+      toolError(
+        'validation_failed',
+        "Field [state.items.skuId.brandName] requires its declared element scope: reach it through ELEMENT_MATCH in a filter, or expand it with the aggregation's elements.",
+        { details: { status: 400 } },
+      ),
+    );
+    expect(heuristicState.hints?.[0]).toBe(
+      'Add elements: [{ "path": "state.items" }] to wow_aggregate and use relative field names (e.g. "skuId.brandName") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+
+    const heuristicEvents = enrichClientError(
+      toolError(
+        'validation_failed',
+        "Field [events.name] requires its declared element scope: reach it through ELEMENT_MATCH in a filter, or expand it with the aggregation's elements.",
+        { details: { status: 400 } },
+      ),
+    );
+    expect(heuristicEvents.hints?.[0]).toBe(
+      'Add elements: [{ "path": "events" }] to wow_aggregate and use relative field names (e.g. "name") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+
+    // 4. Fallback when violation path is blank or single-segment, or message mentions element-scope-required without path
+    const blankViolationPath = enrichClientError(
+      toolError('validation_failed', 'element-scope-required', {
+        details: {
+          status: 400,
+          violations: [
+            {
+              path: '   ',
+              code: 'element-scope-required',
+              message: 'element-scope-required',
+            },
+          ],
+        },
+      }),
+      {
+        descriptor: {
+          ...TEST_DESCRIPTOR,
+          elements: [{ path: 'state.lines', filter: true, aggregate: false }],
+        },
+      },
+    );
+    expect(blankViolationPath.hints?.[0]).toBe(
+      'Add elements: [{ "path": "state.lines" }] to wow_aggregate and use relative field names (e.g. "skuId.brandName") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+
+    const noDescNoField = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Validation failed: element-scope-required',
+        {
+          details: {
+            status: 400,
+            violations: [
+              {
+                path: 'items',
+                code: 'element-scope-required',
+                message: 'element-scope-required',
+              },
+            ],
+          },
+        },
+      ),
+    );
+    expect(noDescNoField.hints?.[0]).toBe(
+      'Add elements: [{ "path": "<arrayPath>" }] to wow_aggregate and use relative field names (e.g. "skuId.brandName") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+
+    // 5. End-to-end wow_aggregate receiving 400 problem+json with element-scope-required violation
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(elemDescriptor);
+      }
+      return new Response(
+        JSON.stringify({
+          type: 'urn:wow:error:wow.query.invalid',
+          title: 'Invalid query',
+          status: 400,
+          code: 'wow.query.invalid',
+          detail: 'Query validation failed',
+          violations: [
+            {
+              path: 'state.items.skuId.brandName',
+              code: 'element-scope-required',
+              message:
+                "Field [state.items.skuId.brandName] requires its declared element scope: reach it through ELEMENT_MATCH in a filter, or expand it with the aggregation's elements.",
+            },
+          ],
+        }),
+        {
+          status: 400,
+          headers: { 'content-type': 'application/problem+json' },
+        },
+      );
+    });
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const aggTool = tools.find(t => t.name === 'wow_aggregate')!;
+    const aggRes = (await aggTool.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        groupBy: [
+          {
+            type: 'terms',
+            field: 'state.items.skuId.brandName',
+            alias: 'brand',
+          },
+        ],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    expect(aggRes.ok).toBe(false);
+    expect(aggRes.code).toBe('validation_failed');
+    expect((aggRes.hints as string[])[0]).toBe(
+      'Add elements: [{ "path": "state.items" }] to wow_aggregate and use relative field names (e.g. "skuId.brandName") inside groupBy/metrics/elements[].filter (or use scope: "root" on groupBy for root fields).',
+    );
+  });
+
+  it('rejects extraneous scope on metrics[] and nested metrics[].expression client-side and enriches backend 400s', async () => {
+    const expectedScopeHint =
+      '"scope" is only supported on groupBy items (e.g. { "type": "terms", "field": "...", "scope": "root", "alias": "..." }), not on metrics or metrics[].expression. Remove "scope" from metrics.';
+
+    // 1. scope directly on metrics[]
+    const metricTopScope = validateAggregationInputs(
+      [{ path: 'state.items' }],
+      [
+        {
+          type: 'terms',
+          field: 'state.status',
+          scope: 'root',
+          alias: 'status',
+        },
+      ],
+      [
+        {
+          type: 'numeric',
+          function: 'sum',
+          expression: { type: 'field', field: 'totalRealPrice' },
+          alias: 'gmv',
+          scope: 'root',
+        },
+      ],
+    );
+    expect(metricTopScope.ok).toBe(false);
+    if (!metricTopScope.ok) {
+      expect(metricTopScope.hints).toEqual([expectedScopeHint]);
+    }
+
+    // scope combined with top-level field or another unknown key
+    const metricScopeAndField = validateAggregationInputs(
+      undefined,
+      undefined,
+      [
+        {
+          type: 'numeric',
+          function: 'sum',
+          field: 'state.amount',
+          scope: 'root',
+          alias: 'gmv',
+        },
+      ],
+    );
+    expect(metricScopeAndField.ok).toBe(false);
+    if (!metricScopeAndField.ok) {
+      expect(metricScopeAndField.hints).toContain(expectedScopeHint);
+      expect(
+        metricScopeAndField.hints.some(h =>
+          h.includes('does not take a top-level "field"'),
+        ),
+      ).toBe(true);
+    }
+
+    const metricScopeAndExtra = validateAggregationInputs(
+      undefined,
+      undefined,
+      [{ type: 'count', alias: 'cnt', scope: 'root', foo: 1 }],
+    );
+    expect(metricScopeAndExtra.ok).toBe(false);
+    if (!metricScopeAndExtra.ok) {
+      expect(metricScopeAndExtra.hints).toContain(expectedScopeHint);
+      expect(
+        metricScopeAndExtra.hints.some(h => h.includes('allowed keys')),
+      ).toBe(true);
+    }
+
+    // 2. scope on metrics[].expression (field, missing-type, binary, unary, case)
+    const fieldExprScope = validateAggregationInputs(undefined, undefined, [
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: { type: 'field', field: 'state.amount', scope: 'root' },
+        alias: 'gmv',
+      },
+    ]);
+    expect(fieldExprScope.ok).toBe(false);
+    if (!fieldExprScope.ok) {
+      expect(fieldExprScope.issues[0]).toContain(
+        'metrics[0].expression does not support property "scope"',
+      );
+      expect(fieldExprScope.hints).toContain(expectedScopeHint);
+    }
+
+    const missingTypeExprScope = validateAggregationInputs(
+      undefined,
+      undefined,
+      [
+        {
+          type: 'numeric',
+          function: 'sum',
+          expression: { field: 'state.amount', scope: 'root' },
+          alias: 'gmv',
+        },
+      ],
+    );
+    expect(missingTypeExprScope.ok).toBe(false);
+    if (!missingTypeExprScope.ok) {
+      expect(missingTypeExprScope.hints).toContain(expectedScopeHint);
+    }
+
+    const binaryNestedScope = validateAggregationInputs(undefined, undefined, [
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: {
+          type: 'binary',
+          operator: 'multiply',
+          left: { type: 'field', field: 'qty' },
+          right: { type: 'field', field: 'unitPrice', scope: 'root' },
+        },
+        alias: 'revenue',
+      },
+    ]);
+    expect(binaryNestedScope.ok).toBe(false);
+    if (!binaryNestedScope.ok) {
+      expect(binaryNestedScope.issues[0]).toContain(
+        'metrics[0].expression.right does not support property "scope"',
+      );
+      expect(binaryNestedScope.hints).toContain(expectedScopeHint);
+    }
+
+    // Recursive scan across unsupported unary & case expressions (including arrays & depth guard)
+    const unaryAndCaseScope = validateAggregationInputs(undefined, undefined, [
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: {
+          type: 'unary',
+          operand: { type: 'field', field: 'qty', scope: 'root' },
+        },
+        alias: 'u',
+      },
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: {
+          type: 'case',
+          when: [
+            null,
+            {
+              condition: { op: 'eq', field: 'status', value: 'PAID' },
+              then: { type: 'field', field: 'amount', scope: 'root' },
+            },
+          ],
+          else: {
+            deep: {
+              a: { b: { c: { d: { e: { f: { g: { scope: 'root' } } } } } } },
+            },
+          },
+        },
+        alias: 'c',
+      },
+    ]);
+    expect(unaryAndCaseScope.ok).toBe(false);
+    if (!unaryAndCaseScope.ok) {
+      expect(
+        unaryAndCaseScope.issues.some(i =>
+          i.includes(
+            'metrics[0].expression.operand does not support property "scope"',
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        unaryAndCaseScope.issues.some(i =>
+          i.includes(
+            'metrics[1].expression.when[1].then does not support property "scope"',
+          ),
+        ),
+      ).toBe(true);
+      expect(unaryAndCaseScope.hints).toContain(expectedScopeHint);
+    }
+
+    // 3. scope on derived metrics expression (metric-ref, missing-type, binary, unsupported nested)
+    const derivedScope = validateAggregationInputs(undefined, undefined, [
+      {
+        type: 'derived',
+        alias: 'r1',
+        expression: {
+          type: 'binary',
+          operator: 'divide',
+          left: { type: 'metric-ref', metric: 'paid', scope: 'root' },
+          right: { type: 'metric-ref', metric: 'total' },
+        },
+      },
+      {
+        type: 'derived',
+        alias: 'r2',
+        expression: { metric: 'paid', scope: 'root' },
+      },
+      {
+        type: 'derived',
+        alias: 'r3',
+        expression: {
+          type: 'unary',
+          operand: { type: 'metric-ref', metric: 'paid', scope: 'root' },
+        },
+      },
+    ]);
+    expect(derivedScope.ok).toBe(false);
+    if (!derivedScope.ok) {
+      expect(
+        derivedScope.issues.some(i =>
+          i.includes(
+            'metrics[0].expression.left does not support property "scope"',
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        derivedScope.issues.some(i =>
+          i.includes('metrics[1].expression does not support property "scope"'),
+        ),
+      ).toBe(true);
+      expect(
+        derivedScope.issues.some(i =>
+          i.includes(
+            'metrics[2].expression.operand does not support property "scope"',
+          ),
+        ),
+      ).toBe(true);
+      expect(derivedScope.hints).toContain(expectedScopeHint);
+    }
+
+    // 4. enrichClientError fallback for backend Unknown property [scope] at metrics[...]
+    const backendMetricScopeMsg = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Unknown property [scope] at [metrics[0].expression.scope].',
+        { details: { status: 400 } },
+      ),
+    );
+    expect(backendMetricScopeMsg.hints?.[0]).toBe(expectedScopeHint);
+
+    const backendMetricScopeViolation = enrichClientError(
+      toolError('validation_failed', 'Unknown property [scope].', {
+        details: {
+          status: 400,
+          violations: [
+            {
+              path: 'metrics[1].scope',
+              code: 'unknown-property',
+              message: 'Unknown property [scope].',
+            },
+          ],
+        },
+      }),
+    );
+    expect(backendMetricScopeViolation.hints?.[0]).toBe(expectedScopeHint);
+
+    // Unknown property [scope] outside metrics[] keeps generic hint
+    const backendNonMetricScope = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Unknown property [scope] at [body.scope].',
+        {
+          details: { status: 400 },
+        },
+      ),
+      { command: 'crm.customer.CreateCustomer' },
+    );
+    expect(backendNonMetricScope.hints?.[0]).toContain(
+      'Remove undocumented property "scope"',
+    );
+    expect(backendNonMetricScope.hints?.[0]).toContain('command_schema');
+
+    // 5. End-to-end wow_aggregate rejects metrics[].expression scope client-side (0 POST calls)
+    let postCalls = 0;
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      postCalls += 1;
+      return jsonResponse({ rows: [] });
+    });
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const aggTool = tools.find(t => t.name === 'wow_aggregate')!;
+    const aggRes = (await aggTool.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            expression: { type: 'field', field: 'state.amount', scope: 'root' },
+            alias: 'total',
+          },
+        ],
+      },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    expect(aggRes.ok).toBe(false);
+    expect(aggRes.code).toBe('validation_failed');
+    expect((aggRes.hints as string[])[0]).toBe(expectedScopeHint);
+    expect(postCalls).toBe(0);
+  });
 });
