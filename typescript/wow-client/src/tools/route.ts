@@ -29,6 +29,7 @@ import {
   truncateTextToBudget,
 } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
+import { enrichClientError, suggestClosestNames } from './errorHints.js';
 import { redactToolValue } from './redact.js';
 import {
   formatClientError,
@@ -98,6 +99,30 @@ const WOW_ROUTE_PARAMETERS: ToolSchemaObject = {
     },
   },
 };
+
+const ROUTES_DISCOVER_HINT =
+  'Call catalog_discover(action: "routes") to verify { context, route } and parameters.';
+
+function failRoute(
+  code: string,
+  message: string,
+  hint: string,
+  details?: ToolJsonValue,
+): {
+  readonly ok: false;
+  readonly code: string;
+  readonly message: string;
+  readonly hints: readonly string[];
+  readonly details?: ToolJsonValue;
+} {
+  return {
+    ok: false,
+    code,
+    message,
+    hints: [hint],
+    ...(details === undefined ? {} : { details }),
+  };
+}
 
 function parseScalarRecord(
   raw: unknown,
@@ -194,62 +219,80 @@ export function createWowServiceRouteTool(
         readonly body?: ToolJsonObject;
         readonly payloadFingerprint: string;
       }
-    | { readonly ok: false; readonly code: string; readonly message: string }
+    | {
+        readonly ok: false;
+        readonly code: string;
+        readonly message: string;
+        readonly hints?: readonly string[];
+        readonly details?: ToolJsonValue;
+      }
   > => {
     const forbidden = rejectForbiddenArgs(args);
     if (forbidden) {
-      return { ok: false, code: forbidden.code, message: forbidden.message };
+      return {
+        ok: false,
+        code: forbidden.code,
+        message: forbidden.message,
+        hints: forbidden.hints,
+        details: forbidden.details,
+      };
     }
     const context = args.context;
     const rawRoute = args.route;
     if (typeof context !== 'string' || context.trim() === '') {
-      return {
-        ok: false,
-        code: 'invalid_arguments',
-        message: '"context" must be a non-empty string.',
-      };
+      return failRoute(
+        'invalid_arguments',
+        '"context" must be a non-empty string.',
+        ROUTES_DISCOVER_HINT,
+      );
     }
     if (typeof rawRoute !== 'string' || rawRoute.trim() === '') {
-      return {
-        ok: false,
-        code: 'invalid_arguments',
-        message: '"route" must be a non-empty string.',
-      };
+      return failRoute(
+        'invalid_arguments',
+        '"route" must be a non-empty string.',
+        ROUTES_DISCOVER_HINT,
+      );
     }
 
     const normalizedContext = context.trim();
     const route = normalizeRouteName(normalizedContext, rawRoute);
     const routeKey = `${normalizedContext}:${route}`;
     if (!policy.allowedRoutes.includes(routeKey)) {
-      return {
-        ok: false,
-        code: 'not_allowed',
-        message: `Service route "${routeKey}" is not in allowedRoutes.`,
-      };
+      const suggestions = suggestClosestNames(routeKey, policy.allowedRoutes);
+      return failRoute(
+        'not_allowed',
+        `Service route "${routeKey}" is not in allowedRoutes.`,
+        suggestions.length > 0
+          ? `Route is not allowlisted. Allowed routes: ${suggestions.join(', ')}.`
+          : 'Route is not allowlisted by routePolicy; do not retry.',
+        suggestions.length > 0
+          ? { allowedRoutes: [...suggestions] }
+          : undefined,
+      );
     }
 
     const pathParsed = parseScalarRecord(args.pathParams, 'pathParams');
     if (!pathParsed.ok) {
-      return {
-        ok: false,
-        code: 'invalid_arguments',
-        message: pathParsed.message,
-      };
+      return failRoute(
+        'invalid_arguments',
+        pathParsed.message,
+        ROUTES_DISCOVER_HINT,
+      );
     }
     const queryParsed = parseScalarRecord(args.query, 'query');
     if (!queryParsed.ok) {
-      return {
-        ok: false,
-        code: 'invalid_arguments',
-        message: queryParsed.message,
-      };
+      return failRoute(
+        'invalid_arguments',
+        queryParsed.message,
+        ROUTES_DISCOVER_HINT,
+      );
     }
     if (args.body !== undefined && !isPlainObject(args.body)) {
-      return {
-        ok: false,
-        code: 'invalid_arguments',
-        message: '"body" must be a JSON object.',
-      };
+      return failRoute(
+        'invalid_arguments',
+        '"body" must be a JSON object.',
+        ROUTES_DISCOVER_HINT,
+      );
     }
     const body = args.body as ToolJsonObject | undefined;
 
@@ -261,6 +304,8 @@ export function createWowServiceRouteTool(
         ok: false,
         code: serviceResolved.error.code,
         message: serviceResolved.error.message,
+        hints: serviceResolved.error.hints,
+        details: serviceResolved.error.details,
       };
     }
 
@@ -269,11 +314,11 @@ export function createWowServiceRouteTool(
       signal,
     );
     if (manifest === undefined) {
-      return {
-        ok: false,
-        code: 'disabled',
-        message: `Runtime manifest fetch is disabled for service "${serviceResolved.name}" and no static manifest was provided.`,
-      };
+      return failRoute(
+        'disabled',
+        `Runtime manifest fetch is disabled for service "${serviceResolved.name}" and no static manifest was provided.`,
+        'No manifest is configured for this service; do not retry.',
+      );
     }
     const found = registry.findRoute(
       serviceResolved.name,
@@ -282,11 +327,11 @@ export function createWowServiceRouteTool(
       route,
     );
     if (!found) {
-      return {
-        ok: false,
-        code: 'not_found',
-        message: `Service route "${routeKey}" was not found in service "${serviceResolved.name}".`,
-      };
+      return failRoute(
+        'not_found',
+        `Service route "${routeKey}" was not found in service "${serviceResolved.name}".`,
+        ROUTES_DISCOVER_HINT,
+      );
     }
     if (
       !isAccessAllowed(options?.canAccess, {
@@ -298,41 +343,41 @@ export function createWowServiceRouteTool(
         method: found.route.route.method,
       })
     ) {
-      return {
-        ok: false,
-        code: 'forbidden',
-        message: `Access denied to service route "${found.key}" in service "${serviceResolved.name}".`,
-      };
+      return failRoute(
+        'forbidden',
+        `Access denied to service route "${found.key}" in service "${serviceResolved.name}".`,
+        'Caller lacks permission for this route; do not retry.',
+      );
     }
 
     if (
       found.route.route.method !== 'GET' &&
       policy.allowWriteMethods !== true
     ) {
-      return {
-        ok: false,
-        code: 'forbidden',
-        message: `Service route "${routeKey}" uses ${found.route.route.method}, which requires allowWriteMethods: true.`,
-      };
+      return failRoute(
+        'forbidden',
+        `Service route "${routeKey}" uses ${found.route.route.method}, which requires allowWriteMethods: true.`,
+        'Non-GET routes are disabled by routePolicy; do not retry.',
+      );
     }
 
     for (const param of found.route.parameters ?? []) {
       if (param.in === 'path' && param.required) {
         if (pathParsed.record?.[param.name] === undefined) {
-          return {
-            ok: false,
-            code: 'validation_failed',
-            message: `Missing required path parameter "${param.name}" for route "${routeKey}".`,
-          };
+          return failRoute(
+            'validation_failed',
+            `Missing required path parameter "${param.name}" for route "${routeKey}".`,
+            ROUTES_DISCOVER_HINT,
+          );
         }
       }
       if (param.in === 'query' && param.required) {
         if (queryParsed.record?.[param.name] === undefined) {
-          return {
-            ok: false,
-            code: 'validation_failed',
-            message: `Missing required query parameter "${param.name}" for route "${routeKey}".`,
-          };
+          return failRoute(
+            'validation_failed',
+            `Missing required query parameter "${param.name}" for route "${routeKey}".`,
+            ROUTES_DISCOVER_HINT,
+          );
         }
       }
     }
@@ -438,6 +483,11 @@ export function createWowServiceRouteTool(
           toolError(
             'confirmation_required',
             'Explicit user confirmation is required before calling a service route.',
+            {
+              hints: [
+                'Present the confirmation prompt to the user first and execute only after confirmation succeeds.',
+              ],
+            },
           ),
         );
       }
@@ -445,7 +495,12 @@ export function createWowServiceRouteTool(
       try {
         const checked = await validateAndResolve(args, ctx.signal);
         if (!checked.ok) {
-          return toToolJsonValue(toolError(checked.code, checked.message));
+          return toToolJsonValue(
+            toolError(checked.code, checked.message, {
+              hints: checked.hints,
+              details: checked.details,
+            }),
+          );
         }
 
         const key = routeSnapshotKey(
@@ -461,6 +516,11 @@ export function createWowServiceRouteTool(
             toolError(
               'stale_confirmation',
               'Confirmation snapshot is missing or expired. Request confirmation again.',
+              {
+                hints: [
+                  'Request a fresh confirmation prompt with the intended route arguments before calling execute.',
+                ],
+              },
             ),
           );
         }
@@ -477,6 +537,11 @@ export function createWowServiceRouteTool(
             toolError(
               'stale_confirmation',
               'Service route arguments changed after user confirmation. Aborting call.',
+              {
+                hints: [
+                  'Re-run confirmation with the exact updated arguments and obtain fresh user approval.',
+                ],
+              },
             ),
           );
         }
@@ -543,7 +608,9 @@ export function createWowServiceRouteTool(
           outputTruncated: true,
         };
       } catch (error) {
-        return toToolJsonValue(formatClientError(error, ctx.signal));
+        return toToolJsonValue(
+          enrichClientError(formatClientError(error, ctx.signal)),
+        );
       }
     },
   };

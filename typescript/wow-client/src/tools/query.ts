@@ -209,6 +209,158 @@ const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
   },
 };
 
+const VALID_STATE_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'version',
+  'at',
+  'minVersion',
+  'fromVersion',
+  'toVersion',
+  'limit',
+  'includeState',
+]);
+
+const VALID_PAGINATION_KEYS: ReadonlySet<string> = new Set([
+  'index',
+  'size',
+  'cursor',
+  'totalMode',
+]);
+
+const STATE_OPTIONS_HINT =
+  'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1), includeState (boolean).';
+const PAGINATION_HINT =
+  'pagination keys: index (1-based >= 1), size (>= 1), cursor (string|null), totalMode ("exact"|"bounded"|"none").';
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+function validateStateOptionsInput(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly options: ToolJsonObject | undefined }
+  | { readonly ok: false; readonly message: string; readonly hint: string } {
+  if (raw === undefined) return { ok: true, options: undefined };
+  if (!isPlainObject(raw)) {
+    return {
+      ok: false,
+      message: '"stateOptions" must be a JSON object.',
+      hint: STATE_OPTIONS_HINT,
+    };
+  }
+  const unknown = Object.keys(raw).filter(k => !VALID_STATE_OPTION_KEYS.has(k));
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      message: `Unsupported stateOptions property "${unknown.join('", "')}".`,
+      hint: STATE_OPTIONS_HINT,
+    };
+  }
+  for (const key of [
+    'version',
+    'minVersion',
+    'fromVersion',
+    'toVersion',
+    'limit',
+  ] as const) {
+    if (raw[key] !== undefined && !isPositiveInt(raw[key])) {
+      return {
+        ok: false,
+        message: `stateOptions.${key} must be an integer >= 1.`,
+        hint: STATE_OPTIONS_HINT,
+      };
+    }
+  }
+  if (
+    raw.at !== undefined &&
+    (typeof raw.at !== 'string' || raw.at.trim() === '')
+  ) {
+    return {
+      ok: false,
+      message: 'stateOptions.at must be a non-empty ISO-8601 instant string.',
+      hint: STATE_OPTIONS_HINT,
+    };
+  }
+  if (raw.includeState !== undefined && typeof raw.includeState !== 'boolean') {
+    return {
+      ok: false,
+      message: 'stateOptions.includeState must be a boolean.',
+      hint: STATE_OPTIONS_HINT,
+    };
+  }
+  if (
+    typeof raw.fromVersion === 'number' &&
+    typeof raw.toVersion === 'number' &&
+    raw.fromVersion > raw.toVersion
+  ) {
+    return {
+      ok: false,
+      message: `stateOptions.fromVersion (${raw.fromVersion}) must not exceed toVersion (${raw.toVersion}).`,
+      hint: STATE_OPTIONS_HINT,
+    };
+  }
+  return { ok: true, options: raw };
+}
+
+function validatePaginationInput(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly pagination: ToolJsonObject | undefined }
+  | { readonly ok: false; readonly message: string; readonly hint: string } {
+  if (raw === undefined) return { ok: true, pagination: undefined };
+  if (!isPlainObject(raw)) {
+    return {
+      ok: false,
+      message: '"pagination" must be a JSON object.',
+      hint: PAGINATION_HINT,
+    };
+  }
+  const unknown = Object.keys(raw).filter(k => !VALID_PAGINATION_KEYS.has(k));
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      message: `Unsupported pagination property "${unknown.join('", "')}".`,
+      hint: PAGINATION_HINT,
+    };
+  }
+  if (raw.index !== undefined && !isPositiveInt(raw.index)) {
+    return {
+      ok: false,
+      message: `Invalid pagination.index "${String(raw.index)}". Page index is 1-based and must be an integer >= 1.`,
+      hint: PAGINATION_HINT,
+    };
+  }
+  if (raw.size !== undefined && !isPositiveInt(raw.size)) {
+    return {
+      ok: false,
+      message: `Invalid pagination.size "${String(raw.size)}". Expected a positive integer >= 1.`,
+      hint: PAGINATION_HINT,
+    };
+  }
+  if (
+    raw.totalMode !== undefined &&
+    (typeof raw.totalMode !== 'string' || !VALID_TOTAL_MODES.has(raw.totalMode))
+  ) {
+    return {
+      ok: false,
+      message: `Invalid pagination.totalMode "${String(raw.totalMode)}". Expected "exact", "bounded", or "none".`,
+      hint: PAGINATION_HINT,
+    };
+  }
+  if (
+    raw.cursor !== undefined &&
+    raw.cursor !== null &&
+    typeof raw.cursor !== 'string'
+  ) {
+    return {
+      ok: false,
+      message: '"pagination.cursor" must be a string or null.',
+      hint: PAGINATION_HINT,
+    };
+  }
+  return { ok: true, pagination: raw };
+}
+
 function clampSize(
   requested: unknown,
   defaultSize: number,
@@ -479,9 +631,15 @@ export function createWowQueryTool(
               ),
             );
           }
-          const stateOptsRaw = isPlainObject(args.stateOptions)
-            ? args.stateOptions
-            : undefined;
+          const stateOptsChecked = validateStateOptionsInput(args.stateOptions);
+          if (!stateOptsChecked.ok) {
+            return toToolJsonValue(
+              toolError('validation_failed', stateOptsChecked.message, {
+                hints: [stateOptsChecked.hint],
+              }),
+            );
+          }
+          const stateOptsRaw = stateOptsChecked.options;
           const confidential = await loadConfidentialPaths(
             registry,
             serviceName,
@@ -520,11 +678,16 @@ export function createWowQueryTool(
           }
 
           const aggregateId = args.aggregateId;
-          if (typeof aggregateId !== 'string' || aggregateId.trim() === '') {
+          if (
+            typeof aggregateId !== 'string' ||
+            aggregateId.trim() === '' ||
+            aggregateId === '.' ||
+            aggregateId === '..'
+          ) {
             return toToolJsonValue(
               toolError(
                 'invalid_arguments',
-                `mode="${queryMode}" requires a non-empty "aggregateId".`,
+                `mode="${queryMode}" requires a valid non-empty "aggregateId" (cannot be "." or "..").`,
                 {
                   hints: [
                     'Provide aggregateId (discover existing IDs first with wow_query(mode: "list" or "paged")).',
@@ -752,9 +915,15 @@ export function createWowQueryTool(
           );
         }
 
-        const paginationRaw = isPlainObject(args.pagination)
-          ? args.pagination
-          : undefined;
+        const paginationChecked = validatePaginationInput(args.pagination);
+        if (!paginationChecked.ok) {
+          return toToolJsonValue(
+            toolError('validation_failed', paginationChecked.message, {
+              hints: [paginationChecked.hint],
+            }),
+          );
+        }
+        const paginationRaw = paginationChecked.pagination;
         const client = registry
           .queryClientOf(
             serviceName,

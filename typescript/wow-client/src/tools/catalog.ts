@@ -20,7 +20,6 @@ import type {
   WowCatalogDescribeModelInput,
   WowCatalogListInput,
   WowCatalogListRoutesInput,
-  WowCatalogModelKind,
   WowCatalogProvider,
   WowCatalogScope,
   WowTool,
@@ -33,7 +32,7 @@ import {
   truncateListToBudget,
   truncateTextToBudget,
 } from './budget.js';
-import { isPlainObject } from './descriptorValidation.js';
+import { isPlainObject, parseModelTarget } from './descriptorValidation.js';
 import {
   enrichClientError,
   formatBoundedList,
@@ -76,6 +75,15 @@ function commandAccessSubject(
     id: fullName,
   };
 }
+
+const VALID_CATALOG_SCOPES: ReadonlySet<string> = new Set<WowCatalogScope>([
+  'contexts',
+  'aggregates',
+  'commands',
+  'datasets',
+  'routes',
+  'all',
+]);
 
 const DEFAULT_LIST_LIMIT = 30;
 const MAX_LIST_LIMIT = 100;
@@ -863,6 +871,17 @@ export function buildWowCatalogProvider(
                 }
               }
             }
+            for (const cmd of ctx.commands ?? []) {
+              if (cmd.internal === true) continue;
+              if (
+                isAccessAllowed(
+                  options.canAccess,
+                  commandAccessSubject(resolved.name, ctx.name, cmd.name),
+                )
+              ) {
+                visibleNames.push(cmd.name);
+              }
+            }
           }
           const suggestions = suggestClosestNames(input.command, visibleNames);
           return toToolJsonValue(
@@ -1129,7 +1148,8 @@ const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
         context: { type: 'string' },
         name: { type: 'string' },
       },
-      description: 'Target query model when action="model_descriptor".',
+      description:
+        'Target query model required when action="model_descriptor" (pass "model", not "target").',
     },
     command: {
       type: 'string',
@@ -1168,6 +1188,23 @@ export function createCatalogDiscoverTool(
         typeof args.context === 'string' ? args.context : undefined;
 
       if (action === 'list') {
+        if (
+          args.scope !== undefined &&
+          (typeof args.scope !== 'string' ||
+            !VALID_CATALOG_SCOPES.has(args.scope))
+        ) {
+          return toToolJsonValue(
+            toolError(
+              'invalid_arguments',
+              `Invalid catalog_discover scope "${String(args.scope)}". Expected one of: ${[...VALID_CATALOG_SCOPES].join(', ')}.`,
+              {
+                hints: [
+                  `Set scope to one of: ${[...VALID_CATALOG_SCOPES].join(', ')} (or omit scope for "all").`,
+                ],
+              },
+            ),
+          );
+        }
         return provider.listCatalog({
           scope:
             typeof args.scope === 'string'
@@ -1182,17 +1219,25 @@ export function createCatalogDiscoverTool(
         });
       }
       if (action === 'model_descriptor') {
-        const model = args.model;
-        if (
-          !isPlainObject(model) ||
-          typeof model.kind !== 'string' ||
-          typeof model.context !== 'string' ||
-          typeof model.name !== 'string'
-        ) {
+        if (args.model === undefined && isPlainObject(args.target)) {
           return toToolJsonValue(
             toolError(
               'invalid_arguments',
-              'action="model_descriptor" requires model: { kind, context, name }.',
+              'action="model_descriptor" uses "model" (not "target"): { kind, context, name }.',
+              {
+                hints: [
+                  'Rename "target" to "model": { "action": "model_descriptor", "model": { "kind": "snapshot" | "events" | "dataset", "context": "<context>", "name": "<name>" } }.',
+                ],
+              },
+            ),
+          );
+        }
+        const parsedModel = parseModelTarget(args.model);
+        if (!parsedModel.ok) {
+          return toToolJsonValue(
+            toolError(
+              'invalid_arguments',
+              `action="model_descriptor" requires valid model: { kind, context, name } (${parsedModel.message}).`,
               {
                 hints: [
                   'Pass model: { kind: "snapshot" | "events" | "dataset", context: "<context>", name: "<name>" } from catalog_discover(action: "list").',
@@ -1206,9 +1251,9 @@ export function createCatalogDiscoverTool(
             ? args.keyword.trim()
             : undefined;
         return provider.describeModel({
-          kind: model.kind as WowCatalogModelKind,
-          context: model.context,
-          name: model.name,
+          kind: parsedModel.target.kind,
+          context: parsedModel.target.context,
+          name: parsedModel.target.name,
           service,
           ...(keyword !== undefined ? { keyword } : {}),
           signal: ctx.signal,

@@ -12,16 +12,22 @@
  */
 
 import {
+  AggregationDatePart,
+  AggregationDateUnit,
   type AggregationElement,
   AggregationExpressionOperator,
   AggregationFunction,
+  AggregationGroupScope,
   AggregationGroupType,
   AggregationMetricType,
   type AggregationQuery,
+  ComparisonOperator,
   DateDiffUnit,
   DerivedExpressionType,
   HavingExpressionType,
+  RunningFunction,
 } from '../dsl/aggregation/index.js';
+import { isJsonNumber } from '../jsonNumber.js';
 import {
   collectExpressionFields,
   type FieldLookup,
@@ -114,6 +120,22 @@ const VALID_BINARY_OPS: ReadonlySet<string> = new Set(
 const VALID_DATE_DIFF_UNITS: ReadonlySet<string> = new Set(
   Object.values(DateDiffUnit),
 );
+const VALID_DATE_UNITS: ReadonlySet<string> = new Set(
+  Object.values(AggregationDateUnit),
+);
+const VALID_DATE_PARTS: ReadonlySet<string> = new Set(
+  Object.values(AggregationDatePart),
+);
+const VALID_GROUP_SCOPES: ReadonlySet<string> = new Set(
+  Object.values(AggregationGroupScope),
+);
+const VALID_COMPARISON_OPS: ReadonlySet<string> = new Set(
+  Object.values(ComparisonOperator),
+);
+const VALID_RUNNING_FUNCTIONS: ReadonlySet<string> = new Set(
+  Object.values(RunningFunction),
+);
+const VALID_SORT_DIRECTIONS: ReadonlySet<string> = new Set(['asc', 'desc']);
 const VALID_DERIVED_METRIC_TYPES: ReadonlySet<string> = new Set([
   DerivedExpressionType.METRIC_REF,
   DerivedExpressionType.TOTAL,
@@ -125,6 +147,26 @@ const VALID_HAVING_TYPES: ReadonlySet<string> = new Set(
   Object.values(HavingExpressionType),
 );
 
+function normalizeKebab(value: string): string {
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/_/g, '-')
+    .toLowerCase();
+}
+
+function isHavingOperand(value: unknown): value is number | string {
+  if (typeof value === 'number') return Number.isFinite(value);
+  return (
+    typeof value === 'string' &&
+    isJsonNumber(value) &&
+    Number.isFinite(Number(value))
+  );
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
 const NUMERIC_METRIC_EXAMPLE =
   '{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }';
 const DERIVED_METRIC_EXAMPLE =
@@ -134,6 +176,8 @@ const AGGREGATION_EXPR_HINT =
 const DERIVED_EXPR_HINT = `Derived expression example: ${DERIVED_METRIC_EXAMPLE}. Supported types: "metric-ref" ({ type, metric }), "constant" ({ type, value }), "binary" ({ type, operator: "add"|"subtract"|"multiply"|"divide", left, right }), or window ("total"|"running"|"previous"|"rank" with "metric").`;
 const METRIC_SCOPE_HINT =
   '"scope" is only supported on groupBy items (e.g. { "type": "terms", "field": "...", "scope": "root", "alias": "..." }), not on metrics or metrics[].expression. Remove "scope" from metrics.';
+const SORT_EXAMPLE_HINT =
+  'Example sort: [{ "field": "total", "direction": "desc" }] (referencing a groupBy or metric alias).';
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
@@ -317,6 +361,67 @@ function validateDerivedExprShape(
       );
       hintSet.add(DERIVED_EXPR_HINT);
     }
+    if (
+      (expr.type === DerivedExpressionType.TOTAL ||
+        expr.type === DerivedExpressionType.RUNNING ||
+        expr.type === DerivedExpressionType.RANK) &&
+      expr.within !== undefined &&
+      (!Array.isArray(expr.within) || !expr.within.every(isNonEmptyString))
+    ) {
+      issues.push(
+        `${label}.within must be an array of non-empty group alias strings.`,
+      );
+      hintSet.add(DERIVED_EXPR_HINT);
+    }
+    if (expr.type === DerivedExpressionType.RUNNING) {
+      const order = expr.order;
+      if (
+        !isPlainObject(order) ||
+        !isNonEmptyString(order.field) ||
+        typeof order.direction !== 'string' ||
+        !VALID_SORT_DIRECTIONS.has(order.direction)
+      ) {
+        issues.push(
+          `${label} (type "running") requires "order": { "field": "<groupOrMetricAlias>", "direction": "asc" | "desc" }.`,
+        );
+        hintSet.add(DERIVED_EXPR_HINT);
+      }
+      if (expr.frame !== undefined && !isPositiveInt(expr.frame)) {
+        issues.push(`${label}.frame must be a positive integer.`);
+      }
+      if (
+        expr.function !== undefined &&
+        (typeof expr.function !== 'string' ||
+          !VALID_RUNNING_FUNCTIONS.has(expr.function))
+      ) {
+        issues.push(`${label}.function must be "sum" or "avg".`);
+      }
+    } else if (expr.type === DerivedExpressionType.PREVIOUS) {
+      if (!isNonEmptyString(expr.along)) {
+        issues.push(
+          `${label} (type "previous") requires a non-empty string "along" referencing a date-histogram group alias.`,
+        );
+        hintSet.add(DERIVED_EXPR_HINT);
+      }
+      if (expr.shift !== undefined && !isPositiveInt(expr.shift)) {
+        issues.push(`${label}.shift must be a positive integer.`);
+      }
+      if (
+        expr.period !== undefined &&
+        (typeof expr.period !== 'string' || !VALID_DATE_UNITS.has(expr.period))
+      ) {
+        issues.push(
+          `${label}.period must be one of: ${[...VALID_DATE_UNITS].join(', ')}.`,
+        );
+      }
+    } else if (
+      expr.type === DerivedExpressionType.RANK &&
+      expr.direction !== undefined &&
+      (typeof expr.direction !== 'string' ||
+        !VALID_SORT_DIRECTIONS.has(expr.direction))
+    ) {
+      issues.push(`${label}.direction must be "asc" or "desc".`);
+    }
     return;
   }
   if (expr.type === 'constant') {
@@ -372,14 +477,75 @@ function validateDerivedExprShape(
   }
 }
 
+interface HavingValidationContext {
+  readonly hasGroups: boolean;
+  readonly metricAliases: ReadonlySet<string>;
+  readonly groupAliases: ReadonlySet<string>;
+  readonly nonNumericAliases: ReadonlySet<string>;
+}
+
+const HAVING_CONDITION_HINT =
+  'Example having: { "type": "condition", "metric": "total", "operator": "gt", "value": 100 }.';
+
+function checkHavingMetricRef(
+  expr: Record<string, unknown>,
+  label: string,
+  issues: string[],
+  hintSet: Set<string>,
+  ctx: HavingValidationContext,
+): void {
+  if (!isNonEmptyString(expr.metric)) {
+    const typo =
+      'field' in expr || 'alias' in expr
+        ? ' (use "metric", not "field" or "alias")'
+        : '';
+    issues.push(
+      `${label} requires a non-empty string "metric" referencing a declared numeric metric alias${typo}.`,
+    );
+    hintSet.add(HAVING_CONDITION_HINT);
+    return;
+  }
+  if (ctx.metricAliases.size > 0 && !ctx.metricAliases.has(expr.metric)) {
+    if (ctx.groupAliases.has(expr.metric)) {
+      issues.push(
+        `${label}.metric "${expr.metric}" references a groupBy alias, but "having" only filters metric aliases.`,
+      );
+      hintSet.add(
+        `Filter group fields via top-level "filter"; use "having" only with declared numeric metric aliases (${[...ctx.metricAliases].join(', ')}).`,
+      );
+    } else {
+      issues.push(
+        `${label}.metric "${expr.metric}" must reference a declared metric alias (${[...ctx.metricAliases].join(', ')}).`,
+      );
+      hintSet.add(
+        `Set having.metric to a declared numeric metric alias: ${[...ctx.metricAliases].join(', ')}.`,
+      );
+    }
+  } else if (ctx.nonNumericAliases.has(expr.metric)) {
+    issues.push(
+      `${label}.metric "${expr.metric}" cannot reference an "any", "first", or "last" metric.`,
+    );
+    hintSet.add(
+      'having only accepts numeric metrics (count, numeric, distinct-count, percentile, derived).',
+    );
+  }
+}
+
 function validateHavingShape(
   expr: unknown,
   label: string,
   issues: string[],
   hintSet: Set<string>,
+  ctx: HavingValidationContext,
   depth = 1,
 ): void {
   if (depth > 8) return;
+  if (depth === 1 && !ctx.hasGroups) {
+    issues.push('"having" requires at least one entry in "groupBy".');
+    hintSet.add(
+      'Add at least one "groupBy" dimension when using "having", or use top-level "filter" to filter records before aggregation.',
+    );
+  }
   if (
     !isPlainObject(expr) ||
     typeof expr.type !== 'string' ||
@@ -388,15 +554,18 @@ function validateHavingShape(
     issues.push(
       `${label} must be a HavingExpression object with "type" in ["condition", "between", "in", "is-null", "and", "or"].`,
     );
-    hintSet.add(
-      'Example having: { "type": "condition", "metric": "total", "operator": "gt", "value": 100 }.',
-    );
+    hintSet.add(HAVING_CONDITION_HINT);
     return;
   }
-  if (expr.type === 'and' || expr.type === 'or') {
+  if (
+    expr.type === HavingExpressionType.AND ||
+    expr.type === HavingExpressionType.OR
+  ) {
     if (!Array.isArray(expr.operands) || expr.operands.length === 0) {
+      const typo =
+        'children' in expr ? ' (use "operands", not "children")' : '';
       issues.push(
-        `${label} (type "${expr.type}") requires a non-empty "operands" array.`,
+        `${label} (type "${expr.type}") requires a non-empty "operands" array${typo}.`,
       );
       hintSet.add(
         'Example compound having: { "type": "and", "operands": [{ "type": "condition", "metric": "total", "operator": "gt", "value": 0 }] }.',
@@ -409,9 +578,71 @@ function validateHavingShape(
         `${label}.operands[${i}]`,
         issues,
         hintSet,
+        ctx,
         depth + 1,
       );
     }
+    return;
+  }
+  checkHavingMetricRef(expr, label, issues, hintSet, ctx);
+  if (expr.type === HavingExpressionType.CONDITION) {
+    if (
+      typeof expr.operator !== 'string' ||
+      !VALID_COMPARISON_OPS.has(expr.operator)
+    ) {
+      const typo = 'op' in expr ? ' (use "operator", not "op")' : '';
+      issues.push(
+        `${label} (type "condition") requires lowercase "operator" in ["eq", "ne", "gt", "gte", "lt", "lte"]${typo}.`,
+      );
+      hintSet.add(HAVING_CONDITION_HINT);
+    }
+    if (!isHavingOperand(expr.value)) {
+      issues.push(
+        `${label} (type "condition") requires a finite numeric "value".`,
+      );
+      hintSet.add(HAVING_CONDITION_HINT);
+    }
+  } else if (expr.type === HavingExpressionType.BETWEEN) {
+    if (!isHavingOperand(expr.lower) || !isHavingOperand(expr.upper)) {
+      const typo =
+        'lowerBound' in expr || 'upperBound' in expr
+          ? ' (use "lower" and "upper", not "lowerBound"/"upperBound")'
+          : '';
+      issues.push(
+        `${label} (type "between") requires finite numeric "lower" and "upper"${typo}.`,
+      );
+      hintSet.add(
+        'Example having between: { "type": "between", "metric": "total", "lower": 10, "upper": 1000 }.',
+      );
+    } else if (Number(expr.lower) > Number(expr.upper)) {
+      issues.push(
+        `${label} (type "between") "lower" (${expr.lower}) must not exceed "upper" (${expr.upper}).`,
+      );
+      hintSet.add('Ensure having "lower" <= "upper".');
+    }
+  } else if (expr.type === HavingExpressionType.IN) {
+    if (
+      !Array.isArray(expr.values) ||
+      expr.values.length === 0 ||
+      !expr.values.every(isHavingOperand)
+    ) {
+      const typo = 'value' in expr ? ' (use "values" array, not "value")' : '';
+      issues.push(
+        `${label} (type "in") requires a non-empty numeric "values" array${typo}.`,
+      );
+      hintSet.add(
+        'Example having in: { "type": "in", "metric": "count", "values": [1, 2, 3] }.',
+      );
+    }
+  } else if (
+    expr.type === HavingExpressionType.IS_NULL &&
+    expr.negated !== undefined &&
+    typeof expr.negated !== 'boolean'
+  ) {
+    issues.push(`${label} (type "is-null") "negated" must be a boolean.`);
+    hintSet.add(
+      'Example having is-null: { "type": "is-null", "metric": "avgAmount", "negated": true }.',
+    );
   }
 }
 
@@ -477,7 +708,12 @@ export function validateAggregationInputs(
   const hintSet = new Set<string>();
   let sanitizedElements: AggregationElement[] | undefined;
 
-  if (Array.isArray(rawElements) && rawElements.length > 0) {
+  if (rawElements !== undefined && !Array.isArray(rawElements)) {
+    issues.push(
+      '"elements" must be an array of { "path", "filter"? } objects.',
+    );
+    hintSet.add('Pass elements as an array, e.g. [{ "path": "state.items" }].');
+  } else if (Array.isArray(rawElements) && rawElements.length > 0) {
     const allowedSet = new Set(ELEMENT_ALLOWED_KEYS);
     const built: AggregationElement[] = [];
     for (let i = 0; i < rawElements.length; i += 1) {
@@ -530,7 +766,14 @@ export function validateAggregationInputs(
       ? sanitizedElements[sanitizedElements.length - 1].path
       : undefined;
 
-  if (Array.isArray(rawGroupBy) && rawGroupBy.length > 0) {
+  if (rawGroupBy !== undefined && !Array.isArray(rawGroupBy)) {
+    issues.push(
+      '"groupBy" must be an array of group definitions (e.g. [{ "type": "terms", "field": "state.status", "alias": "status" }]).',
+    );
+    hintSet.add(
+      `Pass groupBy as an array with "type" in ["${VALID_GROUP_TYPES}"] and "alias".`,
+    );
+  } else if (Array.isArray(rawGroupBy) && rawGroupBy.length > 0) {
     for (let i = 0; i < rawGroupBy.length; i += 1) {
       const rawGroup = rawGroupBy[i];
       if (!isPlainObject(rawGroup) || typeof rawGroup.type !== 'string') {
@@ -544,10 +787,20 @@ export function validateAggregationInputs(
       }
       const allowed = GROUP_ALLOWED_KEYS[rawGroup.type];
       if (!allowed) {
-        issues.push(
-          `groupBy[${i}].type "${rawGroup.type}" is not supported. Allowed group types: "${VALID_GROUP_TYPES}".`,
-        );
-        hintSet.add(`groupBy[] allowed types: "${VALID_GROUP_TYPES}".`);
+        const normalized = normalizeKebab(rawGroup.type);
+        if (GROUP_ALLOWED_KEYS[normalized]) {
+          issues.push(
+            `groupBy[${i}].type "${rawGroup.type}" must use lowercase kebab-case "${normalized}".`,
+          );
+          hintSet.add(
+            `Use groupBy[].type "${normalized}" instead of "${rawGroup.type}".`,
+          );
+        } else {
+          issues.push(
+            `groupBy[${i}].type "${rawGroup.type}" is not supported. Allowed group types: "${VALID_GROUP_TYPES}".`,
+          );
+          hintSet.add(`groupBy[] allowed types: "${VALID_GROUP_TYPES}".`);
+        }
         continue;
       }
       const allowedSet = new Set(allowed);
@@ -563,6 +816,14 @@ export function validateAggregationInputs(
             'groupBy[] does not accept "size"; use the top-level "limit" parameter instead.',
           );
         }
+        if (
+          rawGroup.type === AggregationGroupType.DATE_HISTOGRAM &&
+          unknownKeys.includes('interval')
+        ) {
+          hintSet.add(
+            `date-histogram uses "unit" (${[...VALID_DATE_UNITS].join('|')}), not "interval".`,
+          );
+        }
         hintSet.add(
           `groupBy[] "${rawGroup.type}" allowed keys: ${allowed.join(', ')}.`,
         );
@@ -572,6 +833,16 @@ export function validateAggregationInputs(
         hintSet.add(
           'Example groupBy entry: { "type": "terms", "field": "state.status", "alias": "status" }.',
         );
+      }
+      if (
+        rawGroup.scope !== undefined &&
+        (typeof rawGroup.scope !== 'string' ||
+          !VALID_GROUP_SCOPES.has(rawGroup.scope))
+      ) {
+        issues.push(
+          `groupBy[${i}].scope "${String(rawGroup.scope)}" must be "element" or "root".`,
+        );
+        hintSet.add('Set groupBy[].scope to "element" or "root" (or omit it).');
       }
       if (
         rawGroup.type === AggregationGroupType.TERMS ||
@@ -597,6 +868,13 @@ export function validateAggregationInputs(
           );
         }
         if (
+          rawGroup.type === AggregationGroupType.TERMS &&
+          rawGroup.missingKey !== undefined &&
+          !isNonEmptyString(rawGroup.missingKey)
+        ) {
+          issues.push(`groupBy[${i}].missingKey must be a non-blank string.`);
+        }
+        if (
           rawGroup.type === AggregationGroupType.HISTOGRAM &&
           (typeof rawGroup.interval !== 'number' ||
             !Number.isFinite(rawGroup.interval) ||
@@ -615,13 +893,28 @@ export function validateAggregationInputs(
             `groupBy[${i}] (type "date-histogram") requires a non-empty string "field".`,
           );
         }
-        if (!isNonEmptyString(rawGroup.unit)) {
+        if (
+          typeof rawGroup.unit !== 'string' ||
+          !VALID_DATE_UNITS.has(rawGroup.unit)
+        ) {
           issues.push(
-            `groupBy[${i}] (type "date-histogram") requires a non-empty string "unit" (e.g. "day", "week", "month").`,
+            `groupBy[${i}] (type "date-histogram") requires "unit" in [${[...VALID_DATE_UNITS].join(', ')}] (got "${String(rawGroup.unit)}").`,
           );
           hintSet.add(
             'Example date-histogram group: { "type": "date-histogram", "field": "firstEventTime", "unit": "day", "alias": "day" }.',
           );
+        }
+        if (
+          rawGroup.timeZone !== undefined &&
+          !isNonEmptyString(rawGroup.timeZone)
+        ) {
+          issues.push(`groupBy[${i}].timeZone must be a non-blank string.`);
+        }
+        if (
+          rawGroup.dense !== undefined &&
+          typeof rawGroup.dense !== 'boolean'
+        ) {
+          issues.push(`groupBy[${i}].dense must be a boolean.`);
         }
       } else if (rawGroup.type === AggregationGroupType.DATE_PART) {
         if (!isNonEmptyString(rawGroup.field)) {
@@ -629,13 +922,28 @@ export function validateAggregationInputs(
             `groupBy[${i}] (type "date-part") requires a non-empty string "field".`,
           );
         }
-        if (!isNonEmptyString(rawGroup.part)) {
+        if (
+          typeof rawGroup.part !== 'string' ||
+          !VALID_DATE_PARTS.has(rawGroup.part)
+        ) {
           issues.push(
-            `groupBy[${i}] (type "date-part") requires a non-empty string "part" ("day-of-week", "day-of-month", "hour-of-day", or "month-of-year").`,
+            `groupBy[${i}] (type "date-part") requires "part" in [${[...VALID_DATE_PARTS].join(', ')}] (got "${String(rawGroup.part)}").`,
           );
           hintSet.add(
             'Example date-part group: { "type": "date-part", "field": "firstEventTime", "part": "day-of-week", "alias": "weekday" }.',
           );
+        }
+        if (
+          rawGroup.timeZone !== undefined &&
+          !isNonEmptyString(rawGroup.timeZone)
+        ) {
+          issues.push(`groupBy[${i}].timeZone must be a non-blank string.`);
+        }
+        if (
+          rawGroup.dense !== undefined &&
+          typeof rawGroup.dense !== 'boolean'
+        ) {
+          issues.push(`groupBy[${i}].dense must be a boolean.`);
         }
       }
       if (activeElementPath && rawGroup.scope !== 'root') {
@@ -668,10 +976,40 @@ export function validateAggregationInputs(
     }
     const allowed = METRIC_ALLOWED_KEYS[rawMetric.type];
     if (!allowed) {
-      issues.push(
-        `metrics[${i}].type "${rawMetric.type}" is not supported. Allowed metric types: "${VALID_METRIC_TYPES}".`,
-      );
-      hintSet.add(`metrics[] allowed types: "${VALID_METRIC_TYPES}".`);
+      const normalized = normalizeKebab(rawMetric.type);
+      if (VALID_NUMERIC_FUNCTIONS.has(normalized)) {
+        const sampleField = isNonEmptyString(rawMetric.field)
+          ? rawMetric.field
+          : 'state.amount';
+        const sampleAlias = isNonEmptyString(rawMetric.alias)
+          ? rawMetric.alias
+          : normalized;
+        issues.push(
+          `metrics[${i}].type "${rawMetric.type}" is a numeric function, not a metric type; use { "type": "numeric", "function": "${normalized}", "expression": { "type": "field", "field": "${sampleField}" }, "alias": "${sampleAlias}" }.`,
+        );
+        hintSet.add(
+          `Wrap numeric functions in type "numeric": { "type": "numeric", "function": "${normalized}", "expression": { "type": "field", "field": "${sampleField}" }, "alias": "${sampleAlias}" }.`,
+        );
+      } else if (METRIC_ALLOWED_KEYS[normalized]) {
+        issues.push(
+          `metrics[${i}].type "${rawMetric.type}" must use lowercase kebab-case "${normalized}".`,
+        );
+        hintSet.add(
+          `Use metrics[].type "${normalized}" instead of "${rawMetric.type}".`,
+        );
+      } else if (normalized === 'top-hits') {
+        issues.push(
+          `metrics[${i}].type "${rawMetric.type}" is not supported; use "first", "last", or "any" to fetch a representative field value per group.`,
+        );
+        hintSet.add(
+          'Use { "type": "first" | "last" | "any", "field": "<field>", "alias": "<alias>" } instead of "top-hits".',
+        );
+      } else {
+        issues.push(
+          `metrics[${i}].type "${rawMetric.type}" is not supported. Allowed metric types: "${VALID_METRIC_TYPES}".`,
+        );
+        hintSet.add(`metrics[] allowed types: "${VALID_METRIC_TYPES}".`);
+      }
       continue;
     }
     const allowedSet = new Set(allowed);
@@ -762,6 +1100,16 @@ export function validateAggregationInputs(
           `Example "${rawMetric.type}" metric: { "type": "${rawMetric.type}", "field": "state.name", "alias": "sampleName" }.`,
         );
       }
+      if (
+        (rawMetric.type === AggregationMetricType.FIRST ||
+          rawMetric.type === AggregationMetricType.LAST) &&
+        rawMetric.orderBy !== undefined &&
+        !isNonEmptyString(rawMetric.orderBy)
+      ) {
+        issues.push(
+          `metrics[${i}].orderBy must be a non-empty string field path.`,
+        );
+      }
     } else if (rawMetric.type === AggregationMetricType.DERIVED) {
       validateDerivedExprShape(
         rawMetric.expression,
@@ -792,55 +1140,107 @@ export function validateAggregationInputs(
     }
   }
 
-  if (rawHaving !== undefined) {
-    validateHavingShape(rawHaving, 'having', issues, hintSet);
-  }
-
-  const declaredAliases: string[] = [];
+  const groupAliases: string[] = [];
+  const metricAliases: string[] = [];
+  const nonNumericAliases = new Set<string>();
   if (Array.isArray(rawGroupBy)) {
     for (const rawGroup of rawGroupBy) {
       if (isPlainObject(rawGroup) && isNonEmptyString(rawGroup.alias)) {
-        declaredAliases.push(rawGroup.alias);
+        groupAliases.push(rawGroup.alias);
       }
     }
   }
   for (const rawMetric of rawMetrics) {
     if (isPlainObject(rawMetric) && isNonEmptyString(rawMetric.alias)) {
-      declaredAliases.push(rawMetric.alias);
+      metricAliases.push(rawMetric.alias);
+      if (
+        rawMetric.type === AggregationMetricType.ANY ||
+        rawMetric.type === AggregationMetricType.FIRST ||
+        rawMetric.type === AggregationMetricType.LAST
+      ) {
+        nonNumericAliases.add(rawMetric.alias);
+      }
     }
   }
+  const declaredAliases = [...groupAliases, ...metricAliases];
   const declaredAliasSet = new Set(declaredAliases);
+  const hasGroups = Array.isArray(rawGroupBy) && rawGroupBy.length > 0;
+
+  if (rawHaving !== undefined) {
+    validateHavingShape(rawHaving, 'having', issues, hintSet, {
+      hasGroups,
+      metricAliases: new Set(metricAliases),
+      groupAliases: new Set(groupAliases),
+      nonNumericAliases,
+    });
+  }
 
   if (rawSort !== undefined) {
     if (!Array.isArray(rawSort)) {
       issues.push('"sort" must be an array of { "field", "direction" }.');
-      hintSet.add(
-        'Example sort: [{ "field": "total", "direction": "desc" }] (referencing a groupBy or metric alias).',
-      );
+      hintSet.add(SORT_EXAMPLE_HINT);
     } else {
+      if (rawSort.length > 0 && !hasGroups) {
+        issues.push('"sort" requires at least one entry in "groupBy".');
+        hintSet.add(
+          'Add at least one "groupBy" dimension when sorting aggregation rows, or omit "sort".',
+        );
+      }
+      const seenSortFields = new Set<string>();
       for (let i = 0; i < rawSort.length; i += 1) {
         const entry = rawSort[i];
-        if (
-          !isPlainObject(entry) ||
-          !isNonEmptyString(entry.field) ||
-          (entry.direction !== 'asc' && entry.direction !== 'desc')
-        ) {
+        if (!isPlainObject(entry)) {
           issues.push(
             `sort[${i}] must be { "field": "<alias>", "direction": "asc" | "desc" }.`,
           );
-          hintSet.add(
-            'Example sort: [{ "field": "total", "direction": "desc" }] (referencing a groupBy or metric alias).',
-          );
-        } else if (
-          declaredAliases.length > 0 &&
-          !declaredAliasSet.has(entry.field)
-        ) {
+          hintSet.add(SORT_EXAMPLE_HINT);
+          continue;
+        }
+        const badField = !isNonEmptyString(entry.field);
+        const badDirection =
+          typeof entry.direction !== 'string' ||
+          !VALID_SORT_DIRECTIONS.has(entry.direction);
+        if (badField || badDirection) {
+          if (badField && 'alias' in entry) {
+            issues.push(
+              `sort[${i}] uses "field" (not "alias") to reference an aggregation alias, e.g. { "field": "${String(entry.alias)}", "direction": "desc" }.`,
+            );
+          } else if (badDirection && 'order' in entry) {
+            issues.push(
+              `sort[${i}] uses "direction" ("asc" | "desc"), not "order".`,
+            );
+          } else if (
+            badDirection &&
+            typeof entry.direction === 'string' &&
+            VALID_SORT_DIRECTIONS.has(entry.direction.toLowerCase())
+          ) {
+            issues.push(
+              `sort[${i}].direction "${entry.direction}" must be lowercase "${entry.direction.toLowerCase()}" ("asc" or "desc").`,
+            );
+          } else {
+            issues.push(
+              `sort[${i}] must be { "field": "<alias>", "direction": "asc" | "desc" }.`,
+            );
+          }
+          hintSet.add(SORT_EXAMPLE_HINT);
+        } else if (seenSortFields.has(entry.field as string)) {
           issues.push(
-            `sort[${i}].field "${entry.field}" must reference a declared groupBy or metric alias (not a raw field path). Available aliases: ${declaredAliases.join(', ')}.`,
+            `sort[${i}].field "${entry.field as string}" is duplicated.`,
           );
-          hintSet.add(
-            `Set sort[].field to one of the declared groupBy/metric aliases: ${declaredAliases.join(', ')}.`,
-          );
+          hintSet.add('List each sort alias at most once in "sort".');
+        } else {
+          seenSortFields.add(entry.field as string);
+          if (
+            declaredAliases.length > 0 &&
+            !declaredAliasSet.has(entry.field as string)
+          ) {
+            issues.push(
+              `sort[${i}].field "${entry.field as string}" must reference a declared groupBy or metric alias (not a raw field path). Available aliases: ${declaredAliases.join(', ')}.`,
+            );
+            hintSet.add(
+              `Set sort[].field to one of the declared groupBy/metric aliases: ${declaredAliases.join(', ')}.`,
+            );
+          }
         }
       }
     }

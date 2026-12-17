@@ -137,7 +137,12 @@ export function rejectForbiddenArgs(
   return toolError(
     'forbidden_argument',
     `Forbidden override parameter(s): ${forbidden.join(', ')}. Caller headers, tenant, scope, and space cannot be overridden by tool arguments.`,
-    { details: { forbiddenKeys: forbidden } },
+    {
+      details: { forbiddenKeys: forbidden },
+      hints: [
+        'Remove forbidden override keys (headers, targetTenant, targetScope, space); caller identity and routing scope are injected by the host.',
+      ],
+    },
   );
 }
 
@@ -630,7 +635,14 @@ export class ServiceRegistry {
           error: toolError(
             'not_found',
             `Unknown service "${service}". Available services: ${names.join(', ')}.`,
-            { details: { availableServices: [...names] } },
+            {
+              details: { availableServices: [...names] },
+              hints: [
+                names.length > 0
+                  ? `Set "service" to one of the configured services: ${names.join(', ')}.`
+                  : 'No Wow services are configured; check host tool registration.',
+              ],
+            },
           ),
         };
       }
@@ -650,7 +662,14 @@ export class ServiceRegistry {
         names.length === 0
           ? 'No Wow services are configured.'
           : `Multiple services are configured (${names.join(', ')}); specify the "service" parameter.`,
-        { details: { availableServices: [...names] } },
+        {
+          details: { availableServices: [...names] },
+          hints: [
+            names.length === 0
+              ? 'Configure at least one service in createWowClientTools({ services }).'
+              : `Specify "service" as one of: ${names.join(', ')}.`,
+          ],
+        },
       ),
     };
   }
