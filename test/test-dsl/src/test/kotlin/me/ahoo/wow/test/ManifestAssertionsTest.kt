@@ -147,6 +147,32 @@ class ManifestAssertionsTest {
     }
 
     @Test
+    fun `stateSchemaOf and statePropertiesOf use the thread context ClassLoader by default`() {
+        val thread = Thread.currentThread()
+        val original = thread.contextClassLoader
+        try {
+            thread.contextClassLoader = classLoaderWithFragment(
+                "META-INF/wow/manifest/shop-indexes.json",
+                SHOP_MANIFEST_JSON,
+                ShopIndexesProvider::class.java,
+            )
+            val expectedSchema = stateSchemaOf(AggregateType("shop", "order"))
+            expectedSchema.get("type").asString().assert().isEqualTo("object")
+            stateSchemaOf("shop", "order").assert().isEqualTo(expectedSchema)
+            stateSchemaOf(orderModel).assert().isEqualTo(expectedSchema)
+
+            statePropertiesOf(AggregateType("shop", "order")).assert().containsExactly("status", "createdAt")
+            statePropertiesOf("shop", "order").assert().containsExactly("status", "createdAt")
+            statePropertiesOf(orderModel).assert().containsExactly("status", "createdAt")
+
+            val nonObjectProps = mapper.readTree("""{"type":"object","properties":"not-an-object"}""")
+            statePropertiesOf(nonObjectProps).assert().isEmpty()
+        } finally {
+            thread.contextClassLoader = original
+        }
+    }
+
+    @Test
     fun `expectQueryIndexKeys asserts declared key lists in any order and reports diffs clearly`() {
         val loader = classLoaderWithFragment(
             "META-INF/wow/manifest/shop-indexes.json",

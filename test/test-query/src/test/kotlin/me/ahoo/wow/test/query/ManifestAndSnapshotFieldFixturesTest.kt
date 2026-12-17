@@ -18,10 +18,16 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.PeerContracts
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
@@ -169,6 +175,79 @@ class ManifestAndSnapshotFieldFixturesTest {
         assertThrownBy<IllegalStateException> {
             snapshotFieldsOf(manifest, AggregateType("sales", "missing"))
         }.hasMessageContaining("Found: sales.ephemeral, sales.order")
+    }
+
+    @Test
+    fun `peerContracts, peerContractOf, and defaultTestClassLoader honor context ClassLoader and fallback`() {
+        val thread = Thread.currentThread()
+        val original = thread.contextClassLoader
+        try {
+            thread.contextClassLoader = classLoaderWithContract(PEER_CONTRACT_JSON)
+            peerContracts().size.assert().isEqualTo(1)
+            peerContractOf("catalog").aggregateOf("catalog", "sku").assert().isNotNull()
+
+            thread.contextClassLoader = null
+            defaultTestClassLoader().assert().isNotNull()
+        } finally {
+            thread.contextClassLoader = original
+        }
+    }
+
+    @Test
+    fun `fixtures handle missing fragments, missing contexts, non-ref schemas, and descriptor defaults`() {
+        val missingFragmentLoader = classLoaderWithProvider(MissingFragmentProvider::class.java)
+        assertThrownBy<IllegalStateException> {
+            serviceManifest(classLoader = missingFragmentLoader)
+        }.hasMessageContaining("is not on the class path")
+
+        val custom = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "edge",
+                    aggregates = listOf(
+                        AggregateManifest(name = "plain", state = StateManifest("plain-ref")),
+                        AggregateManifest(name = "dangling", state = StateManifest("#/\$defs/Missing")),
+                        AggregateManifest(name = "noprops", state = StateManifest("#/\$defs/NoProps")),
+                    ),
+                ),
+            ),
+            defs = mapOf("NoProps" to mapOf("type" to "object")),
+        )
+        custom.aggregateOf("missing-ctx", "plain").assert().isNull()
+        custom.stateSchemaOf("edge", "plain").assert().isNull()
+        custom.stateSchemaOf("edge", "dangling").assert().isNull()
+        custom.statePropertiesOf("edge", "noprops").assert().isEmpty()
+
+        val minimal = SnapshotFieldDescriptor(
+            path = "state.code",
+            types = setOf(QueryValueType.STRING),
+            kind = QueryValueKind.SCALAR,
+            nullable = false,
+        )
+        minimal.assert().isEqualTo(minimal)
+        minimal.deprecated.assert().isFalse()
+        minimal.toString().assert().contains("path=state.code")
+
+        assertThrownBy<IllegalStateException> {
+            snapshotFieldsOf(Manifest(), AggregateType("sales", "order"))
+        }.hasMessageContaining("Manifest defines no aggregates")
+    }
+
+    private fun classLoaderWithProvider(providerClass: Class<out ModelProvider>): ClassLoader {
+        val serviceUrl = memoryUrl("META-INF/services/${ModelProvider::class.java.name}", "${providerClass.name}\n")
+        return object : ClassLoader(javaClass.classLoader) {
+            override fun getResources(name: String): Enumeration<URL> = when (name) {
+                "META-INF/services/${ModelProvider::class.java.name}" -> Collections.enumeration(listOf(serviceUrl))
+                else -> super.getResources(name)
+            }
+        }
+    }
+
+    class MissingFragmentProvider : ModelProvider {
+        override val binding: Int = ModelProvider.BINDING
+        override val context: String = "missing"
+        override val fragment: String = "META-INF/wow/manifest/does-not-exist.json"
+        override fun models(dependencies: Dependencies): List<AggregateModel<*>> = emptyList()
     }
 
     private fun emptyClassLoader(): ClassLoader {

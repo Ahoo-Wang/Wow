@@ -45,6 +45,30 @@ class OpenApiFixturesTest {
     }
 
     @Test
+    fun `serviceOpenApi and serviceOpenApiTree apply default service metadata and fallback ClassLoader`() {
+        val defaultDoc = serviceOpenApi()
+        defaultDoc["openapi"].assert().isEqualTo("3.1.0")
+        @Suppress("UNCHECKED_CAST")
+        val info = defaultDoc["info"] as Map<String, Any?>
+        info["title"].assert().isEqualTo("test-service")
+        info["version"].assert().isEqualTo("0.0.0")
+
+        val defaultTree = serviceOpenApiTree()
+        defaultTree["info"]["title"].asString().assert().isEqualTo("test-service")
+        defaultTree["info"]["version"].asString().assert().isEqualTo("0.0.0")
+        defaultTree["paths"]["/teller/till/{id}/open-till"].assert().isNotNull()
+
+        val thread = Thread.currentThread()
+        val original = thread.contextClassLoader
+        try {
+            thread.contextClassLoader = null
+            serviceOpenApiTree()["openapi"].asString().assert().isEqualTo("3.1.0")
+        } finally {
+            thread.contextClassLoader = original
+        }
+    }
+
+    @Test
     fun `openApiTreeOf renders an assembled Manifest as a JsonNode`() {
         val manifest = ManifestLoader().load(ServiceInfo("teller-service", "1.0.0"))
         val tree = openApiTreeOf(manifest)
