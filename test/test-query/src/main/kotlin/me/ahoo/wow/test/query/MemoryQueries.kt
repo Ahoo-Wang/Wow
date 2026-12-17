@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.test.query
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -26,6 +27,7 @@ import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryModels
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.kernel.AggregateModel
@@ -34,11 +36,15 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.MissingDependencyException
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestMerger
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.PeerContracts
+import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -73,11 +79,13 @@ import java.util.concurrent.ConcurrentHashMap
  * the class path declare, over snapshots held in memory. A handler's reads run as on a node: the filters, the scope and
  * tenant policies and the budgets apply, and the snapshots decode as the aggregates' state classes.
  *
- * The Manifest and the state classes come from the modules' binding index ([ModelProvider]): each module's fragment,
- * merged, and each state class the Manifest names by its binary name (`#/$defs/<binary name>`, as the compiler writes
- * it), so a state is read by its class whatever the model takes, the node's `QueryApi` or any other service. A state a
- * hand-written fragment names otherwise comes from the module's models, built with the [dependencies] given, else from
- * the states given to it ([snapshot]).
+ * The Manifest and the state classes come from the modules' binding index ([ModelProvider]) and the peer contracts on
+ * the class path ([ClassPathContracts], [PeerContracts.RESOURCE]): each local module's fragment and each
+ * non-colliding peer contract, merged, and each state class the Manifest names by its binary name (`#/$defs/<binary
+ * name>`, as the compiler writes it), so a state is read by its class whatever the model takes, the node's `QueryApi`
+ * or any other service. Peer aggregates whose domain state classes are absent can be seeded and queried through their
+ * `@StateView` classes. A state a hand-written fragment names otherwise comes from the module's models, built with the
+ * dependencies given, else from the states given to it ([snapshot]).
  *
  * ```kotlin
  * sagaSpec(handlers) {
@@ -112,7 +120,13 @@ class MemoryQueries @InternalWowApi constructor(
         QueryEngine.Builder(manifest)
             .snapshots(storage) { aggregateOf(it) != null }
             .datasets(datasets, datasetBindings)
-            .accessPolicies(access, { state -> this.stateTypes.filterValues { it == state }.keys.toList() })
+            .accessPolicies(
+                access,
+                { state ->
+                    StateView.typeOf(state)?.let(::listOf)
+                        ?: this.stateTypes.filterValues { it == state }.keys.toList()
+                },
+            )
             // A spec reads few of the aggregates of the modules on its class path: one of them without a policy is
             // refused where the spec reads it, as a node refuses it at its start.
             .refuseMissingAccessPoliciesAtRead(MISSING_ACCESS_POLICY)
@@ -153,8 +167,13 @@ class MemoryQueries @InternalWowApi constructor(
         deleted: Boolean = false,
     ): MemoryQueries = apply {
         val aggregate = requireNotNull(aggregateOf(type)) {
-            "No module on the class path declares the aggregate $type: its Manifest fragment is not found " +
-                "(META-INF/wow/manifest)."
+            "No module on the class path declares the aggregate $type: neither a Manifest fragment " +
+                "(META-INF/wow/manifest) nor a peer contract (${PeerContracts.RESOURCE}) declares it."
+        }
+        StateView.typeOf(state.javaClass)?.let { viewType ->
+            require(viewType == type) {
+                "The state view ${state.javaClass.name} views $viewType, not $type."
+            }
         }
         if (stateTypes.putIfAbsent(type, state.javaClass) == null) {
             api = null
@@ -403,6 +422,8 @@ class MemoryQueries @InternalWowApi constructor(
     )
 
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         private const val NO_FINGERPRINT = "memory"
 
         /** The way out a refusal of an aggregate without its access policy names, where a spec reads it. */
@@ -410,8 +431,9 @@ class MemoryQueries @InternalWowApi constructor(
             "a spec that reads it passes the policy to memoryQueries(access = …)."
 
         /**
-         * The read side of the modules on [classLoader]'s class path: their merged Manifest, the state classes it names
-         * by their binary names, and those of the models [dependencies] build.
+         * The read side of the modules and peer contracts on [classLoader]'s class path: their merged Manifest (local
+         * [ModelProvider] fragments first, plus non-colliding contexts from [ClassPathContracts]), the state classes it
+         * names by their binary names, and those of the models [dependencies] build.
          */
         @JvmStatic
         @JvmOverloads
@@ -423,7 +445,9 @@ class MemoryQueries @InternalWowApi constructor(
         ): MemoryQueries {
             val providers = ModelProvider.load(classLoader)
             val fragments = providers.map { it.fragment }.distinct().map { fragment(classLoader, it) }
-            val manifest = ManifestMerger.merge(fragments)
+            val localContexts = fragments.flatMap { it.manifest.contexts }.mapTo(HashSet()) { it.name }
+            val peers = peerFragments(classLoader, localContexts)
+            val manifest = ManifestMerger.merge(fragments + peers)
             val built = providers.flatMap { provider ->
                 try {
                     provider.models(dependencies)
@@ -433,6 +457,35 @@ class MemoryQueries @InternalWowApi constructor(
                 }
             }.associate { it.type to it.stateType }
             return MemoryQueries(manifest, declared(manifest, classLoader) + built, access, filters)
+        }
+
+        /**
+         * Peer contract fragments on [classLoader] trimmed to contexts not already declared by local fragments (or an
+         * earlier peer contract). Clearing top-level `errors` avoids framework-table conflicts with contracts built by
+         * another minor version while keeping each context's own domain errors.
+         */
+        private fun peerFragments(
+            classLoader: ClassLoader,
+            localContexts: Set<String>,
+        ): List<ManifestFragment> {
+            val seen = localContexts.toMutableSet()
+            return ClassPathContracts.load(
+                classLoader,
+                { logger.warn { it } },
+            ) { bytes -> WowJson.mapper.readValue(bytes, Map::class.java) }.mapNotNull { fragment ->
+                val kept = fragment.manifest.contexts.filter { seen.add(it.name) }
+                if (kept.isEmpty()) return@mapNotNull null
+                val trimmed = fragment.manifest.copyWith(contexts = kept, errors = emptyList())
+                val defs = if (kept.size == fragment.manifest.contexts.size) {
+                    fragment.manifest.defs
+                } else {
+                    SchemaWalk.reachable(
+                        trimmed.schemaRefs.filter(Manifest::isSchemaRef).map(Manifest::schemaKey),
+                        fragment.manifest.defs,
+                    )
+                }
+                ManifestFragment(fragment.source, trimmed.copyWith(defs = defs))
+            }
         }
 
         /** The state classes [manifest] names by `x-wow-class` that [classLoader] has, by aggregate type. */
