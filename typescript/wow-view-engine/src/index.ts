@@ -411,6 +411,11 @@ export {
   synthesizeDefaultDatasetViews,
 } from './runtime/define/defaultDatasetViews.js';
 export {
+  type EnumLabelExtractor,
+  type EnumOptionsFromDescriptorOptions,
+  enumOptionsFromDescriptor,
+} from './runtime/define/enumOptions.js';
+export {
   type DatasetActionsSender,
   type DatasetActionsSourceLike,
   type DatasetCommandInput,

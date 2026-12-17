@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 488 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -169,6 +169,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `EditorInput` | type | An input control a field kind's filter editor may ask for (`EDITOR_INPUTS`). | — |
 | `ElementTitleView` | interface | The element field an array of objects is read by, one element at a time (`FieldDefinition.elementTitle`), resolved to what reading it takes: where it sits within an element, and how it reads. | — |
 | `EntityActionsOverride` | interface | Minimal entity override contract accepted by `datasetReferenceActions`. | — |
+| `EnumLabelExtractor` | type | Extracts a concise display label for one descriptor enum entry. | — |
+| `EnumOptionsFromDescriptorOptions` | interface | Options for `enumOptionsFromDescriptor`. | — |
 | `EphemeralViewStoreOptions` | interface | Options for `ephemeralViewStore` (Tier 0 in-memory store). | — |
 | `EpochTemporal` | interface | A field that holds a time as a number since the epoch, in its unit. | — |
 | `EpochTimeUnit` | type | The units of `TimeUnit` an epoch time is kept in, as Wow spells them. | — |
@@ -461,6 +463,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `defineView` | function | A data definition built from its source's descriptor (host-integration.md 3): the descriptor gives the facts — which paths there are, what each is, what it sorts and feeds — as an upper bound, and `spec` picks, names and narrows within it. | [Definitions and Field Kinds](./definitions#api-defineView) |
 | `emptyDashboardConfig` | function | A complete starting config, the dashboard counterpart of the two `default*Config` functions. | — |
 | `emptyPreferences` | function | An empty preference record, which is what an untouched definition has. | — |
+| `enumOptionsFromDescriptor` | function | Derives `FieldOption[]` from a descriptor field's `enum` values with optional semantic `FieldTone` overlays and a configurable `labelExtractor`. | — |
 | `ephemeralViewStore` | function | Tier 0 client `ViewStore`: purely in-memory with zero browser storage or backend requirement, ideal for embedded L1 widgets (`<QuickAnalysis />`, `<QuickTable />`), SSR, and tests. | — |
 | `hasAsked` | function | Whether this view has put a question to its source: a result came back, one is on its way, or the last one failed. | — |
 | `hasResult` | function | Whether this view ever got a result, even one that is now out of date. | — |

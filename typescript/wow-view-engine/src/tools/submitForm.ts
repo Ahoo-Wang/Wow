@@ -26,13 +26,10 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
-import {
-  isSensitiveFormField,
-  isSensitiveKeyName,
-  REDACTED_VALUE,
-} from './redact.js';
+import { isSensitiveFormField, redactSensitiveValues } from './redact.js';
 import {
   ConfirmationSnapshotStore,
+  computeStableFingerprint,
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
@@ -113,7 +110,7 @@ const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
 
 function computeFormFingerprint(snap: FormSnapshot): string {
   if (snap.fingerprint) return snap.fingerprint;
-  return stableFingerprint({
+  return computeStableFingerprint({
     formId: snap.formId,
     commandName: snap.commandName ?? null,
     aggregateId: snap.aggregateId ?? null,
@@ -316,22 +313,7 @@ function buildConfirmationLines(
 }
 
 function redactSensitiveJson(value: ToolJsonValue): ToolJsonValue {
-  if (Array.isArray(value)) {
-    const items = value as readonly ToolJsonValue[];
-    return items.map(item => redactSensitiveJson(item));
-  }
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, ToolJsonValue> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      if (isSensitiveKeyName(key)) {
-        out[key] = entry === null || entry === '' ? null : REDACTED_VALUE;
-      } else {
-        out[key] = redactSensitiveJson(entry);
-      }
-    }
-    return out;
-  }
-  return value;
+  return redactSensitiveValues(value);
 }
 
 /** Creates the fail-closed `form_submit` write tool with static confirmation and anti-TOCTOU snapshot validation. */

@@ -125,7 +125,9 @@ describe('the public surface of each entry', () => {
     // `resolveDatasetEntry`, `invalidateDatasetDirectoryCache`,
     // `viewPermissionsFromCapabilities`, `probeRemoteViewStoreCapabilities`,
     // `permissionsForRolePreset`.
-    expect(values).toHaveLength(70);
+    // 71 (#9723): +1 `enumOptionsFromDescriptor`, opt-in descriptor enum label
+    // shortening and FieldTone overlay helper for host view definitions.
+    expect(values).toHaveLength(71);
   });
 
   /**
