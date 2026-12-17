@@ -759,6 +759,11 @@
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$OpenApi",
     "defaultValue" : true
   }, {
+    "name" : "wow.http.openapi.springdoc.application-group",
+    "type" : "java.lang.String",
+    "description" : "Optional springdoc group of the application's own routes alone, without the Wow routes: `/v3/api-docs/<application-group>`.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$Springdoc"
+  }, {
     "name" : "wow.http.openapi.springdoc.enabled",
     "type" : "java.lang.Boolean",
     "description" : "Merges the Wow routes into springdoc's documents.",
