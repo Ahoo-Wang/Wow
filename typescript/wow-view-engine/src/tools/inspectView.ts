@@ -36,12 +36,17 @@ import {
   DEFAULT_MAX_OUTPUT_BYTES,
   type BudgetShrinkStep,
 } from './budget.js';
-import { buildAnalysisInspect } from './inspectAnalysis.js';
+import {
+  attachAnalysisResolvedLabels,
+  buildAnalysisInspect,
+} from './inspectAnalysis.js';
 import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
+import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
+  isRecordObject,
   resolveText,
   toolError,
 } from './text.js';
@@ -103,6 +108,11 @@ const VIEW_INSPECT_SCHEMA: ToolSchemaObject = {
       items: { type: ['string', 'number'] },
       description:
         'Optional row keys to evaluate row-level actions and disabledReason for.',
+    },
+    resolveLabels: {
+      type: 'boolean',
+      description:
+        'Optional (analysis surfaces and dashboard analysis panelId): when true, resolves group ID keys via static options or remote OptionSource into resolvedLabels in one step without extra field_lookup_values calls (default false).',
     },
   },
 };
@@ -202,6 +212,7 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
       },
     };
   },
+  ...RESOLVED_LABELS_SHRINK_STEPS,
   current => {
     if (!current.fields) return null;
     const next = { ...current };
@@ -297,7 +308,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
     safety: 'read',
     risk: 'safe',
     parameters: VIEW_INSPECT_SCHEMA,
-    execute: (args, ctx) => {
+    execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'View inspection was aborted.', {
           hint: ABORTED_HINT,
@@ -307,6 +318,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         typeof args.targetId === 'string' ? args.targetId : undefined;
       const panelId =
         typeof args.panelId === 'string' ? args.panelId : undefined;
+      const resolveLabels = args.resolveLabels === true;
       const rowLimit = Math.min(
         MAX_ROW_LIMIT,
         Math.max(
@@ -360,17 +372,25 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
       }
 
       if (entry.binding.kind === 'analysis') {
-        const out = buildAnalysisInspect({
+        let raw = buildAnalysisInspect({
           base,
           runtime: entry.binding.runtime,
           include,
           rowLimit,
           resolver,
-        });
-        return finalizeInspectOutput(
-          out as unknown as ToolJsonObject,
-          maxBytes,
-        );
+        }) as unknown as ToolJsonObject;
+        if (resolveLabels) {
+          raw = await attachAnalysisResolvedLabels({
+            output: raw,
+            runtime: entry.binding.runtime,
+            engine: entry.binding.engine,
+            include,
+            rowLimit,
+            resolver,
+            signal: ctx.signal,
+          });
+        }
+        return finalizeInspectOutput(raw, maxBytes);
       }
 
       const inspectPanelRuntime = (
@@ -415,7 +435,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         return withoutTargets;
       };
 
-      const out = buildDashboardInspect({
+      let out = buildDashboardInspect({
         base,
         binding: entry.binding,
         allowDraftEdit: deps.allowDashboardDraftEdit,
@@ -424,8 +444,28 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         rowLimit,
         resolver,
         inspectPanelRuntime,
-      });
-      return finalizeInspectOutput(out as unknown as ToolJsonObject, maxBytes);
+      }) as unknown as ToolJsonObject;
+      if (
+        resolveLabels &&
+        panelId &&
+        isRecordObject(out.panelDetail) &&
+        out.panelDetail.ok === true
+      ) {
+        const childRuntime = entry.binding.runtime.panelRuntime(panelId);
+        if (childRuntime?.kind === 'analysis') {
+          const enrichedDetail = await attachAnalysisResolvedLabels({
+            output: out.panelDetail,
+            runtime: childRuntime as AnalysisViewRuntime,
+            engine: entry.binding.engine,
+            include,
+            rowLimit,
+            resolver,
+            signal: ctx.signal,
+          });
+          out = { ...out, panelDetail: enrichedDetail };
+        }
+      }
+      return finalizeInspectOutput(out, maxBytes);
     },
   };
 }

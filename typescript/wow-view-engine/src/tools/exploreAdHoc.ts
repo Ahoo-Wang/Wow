@@ -1,0 +1,172 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import type { DataViewConfig, TextResolver } from '../model/index.js';
+import { validateDataConfig } from '../runtime/execute.js';
+import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
+import type { SurfaceRegistrationEntry } from './types.js';
+import { extractChartInsights } from './insights.js';
+import { normalizeAdHocConfig } from './normalizeConfig.js';
+import {
+  buildAdHocValidationError,
+  validateAdHocKindMatch,
+} from './normalizeDateValue.js';
+import {
+  resolveAnalysisLabelFields,
+  WORKBENCH_RESOLVE_LABELS_WARNING,
+} from './resolveLabels.js';
+import { toolError, toToolJsonObject } from './text.js';
+import { waitForRuntimeQuery } from './wait.js';
+
+export interface OpenAdHocOptions {
+  readonly resolveLabels?: boolean;
+  readonly resolver?: TextResolver;
+}
+
+/** Opens an ad-hoc validated record or analysis view in the workbench or computes it headlessly. */
+export async function handleOpenAdHoc(
+  engine: ViewEngine,
+  entry: SurfaceRegistrationEntry | null,
+  targetDefinitionId: string | undefined,
+  adHoc: Record<string, unknown>,
+  signal: AbortSignal,
+  options?: OpenAdHocOptions,
+): Promise<ToolJsonObject> {
+  const activeDefId = entry?.binding.runtime.definition.id;
+  const defId = targetDefinitionId ?? activeDefId;
+  if (!defId) {
+    return toolError(
+      'invalid_arguments',
+      'open_ad_hoc requires targetDefinitionId when no surface is active.',
+      {
+        hint: 'Call catalog_discover(action: "list", scope: "definitions") and pass a data definition id as targetDefinitionId.',
+      },
+    );
+  }
+  const def = engine.definitions.get(defId);
+  if (!def || def.kind !== 'data') {
+    const dataDefIds = [...engine.definitions.values()]
+      .filter(d => d.kind === 'data')
+      .map(d => d.id);
+    return toolError(
+      'not_found',
+      `Data view definition "${defId}" was not found.`,
+      {
+        availableDefinitionIds: dataDefIds,
+        hint:
+          dataDefIds.length > 0
+            ? `Choose targetDefinitionId from availableDefinitionIds (${dataDefIds.slice(0, 10).join(', ')}).`
+            : 'No data view definitions are registered in ViewEngine.',
+      },
+    );
+  }
+  const rawConfig = adHoc.config as Record<string, unknown>;
+  const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);
+  if (kindError) return kindError;
+  const config = normalizeAdHocConfig(
+    def,
+    engine.limits,
+    adHoc.kind,
+    rawConfig,
+  );
+  const errors = validateDataConfig(
+    { definition: def, kinds: engine.kinds, limits: engine.limits },
+    config,
+  ).filter(found => found.severity === 'error');
+  if (errors.length > 0) return buildAdHocValidationError(def, errors);
+
+  const title =
+    typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
+      ? adHoc.title.trim()
+      : `${def.title} (Ad-hoc)`;
+  const basePayload = {
+    ok: true,
+    action: 'open_ad_hoc',
+    definitionId: defId,
+    kind: config.kind,
+    title,
+  };
+  const resolveLabels = options?.resolveLabels === true;
+  const workbenchResponse = () =>
+    toToolJsonObject({
+      ...basePayload,
+      displayedInWorkbench: true,
+      ...(resolveLabels && config.kind === 'analysis'
+        ? { warnings: [WORKBENCH_RESOLVE_LABELS_WARNING] }
+        : {}),
+    });
+
+  if (adHoc.showInWorkbench !== false) {
+    if (
+      entry !== null &&
+      activeDefId === defId &&
+      entry.binding.explore?.follow
+    ) {
+      await entry.binding.explore.follow(config, title, []);
+      return workbenchResponse();
+    }
+    if (entry?.binding.explore?.navigate) {
+      entry.binding.explore.navigate({
+        kind: 'unsaved',
+        definitionId: defId,
+        title,
+        config,
+        scopeFilter: null,
+      });
+      return workbenchResponse();
+    }
+    if (entry !== null && activeDefId !== defId) {
+      return toolError(
+        'definition_mismatch',
+        `Active workbench definition "${activeDefId}" does not match targetDefinitionId "${defId}", and no cross-definition navigation bridge is available.`,
+        {
+          activeDefinitionId: activeDefId,
+          targetDefinitionId: defId,
+          hint: `Navigate to a "${defId}" page first, or re-run view_explore(action: "open_ad_hoc") with adHoc.showInWorkbench: false to compute headlessly.`,
+        },
+      );
+    }
+  }
+  const runtime = engine.create(defId, { title, audience: 'personal', config });
+  try {
+    const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
+    const settled = await waitForRuntimeQuery(
+      dataRuntime,
+      () => dataRuntime.apply(),
+      { signal },
+    );
+    const data = settled.result?.data;
+    const labelFields =
+      resolveLabels && config.kind === 'analysis' && data?.kind === 'analysis'
+        ? await resolveAnalysisLabelFields(def, config, data.view.rows, {
+            engine,
+            runtime: dataRuntime,
+            resolver: options?.resolver,
+            signal,
+          })
+        : {};
+    return toToolJsonObject({
+      ...basePayload,
+      displayedInWorkbench: false,
+      queryStatus: settled.query.status,
+      rowCount: data ? data.view.rows.length : 0,
+      ...(data?.kind === 'analysis'
+        ? { insights: extractChartInsights(data.view.chart) }
+        : {}),
+      ...labelFields,
+    });
+  } finally {
+    engine.close(runtime);
+  }
+}

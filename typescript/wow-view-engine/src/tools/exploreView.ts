@@ -20,8 +20,10 @@ import type { TextWords } from '../model/index.js';
 import type { AnalysisViewRuntime, ViewNavigation } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
+import { handleOpenAdHoc } from './exploreAdHoc.js';
 import { handleAnalysisDrillAction } from './exploreDrill.js';
-import { handleExportCsv, handleOpenAdHoc } from './exploreExport.js';
+import { handleExportCsv } from './exploreExport.js';
+import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -101,7 +103,17 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
           description:
             'When true (default), displays in the active workbench if targetDefinitionId matches or navigates cross-definition when supported; set false to compute headlessly without altering the active workbench.',
         },
+        resolveLabels: {
+          type: 'boolean',
+          description:
+            'Optional (analysis only): when true, resolves group ID keys via static options or remote OptionSource into resolvedLabels in one step without extra field_lookup_values calls (default false).',
+        },
       },
+    },
+    resolveLabels: {
+      type: 'boolean',
+      description:
+        'Optional for action="open_ad_hoc" (analysis): when true, resolves group ID keys via static options or remote OptionSource into resolvedLabels in one step (default false).',
     },
     navigation: {
       type: 'object',
@@ -300,6 +312,8 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           hostCtx.textWords,
           engine,
         );
+        const resolveLabels =
+          adHoc.resolveLabels === true || args.resolveLabels === true;
         const res = await handleOpenAdHoc(
           engine,
           entry,
@@ -308,10 +322,12 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             : undefined,
           adHoc,
           ctx.signal,
+          { resolveLabels, resolver },
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,
           maxBytes,
+          RESOLVED_LABELS_SHRINK_STEPS,
         );
       }
 

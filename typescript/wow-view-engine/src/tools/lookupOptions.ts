@@ -56,11 +56,12 @@ export interface DataFieldLookupTarget {
 export function safeResolveOptionSource(
   runtime:
     { optionSource(remote: string): OptionSource | null } | null | undefined,
-  engine: ViewEngine,
+  engine: ViewEngine | null | undefined,
   remote: string,
 ): OptionSource | null {
   const fromRuntime = runtime?.optionSource(remote) ?? null;
   if (fromRuntime) return fromRuntime;
+  if (!engine) return null;
   try {
     return engine.optionSource(remote) ?? null;
   } catch {
@@ -140,7 +141,8 @@ export function findLookupEngine(
   return registry.getSnapshot().surfaces[0]?.binding.engine;
 }
 
-function isMaskedFieldInDefinition(
+/** Returns `true` when `fieldName` is masked by definition-level `access.maskedColumns` or `access.joinMasks`. */
+export function isMaskedFieldInDefinition(
   definition: DataViewDefinition,
   fieldName: string,
 ): boolean {

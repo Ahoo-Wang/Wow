@@ -29,25 +29,18 @@ import {
 } from '../model/index.js';
 import { analysisScope } from '../analysis/index.js';
 import { serializeCsv } from '../record/index.js';
-import { validateDataConfig } from '../runtime/execute.js';
 import type {
   AnalysisViewRuntime,
   RecordViewRuntime,
-  ViewEngine,
   ViewRuntime,
 } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
-import { extractChartInsights } from './insights.js';
-import { normalizeAdHocConfig } from './normalizeConfig.js';
-import {
-  buildAdHocValidationError,
-  validateAdHocKindMatch,
-} from './normalizeDateValue.js';
 import {
   isSensitiveFieldDefinition,
   REDACTED_VALUE,
   redactRecordCells,
 } from './redact.js';
+import { collectDefinitionFields } from './resolveLabels.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -55,7 +48,6 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { waitForRuntimeQuery } from './wait.js';
 
 function resolveOptionLabel(
   value: unknown,
@@ -97,18 +89,6 @@ function formatCellValue(
   return JSON.stringify(value);
 }
 
-function collectFieldDefinitions(
-  fields: readonly FieldDefinition[],
-  prefix: string,
-  out: Map<string, FieldDefinition>,
-): void {
-  for (const field of fields) {
-    const qualified = prefix === '' ? field.name : `${prefix}.${field.name}`;
-    out.set(qualified, { ...field, name: qualified });
-    if (field.elements) collectFieldDefinitions(field.elements, qualified, out);
-  }
-}
-
 function collectDerivedMetricRefs(
   expression: AnalysisDerivedExpression,
   out: string[],
@@ -146,7 +126,7 @@ function buildAnalysisExportFieldMaps(
   readonly displayMap: ReadonlyMap<string, FieldDefinition>;
 } {
   const allFields = new Map<string, FieldDefinition>();
-  collectFieldDefinitions(defFields, '', allFields);
+  collectDefinitionFields(defFields, '', allFields);
   for (const [name, field] of reachable ?? []) allFields.set(name, field);
   const redactionMap = new Map<string, FieldDefinition>(allFields);
   const displayMap = new Map<string, FieldDefinition>(allFields);
@@ -399,126 +379,4 @@ export async function handleExportCsv(
     ),
     ...(warnings ? { warnings } : {}),
   });
-}
-
-/** Opens an ad-hoc validated record or analysis view in the workbench or computes it headlessly. */
-export async function handleOpenAdHoc(
-  engine: ViewEngine,
-  entry: SurfaceRegistrationEntry | null,
-  targetDefinitionId: string | undefined,
-  adHoc: Record<string, unknown>,
-  signal: AbortSignal,
-): Promise<ToolJsonObject> {
-  const activeDefId = entry?.binding.runtime.definition.id;
-  const defId = targetDefinitionId ?? activeDefId;
-  if (!defId) {
-    return toolError(
-      'invalid_arguments',
-      'open_ad_hoc requires targetDefinitionId when no surface is active.',
-      {
-        hint: 'Call catalog_discover(action: "list", scope: "definitions") and pass a data definition id as targetDefinitionId.',
-      },
-    );
-  }
-  const def = engine.definitions.get(defId);
-  if (!def || def.kind !== 'data') {
-    const dataDefIds = [...engine.definitions.values()]
-      .filter(d => d.kind === 'data')
-      .map(d => d.id);
-    return toolError(
-      'not_found',
-      `Data view definition "${defId}" was not found.`,
-      {
-        availableDefinitionIds: dataDefIds,
-        hint:
-          dataDefIds.length > 0
-            ? `Choose targetDefinitionId from availableDefinitionIds (${dataDefIds.slice(0, 10).join(', ')}).`
-            : 'No data view definitions are registered in ViewEngine.',
-      },
-    );
-  }
-  const rawConfig = adHoc.config as Record<string, unknown>;
-  const adHocKind = adHoc.kind;
-  const kindError = validateAdHocKindMatch(adHocKind, rawConfig.kind);
-  if (kindError) return kindError;
-  const config = normalizeAdHocConfig(def, engine.limits, adHocKind, rawConfig);
-  const issues = validateDataConfig(
-    { definition: def, kinds: engine.kinds, limits: engine.limits },
-    config,
-  );
-  const errors = issues.filter(found => found.severity === 'error');
-  if (errors.length > 0) {
-    return buildAdHocValidationError(def, errors);
-  }
-
-  const title =
-    typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
-      ? adHoc.title.trim()
-      : `${def.title} (Ad-hoc)`;
-  const showInWorkbench = adHoc.showInWorkbench !== false;
-  const sameDefinition = entry !== null && activeDefId === defId;
-
-  const workbenchResponse = () =>
-    toToolJsonObject({
-      ok: true,
-      action: 'open_ad_hoc',
-      displayedInWorkbench: true,
-      definitionId: defId,
-      kind: config.kind,
-      title,
-    });
-
-  if (showInWorkbench && sameDefinition && entry.binding.explore?.follow) {
-    await entry.binding.explore.follow(config, title, []);
-    return workbenchResponse();
-  }
-  if (showInWorkbench && entry?.binding.explore?.navigate) {
-    entry.binding.explore.navigate({
-      kind: 'unsaved',
-      definitionId: defId,
-      title,
-      config,
-      scopeFilter: null,
-    });
-    return workbenchResponse();
-  }
-  if (showInWorkbench && entry !== null && !sameDefinition) {
-    return toolError(
-      'definition_mismatch',
-      `Active workbench definition "${activeDefId}" does not match targetDefinitionId "${defId}", and no cross-definition navigation bridge is available.`,
-      {
-        activeDefinitionId: activeDefId,
-        targetDefinitionId: defId,
-        hint: `Navigate to a "${defId}" page first, or re-run view_explore(action: "open_ad_hoc") with adHoc.showInWorkbench: false to compute headlessly.`,
-      },
-    );
-  }
-  const runtime = engine.create(defId, { title, audience: 'personal', config });
-  try {
-    const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
-    const settled = await waitForRuntimeQuery(
-      dataRuntime,
-      () => dataRuntime.apply(),
-      { signal },
-    );
-    const data = settled.result?.data;
-    const insights =
-      data?.kind === 'analysis'
-        ? extractChartInsights(data.view.chart)
-        : undefined;
-    const rowCount = data ? data.view.rows.length : 0;
-    return toToolJsonObject({
-      ok: true,
-      action: 'open_ad_hoc',
-      displayedInWorkbench: false,
-      definitionId: defId,
-      kind: config.kind,
-      title,
-      queryStatus: settled.query.status,
-      rowCount,
-      ...(insights ? { insights } : {}),
-    });
-  } finally {
-    engine.close(runtime);
-  }
 }
