@@ -112,7 +112,7 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
     filter: {
       type: 'object',
       description:
-        'Optional Wow V10 FilterExpression with lowercase kebab-case "op", e.g. { "op": "and", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }, { "op": "in", "field": "state.region", "values": ["CN", "US"] }, { "op": "between", "field": "state.amount", "lowerBound": 100, "upperBound": 500 }] } (uses "operands", not "children"; "in"/"not-in" use "values" array; "between" uses "lowerBound" and "upperBound", not "value").',
+        'Optional Wow V10 FilterExpression with lowercase kebab-case "op", e.g. { "op": "and", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }, { "op": "in", "field": "state.region", "values": ["CN", "US"] }, { "op": "between", "field": "state.amount", "lowerBound": 100, "upperBound": 500 }] } (uses "operands", not "children"; "in"/"not-in" use "values" array; "between" uses "lowerBound" and "upperBound", not "value"; "before-today" requires "time": "00:00", or use "before-now").',
     },
     deletion: {
       type: 'string',
@@ -139,7 +139,7 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
         },
       },
       description:
-        'Optional array element expansion chain: [{ path, filter? }].',
+        'Optional array element expansion chain: [{ path, filter? }]. Element fields in groupBy/metrics are relative to path (do not repeat path prefix); root fields in groupBy require scope: "root".',
     },
     groupBy: {
       type: 'array',

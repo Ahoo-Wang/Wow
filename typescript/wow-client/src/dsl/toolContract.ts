@@ -214,6 +214,8 @@ export interface WowCatalogDescribeModelInput {
   readonly name: string;
   /** Optional service key in a multi-service configuration. */
   readonly service?: string;
+  /** Optional case-insensitive keyword filter applied to descriptor fields. */
+  readonly keyword?: string;
   /** Optional abort signal for cancellation. */
   readonly signal?: AbortSignal;
 }

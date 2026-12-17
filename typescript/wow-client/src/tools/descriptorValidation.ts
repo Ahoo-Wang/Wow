@@ -78,13 +78,37 @@ const FIELD_ONLY_OPS: ReadonlySet<string> = new Set([
   FilterOperator.NEXT_YEAR,
 ]);
 
+const DAYS_OPS: ReadonlySet<string> = new Set([
+  FilterOperator.RECENT_DAYS,
+  FilterOperator.EARLIER_DAYS,
+]);
+
+const LOCAL_TIME_PATTERN =
+  /^([01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?$/;
+
+const MAX_JVM_INT = 2_147_483_647;
+
+function isValidLocalTime(value: unknown): value is string {
+  return typeof value === 'string' && LOCAL_TIME_PATTERN.test(value);
+}
+
+function isValidDays(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_JVM_INT
+  );
+}
+
 function requiresFieldName(op: string): boolean {
   return (
     LIST_VALUE_OPS.has(op) ||
     SCALAR_VALUE_OPS.has(op) ||
     FIELD_ONLY_OPS.has(op) ||
     op === FilterOperator.BETWEEN ||
-    op === FilterOperator.RECENT_DAYS
+    op === FilterOperator.BEFORE_TODAY ||
+    DAYS_OPS.has(op)
   );
 }
 
@@ -302,7 +326,11 @@ export function validateFilterExpression(
           ? ', "value": "ACTIVE"'
           : op === FilterOperator.BETWEEN
             ? ', "lowerBound": 0, "upperBound": 100'
-            : '';
+            : op === FilterOperator.BEFORE_TODAY
+              ? ', "time": "00:00"'
+              : DAYS_OPS.has(op)
+                ? ', "days": 7'
+                : '';
       issues.push(
         `Filter "${op}" requires a non-empty string "field" (e.g. { "op": "${op}", "field": "state.status"${shapeSuffix} }).`,
       );
@@ -335,13 +363,17 @@ export function validateFilterExpression(
         `Filter "between" on field "${sampleField}" requires both "lowerBound" and "upperBound" (not "value"), e.g. { "op": "between", "field": "${sampleField}", "lowerBound": 0, "upperBound": 100 }.`,
       );
     } else if (
-      op === FilterOperator.RECENT_DAYS &&
-      (typeof expr.days !== 'number' ||
-        !Number.isFinite(expr.days) ||
-        expr.days <= 0)
+      op === FilterOperator.BEFORE_TODAY &&
+      !isValidLocalTime(expr.time)
     ) {
+      const sampleField = expr.field as string;
       issues.push(
-        `Filter "recent-days" on field "${expr.field as string}" requires a positive number "days" (e.g. { "op": "recent-days", "field": "${expr.field as string}", "days": 7 }).`,
+        `Filter "before-today" on field "${sampleField}" requires a 24-hour "time" string (HH:mm or HH:mm:ss). Use { "op": "before-today", "field": "${sampleField}", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "${sampleField}" } for anything before the current instant.`,
+      );
+    } else if (DAYS_OPS.has(op) && !isValidDays(expr.days)) {
+      const sampleField = expr.field as string;
+      issues.push(
+        `Filter "${op}" on field "${sampleField}" requires a positive number "days" (e.g. { "op": "${op}", "field": "${sampleField}", "days": 7 }).`,
       );
     }
     if (hasField) {
@@ -700,6 +732,24 @@ export function buildFilterValidationFeedback(
           : (filterableAll[0] ?? 'state.amount');
       hints.push(
         `Use "lowerBound" and "upperBound" (not "value") with "between": { "op": "between", "field": "${f}", "lowerBound": 0, "upperBound": 100 }.`,
+      );
+    }
+    if (op === FilterOperator.BEFORE_TODAY && !isValidLocalTime(node.time)) {
+      const f =
+        typeof node.field === 'string' && node.field.trim() !== ''
+          ? node.field
+          : (filterableAll[0] ?? 'firstEventTime');
+      hints.push(
+        `Use { "op": "before-today", "field": "${f}", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "${f}" } for anything before the current instant.`,
+      );
+    }
+    if (DAYS_OPS.has(op) && !isValidDays(node.days)) {
+      const f =
+        typeof node.field === 'string' && node.field.trim() !== ''
+          ? node.field
+          : (filterableAll[0] ?? 'firstEventTime');
+      hints.push(
+        `Use { "op": "${op}", "field": "${f}", "days": 7 } with a positive number of days.`,
       );
     }
     if (typeof node.field === 'string' && node.field !== '') {

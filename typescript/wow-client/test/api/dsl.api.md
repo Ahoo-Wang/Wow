@@ -1715,6 +1715,7 @@ export interface WowCatalogDescribeCommandInput {
 // @public
 export interface WowCatalogDescribeModelInput {
     readonly context: string;
+    readonly keyword?: string;
     readonly kind: WowCatalogModelKind;
     readonly name: string;
     readonly service?: string;

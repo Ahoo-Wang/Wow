@@ -200,7 +200,12 @@ describe('catalog_discover and field_lookup_values', () => {
     )) as ToolJsonObject;
     expect(dashSchema.kind).toBe('dashboard');
 
-    // 4. model_descriptor, command_schema, routes
+    // 4. model_descriptor (with and without keyword), command_schema, routes
+    const keywordDesc = (
+      discover.parameters.properties as Record<string, Record<string, unknown>>
+    ).keyword.description as string;
+    expect(keywordDesc).toContain('model_descriptor');
+
     expect(
       await discover.execute(
         {
@@ -210,6 +215,42 @@ describe('catalog_discover and field_lookup_values', () => {
         callCtx(),
       ),
     ).toEqual({ ok: true, model: 'order', outputTruncated: false });
+    expect(catalogProvider.describeModel).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ keyword: expect.anything() }),
+    );
+
+    expect(
+      await discover.execute(
+        {
+          action: 'model_descriptor',
+          model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+          keyword: ' items ',
+        },
+        callCtx(),
+      ),
+    ).toEqual({ ok: true, model: 'order', outputTruncated: false });
+    expect(catalogProvider.describeModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'snapshot',
+        context: 'crm',
+        name: 'customer',
+        keyword: 'items',
+      }),
+    );
+
+    expect(
+      await discover.execute(
+        {
+          action: 'model_descriptor',
+          model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+          keyword: '   ',
+        },
+        callCtx(),
+      ),
+    ).toEqual({ ok: true, model: 'order', outputTruncated: false });
+    expect(catalogProvider.describeModel).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ keyword: expect.anything() }),
+    );
     expect(
       await discover.execute(
         { action: 'command_schema', command: 'crm.customer.Create' },

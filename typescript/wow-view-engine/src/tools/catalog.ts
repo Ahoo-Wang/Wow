@@ -77,7 +77,7 @@ const CATALOG_DISCOVER_SCHEMA: ToolSchemaObject = {
       type: 'string',
       maxLength: 100,
       description:
-        'Optional case-insensitive filter across id, title, tags, and description.',
+        'Optional case-insensitive filter across id, title, tags, and description (for action="list") or across descriptor field path, title, description, and type (for action="model_descriptor").',
     },
     tag: {
       type: 'string',
@@ -381,12 +381,15 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
             },
           );
         }
+        const trimmedKeyword =
+          typeof args.keyword === 'string' ? args.keyword.trim() : '';
         try {
           const result = await deps.catalogProvider.describeModel({
             kind: model.kind as WowCatalogModelKind,
             context: model.context,
             name: model.name,
             ...(service ? { service } : {}),
+            ...(trimmedKeyword !== '' ? { keyword: trimmedKeyword } : {}),
             signal: ctx.signal,
           });
           return applyOutputBudget(result, maxBytes);

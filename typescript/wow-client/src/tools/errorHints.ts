@@ -43,6 +43,18 @@ function editDistance(a: string, b: string): number {
   return prev[n];
 }
 
+function sharedPrefixLength(
+  a: readonly string[],
+  b: readonly string[],
+): number {
+  const limit = Math.min(a.length, b.length);
+  let count = 0;
+  while (count < limit && a[count] === b[count]) {
+    count += 1;
+  }
+  return count;
+}
+
 /**
  * Returns up to `max` closest-matching (or sample) candidate names for an
  * unknown field, command, or property path so an LLM can self-correct in one step.
@@ -59,27 +71,64 @@ export function suggestClosestNames(
   if (needle === '') {
     return unique.slice(0, max);
   }
+  const unknownLower = unknownName.toLowerCase();
+  const unknownParent = unknownLower.split('.').slice(0, -1);
   const scored = unique.map((candidate, index) => {
     const norm = normalizeToken(candidate);
     const leaf = normalizeToken(suffixOf(candidate));
-    let score = 1000;
-    if (norm === needle || leaf === needleLeaf) {
-      score = 0;
+    const candLower = candidate.toLowerCase();
+    const candParent = candLower.split('.').slice(0, -1);
+    const sharedParent = sharedPrefixLength(unknownParent, candParent);
+    const isExactParent =
+      unknownParent.length > 0 &&
+      sharedParent === unknownParent.length &&
+      candParent.length === unknownParent.length;
+    const isUnderParent =
+      unknownParent.length > 0 &&
+      sharedParent === unknownParent.length &&
+      candParent.length > unknownParent.length;
+    const isContainerAncestor = unknownLower.startsWith(`${candLower}.`);
+
+    const leafDist = editDistance(leaf, needleLeaf);
+    let leafScore = 1000;
+    if (norm === needle) {
+      leafScore = 0;
+    } else if (leaf === needleLeaf) {
+      leafScore = 1;
     } else if (
       norm.includes(needle) ||
-      needle.includes(norm) ||
+      (!isContainerAncestor && needle.includes(norm)) ||
       (needleLeaf.length >= 2 &&
         (leaf.includes(needleLeaf) || needleLeaf.includes(leaf)))
     ) {
-      score = 10;
+      leafScore = 10;
     } else {
-      const dist = Math.min(
-        editDistance(norm, needle),
-        editDistance(leaf, needleLeaf),
-      );
+      const dist = Math.min(editDistance(norm, needle), leafDist);
       if (dist <= Math.max(3, Math.floor(needleLeaf.length / 2))) {
-        score = 20 + dist;
+        leafScore = 20 + dist;
       }
+    }
+
+    let score: number;
+    if (leafScore === 0) {
+      score = 0;
+    } else if (leafScore === 1) {
+      score = isUnderParent ? 2 : Math.max(3, 6 - sharedParent);
+    } else if (isExactParent) {
+      score = leafScore <= 40 ? 10 + leafScore : 50 + Math.min(40, leafDist);
+    } else if (isUnderParent) {
+      score =
+        leafScore <= 40
+          ? 15 + leafScore
+          : 120 +
+            (candParent.length - unknownParent.length) * 10 +
+            Math.min(40, leafDist);
+    } else if (leafScore <= 40) {
+      score = 80 + leafScore - Math.min(20, sharedParent * 5);
+    } else if (sharedParent > 0) {
+      score = 500 - Math.min(400, sharedParent * 50) + Math.min(40, leafDist);
+    } else {
+      score = 1000;
     }
     return { candidate, score, index };
   });
@@ -239,6 +288,17 @@ export function enrichClientError(
     appendUniqueHint(
       hints,
       'sort[].field in wow_aggregate must match a declared groupBy or metric alias (not a raw field path).',
+    );
+  }
+
+  if (
+    !unknownFieldMatch &&
+    (/(?:invalid|missing)[^\n]*\[[^\n]*\.time\]/i.test(message) ||
+      /\bBEFORE_TODAY\b[^\n]*\btime\b/i.test(message))
+  ) {
+    appendUniqueHint(
+      hints,
+      'Use { "op": "before-today", "field": "<field>", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "<field>" } for anything before the current instant.',
     );
   }
 
