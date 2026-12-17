@@ -45,12 +45,50 @@ permissions:
 # the 'pages' group and is never cancelled once it runs.
 #
 # Three builds run in parallel and meet in one Pages artifact: VitePress at the
-# root with Storybook at /storybook/ (one job, one install), Dokka at /dokka/,
+# root with Storybook at /storybook/ (one job, one install), Dokka at /dokka/
+# (reused from the last cold main artifact on docs/TypeScript-only pushes, #8469),
 # and the 9.x pages with their Storybook at /9.x/, built from the v9 branch (decision
 # D265 ④). v9 has no deploy workflow (removed by #4738), so 9.x page changes
 # reach /9.x/ with the nightly run or a dispatch.
 jobs:
+  dokka-plan:
+    concurrency:
+      group: docs-dokka-plan-${{ github.ref }}
+      cancel-in-progress: true
+    name: Plan Dokka
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      rebuild: ${{ steps.plan.outputs.rebuild }}
+      run-id: ${{ steps.plan.outputs.run-id }}
+      source-sha: ${{ steps.plan.outputs.source-sha }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history so dokka-reuse.mjs can diff HEAD against the last Dokka build commit.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: Decide whether Dokka must rebuild
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/dokka-reuse.mjs
+
   dokka:
+    needs: [dokka-plan]
+    if: ${{ needs.dokka-plan.outputs.rebuild == 'true' }}
     concurrency:
       group: docs-dokka-${{ github.ref }}
       cancel-in-progress: true
@@ -58,9 +96,8 @@ jobs:
     # Optional high-CPU GCP runner in a dedicated cold label pool (dispatcher wipes ~/.gradle and injects no cache env,
     # keeping Dokka physically isolated from cache-enabled CI runners under #8472 / #9442).
     runs-on: ${{ vars.WOW_GCP_RUNNER_HEAVY != '' && 'gcp-c3d-16-nocache' || 'ubuntu-latest' }}
-    # Cold (no cache, below): with the cache the slowest successful runs took 20 to 25 minutes (47972463008 spent
-    # 1302 s generating), and the cold time is unmeasured until the first push to main after this change: the timeout
-    # is a bound.
+    # Cold (no cache, below): skipped on docs/TypeScript-only pushes to main when dokka-plan reuses the last cold
+    # Dokka artifact from main (#8469). Still runs cold on Kotlin/Gradle/Dokka changes, nightly schedule, or dispatch.
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -96,7 +133,8 @@ jobs:
           name: dokka
           path: build/dokka/html
           if-no-files-found: error
-          retention-days: 1
+          # Retained for 7 days so docs-only pushes can reuse the last cold Dokka artifact (#8469).
+          retention-days: 7
 
   site:
     concurrency:
@@ -191,13 +229,22 @@ jobs:
 
   assemble-and-deploy:
     name: Assemble and deploy
-    needs: [dokka, site, site-9x]
+    needs: [dokka-plan, dokka, site, site-9x]
+    if: >-
+      ${{
+        always() &&
+        needs.dokka-plan.result == 'success' &&
+        (needs.dokka.result == 'success' || (needs.dokka.result == 'skipped' && needs.dokka-plan.outputs.rebuild == 'false')) &&
+        needs.site.result == 'success' &&
+        needs.site-9x.result == 'success'
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
       group: pages
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -215,10 +262,23 @@ jobs:
           path: site
 
       - name: Download Dokka
+        if: ${{ needs.dokka.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dokka
           path: site/dokka
+
+      - name: Download previous Dokka
+        if: ${{ needs.dokka.result == 'skipped' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dokka
+          path: site/dokka
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.dokka-plan.outputs.run-id }}
+
+      - name: Verify Dokka output
+        run: test -s site/dokka/index.html
 
       - name: Download the 9.x site
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
