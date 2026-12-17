@@ -50,7 +50,7 @@ import {
   rejectForbiddenArgs,
   type ResolvedManifestCommand,
   resolveManifestSchema,
-  ServiceRegistry,
+  type ServiceRegistry,
   summarizeDescriptor,
   toolError,
 } from './serviceRegistry.js';
