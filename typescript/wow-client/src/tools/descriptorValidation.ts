@@ -21,7 +21,10 @@ import {
   filter as filterBuilders,
   type FilterExpression,
   FilterOperator,
+  SearchMode,
+  StringComparison,
 } from '../dsl/filter/index.js';
+import { ComparisonOperator } from '../dsl/aggregation/index.js';
 import type { FieldSort, SortDirection } from '../dsl/sort.js';
 import type { ToolJsonObject } from '../dsl/toolContract.js';
 import {
@@ -30,10 +33,27 @@ import {
   suggestClosestNames,
 } from './errorHints.js';
 
+const VALID_FILTER_OPS: ReadonlySet<string> = new Set(
+  Object.values(FilterOperator),
+);
+
 const LOGICAL_OPS: ReadonlySet<string> = new Set([
   FilterOperator.AND,
   FilterOperator.OR,
   FilterOperator.NOR,
+]);
+
+const METADATA_VALUE_OPS: ReadonlySet<string> = new Set([
+  FilterOperator.ID,
+  FilterOperator.AGGREGATE_ID,
+  FilterOperator.TENANT_ID,
+  FilterOperator.OWNER_ID,
+  FilterOperator.SPACE_ID,
+]);
+
+const METADATA_VALUES_OPS: ReadonlySet<string> = new Set([
+  FilterOperator.IDS,
+  FilterOperator.AGGREGATE_IDS,
 ]);
 
 const LIST_VALUE_OPS: ReadonlySet<string> = new Set([
@@ -42,19 +62,31 @@ const LIST_VALUE_OPS: ReadonlySet<string> = new Set([
   FilterOperator.CONTAINS_ALL,
 ]);
 
-const SCALAR_VALUE_OPS: ReadonlySet<string> = new Set([
+const EQUALITY_OPS: ReadonlySet<string> = new Set([
   FilterOperator.EQ,
   FilterOperator.NE,
+]);
+
+const COMPARISON_OPS: ReadonlySet<string> = new Set([
   FilterOperator.GT,
   FilterOperator.GTE,
   FilterOperator.LT,
   FilterOperator.LTE,
+]);
+
+const STRING_OPS: ReadonlySet<string> = new Set([
   FilterOperator.CONTAINS,
   FilterOperator.STARTS_WITH,
   FilterOperator.ENDS_WITH,
 ]);
 
-const FIELD_ONLY_OPS: ReadonlySet<string> = new Set([
+const SCALAR_VALUE_OPS: ReadonlySet<string> = new Set([
+  ...EQUALITY_OPS,
+  ...COMPARISON_OPS,
+  ...STRING_OPS,
+]);
+
+const PRESENCE_OPS: ReadonlySet<string> = new Set([
   FilterOperator.IS_NULL,
   FilterOperator.IS_NOT_NULL,
   FilterOperator.EXISTS,
@@ -62,8 +94,9 @@ const FIELD_ONLY_OPS: ReadonlySet<string> = new Set([
   FilterOperator.IS_EMPTY,
   FilterOperator.IS_EMPTY_STRING,
   FilterOperator.IS_NOT_EMPTY_STRING,
-  FilterOperator.BEFORE_NOW,
-  FilterOperator.AFTER_NOW,
+]);
+
+const CALENDAR_OPS: ReadonlySet<string> = new Set([
   FilterOperator.TODAY,
   FilterOperator.YESTERDAY,
   FilterOperator.TOMORROW,
@@ -78,18 +111,48 @@ const FIELD_ONLY_OPS: ReadonlySet<string> = new Set([
   FilterOperator.NEXT_YEAR,
 ]);
 
+const NOW_OPS: ReadonlySet<string> = new Set([
+  FilterOperator.BEFORE_NOW,
+  FilterOperator.AFTER_NOW,
+]);
+
+const FIELD_ONLY_OPS: ReadonlySet<string> = new Set([
+  ...PRESENCE_OPS,
+  ...CALENDAR_OPS,
+  ...NOW_OPS,
+]);
+
 const DAYS_OPS: ReadonlySet<string> = new Set([
   FilterOperator.RECENT_DAYS,
   FilterOperator.EARLIER_DAYS,
 ]);
 
+const VALID_STRING_COMPARISONS: ReadonlySet<string> = new Set(
+  Object.values(StringComparison),
+);
+
+const VALID_SEARCH_MODES: ReadonlySet<string> = new Set(
+  Object.values(SearchMode),
+);
+
+const VALID_COMPARISON_OPS: ReadonlySet<string> = new Set(
+  Object.values(ComparisonOperator),
+);
+
 const LOCAL_TIME_PATTERN =
   /^([01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?$/;
+
+const DURATION_PATTERN =
+  /^[-+]?P(?=.*[0-9])(?:[-+]?[0-9]+D)?(?:T(?=[-+]?[0-9])(?:[-+]?[0-9]+H)?(?:[-+]?[0-9]+M)?(?:[-+]?[0-9]+(?:[.,][0-9]{0,9})?S)?)?$/i;
 
 const MAX_JVM_INT = 2_147_483_647;
 
 function isValidLocalTime(value: unknown): value is string {
   return typeof value === 'string' && LOCAL_TIME_PATTERN.test(value);
+}
+
+function isValidDuration(value: unknown): value is string {
+  return typeof value === 'string' && DURATION_PATTERN.test(value);
 }
 
 function isValidDays(value: unknown): value is number {
@@ -101,6 +164,18 @@ function isValidDays(value: unknown): value is number {
   );
 }
 
+function isFiniteScalar(value: unknown): boolean {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
 function requiresFieldName(op: string): boolean {
   return (
     LIST_VALUE_OPS.has(op) ||
@@ -110,6 +185,45 @@ function requiresFieldName(op: string): boolean {
     op === FilterOperator.BEFORE_TODAY ||
     DAYS_OPS.has(op)
   );
+}
+
+function describeUnknownFilterOp(op: string): {
+  readonly issue: string;
+  readonly hint: string;
+} {
+  const lower = op.toLowerCase();
+  if (lower === 'not') {
+    const msg =
+      'Wow V10 has no "not" filter operator; use "nor" with a non-empty "operands" array, e.g. { "op": "nor", "operands": [{ "op": "eq", "field": "state.status", "value": "CANCELLED" }] }.';
+    return { issue: msg, hint: msg };
+  }
+  if (lower === 'all') {
+    const msg = 'Unknown filter op "all"; use { "op": "match-all" } instead.';
+    return { issue: msg, hint: msg };
+  }
+  if (lower === 'none') {
+    const msg = 'Unknown filter op "none"; use { "op": "match-none" } instead.';
+    return { issue: msg, hint: msg };
+  }
+  if (lower === 'deleted') {
+    const msg =
+      'Unknown filter op "deleted"; use { "op": "deletion", "state": "deleted" } (state: "active" | "deleted" | "all").';
+    return { issue: msg, hint: msg };
+  }
+  const normalized = lower.replace(/_/g, '-');
+  if (VALID_FILTER_OPS.has(normalized)) {
+    const msg = `Filter op "${op}" must use lowercase kebab-case "${normalized}".`;
+    return { issue: msg, hint: msg };
+  }
+  const closest = suggestClosestNames(op, [...VALID_FILTER_OPS], 5);
+  const suggestion =
+    closest.length > 0
+      ? ` Closest valid operators: ${closest.join(', ')}.`
+      : '';
+  return {
+    issue: `Unknown filter operator "${op}".${suggestion}`,
+    hint: `Use a valid lowercase kebab-case V10 filter operator (e.g. eq, in, between, and, or, nor, element-match).${suggestion}`,
+  };
 }
 
 const VALID_DELETION_STATES: ReadonlySet<string> = new Set(
@@ -210,23 +324,53 @@ export function collectExpressionFields(expr: unknown, out: string[]): void {
   }
 }
 
-/**
- * Validates an untrusted V10 `FilterExpression` against `descriptor`,
- * returning a list of human-readable issues (empty when valid).
- */
-export function validateFilterExpression(
+/** Scope context controlling which operators are permitted inside nested filter expressions. */
+export type FilterScopeKind = 'element-match' | 'aggregation-element';
+
+interface FilterAnalysisResult {
+  readonly issues: string[];
+  readonly hints: readonly string[];
+  readonly allowedOperators?: Readonly<Record<string, readonly string[]>>;
+  readonly sampleFilterableFields?: readonly string[];
+}
+
+function validateTimeZoneOption(
+  expr: Record<string, unknown>,
+  op: string,
+  issues: string[],
+  hints: string[],
+): void {
+  if (expr.timeZone !== undefined && !isNonBlankString(expr.timeZone)) {
+    const msg = `Filter "${op}" "timeZone" must be a non-blank string (e.g. "UTC" or "Asia/Shanghai").`;
+    issues.push(msg);
+    hints.push(msg);
+  }
+}
+
+function analyzeFilterExpression(
   raw: unknown,
   descriptor: QueryModelDescriptor,
   lookup: FieldLookup,
   initialScope?: string,
-): string[] {
+  initialScopeKind?: FilterScopeKind,
+): FilterAnalysisResult {
   const issues: string[] = [];
+  const hints: string[] = [];
+  const push = (msg: string): void => {
+    issues.push(msg);
+    hints.push(msg);
+  };
+  const allowedOperators: Record<string, readonly string[]> = {};
+  const filterableAll = descriptor.fields
+    .filter(f => isAccessibleField(f) && f.filter.operators.length > 0)
+    .map(f => f.path);
   let nodeCount = 0;
   const maxNodes = descriptor.limits.maxFilterNodes;
 
   const visit = (
     node: unknown,
     scope: string | undefined = initialScope,
+    scopeKind: FilterScopeKind | undefined = initialScopeKind,
   ): void => {
     nodeCount += 1;
     if (maxNodes !== null && nodeCount > maxNodes) {
@@ -235,7 +379,7 @@ export function validateFilterExpression(
       );
       return;
     }
-    if (node === null || typeof node !== 'object' || Array.isArray(node)) {
+    if (!isPlainObject(node)) {
       issues.push(
         'Filter expression must be a JSON object with an "op" field.',
       );
@@ -243,8 +387,20 @@ export function validateFilterExpression(
     }
     const expr = node as Record<string, unknown>;
     const op = expr.op;
-    if (typeof op !== 'string' || op.trim() === '') {
+    if (!isNonBlankString(op)) {
       issues.push('Filter expression is missing a valid string "op".');
+      return;
+    }
+    if (!VALID_FILTER_OPS.has(op)) {
+      const unknown = describeUnknownFilterOp(op);
+      issues.push(unknown.issue);
+      hints.push(unknown.hint);
+      return;
+    }
+    if (op === FilterOperator.MATCH_ALL || op === FilterOperator.MATCH_NONE) {
+      if ('field' in expr || 'value' in expr) {
+        push(`Filter "${op}" takes no "field"/"value"; use { "op": "${op}" }.`);
+      }
       return;
     }
     if (LOGICAL_OPS.has(op)) {
@@ -254,24 +410,93 @@ export function validateFilterExpression(
           issues.push(
             `Logical filter "${op}" in wow_query/wow_aggregate uses "operands" (not "children"), e.g. { "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }.`,
           );
+          hints.push(
+            `wow_query/wow_aggregate logical filters use "operands" (not view_query's "children"), e.g. { "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }.`,
+          );
+        } else if ('operand' in expr) {
+          push(
+            `Logical filter "${op}" uses "operands" array (not "operand"), e.g. { "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }.`,
+          );
         } else {
+          const ex = `{ "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }`;
           issues.push(
-            `Logical filter "${op}" requires a non-empty "operands" array (e.g. { "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }).`,
+            `Logical filter "${op}" requires a non-empty "operands" array (e.g. ${ex}).`,
+          );
+          hints.push(
+            `Logical filter "${op}" requires a non-empty "operands" array: ${ex}.`,
           );
         }
         return;
       }
       for (const child of operands) {
-        visit(child, scope);
+        visit(child, scope, scopeKind);
+      }
+      return;
+    }
+    if (METADATA_VALUE_OPS.has(op)) {
+      if (scopeKind !== undefined) {
+        push(`Root filter "${op}" cannot be used inside ${scopeKind}.`);
+        return;
+      }
+      if ('field' in expr) {
+        push(
+          `Filter "${op}" takes no "field"; use { "op": "${op}", "value": "<id>" }.`,
+        );
+      }
+      if (typeof expr.value !== 'string') {
+        push(
+          `Filter "${op}" requires string "value" (e.g. { "op": "${op}", "value": "id-1" }).`,
+        );
+      }
+      return;
+    }
+    if (METADATA_VALUES_OPS.has(op)) {
+      if (scopeKind !== undefined) {
+        push(`Root filter "${op}" cannot be used inside ${scopeKind}.`);
+        return;
+      }
+      if ('field' in expr) {
+        push(
+          `Filter "${op}" takes no "field"; use { "op": "${op}", "values": ["id-1"] }.`,
+        );
+      }
+      if (
+        !Array.isArray(expr.values) ||
+        expr.values.length === 0 ||
+        !expr.values.every(v => typeof v === 'string')
+      ) {
+        push(
+          `Filter "${op}" requires a non-empty string array "values" (not "value"), e.g. { "op": "${op}", "values": ["id-1", "id-2"] }.`,
+        );
+      }
+      return;
+    }
+    if (op === FilterOperator.DELETION) {
+      if (scopeKind !== undefined) {
+        push(`Root filter "deletion" cannot be used inside ${scopeKind}.`);
+        return;
+      }
+      if (
+        typeof expr.state !== 'string' ||
+        !VALID_DELETION_STATES.has(expr.state)
+      ) {
+        push(
+          'Filter "deletion" requires lowercase "state" in ["active", "deleted", "all"] (e.g. { "op": "deletion", "state": "active" }).',
+        );
       }
       return;
     }
     if (op === FilterOperator.ELEMENT_MATCH) {
       const field = expr.field;
-      if (typeof field !== 'string' || field.trim() === '') {
+      const sampleElemField = isNonBlankString(field)
+        ? field
+        : (descriptor.elements.find(e => e.filter)?.path ?? '<arrayField>');
+      const elemExample = `{ "op": "element-match", "field": "${sampleElemField}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }`;
+      if (!isNonBlankString(field)) {
         issues.push(
-          'Filter "element-match" requires a non-empty string "field" and a "predicate" filter object (e.g. { "op": "element-match", "field": "<arrayField>", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }).',
+          `Filter "element-match" requires a non-empty string "field" and a "predicate" filter object (e.g. ${elemExample}).`,
         );
+        hints.push(`Use ${elemExample}.`);
         return;
       }
       const elem = descriptor.elements.find(e => e.path === field);
@@ -279,38 +504,107 @@ export function validateFilterExpression(
         issues.push(
           `Array field "${field}" does not allow element-match filtering.`,
         );
-        return;
-      }
-      if (!isPlainObject(expr.predicate)) {
-        issues.push(
-          `Filter "element-match" on field "${field}" requires a "predicate" filter object. Use { "op": "element-match", "field": "${field}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.`,
+        const allowed = descriptor.elements
+          .filter(e => e.filter)
+          .map(e => e.path);
+        hints.push(
+          allowed.length > 0
+            ? `Element-match filtering is only enabled on: ${formatBoundedList(allowed)}.`
+            : 'This model does not support element-match filtering on array fields.',
         );
         return;
       }
-      visit(expr.predicate, field);
+      if (!isPlainObject(expr.predicate)) {
+        const typoNote =
+          'filter' in expr ? ' (use "predicate", not "filter")' : '';
+        issues.push(
+          `Filter "element-match" on field "${field}" requires a "predicate" filter object${typoNote}. Use ${elemExample}.`,
+        );
+        hints.push(`Use ${elemExample}${typoNote}.`);
+        return;
+      }
+      if (!isNonBlankString(expr.predicate.op)) {
+        hints.push(`Use ${elemExample}.`);
+      }
+      visit(expr.predicate, field, 'element-match');
       return;
     }
     if (op === FilterOperator.SEARCH) {
+      if (scopeKind === 'aggregation-element') {
+        push(
+          'Filter "search" is not allowed inside elements[].filter; use top-level filter or "contains"/"eq".',
+        );
+        return;
+      }
+      if (!isNonBlankString(expr.query)) {
+        push(
+          `Filter "search" requires a non-blank string "query"${'value' in expr ? ' (not "value")' : ''}, e.g. { "op": "search", "query": "keyword" }.`,
+        );
+      }
+      if (
+        expr.mode !== undefined &&
+        (typeof expr.mode !== 'string' || !VALID_SEARCH_MODES.has(expr.mode))
+      ) {
+        push(
+          `Filter "search" "mode" must be "terms" or "phrase" (got "${String(expr.mode)}").`,
+        );
+      }
       const fields = expr.fields;
-      if (Array.isArray(fields)) {
-        for (const f of fields) {
-          if (typeof f !== 'string') continue;
-          const desc = lookup.resolve(f, scope);
-          if (
-            desc?.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
-            desc?.sensitivity?.comparable === false
-          ) {
-            issues.push(
-              `Field "${f}" is protected (${desc.sensitivity.level}) and cannot be searched.`,
-            );
+      if (fields !== undefined) {
+        if (!Array.isArray(fields) || !fields.every(isNonBlankString)) {
+          push(
+            'Filter "search" "fields" must be an array of non-empty field paths.',
+          );
+        } else {
+          for (const f of fields) {
+            const desc = lookup.resolve(f, scope);
+            if (
+              desc?.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
+              desc?.sensitivity?.comparable === false
+            ) {
+              issues.push(
+                `Field "${f}" is protected (${desc.sensitivity.level}) and cannot be searched.`,
+              );
+            }
           }
         }
+      }
+      if (
+        scopeKind === 'element-match' &&
+        (!Array.isArray(fields) || fields.length === 0)
+      ) {
+        push(
+          'Filter "search" inside "element-match" requires a non-empty "fields" array.',
+        );
       }
       return;
     }
     if (op === FilterOperator.EXPRESSION) {
+      if (scopeKind === 'element-match') {
+        push('Filter "expression" cannot be used inside "element-match".');
+        return;
+      }
+      if (!isPlainObject(expr.expression)) {
+        push(
+          'Filter "expression" requires { "expression", "comparison", "value" } (e.g. { "op": "expression", "expression": { "type": "date-diff", "from": "a", "to": "b", "unit": "hour" }, "comparison": "gt", "value": 24 }).',
+        );
+      }
+      if (
+        typeof expr.comparison !== 'string' ||
+        !VALID_COMPARISON_OPS.has(expr.comparison)
+      ) {
+        push(
+          `Filter "expression" requires lowercase "comparison" in ["eq", "ne", "gt", "gte", "lt", "lte"]${'operator' in expr ? ' (not "operator")' : ''}.`,
+        );
+      }
+      if (typeof expr.value !== 'number' || !Number.isFinite(expr.value)) {
+        push('Filter "expression" requires a finite numeric "value".');
+      }
       const exprFields: string[] = [];
       collectExpressionFields(expr.expression, exprFields);
+      if (isPlainObject(expr.expression) && exprFields.length === 0) {
+        push('Filter "expression" must reference at least one field.');
+      }
       for (const f of exprFields) {
         const desc = lookup.resolve(f, scope);
         if (
@@ -324,8 +618,18 @@ export function validateFilterExpression(
       }
       return;
     }
-    const hasField = typeof expr.field === 'string' && expr.field.trim() !== '';
+    const hasField = isNonBlankString(expr.field);
     if (requiresFieldName(op) && !hasField) {
+      const defaultField =
+        op === FilterOperator.BEFORE_TODAY ||
+        DAYS_OPS.has(op) ||
+        CALENDAR_OPS.has(op) ||
+        NOW_OPS.has(op)
+          ? 'firstEventTime'
+          : op === FilterOperator.BETWEEN
+            ? 'state.amount'
+            : 'state.status';
+      const sampleField = filterableAll[0] ?? defaultField;
       const shapeSuffix = LIST_VALUE_OPS.has(op)
         ? ', "values": ["A", "B"]'
         : SCALAR_VALUE_OPS.has(op)
@@ -338,76 +642,189 @@ export function validateFilterExpression(
                 ? ', "days": 7'
                 : '';
       issues.push(
-        `Filter "${op}" requires a non-empty string "field" (e.g. { "op": "${op}", "field": "state.status"${shapeSuffix} }).`,
+        `Filter "${op}" requires a non-empty string "field" (e.g. { "op": "${op}", "field": "${defaultField}"${shapeSuffix} }).`,
+      );
+      hints.push(
+        `Include a non-empty "field": { "op": "${op}", "field": "${sampleField}"${shapeSuffix} }.`,
       );
       return;
     }
-    if (
-      LIST_VALUE_OPS.has(op) &&
-      (!Array.isArray(expr.values) || expr.values.length === 0)
-    ) {
-      const sampleField = hasField ? (expr.field as string) : 'state.status';
-      issues.push(
-        'value' in expr
-          ? `Filter "${op}" uses "values": [...] (non-empty array) instead of "value", e.g. { "op": "${op}", "field": "${sampleField}", "values": ["A", "B"] }.`
-          : `Filter "${op}" requires a non-empty "values" array (not "value"), e.g. { "op": "${op}", "field": "${sampleField}", "values": ["A", "B"] }.`,
-      );
-    } else if (SCALAR_VALUE_OPS.has(op) && expr.value === undefined) {
-      issues.push(
-        `Filter "${op}" on field "${expr.field as string}" requires a "value" property.`,
-      );
-    } else if (
-      op === FilterOperator.BETWEEN &&
-      (expr.lowerBound === undefined ||
-        expr.lowerBound === null ||
-        expr.upperBound === undefined ||
-        expr.upperBound === null ||
-        'value' in expr)
-    ) {
-      const sampleField = expr.field as string;
-      issues.push(
-        `Filter "between" on field "${sampleField}" requires both "lowerBound" and "upperBound" (not "value"), e.g. { "op": "between", "field": "${sampleField}", "lowerBound": 0, "upperBound": 100 }.`,
-      );
-    } else if (
-      op === FilterOperator.BEFORE_TODAY &&
-      !isValidLocalTime(expr.time)
-    ) {
-      const sampleField = expr.field as string;
-      issues.push(
-        `Filter "before-today" on field "${sampleField}" requires a 24-hour "time" string (HH:mm or HH:mm:ss). Use { "op": "before-today", "field": "${sampleField}", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "${sampleField}" } for anything before the current instant.`,
-      );
-    } else if (DAYS_OPS.has(op) && !isValidDays(expr.days)) {
-      const sampleField = expr.field as string;
-      issues.push(
-        `Filter "${op}" on field "${sampleField}" requires a positive number "days" (e.g. { "op": "${op}", "field": "${sampleField}", "days": 7 }).`,
-      );
+    const sampleField = expr.field as string;
+    if (LIST_VALUE_OPS.has(op)) {
+      if (
+        !Array.isArray(expr.values) ||
+        expr.values.length === 0 ||
+        !expr.values.every(isFiniteScalar)
+      ) {
+        issues.push(
+          'value' in expr
+            ? `Filter "${op}" uses "values": [...] (non-empty array) instead of "value", e.g. { "op": "${op}", "field": "${sampleField}", "values": ["A", "B"] }.`
+            : `Filter "${op}" requires a non-empty "values" array of non-null scalars (not "value"), e.g. { "op": "${op}", "field": "${sampleField}", "values": ["A", "B"] }.`,
+        );
+        hints.push(
+          `Use "values": [...] (non-empty array) instead of "value" for "${op}": { "op": "${op}", "field": "${sampleField}", "values": ["A", "B"] }.`,
+        );
+      }
+    } else if (EQUALITY_OPS.has(op)) {
+      if (
+        expr.value === undefined ||
+        (expr.value !== null && !isFiniteScalar(expr.value))
+      ) {
+        push(
+          `Filter "${op}" on field "${sampleField}" requires a "value" (scalar or null), e.g. { "op": "${op}", "field": "${sampleField}", "value": "ACTIVE" }.`,
+        );
+      }
+    } else if (COMPARISON_OPS.has(op)) {
+      if (!isFiniteScalar(expr.value)) {
+        push(
+          `Filter "${op}" on field "${sampleField}" requires a "value" (non-null scalar), e.g. { "op": "${op}", "field": "${sampleField}", "value": 100 }.`,
+        );
+      }
+    } else if (STRING_OPS.has(op)) {
+      if (typeof expr.value !== 'string') {
+        push(
+          `Filter "${op}" on field "${sampleField}" requires a "value" (string), e.g. { "op": "${op}", "field": "${sampleField}", "value": "abc" }.`,
+        );
+      }
+      if ('ignoreCase' in expr) {
+        push(
+          `Filter "${op}" uses "stringComparison": "case-insensitive" (not "ignoreCase").`,
+        );
+      } else if (
+        expr.stringComparison !== undefined &&
+        (typeof expr.stringComparison !== 'string' ||
+          !VALID_STRING_COMPARISONS.has(expr.stringComparison))
+      ) {
+        push(
+          `Filter "${op}" "stringComparison" must be "case-sensitive" or "case-insensitive".`,
+        );
+      }
+    } else if (op === FilterOperator.BETWEEN) {
+      if (
+        !isFiniteScalar(expr.lowerBound) ||
+        !isFiniteScalar(expr.upperBound) ||
+        'value' in expr ||
+        'from' in expr ||
+        'to' in expr ||
+        'min' in expr ||
+        'max' in expr
+      ) {
+        issues.push(
+          `Filter "between" on field "${sampleField}" requires both "lowerBound" and "upperBound" (not "value"), e.g. { "op": "between", "field": "${sampleField}", "lowerBound": 0, "upperBound": 100 }.`,
+        );
+        hints.push(
+          `Use "lowerBound" and "upperBound" (not "value") with "between": { "op": "between", "field": "${sampleField}", "lowerBound": 0, "upperBound": 100 }.`,
+        );
+      }
+    } else if (op === FilterOperator.BEFORE_TODAY) {
+      if (!isValidLocalTime(expr.time)) {
+        const hint = `Use { "op": "before-today", "field": "${sampleField}", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "${sampleField}" } for anything before the current instant.`;
+        issues.push(
+          `Filter "before-today" on field "${sampleField}" requires a 24-hour "time" string (HH:mm or HH:mm:ss). ${hint}`,
+        );
+        hints.push(hint);
+      }
+      validateTimeZoneOption(expr, op, issues, hints);
+    } else if (DAYS_OPS.has(op)) {
+      if (!isValidDays(expr.days)) {
+        issues.push(
+          `Filter "${op}" on field "${sampleField}" requires a positive number "days"${'value' in expr ? ' (not "value")' : ''} (e.g. { "op": "${op}", "field": "${sampleField}", "days": 7 }).`,
+        );
+        hints.push(
+          `Use { "op": "${op}", "field": "${sampleField}", "days": 7 } with a positive number of days.`,
+        );
+      }
+      validateTimeZoneOption(expr, op, issues, hints);
+    } else if (NOW_OPS.has(op)) {
+      if ('value' in expr) {
+        push(
+          `Filter "${op}" takes no "value"; use { "op": "${op}", "field": "${sampleField}" } (optional ISO-8601 "offset", e.g. "-PT30M").`,
+        );
+      }
+      if (expr.offset !== undefined && !isValidDuration(expr.offset)) {
+        push(
+          `Filter "${op}" "offset" must be an ISO-8601 duration such as "PT0S" or "-PT30M".`,
+        );
+      }
+      validateTimeZoneOption(expr, op, issues, hints);
+    } else {
+      if ('value' in expr) {
+        push(
+          `Filter "${op}" takes no "value"; use { "op": "${op}", "field": "${sampleField}" }.`,
+        );
+      }
+      if (CALENDAR_OPS.has(op)) {
+        validateTimeZoneOption(expr, op, issues, hints);
+      }
     }
-    if (hasField) {
-      const fieldName = expr.field as string;
-      const fieldDesc = lookup.resolve(fieldName, scope);
-      if (fieldDesc !== undefined) {
-        if (
-          fieldDesc.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
-          fieldDesc.sensitivity?.comparable === false
-        ) {
-          issues.push(
-            `Field "${fieldName}" is protected (${fieldDesc.sensitivity.level}) and cannot be filtered.`,
+
+    const fieldName = expr.field as string;
+    const fieldDesc = lookup.resolve(fieldName, scope);
+    if (fieldDesc !== undefined) {
+      if (
+        fieldDesc.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
+        fieldDesc.sensitivity?.comparable === false
+      ) {
+        issues.push(
+          `Field "${fieldName}" is protected (${fieldDesc.sensitivity.level}) and cannot be filtered.`,
+        );
+        return;
+      }
+      if (fieldDesc.filter.operators.length === 0) {
+        issues.push(`Field "${fieldName}" does not support filtering.`);
+        const closest = suggestClosestNames(fieldName, filterableAll);
+        if (closest.length > 0) {
+          hints.push(
+            `Pick a filterable field instead of "${fieldName}". Sample filterable fields: ${closest.join(', ')}.`,
           );
-          return;
         }
-        if (fieldDesc.filter.operators.length === 0) {
-          issues.push(`Field "${fieldName}" does not support filtering.`);
-        } else if (!fieldDesc.filter.operators.includes(op)) {
-          issues.push(
-            `Operator "${op}" is not supported on field "${fieldName}". Allowed operators: ${formatAllowedOperators(fieldDesc.filter.operators)}.`,
-          );
-        }
+      } else if (!fieldDesc.filter.operators.includes(op)) {
+        issues.push(
+          `Operator "${op}" is not supported on field "${fieldName}". Allowed operators: ${formatAllowedOperators(fieldDesc.filter.operators)}.`,
+        );
+        allowedOperators[fieldName] = fieldDesc.filter.operators.slice(0, 20);
+        hints.push(
+          `Use an allowed operator for "${fieldName}": ${formatAllowedOperators(fieldDesc.filter.operators)}.`,
+        );
       }
     }
   };
 
   visit(raw);
-  return issues;
+  const sample = filterableAll.slice(0, 10);
+  if (hints.length === 0) {
+    hints.push(
+      sample.length > 0
+        ? `Check filter shape ({ op, field, value } or { op: "and"|"or", operands: [...] }). Sample filterable fields: ${sample.join(', ')}.`
+        : 'Call catalog_discover(action: "model_descriptor") to inspect supported filter operators and fields.',
+    );
+  }
+  return {
+    issues,
+    hints: [...new Set(hints)],
+    ...(Object.keys(allowedOperators).length > 0 ? { allowedOperators } : {}),
+    ...(sample.length > 0 ? { sampleFilterableFields: sample } : {}),
+  };
+}
+
+/**
+ * Validates an untrusted V10 `FilterExpression` against `descriptor`,
+ * returning a list of human-readable issues (empty when valid).
+ */
+export function validateFilterExpression(
+  raw: unknown,
+  descriptor: QueryModelDescriptor,
+  lookup: FieldLookup,
+  initialScope?: string,
+  scopeKind?: FilterScopeKind,
+): string[] {
+  return analyzeFilterExpression(
+    raw,
+    descriptor,
+    lookup,
+    initialScope,
+    scopeKind,
+  ).issues;
 }
 
 /**
@@ -435,6 +852,7 @@ export function validateSortList(
     );
   }
   const parsed: FieldSort[] = [];
+  const seenFields = new Set<string>();
   for (const item of raw) {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) {
       issues.push(
@@ -445,7 +863,7 @@ export function validateSortList(
     const rec = item as Record<string, unknown>;
     const field = rec.field;
     const direction = rec.direction;
-    if (typeof field !== 'string' || field === '') {
+    if (typeof field !== 'string' || field.trim() === '') {
       issues.push('Sort entry is missing a non-empty string "field".');
       continue;
     }
@@ -453,11 +871,29 @@ export function validateSortList(
       typeof direction !== 'string' ||
       !VALID_SORT_DIRECTIONS.has(direction)
     ) {
-      issues.push(
-        `Invalid sort direction "${String(direction)}" for field "${field}". Expected "asc" or "desc".`,
-      );
+      if ('order' in rec) {
+        issues.push(
+          `Sort entry for field "${field}" uses "direction" ("asc" | "desc"), not "order".`,
+        );
+      } else if (
+        typeof direction === 'string' &&
+        VALID_SORT_DIRECTIONS.has(direction.toLowerCase())
+      ) {
+        issues.push(
+          `Invalid sort direction "${direction}" for field "${field}". Must be lowercase "${direction.toLowerCase()}" ("asc" or "desc").`,
+        );
+      } else {
+        issues.push(
+          `Invalid sort direction "${String(direction)}" for field "${field}". Expected "asc" or "desc".`,
+        );
+      }
       continue;
     }
+    if (seenFields.has(field)) {
+      issues.push(`Duplicate sort field "${field}".`);
+      continue;
+    }
+    seenFields.add(field);
     const fieldDesc = lookup.resolve(field);
     if (fieldDesc !== undefined) {
       if (
@@ -505,15 +941,25 @@ export function validateProjection(
   }
   const obj = raw as ToolJsonObject;
   const issues: string[] = [];
+  const unknownKeys = Object.keys(obj).filter(
+    key => key !== 'include' && key !== 'exclude',
+  );
+  if (unknownKeys.length > 0) {
+    issues.push(
+      `Unsupported projection property "${unknownKeys.join('", "')}". Only "include" and "exclude" arrays are allowed.`,
+    );
+  }
   let include: string[] | undefined;
   let exclude: string[] | undefined;
 
   if (obj.include !== undefined) {
     if (
       !Array.isArray(obj.include) ||
-      !obj.include.every(x => typeof x === 'string')
+      !obj.include.every(x => isNonBlankString(x))
     ) {
-      issues.push('"projection.include" must be an array of field paths.');
+      issues.push(
+        '"projection.include" must be an array of non-empty field paths.',
+      );
     } else {
       include = [];
       let strippedConfidential = false;
@@ -539,9 +985,11 @@ export function validateProjection(
   if (obj.exclude !== undefined) {
     if (
       !Array.isArray(obj.exclude) ||
-      !obj.exclude.every(x => typeof x === 'string')
+      !obj.exclude.every(x => isNonBlankString(x))
     ) {
-      issues.push('"projection.exclude" must be an array of field paths.');
+      issues.push(
+        '"projection.exclude" must be an array of non-empty field paths.',
+      );
     } else {
       exclude = [...(obj.exclude as readonly string[])];
     }
@@ -670,148 +1118,27 @@ export function buildFilterValidationFeedback(
   raw: unknown,
   descriptor: QueryModelDescriptor,
   lookup: FieldLookup,
+  initialScope?: string,
+  scopeKind?: FilterScopeKind,
 ): {
   readonly hints: readonly string[];
   readonly allowedOperators?: Readonly<Record<string, readonly string[]>>;
   readonly sampleFilterableFields?: readonly string[];
 } {
-  const allowedOperators: Record<string, readonly string[]> = {};
-  const hints: string[] = [];
-  const filterableAll = descriptor.fields
-    .filter(f => isAccessibleField(f) && f.filter.operators.length > 0)
-    .map(f => f.path);
-
-  const inspect = (node: unknown, scope?: string): void => {
-    if (!isPlainObject(node)) return;
-    const op = node.op;
-    if (typeof op !== 'string') return;
-    if (LOGICAL_OPS.has(op)) {
-      if (!Array.isArray(node.operands) || node.operands.length === 0) {
-        hints.push(
-          'children' in node
-            ? `wow_query/wow_aggregate logical filters use "operands" (not view_query's "children"), e.g. { "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }.`
-            : `Logical filter "${op}" requires a non-empty "operands" array: { "op": "${op}", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }] }.`,
-        );
-        return;
-      }
-      for (const child of node.operands) inspect(child, scope);
-      return;
-    }
-    if (op === FilterOperator.ELEMENT_MATCH) {
-      const hasElemField =
-        typeof node.field === 'string' && node.field.trim() !== '';
-      const sampleElemField = hasElemField
-        ? (node.field as string)
-        : (descriptor.elements.find(e => e.filter)?.path ?? '<arrayField>');
-      if (!hasElemField) {
-        hints.push(
-          `Use { "op": "element-match", "field": "${sampleElemField}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.`,
-        );
-        return;
-      }
-      const elem = descriptor.elements.find(e => e.path === node.field);
-      if (elem && !elem.filter) {
-        const allowed = descriptor.elements
-          .filter(e => e.filter)
-          .map(e => e.path);
-        hints.push(
-          allowed.length > 0
-            ? `Element-match filtering is only enabled on: ${formatBoundedList(allowed)}.`
-            : 'This model does not support element-match filtering on array fields.',
-        );
-        return;
-      }
-      if (
-        !isPlainObject(node.predicate) ||
-        typeof node.predicate.op !== 'string' ||
-        node.predicate.op.trim() === ''
-      ) {
-        hints.push(
-          `Use { "op": "element-match", "field": "${sampleElemField}", "predicate": { "op": "eq", "field": "<relativeField>", "value": ... } }.`,
-        );
-        return;
-      }
-      inspect(node.predicate, node.field as string);
-      return;
-    }
-    if (
-      LIST_VALUE_OPS.has(op) &&
-      (!Array.isArray(node.values) || node.values.length === 0)
-    ) {
-      const f =
-        typeof node.field === 'string' && node.field.trim() !== ''
-          ? node.field
-          : (filterableAll[0] ?? 'state.status');
-      hints.push(
-        `Use "values": [...] (non-empty array) instead of "value" for "${op}": { "op": "${op}", "field": "${f}", "values": ["A", "B"] }.`,
-      );
-    }
-    if (
-      op === FilterOperator.BETWEEN &&
-      (node.lowerBound === undefined ||
-        node.lowerBound === null ||
-        node.upperBound === undefined ||
-        node.upperBound === null ||
-        'value' in node)
-    ) {
-      const f =
-        typeof node.field === 'string' && node.field.trim() !== ''
-          ? node.field
-          : (filterableAll[0] ?? 'state.amount');
-      hints.push(
-        `Use "lowerBound" and "upperBound" (not "value") with "between": { "op": "between", "field": "${f}", "lowerBound": 0, "upperBound": 100 }.`,
-      );
-    }
-    if (op === FilterOperator.BEFORE_TODAY && !isValidLocalTime(node.time)) {
-      const f =
-        typeof node.field === 'string' && node.field.trim() !== ''
-          ? node.field
-          : (filterableAll[0] ?? 'firstEventTime');
-      hints.push(
-        `Use { "op": "before-today", "field": "${f}", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "${f}" } for anything before the current instant.`,
-      );
-    }
-    if (DAYS_OPS.has(op) && !isValidDays(node.days)) {
-      const f =
-        typeof node.field === 'string' && node.field.trim() !== ''
-          ? node.field
-          : (filterableAll[0] ?? 'firstEventTime');
-      hints.push(
-        `Use { "op": "${op}", "field": "${f}", "days": 7 } with a positive number of days.`,
-      );
-    }
-    if (typeof node.field === 'string' && node.field !== '') {
-      const desc = lookup.resolve(node.field, scope);
-      if (desc && desc.filter.operators.length > 0) {
-        if (!desc.filter.operators.includes(op)) {
-          allowedOperators[node.field] = desc.filter.operators.slice(0, 20);
-          hints.push(
-            `Use an allowed operator for "${node.field}": ${formatAllowedOperators(desc.filter.operators)}.`,
-          );
-        }
-      } else if (desc && desc.filter.operators.length === 0) {
-        const closest = suggestClosestNames(node.field, filterableAll);
-        if (closest.length > 0) {
-          hints.push(
-            `Pick a filterable field instead of "${node.field}". Sample filterable fields: ${closest.join(', ')}.`,
-          );
-        }
-      }
-    }
-  };
-
-  inspect(raw);
-  const sample = filterableAll.slice(0, 10);
-  if (hints.length === 0) {
-    hints.push(
-      sample.length > 0
-        ? `Check filter shape ({ op, field, value } or { op: "and"|"or", operands: [...] }). Sample filterable fields: ${sample.join(', ')}.`
-        : 'Call catalog_discover(action: "model_descriptor") to inspect supported filter operators and fields.',
-    );
-  }
+  const result = analyzeFilterExpression(
+    raw,
+    descriptor,
+    lookup,
+    initialScope,
+    scopeKind,
+  );
   return {
-    hints: [...new Set(hints)],
-    ...(Object.keys(allowedOperators).length > 0 ? { allowedOperators } : {}),
-    ...(sample.length > 0 ? { sampleFilterableFields: sample } : {}),
+    hints: result.hints,
+    ...(result.allowedOperators
+      ? { allowedOperators: result.allowedOperators }
+      : {}),
+    ...(result.sampleFilterableFields
+      ? { sampleFilterableFields: result.sampleFilterableFields }
+      : {}),
   };
 }

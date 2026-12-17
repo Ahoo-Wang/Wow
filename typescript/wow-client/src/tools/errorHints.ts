@@ -232,6 +232,160 @@ function appendUniqueHint(hints: string[], candidate: string): void {
   }
 }
 
+function readProblemCode(error: WowToolErrorOutput): string | undefined {
+  const details = error.details;
+  if (
+    details !== null &&
+    typeof details === 'object' &&
+    !Array.isArray(details)
+  ) {
+    const obj = details as ToolJsonObject;
+    if (typeof obj.problemCode === 'string') return obj.problemCode;
+    if (typeof obj.errorCode === 'string') return obj.errorCode;
+  }
+  return undefined;
+}
+
+const HINT_MODEL_DESC =
+  'Inspect fields/capabilities via catalog_discover(action: "model_descriptor").';
+const HINT_RETRY_LATER =
+  'Service or storage temporarily unavailable; retry shortly.';
+const HINT_BUSY_RETRY =
+  'Service is busy or rate-limited; wait (respecting retryAfterMs) and retry.';
+const HINT_COMMAND_SCHEMA =
+  'Command body failed validation; inspect schema via catalog_discover(action: "command_schema").';
+const HINT_OUTCOME_UNKNOWN =
+  'Command timed out or outcome unknown; check wow_query(mode: "state") before retrying.';
+const HINT_METRIC_FILTER =
+  'Metric filters only allow scalar predicates (no "search", "element-match", or array fields); move to top-level filter or elements[].filter.';
+const HINT_SORT_LIMITS =
+  'Remove duplicate sort[] fields and stay within descriptor maxSortFields.';
+const HINT_PROTECTED_FIELD =
+  'Field is protected or not projectable; pick accessible fields from model_descriptor.';
+const HINT_TEMPORAL_FIELD =
+  'Temporal filters/groups require a date/epoch field (e.g. firstEventTime); check model_descriptor.';
+const HINT_TOO_MANY_GROUPS =
+  'Unsorted aggregation exceeded limit; add sort ([{ "field": "<metricAlias>", "direction": "desc" }]), narrow filter, or raise limit.';
+const HINT_CURSOR_RESET =
+  'Restart cursor pagination from page 1 (omit cursor) with unique cursor-sortable fields, or use mode: "paged".';
+const HINT_FRESH_RETRY =
+  'Request ID conflict or expired reservation; retry as a fresh call.';
+const HINT_ROUTE_SCHEMA =
+  'Request inputs failed validation; inspect schema via catalog_discover(action: "routes").';
+const HINT_AGGREGATE_DELETED =
+  'Aggregate is deleted; only wow.lifecycle.RestoreAggregate applies, or query with deletion: "deleted"|"all".';
+const HINT_SINGLE_VALUE_METRIC =
+  '"any"/"first"/"last" metrics require a single-valued field; expand arrays via elements[] or pick a scalar field.';
+
+const VIOLATION_HINTS: Readonly<Record<string, string>> = {
+  'unknown-type':
+    'Use lowercase kebab-case V10 discriminators for filter "op", groupBy[].type, metrics[].type, and expression.type.',
+  'unknown-value':
+    'Use lowercase kebab-case wire enums (asc|desc, day, active|deleted|all).',
+  'invalid-value': `Check missing or mistyped JSON fields at the violation path. ${HINT_MODEL_DESC}`,
+  'count-requires-filter':
+    'Unfiltered counts are forbidden; add a filter or set pagination.totalMode: "none".',
+  'too-many-groups': HINT_TOO_MANY_GROUPS,
+  'residual-groups-exceeded':
+    'Post-grouping having/sort exceeded group budget; narrow the top-level filter.',
+  'size-out-of-range':
+    'Keep pagination.size/limit within descriptor limits and pagination.index >= 1.',
+  'filter-too-large':
+    'Simplify the filter/having tree or split large "in" lists within descriptor limits.',
+  'expensive-operator-disabled':
+    'Expensive features (expressions, dense, elements, first/last) are disabled; simplify per model_descriptor.',
+  'invalid-cursor': HINT_CURSOR_RESET,
+  'cursor-not-allowed': HINT_CURSOR_RESET,
+  'cursor-sort-duplicate': HINT_SORT_LIMITS,
+  'cursor-sort-too-many': HINT_SORT_LIMITS,
+  'protected-aggregation': HINT_PROTECTED_FIELD,
+  'protected-comparison': HINT_PROTECTED_FIELD,
+  'not-projectable': HINT_PROTECTED_FIELD,
+  'incomplete-projection':
+    'Pass projection.include with projectable fields from model_descriptor.',
+  'temporal-representation-required': HINT_TEMPORAL_FIELD,
+  'temporal-aggregation-unsupported': HINT_TEMPORAL_FIELD,
+  'metric-filter-search': HINT_METRIC_FILTER,
+  'metric-filter-element-match': HINT_METRIC_FILTER,
+  'metric-filter-array-field': HINT_METRIC_FILTER,
+  'not-collection': `Collection operators require an array field. ${HINT_MODEL_DESC}`,
+  'not-single-string': `String operators require a single string field. ${HINT_MODEL_DESC}`,
+  'array-equality':
+    'Use "in" or "contains-all" (with "values" array) instead of "eq"/"ne" with an array.',
+  'parallel-array-sort':
+    'Cannot sort by two independent arrays; sort by root fields or one array.',
+  'any-requires-single-value': HINT_SINGLE_VALUE_METRIC,
+  'missing-key-requires-string':
+    'terms.missingKey requires a single-valued string field.',
+  'first-last-requires-single-value': HINT_SINGLE_VALUE_METRIC,
+  'first-last-requires-order-by':
+    'Specify a sortable "orderBy" field on "first"/"last" metrics.',
+  'sort-too-many': HINT_SORT_LIMITS,
+  'sort-field-duplicate': HINT_SORT_LIMITS,
+  'model-search-unsupported':
+    'Full-text "search" is unsupported; use "contains", "starts-with", or "eq".',
+  'replay-too-long':
+    'State read exceeds replay limit; narrow trace versions or read current state.',
+  'previous-unshiftable':
+    '"previous" window needs any filter on its date-histogram field as a top-level AND instant range.',
+  'identity-undefined':
+    'Model has no record identity; avoid "id"/"ids" filters and cursor mode.',
+  'storage-unsupported': `Feature unsupported by storage backend. ${HINT_MODEL_DESC}`,
+};
+
+const PROBLEM_CODE_HINTS: Readonly<Record<string, string>> = {
+  'wow.aggregate.deleted': HINT_AGGREGATE_DELETED,
+  'wow.aggregate.exists':
+    'Aggregate ID already exists; omit aggregateId or supply a new ID.',
+  'wow.aggregate.version-mismatch':
+    'Version mismatch; re-read state with wow_query(mode: "state") before retrying.',
+  'wow.command.invalid': HINT_COMMAND_SCHEMA,
+  'wow.command.malformed': HINT_COMMAND_SCHEMA,
+  'wow.command.unhandled':
+    'Aggregate does not handle this command; verify name/targetAggregate via catalog_discover(action: "list", scope: "commands").',
+  'wow.wait.invalid':
+    'Set wait to "default", "accepted", "committed", or "snapshot".',
+  'wow.command.request-id-reused': HINT_FRESH_RETRY,
+  'wow.command.request-voided': HINT_FRESH_RETRY,
+  'wow.command.contended': HINT_BUSY_RETRY,
+  'wow.command.busy': HINT_BUSY_RETRY,
+  'wow.request.rate-limited': HINT_BUSY_RETRY,
+  'wow.query.busy': HINT_BUSY_RETRY,
+  'wow.command.unknown': HINT_OUTCOME_UNKNOWN,
+  'wow.wait.timeout': HINT_OUTCOME_UNKNOWN,
+  'wow.command.decide-timeout': HINT_OUTCOME_UNKNOWN,
+  'wow.query.timeout':
+    'Query timed out; narrow filter, reduce size/limit, or simplify groupBy.',
+  'wow.query.too-many-groups': HINT_TOO_MANY_GROUPS,
+  'wow.query.out-of-range':
+    'Expression overflowed numeric range; narrow operands or filter extreme values.',
+  'wow.query.dataset-not-found':
+    'Dataset not found; call catalog_discover(action: "list", scope: "datasets") for canonical { context, name }.',
+  'wow.query.dataset-unavailable': HINT_RETRY_LATER,
+  'wow.query.indexes-unsettled': HINT_RETRY_LATER,
+  'wow.query.min-version-not-reached':
+    'Aggregate has not reached minVersion yet; retry shortly or lower minVersion.',
+  'wow.route.malformed': HINT_ROUTE_SCHEMA,
+  'wow.request.invalid': HINT_ROUTE_SCHEMA,
+  'wow.request.malformed': HINT_ROUTE_SCHEMA,
+  'wow.storage.unavailable': HINT_RETRY_LATER,
+  'wow.peer.unavailable': HINT_RETRY_LATER,
+  'wow.auth.unavailable': HINT_RETRY_LATER,
+  'wow.node.closing': HINT_RETRY_LATER,
+  'wow.node.standby': HINT_RETRY_LATER,
+  'wow.node.starting': HINT_RETRY_LATER,
+};
+
+function findDescriptorField(
+  descriptor: QueryModelDescriptor | undefined,
+  path: string | undefined,
+) {
+  if (!descriptor || !path) return undefined;
+  return descriptor.fields.find(
+    f => f.path === path || f.aliases.includes(path),
+  );
+}
+
 /** Optional context used to specialize HTTP / backend error hints. */
 export interface EnrichClientErrorContext {
   readonly descriptor?: QueryModelDescriptor;
@@ -252,28 +406,38 @@ export function enrichClientError(
   }
   const hints: string[] = [...(error.hints ?? [])];
   const status = readHttpStatus(error);
+  const problemCode = readProblemCode(error);
   const violations = readViolations(error);
   const message = error.message;
 
+  if (problemCode !== undefined && problemCode in PROBLEM_CODE_HINTS) {
+    appendUniqueHint(hints, PROBLEM_CODE_HINTS[problemCode]);
+  }
+
+  const unknownFieldViolation = violations.find(
+    v =>
+      v.code === 'unknown-field' && typeof v.path === 'string' && v.path !== '',
+  );
   const unknownFieldMatch = /Unknown logical field \[([^\]]+)\]/i.exec(message);
-  if (unknownFieldMatch) {
-    const badField = unknownFieldMatch[1];
+  const badUnknownField = unknownFieldMatch?.[1] ?? unknownFieldViolation?.path;
+  if (badUnknownField) {
     const declared = context?.descriptor?.fields.map(f => f.path) ?? [];
-    const suggestions = suggestClosestNames(badField, declared);
+    const suggestions = suggestClosestNames(badUnknownField, declared);
     const suggestionSuffix =
       suggestions.length > 0
         ? ` Closest/sample declared fields: ${suggestions.join(', ')}.`
         : '';
     appendUniqueHint(
       hints,
-      `Field "${badField}" is not declared on this model. Call catalog_discover(action: "model_descriptor") and use only declared filterable/sortable/aggregatable field paths.${suggestionSuffix}`,
+      `Field "${badUnknownField}" is not declared on this model. Call catalog_discover(action: "model_descriptor") and use only declared filterable/sortable/aggregatable field paths.${suggestionSuffix}`,
     );
     const elemPaths = context?.descriptor?.elements.map(e => e.path) ?? [];
     const duplicatedElem = elemPaths.find(
       ep =>
-        badField.startsWith(`${ep}.${ep}.`) || badField.startsWith(`${ep}.`),
+        badUnknownField.startsWith(`${ep}.${ep}.`) ||
+        badUnknownField.startsWith(`${ep}.`),
     );
-    const segments = badField.split('.');
+    const segments = badUnknownField.split('.');
     const hasRepeatedPrefix =
       segments.length >= 4 &&
       `${segments[0]}.${segments[1]}` === `${segments[2]}.${segments[3]}`;
@@ -282,6 +446,61 @@ export function enrichClientError(
         hints,
         'When elements: [{ path }] is active, element fields must be relative to path (do not repeat the element path prefix), and root fields in groupBy require scope: "root".',
       );
+    }
+  }
+
+  for (const v of violations) {
+    if (typeof v.code !== 'string') continue;
+    if (v.code === 'unsupported-capability') {
+      const desc = findDescriptorField(context?.descriptor, v.path);
+      if (desc) {
+        const parts: string[] = [];
+        if (desc.filter.operators.length > 0) {
+          parts.push(
+            `filter: ${formatAllowedOperators(desc.filter.operators)}`,
+          );
+        }
+        if (desc.aggregate && desc.aggregate.groups.length > 0) {
+          parts.push(`groups: ${desc.aggregate.groups.join(', ')}`);
+        }
+        if (desc.aggregate && desc.aggregate.functions.length > 0) {
+          parts.push(`functions: ${desc.aggregate.functions.join(', ')}`);
+        }
+        appendUniqueHint(
+          hints,
+          parts.length > 0
+            ? `Field "${desc.path}" supports ${parts.join('; ')}.`
+            : `Field "${desc.path}" does not support that query capability; check catalog_discover(action: "model_descriptor").`,
+        );
+      } else {
+        appendUniqueHint(
+          hints,
+          'Field does not support the requested operator/sort/aggregation capability; inspect allowed capabilities via catalog_discover(action: "model_descriptor").',
+        );
+      }
+      continue;
+    }
+    if (v.code === 'value-mismatch') {
+      const desc = findDescriptorField(context?.descriptor, v.path);
+      if (desc) {
+        const enumPart =
+          Array.isArray(desc.enum) && desc.enum.length > 0
+            ? ` Allowed values: ${formatBoundedList(desc.enum.map(entry => String(entry.value)))}.`
+            : '';
+        appendUniqueHint(
+          hints,
+          `Value does not match field "${desc.path}" (types: ${desc.types.join('|')}).${enumPart}`,
+        );
+      } else {
+        appendUniqueHint(
+          hints,
+          'Filter value falls outside the field type or enum domain; inspect field types/enum via catalog_discover(action: "model_descriptor").',
+        );
+      }
+      continue;
+    }
+    if (v.code in VIOLATION_HINTS) {
+      appendUniqueHint(hints, VIOLATION_HINTS[v.code]);
     }
   }
 
@@ -363,19 +582,42 @@ export function enrichClientError(
 
   if (
     status === 409 ||
+    status === 412 ||
     error.code === 'conflict' ||
     /version conflict/i.test(message)
   ) {
-    appendUniqueHint(
-      hints,
-      'Aggregate version or state conflict detected. Re-read the latest aggregate state/version with wow_query(mode: "state") before retrying.',
-    );
+    if (problemCode === undefined || !(problemCode in PROBLEM_CODE_HINTS)) {
+      appendUniqueHint(
+        hints,
+        'Aggregate version or state conflict detected. Re-read the latest aggregate state/version with wow_query(mode: "state") before retrying.',
+      );
+    }
   }
 
-  if (error.code === 'rejected') {
+  if (status === 410 && !(problemCode && problemCode in PROBLEM_CODE_HINTS)) {
+    appendUniqueHint(hints, PROBLEM_CODE_HINTS['wow.aggregate.deleted']);
+  }
+
+  if (error.code === 'rejected' || status === 422) {
     appendUniqueHint(
       hints,
       'The domain aggregate rejected this command. Review the message/violations and inspect current aggregate state with wow_query(mode: "state") before adjusting arguments.',
+    );
+  }
+
+  if (status === 429 && !(problemCode && problemCode in PROBLEM_CODE_HINTS)) {
+    appendUniqueHint(hints, PROBLEM_CODE_HINTS['wow.request.rate-limited']);
+  }
+
+  if (
+    (status === 503 || status === 504) &&
+    !(problemCode && problemCode in PROBLEM_CODE_HINTS)
+  ) {
+    appendUniqueHint(
+      hints,
+      status === 504
+        ? 'Request timed out; narrow the query or inspect aggregate state before retrying.'
+        : 'Service is temporarily unavailable; retry after a brief delay.',
     );
   }
 
@@ -394,7 +636,7 @@ export function enrichClientError(
   }
 
   if (
-    !unknownFieldMatch &&
+    !badUnknownField &&
     (/(?:invalid|missing)[^\n]*\[[^\n]*\.time\]/i.test(message) ||
       /\bBEFORE_TODAY\b[^\n]*\btime\b/i.test(message))
   ) {
@@ -405,7 +647,7 @@ export function enrichClientError(
   }
 
   if (
-    !unknownFieldMatch &&
+    !badUnknownField &&
     (/(?:invalid|missing)[^\n]*\[[^\n]*\.predicate\]/i.test(message) ||
       /\b(?:element-match|ELEMENT_MATCH)\b[^\n]*\bpredicate\b/i.test(message))
   ) {

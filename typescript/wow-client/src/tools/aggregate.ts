@@ -921,13 +921,18 @@ export function createWowAggregateTool(
       const target = targetParsed.target;
 
       if (!Array.isArray(args.metrics) || args.metrics.length === 0) {
+        const usedAggregations = 'aggregations' in args;
         return toToolJsonValue(
           toolError(
             'invalid_arguments',
-            '"metrics" must be a non-empty array of V10 AggregationMetric definitions.',
+            usedAggregations
+              ? 'wow_aggregate uses "metrics" (not "aggregations") as a non-empty array of V10 AggregationMetric definitions.'
+              : '"metrics" must be a non-empty array of V10 AggregationMetric definitions.',
             {
               hints: [
-                'Provide at least one metric, e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
+                usedAggregations
+                  ? 'Rename "aggregations" to "metrics", e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].'
+                  : 'Provide at least one metric, e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
               ],
             },
           ),
@@ -1018,14 +1023,30 @@ export function createWowAggregateTool(
           deletionParsed.state,
         );
 
+        if (
+          args.limit !== undefined &&
+          (typeof args.limit !== 'number' ||
+            !Number.isInteger(args.limit) ||
+            args.limit < 1)
+        ) {
+          return toToolJsonValue(
+            toolError(
+              'validation_failed',
+              `Invalid limit "${String(args.limit)}". Expected a positive integer >= 1.`,
+              {
+                hints: [
+                  `Set "limit" to a positive integer (1..${Math.min(HARD_AGGREGATE_LIMIT, descriptor.limits.aggregation.maxLimit)}).`,
+                ],
+              },
+            ),
+          );
+        }
         const maxAllowedLimit = Math.min(
           HARD_AGGREGATE_LIMIT,
           descriptor.limits.aggregation.maxLimit,
         );
         const requestedLimit =
-          typeof args.limit === 'number' && Number.isFinite(args.limit)
-            ? Math.trunc(args.limit)
-            : DEFAULT_AGGREGATE_LIMIT;
+          typeof args.limit === 'number' ? args.limit : DEFAULT_AGGREGATE_LIMIT;
         const clampedLimit = Math.max(
           1,
           Math.min(maxAllowedLimit, requestedLimit),
@@ -1048,6 +1069,43 @@ export function createWowAggregateTool(
         }
         const sanitizedElements = inputValidation.elements;
 
+        for (let i = 0; i < (sanitizedElements?.length ?? 0); i += 1) {
+          const elem = sanitizedElements![i];
+          if (elem.filter !== undefined) {
+            const elemFilterIssues = validateFilterExpression(
+              elem.filter,
+              descriptor,
+              lookup,
+              elem.path,
+              'aggregation-element',
+            );
+            if (elemFilterIssues.length > 0) {
+              const feedback = buildFilterValidationFeedback(
+                elem.filter,
+                descriptor,
+                lookup,
+                elem.path,
+                'aggregation-element',
+              );
+              return toToolJsonValue(
+                toolError(
+                  'validation_failed',
+                  `elements[${i}].filter: ${elemFilterIssues.join(' ')}`,
+                  {
+                    details: {
+                      issues: elemFilterIssues,
+                      ...(feedback.allowedOperators
+                        ? { allowedOperators: feedback.allowedOperators }
+                        : {}),
+                    },
+                    hints: feedback.hints,
+                  },
+                ),
+              );
+            }
+          }
+        }
+
         const innerScope =
           sanitizedElements && sanitizedElements.length > 0
             ? sanitizedElements[sanitizedElements.length - 1].path
@@ -1066,6 +1124,7 @@ export function createWowAggregateTool(
                 metricObj.filter,
                 descriptor,
                 lookup,
+                innerScope,
               );
               return toToolJsonValue(
                 toolError(

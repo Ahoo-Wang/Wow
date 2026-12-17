@@ -427,6 +427,17 @@ export function createWowCommandTool(
       };
     }
 
+    if ('waitStage' in args && args.wait === undefined) {
+      return {
+        ok: false,
+        code: 'invalid_arguments',
+        message:
+          'Use "wait" (not "waitStage") to select the command wait stage.',
+        hints: [
+          'Set wait to one of: "default", "accepted", "committed", or "snapshot".',
+        ],
+      };
+    }
     const waitRaw = args.wait ?? 'default';
     if (typeof waitRaw !== 'string' || !VALID_WAITS.has(waitRaw)) {
       return {
@@ -454,10 +465,25 @@ export function createWowCommandTool(
     const body: ToolJsonObject =
       (args.body as ToolJsonObject | undefined) ?? {};
 
+    if (
+      args.aggregateId !== undefined &&
+      (typeof args.aggregateId !== 'string' ||
+        args.aggregateId.trim() === '' ||
+        args.aggregateId === '.' ||
+        args.aggregateId === '..')
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_arguments',
+        message:
+          '"aggregateId" must be a valid non-empty string (cannot be "." or "..").',
+        hints: [
+          'Pass a valid aggregateId string (or omit aggregateId for server-assigned creation commands).',
+        ],
+      };
+    }
     const aggregateId =
-      typeof args.aggregateId === 'string' && args.aggregateId !== ''
-        ? args.aggregateId
-        : undefined;
+      typeof args.aggregateId === 'string' ? args.aggregateId : undefined;
     const expectedVersion =
       typeof args.expectedVersion === 'number' &&
       Number.isInteger(args.expectedVersion) &&
