@@ -173,9 +173,7 @@ export async function planDokka({
     const sample = triggering.slice(0, 3).join(', ');
     const more =
       triggering.length > 3 ? ` (+${triggering.length - 3} more)` : '';
-    return rebuild(
-      `Dokka inputs changed since ${shortSha}: ${sample}${more}`,
-    );
+    return rebuild(`Dokka inputs changed since ${shortSha}: ${sample}${more}`);
   }
 
   return {
@@ -188,7 +186,10 @@ export async function planDokka({
 
 /** Formats plan values for `GITHUB_OUTPUT`, stripping control/newline chars. */
 export function formatGithubOutputs(plan) {
-  const clean = value => String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const clean = value =>
+    String(value ?? '')
+      .replace(/[\r\n]+/g, ' ')
+      .trim();
   return [
     `rebuild=${plan.rebuild ? 'true' : 'false'}`,
     `run-id=${clean(plan.runId)}`,
@@ -227,11 +228,10 @@ function gitIsAncestor(ancestor, descendant, cwd) {
 
 function gitDiffFiles(baseSha, headSha, cwd) {
   if (baseSha === headSha) return [];
-  return execFileSync(
-    'git',
-    ['diff', '--name-only', '-z', baseSha, headSha],
-    { cwd, encoding: 'utf8' },
-  )
+  return execFileSync('git', ['diff', '--name-only', '-z', baseSha, headSha], {
+    cwd,
+    encoding: 'utf8',
+  })
     .split('\0')
     .filter(Boolean);
 }
@@ -241,10 +241,9 @@ async function main() {
   const repository = process.env.GITHUB_REPOSITORY ?? '';
   const headSha = process.env.GITHUB_SHA ?? '';
   const token = process.env.GITHUB_TOKEN ?? '';
-  const apiUrl = (process.env.GITHUB_API_URL ?? 'https://api.github.com').replace(
-    /\/+$/,
-    '',
-  );
+  const apiUrl = (
+    process.env.GITHUB_API_URL ?? 'https://api.github.com'
+  ).replace(/\/+$/, '');
   const cwd = process.cwd();
 
   const plan =
@@ -274,10 +273,7 @@ async function main() {
 
   console.log(`Dokka plan: rebuild=${plan.rebuild} (${plan.reason})`);
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `${formatGithubOutputs(plan)}\n`,
-    );
+    appendFileSync(process.env.GITHUB_OUTPUT, `${formatGithubOutputs(plan)}\n`);
   }
 }
 

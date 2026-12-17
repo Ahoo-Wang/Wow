@@ -303,7 +303,10 @@ test('documentation-deploy.yml wires dokka-plan, conditional cold dokka, reuse v
     'site-9x',
   ]);
   const deployText = jobs['assemble-and-deploy'].body;
-  assert.match(deployText, /run-id:\s*\$\{\{\s*needs\.dokka-plan\.outputs\.run-id\s*\}\}/);
+  assert.match(
+    deployText,
+    /run-id:\s*\$\{\{\s*needs\.dokka-plan\.outputs\.run-id\s*\}\}/,
+  );
   assert.match(deployText, /test -s site\/dokka\/index\.html/);
 
   // Entire workflow remains free of actions/cache.
