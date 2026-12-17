@@ -118,8 +118,16 @@ class MemoryQueriesPeerContractTest {
         alice.list(listQuery { }).toList().map { it.ref.id }.assert().containsExactly("w-1")
         alice.state("w-2").assert().isNull()
 
-        // Trusted reads see across tenants; tenant-pinned saga reads stay within the event's tenant.
+        // Trusted reads see across tenants.
         queries.trusted().snapshots<AccountStateView>().count(countQuery { }).count.assert().isEqualTo(4L)
+    }
+
+    @Test
+    fun `sagaSpec should read seeded peer StateView snapshots within the event tenant`(@TempDir root: File) {
+        val billingDir = contractDir(root, "billing-api", BILLING_CONTRACT)
+        val queries = MemoryQueries.of(loaderOf(billingDir))
+            .snapshot(ACCOUNT, "acc-1", AccountStateView("ACTIVE", 500), tenantId = "acme")
+            .snapshot(ACCOUNT, "acc-1", AccountStateView("ACTIVE", 900), tenantId = "other")
         val saga = ProcessorBinding.saga(
             "BillingSaga",
             "onOrderPlaced",
