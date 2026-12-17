@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { filter, singleQuery } from '@ahoo-wang/wow-client/dsl';
+import { filter, listQuery } from '@ahoo-wang/wow-client/dsl';
 import type { CommandResult, WowClientOptions } from '@ahoo-wang/wow-client';
 import {
   emptyPreferences,
@@ -52,16 +52,18 @@ export class Preferences {
   ): Promise<ViewPreferences> {
     const { signal } = options;
     return guard(async () => {
-      const record = await request(() =>
-        this.preferenceSnapshots.single(
-          singleQuery({
+      const { list } = await request(() =>
+        this.preferenceSnapshots.list(
+          listQuery({
             filter: filter.eq('state.definitionId', definitionId),
+            limit: 1,
           }),
           { signal },
         ),
       );
       // None written yet: the port's empty preferences.
-      if (record === undefined) return emptyPreferences();
+      if (list.length === 0) return emptyPreferences();
+      const record = list[0];
       return toPreferences({ ...record.state, version: record.version });
     });
   }

@@ -19,7 +19,10 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { WriteOptions } from '@ahoo-wang/wow-view-engine';
+import {
+  emptyPreferences,
+  type WriteOptions,
+} from '@ahoo-wang/wow-view-engine';
 import { WowViewStore } from '../src/index.js';
 import { problem } from './support/fakeViewStore.js';
 import {
@@ -114,5 +117,70 @@ describe('WowViewStore.setPreferences, when the read after its write fails', () 
 
     expect(answered).toMatchObject({ order: ['a'], revision: '1' });
     expect(paths[paths.length - 1]).toBe(PREFERENCES_QUERY);
+  });
+});
+
+describe('WowViewStore.getPreferences, via list query', () => {
+  it('returns empty preferences on a 200 empty list without triggering a 404', async () => {
+    const fake = installFake();
+    const real = fake.fetch;
+    const statuses: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await real(input, init);
+        statuses.push(response.status);
+        return response;
+      }),
+    );
+
+    const preferences = await storeOf().getPreferences('orders');
+
+    expect(preferences).toEqual(emptyPreferences());
+    expect(statuses).toEqual([200]);
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].path).toBe(PREFERENCES_QUERY);
+    expect(fake.requests[0].body).toMatchObject({
+      kind: 'list',
+      limit: 1,
+    });
+  });
+
+  it('returns saved preferences from the list query response', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const saved = await store.setPreferences(
+      'orders',
+      { order: ['v1', 'v2'], defaultInstanceId: 'v1', revision: '0' },
+      write(),
+    );
+    const beforeRead = fake.requests.length;
+
+    const loaded = await store.getPreferences('orders');
+
+    expect(loaded).toEqual(saved);
+    const readRequest = fake.requests[beforeRead];
+    expect(readRequest.path).toBe(PREFERENCES_QUERY);
+    expect(readRequest.body).toMatchObject({
+      kind: 'list',
+      limit: 1,
+    });
+  });
+
+  it('forwards AbortSignal and propagates query failures', async () => {
+    const fake = installFake();
+    const controller = new AbortController();
+    controller.abort(new DOMException('Cancelled', 'AbortError'));
+
+    await expect(
+      storeOf().getPreferences('orders', { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    fake.failNext(/\/view_preferences\/snapshot\/query$/, () =>
+      problem(503, undefined, 'The snapshots cannot be read now.'),
+    );
+    await expect(storeOf().getPreferences('orders')).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    });
   });
 });
