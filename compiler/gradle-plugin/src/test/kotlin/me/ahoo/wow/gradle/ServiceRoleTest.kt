@@ -101,6 +101,7 @@ class ServiceRoleTest {
             "generateWowOpenApi",
             "generateWowHelmValues",
             "generateWowKubernetes",
+            "generateWowDockerfile",
             "updateWowManifestBaseline",
         )
         generate.schemaOverrides.get().assert().containsEntry("a.Money", """{"type":"string"}""")

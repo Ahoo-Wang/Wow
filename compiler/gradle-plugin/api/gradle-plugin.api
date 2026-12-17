@@ -9,6 +9,16 @@ public final class me/ahoo/wow/gradle/WowApiPlugin : org/gradle/api/Plugin {
 	public fun apply (Lorg/gradle/api/Project;)V
 }
 
+public abstract class me/ahoo/wow/gradle/WowDockerExtension {
+	public fun <init> ()V
+	public abstract fun getApplicationName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getBaseImage ()Lorg/gradle/api/provider/Property;
+	public abstract fun getHttpPort ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInternalPort ()Lorg/gradle/api/provider/Property;
+	public abstract fun getJavaOpts ()Lorg/gradle/api/provider/Property;
+	public abstract fun getOutputFile ()Lorg/gradle/api/file/RegularFileProperty;
+}
+
 public abstract class me/ahoo/wow/gradle/WowExtension {
 	public fun <init> ()V
 	public final fun contract (Ljava/lang/Object;)Lorg/gradle/api/artifacts/ModuleDependency;
@@ -44,7 +54,9 @@ public final class me/ahoo/wow/gradle/WowPlugin$Companion {
 
 public abstract class me/ahoo/wow/gradle/WowServiceExtension : me/ahoo/wow/gradle/WowExtension {
 	public fun <init> ()V
+	public final fun docker (Lorg/gradle/api/Action;)V
 	public abstract fun getAutoInitializeBaseline ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDocker ()Lme/ahoo/wow/gradle/WowDockerExtension;
 	public abstract fun getKubernetes ()Lme/ahoo/wow/gradle/WowKubernetesExtension;
 	public abstract fun getManifestBaseline ()Lorg/gradle/api/file/RegularFileProperty;
 	public final fun kubernetes (Lorg/gradle/api/Action;)V
