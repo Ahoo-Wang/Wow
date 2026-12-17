@@ -47,9 +47,36 @@ export const FLAG_DROP = 1;
 export const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 /**
- * The comparison of `now` with `then` (each `{ overall, flags: { flag: % } }`,
- * a missing total null, and `unavailable`: the names of the totals Codecov did
- * not answer for).
+ * Whether an `integration` flag dip reflects denominator dilution rather than
+ * lost integration coverage: `overall` and `jvm-unit` both stayed within their
+ * limits, and `integration` instrumented lines grew while covered hits did not
+ * drop (e.g. a week of unit-tested additions in non-container modules).
+ */
+function isIntegrationDilution({ now, then, overallDrop, flagDrop }) {
+  if (now.overall == null || then.overall == null) return false;
+  if (-(now.overall - then.overall) > overallDrop) return false;
+  const unitNow = now.flags?.['jvm-unit'];
+  const unitThen = then.flags?.['jvm-unit'];
+  if (unitNow == null || unitThen == null) return false;
+  if (-(unitNow - unitThen) > flagDrop) return false;
+  const nowCounts = now.counts?.integration;
+  const thenCounts = then.counts?.integration;
+  if (
+    typeof nowCounts?.lines !== 'number' ||
+    typeof thenCounts?.lines !== 'number' ||
+    typeof nowCounts?.hits !== 'number' ||
+    typeof thenCounts?.hits !== 'number'
+  )
+    return false;
+  return (
+    nowCounts.lines > thenCounts.lines && nowCounts.hits >= thenCounts.hits
+  );
+}
+
+/**
+ * The comparison of `now` with `then` (each `{ overall, flags: { flag: % },
+ * counts?: { flag: { lines, hits } } }`, a missing total null, and
+ * `unavailable`: the names of the totals Codecov did not answer for).
  */
 export function compareTotals({
   now,
@@ -59,6 +86,7 @@ export function compareTotals({
 }) {
   const rows = [];
   const drops = [];
+  const warnings = [];
   const row = (name, current = null, previous = null, limit) => {
     if (current == null || previous == null) {
       rows.push({ name, current, previous, change: null });
@@ -66,10 +94,24 @@ export function compareTotals({
     }
     const change = current - previous;
     rows.push({ name, current, previous, change });
-    if (-change > limit)
-      drops.push(
-        `${name} ${previous.toFixed(2)}% → ${current.toFixed(2)}% (${change.toFixed(2)} points, more than ${limit})`,
-      );
+    if (-change > limit) {
+      if (
+        name === 'integration' &&
+        isIntegrationDilution({ now, then, overallDrop, flagDrop })
+      ) {
+        const lineDelta =
+          now.counts.integration.lines - then.counts.integration.lines;
+        const hitDelta =
+          now.counts.integration.hits - then.counts.integration.hits;
+        warnings.push(
+          `${name} ${previous.toFixed(2)}% → ${current.toFixed(2)}% (${change.toFixed(2)} points, denominator dilution: lines +${lineDelta}, hits +${hitDelta})`,
+        );
+      } else {
+        drops.push(
+          `${name} ${previous.toFixed(2)}% → ${current.toFixed(2)}% (${change.toFixed(2)} points, more than ${limit})`,
+        );
+      }
+    }
   };
   row('overall', now.overall, then.overall, overallDrop);
   for (const flag of Object.keys(now.flags))
@@ -85,21 +127,25 @@ export function compareTotals({
     : nothingCompared
       ? 'nothing was compared over the week'
       : 'no drop over the week beyond the limits';
+  const parts = [verdict];
+  if (warnings.length) parts.push(`advisory: ${warnings.join('; ')}`);
+  if (unavailable.length)
+    parts.push(`Codecov did not answer for: ${unavailable.join(', ')}`);
   return {
     state: drops.length || nothingCompared ? 'failed' : 'passed',
     rows,
+    warnings,
     unavailable,
-    message: unavailable.length
-      ? `${verdict}; Codecov did not answer for: ${unavailable.join(', ')}`
-      : verdict,
+    message: parts.join('; '),
   };
 }
 
 /**
  * A commit's totals, overall and per flag, read together: a total `totalsOf`
  * fails retryably for is null and named in `unavailable`; any other failure is
- * thrown. The `unanswered` flags (those the wait could not check) are not read:
- * null and named.
+ * thrown. `totalsOf` may return a percentage number, null, or an object
+ * `{ coverage, lines, hits }` (from `totalsWithSessionsOf`). The `unanswered`
+ * flags (those the wait could not check) are not read: null and named.
  */
 export async function readTotals({
   sha,
@@ -109,11 +155,21 @@ export async function readTotals({
 }) {
   const names = ['overall', ...flags];
   const failed = new Set(unanswered);
+  const counts = {};
   const values = await Promise.all(
     names.map(async (name, index) => {
       if (failed.has(name)) return null;
       try {
-        return await totalsOf(sha, index === 0 ? undefined : name);
+        const answer = await totalsOf(sha, index === 0 ? undefined : name);
+        if (answer != null && typeof answer === 'object') {
+          if (
+            typeof answer.lines === 'number' &&
+            typeof answer.hits === 'number'
+          )
+            counts[name] = { lines: answer.lines, hits: answer.hits };
+          return answer.coverage ?? null;
+        }
+        return answer;
       } catch (error) {
         if (!retryable(error)) throw error;
         failed.add(name);
@@ -124,6 +180,7 @@ export async function readTotals({
   return {
     overall: values[0],
     flags: Object.fromEntries(flags.map((flag, i) => [flag, values[i + 1]])),
+    ...(Object.keys(counts).length ? { counts } : {}),
     unavailable: names.filter(name => failed.has(name)),
   };
 }
@@ -212,9 +269,10 @@ export async function trend({
   });
 }
 
-/** The job's annotations of a comparison: a warning, then an error. */
+/** The job's annotations of a comparison: warnings, then an error. */
 export function annotations(result) {
   return [
+    ...(result.warnings ?? []).map(warning => `::warning::${warning}`),
     ...(result.unavailable?.length
       ? [
           `::warning::Codecov did not answer for: ${result.unavailable.join(', ')}`,
@@ -292,7 +350,7 @@ if (
     process.env;
   if (!/^[0-9a-f]{40}$/.test(HEAD_SHA ?? '') || !GITHUB_REPOSITORY)
     throw new Error('HEAD_SHA and GITHUB_REPOSITORY are required');
-  const { api, uploadsOf, totalsOf, totalsWithSessionsOf } = codecovClients({
+  const { api, uploadsOf, totalsWithSessionsOf } = codecovClients({
     repository: GITHUB_REPOSITORY,
     token: GITHUB_TOKEN,
   });
@@ -340,7 +398,7 @@ if (
   const result = await trend({
     head: HEAD_SHA,
     base: base.head_sha,
-    totalsOf,
+    totalsOf: totalsWithSessionsOf,
     unanswered: waited.unanswered,
     sleep,
     log,

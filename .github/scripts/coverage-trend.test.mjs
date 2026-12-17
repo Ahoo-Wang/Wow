@@ -661,3 +661,164 @@ test("ci.yml runs the trend on the nightly's full run on main only", () => {
   );
   assert.match(nightly, /gh workflow run ci\.yml --ref main/);
 });
+
+test('integration flag dip from pure denominator dilution passes with an advisory warning', async () => {
+  // Real 50113045895 shape: overall -0.03, jvm-unit +2.12, integration -1.14
+  // while integration instrumented lines grew by +9,000 and covered hits grew by +6,942.
+  const base = {
+    overall: 96.65,
+    flags: {
+      'jvm-unit': 89.58,
+      integration: 82.78,
+      'typescript-wow-client': 99.64,
+    },
+    counts: {
+      integration: { lines: 35_656, hits: 29_516 },
+    },
+  };
+  const head = {
+    overall: 96.62,
+    flags: {
+      'jvm-unit': 91.7,
+      integration: 81.64,
+      'typescript-wow-client': 99.64,
+    },
+    counts: {
+      integration: { lines: 44_656, hits: 36_458 },
+    },
+  };
+  const result = compareTotals({ now: head, then: base });
+  assert.equal(result.state, 'passed');
+  assert.equal(result.warnings.length, 1);
+  assert.match(
+    result.warnings[0],
+    /integration 82\.78% → 81\.64% \(-1\.14 points, denominator dilution: lines \+9000, hits \+6942\)/,
+  );
+  assert.match(
+    result.message,
+    /no drop over the week beyond the limits; advisory:/,
+  );
+  assert.deepEqual(annotations(result), [`::warning::${result.warnings[0]}`]);
+
+  // End-to-end through trend() with object totals (totalsWithSessionsOf shape).
+  const headSha = 'b'.repeat(40);
+  const baseSha = 'a'.repeat(40);
+  const viaTrend = await trend({
+    head: headSha,
+    base: baseSha,
+    flags: ['jvm-unit', 'integration'],
+    totalsOf: async (sha, flag) => {
+      if (sha === baseSha) {
+        if (!flag)
+          return { coverage: 96.65, sessions: 12, lines: 80_000, hits: 77_320 };
+        if (flag === 'jvm-unit')
+          return { coverage: 89.58, sessions: 7, lines: 50_000, hits: 44_790 };
+        return { coverage: 82.78, sessions: 5, lines: 35_656, hits: 29_516 };
+      }
+      if (!flag)
+        return { coverage: 96.62, sessions: 12, lines: 92_000, hits: 88_890 };
+      if (flag === 'jvm-unit')
+        return { coverage: 91.7, sessions: 7, lines: 60_000, hits: 55_020 };
+      return { coverage: 81.64, sessions: 5, lines: 44_656, hits: 36_458 };
+    },
+    sleep: async () => {},
+  });
+  assert.equal(viaTrend.state, 'passed');
+  assert.equal(viaTrend.warnings.length, 1);
+  assert.match(
+    annotations(viaTrend)[0],
+    /^::warning::integration 82\.78% → 81\.64%/,
+  );
+});
+
+test('real integration regressions and non-integration flag drops still fail', () => {
+  const base = {
+    overall: 96.65,
+    flags: {
+      'jvm-unit': 89.58,
+      integration: 82.78,
+      'typescript-wow-client': 99.64,
+    },
+    counts: {
+      integration: { lines: 35_656, hits: 29_516 },
+      'typescript-wow-client': { lines: 2_000, hits: 1_993 },
+    },
+  };
+
+  // Covered hits dropped even though lines grew: real regression -> fails.
+  const lostHits = compareTotals({
+    now: {
+      ...base,
+      flags: { ...base.flags, integration: 81.2 },
+      counts: {
+        ...base.counts,
+        integration: { lines: 36_300, hits: 29_475 },
+      },
+    },
+    then: base,
+  });
+  assert.equal(lostHits.state, 'failed');
+  assert.deepEqual(lostHits.warnings, []);
+  assert.match(lostHits.message, /integration 82\.78% → 81\.20%/);
+
+  // Denominator did not grow -> fails.
+  const flatLines = compareTotals({
+    now: {
+      ...base,
+      flags: { ...base.flags, integration: 81.2 },
+      counts: {
+        ...base.counts,
+        integration: { lines: 35_656, hits: 29_516 },
+      },
+    },
+    then: base,
+  });
+  assert.equal(flatLines.state, 'failed');
+
+  // Overall dropped beyond its 0.5 limit -> fails.
+  const overallDropped = compareTotals({
+    now: {
+      overall: 96.0,
+      flags: { ...base.flags, integration: 81.64 },
+      counts: {
+        ...base.counts,
+        integration: { lines: 44_656, hits: 36_458 },
+      },
+    },
+    then: base,
+  });
+  assert.equal(overallDropped.state, 'failed');
+  assert.match(overallDropped.message, /overall 96\.65% → 96\.00%/);
+  assert.match(overallDropped.message, /integration 82\.78% → 81\.64%/);
+
+  // jvm-unit dropped beyond its 1.0 limit -> fails.
+  const unitDropped = compareTotals({
+    now: {
+      overall: 96.6,
+      flags: { ...base.flags, 'jvm-unit': 88.4, integration: 81.64 },
+      counts: {
+        ...base.counts,
+        integration: { lines: 44_656, hits: 36_458 },
+      },
+    },
+    then: base,
+  });
+  assert.equal(unitDropped.state, 'failed');
+  assert.match(unitDropped.message, /jvm-unit 89\.58% → 88\.40%/);
+  assert.match(unitDropped.message, /integration 82\.78% → 81\.64%/);
+
+  // Non-integration flag (TypeScript package) dropping >1.0 still fails even if lines & hits grew.
+  const tsDropped = compareTotals({
+    now: {
+      overall: 96.65,
+      flags: { ...base.flags, 'typescript-wow-client': 98.5 },
+      counts: {
+        ...base.counts,
+        'typescript-wow-client': { lines: 2_500, hits: 2_463 },
+      },
+    },
+    then: base,
+  });
+  assert.equal(tsDropped.state, 'failed');
+  assert.match(tsDropped.message, /typescript-wow-client 99\.64% → 98\.50%/);
+});

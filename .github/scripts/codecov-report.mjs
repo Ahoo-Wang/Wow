@@ -252,6 +252,8 @@ export function codecovClients({
     return {
       coverage: totals?.coverage ?? null,
       sessions: totals?.sessions ?? null,
+      lines: totals?.lines ?? null,
+      hits: totals?.hits ?? null,
     };
   };
   const totalsOf = async (sha, flag) =>

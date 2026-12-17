@@ -7,11 +7,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
+  ADVISORY_JOBS,
   apply,
   details,
   failedJobs,
   findIssue,
   githubClient,
+  isAdvisoryOnlyFailure,
   issueTitle,
   JOBS_PER_PAGE,
   LABEL,
@@ -933,4 +935,144 @@ test("the client reads an issue's comments and a workflow's latest completed dis
   assert.equal((await client.latestDispatchRun('ga-e2e.yml', SINCE)).id, GA.id);
   assert.equal(await client.latestDispatchRun('soak.yml', SINCE), null);
   assert.equal(requests.length, 3);
+});
+
+test('CI runs failing only in advisory Coverage trend with ci-gate passing count as green (#8814)', async () => {
+  const ciRun = run({
+    id: 50069578621,
+    name: 'CI',
+    run_number: 200,
+    conclusion: 'failure',
+    html_url: 'https://github.com/Ahoo-Wang/Wow/actions/runs/50069578621',
+  });
+  const ciIssue = issue({ number: 9682, title: 'Nightly: CI failed' });
+  const advisoryOnlyJobs = [
+    {
+      name: 'Check (runtime)',
+      conclusion: 'success',
+      html_url: 'https://example/1',
+    },
+    {
+      name: 'ci-gate',
+      conclusion: 'success',
+      html_url: 'https://example/gate',
+    },
+    {
+      name: 'Coverage trend',
+      conclusion: 'failure',
+      html_url: 'https://example/trend',
+    },
+  ];
+  assert.equal(isAdvisoryOnlyFailure(ciRun, advisoryOnlyJobs), true);
+
+  // Without an open issue, advisory-only failure opens nothing.
+  const quiet = plan({
+    run: ciRun,
+    jobs: advisoryOnlyJobs,
+    issues: [],
+    repository: REPOSITORY,
+  });
+  assert.equal(quiet.action, 'none');
+  assert.match(
+    quiet.reason,
+    /passed \(Coverage trend advisory only\); no open issue/,
+  );
+
+  // With an open issue, advisory-only failure closes it.
+  const closing = plan({
+    run: ciRun,
+    jobs: advisoryOnlyJobs,
+    issues: [ciIssue],
+    repository: REPOSITORY,
+  });
+  assert.equal(closing.action, 'close');
+  assert.equal(closing.number, 9682);
+  assert.match(
+    closing.body,
+    /^Passed again \(Coverage trend advisory only\); closing\./,
+  );
+
+  // End-to-end through sweep(): reads jobs for the failed run and closes the open CI issue.
+  const client = fakeClient({
+    latest: { 'ci.yml': ciRun },
+    jobs: advisoryOnlyJobs,
+    issues: [ciIssue],
+  });
+  const steps = await sweep({
+    client,
+    repository: REPOSITORY,
+    workflows: ['ci.yml'],
+    since: SINCE,
+  });
+  assert.equal(steps['ci.yml'].action, 'close');
+  assert.deepEqual(
+    writes(client).map(([name, number]) => [name, number]),
+    [
+      ['comment', 9682],
+      ['close', 9682],
+    ],
+  );
+
+  // Real failures alongside Coverage trend, missing/skipped ci-gate, or empty jobs still fail.
+  for (const failingJobs of [
+    [
+      {
+        name: 'Check (runtime) / JDK 21',
+        conclusion: 'failure',
+        html_url: 'https://example/rt',
+      },
+      {
+        name: 'ci-gate',
+        conclusion: 'failure',
+        html_url: 'https://example/gate',
+      },
+      {
+        name: 'Coverage trend',
+        conclusion: 'failure',
+        html_url: 'https://example/trend',
+      },
+    ],
+    [
+      {
+        name: 'ci-gate',
+        conclusion: 'skipped',
+        html_url: 'https://example/gate',
+      },
+      {
+        name: 'Coverage trend',
+        conclusion: 'failure',
+        html_url: 'https://example/trend',
+      },
+    ],
+    [],
+  ]) {
+    assert.equal(isAdvisoryOnlyFailure(ciRun, failingJobs), false);
+    assert.equal(
+      plan({
+        run: ciRun,
+        jobs: failingJobs,
+        issues: [],
+        repository: REPOSITORY,
+      }).action,
+      'open',
+    );
+  }
+
+  // Non-CI workflows have no advisory job exemption.
+  assert.equal(
+    isAdvisoryOnlyFailure(run({ name: 'Soak' }), advisoryOnlyJobs),
+    false,
+  );
+
+  // Guardrail: ADVISORY_JOBS.CI names the real gate and advisory job in ci.yml.
+  const ciWorkflow = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    ciWorkflow,
+    new RegExp(`^ {4}name: ${ADVISORY_JOBS.CI.gate}$`, 'm'),
+  );
+  for (const name of ADVISORY_JOBS.CI.advisory)
+    assert.match(ciWorkflow, new RegExp(`^ {4}name: ${name}$`, 'm'));
 });
