@@ -23,9 +23,13 @@
 export {
   createWowCatalogProvider,
   createWowClientTools,
+  formatWowToolError,
+  inspectWowToolResult,
   resolveToolRisk,
   runWowToolWithApproval,
+  toToolJsonValue,
   type CreateWowClientToolsOptions,
+  type FormatWowToolErrorOptions,
   type ToolApprovalPolicy,
   type ToolApprovalRequest,
   type ToolApprovalRunResult,
@@ -44,5 +48,6 @@ export {
   type WowServiceEndpoint,
   type WowServiceRouteOutput,
   type WowToolErrorOutput,
+  type WowToolResultInspection,
   type WowVisualSuggestion,
 } from './tools/index.js';

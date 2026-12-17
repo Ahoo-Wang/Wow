@@ -1058,6 +1058,8 @@ describe('architecture', () => {
       //   capabilities probe, auto-state detail, `createWowViewApp`, and
       //   `QuickAnalysis` / `useQuickDataset`: use the L0 `DatasetClient` /
       //   `DatasetActionsClient` contracts from `@ahoo-wang/wow-client`.
+      // - `tools/compose.ts`: composes view-engine tools with
+      //   `@ahoo-wang/wow-client/tools` (`#9718`).
       const allowedRootFiles = new Set([
         join('runtime', 'datasetActions.ts'),
         join('runtime', 'datasetCatalogCache.ts'),
@@ -1077,6 +1079,10 @@ describe('architecture', () => {
         allowedRootFiles.has(relative(src, file.path)) &&
         entry.specifier === WOW &&
         !entry.namespace;
+      const toolsComposition = (file: SourceFile, entry: Import) =>
+        relative(src, file.path) === join('tools', 'compose.ts') &&
+        entry.specifier === `${WOW}/tools` &&
+        !entry.namespace;
       const violations = files.flatMap(file =>
         file.imports
           .filter(
@@ -1084,7 +1090,8 @@ describe('architecture', () => {
               entry.specifier.startsWith(WOW) &&
               entry.specifier !== `${WOW}/dsl` &&
               !requestIds(file, entry) &&
-              !datasetIntegration(file, entry),
+              !datasetIntegration(file, entry) &&
+              !toolsComposition(file, entry),
           )
           .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
       );

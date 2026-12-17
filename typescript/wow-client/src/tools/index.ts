@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import type { ToolProfile, WowTool } from '../dsl/toolContract.js';
+import type {
+  ToolProfile,
+  WowCatalogProvider,
+  WowTool,
+} from '../dsl/toolContract.js';
 import { createWowAggregateTool } from './aggregate.js';
 import {
   buildWowCatalogProvider,
@@ -22,7 +26,10 @@ import { createWowQueryTool } from './query.js';
 import { createWowServiceRouteTool } from './route.js';
 import { ServiceRegistry } from './serviceRegistry.js';
 import { localizeClientTools, type ToolLocale } from './titles.js';
-import type { CreateWowClientToolsOptions } from './types.js';
+import type {
+  CreateWowClientToolsOptions,
+  WowCatalogProviderOptions,
+} from './types.js';
 
 function allowsWrites(profile: ToolProfile): boolean {
   return profile === 'operator' || profile === 'full';
@@ -101,7 +108,30 @@ export {
   type ToolApprovalRequest,
   type ToolApprovalRunResult,
 } from './approval.js';
-export { createWowCatalogProvider } from './catalog.js';
+
+/**
+ * Creates a protocol-side {@link WowCatalogProvider} over full Manifests,
+ * `DatasetClient`, and `QueryModelClient.describe()` with ETag caching.
+ *
+ * @experimental
+ */
+export function createWowCatalogProvider(
+  options: WowCatalogProviderOptions,
+): WowCatalogProvider {
+  const registry = new ServiceRegistry(
+    options.services,
+    options.defaultService,
+  );
+  return buildWowCatalogProvider(registry, options);
+}
+
+export { toToolJsonValue } from './budget.js';
+export {
+  formatWowToolError,
+  inspectWowToolResult,
+  type FormatWowToolErrorOptions,
+  type WowToolResultInspection,
+} from './resultFormat.js';
 export type {
   CreateWowClientToolsOptions,
   WowAggregateOutput,

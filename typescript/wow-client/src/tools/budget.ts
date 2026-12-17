@@ -28,29 +28,58 @@ export function jsonByteLength(value: ToolJsonValue): number {
   return utf8ByteLength(JSON.stringify(value));
 }
 
-/**
- * Normalizes an arbitrary runtime value into a strict {@link ToolJsonValue},
- * stripping `undefined` object properties, formatting `Date` values as ISO
- * strings, stringifying `bigint`, and mapping non-finite numbers to `null`.
- */
-export function toToolJsonValue(value: unknown): ToolJsonValue {
+function toToolJsonValueInternal(
+  value: unknown,
+  active: Set<object>,
+): ToolJsonValue {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'bigint') return value.toString();
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
   if (Array.isArray(value)) {
-    return value.map(item => toToolJsonValue(item));
+    if (active.has(value)) return '[Circular]';
+    active.add(value);
+    try {
+      return value.map(item => toToolJsonValueInternal(item, active));
+    } finally {
+      active.delete(value);
+    }
   }
   if (typeof value === 'object') {
-    const out: Record<string, ToolJsonValue> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      if (entry === undefined) continue;
-      out[key] = toToolJsonValue(entry);
+    if (active.has(value)) return '[Circular]';
+    active.add(value);
+    try {
+      const out: Record<string, ToolJsonValue> = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (
+          entry === undefined ||
+          typeof entry === 'function' ||
+          typeof entry === 'symbol'
+        ) {
+          continue;
+        }
+        out[key] = toToolJsonValueInternal(entry, active);
+      }
+      return out;
+    } finally {
+      active.delete(value);
     }
-    return out;
   }
   return String(value);
+}
+
+/**
+ * Normalizes an arbitrary runtime value into a strict {@link ToolJsonValue},
+ * stripping `undefined`, function, and symbol object properties, formatting
+ * valid `Date` values as ISO strings, stringifying `bigint`, mapping
+ * non-finite numbers and invalid dates to `null`, and guarding circular
+ * references with `'[Circular]'`.
+ */
+export function toToolJsonValue(value: unknown): ToolJsonValue {
+  return toToolJsonValueInternal(value, new Set<object>());
 }
 
 /**

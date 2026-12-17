@@ -87,6 +87,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `WowModelTarget` | interface | `@ahoo-wang/wow-client/tools` |
 | `WowQueryOutput` | interface | `@ahoo-wang/wow-client/tools` |
 | `WowVisualSuggestion` | interface | `@ahoo-wang/wow-client/tools` |
+| `composeWowTools` | function | `@ahoo-wang/wow-view-engine/tools` |
+| `ComposeWowToolsOptions` | interface | `@ahoo-wang/wow-view-engine/tools` |
 
 <!-- experimental:end -->
 

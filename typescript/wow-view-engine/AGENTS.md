@@ -440,6 +440,7 @@ src/
     budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
+    compose.ts                — `composeWowTools` composition helper sharing `WowCatalogProvider` across view-engine and client tools with deterministic deduplication
     controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
     controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
     controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel`, layout, and content-panel URL validators delegated by `controlDashboardDraft`

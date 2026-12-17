@@ -50,7 +50,7 @@ import {
   rejectForbiddenArgs,
   type ResolvedManifestCommand,
   resolveManifestSchema,
-  ServiceRegistry,
+  type ServiceRegistry,
   summarizeDescriptor,
   toolError,
 } from './serviceRegistry.js';
@@ -1080,22 +1080,6 @@ export function buildWowCatalogProvider(
       return payload;
     },
   };
-}
-
-/**
- * Creates a protocol-side {@link WowCatalogProvider} over full Manifests,
- * `DatasetClient`, and `QueryModelClient.describe()` with ETag caching.
- *
- * @experimental
- */
-export function createWowCatalogProvider(
-  options: WowCatalogProviderOptions,
-): WowCatalogProvider {
-  const registry = new ServiceRegistry(
-    options.services,
-    options.defaultService,
-  );
-  return buildWowCatalogProvider(registry, options);
 }
 
 const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
