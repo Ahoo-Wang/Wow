@@ -204,6 +204,9 @@ class HttpProperties {
 
         /** The springdoc group of the Wow routes alone: `/v3/api-docs/<group>`. */
         var group: String = SpringdocAutoConfiguration.DEFAULT_GROUP
+
+        /** Optional springdoc group of the application's own routes alone, without the Wow routes: `/v3/api-docs/<application-group>`. */
+        var applicationGroup: String? = null
     }
 }
 

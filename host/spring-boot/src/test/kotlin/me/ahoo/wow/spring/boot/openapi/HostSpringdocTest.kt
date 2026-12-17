@@ -25,6 +25,7 @@ import me.ahoo.wow.cosec.CoSecRequestIds
 import me.ahoo.wow.cosec.CoSecSpaceHeader
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.AnonymousCallers
 import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
@@ -148,6 +149,62 @@ class HostSpringdocTest {
         springdocHost("wow.http.openapi.springdoc.group" to "bank-routes").use { host ->
             host.get("$API_DOCS/bank-routes").status.assert().isEqualTo(200)
             host.context.getBean(GroupedOpenApi::class.java).group.assert().isEqualTo("bank-routes")
+            host.context.containsBean("wowApplicationGroupedOpenApi").assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `the application group should list the application's routes alone without duplicating Wow routes`() {
+        springdocHost("wow.http.openapi.springdoc.application-group" to "app").use { host ->
+            val groups = host.context.getBeansOfType(GroupedOpenApi::class.java)
+            groups.keys.assert().containsExactlyInAnyOrder("wowGroupedOpenApi", "wowApplicationGroupedOpenApi")
+            val appGroupBean = groups.getValue("wowApplicationGroupedOpenApi")
+            appGroupBean.group.assert().isEqualTo("app")
+            appGroupBean.displayName.assert().isEqualTo("Application routes")
+
+            val appDoc = host.get("$API_DOCS/app").body!!
+            pathsOf(appDoc).assert().containsExactly("/accounts/{owner}/summary")
+
+            val defaultDoc = host.get(API_DOCS).body!!
+            pathsOf(defaultDoc).assert().contains(
+                "/accounts/{owner}/summary",
+                "/bank/account/{id}/deposit",
+                "/wow/openapi",
+            )
+
+            val wowDoc = host.get("$API_DOCS/${SpringdocAutoConfiguration.DEFAULT_GROUP}").body!!
+            pathsOf(wowDoc).assert().contains("/bank/account/{id}/deposit", "/wow/openapi")
+                .doesNotContain("/accounts/{owner}/summary")
+        }
+    }
+
+    @Test
+    fun `a blank or duplicate application group should fail the startup`() {
+        listOf(
+            listOf("wow.http.openapi.springdoc.application-group" to "   "),
+            listOf("wow.http.openapi.springdoc.application-group" to SpringdocAutoConfiguration.DEFAULT_GROUP),
+            listOf(
+                "wow.http.openapi.springdoc.group" to "bank-routes",
+                "wow.http.openapi.springdoc.application-group" to "bank-routes",
+            ),
+        ).forEach { properties ->
+            val failure = assertThrows<Exception> { springdocHost(*properties.toTypedArray()).close() }
+            val configFailure = generateSequence<Throwable>(failure) { it.cause?.takeIf { cause -> cause !== it } }
+                .filterIsInstance<WowConfigurationException>()
+                .firstOrNull()
+            configFailure.assert().isNotNull()
+            configFailure!!.key.assert().isEqualTo("wow.http.openapi.springdoc.application-group")
+        }
+    }
+
+    @Test
+    fun `the application group should stay off when the springdoc bridge is disabled`() {
+        startHost(
+            "wow.http.openapi.springdoc.application-group" to "app",
+            sources = listOf(HostTestApp::class.java, AccountController::class.java),
+        ).use { host ->
+            host.context.containsBean("wowApplicationGroupedOpenApi").assert().isFalse()
+            host.context.getBeansOfType(GroupedOpenApi::class.java).assert().isEmpty()
         }
     }
 

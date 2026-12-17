@@ -54,6 +54,8 @@ import java.util.Locale
  * - [wowGroupedOpenApi] is the group `wow.http.openapi.springdoc.group` (`wow`, `/v3/api-docs/wow`): the Wow routes
  *   alone, none of the application's. Swagger UI lists the default document first ([wowSwaggerUiDefaultDocument]),
  *   then the groups.
+ * - [wowApplicationGroupedOpenApi] is an optional group `wow.http.openapi.springdoc.application-group`
+ *   (`/v3/api-docs/<application-group>`), off by default: the application's own routes alone, without the Wow routes.
  * - The document's security schemes and global `security` are the [WowOpenApiSecurity] bean's: the host's from its
  *   [CallerResolver] (CoSec's bearer token), unless the application gives its own; `GET /wow/openapi` declares the
  *   same, with or without the bridge.
@@ -112,6 +114,42 @@ class SpringdocAutoConfiguration {
     }
 
     /**
+     * Optional group of the application's own routes alone, without the Wow routes, registered when
+     * `wow.http.openapi.springdoc.application-group` is configured.
+     */
+    @Bean
+    @ConditionalOnProperty(
+        prefix = "${WowProperties.PREFIX}.http.openapi.springdoc",
+        name = ["application-group"],
+    )
+    @InternalWowApi
+    fun wowApplicationGroupedOpenApi(properties: WowProperties): GroupedOpenApi {
+        val springdoc = properties.http.openapi.springdoc
+        val group = springdoc.applicationGroup.orEmpty()
+        configCheck(
+            group.isNotBlank(),
+            APPLICATION_GROUP_KEY,
+            group,
+            "Name the group of the application's own routes, or omit the key to leave it off.",
+        ) {
+            "$APPLICATION_GROUP_KEY is blank."
+        }
+        configCheck(
+            group != springdoc.group,
+            APPLICATION_GROUP_KEY,
+            group,
+            "Choose a group name distinct from wow.http.openapi.springdoc.group (${springdoc.group}).",
+        ) {
+            "$APPLICATION_GROUP_KEY ($group) must differ from wow.http.openapi.springdoc.group (${springdoc.group})."
+        }
+        return GroupedOpenApi.builder()
+            .group(group)
+            .displayName("Application routes")
+            .pathsToMatch("/**")
+            .build()
+    }
+
+    /**
      * Renders springdoc's default document once every bean is ready, so that a conflict with the Wow routes fails the
      * startup rather than the first request; springdoc keeps the document it rendered.
      */
@@ -151,6 +189,7 @@ class SpringdocAutoConfiguration {
             }
         }
 
+        private const val APPLICATION_GROUP_KEY = "wow.http.openapi.springdoc.application-group"
         private const val DEFAULT_API_DOCS = "springdoc.enable-default-api-docs"
         private const val API_DOCS_PATH = "springdoc.api-docs.path"
         private const val DEFAULT_API_DOCS_PATH = "/v3/api-docs"

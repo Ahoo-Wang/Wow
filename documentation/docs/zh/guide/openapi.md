@@ -25,6 +25,7 @@ outline: deep
 
 - Wow 的路由合并进 springdoc 的默认文档。两者都定义了的路由（按路径和方法），或者两者以不同定义使用的同一个组件名，会让启动失败；启动时会渲染一次文档来检查。
 - 分组 `wow.http.openapi.springdoc.group`（`wow`）单独提供 Wow 的路由，位于 `/v3/api-docs/wow`。
+- 设置 `wow.http.openapi.springdoc.application-group` 会额外注册一个分组（`/v3/api-docs/<application-group>`），单独提供应用自己的路由而不合并 Wow 路由——适合 Wow 路由由 Manifest 生成 TypeScript 客户端、自定义控制器由 OpenAPI 生成客户端且避免重复生成的场景。
 - Swagger UI 先列出默认文档，再列出各个分组。
 - `/v3/api-docs` 和 Swagger UI 属于 springdoc，由应用的安全配置保护。`GET /wow/openapi` 不变。
 

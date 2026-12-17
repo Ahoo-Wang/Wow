@@ -25,6 +25,7 @@ When the application has springdoc on its class path, the Wow document joins spr
 
 - The Wow routes are merged into springdoc's default document. A route both define, by path and method, or a component name both use for different definitions, fails the startup, which renders the document once to check.
 - The group `wow.http.openapi.springdoc.group` (`wow`) serves the Wow routes alone, at `/v3/api-docs/wow`.
+- Setting `wow.http.openapi.springdoc.application-group` registers an additional group (`/v3/api-docs/<application-group>`) serving the application's own routes alone, without the Wow routes — useful when generating TypeScript clients for Wow routes from the Manifest and for custom controllers from OpenAPI without duplicate routes.
 - Swagger UI lists the default document first, then the groups.
 - `/v3/api-docs` and Swagger UI are springdoc's, guarded by the application's security configuration. `GET /wow/openapi` is unchanged.
 
