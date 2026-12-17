@@ -132,9 +132,51 @@ const DERIVED_METRIC_EXAMPLE =
 const AGGREGATION_EXPR_HINT =
   'Aggregation expression must be an object: { "type": "field", "field": "state.amount" }, { "type": "constant", "value": 1 }, { "type": "binary", "operator": "add"|"subtract"|"multiply"|"divide", "left": <expr>, "right": <expr> }, or { "type": "date-diff", "from": "<field>", "to": "<field>", "unit": "second"|"minute"|"hour"|"day" }.';
 const DERIVED_EXPR_HINT = `Derived expression example: ${DERIVED_METRIC_EXAMPLE}. Supported types: "metric-ref" ({ type, metric }), "constant" ({ type, value }), "binary" ({ type, operator: "add"|"subtract"|"multiply"|"divide", left, right }), or window ("total"|"running"|"previous"|"rank" with "metric").`;
+const METRIC_SCOPE_HINT =
+  '"scope" is only supported on groupBy items (e.g. { "type": "terms", "field": "...", "scope": "root", "alias": "..." }), not on metrics or metrics[].expression. Remove "scope" from metrics.';
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
+}
+
+function scanNestedExpressionScope(
+  value: unknown,
+  label: string,
+  issues: string[],
+  hintSet: Set<string>,
+  depth: number,
+): void {
+  if (depth > 8) return;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      scanNestedExpressionScope(
+        value[i],
+        `${label}[${i}]`,
+        issues,
+        hintSet,
+        depth + 1,
+      );
+    }
+    return;
+  }
+  if (!isPlainObject(value)) return;
+  if ('scope' in value) {
+    issues.push(
+      `${label} does not support property "scope" ("scope" is only valid on groupBy items).`,
+    );
+    hintSet.add(METRIC_SCOPE_HINT);
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key !== 'scope' && (Array.isArray(child) || isPlainObject(child))) {
+      scanNestedExpressionScope(
+        child,
+        `${label}.${key}`,
+        issues,
+        hintSet,
+        depth + 1,
+      );
+    }
+  }
 }
 
 function validateAggregationExprShape(
@@ -145,7 +187,20 @@ function validateAggregationExprShape(
   depth = 1,
 ): void {
   if (depth > 8) return;
-  if (!isPlainObject(expr) || typeof expr.type !== 'string') {
+  if (!isPlainObject(expr)) {
+    issues.push(
+      `${label} must be an AggregationExpression object with "type" ("field", "constant", "date-diff", or "binary").`,
+    );
+    hintSet.add(AGGREGATION_EXPR_HINT);
+    return;
+  }
+  if ('scope' in expr) {
+    issues.push(
+      `${label} does not support property "scope" ("scope" is only valid on groupBy items).`,
+    );
+    hintSet.add(METRIC_SCOPE_HINT);
+  }
+  if (typeof expr.type !== 'string') {
     issues.push(
       `${label} must be an AggregationExpression object with "type" ("field", "constant", "date-diff", or "binary").`,
     );
@@ -214,6 +269,17 @@ function validateAggregationExprShape(
     `${label}.type "${expr.type}" is not supported. Allowed expression types: "field", "constant", "date-diff", "binary".`,
   );
   hintSet.add(AGGREGATION_EXPR_HINT);
+  for (const [key, child] of Object.entries(expr)) {
+    if (key !== 'scope' && (Array.isArray(child) || isPlainObject(child))) {
+      scanNestedExpressionScope(
+        child,
+        `${label}.${key}`,
+        issues,
+        hintSet,
+        depth + 1,
+      );
+    }
+  }
 }
 
 function validateDerivedExprShape(
@@ -224,7 +290,20 @@ function validateDerivedExprShape(
   depth = 1,
 ): void {
   if (depth > 8) return;
-  if (!isPlainObject(expr) || typeof expr.type !== 'string') {
+  if (!isPlainObject(expr)) {
+    issues.push(
+      `${label} must be a DerivedExpression object with "type" ("metric-ref", "constant", "binary", "total", "running", "previous", or "rank").`,
+    );
+    hintSet.add(DERIVED_EXPR_HINT);
+    return;
+  }
+  if ('scope' in expr) {
+    issues.push(
+      `${label} does not support property "scope" ("scope" is only valid on groupBy items).`,
+    );
+    hintSet.add(METRIC_SCOPE_HINT);
+  }
+  if (typeof expr.type !== 'string') {
     issues.push(
       `${label} must be a DerivedExpression object with "type" ("metric-ref", "constant", "binary", "total", "running", "previous", or "rank").`,
     );
@@ -280,6 +359,17 @@ function validateDerivedExprShape(
     `${label}.type "${expr.type}" is not supported for derived metrics.`,
   );
   hintSet.add(DERIVED_EXPR_HINT);
+  for (const [key, child] of Object.entries(expr)) {
+    if (key !== 'scope' && (Array.isArray(child) || isPlainObject(child))) {
+      scanNestedExpressionScope(
+        child,
+        `${label}.${key}`,
+        issues,
+        hintSet,
+        depth + 1,
+      );
+    }
+  }
 }
 
 function validateHavingShape(
@@ -592,6 +682,9 @@ export function validateAggregationInputs(
       issues.push(
         `metrics[${i}] (type "${rawMetric.type}") contains unsupported property "${unknownKeys.join('", "')}". Allowed keys for "${rawMetric.type}": ${allowed.join(', ')}.`,
       );
+      if (unknownKeys.includes('scope')) {
+        hintSet.add(METRIC_SCOPE_HINT);
+      }
       if (
         (rawMetric.type === AggregationMetricType.NUMERIC ||
           rawMetric.type === AggregationMetricType.DISTINCT_COUNT ||
@@ -601,7 +694,7 @@ export function validateAggregationInputs(
         hintSet.add(
           `Metric type "${rawMetric.type}" does not take a top-level "field"; wrap it in "expression": ${NUMERIC_METRIC_EXAMPLE}.`,
         );
-      } else {
+      } else if (!unknownKeys.includes('scope') || unknownKeys.length > 1) {
         hintSet.add(
           `metrics[] "${rawMetric.type}" allowed keys: ${allowed.join(', ')}.`,
         );

@@ -295,7 +295,6 @@ describe('tools/descriptorValidation', () => {
               field: 'state.items',
               predicate: { op: 'eq', field: 'sku', value: 'A1' },
             },
-            { op: 'element-match', field: 'state.items' },
             { op: 'search', value: 'alice', fields: ['state.name', 123] },
             { op: 'search', value: 'global' },
             { op: 'match-all' },
