@@ -166,7 +166,11 @@ class HostSpringdocTest {
             pathsOf(appDoc).assert().containsExactly("/accounts/{owner}/summary")
 
             val defaultDoc = host.get(API_DOCS).body!!
-            pathsOf(defaultDoc).assert().contains("/accounts/{owner}/summary", "/bank/account/{id}/deposit", "/wow/openapi")
+            pathsOf(defaultDoc).assert().contains(
+                "/accounts/{owner}/summary",
+                "/bank/account/{id}/deposit",
+                "/wow/openapi",
+            )
 
             val wowDoc = host.get("$API_DOCS/${SpringdocAutoConfiguration.DEFAULT_GROUP}").body!!
             pathsOf(wowDoc).assert().contains("/bank/account/{id}/deposit", "/wow/openapi")
