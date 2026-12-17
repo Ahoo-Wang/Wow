@@ -597,9 +597,10 @@ describe('@ahoo-wang/wow-client/errors', () => {
         message: 'Storage unavailable',
         violations,
       });
-      const failedBare = new errorsEntry.CommandFailedError(
-        makeRefused(CommandResultStatus.FAILED),
-      );
+      const failedBare = new errorsEntry.CommandFailedError({
+        ...makeRefused(CommandResultStatus.FAILED),
+        error: null,
+      });
       expect(errorsEntry.extractWowError(failedBare)).toMatchObject({
         code: errorsEntry.FrameworkErrorCodes.COMMAND_FAILED,
         violations: [],
