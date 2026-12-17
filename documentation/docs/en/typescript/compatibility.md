@@ -87,6 +87,8 @@ The list is generated from the packages' sources, with the entry each is importe
 | `WowModelTarget` | interface | `@ahoo-wang/wow-client/tools` |
 | `WowQueryOutput` | interface | `@ahoo-wang/wow-client/tools` |
 | `WowVisualSuggestion` | interface | `@ahoo-wang/wow-client/tools` |
+| `composeWowTools` | function | `@ahoo-wang/wow-view-engine/tools` |
+| `ComposeWowToolsOptions` | interface | `@ahoo-wang/wow-view-engine/tools` |
 
 <!-- experimental:end -->
 

@@ -1,7 +1,8 @@
-# @ahoo-wang/wow-client/tools — 24 names, from src/tools.ts.
+# @ahoo-wang/wow-client/tools — 29 names, from src/tools.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  CreateWowClientToolsOptions
+type  FormatWowToolErrorOptions
 type  ToolApprovalPolicy
 type  ToolApprovalRequest
 type  ToolApprovalRunResult
@@ -20,8 +21,12 @@ type  WowRoutePolicy
 type  WowServiceEndpoint
 type  WowServiceRouteOutput
 type  WowToolErrorOutput
+type  WowToolResultInspection
 type  WowVisualSuggestion
 value createWowCatalogProvider
 value createWowClientTools
+value formatWowToolError
+value inspectWowToolResult
 value resolveToolRisk
 value runWowToolWithApproval
+value toToolJsonValue

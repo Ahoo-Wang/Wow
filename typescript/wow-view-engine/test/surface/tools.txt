@@ -1,8 +1,9 @@
-# @ahoo-wang/wow-view-engine/tools — 57 names, from src/tools/index.ts.
+# @ahoo-wang/wow-view-engine/tools — 59 names, from src/tools/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AnalysisInspectOutput
 type  AnalysisSurfaceBinding
+type  ComposeWowToolsOptions
 type  CreateViewEngineToolsOptions
 type  CreateViewToolRegistryOptions
 type  DashboardInspectOutput
@@ -53,6 +54,7 @@ type  WorkbenchActionTone
 type  WorkbenchBulkActionSummary
 type  WorkbenchExploreBridge
 type  WorkbenchSwitchResult
+value composeWowTools
 value computeStableFingerprint
 value createViewEngineTools
 value createViewToolRegistry

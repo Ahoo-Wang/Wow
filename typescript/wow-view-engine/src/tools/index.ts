@@ -13,6 +13,7 @@
 
 import type { ToolProfile, WowTool } from '@ahoo-wang/wow-client/dsl';
 import type { CreateViewEngineToolsOptions } from './types.js';
+import { composeWowToolsWith, type ComposeWowToolsOptions } from './compose.js';
 import { createCatalogDiscoverTool } from './catalog.js';
 import { createDashboardControlTool } from './controlDashboard.js';
 import { createViewExploreTool } from './exploreView.js';
@@ -161,7 +162,21 @@ export function createViewEngineTools(
   return localizeViewEngineTools(tools, locale, options.toolTitles);
 }
 
+/**
+ * Composes view-engine tools, Wow protocol client tools, and optional extra
+ * tools with automatic shared `WowCatalogProvider` wiring and deterministic
+ * priority deduplication (`viewEngine > wowClient > extraTools`).
+ *
+ * @experimental
+ */
+export function composeWowTools(
+  options: ComposeWowToolsOptions,
+): readonly WowTool[] {
+  return composeWowToolsWith(options, createViewEngineTools);
+}
+
 export { createViewToolRegistry } from './registry.js';
+export type { ComposeWowToolsOptions } from './compose.js';
 export {
   type RedactSensitiveValuesOptions,
   isSensitiveFieldName,

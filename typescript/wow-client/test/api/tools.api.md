@@ -148,6 +148,14 @@ interface EventManifest {
 }
 
 // @public
+export function formatWowToolError(output: unknown, options?: FormatWowToolErrorOptions): string;
+
+// @public
+export interface FormatWowToolErrorOptions {
+    readonly maxChars?: number;
+}
+
+// @public
 interface FunctionManifest {
     // (undocumented)
     readonly context: string;
@@ -176,6 +184,9 @@ const Hop: {
     readonly queryable: (context?: string) => Hop;
     readonly handled: (subscription: string, context?: string) => Hop;
 };
+
+// @public
+export function inspectWowToolResult(toolName: string, output: unknown, options?: FormatWowToolErrorOptions): WowToolResultInspection;
 
 // @public
 interface JobManifest {
@@ -515,6 +526,9 @@ type ToolSafety = 'read' | 'draft' | 'write';
 type ToolSchemaObject = ToolJsonObject;
 
 // @public
+export function toToolJsonValue(value: unknown): ToolJsonValue;
+
+// @public
 class WaitPlan {
     static readonly ACCEPTED: WaitPlan;
     static readonly COMMITTED: WaitPlan;
@@ -753,6 +767,15 @@ export interface WowToolErrorOutput {
     readonly retry?: string;
     readonly retryAfterMs?: number;
 }
+
+// @public
+export type WowToolResultInspection = {
+    readonly ok: true;
+} | {
+    readonly ok: false;
+    readonly code: string;
+    readonly summary: string;
+};
 
 // @public
 export interface WowVisualSuggestion {

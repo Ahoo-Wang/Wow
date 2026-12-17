@@ -14,6 +14,7 @@ import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
 import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
 import { CommandFormOpener } from '@ahoo-wang/wow-client/dsl';
+import { CreateWowClientToolsOptions } from '@ahoo-wang/wow-client/tools';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
 import { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
@@ -743,6 +744,16 @@ type ColumnEdge = 'left' | 'right';
 
 // @public
 type ComparisonOperatorName = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'ne';
+
+// @public
+export function composeWowTools(options: ComposeWowToolsOptions): readonly WowTool[];
+
+// @public
+export interface ComposeWowToolsOptions {
+    readonly extraTools?: readonly WowTool[];
+    readonly viewEngine?: CreateViewEngineToolsOptions;
+    readonly wowClient?: CreateWowClientToolsOptions;
+}
 
 // @public
 export function computeStableFingerprint(value: unknown): string;
