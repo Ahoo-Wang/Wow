@@ -32,6 +32,7 @@ const ALLOWED_SOURCE_EVENTS = new Set([
 const HEX_SHA = /^[0-9a-f]{40}$/i;
 const NUMERIC_ID = /^\d+$/;
 const API_TIMEOUT_MS = 15_000;
+const TEST_SOURCE = /(?:^|\/)src\/(?:test|integrationTest|testFixtures)\//;
 
 /**
  * Whether any path in `changedFiles` can affect the HTML output of
@@ -44,7 +45,8 @@ export function needsDokkaRebuild(changedFiles) {
 /** Whether one repository-relative path can affect Dokka output. */
 export function isDokkaInput(path) {
   if (!path) return false;
-  if (/\.(?:kt|kts|java)$/.test(path)) return true;
+  if (path.endsWith('.kts')) return true;
+  if (/\.(?:kt|java)$/.test(path)) return !TEST_SOURCE.test(path);
   if (path === 'gradle.properties' || path === 'gradlew') return true;
   if (path.startsWith('gradle/')) return true;
   if (path === 'documentation/docs/public/images/logo.svg') return true;

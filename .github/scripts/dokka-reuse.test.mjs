@@ -86,6 +86,8 @@ test('isDokkaInput classifies Kotlin, Java, Gradle, Dokka assets, and workflow c
   const triggering = [
     'api/api/src/main/kotlin/me/ahoo/wow/api/Ids.kt',
     'examples/java-smoke/src/main/java/Demo.java',
+    'test/test-dsl/src/main/kotlin/me/ahoo/wow/test/AggregateSpec.kt',
+    'test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/WowServer.kt',
     'build.gradle.kts',
     'settings.gradle.kts',
     'core/kernel/build.gradle.kts',
@@ -103,6 +105,11 @@ test('isDokkaInput classifies Kotlin, Java, Gradle, Dokka assets, and workflow c
 
   const nonTriggering = [
     '',
+    'core/spi/src/test/kotlin/me/ahoo/wow/spi/log/PartitionerTest.kt',
+    'core/spi/src/test/java/me/ahoo/wow/spi/DemoTest.java',
+    'backends/postgres/src/integrationTest/kotlin/me/ahoo/wow/postgres/PostgresTest.kt',
+    'host/spring-boot/src/testFixtures/kotlin/me/ahoo/wow/spring/boot/HostFixtures.kt',
+    'src/test/kotlin/TopLevelTest.kt',
     'documentation/docs/en/guide/sagas.md',
     'documentation/docs/.vitepress/config.mts',
     'typescript/wow-view-engine/src/ui/charts/Cartesian.tsx',
