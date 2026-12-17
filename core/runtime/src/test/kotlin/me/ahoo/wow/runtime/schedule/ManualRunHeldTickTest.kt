@@ -259,7 +259,7 @@ class ManualRunHeldTickTest {
             // Due, but not within the loop's lookahead: only the fire-timer sends it, from the node not owning it.
             owner.slotOne(dueAt = SLOT_DUE + 60_000)
             val slotId = owner.tick().requestId
-            fixture.holdNextReply = true
+            fixture.holdReplyFor(slotId)
 
             val fired = other.schedules.fireTimer(FireTimerRequest(JOB_REF, ScheduleJobs.TICK_KEY))
 
