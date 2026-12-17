@@ -19,8 +19,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.ReplayedHistory
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -30,7 +30,6 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -76,12 +75,12 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
         val pages = ArrayList<List<String>>()
         val snapshots = object : AccessSnapshots {
-            override suspend fun rewrite(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) =
+            override suspend fun rewrite(ref: AggregateRef, history: ReplayedHistory) =
                 error("A walk rewrites the snapshot of ${ref.id} through its page")
 
             override suspend fun page(type: AggregateType, walk: suspend (AccessSnapshots) -> Unit) {
                 val page = ArrayList<String>()
-                walk(AccessSnapshots { ref, _, _ -> page += ref.id })
+                walk(AccessSnapshots { ref, _ -> page += ref.id })
                 pages += page
             }
         }

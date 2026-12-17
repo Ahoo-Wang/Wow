@@ -16,16 +16,15 @@ package me.ahoo.wow.runtime.access
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.kernel.CachedState
-import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.kernel.ReplayedHistory
 
 /**
- * Rewrites the snapshot of an aggregate from its whole log ([EventStreamRecord]s from version 1), already replayed as
- * its state: the access walk's share of the snapshots, which carry the attributes of the state they hold.
+ * Rewrites the snapshot of an aggregate from its streamed replay ([ReplayedHistory]): the access walk's share of the
+ * snapshots, which carry the attributes of the state they hold.
  */
 @InternalWowApi
 fun interface AccessSnapshots {
-    suspend fun rewrite(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState)
+    suspend fun rewrite(ref: AggregateRef, history: ReplayedHistory)
 
     /**
      * Runs [walk], a page of the walk over [type]'s aggregates, with the snapshots it rewrites through: one page of
@@ -36,6 +35,6 @@ fun interface AccessSnapshots {
     @InternalWowApi
     companion object {
         /** No snapshots to rewrite. */
-        val NONE: AccessSnapshots = AccessSnapshots { _, _, _ -> }
+        val NONE: AccessSnapshots = AccessSnapshots { _, _ -> }
     }
 }

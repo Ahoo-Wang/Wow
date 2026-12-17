@@ -23,8 +23,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
-import me.ahoo.wow.spi.log.readSnapshotTailApart
-import me.ahoo.wow.spi.log.readWithoutSnapshot
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -41,8 +39,9 @@ private val logger = KotlinLogging.logger {}
 /**
  * How a cache miss reads an aggregate's snapshot and the tail after it: in one round trip through the reader
  * [readers] gives its type, the one of a store holding both ([me.ahoo.wow.spi.store.Store.snapshotTails]), else apart
- * ([readSnapshotTailApart]). When the reader fails, the read is done apart. When it gives no answer within [timeout], it
- * is cancelled and the log is read alone ([readWithoutSnapshot]): the reader's store is the log's, so reading the
+ * ([readApart]). When no snapshot is found, returns null so the caller streams the log directly instead of buffering
+ * the whole history. When the reader fails, the read is done apart. When it gives no answer within [timeout], it is
+ * cancelled and null is returned so the log is streamed alone: the reader's store is the log's, so reading the
  * snapshot apart would wait on the same store again. Each is counted with [ObservedEvent.StoreFellBack], `failed` or
  * `timed-out`, and the first of each outage is logged as a warning ([OutageWarnings]).
  */
@@ -54,8 +53,8 @@ internal class SnapshotTailReads(
 ) {
     private val warnings = OutageWarnings("a read answers")
 
-    suspend fun read(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail {
-        val reader = readers(ref.type) ?: return log.readSnapshotTailApart(ref, snapshots, earlier)
+    suspend fun read(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail? {
+        val reader = readers(ref.type) ?: return readApart(ref, snapshots, earlier)
         val started = System.nanoTime()
         try {
             // Null only when this read's own deadline passed: a caller's cancellation is thrown on.
@@ -81,7 +80,7 @@ internal class SnapshotTailReads(
                 "Reading the snapshot of $ref with its tail in one round trip gave no answer within $timeout: " +
                     "replaying its log."
             }
-            return log.readWithoutSnapshot(ref)
+            return null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -100,7 +99,13 @@ internal class SnapshotTailReads(
                 "Reading the snapshot of $ref with its tail in one round trip failed: reading them apart."
             }
         }
-        return log.readSnapshotTailApart(ref, snapshots, earlier)
+        return readApart(ref, snapshots, earlier)
+    }
+
+    private suspend fun readApart(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail? {
+        require(earlier >= 0) { "At most a non-negative number of earlier requests." }
+        val snapshot = snapshots.load(ref) ?: return null
+        return SnapshotTail(snapshot, log.readTail(ref, snapshot.version, earlier))
     }
 
     private fun fellBack(ref: AggregateRef, reason: ObservedEvent.StoreFellBack.Reason) = observer.observed(

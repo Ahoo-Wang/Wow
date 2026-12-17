@@ -118,6 +118,10 @@ internal class RecentRequests private constructor(private val capacity: Int, slo
         fun of(capacity: Int, tail: AggregateTail): RecentRequests? =
             if (capacity == 0) null else of(capacity, tail.earlier, tail.streams)
 
+        /** Empty recent-request ring of [capacity], or null when [capacity] is 0, populated as streams are folded. */
+        fun empty(capacity: Int): RecentRequests? =
+            if (capacity == 0) null else RecentRequests(capacity, minOf(capacity, INITIAL))
+
         /**
          * The 64-bit FNV-1a hash of [requestId]'s characters, finalized with the murmur3 mixer: a collision only costs
          * a read of the version it names and a lookup by request id.

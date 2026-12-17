@@ -81,10 +81,27 @@ class SnapshotTailReadsTest {
     }
 
     @Test
-    fun `a type without a reader is read apart, which is no fallback`() = runTest {
+    fun `a type without a reader is read apart, returning null without a snapshot and reading tail with one`() = runTest {
         appendOne()
-        SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2).tail.streams.map { it.version }
-            .assert().containsExactly(1)
+        assertThrows<IllegalArgumentException> {
+            SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, -1)
+        }
+        SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2).assert().isNull()
+        val snap = me.ahoo.wow.spi.snapshot.SnapshotRecord.of(
+            ref = ref,
+            version = 1,
+            state = "{}",
+            stateRevision = 1,
+            schemaFingerprint = "s",
+            scope = Scope.NONE,
+            firstEventTime = 0,
+            lastEventTime = 0,
+        )
+        snapshots.save(snap)
+        val loaded = SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2)
+        loaded.assert().isNotNull()
+        loaded!!.snapshot.assert().isEqualTo(snap)
+        loaded.tail.streams.map { it.version }.assert().containsExactly(1)
         fallbacks.assert().isEmpty()
     }
 
@@ -98,7 +115,7 @@ class SnapshotTailReadsTest {
     fun `a reader that fails is read apart and counted, never failing the load`() = runTest {
         appendOne()
         val reads = reads { _, _ -> throw IOException("The statement failed.") }
-        repeat(2) { reads.read(ref, snapshots, 2).tail.streams.map { it.version }.assert().containsExactly(1) }
+        repeat(2) { reads.read(ref, snapshots, 2).assert().isNull() }
         fallbacks.assert().containsExactly(
             Triple(
                 "shop",
@@ -142,8 +159,7 @@ class SnapshotTailReadsTest {
         val read = reads.read(ref, loads, 2)
         currentTime.assert().isEqualTo(2_000L)
         cancelled.assert().isTrue()
-        read.snapshot.assert().isNull()
-        read.tail.streams.map { it.version }.assert().containsExactly(1)
+        read.assert().isNull()
         loads.count.assert().isZero()
         fallbacks.assert().containsExactly(
             Triple(

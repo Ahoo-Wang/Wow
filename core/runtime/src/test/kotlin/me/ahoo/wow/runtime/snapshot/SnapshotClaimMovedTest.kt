@@ -15,7 +15,6 @@ package me.ahoo.wow.runtime.snapshot
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -33,6 +32,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.replay
 import me.ahoo.wow.runtime.access.AccessSnapshots
 import me.ahoo.wow.runtime.node.MaintainedSnapshots
 import me.ahoo.wow.spi.log.EventLog
@@ -218,8 +218,7 @@ class SnapshotClaimMovedTest {
             store.afterRewrite = { if (it.ref == refs.first()) claimedAndRebuiltAt3(store) }
             maintenance.page(type) { rebuild ->
                 refs.forEach { ref ->
-                    val streams = log.read(ref).toList()
-                    rebuild(ref, streams, checkNotNull(kernel.replayed(model(2), ref, streams)))
+                    rebuild(ref, checkNotNull(kernel.replay(model(2), ref, log.read(ref))))
                 }
             }
             // One read for the page, before its first write, and one once its last returned: not one an aggregate.
@@ -237,8 +236,8 @@ class SnapshotClaimMovedTest {
             maintenance.prepare()
             val (a, b) = listOf("a", "b").map { commit(it) }
             suspend fun rewrite(into: AccessSnapshots, ref: AggregateRef) {
-                val streams = log.read(ref).toList()
-                into.rewrite(ref, streams, checkNotNull(kernel.replayed(model(2), ref, streams)))
+                val history = checkNotNull(kernel.replay(model(2), ref, log.read(ref)))
+                into.rewrite(ref, history)
             }
             val snapshots = MaintainedSnapshots(maintenance)
             val before = store.calls.size
@@ -261,10 +260,10 @@ class SnapshotClaimMovedTest {
         val maintenance = maintenance(2, store)
         val other = AggregateType(CONTEXT, "other")
         val ref = commit("a")
-        val streams = log.read(ref).toList()
+        val history = checkNotNull(kernel.replay(model(2), ref, log.read(ref)))
         var walked = false
         maintenance.page(other) { rebuild ->
-            rebuild(other.ref("tenant", "a"), streams, checkNotNull(kernel.replayed(model(2), ref, streams)))
+            rebuild(other.ref("tenant", "a"), history)
             walked = true
         }
         walked.assert().isTrue()

@@ -24,9 +24,9 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.ReplayedHistory
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -37,7 +37,6 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotFill
@@ -348,12 +347,12 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Rebuilds the snapshot of [ref] as [rebuild] does, from [streams], its whole log, already replayed as [state]: the
-     * stamping of one aggregate, which read them to stamp them.
+     * Rebuilds the snapshot of [ref] as [rebuild] does, from [history], its whole log already streamed and replayed:
+     * the stamping of one aggregate, which read it to stamp it.
      */
-    suspend fun rebuild(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) {
+    suspend fun rebuild(ref: AggregateRef, history: ReplayedHistory) {
         val model = models[ref.type] ?: return
-        page(model) { it.rebuild(ref) { records.recordOf(model, ref, streams, state) } }
+        page(model) { it.rebuild(ref) { records.recordOf(model, ref, history) } }
     }
 
     /**
@@ -363,11 +362,11 @@ class SnapshotMaintenance(
      */
     suspend fun page(
         type: AggregateType,
-        rewrites: suspend (suspend (AggregateRef, List<EventStreamRecord>, CachedState) -> Unit) -> Unit,
+        rewrites: suspend (suspend (AggregateRef, ReplayedHistory) -> Unit) -> Unit,
     ) {
-        val model = models[type] ?: return rewrites { _, _, _ -> }
+        val model = models[type] ?: return rewrites { _, _ -> }
         page(model) { page ->
-            rewrites { ref, streams, state -> page.rebuild(ref) { records.recordOf(model, ref, streams, state) } }
+            rewrites { ref, history -> page.rebuild(ref) { records.recordOf(model, ref, history) } }
             true
         }
     }

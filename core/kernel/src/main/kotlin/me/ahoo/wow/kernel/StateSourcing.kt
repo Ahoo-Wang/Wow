@@ -17,7 +17,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.takeWhile
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.AggregateTail
@@ -74,10 +73,24 @@ internal class StateSourcing(
                 }
             }
         }
-        // Without a snapshot the read holds every stream; with one that does not fit, the log is read again whole.
-        val streams = read?.takeIf { it.snapshot == null }?.tail?.streams ?: log.read(ref).toList()
-        val replayed = replay(model, CachedState(model.initialState(ref), 0), streams)
-        return requests.derived(replayed, AggregateTail.of(streams, emptyList()))
+        // A one-round-trip reader without a snapshot already fetched the streams; otherwise stream the log directly.
+        val alreadyRead = read?.takeIf { it.snapshot == null }?.tail?.streams
+        if (alreadyRead != null) {
+            val replayed = replay(model, CachedState(model.initialState(ref), 0), alreadyRead)
+            return requests.derived(replayed, AggregateTail.of(alreadyRead, emptyList()))
+        }
+        return replayFromLog(model, requests)
+    }
+
+    /** Folds [requests]'s aggregate directly from [log], keeping only the bounded [RecentRequests] ring in memory. */
+    private suspend fun <S : Any> replayFromLog(model: AggregateModel<S>, requests: RequestCheck): CachedState {
+        var current = CachedState(model.initialState(requests.ref), 0)
+        val recent = requests.emptyRecent()
+        log.read(requests.ref).collect { stream ->
+            current = evolve(model, current, stream)
+            recent?.add(stream.requestId, stream.version)
+        }
+        return current.also { it.requests = recent }
     }
 
     /**

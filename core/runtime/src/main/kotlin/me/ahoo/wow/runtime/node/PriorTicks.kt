@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.node
 
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.CachedState
@@ -75,11 +74,17 @@ internal object PriorTicks {
         ticks: Long,
     ): String? {
         val group = context.logGroups.first { instanceRef.type in it.types }
-        val newer = group.log.read(instanceRef, known + 1).toList()
-        if (ticks == 0L && newer.none { it.commandType == ScheduleJobs.TICK_JOB }) {
+        var hasTick = ticks > 0L
+        var version = known
+        group.log.read(instanceRef, known + 1).collect { stream ->
+            if (stream.commandType == ScheduleJobs.TICK_JOB) {
+                hasTick = true
+            }
+            version = stream.version
+        }
+        if (!hasTick) {
             return null
         }
-        val version = newer.lastOrNull()?.version ?: known
         val progress = group.subscriptions.progressOf
         for (binding in bindings) {
             when (progress.handlingOf(binding.name, instanceRef, version)) {
