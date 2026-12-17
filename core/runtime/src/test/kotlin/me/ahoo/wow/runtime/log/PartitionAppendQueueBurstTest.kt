@@ -278,20 +278,30 @@ class PartitionAppendQueueBurstTest {
             log,
             AppendQueueOptions(maxBatch = 1, mergers = 2, mergeMax = 2, shareFloor = 0),
         )
-        val held = (0..1).map { partition ->
-            append(queue, refIn(partition))
-                .also { eventually(5.seconds) { log.inFlight.get() == partition + 1 } }
-        }
-        val backlog = (2 until PARTITIONS).map { partition -> append(queue, refIn(partition)) }
-        eventually(5.seconds) { log.inFlight.get() == 6 }
+        val counts = queue.counts()
+        try {
+            val held = (0..1).map { partition ->
+                append(queue, refIn(partition))
+                    .also { eventually(5.seconds) { log.inFlight.get() == partition + 1 } }
+            }
+            val backlog = (2 until PARTITIONS).map { partition -> append(queue, refIn(partition)) }
+            // Wait until all burst mergers are in-flight and every backlog append has been enqueued and handed off,
+            // so close() never races ahead of an un-enqueued producer coroutine.
+            eventually(5.seconds) {
+                log.inFlight.get() == 6 && counts.streams + counts.handedStreams == PARTITIONS.toLong()
+            }
 
-        val closing = async(Dispatchers.Default) { queue.close() }
-        log.releaseAll()
-        withTimeout(5.seconds) {
-            closing.await()
-            (held + backlog).awaitAll().forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+            val closing = async(Dispatchers.Default) { queue.close() }
+            log.releaseAll()
+            withTimeout(5.seconds) {
+                closing.await()
+                (held + backlog).awaitAll().forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+            }
+            queue.activeMergerCount.assert().isEqualTo(2)
+        } finally {
+            log.releaseAll()
+            queue.close()
         }
-        queue.activeMergerCount.assert().isEqualTo(2)
     }
 
     @Test
