@@ -25,10 +25,18 @@ provider "registry.terraform.io/hashicorp/google" {
 
 provider "registry.terraform.io/hashicorp/google-beta" {
   version     = "6.50.0"
-  constraints = "~> 6.0"
+  constraints = "~> 6.50"
   hashes = [
+    "h1:0rqO/ZF1GzTE+wfyk6z84sSis7bkl/s48PcRWYwz8hw=",
+    "h1:6kY7GpC8fH7SmudoPx3O+lvSMEGfyn52tqolzC7bRJc=",
+    "h1:CzJ+g0nQQ+LZn3jUjcE9Jft2irx8X5orQWV3B/ykP7A=",
+    "h1:G/+IXiADQheJazEyWlnGC3ub/7Ns9yYeORiWO9nL1lo=",
+    "h1:JLMrNO2V5mhfW0cfGf0QjKK6RHdnRwWyqXshfZrXq38=",
+    "h1:Mw3sZ/bAf+VmFrF44id0vIs4Sq/tJD6K+9iz1dg+1zI=",
     "h1:P2GiUJM1frlPtBViwKn1A9V2dVBdGuWcX80w9TdH8ZE=",
+    "h1:PQVZm2F3JeYAIHzTvIft6BCCBoLXQhovh8rtZMovHV4=",
     "h1:R3HPM/5pVitHLBxb1QiUzDU0lEUR2nA7aKzC54JWe0o=",
+    "h1:aG3oJvvldWOgHiNXyRTDr6qA2fsk9WSYqLjdWdVB5dM=",
     "h1:uxh4ME3hhSzVjmiWgA1IQqYqg25MV6FMVArHyA6Ki5o=",
     "zh:18b442bd0a05321d39dda1e9e3f1bdede4e61bc2ac62cc7a67037a3864f75101",
     "zh:2e387c51455862828bec923a3ec81abf63a4d998da470cf00e09003bda53d668",
