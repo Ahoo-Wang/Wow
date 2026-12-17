@@ -26,6 +26,7 @@ import {
 } from './redact.js';
 import {
   formatBoundedList,
+  rankClosestNames,
   resolveText,
   toolError,
   toToolJsonObject,
@@ -377,12 +378,13 @@ export async function lookupFromForm(
   const descriptor = snap.fields.find(item => item.path === field);
   if (!descriptor) {
     const availableFields = snap.fields.map(item => item.path);
+    const ranked = rankClosestNames(field, availableFields);
     return toolError(
       'not_found',
       `Field "${field}" was not found on form "${entry.formId}".`,
       {
         availableFields,
-        hint: `Pick field from form fields: ${formatBoundedList(availableFields)} (or call form_inspect).`,
+        hint: `Pick field from form fields (closest: ${formatBoundedList(ranked)}) or call form_inspect.`,
       },
     );
   }

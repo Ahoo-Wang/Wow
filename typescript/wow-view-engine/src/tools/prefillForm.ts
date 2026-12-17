@@ -19,6 +19,7 @@ import type {
 import type {
   FormFieldDescriptor,
   FormPrefillResult,
+  FormSnapshot,
   ViewToolRegistry,
 } from './types.js';
 import {
@@ -27,14 +28,24 @@ import {
   isSensitiveFormField,
   isSensitivePrefillPathTarget,
 } from './redact.js';
-import { isRecordObject, toolError, toToolJsonObject } from './text.js';
+import {
+  ABORTED_HINT,
+  formatBoundedList,
+  isRecordObject,
+  rankClosestNames,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 
 const FORM_PREFILL_SCHEMA: ToolSchemaObject = {
   type: 'object',
   additionalProperties: false,
   required: ['values'],
   properties: {
-    formId: { type: 'string' },
+    formId: {
+      type: 'string',
+      description: 'Optional open form ID; defaults to the topmost open form.',
+    },
     values: {
       type: 'object',
       minProperties: 1,
@@ -110,8 +121,12 @@ function filterAcceptedLabels(
   if (!isRecordObject(rawLabels)) return undefined;
   const acceptedLabels: Record<string, string | readonly string[]> = {};
   for (const [path, label] of Object.entries(rawLabels)) {
-    if (Object.prototype.hasOwnProperty.call(acceptedValues, path)) {
-      acceptedLabels[path] = label as string | readonly string[];
+    if (!Object.prototype.hasOwnProperty.call(acceptedValues, path)) continue;
+    if (
+      typeof label === 'string' ||
+      (Array.isArray(label) && label.every(entry => typeof entry === 'string'))
+    ) {
+      acceptedLabels[path] = label;
     }
   }
   return Object.keys(acceptedLabels).length > 0 ? acceptedLabels : undefined;
@@ -120,6 +135,7 @@ function filterAcceptedLabels(
 function buildPrefillFeedback(
   allSkipped: FormPrefillResult['skipped'],
   allRejected: FormPrefillResult['rejected'],
+  editablePaths: readonly string[],
 ): { readonly warnings?: readonly string[]; readonly hint?: string } {
   const warnings: string[] = [];
   if (allRejected.length > 0) {
@@ -134,9 +150,23 @@ function buildPrefillFeedback(
   }
   const hintParts: string[] = [];
   if (allRejected.length > 0) {
-    hintParts.push(
-      'Call form_inspect to verify editable fields, options, and non-sensitive paths before retrying rejected fields.',
+    const unknownRejected = allRejected.filter(
+      entry => entry.reason === 'unknown_path',
     );
+    if (unknownRejected.length > 0 && editablePaths.length > 0) {
+      const closest = rankClosestNames(
+        unknownRejected[0].path,
+        editablePaths,
+        5,
+      );
+      hintParts.push(
+        `Use valid editable field paths (closest: ${formatBoundedList(closest)}); call form_inspect for full field metadata.`,
+      );
+    } else {
+      hintParts.push(
+        'Call form_inspect to verify editable fields, options, and non-sensitive paths before retrying rejected fields.',
+      );
+    }
   }
   if (allSkipped.some(entry => entry.reason === 'user_dirty')) {
     hintParts.push(
@@ -147,6 +177,134 @@ function buildPrefillFeedback(
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(hintParts.length > 0 ? { hint: hintParts.join(' ') } : {}),
   };
+}
+
+function partitionPrefillValues(
+  snap: FormSnapshot,
+  rawValues: Readonly<Record<string, unknown>>,
+  overwriteDirty: boolean,
+): {
+  readonly acceptedValues: Record<string, ToolJsonValue>;
+  readonly preSkipped: FormPrefillResult['skipped'][number][];
+  readonly preRejected: FormPrefillResult['rejected'][number][];
+  readonly editablePaths: readonly string[];
+} {
+  const fieldsByPath = new Map(snap.fields.map(field => [field.path, field]));
+  const editablePaths = snap.fields
+    .filter(
+      field =>
+        field.visible &&
+        !field.readOnly &&
+        !field.disabled &&
+        !isSensitiveFormField(field) &&
+        !isFormPathDeclaredSensitive(field.path, snap.sensitivePaths),
+    )
+    .map(field => field.path);
+  const dirtySet = new Set(snap.dirtyFields);
+  const acceptedValues: Record<string, ToolJsonValue> = {};
+  const preSkipped: FormPrefillResult['skipped'][number][] = [];
+  const preRejected: FormPrefillResult['rejected'][number][] = [];
+
+  for (const [path, val] of Object.entries(rawValues)) {
+    const field = fieldsByPath.get(path);
+    if (!field) {
+      if (
+        isSensitivePrefillPathTarget(
+          path,
+          snap.fields,
+          val,
+          snap.sensitivePaths,
+        )
+      ) {
+        preRejected.push({
+          path,
+          reason: 'sensitive',
+          message: `Sensitive or secret path "${path}" cannot be prefilled by tools.`,
+        });
+      } else {
+        const closest =
+          editablePaths.length > 0
+            ? rankClosestNames(path, editablePaths, 5)
+            : [];
+        preRejected.push({
+          path,
+          reason: 'unknown_path',
+          message:
+            closest.length > 0
+              ? `Unknown form field "${path}". Closest valid editable fields: ${formatBoundedList(closest, 5)}.`
+              : `Unknown form field "${path}".`,
+        });
+      }
+      continue;
+    }
+    if (
+      isSensitiveFormField(field) ||
+      isFormPathDeclaredSensitive(field.path, snap.sensitivePaths)
+    ) {
+      preRejected.push({
+        path,
+        reason: 'sensitive',
+        message: `Sensitive or secret field "${path}" cannot be prefilled by tools.`,
+      });
+      continue;
+    }
+    const nestedSensitivePaths = findSensitiveNestedPaths(
+      field,
+      val,
+      snap.sensitivePaths,
+    );
+    if (nestedSensitivePaths.length > 0) {
+      preRejected.push({
+        path,
+        reason: 'sensitive',
+        message: `Field "${path}" contains sensitive nested path(s) (${nestedSensitivePaths.join(', ')}) and cannot be prefilled by tools.`,
+      });
+      continue;
+    }
+    if (!field.visible) {
+      const reason: FormPrefillResult['rejected'][number]['reason'] = 'hidden';
+      preRejected.push({
+        path,
+        reason,
+        message: `Hidden field "${path}" cannot be prefilled.`,
+      });
+      continue;
+    }
+    if (field.readOnly) {
+      preRejected.push({
+        path,
+        reason: 'read_only',
+        message: `Read-only field "${path}" cannot be prefilled.`,
+      });
+      continue;
+    }
+    if (field.disabled) {
+      preRejected.push({
+        path,
+        reason: 'disabled',
+        message: `Disabled field "${path}" cannot be prefilled.`,
+      });
+      continue;
+    }
+    if (!overwriteDirty && dirtySet.has(path)) {
+      preSkipped.push({ path, reason: 'user_dirty' });
+      continue;
+    }
+    if (
+      (field.type === 'enum' || field.type === 'multi_enum') &&
+      !validateOptionValue(field, val as ToolJsonValue)
+    ) {
+      preRejected.push({
+        path,
+        reason: 'invalid_option',
+        message: formatInvalidOptionMessage(path, field, val as ToolJsonValue),
+      });
+      continue;
+    }
+    acceptedValues[path] = val as ToolJsonValue;
+  }
+
+  return { acceptedValues, preSkipped, preRejected, editablePaths };
 }
 
 /** Creates the `form_prefill` draft tool that fills form fields safely without ever submitting. */
@@ -161,7 +319,9 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
     parameters: FORM_PREFILL_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'Form prefill was aborted.');
+        return toolError('aborted', 'Form prefill was aborted.', {
+          hint: ABORTED_HINT,
+        });
       }
       const formId = typeof args.formId === 'string' ? args.formId : undefined;
       const rawValues = isRecordObject(args.values) ? args.values : null;
@@ -169,134 +329,53 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
         return toolError(
           'invalid_arguments',
           'form_prefill requires a non-empty values object.',
+          {
+            hint: 'Call form_inspect to see editable field paths, then pass values: { "<fieldPath>": <value> }.',
+          },
         );
       }
 
       const resolved = deps.registry.resolveForm(formId);
       if (resolved.status !== 'ok') {
+        const openIds =
+          resolved.status === 'not_found'
+            ? resolved.available.map(item => item.formId)
+            : [];
         return toolError(
           'not_found',
           formId
             ? `Open form "${formId}" was not found.`
             : 'No open form is currently registered.',
+          {
+            ...(openIds.length > 0 ? { availableFormIds: openIds } : {}),
+            hint:
+              openIds.length > 0
+                ? `Omit formId to target the topmost open form, or pass one of availableFormIds: ${formatBoundedList(openIds)}.`
+                : 'No form is currently open. Open a command/action form first via view_run_action (for a form-backed action), wow_command_execute, or ask the user to open it in the UI.',
+          },
         );
       }
       const handle = resolved.entry.handle;
       const snap = handle.snapshot();
       if (snap.readOnly) {
-        return toolError('forbidden', `Form "${snap.formId}" is read-only.`);
+        return toolError('forbidden', `Form "${snap.formId}" is read-only.`, {
+          hint: 'Read-only forms cannot be prefilled; inform the user and do not retry form_prefill.',
+        });
       }
       if (snap.submitting) {
         return toolError(
           'conflict',
           `Form "${snap.formId}" is currently submitting.`,
+          {
+            hint: 'Wait for the in-flight submission to finish and call form_inspect before retrying.',
+          },
         );
       }
 
       const overwriteDirty = args.overwriteDirty === true;
       const shouldValidate = args.validate !== false;
-      const fieldsByPath = new Map(
-        snap.fields.map(field => [field.path, field]),
-      );
-      const dirtySet = new Set(snap.dirtyFields);
-
-      const acceptedValues: Record<string, ToolJsonValue> = {};
-      const preSkipped: FormPrefillResult['skipped'][number][] = [];
-      const preRejected: FormPrefillResult['rejected'][number][] = [];
-
-      for (const [path, val] of Object.entries(rawValues)) {
-        const field = fieldsByPath.get(path);
-        if (!field) {
-          if (
-            isSensitivePrefillPathTarget(
-              path,
-              snap.fields,
-              val,
-              snap.sensitivePaths,
-            )
-          ) {
-            preRejected.push({
-              path,
-              reason: 'sensitive',
-              message: `Sensitive or secret path "${path}" cannot be prefilled by tools.`,
-            });
-            continue;
-          }
-          preRejected.push({
-            path,
-            reason: 'unknown_path',
-            message: `Unknown form field "${path}".`,
-          });
-          continue;
-        }
-        if (
-          isSensitiveFormField(field) ||
-          isFormPathDeclaredSensitive(field.path, snap.sensitivePaths)
-        ) {
-          preRejected.push({
-            path,
-            reason: 'sensitive',
-            message: `Sensitive or secret field "${path}" cannot be prefilled by tools.`,
-          });
-          continue;
-        }
-        const nestedSensitivePaths = findSensitiveNestedPaths(
-          field,
-          val,
-          snap.sensitivePaths,
-        );
-        if (nestedSensitivePaths.length > 0) {
-          preRejected.push({
-            path,
-            reason: 'sensitive',
-            message: `Field "${path}" contains sensitive nested path(s) (${nestedSensitivePaths.join(', ')}) and cannot be prefilled by tools.`,
-          });
-          continue;
-        }
-        if (!field.visible) {
-          const reason: FormPrefillResult['rejected'][number]['reason'] =
-            'hidden';
-          preRejected.push({
-            path,
-            reason,
-            message: `Hidden field "${path}" cannot be prefilled.`,
-          });
-          continue;
-        }
-        if (field.readOnly) {
-          preRejected.push({
-            path,
-            reason: 'read_only',
-            message: `Read-only field "${path}" cannot be prefilled.`,
-          });
-          continue;
-        }
-        if (field.disabled) {
-          preRejected.push({
-            path,
-            reason: 'disabled',
-            message: `Disabled field "${path}" cannot be prefilled.`,
-          });
-          continue;
-        }
-        if (!overwriteDirty && dirtySet.has(path)) {
-          preSkipped.push({ path, reason: 'user_dirty' });
-          continue;
-        }
-        if (
-          (field.type === 'enum' || field.type === 'multi_enum') &&
-          !validateOptionValue(field, val)
-        ) {
-          preRejected.push({
-            path,
-            reason: 'invalid_option',
-            message: formatInvalidOptionMessage(path, field, val),
-          });
-          continue;
-        }
-        acceptedValues[path] = val;
-      }
-
+      const { acceptedValues, preSkipped, preRejected, editablePaths } =
+        partitionPrefillValues(snap, rawValues, overwriteDirty);
       const filteredLabels = filterAcceptedLabels(args.labels, acceptedValues);
 
       let result: FormPrefillResult;
@@ -326,7 +405,11 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
 
       const allSkipped = [...preSkipped, ...result.skipped];
       const allRejected = [...preRejected, ...result.rejected];
-      const feedback = buildPrefillFeedback(allSkipped, allRejected);
+      const feedback = buildPrefillFeedback(
+        allSkipped,
+        allRejected,
+        editablePaths,
+      );
 
       return toToolJsonObject({
         ok: true,

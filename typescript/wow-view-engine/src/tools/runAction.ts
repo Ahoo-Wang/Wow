@@ -38,6 +38,7 @@ import {
   stableFingerprint,
 } from './snapshots.js';
 import {
+  ABORTED_HINT,
   buildTextResolver,
   resolveText,
   toolError,
@@ -318,7 +319,7 @@ export function createViewRunActionTool(
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'Action execution was aborted.', {
-          hint: 'The operation was cancelled; only retry if the user asks again.',
+          hint: ABORTED_HINT,
         });
       }
       if (!deps.policy.enabled) {

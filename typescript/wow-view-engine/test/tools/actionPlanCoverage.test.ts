@@ -212,12 +212,26 @@ describe('buildActionPlan coverage', () => {
       },
     };
 
-    // 1. Invalid place string falls back to inferred place; 2 keys (including numeric 303 + ignored object) -> 'bulk'
-    const bulkFromExplicit = buildActionPlan(
+    // 1. Invalid place string returns invalid_arguments with clear hint; omitted place infers 'bulk' from 2 keys
+    const invalidPlaceRes = buildActionPlan(
       deps,
       {
         actionId: 'batchShip',
         place: 'invalid_place',
+        rowKeys: ['r1', 303],
+      },
+      NOW,
+    );
+    expect(invalidPlaceRes).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      hint: expect.stringContaining('"bulk"'),
+    });
+
+    const bulkFromExplicit = buildActionPlan(
+      deps,
+      {
+        actionId: 'batchShip',
         rowKeys: ['r1', 303, null],
         moveToLane: 'PAID',
       },

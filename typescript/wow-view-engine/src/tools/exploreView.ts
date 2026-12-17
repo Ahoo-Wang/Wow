@@ -23,6 +23,7 @@ import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
 import { handleAnalysisDrillAction } from './exploreDrill.js';
 import { handleExportCsv, handleOpenAdHoc } from './exploreExport.js';
 import {
+  ABORTED_HINT,
   buildTextResolver,
   formatBoundedList,
   isRecordObject,
@@ -32,6 +33,23 @@ import {
 } from './text.js';
 import { resolveSurfaceOrError } from './wait.js';
 
+const VIEW_EXPLORE_ACTIONS = [
+  'drill_records',
+  'drill_to_records',
+  'focus_group',
+  'split_by',
+  'cross_dataset_drill',
+  'open_ad_hoc',
+  'open_view',
+  'navigate',
+  'back',
+  'to_dashboard',
+  'to_board',
+  'export_csv',
+] as const;
+
+const VIEW_EXPLORE_ACTION_SET = new Set<string>(VIEW_EXPLORE_ACTIONS);
+
 const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
   type: 'object',
   additionalProperties: false,
@@ -39,20 +57,9 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
   properties: {
     action: {
       type: 'string',
-      enum: [
-        'drill_records',
-        'drill_to_records',
-        'focus_group',
-        'split_by',
-        'cross_dataset_drill',
-        'open_ad_hoc',
-        'open_view',
-        'navigate',
-        'back',
-        'to_dashboard',
-        'to_board',
-        'export_csv',
-      ],
+      enum: [...VIEW_EXPLORE_ACTIONS],
+      description:
+        'Explore action: drill_records/drill_to_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard/to_board, or export_csv.',
     },
     targetId: { type: 'string' },
     panelId: {
@@ -144,7 +151,12 @@ async function handleNavigationAction(
   args: ToolJsonObject,
 ): Promise<ToolJsonObject> {
   const nav = isRecordObject(args.navigation) ? args.navigation : null;
-  if (!nav) {
+  if (
+    !nav ||
+    (typeof nav.path !== 'string' &&
+      typeof nav.instanceId !== 'string' &&
+      typeof nav.dashboardId !== 'string')
+  ) {
     return toolError(
       'invalid_arguments',
       `action="${action}" requires navigation options.`,
@@ -214,7 +226,7 @@ async function handleNavigationAction(
           {
             hint:
               switched.blockedBy === 'dirty'
-                ? 'Save changes with view_manage(action: "save") first, or call view_query(action: "switch_view", instanceId, forceDiscardDirty: true) to discard unsaved edits.'
+                ? `Save changes with view_manage(action: "save") first, or call view_query({ presetId: "${nav.instanceId}", forceDiscardDirty: true }) to discard unsaved edits.`
                 : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.',
           },
         );
@@ -243,10 +255,19 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'View exploration was aborted.', {
-          hint: 'The operation was cancelled; only retry if the user asks again.',
+          hint: ABORTED_HINT,
         });
       }
       const action = typeof args.action === 'string' ? args.action : '';
+      if (!VIEW_EXPLORE_ACTION_SET.has(action)) {
+        return toolError(
+          'invalid_arguments',
+          `Unsupported explore action "${action}".`,
+          {
+            hint: `Use one of: ${VIEW_EXPLORE_ACTIONS.join(', ')}.`,
+          },
+        );
+      }
       const targetId =
         typeof args.targetId === 'string' ? args.targetId : undefined;
       const panelId =

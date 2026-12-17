@@ -26,7 +26,9 @@ import type {
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
 import {
+  ABORTED_HINT,
   buildTextResolver,
+  formatBoundedList,
   resolveJsonText,
   toolError,
   toToolJsonObject,
@@ -70,6 +72,8 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     filter: {
       type: 'object',
       additionalProperties: false,
+      description:
+        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or", conditions: [{ field, operator, value }] }. Also accepts FilterTree / Wow FilterExpression shapes.',
       properties: {
         mode: { type: 'string', enum: ['merge', 'replace'] },
         op: {
@@ -98,6 +102,8 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     sort: {
       type: 'array',
       maxItems: 5,
+      description:
+        'Sort clauses: [{ field, direction: "asc"|"desc" }]. Use logical field names on record views and group/metric aliases on analysis views.',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -115,6 +121,8 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
         page: {
           type: 'object',
           additionalProperties: false,
+          description:
+            'Pagination patch: 1-based page index, page size (1-200), or opaque cursor.',
           properties: {
             index: { type: 'integer', minimum: 1 },
             size: { type: 'integer', minimum: 1, maximum: 200 },
@@ -235,7 +243,9 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
     parameters: VIEW_QUERY_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'View query was aborted.');
+        return toolError('aborted', 'View query was aborted.', {
+          hint: ABORTED_HINT,
+        });
       }
       const targetId =
         typeof args.targetId === 'string' ? args.targetId : undefined;
@@ -259,6 +269,9 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
           return toolError(
             'unsupported',
             `Surface "${binding.targetId}" does not support switching views.`,
+            {
+              hint: 'Query the active view directly via view_query without presetId, or use view_explore(action: "navigate" | "open_ad_hoc").',
+            },
           );
         }
         const switched = await binding.switchView(args.presetId, {
@@ -271,13 +284,24 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
               : switched.blockedBy === 'not_found'
                 ? 'not_found'
                 : 'refused';
+          const availableViewIds =
+            switched.blockedBy === 'not_found' && binding.listViews
+              ? binding.listViews().map(view => view.id)
+              : [];
+          const switchHint =
+            switched.blockedBy === 'dirty'
+              ? 'Pass forceDiscardDirty: true to switch views and discard unsaved draft changes.'
+              : switched.blockedBy === 'not_found'
+                ? availableViewIds.length > 0
+                  ? `Choose presetId from availableViewIds (${formatBoundedList(availableViewIds)}) or call view_inspect(include: ["views"]).`
+                  : 'Call view_inspect(include: ["views"]) to list valid preset/saved view IDs before retrying.'
+                : switched.blockedBy === 'unknown_write'
+                  ? 'A write conflict is pending; resolve it via view_manage(action: "resolve_conflict") before switching views.'
+                  : 'This surface refused switching to that presetId; call view_inspect(include: ["views"]) to inspect available views.';
           return toolError(code, switched.message, {
             blockedBy: switched.blockedBy,
-            ...(switched.blockedBy === 'dirty'
-              ? {
-                  hint: 'Pass forceDiscardDirty: true to switch views and discard unsaved draft changes.',
-                }
-              : {}),
+            ...(availableViewIds.length > 0 ? { availableViewIds } : {}),
+            hint: switchHint,
           });
         }
         return resolveJsonText(

@@ -808,15 +808,21 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
         signal,
       ),
     ).toEqual(expect.objectContaining({ ok: false, code: 'not_found' }));
-    await expect(
-      executeManageAction(
+    expect(
+      await executeManageAction(
         'save_as',
         { title: 123 as unknown as string },
         recSurface.entry,
         dashEngine,
         signal,
       ),
-    ).rejects.toThrow();
+    ).toEqual(
+      expect.objectContaining({
+        ok: false,
+        code: 'invalid_arguments',
+        hint: expect.any(String),
+      }),
+    );
     expect(
       await executeManageAction(
         'rename',

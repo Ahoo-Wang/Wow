@@ -29,6 +29,7 @@ import {
   summarizeDefinition,
 } from './catalogSchema.js';
 import {
+  ABORTED_HINT,
   buildTextResolver,
   isRecordObject,
   resolveJsonText,
@@ -39,6 +40,20 @@ import {
 
 const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 100;
+const CATALOG_SCOPES = [
+  'all',
+  'definitions',
+  'datasets',
+  'dashboards',
+  'views',
+  'contexts',
+  'aggregates',
+  'commands',
+  'routes',
+] as const;
+const CATALOG_SCOPE_SET = new Set<string>(CATALOG_SCOPES);
+const MODEL_KINDS = ['snapshot', 'events', 'dataset'] as const;
+const MODEL_KIND_SET = new Set<string>(MODEL_KINDS);
 
 const CATALOG_DISCOVER_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -171,6 +186,15 @@ async function executeCatalogList(
   const definitionId =
     typeof args.definitionId === 'string' ? args.definitionId : undefined;
   const scope = typeof args.scope === 'string' ? args.scope : 'all';
+  if (!CATALOG_SCOPE_SET.has(scope)) {
+    return toolError(
+      'invalid_arguments',
+      `Invalid catalog list scope "${scope}".`,
+      {
+        hint: `Set scope to one of: ${CATALOG_SCOPES.join(', ')}.`,
+      },
+    );
+  }
   const out: Record<string, ToolJsonValue> = { ok: true, scope };
 
   if (
@@ -324,7 +348,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
     parameters: CATALOG_DISCOVER_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'Catalog discovery was aborted.');
+        return toolError('aborted', 'Catalog discovery was aborted.', {
+          hint: ABORTED_HINT,
+        });
       }
       const action = typeof args.action === 'string' ? args.action : '';
       const engine = findEngine(deps.registry);
@@ -371,13 +397,14 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           !model ||
           typeof model.kind !== 'string' ||
           typeof model.context !== 'string' ||
-          typeof model.name !== 'string'
+          typeof model.name !== 'string' ||
+          !MODEL_KIND_SET.has(model.kind)
         ) {
           return toolError(
             'invalid_arguments',
             'action="model_descriptor" requires model { kind, context, name }.',
             {
-              hint: 'Pass model: { kind: "snapshot"|"events"|"dataset", context, name } from catalog_discover(action: "list").',
+              hint: `Pass model: { kind: ${MODEL_KINDS.map(k => `"${k}"`).join(' | ')}, context, name } from catalog_discover(action: "list").`,
             },
           );
         }
@@ -397,6 +424,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'failed',
             error instanceof Error ? error.message : String(error),
+            {
+              hint: 'Verify model { kind, context, name } via catalog_discover(action: "list") and check service availability before retrying.',
+            },
           );
         }
       }
@@ -432,6 +462,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'failed',
             error instanceof Error ? error.message : String(error),
+            {
+              hint: 'Verify the canonical command name via catalog_discover(action: "list", scope: "commands") before retrying.',
+            },
           );
         }
       }
@@ -457,6 +490,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'failed',
             error instanceof Error ? error.message : String(error),
+            {
+              hint: 'Verify service/context filters or check service connectivity before retrying.',
+            },
           );
         }
       }
@@ -477,6 +513,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         return toolError(
           'failed',
           error instanceof Error ? error.message : String(error),
+          {
+            hint: 'Verify scope, keyword, and service filters or retry with a narrower scope such as "definitions".',
+          },
         );
       }
     },

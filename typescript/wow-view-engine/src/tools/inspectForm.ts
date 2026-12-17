@@ -24,7 +24,12 @@ import {
   isSensitiveFormField,
   redactFormValue,
 } from './redact.js';
-import { toolError, toToolJsonObject } from './text.js';
+import {
+  ABORTED_HINT,
+  formatBoundedList,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 
 const FORM_INSPECT_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -61,7 +66,9 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
     parameters: FORM_INSPECT_SCHEMA,
     execute: (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'Form inspection was aborted.');
+        return toolError('aborted', 'Form inspection was aborted.', {
+          hint: ABORTED_HINT,
+        });
       }
       const formId = typeof args.formId === 'string' ? args.formId : undefined;
       const includeHidden = args.includeHidden === true;
@@ -74,12 +81,19 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
                 title: item.handle.snapshot().title,
               }))
             : [];
+        const openIds = available.map(item => item.formId);
         return toolError(
           'not_found',
           formId
             ? `Open form "${formId}" was not found.`
             : 'No open form is currently registered.',
-          { openForms: available },
+          {
+            openForms: available,
+            hint:
+              openIds.length > 0
+                ? `Omit formId to inspect the topmost open form, or pass one of openForms: ${formatBoundedList(openIds)}.`
+                : 'No form is currently open. Open a command/action form first via view_run_action (for a form-backed action), wow_command_execute, or ask the user to open it in the UI.',
+          },
         );
       }
 

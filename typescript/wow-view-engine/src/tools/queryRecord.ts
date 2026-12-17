@@ -13,34 +13,31 @@
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import {
-  FilterOperators,
   type FieldDefinition,
-  type FilterNode,
-  type FilterTree,
-  type RecordColumn,
   type RecordKey,
   type RecordLayout,
   type RecordPageTarget,
   type RecordSort,
-  type RecordSummary,
   type RecordViewConfig,
-  type SummaryFunction,
 } from '../model/index.js';
 import {
   countLeaves,
-  isFilterGroup,
+  isSimpleTree,
   operatorsOf,
   searchFieldOf,
   withRootSearch,
 } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { RecordSurfaceBinding } from './types.js';
+import {
+  buildNextFilter,
+  patchRecordColumns,
+  patchRecordSummaries,
+} from './normalizeConfig.js';
 import { validationIssueHint } from './normalizeDateValue.js';
 import {
-  normalizeFilterInput,
-  normalizeQueryCondition,
-} from './normalizeFilter.js';
-import {
+  formatBoundedList,
+  formatUnknownArg,
   isRecordObject,
   normalizeSortDirection,
   toolError,
@@ -48,135 +45,7 @@ import {
 } from './text.js';
 import { waitForRuntimeQuery } from './wait.js';
 
-/** Builds an updated filter tree (merge or replace) without modifying host `scopeFilter`. */
-export function buildNextFilter(
-  current: FilterTree,
-  clearFilter: boolean,
-  filterArg: Record<string, unknown> | null,
-  fields: readonly FieldDefinition[] = [],
-): FilterTree {
-  const base: FilterTree = clearFilter
-    ? { op: FilterOperators.AND, children: [] }
-    : current;
-  if (!filterArg) return base;
-  const op =
-    filterArg.op === FilterOperators.OR
-      ? FilterOperators.OR
-      : FilterOperators.AND;
-
-  let nodes: FilterNode[];
-  if (Array.isArray(filterArg.conditions)) {
-    nodes = filterArg.conditions
-      .filter(isRecordObject)
-      .flatMap(item => normalizeQueryCondition(item, fields));
-  } else if (
-    filterArg.conditions === undefined &&
-    (Array.isArray(filterArg.children) ||
-      Array.isArray(filterArg.operands) ||
-      typeof filterArg.field === 'string')
-  ) {
-    const normalized = normalizeFilterInput(filterArg, fields);
-    nodes = isFilterGroup(normalized) ? normalized.children : [];
-  } else {
-    nodes = [];
-  }
-
-  if (filterArg.mode === 'merge') {
-    if (base.children.length === 0) return { op, children: nodes };
-    if (base.op === op) return { op, children: [...base.children, ...nodes] };
-    return {
-      op: FilterOperators.AND,
-      children: [base, { op, children: nodes }],
-    };
-  }
-  return { op, children: nodes };
-}
-
-function patchColumns(
-  current: readonly RecordColumn[],
-  patch: Record<string, unknown>,
-  validFields: ReadonlySet<string>,
-): RecordColumn[] {
-  const map = new Map<string, RecordColumn>(
-    current.map(col => [col.field, { ...col }]),
-  );
-  const ensure = (field: string): RecordColumn | null => {
-    if (!validFields.has(field)) return null;
-    let col = map.get(field);
-    if (!col) {
-      col = { field };
-      map.set(field, col);
-    }
-    return col;
-  };
-
-  if (Array.isArray(patch.show)) {
-    for (const field of patch.show) {
-      if (typeof field !== 'string') continue;
-      const col = ensure(field);
-      if (col) delete col.hidden;
-    }
-  }
-  if (Array.isArray(patch.hide)) {
-    for (const field of patch.hide) {
-      if (typeof field !== 'string') continue;
-      const col = ensure(field);
-      if (col) col.hidden = true;
-    }
-  }
-  if (Array.isArray(patch.pin)) {
-    for (const field of patch.pin) {
-      if (typeof field !== 'string') continue;
-      const col = ensure(field);
-      if (col) col.pinned = true;
-    }
-  }
-  if (Array.isArray(patch.unpin)) {
-    for (const field of patch.unpin) {
-      if (typeof field !== 'string') continue;
-      const col = map.get(field);
-      if (col) delete col.pinned;
-    }
-  }
-
-  let list = [...map.values()];
-  if (Array.isArray(patch.order)) {
-    const ordered: RecordColumn[] = [];
-    const seen = new Set<string>();
-    for (const field of patch.order) {
-      if (typeof field !== 'string' || seen.has(field)) continue;
-      const col = ensure(field);
-      if (col) {
-        ordered.push(col);
-        seen.add(field);
-      }
-    }
-    for (const col of list) {
-      if (!seen.has(col.field)) ordered.push(col);
-    }
-    list = ordered;
-  }
-  return list;
-}
-
-function patchSummaries(
-  current: readonly RecordSummary[] | undefined,
-  raw: readonly unknown[],
-): RecordSummary[] {
-  const map = new Map<string, SummaryFunction>(
-    (current ?? []).map(entry => [entry.field, entry.function]),
-  );
-  for (const item of raw) {
-    if (!isRecordObject(item) || typeof item.field !== 'string') continue;
-    const fn = item.function;
-    if (fn === null) {
-      map.delete(item.field);
-    } else if (typeof fn === 'string') {
-      map.set(item.field, fn as SummaryFunction);
-    }
-  }
-  return [...map.entries()].map(([field, fn]) => ({ field, function: fn }));
-}
+export { buildNextFilter } from './normalizeConfig.js';
 
 function applySelectionPatch(
   binding: RecordSurfaceBinding,
@@ -220,13 +89,25 @@ function applyRecordArgPatch(
 
   if (isRecordObject(recordArg.page)) {
     const pageArg = recordArg.page;
-    if (typeof pageArg.size === 'number') {
-      nextConfig = { ...nextConfig, pageSize: Math.floor(pageArg.size) };
+    const rawSize =
+      typeof pageArg.size === 'number'
+        ? pageArg.size
+        : typeof pageArg.pageSize === 'number'
+          ? pageArg.pageSize
+          : undefined;
+    if (rawSize !== undefined) {
+      nextConfig = { ...nextConfig, pageSize: Math.floor(rawSize) };
       configChanged = true;
       needsApply = true;
     }
-    if (typeof pageArg.index === 'number') {
-      pageTarget = { index: Math.floor(pageArg.index) };
+    const rawIndex =
+      typeof pageArg.index === 'number'
+        ? pageArg.index
+        : typeof pageArg.page === 'number'
+          ? pageArg.page
+          : undefined;
+    if (rawIndex !== undefined) {
+      pageTarget = { index: Math.floor(rawIndex) };
     } else if (pageArg.cursor !== undefined) {
       pageTarget = {
         cursor: typeof pageArg.cursor === 'string' ? pageArg.cursor : null,
@@ -247,7 +128,7 @@ function applyRecordArgPatch(
       ...nextConfig,
       table: {
         ...nextConfig.table,
-        columns: patchColumns(
+        columns: patchRecordColumns(
           nextConfig.table.columns,
           recordArg.columns,
           validFields,
@@ -259,7 +140,10 @@ function applyRecordArgPatch(
   }
 
   if (Array.isArray(recordArg.summaries)) {
-    const summaries = patchSummaries(nextConfig.summaries, recordArg.summaries);
+    const summaries = patchRecordSummaries(
+      nextConfig.summaries,
+      recordArg.summaries,
+    );
     if (summaries.length > 0) {
       nextConfig = { ...nextConfig, summaries };
     } else {
@@ -297,6 +181,120 @@ function applyRecordArgPatch(
   };
 }
 
+function parseRecordSort(
+  rawSort: readonly unknown[],
+  fields: readonly FieldDefinition[],
+):
+  | { readonly ok: true; readonly sort: RecordSort[] }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  const sortableFields = fields
+    .filter(f => f.sortable === true)
+    .map(f => f.name);
+  const sortHint =
+    sortableFields.length > 0
+      ? `Set sort to [{ field: "<sortableField>", direction: "asc" | "desc" }] (sortable fields: ${formatBoundedList(sortableFields)}).`
+      : 'Set sort to [{ field: "<fieldName>", direction: "asc" | "desc" }].';
+  const extra = {
+    ...(sortableFields.length > 0 ? { sortableFields } : {}),
+    hint: sortHint,
+  };
+  const nextSort: RecordSort[] = [];
+  for (const item of rawSort) {
+    if (!isRecordObject(item) || typeof item.field !== 'string') {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Each sort entry must be an object { field, direction }.',
+          extra,
+        ),
+      };
+    }
+    const dir = normalizeSortDirection(item.direction);
+    if (!dir) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Invalid sort direction; expected "asc" or "desc".',
+          extra,
+        ),
+      };
+    }
+    nextSort.push({ field: item.field, direction: dir });
+  }
+  return { ok: true, sort: nextSort };
+}
+
+async function handleRecordDetailArg(
+  binding: RecordSurfaceBinding,
+  detailArg: Record<string, unknown>,
+): Promise<
+  | { readonly ok: true; readonly detail: ToolJsonObject }
+  | { readonly ok: false; readonly error: ToolJsonObject }
+> {
+  if (!binding.detail) {
+    return {
+      ok: false,
+      error: toolError(
+        'unsupported',
+        'This record surface does not expose a record detail drawer.',
+        {
+          hint: 'Read row fields from view_inspect(include: ["data"]) instead, or omit record.detail.',
+        },
+      ),
+    };
+  }
+  if (detailArg.action === 'close') {
+    binding.detail.close();
+    return { ok: true, detail: toToolJsonObject({ open: false, key: null }) };
+  }
+  if (detailArg.action === 'open') {
+    if (
+      typeof detailArg.rowKey !== 'string' &&
+      typeof detailArg.rowKey !== 'number'
+    ) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'record.detail.action="open" requires rowKey.',
+          {
+            hint: 'Pass rowKey copied from a row in view_inspect(include: ["data"]).',
+          },
+        ),
+      };
+    }
+    const opened = await binding.detail.open(detailArg.rowKey);
+    if (opened && !opened.ok) {
+      return {
+        ok: false,
+        error: toolError(
+          'failed',
+          opened.message ?? 'Failed to open record detail.',
+          {
+            hint: 'Verify rowKey exists in view_inspect(include: ["data"]) and retry.',
+          },
+        ),
+      };
+    }
+    return {
+      ok: true,
+      detail: toToolJsonObject({ open: true, key: detailArg.rowKey }),
+    };
+  }
+  return {
+    ok: false,
+    error: toolError(
+      'invalid_arguments',
+      `Invalid record.detail.action "${formatUnknownArg(detailArg.action)}".`,
+      {
+        hint: 'Set record.detail to { action: "open", rowKey } or { action: "close" }.',
+      },
+    ),
+  };
+}
+
 /** Handles `view_query` operations targeting a `RecordSurfaceBinding`. */
 export async function handleRecordQuery(
   binding: RecordSurfaceBinding,
@@ -315,14 +313,16 @@ export async function handleRecordQuery(
 
   const filterArg = isRecordObject(args.filter) ? args.filter : null;
   if (args.clearFilter === true || filterArg) {
+    const nextFilter = buildNextFilter(
+      nextConfig.filter,
+      args.clearFilter === true,
+      filterArg,
+      def.fields,
+    );
     nextConfig = {
       ...nextConfig,
-      filter: buildNextFilter(
-        nextConfig.filter,
-        args.clearFilter === true,
-        filterArg,
-        def.fields,
-      ),
+      filter: nextFilter,
+      ...(isSimpleTree(nextFilter) ? {} : { filterMode: 'advanced' }),
     };
     configChanged = true;
     needsApply = true;
@@ -331,9 +331,19 @@ export async function handleRecordQuery(
   if (args.search !== undefined) {
     const searchField = searchFieldOf(def.fields);
     if (!searchField) {
+      const stringFields = def.fields
+        .filter(field => field.kind === 'string')
+        .map(field => field.name);
       return toolError(
         'unsupported',
         `Definition "${def.id}" does not declare a search field.`,
+        {
+          ...(stringFields.length > 0 ? { stringFields } : {}),
+          hint:
+            stringFields.length > 0
+              ? `Use filter: { conditions: [{ field: "${stringFields[0]}", operator: "contains", value: "<text>" }] } instead (string fields: ${formatBoundedList(stringFields)}).`
+              : 'Use filter.conditions on declared filterable fields (inspect via view_inspect(include: ["schema"])) instead of search.',
+        },
       );
     }
     const text = typeof args.search === 'string' ? args.search : '';
@@ -346,19 +356,9 @@ export async function handleRecordQuery(
   }
 
   if (Array.isArray(args.sort)) {
-    const nextSort: RecordSort[] = [];
-    for (const item of args.sort) {
-      if (!isRecordObject(item) || typeof item.field !== 'string') continue;
-      const dir = normalizeSortDirection(item.direction);
-      if (!dir) {
-        return toolError(
-          'invalid_arguments',
-          'Invalid sort direction; expected "asc" or "desc".',
-        );
-      }
-      nextSort.push({ field: item.field, direction: dir });
-    }
-    nextConfig = { ...nextConfig, sort: nextSort };
+    const parsedSort = parseRecordSort(args.sort, def.fields);
+    if (!parsedSort.ok) return parsedSort.error;
+    nextConfig = { ...nextConfig, sort: parsedSort.sort };
     configChanged = true;
     needsApply = true;
   }
@@ -382,20 +382,25 @@ export async function handleRecordQuery(
     );
     const errors = issues.filter(found => found.severity === 'error');
     if (errors.length > 0) {
+      const issuePayloads = errors.map(found => {
+        const hint = validationIssueHint(found.code);
+        return {
+          severity: found.severity,
+          code: found.code,
+          path: found.path.join('.'),
+          params: found.params,
+          ...(hint ? { hint } : {}),
+        };
+      });
+      const topHint =
+        issuePayloads.find(i => i.hint)?.hint ??
+        'Inspect valid fields, operators, layouts, and pageSize via view_inspect(include: ["schema"]) before retrying.';
       return toolError(
         'validation_failed',
         'Record query configuration failed validation; current applied query was left unchanged.',
         {
-          issues: errors.map(found => {
-            const hint = validationIssueHint(found.code);
-            return {
-              severity: found.severity,
-              code: found.code,
-              path: found.path.join('.'),
-              params: found.params,
-              ...(hint ? { hint } : {}),
-            };
-          }),
+          issues: issuePayloads,
+          hint: topHint,
           hints: {
             validFields: def.fields.map(field => field.name),
             filterableFields: def.fields
@@ -432,40 +437,32 @@ export async function handleRecordQuery(
   }
 
   if (recordArg && isRecordObject(recordArg.selection)) {
+    const mode = recordArg.selection.mode;
+    if (
+      mode !== 'replace' &&
+      mode !== 'add' &&
+      mode !== 'remove' &&
+      mode !== 'clear'
+    ) {
+      return toolError(
+        'invalid_arguments',
+        `Invalid record.selection.mode "${formatUnknownArg(mode)}".`,
+        {
+          hint: 'Set record.selection.mode to "replace", "add", "remove", or "clear".',
+        },
+      );
+    }
     applySelectionPatch(binding, recordArg.selection);
   }
 
   let detailResult: ToolJsonObject | undefined;
   if (recordArg && isRecordObject(recordArg.detail)) {
-    const detailArg = recordArg.detail;
-    if (!binding.detail) {
-      return toolError(
-        'unsupported',
-        'This record surface does not expose a record detail drawer.',
-      );
-    }
-    if (detailArg.action === 'close') {
-      binding.detail.close();
-      detailResult = toToolJsonObject({ open: false, key: null });
-    } else if (detailArg.action === 'open') {
-      if (
-        typeof detailArg.rowKey !== 'string' &&
-        typeof detailArg.rowKey !== 'number'
-      ) {
-        return toolError(
-          'invalid_arguments',
-          'record.detail.action="open" requires rowKey.',
-        );
-      }
-      const opened = await binding.detail.open(detailArg.rowKey);
-      if (opened && !opened.ok) {
-        return toolError(
-          'failed',
-          opened.message ?? 'Failed to open record detail.',
-        );
-      }
-      detailResult = toToolJsonObject({ open: true, key: detailArg.rowKey });
-    }
+    const detailOutcome = await handleRecordDetailArg(
+      binding,
+      recordArg.detail,
+    );
+    if (!detailOutcome.ok) return detailOutcome.error;
+    detailResult = detailOutcome.detail;
   }
 
   const finalState = runtime.getSnapshot();

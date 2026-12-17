@@ -48,7 +48,13 @@ import {
   REDACTED_VALUE,
   redactRecordCells,
 } from './redact.js';
-import { resolveText, toolError, toToolJsonObject } from './text.js';
+import {
+  formatBoundedList,
+  formatUnknownArg,
+  resolveText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 function resolveOptionLabel(
@@ -99,9 +105,7 @@ function collectFieldDefinitions(
   for (const field of fields) {
     const qualified = prefix === '' ? field.name : `${prefix}.${field.name}`;
     out.set(qualified, { ...field, name: qualified });
-    if (field.elements) {
-      collectFieldDefinitions(field.elements, qualified, out);
-    }
+    if (field.elements) collectFieldDefinitions(field.elements, qualified, out);
   }
 }
 
@@ -121,12 +125,9 @@ function collectDerivedMetricRefs(
 
 function metricSourceFields(metric: AnalysisMetric): readonly string[] {
   const fields: string[] = [];
-  if ('field' in metric) {
-    fields.push(metric.field);
-  }
-  if ('orderBy' in metric && typeof metric.orderBy === 'string') {
+  if ('field' in metric) fields.push(metric.field);
+  if ('orderBy' in metric && typeof metric.orderBy === 'string')
     fields.push(metric.orderBy);
-  }
   if (
     metric.type !== AggregationMetricTypes.DERIVED &&
     'expression' in metric
@@ -146,11 +147,7 @@ function buildAnalysisExportFieldMaps(
 } {
   const allFields = new Map<string, FieldDefinition>();
   collectFieldDefinitions(defFields, '', allFields);
-  if (reachable) {
-    for (const [name, field] of reachable) {
-      allFields.set(name, field);
-    }
-  }
+  for (const [name, field] of reachable ?? []) allFields.set(name, field);
   const redactionMap = new Map<string, FieldDefinition>(allFields);
   const displayMap = new Map<string, FieldDefinition>(allFields);
   const findSensitiveSource = (
@@ -174,9 +171,7 @@ function buildAnalysisExportFieldMaps(
       if (sourceField) displayMap.set(group.alias, sourceField);
     }
     const sensitive = findSensitiveSource(groupFieldsOf(group));
-    if (sensitive) {
-      redactionMap.set(group.alias, sensitive);
-    }
+    if (sensitive) redactionMap.set(group.alias, sensitive);
   }
   for (const metric of config.metrics) {
     if (metric.type === AggregationMetricTypes.DERIVED) continue;
@@ -185,21 +180,18 @@ function buildAnalysisExportFieldMaps(
       if (sourceField) displayMap.set(metric.alias, sourceField);
     }
     const sensitive = findSensitiveSource(metricSourceFields(metric));
-    if (sensitive) {
-      redactionMap.set(metric.alias, sensitive);
-    }
+    if (sensitive) redactionMap.set(metric.alias, sensitive);
   }
   for (const metric of config.metrics) {
     if (metric.type !== AggregationMetricTypes.DERIVED) continue;
     const refs: string[] = [];
     collectDerivedMetricRefs(metric.expression, refs);
-    for (const ref of refs) {
-      const refField = redactionMap.get(ref);
-      if (refField && isSensitiveFieldDefinition(refField, ref)) {
-        redactionMap.set(metric.alias, refField);
-        break;
-      }
-    }
+    const refSensitive = refs
+      .map(ref => ({ ref, field: redactionMap.get(ref) }))
+      .find(
+        ({ ref, field }) => field && isSensitiveFieldDefinition(field, ref),
+      )?.field;
+    if (refSensitive) redactionMap.set(metric.alias, refSensitive);
   }
   return { redactionMap, displayMap };
 }
@@ -241,23 +233,46 @@ export async function handleExportCsv(
         : 5,
     ),
   );
-  const scope = exportArg?.scope === 'selected' ? 'selected' : 'all';
+  const rawScope = exportArg?.scope;
+  if (rawScope !== undefined && rawScope !== 'all' && rawScope !== 'selected') {
+    return toolError(
+      'invalid_arguments',
+      `Invalid export.scope "${formatUnknownArg(rawScope)}".`,
+      {
+        hint: 'Set export.scope to "all" or "selected".',
+      },
+    );
+  }
+  const scope = rawScope === 'selected' ? 'selected' : 'all';
 
   let dataRuntime: ViewRuntime<DataViewConfig> | null = null;
   if (entry.binding.kind === 'record' || entry.binding.kind === 'analysis') {
     dataRuntime = entry.binding.runtime;
   } else if (entry.binding.kind === 'dashboard' && panelId) {
     const child = entry.binding.runtime.panelRuntime(panelId);
-    if (child?.kind === 'record' || child?.kind === 'analysis') {
+    if (child?.kind === 'record' || child?.kind === 'analysis')
       dataRuntime = child;
-    }
   }
   if (!dataRuntime) {
+    const dashBinding =
+      entry.binding.kind === 'dashboard' ? entry.binding : null;
+    const availablePanels = dashBinding
+      ? dashBinding.runtime
+          .getSnapshot()
+          .draft.panels.filter(
+            p => dashBinding.runtime.panelRuntime(p.id) !== null,
+          )
+          .map(p => p.id)
+      : [];
     return toolError(
       'unsupported',
       'export_csv requires a record or analysis surface (or dashboard panelId).',
       {
-        hint: 'Pass targetId of a record/analysis surface, or pass panelId when targeting a dashboard surface.',
+        ...(availablePanels.length > 0 ? { availablePanels } : {}),
+        hint:
+          availablePanels.length > 0
+            ? `Pass panelId of an active dashboard data panel (${formatBoundedList(availablePanels)}) or target a record/analysis surface via targetId.`
+            : 'Pass targetId of a record/analysis surface, or pass panelId when targeting a dashboard surface.',
       },
     );
   }
@@ -296,11 +311,18 @@ export async function handleExportCsv(
       recordRuntime.definition.fields.map(field => [field.name, field]),
     );
     const redactedRows = rows.map(row => redactRecordCells(row, fieldsByName));
-    const warnings = truncated
-      ? [
-          `CSV export was capped at ${recordRuntime.limits.maxExportRows} rows; narrow filters to export all matching records.`,
-        ]
-      : undefined;
+    const warnings: string[] = [
+      ...(truncated
+        ? [
+            `CSV export was capped at ${recordRuntime.limits.maxExportRows} rows; narrow filters to export all matching records.`,
+          ]
+        : []),
+      ...(scope === 'selected' && rows.length === 0
+        ? [
+            'No rows are currently selected; pass export: { scope: "all" } or select rows via view_query first.',
+          ]
+        : []),
+    ];
     return toToolJsonObject({
       ok: true,
       action: 'export_csv',
@@ -320,7 +342,7 @@ export async function handleExportCsv(
         resolver,
         previewLines,
       ),
-      ...(warnings ? { warnings } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
   }
 
@@ -450,7 +472,6 @@ export async function handleOpenAdHoc(
     await entry.binding.explore.follow(config, title, []);
     return workbenchResponse();
   }
-
   if (showInWorkbench && entry?.binding.explore?.navigate) {
     entry.binding.explore.navigate({
       kind: 'unsaved',
@@ -461,7 +482,6 @@ export async function handleOpenAdHoc(
     });
     return workbenchResponse();
   }
-
   if (showInWorkbench && entry !== null && !sameDefinition) {
     return toolError(
       'definition_mismatch',
@@ -473,12 +493,7 @@ export async function handleOpenAdHoc(
       },
     );
   }
-
-  const runtime = engine.create(defId, {
-    title,
-    audience: 'personal',
-    config,
-  });
+  const runtime = engine.create(defId, { title, audience: 'personal', config });
   try {
     const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
     const settled = await waitForRuntimeQuery(
@@ -486,16 +501,12 @@ export async function handleOpenAdHoc(
       () => dataRuntime.apply(),
       { signal },
     );
+    const data = settled.result?.data;
     const insights =
-      settled.result?.data.kind === 'analysis'
-        ? extractChartInsights(settled.result.data.view.chart)
+      data?.kind === 'analysis'
+        ? extractChartInsights(data.view.chart)
         : undefined;
-    const rowCount =
-      settled.result?.data.kind === 'analysis'
-        ? settled.result.data.view.rows.length
-        : settled.result?.data.kind === 'record'
-          ? settled.result.data.view.rows.length
-          : 0;
+    const rowCount = data ? data.view.rows.length : 0;
     return toToolJsonObject({
       ok: true,
       action: 'open_ad_hoc',

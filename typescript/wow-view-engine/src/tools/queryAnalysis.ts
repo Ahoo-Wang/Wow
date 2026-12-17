@@ -36,12 +36,14 @@ import {
 import { movingWindow } from '../analysis/derived.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
-import { countLeaves } from '../filter/index.js';
+import { countLeaves, isSimpleTree } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { AnalysisSurfaceBinding } from './types.js';
+import { buildNextFilter } from './normalizeConfig.js';
 import { validationIssueHint } from './normalizeDateValue.js';
-import { buildNextFilter } from './queryRecord.js';
+import { normalizeFilterInput } from './normalizeFilter.js';
 import {
+  formatBoundedList,
   isRecordObject,
   normalizeSortDirection,
   toolError,
@@ -49,35 +51,51 @@ import {
 } from './text.js';
 import { waitForRuntimeQuery } from './wait.js';
 
+function hasAliasedObjects(
+  items: readonly unknown[],
+): items is readonly (AnalysisGroup | AnalysisMetric)[] {
+  return items.every(
+    item => isRecordObject(item) && typeof item.alias === 'string',
+  );
+}
+
 function mergeChartSpec(
   current: ChartSpec,
   groups: readonly AnalysisGroup[],
   metrics: readonly AnalysisMetric[],
   moments: ReadonlySet<string>,
   chartPatch: Record<string, unknown>,
+  canFit: boolean,
 ): ChartSpec {
   let next = current;
   if (typeof chartPatch.type === 'string') {
     const requested = chartPatch.type as ChartType;
-    next = switchChartType(next, requested);
+    next = CHART_TYPES.includes(requested)
+      ? switchChartType(next, requested)
+      : { ...next, type: requested };
   }
   if (isRecordObject(chartPatch.options)) {
     const family = CHART_FAMILY[next.type];
-    const existingFamily = (next as unknown as Record<string, unknown>)[family];
-    next = {
-      ...next,
-      [family]: {
-        ...(isRecordObject(existingFamily) ? existingFamily : {}),
-        ...chartPatch.options,
-      },
-    };
+    if (family) {
+      const existingFamily = (next as unknown as Record<string, unknown>)[
+        family
+      ];
+      next = {
+        ...next,
+        [family]: {
+          ...(isRecordObject(existingFamily) ? existingFamily : {}),
+          ...chartPatch.options,
+        },
+      };
+    }
   }
-  return fitChartSlots(next, groups, metrics, moments);
+  return canFit ? fitChartSlots(next, groups, metrics, moments) : next;
 }
 
 function patchAnalysisFields(
   current: AnalysisViewConfig,
   analysisArg: Record<string, unknown>,
+  def: AnalysisSurfaceBinding['runtime']['definition'],
 ):
   | {
       readonly ok: true;
@@ -91,9 +109,33 @@ function patchAnalysisFields(
   let questionChanged = false;
 
   if (Array.isArray(analysisArg.elements)) {
+    const preliminaryScope = def.analysis
+      ? analysisScope(def, def.analysis, {
+          elements: analysisArg.elements.filter(
+            (e: unknown): e is { path: string } =>
+              isRecordObject(e) && typeof e.path === 'string',
+          ),
+        })
+      : null;
+    const normalizedElements = analysisArg.elements.map(
+      (entry: unknown, idx) =>
+        isRecordObject(entry) &&
+        typeof entry.path === 'string' &&
+        entry.filter !== undefined
+          ? {
+              ...entry,
+              filter: normalizeFilterInput(
+                entry.filter,
+                preliminaryScope?.elements[idx]
+                  ? [...preliminaryScope.elements[idx].fields.values()]
+                  : [],
+              ),
+            }
+          : entry,
+    );
     nextConfig = {
       ...nextConfig,
-      elements: analysisArg.elements as AnalysisElement[],
+      elements: normalizedElements as AnalysisElement[],
     };
     configChanged = true;
     questionChanged = true;
@@ -106,10 +148,24 @@ function patchAnalysisFields(
     configChanged = true;
     questionChanged = true;
   }
-  if (Array.isArray(analysisArg.metrics) && analysisArg.metrics.length > 0) {
+  if (Array.isArray(analysisArg.metrics)) {
+    const metricScope = def.analysis
+      ? analysisScope(def, def.analysis, nextConfig)
+      : null;
+    const metricFields = metricScope
+      ? [...metricScope.fields.values()]
+      : def.fields;
+    const normalizedMetrics = analysisArg.metrics.map((entry: unknown) =>
+      isRecordObject(entry) && entry.filter !== undefined
+        ? { ...entry, filter: normalizeFilterInput(entry.filter, metricFields) }
+        : entry,
+    );
     nextConfig = {
       ...nextConfig,
-      metrics: analysisArg.metrics as [AnalysisMetric, ...AnalysisMetric[]],
+      metrics: normalizedMetrics as unknown as [
+        AnalysisMetric,
+        ...AnalysisMetric[],
+      ],
     };
     configChanged = true;
     questionChanged = true;
@@ -143,6 +199,9 @@ function patchAnalysisFields(
           error: toolError(
             'invalid_arguments',
             'Invalid top direction; expected "asc" or "desc".',
+            {
+              hint: 'Set analysis.top to { within: "<groupAlias>", metric: "<metricAlias>", count: <positiveInt>, direction: "asc" | "desc" }.',
+            },
           ),
         };
       }
@@ -206,31 +265,57 @@ export async function handleAnalysisQuery(
 
   const filterArg = isRecordObject(args.filter) ? args.filter : null;
   if (args.clearFilter === true || filterArg) {
+    const nextFilter = buildNextFilter(
+      nextConfig.filter,
+      args.clearFilter === true,
+      filterArg,
+      def.fields,
+    );
     nextConfig = {
       ...nextConfig,
-      filter: buildNextFilter(
-        nextConfig.filter,
-        args.clearFilter === true,
-        filterArg,
-        def.fields,
-      ),
+      filter: nextFilter,
+      ...(isSimpleTree(nextFilter) ? {} : { filterMode: 'advanced' }),
     };
     configChanged = true;
     questionChanged = true;
   }
 
   if (Array.isArray(args.sort)) {
+    const validAliases = [
+      ...nextConfig.groups.map(g => g.alias),
+      ...nextConfig.metrics.map(m => m.alias),
+    ];
+    const sortHint =
+      validAliases.length > 0
+        ? `Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }] (current aliases: ${formatBoundedList(validAliases)}).`
+        : 'Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }].';
     const nextSort: AnalysisSort[] = [];
     for (const item of args.sort) {
-      if (!isRecordObject(item) || typeof item.field !== 'string') continue;
-      const dir = normalizeSortDirection(item.direction);
+      const targetAlias = isRecordObject(item)
+        ? typeof item.field === 'string'
+          ? item.field
+          : typeof item.alias === 'string'
+            ? item.alias
+            : null
+        : null;
+      if (targetAlias === null) {
+        return toolError(
+          'invalid_arguments',
+          'Each sort entry must be an object { field, direction }.',
+          { hint: sortHint },
+        );
+      }
+      const dir = normalizeSortDirection(
+        (item as Record<string, unknown>).direction,
+      );
       if (!dir) {
         return toolError(
           'invalid_arguments',
           'Invalid sort direction; expected "asc" or "desc".',
+          { hint: sortHint },
         );
       }
-      nextSort.push({ alias: item.field, direction: dir });
+      nextSort.push({ alias: targetAlias, direction: dir });
     }
     nextConfig = { ...nextConfig, sort: nextSort };
     configChanged = true;
@@ -238,17 +323,21 @@ export async function handleAnalysisQuery(
   }
 
   if (analysisArg) {
-    const patched = patchAnalysisFields(nextConfig, analysisArg);
+    const patched = patchAnalysisFields(nextConfig, analysisArg, def);
     if (!patched.ok) return patched.error;
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;
     questionChanged = questionChanged || patched.questionChanged;
   }
 
+  const canInspectShape =
+    hasAliasedObjects(nextConfig.groups) &&
+    hasAliasedObjects(nextConfig.metrics);
   const scope = cap ? analysisScope(def, cap, nextConfig) : null;
-  const moments = scope
-    ? momentMetrics(nextConfig.metrics, scope.fields)
-    : new Set<string>();
+  const moments =
+    scope && canInspectShape
+      ? momentMetrics(nextConfig.metrics, scope.fields)
+      : new Set<string>();
 
   if (analysisArg && isRecordObject(analysisArg.chart)) {
     nextConfig = {
@@ -259,10 +348,11 @@ export async function handleAnalysisQuery(
         nextConfig.metrics,
         moments,
         analysisArg.chart,
+        canInspectShape,
       ),
     };
     configChanged = true;
-  } else if (questionChanged) {
+  } else if (questionChanged && canInspectShape) {
     nextConfig = {
       ...nextConfig,
       chart: fitChartSlots(
@@ -281,30 +371,42 @@ export async function handleAnalysisQuery(
     );
     const errors = issues.filter(found => found.severity === 'error');
     if (errors.length > 0) {
-      const fits = fitCharts({
-        groups: nextConfig.groups,
-        metrics: nextConfig.metrics,
-        moments,
-        chart: nextConfig.chart,
+      const fits = canInspectShape
+        ? fitCharts({
+            groups: nextConfig.groups,
+            metrics: nextConfig.metrics,
+            moments,
+            chart: nextConfig.chart,
+          })
+        : null;
+      const issuePayloads = errors.map(found => {
+        const hint = validationIssueHint(found.code);
+        return {
+          severity: found.severity,
+          code: found.code,
+          path: found.path.join('.'),
+          params: found.params,
+          ...(hint ? { hint } : {}),
+        };
       });
+      const recommendedChart = fits
+        ? (CHART_TYPES.find(type => fits[type].recommended === true) ?? null)
+        : null;
+      const compatibleCharts = fits
+        ? CHART_TYPES.filter(type => fits[type].available)
+        : [];
+      const topHint =
+        issuePayloads.find(i => i.hint)?.hint ??
+        'Inspect supported analysis fields, groups, metrics, and charts via view_inspect(include: ["schema"]).';
       return toolError(
         'validation_failed',
         'Analysis configuration failed validation; current applied query was left unchanged.',
         {
-          issues: errors.map(found => {
-            const hint = validationIssueHint(found.code);
-            return {
-              severity: found.severity,
-              code: found.code,
-              path: found.path.join('.'),
-              params: found.params,
-              ...(hint ? { hint } : {}),
-            };
-          }),
+          issues: issuePayloads,
+          hint: topHint,
           hints: {
-            recommendedChart:
-              CHART_TYPES.find(type => fits[type].recommended === true) ?? null,
-            compatibleCharts: CHART_TYPES.filter(type => fits[type].available),
+            recommendedChart,
+            compatibleCharts,
           },
         },
       );
