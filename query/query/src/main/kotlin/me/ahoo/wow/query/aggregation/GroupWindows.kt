@@ -156,14 +156,17 @@ internal class GroupWindows(
         }
         partitions(rows, window.within).forEach { partition ->
             val ordered = partition.sortedWith(comparator)
-            val frame = ArrayDeque<Double?>()
-            ordered.forEach { index ->
-                frame.addLast(rows[index].number(window.metric))
-                if (window.frame != null && frame.size > window.frame!!) frame.removeFirst()
-                val present = frame.filterNotNull()
-                result[index] = when (window.function) {
-                    RunningFunction.SUM -> present.sumOrNull()
-                    RunningFunction.AVG -> present.averageOrNull()
+            val frame = window.frame
+            if (frame == null || frame >= ordered.size) {
+                var acc = RunningAccumulator.EMPTY
+                ordered.forEach { index ->
+                    acc += RunningAccumulator.of(rows[index].number(window.metric))
+                    result[index] = acc.value(window.function)
+                }
+            } else {
+                val sliding = SlidingWindow(frame)
+                ordered.forEach { index ->
+                    result[index] = sliding.push(rows[index].number(window.metric)).value(window.function)
                 }
             }
         }
@@ -191,13 +194,87 @@ internal class GroupWindows(
 private fun List<Double>.sumOrNull(): Double? = takeIf { it.isNotEmpty() }?.sum()
 
 /**
- * The mean of these finite values, `null` for none. A mean of finite values is finite, so when their sum leaves the
- * double range the mean is summed from each value's share instead.
+ * Associative fold of non-null numeric values over a running window frame: [count] of present values, their direct
+ * [sum], and their finite [mean]. When [sum] leaves the double range, [mean] combines sub-frame means with sign-aware
+ * weights so moving averages of values near [Double.MAX_VALUE] stay finite while [RunningFunction.SUM] still surfaces
+ * overflow.
  */
-private fun List<Double>.averageOrNull(): Double? {
-    if (isEmpty()) return null
-    val sum = sum()
-    return if (sum.isFinite()) sum / size else sumOf { it / size }
+private class RunningAccumulator(val count: Int, val sum: Double, val mean: Double) {
+    fun value(function: RunningFunction): Double? = if (count == 0) {
+        null
+    } else {
+        when (function) {
+            RunningFunction.SUM -> sum
+            RunningFunction.AVG -> mean
+        }
+    }
+
+    operator fun plus(other: RunningAccumulator): RunningAccumulator {
+        if (count == 0) return other
+        if (other.count == 0) return this
+        val total = count + other.count
+        val combinedSum = sum + other.sum
+        val combinedMean = if (combinedSum.isFinite()) {
+            combinedSum / total
+        } else {
+            mergeMeans(mean, count, other.mean, other.count, total)
+        }
+        return RunningAccumulator(total, combinedSum, combinedMean)
+    }
+
+    companion object {
+        val EMPTY = RunningAccumulator(0, 0.0, 0.0)
+
+        fun of(value: Double?): RunningAccumulator =
+            if (value == null) EMPTY else RunningAccumulator(1, value, value)
+
+        private fun mergeMeans(
+            leftMean: Double,
+            leftCount: Int,
+            rightMean: Double,
+            rightCount: Int,
+            total: Int,
+        ): Double = if ((leftMean >= 0.0) == (rightMean >= 0.0)) {
+            leftMean + (rightMean - leftMean) * (rightCount.toDouble() / total)
+        } else {
+            leftMean * (leftCount.toDouble() / total) + rightMean * (rightCount.toDouble() / total)
+        }
+    }
+}
+
+/**
+ * Fixed-capacity sliding window backed by a two-stack monoid queue: each [push] runs in amortized O(1) time without
+ * subtraction, avoiding floating-point cancellation drift and overflow poisoning when large values leave the frame.
+ * Null values occupy a frame slot (evicting older slots) while contributing [RunningAccumulator.EMPTY].
+ */
+private class SlidingWindow(private val capacity: Int) {
+    private val incoming = ArrayList<RunningAccumulator>(capacity)
+    private val outgoing = ArrayList<RunningAccumulator>(capacity)
+    private var incomingFold = RunningAccumulator.EMPTY
+
+    fun push(value: Double?): RunningAccumulator {
+        if (incoming.size + outgoing.size == capacity) {
+            evict()
+        }
+        val item = RunningAccumulator.of(value)
+        incoming.add(item)
+        incomingFold += item
+        val front = if (outgoing.isEmpty()) RunningAccumulator.EMPTY else outgoing[outgoing.lastIndex]
+        return front + incomingFold
+    }
+
+    private fun evict() {
+        if (outgoing.isEmpty()) {
+            var suffix = RunningAccumulator.EMPTY
+            for (index in incoming.lastIndex downTo 0) {
+                suffix = incoming[index] + suffix
+                outgoing.add(suffix)
+            }
+            incoming.clear()
+            incomingFold = RunningAccumulator.EMPTY
+        }
+        outgoing.removeAt(outgoing.lastIndex)
+    }
 }
 
 private fun ObjectNode.number(metric: String): Double? = get(metric)?.takeIf(JsonNode::isNumber)?.doubleValue()
