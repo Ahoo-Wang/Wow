@@ -275,9 +275,9 @@ describe('ToolSurfaceScope & useScopedToolRegistry (#9712)', () => {
         expect(
           registry.getSnapshot().surfaces.map(entry => entry.targetId),
         ).toEqual(['orders-tab-a']);
-        expect(
-          registry.getSnapshot().forms.map(entry => entry.formId),
-        ).toEqual(['form-tab-a']);
+        expect(registry.getSnapshot().forms.map(entry => entry.formId)).toEqual(
+          ['form-tab-a'],
+        );
       });
 
       fireEvent.click(screen.getByTestId('tab-a'));
@@ -288,14 +288,18 @@ describe('ToolSurfaceScope & useScopedToolRegistry (#9712)', () => {
         { signal: new AbortController().signal },
       )) as Record<string, unknown>;
       expect(inspectViewA.ok).toBe(true);
-      expect(inspectViewA.targetId).toBe('orders-tab-a');
+      expect((inspectViewA.target as Record<string, unknown>).targetId).toBe(
+        'orders-tab-a',
+      );
 
       const inspectFormA = (await formInspect.execute(
         {},
         { signal: new AbortController().signal },
       )) as Record<string, unknown>;
       expect(inspectFormA.ok).toBe(true);
-      expect(inspectFormA.formId).toBe('form-tab-a');
+      expect((inspectFormA.form as Record<string, unknown>).formId).toBe(
+        'form-tab-a',
+      );
 
       // Switch to Tab B: Tab A unregisters cleanly while staying mounted.
       rerender(<MultiTabApp activeTab="b" />);
@@ -304,9 +308,9 @@ describe('ToolSurfaceScope & useScopedToolRegistry (#9712)', () => {
         expect(
           registry.getSnapshot().surfaces.map(entry => entry.targetId),
         ).toEqual(['orders-tab-b']);
-        expect(
-          registry.getSnapshot().forms.map(entry => entry.formId),
-        ).toEqual(['form-tab-b']);
+        expect(registry.getSnapshot().forms.map(entry => entry.formId)).toEqual(
+          ['form-tab-b'],
+        );
       });
       expect(screen.getByTestId('tab-a').textContent).toBe('a:1');
 
@@ -315,14 +319,18 @@ describe('ToolSurfaceScope & useScopedToolRegistry (#9712)', () => {
         { signal: new AbortController().signal },
       )) as Record<string, unknown>;
       expect(inspectViewB.ok).toBe(true);
-      expect(inspectViewB.targetId).toBe('orders-tab-b');
+      expect((inspectViewB.target as Record<string, unknown>).targetId).toBe(
+        'orders-tab-b',
+      );
 
       const inspectFormB = (await formInspect.execute(
         {},
         { signal: new AbortController().signal },
       )) as Record<string, unknown>;
       expect(inspectFormB.ok).toBe(true);
-      expect(inspectFormB.formId).toBe('form-tab-b');
+      expect((inspectFormB.form as Record<string, unknown>).formId).toBe(
+        'form-tab-b',
+      );
 
       unmount();
     } finally {
