@@ -161,7 +161,7 @@ class Kernel(
         StateSourcing(boundedLog, codec, observer, snapshots, snapshotTailReaders, options.snapshotLoadTimeout)
 
     /** The reads of a committed state at a version or a time, and of its history. */
-    private val history = StateHistory(source, boundedLog, codec)
+    internal val history = StateHistory(source, boundedLog, codec)
 
     /** The append of a decided stream, and what its outcome means for the command. */
     private val appends = Appends(boundedLog, observer)

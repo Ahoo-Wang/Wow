@@ -19,12 +19,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.replay
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
@@ -40,7 +41,6 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -293,12 +293,10 @@ class AccessWalking(
         model: AggregateModel<*>,
         ref: AggregateRef,
         cause: ObservedEvent.AccessStamped.Cause,
-    ): Stamped? = stampCurrent(model, ref, cause, walked = false, snapshots) { log ->
-        gate.replay(ref) { log.read(ref).toList() }
-    }
+    ): Stamped? = stampCurrent(model, ref, cause, walked = false, snapshots)
 
     /**
-     * [stampCurrent], reading [ref]'s whole history from its log with [history], its snapshot rewritten through
+     * [stampCurrent], streaming [ref]'s whole history from its log under [gate], its snapshot rewritten through
      * [rewrites]; a failure of its replay [walked] is the walk's to skip ([replaying]), else thrown as it is, the
      * follower's to classify. When [targetStamps] is given (a walk page), stamps for [targets] are appended there so
      * the page flushes them together through [AccessStamps.stampAllIn] (#8916).
@@ -310,19 +308,17 @@ class AccessWalking(
         walked: Boolean,
         rewrites: AccessSnapshots,
         targetStamps: MutableList<AccessStamp>? = null,
-        history: suspend (EventLog) -> List<EventStreamRecord>,
     ): Stamped? {
         val log = logOf(ref.type) ?: return null
         val stamps = log as? AccessStamps ?: return null
         val started = time.markNow()
-        val streams = history(log)
-        val replay = {
-            kernel.replay(model, ref, streams)?.let {
-                AccessValues.ofStream(kernel.accessOf(model, it.state), it.scope) to it
-            }
+        val fold: (() -> CachedState) -> CachedState = if (walked) ({ replaying(ref, it) }) else ({ it() })
+        val replayed = gate.replay(ref) { kernel.replay(model, ref, log.read(ref), fold) } ?: return null
+        val deriveAccess = {
+            AccessValues.ofStream(kernel.accessOf(model, replayed.state.state), replayed.state.scope)
         }
-        val (access, state) = (if (walked) replaying(ref, replay) else replay()) ?: return null
-        val head = streams.last().version
+        val access = if (walked) replaying(ref, deriveAccess) else deriveAccess()
+        val head = replayed.last.version
         onRefStamped.forEach { it(ref) }
         val written = stamps.stampIn(ref, access, head, 1, head + 1, options.stampBatch)
         val stamp = AccessStamp(ref, access, head, 1, head + 1)
@@ -331,7 +327,7 @@ class AccessWalking(
         } else {
             targets[ref.type]?.forEach { it.stampAllIn(listOf(stamp), options.stampBatch) }
         }
-        rewrites.rewrite(ref, streams, state)
+        rewrites.rewrite(ref, replayed)
         val millis = started.elapsedNow().inWholeMilliseconds
         observer.observed(ObservedEvent.AccessStamped(ref.type, cause, written, millis))
         return Stamped(head, access)
@@ -529,9 +525,7 @@ class AccessWalking(
         rewrites: AccessSnapshots = snapshots,
         targetStamps: MutableList<AccessStamp>? = null,
     ) {
-        stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.WALK, walked = true, rewrites, targetStamps) { log ->
-            gate.replay(ref) { log.read(ref).toList() }
-        }
+        stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.WALK, walked = true, rewrites, targetStamps)
     }
 
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */

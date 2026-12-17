@@ -207,6 +207,9 @@ internal class RequestCheck(
     fun derived(loaded: CachedState, tail: AggregateTail): CachedState =
         loaded.also { it.requests = RecentRequests.of(recentRequests, tail) }
 
+    /** Empty recent-request ring populated incrementally during a streaming replay; null when [recentRequests] is 0. */
+    fun emptyRecent(): RecentRequests? = RecentRequests.empty(recentRequests)
+
     /** Caches [evolved], the state [stream] committed, its recent requests holding the request now. */
     fun committed(stream: EventStreamRecord, evolved: CachedState) {
         if (caching) {

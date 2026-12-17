@@ -90,8 +90,8 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             val log = walkedAsWritten()
             val raised = upperCased(revision = 2)
             val rewritten = ArrayList<Pair<AggregateRef, Map<String, Any?>>>()
-            val snapshots = AccessSnapshots { ref, _, state ->
-                rewritten += ref to Kernel(log).accessOf(raised, state.state)
+            val snapshots = AccessSnapshots { ref, history ->
+                rewritten += ref to Kernel(log).accessOf(raised, history.state.state)
             }
             node(log, raised, snapshots = snapshots).maintain()
             log.walk(type)!!.let {

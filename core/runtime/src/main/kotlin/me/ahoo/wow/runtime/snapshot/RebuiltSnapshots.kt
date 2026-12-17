@@ -13,15 +13,14 @@
 
 package me.ahoo.wow.runtime.snapshot
 
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.ReplayedHistory
+import me.ahoo.wow.kernel.replay
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 
 /**
@@ -34,20 +33,19 @@ internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: E
      * of [ref]. Fails as unreplayable when the log holds streams whose history is not contiguous or cannot be replayed.
      */
     suspend fun recordOf(model: AggregateModel<*>, ref: AggregateRef): SnapshotRecord? {
-        val streams = log.read(ref).toList()
-        val state = replaying(ref) { kernel.replay(model, ref, streams) } ?: return null
-        return recordOf(model, ref, streams, state)
+        val replayed = kernel.replay(model, ref, log.read(ref)) { replaying(ref, it) } ?: return null
+        return recordOf(model, ref, replayed)
     }
 
-    /** The snapshot of [ref] from [streams], its whole log, replayed as [state]; with no store, so a [replaying]. */
+    /** The snapshot of [ref] from [history], its whole log streamed and replayed; with no store, so a [replaying]. */
     fun recordOf(
         model: AggregateModel<*>,
         ref: AggregateRef,
-        streams: List<EventStreamRecord>,
-        state: CachedState,
+        history: ReplayedHistory,
     ): SnapshotRecord = replaying(ref) {
-        val first = streams.first()
-        val last = streams.last()
+        val state = history.state
+        val first = history.first
+        val last = history.last
         codec.snapshotOf(
             model,
             ref,

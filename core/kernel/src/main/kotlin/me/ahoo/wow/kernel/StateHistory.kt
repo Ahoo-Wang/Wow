@@ -14,7 +14,9 @@
 package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -82,6 +84,26 @@ internal class StateHistory(
             return null
         }
         return source.replay(model, CachedState(model.initialState(ref), 0), streams)
+    }
+
+    suspend fun <S : Any> replay(
+        model: AggregateModel<S>,
+        ref: AggregateRef,
+        streams: Flow<EventStreamRecord>,
+        fold: (() -> CachedState) -> CachedState,
+    ): ReplayedHistory? {
+        require(ref.type == model.type) { "$ref is not a ${model.type}." }
+        var current: CachedState? = null
+        var first: EventStreamRecord? = null
+        var last: EventStreamRecord? = null
+        streams.collect { stream ->
+            val base = current ?: fold { CachedState(model.initialState(ref), 0) }
+            val next = fold { source.evolve(model, base, stream) }
+            if (first == null) first = stream
+            last = stream
+            current = next
+        }
+        return first?.let { ReplayedHistory(checkNotNull(current), it, checkNotNull(last)) }
     }
 
     fun <S : Any> replayed(
@@ -196,3 +218,27 @@ internal class StateHistory(
 }
 
 private val logger = KotlinLogging.logger(Kernel::class.java.name)
+
+/**
+ * The committed [state] of an aggregate replayed from its log as a stream, together with its [first] and [last]
+ * committed streams — everything a snapshot rebuild or access walk needs without retaining the full history in memory.
+ */
+@InternalWowApi
+class ReplayedHistory(
+    val state: CachedState,
+    val first: EventStreamRecord,
+    val last: EventStreamRecord,
+)
+
+/**
+ * Replays [streams] of [ref] from version 1 as they arrive, never materializing the whole history; null when [streams]
+ * emits nothing. Each state initialization and evolve runs inside [fold] so callers can classify replay failures
+ * separately from store read failures thrown while pulling [streams].
+ */
+@InternalWowApi
+suspend fun <S : Any> Kernel.replay(
+    model: AggregateModel<S>,
+    ref: AggregateRef,
+    streams: Flow<EventStreamRecord>,
+    fold: (() -> CachedState) -> CachedState = { it() },
+): ReplayedHistory? = history.replay(model, ref, streams, fold)

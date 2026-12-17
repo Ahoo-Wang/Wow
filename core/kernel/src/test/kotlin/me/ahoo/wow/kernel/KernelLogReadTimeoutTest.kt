@@ -457,14 +457,14 @@ class KernelLogReadTimeoutTest {
         }
         val reads = SnapshotTailReads(backing, { reader }, observer, timeout = 1.seconds)
         val tolerant = kernel(backing).tolerant(InMemorySnapshotStore())
-        reads.read(ref, tolerant, 0).snapshot.assert().isNotNull()
+        reads.read(ref, tolerant, 0)?.snapshot.assert().isNotNull()
         mode = "miss"
-        reads.read(ref, tolerant, 0).snapshot.assert().isNull()
+        reads.read(ref, tolerant, 0)?.snapshot.assert().isNull()
         mode = "timeout"
-        reads.read(ref, tolerant, 0).snapshot.assert().isNull()
+        reads.read(ref, tolerant, 0).assert().isNull()
         mode = "fail"
         // Falls back to apart (tolerant.load records MISS after the reader's FAILED).
-        reads.read(ref, tolerant, 0).snapshot.assert().isNull()
+        reads.read(ref, tolerant, 0).assert().isNull()
 
         loadedEvents.map { it.outcome }.assert().containsExactly(
             Outcome.HIT,

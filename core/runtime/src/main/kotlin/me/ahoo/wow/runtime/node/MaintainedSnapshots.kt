@@ -15,21 +15,20 @@ package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.kernel.CachedState
+import me.ahoo.wow.kernel.ReplayedHistory
 import me.ahoo.wow.runtime.access.AccessSnapshots
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
-import me.ahoo.wow.spi.log.EventStreamRecord
 
 /**
  * The access walk's snapshots, rebuilt by the context's snapshot maintenance: one aggregate's as a page of one, a walk's
  * page as one page of the maintenance's rebuilds ([SnapshotMaintenance.page]).
  */
 internal class MaintainedSnapshots(private val maintenance: SnapshotMaintenance) : AccessSnapshots {
-    override suspend fun rewrite(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) =
-        maintenance.rebuild(ref, streams, state)
+    override suspend fun rewrite(ref: AggregateRef, history: ReplayedHistory) =
+        maintenance.rebuild(ref, history)
 
     override suspend fun page(type: AggregateType, walk: suspend (AccessSnapshots) -> Unit) =
         maintenance.page(type) { rebuild ->
-            walk(AccessSnapshots { ref, streams, state -> rebuild(ref, streams, state) })
+            walk(AccessSnapshots { ref, history -> rebuild(ref, history) })
         }
 }
