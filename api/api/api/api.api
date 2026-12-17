@@ -963,8 +963,14 @@ public final class me/ahoo/wow/api/decide/ReservationTenancy : java/lang/Enum {
 }
 
 public abstract interface class me/ahoo/wow/api/id/Ids {
+	public static final field Companion Lme/ahoo/wow/api/id/Ids$Companion;
+	public fun deterministic (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;
 	public abstract fun next ()Ljava/lang/String;
 	public abstract fun next (Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/id/Ids$Companion {
+	public final fun deterministic (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/index/QueryIndexes {

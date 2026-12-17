@@ -366,9 +366,9 @@ internal class SagaDerivation(
         "${executionId.subscription} sends ${body.javaClass.name} to $ref, an aggregate whose id it drew from " +
             "SagaContext.ids in this handling: handling the commit again draws another id, so the command would be " +
             "another request to another aggregate each time. Name the target by an id computed from what is handled " +
-            "(the source aggregate's id, a business key of the event), or derive the creation without an id and send " +
-            "the commands that follow it from the @OnCommitted handler of its receipt, which names the aggregate it " +
-            "created."
+            "(the source aggregate's id, a business key of the event, or SagaContext.ids.deterministic), or derive the " +
+            "creation without an id and send the commands that follow it from the @OnCommitted handler of its receipt, " +
+            "which names the aggregate it created."
 
     fun cancel(key: String, target: AggregateRef) {
         val body = CancelSchedule(key)

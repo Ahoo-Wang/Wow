@@ -20,7 +20,13 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.id.Ids
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.StateEvent
@@ -90,6 +96,7 @@ class SagaDrawnIdsTest {
             "OrderSaga.onOrderPaid",
             CreateShipment::class.java.name,
             "SagaContext.ids",
+            "SagaContext.ids.deterministic",
             "@OnCommitted",
             "an id computed from what is handled",
         )
@@ -171,4 +178,56 @@ class SagaDrawnIdsTest {
 
         saga().derive(CommandRequest.to(shipment.ref("acme", drawn), Dispatch("o-1"))).ref.id.assert().isEqualTo(drawn)
     }
+
+    @Test
+    fun `a deterministic business-key id from SagaContext ids should be accepted as a target for derive, schedule, cancel, call and receipts`(): Unit =
+        runBlocking {
+            val calledCommands = mutableListOf<Command<*>>()
+            val context = ExecutionSagaContext(
+                execution,
+                event,
+                IdGenerators.DEFAULT,
+                CommandTypes.SIMPLE_NAMES,
+                calls = CommandCalls { command ->
+                    calledCommands += command
+                    CommandResult.succeeded(
+                        commandId = command.id,
+                        requestId = command.requestId,
+                        correlationId = "root",
+                        ref = command.ref,
+                        hop = Hop.committed(shipment.context),
+                        function = FunctionInfo(FunctionKind.COMMAND, shipment.context, shipment.name, "Dispatch"),
+                        version = 1,
+                        signalTime = 1L,
+                    )
+                },
+            )
+            // Drawing a random id in the same handling must not affect deterministic targets.
+            val drawn = context.ids.next(shipment)
+            val targetId = context.ids.deterministic(shipment, "o-1", "wh-1")
+            targetId.assert().isEqualTo(Ids.deterministic(shipment, "o-1", "wh-1"))
+
+            val ref = shipment.ref("acme", targetId)
+            val derived = context.derive(CommandRequest.to(ref, CreateShipment("o-1")))
+            derived.ref.assert().isEqualTo(ref)
+
+            context.schedule("remind", ScheduleRule.after(5.minutes), CommandRequest.to(ref, Dispatch("o-1")))
+            context.cancelSchedule("remind", ref)
+            context.takeRecorded().assert().hasSize(2)
+
+            val result = context.call(CommandRequest.to(ref, Dispatch("o-1")))
+            result.ref.assert().isEqualTo(ref)
+            calledCommands.single().ref.assert().isEqualTo(ref)
+
+            // The non-deterministic id drawn in the same handling is still refused.
+            assertThrows<Misuse.Argument> {
+                context.derive(CommandRequest.to(shipment.ref("acme", drawn), Dispatch("o-1")))
+            }
+
+            // Receipt handlers accept deterministic business-key targets as well.
+            val receiptContext = receipt()
+            val receiptTarget = shipment.ref("acme", receiptContext.ids.deterministic(shipment, "o-1", "comp"))
+            val receiptCommand = receiptContext.derive(CommandRequest.to(receiptTarget, Dispatch("o-1")))
+            receiptCommand.ref.assert().isEqualTo(receiptTarget)
+        }
 }
