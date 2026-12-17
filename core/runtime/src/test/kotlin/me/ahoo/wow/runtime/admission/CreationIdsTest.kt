@@ -158,9 +158,18 @@ class CreationIdsTest {
     private inner class Claims(val log: InMemoryEventLog = InMemoryEventLog(partitions = PARTITIONS)) :
         CommittedRequests {
         val held = ConcurrentHashMap<String, CreationClaim>()
+        val partitionLookups = mutableListOf<Pair<AggregateRef, String>>()
+        val typeLookups = mutableListOf<String>()
 
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
-            log.findByRequestId(type, tenantId, requestId)
+        override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
+            partitionLookups += ref to requestId
+            return log.findByRequestId(ref, requestId)
+        }
+
+        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
+            typeLookups += requestId
+            return log.findByRequestId(type, tenantId, requestId)
+        }
 
         override suspend fun claim(
             type: AggregateType,
@@ -247,18 +256,119 @@ class CreationIdsTest {
         }
 
     @Test
-    fun `a generator that aims gives every attempt of a request an id in its partition, and nothing is claimed`(): Unit =
+    fun `a generator that aims gives every attempt of a request an id in its slot, uses single-partition lookup, and claims nothing`(): Unit =
         runBlocking {
             val claims = Claims()
             val creations = CreationIds(IdGenerators.DEFAULT, claims)
+            val slot = Partitioner.slotOfRequest(type, "t", "r-1")
             val partition = Partitioner.partitionOfRequest(type, "t", "r-1", PARTITIONS)
             val attempts = (1..8).map { checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))) }
             attempts.toSet().assert().hasSize(8)
-            attempts.forEach { claims.partitionOf(type.ref("t", it)).assert().isEqualTo(partition) }
+            attempts.forEach { id ->
+                val ref = type.ref("t", id)
+                Partitioner.slotOf(ref).assert().isEqualTo(slot)
+                claims.partitionOf(ref).assert().isEqualTo(partition)
+                // Aiming at the full 12-bit slot preserves partition agreement across online 2x splits (64 -> 4096).
+                listOf(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096).forEach { count ->
+                    Partitioner.partitionOf(ref, count).assert()
+                        .describedAs("id $id at P=$count")
+                        .isEqualTo(Partitioner.partitionOfRequest(type, "t", "r-1", count))
+                }
+            }
             // A caller of another scope is aimed there too: the request key meets it, as besides gives it.
             val stranger = checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob")))
+            Partitioner.slotOf(type.ref("t", stranger)).assert().isEqualTo(slot)
             claims.partitionOf(type.ref("t", stranger)).assert().isEqualTo(partition)
             claims.held.assert().isEmpty()
+            // Every lookup used the single-partition 2-arg path; never the cross-partition 3-arg scatter-gather.
+            claims.typeLookups.assert().isEmpty()
+            claims.partitionLookups.assert().hasSize(9)
+            claims.partitionLookups.forEach { (ref, requestId) ->
+                requestId.assert().isEqualTo("r-1")
+                Partitioner.slotOf(ref).assert().isEqualTo(slot)
+            }
+        }
+
+    @Test
+    fun `a generator that aims reuses a committed id and refuses a voided request via single-partition lookup`(): Unit =
+        runBlocking {
+            val claims = Claims()
+            val creations = CreationIds(IdGenerators.DEFAULT, claims)
+            val aimed = checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1")))
+            committedIn(claims.log, aimed, Scope("alice", "s-1"))
+            checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))).assert().isEqualTo(aimed)
+            claims.typeLookups.assert().isEmpty()
+            claims.partitionLookups.assert().hasSize(2)
+
+            claims.log.voidRequest(type.ref("t", aimed), "r-void")
+            creations.idOf(type, "t", "r-void", Scope("alice", "s-1")).assert().isNull()
+            claims.typeLookups.assert().isEmpty()
+            claims.partitionLookups.assert().hasSize(3)
+        }
+
+    @Test
+    fun `a custom generator that only aims at the log's partition count falls back from SLOTS and still uses single-partition lookup`(): Unit =
+        runBlocking {
+            val claims = Claims()
+            val seenCounts = mutableListOf<Int>()
+            val smallOnly = object : AggregateIdGenerator {
+                override fun next(type: AggregateType): String = error("should not draw")
+
+                override fun nextIn(type: AggregateType, tenantId: String, partition: Int, partitions: Int): String? {
+                    seenCounts += partitions
+                    return if (partitions <= PARTITIONS) {
+                        AggregateIdGenerator.UUID_V7.nextIn(type, tenantId, partition, partitions)
+                    } else {
+                        null
+                    }
+                }
+            }
+            val creations = CreationIds(IdGenerators(aggregates = smallOnly), claims)
+            val id = checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice")))
+            seenCounts.assert().containsExactly(Partitioner.SLOTS, PARTITIONS)
+            claims.partitionOf(type.ref("t", id)).assert()
+                .isEqualTo(Partitioner.partitionOfRequest(type, "t", "r-1", PARTITIONS))
+            claims.typeLookups.assert().isEmpty()
+            claims.partitionLookups.assert().hasSize(1)
+            claims.held.assert().isEmpty()
+        }
+
+    @Test
+    fun `a non-aiming generator at SLOTS partitions asks nextIn once before falling back to type lookup and claim`(): Unit =
+        runBlocking {
+            var nextInCalls = 0
+            val nonAiming = object : AggregateIdGenerator {
+                override fun next(type: AggregateType): String = "order-fixed"
+
+                override fun nextIn(type: AggregateType, tenantId: String, partition: Int, partitions: Int): String? {
+                    nextInCalls++
+                    return null
+                }
+            }
+            val committed = object : CommittedRequests {
+                val typeLookups = mutableListOf<String>()
+                val partitionLookups = mutableListOf<String>()
+
+                override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? =
+                    null.also { partitionLookups += requestId }
+
+                override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
+                    null.also { typeLookups += requestId }
+
+                override suspend fun claim(
+                    type: AggregateType,
+                    tenantId: String,
+                    requestId: String,
+                    claim: CreationClaim,
+                ): CreationClaim = claim
+
+                override fun partitions(type: AggregateType): Int = Partitioner.SLOTS
+            }
+            val creations = CreationIds(IdGenerators(aggregates = nonAiming), committed)
+            checkNotNull(creations.idOf(type, "t", "r-1")).assert().isEqualTo("order-fixed")
+            nextInCalls.assert().isEqualTo(1)
+            committed.partitionLookups.assert().isEmpty()
+            committed.typeLookups.assert().containsExactly("r-1")
         }
 
     @Test
@@ -296,9 +406,11 @@ class CreationIdsTest {
         val unserved = AggregateType("elsewhere", "order")
         val committed = CommittedRequests.of { if (it == type) log else null }
         committed.find(type, "t", "r-1").assert().isNull()
+        committed.find(type.ref("t", "o-1"), "r-1").assert().isNull()
         committed.claim(type, "t", "r-1", claim).assert().isSameAs(claim)
         committed.partitions(type).assert().isEqualTo(PARTITIONS)
         committed.find(unserved, "t", "r-1").assert().isNull()
+        committed.find(unserved.ref("t", "o-1"), "r-1").assert().isNull()
         committed.claim(unserved, "t", "r-1", claim).assert().isSameAs(claim)
         committed.partitions(unserved).assert().isEqualTo(1)
     }
@@ -306,6 +418,7 @@ class CreationIdsTest {
     @Test
     fun `without committed requests every creation draws a new id`(): Unit = runBlocking {
         CommittedRequests.NONE.find(type, "t", "r-1").assert().isNull()
+        CommittedRequests.NONE.find(type.ref("t", "o-1"), "r-1").assert().isNull()
         val claim = CreationClaim.of("fresh", Scope.NONE)
         CommittedRequests.NONE.claim(type, "t", "r-1", claim).assert().isSameAs(claim)
         CommittedRequests.NONE.partitions(type).assert().isEqualTo(1)

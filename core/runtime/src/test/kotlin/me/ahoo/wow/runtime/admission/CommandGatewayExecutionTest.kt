@@ -203,6 +203,11 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
     fun `a store unavailable at admission refuses the request as retryable, before it runs (F2)`(): Unit = runBlocking {
         val committed = CommittedRequests.of(
             object : EventLog by log {
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                    throw StorageUnavailableException(
+                        "The Elasticsearch index [shop-internal] has no active primary shard yet",
+                    )
+
                 override suspend fun findByRequestId(
                     type: AggregateType,
                     tenantId: String,

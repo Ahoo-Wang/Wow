@@ -216,6 +216,44 @@ class ThirdPartyStoreTest {
     }
 
     @Test
+    fun `a provider whose availability depends on its wow type options is discovered by wow backend auto and named selection`() {
+        val endpoints = ProviderOption.string("endpoints", "the remote endpoints.")
+        val optionBacked = object : AcmeStoreProvider("urda") {
+            override val options: List<ProviderOption<*>> = listOf(endpoints)
+
+            override fun available(config: StoreConfig): Boolean = config.settings.option(endpoints) != null
+        }
+        val providers = StoreProviders.load(javaClass.classLoader, beans = listOf(optionBacked))
+        val autoStore = StoreInstances.open(
+            WowProperties(),
+            providers,
+            StoreResources.NONE,
+            settings = providerSettings("wow.urda.endpoints" to "127.0.0.1:9000"),
+        ).getValue("default")
+        autoStore.type.assert().isEqualTo("urda")
+        autoStore.config.settings.option(endpoints).assert().isEqualTo("127.0.0.1:9000")
+
+        val namedStore = StoreInstances.open(
+            WowProperties().apply { backend = "urda" },
+            providers,
+            StoreResources.NONE,
+            settings = providerSettings("wow.urda.endpoints" to "127.0.0.1:9001"),
+        ).getValue("default")
+        namedStore.type.assert().isEqualTo("urda")
+        namedStore.config.settings.option(endpoints).assert().isEqualTo("127.0.0.1:9001")
+
+        // Without the option, neither auto (without dev opt-in) nor named selection considers it available.
+        assertThrows<WowConfigurationException> {
+            StoreInstances.open(
+                WowProperties().apply { backend = "urda" },
+                providers,
+                StoreResources.NONE,
+                settings = providerSettings(),
+            )
+        }.key.assert().isEqualTo("wow.backend")
+    }
+
+    @Test
     fun `a provider declaring an option of a key the host reads itself fails at registration`() {
         val reserving = object : AcmeStoreProvider("reserving") {
             override val options: List<ProviderOption<*>> =

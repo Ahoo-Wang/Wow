@@ -24,6 +24,9 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.read.StateMasks
+import me.ahoo.wow.spi.transport.TopicTransport
+import me.ahoo.wow.spi.transport.TransportConfig
+import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.AnonymousCallers
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.HostTestApp
@@ -34,6 +37,8 @@ import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.system.CapturedOutput
@@ -66,6 +71,35 @@ class HostTransportTest {
         TransportSelection.of(environment("wow.internal.host" to "127.0.0.1"), providers, beans = false)
             .assert().isEqualTo(TransportSelection.NONE)
         TransportSelection.of(environment(), providers, beans = false).assert().isEqualTo(TransportSelection.NONE)
+    }
+
+    @Test
+    fun `auto should discover a classpath transport provider whose availability comes from a resource bean`() {
+        class CustomClient
+        val beanBacked = object : TransportProvider {
+            override val type: String = "custom"
+
+            override fun available(config: TransportConfig): Boolean = config.resources.has(CustomClient::class.java)
+
+            override fun open(config: TransportConfig): TopicTransport = error("not opened")
+        }
+        val customProviders = PortProviders(mapOf(beanBacked.type to beanBacked), emptyMap())
+        val beanFactory = DefaultListableBeanFactory()
+        val resources = TransportSelection.resourcesOf(beanFactory)
+        TransportSelection.of(environment(), customProviders, beans = false, resources = resources)
+            .assert().isEqualTo(TransportSelection.NONE)
+        TransportSelection.of(
+            environment(profiles = arrayOf("dev")),
+            customProviders,
+            beans = false,
+            resources = resources,
+        ).assert().isEqualTo(TransportSelection.MEMORY)
+
+        beanFactory.registerBeanDefinition("customClient", RootBeanDefinition(CustomClient::class.java))
+        TransportSelection.of(environment(), customProviders, beans = false, resources = resources)
+            .assert().isEqualTo(TransportSelection.PROVIDER)
+        // Checking presence in a Spring condition must not eagerly instantiate the bean.
+        beanFactory.containsSingleton("customClient").assert().isFalse()
     }
 
     @Test

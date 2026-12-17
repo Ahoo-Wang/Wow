@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -40,6 +41,9 @@ class CreationReadTimeoutTest {
         val hung = object : EventLog by backing {
             var hang = false
 
+            override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
+                if (hang) awaitCancellation() else backing.findByRequestId(ref, requestId)
+
             override suspend fun findByRequestId(
                 type: AggregateType,
                 tenantId: String,
@@ -48,17 +52,25 @@ class CreationReadTimeoutTest {
         }
         val committed = CommittedRequests.of(1.seconds) { if (it == type) hung else null }
         committed.find(AggregateType("other", "item"), "t", "r-1").assert().isNull()
+        committed.find(AggregateType("other", "item").ref("t", "i-1"), "r-1").assert().isNull()
         committed.find(type, "t", "r-1").assert().isNull()
+        committed.find(type.ref("t", "o-1"), "r-1").assert().isNull()
 
         hung.hang = true
         val failure = assertThrows<StorageUnavailableException> { committed.find(type, "t", "r-1") }
         failure.message.assert().contains("1s", "looking up request")
         currentTime.assert().isEqualTo(1_000L)
 
+        val refFailure = assertThrows<StorageUnavailableException> { committed.find(type.ref("t", "o-1"), "r-1") }
+        refFailure.message.assert().contains("1s", "looking up request")
+        currentTime.assert().isEqualTo(2_000L)
+
         // Single-log factory carries the timeout too.
         val single = CommittedRequests.of(hung, 2.seconds)
         assertThrows<StorageUnavailableException> { single.find(type, "t", "r-2") }
-        currentTime.assert().isEqualTo(3_000L)
+        currentTime.assert().isEqualTo(4_000L)
+        assertThrows<StorageUnavailableException> { single.find(type.ref("t", "o-2"), "r-2") }
+        currentTime.assert().isEqualTo(6_000L)
     }
 
     @Test

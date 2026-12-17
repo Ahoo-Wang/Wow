@@ -117,6 +117,8 @@ class PartitionerTest {
             val type = AggregateType(v.context, v.aggregate)
             val key = "${v.context}.${v.aggregate}/${v.tenant}?${v.requestId}"
             referenceSlot(key).assert().describedAs("reference slot of $key").isEqualTo(v.slot)
+            Partitioner.slotOfRequest(type, v.tenant, v.requestId)
+                .assert().describedAs("slot of $key").isEqualTo(v.slot)
             Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 1).assert().isEqualTo(0)
             Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 2).assert().isEqualTo(v.p2)
             Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 8).assert().isEqualTo(v.p8)
@@ -318,6 +320,7 @@ class PartitionerTest {
             "${type.context}.${type.name}/$tenant?$requestId".assert().isEqualTo(key)
             assertHashAndMix(key, entry)
             val slot = entry["slot"].intValue()
+            Partitioner.slotOfRequest(type, tenant, requestId).assert().describedAs("slot of $key").isEqualTo(slot)
             Partitioner.partitionOfRequest(type, tenant, requestId, 1).assert().isEqualTo(0)
             Partitioner.partitionOfRequest(type, tenant, requestId, 2).assert().isEqualTo(entry["p2"].intValue())
             Partitioner.partitionOfRequest(type, tenant, requestId, 8).assert().isEqualTo(entry["p8"].intValue())

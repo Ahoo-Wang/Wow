@@ -164,6 +164,11 @@ class IntakeRelayedAuthorizationTest {
 
     /** The store a creation that names no aggregate looks its request up in: each lookup is a step. */
     private val committed = object : CommittedRequests {
+        override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
+            steps += "store"
+            return CommittedRequests.NONE.find(ref, requestId)
+        }
+
         override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
             steps += "store"
             return CommittedRequests.NONE.find(type, tenantId, requestId)

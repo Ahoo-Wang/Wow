@@ -59,8 +59,9 @@ object StoreTypes {
 object BackendSelection {
     /**
      * The store type [configured], `auto` resolved by what is available: the one durable provider of [providers] that
-     * [resources] are enough for ([StoreProvider.available]: PostgreSQL with a `DataSource` bean, MongoDB with a
-     * `MongoClient` bean). Several available is ambiguous, and a type configured but unavailable fails.
+     * [resources] and its type's [options] (`wow.<type>.*`) are enough for ([StoreProvider.available]: PostgreSQL with
+     * a `DataSource` bean, MongoDB with a `MongoClient` bean, or a community provider configured by bean or options).
+     * Several available is ambiguous, and a type configured but unavailable fails.
      *
      * None available fails too: a node in memory loses every committed fact when it stops, and two
      * of them would each own every partition. Auto falls back to memory only with a [memoryOptIn], the reason a
@@ -72,11 +73,12 @@ object BackendSelection {
         providers: Map<String, StoreProvider>,
         resources: StoreResources,
         memoryOptIn: String? = null,
+        options: (StoreProvider) -> Map<String, String> = { emptyMap() },
     ): String {
         val type = StoreTypes.of(configured)
         if (type == StoreTypes.AUTO) {
             val available = providers.values
-                .filter { it.type != StoreTypes.MEMORY && it.available(candidate(it, resources)) }
+                .filter { it.type != StoreTypes.MEMORY && it.available(candidate(it, resources, options(it))) }
                 .map(StoreProvider::type)
             configCheck(available.size <= 1, BACKEND, configured, "Name one of them.") {
                 "Several backends can back Wow: ${available.joinToString()}."
@@ -87,7 +89,7 @@ object BackendSelection {
         }
         val provider = StoreTypes.provider(providers, type, BACKEND)
         configCheck(
-            type == StoreTypes.MEMORY || provider.available(candidate(provider, resources)),
+            type == StoreTypes.MEMORY || provider.available(candidate(provider, resources, options(provider))),
             BACKEND,
             type,
             "Give it what it needs, or name another backend."
@@ -97,9 +99,17 @@ object BackendSelection {
         return type
     }
 
-    /** The configuration of the default store [provider] would open over [resources], with no setting of its own. */
-    private fun candidate(provider: StoreProvider, resources: StoreResources): StoreConfig =
-        StoreConfig.of(ContextBackends.DEFAULT_STORE, provider.type, resources = resources)
+    /** The configuration of the default store [provider] would open over [resources] and its type's [options]. */
+    private fun candidate(
+        provider: StoreProvider,
+        resources: StoreResources,
+        options: Map<String, String>,
+    ): StoreConfig = StoreConfig.of(
+        ContextBackends.DEFAULT_STORE,
+        provider.type,
+        options = options,
+        resources = resources,
+    )
 
     /**
      * Why a node may fall back to memory when `wow.backend` is auto and no durable backend is available, or null when

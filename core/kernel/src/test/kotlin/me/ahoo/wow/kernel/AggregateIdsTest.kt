@@ -14,6 +14,9 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.lifecycle.TransferOwner
+import me.ahoo.wow.api.lifecycle.TransferSpace
 import org.junit.jupiter.api.Test
 
 /**
@@ -47,11 +50,53 @@ class AggregateIdsTest {
         // Characters of four bytes, two UTF-16 units each: 128 of them fit.
         AggregateIds.refused("😀".repeat(128)).assert().isNull()
         AggregateIds.unaddressable("😀".repeat(128) + "x").assert().isNotNull()
-        // A lone surrogate counts three bytes, the most an encoder writes for it.
-        AggregateIds.unaddressable("\uD83D".repeat(170) + "xx").assert().isNull()
-        AggregateIds.unaddressable("\uD83D".repeat(170) + "xxx").assert().isNotNull()
         // Percent-encoding counts nothing: characters a path escapes take their bytes only.
         AggregateIds.refused("a %?#+*".repeat(36)).assert().isNull()
+    }
+
+    @Test
+    fun `unpaired UTF-16 surrogates should be refused in every id while valid surrogate pairs are accepted`() {
+        val loneSurrogates = listOf(
+            "\uD83D",
+            "\uDE00",
+            "\uD83Da",
+            "a\uD83D",
+            "a\uDE00b",
+            "\uDE00\uD83D",
+            "\uD83D\uD83D\uDE00",
+            "\uD83D\uDE00\uD83D",
+            "\uD83D\uDE00\uDE00",
+        )
+        loneSurrogates.forEach { bad ->
+            AggregateIds.hasLoneSurrogate(bad).assert().describedAs(bad).isTrue()
+            AggregateIds.unaddressable(bad).assert().describedAs(bad)
+                .isEqualTo("The aggregate id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.refused(bad).assert().describedAs(bad)
+                .isEqualTo("The aggregate id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversized("request id", bad).assert().describedAs(bad)
+                .isEqualTo("The request id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversized(bad, "ok", "t", Scope.NONE).assert().describedAs("req $bad")
+                .isEqualTo("The request id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversized("r", bad, "t", Scope.NONE).assert().describedAs("agg $bad")
+                .isEqualTo("The aggregate id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversized("r", "ok", bad, Scope.NONE).assert().describedAs("tenant $bad")
+                .isEqualTo("The tenant id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversized("r", "ok", "t", Scope(ownerId = bad)).assert().describedAs("owner $bad")
+                .isEqualTo("The owner id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversized("r", "ok", "t", Scope(spaceId = bad)).assert().describedAs("space $bad")
+                .isEqualTo("The space id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversizedBody(TransferOwner(bad)).assert().describedAs("transfer owner $bad")
+                .isEqualTo("The owner id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            AggregateIds.oversizedBody(TransferSpace(bad)).assert().describedAs("transfer space $bad")
+                .isEqualTo("The space id holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+        }
+        listOf("", "plain", "😀", "a😀b", "😀😀", "租户😀-1").forEach { valid ->
+            AggregateIds.hasLoneSurrogate(valid).assert().describedAs(valid).isFalse()
+            AggregateIds.oversized("request id", valid).assert().describedAs(valid).isNull()
+        }
+        listOf("😀", "a😀b", "😀😀", "租户😀-1").forEach { valid ->
+            AggregateIds.refused(valid).assert().describedAs(valid).isNull()
+        }
     }
 
     @Test
