@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.test.query
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -422,8 +421,6 @@ class MemoryQueries @InternalWowApi constructor(
     )
 
     companion object {
-        private val logger = KotlinLogging.logger {}
-
         private const val NO_FINGERPRINT = "memory"
 
         /** The way out a refusal of an aggregate without its access policy names, where a spec reads it. */
@@ -471,7 +468,7 @@ class MemoryQueries @InternalWowApi constructor(
             val seen = localContexts.toMutableSet()
             return ClassPathContracts.load(
                 classLoader,
-                { logger.warn { it } },
+                {},
             ) { bytes -> WowJson.mapper.readValue(bytes, Map::class.java) }.mapNotNull { fragment ->
                 val kept = fragment.manifest.contexts.filter { seen.add(it.name) }
                 if (kept.isEmpty()) return@mapNotNull null
