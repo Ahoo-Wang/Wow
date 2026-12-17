@@ -702,6 +702,9 @@ type ColumnEdge = 'left' | 'right';
 type ComparisonOperatorName = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'ne';
 
 // @public
+export function computeStableFingerprint(value: unknown): string;
+
+// @public
 type ConflictChoice = 'reload' | 'overwrite';
 
 // @public
@@ -2106,6 +2109,9 @@ interface InstancePermissions {
 }
 
 // @public
+export function isSensitiveFieldName(name: string): boolean;
+
+// @public
 interface Issue {
     code: string;
     // (undocumented)
@@ -2688,6 +2694,23 @@ export interface RecordDetailBridge {
 }
 
 // @public
+export interface RecordDetailBridgeHandle {
+    readonly bridge: RecordDetailBridge;
+    readonly report: ReportRecordDetail;
+}
+
+// @public
+export interface RecordDetailReport {
+    readonly close?: () => void;
+    readonly openKey: RecordKey | null;
+    readonly record: RecordData | null;
+    readonly status: RecordDetailStatus;
+}
+
+// @public
+export type RecordDetailStatus = 'idle' | 'loading' | 'success' | 'error';
+
+// @public
 interface RecordKanbanSpec {
     hidden?: (string | number)[];
     lane: string;
@@ -2807,6 +2830,15 @@ interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> exten
 }
 
 // @public
+export function redactSensitiveValues(value: unknown, options?: RedactSensitiveValuesOptions): ToolJsonValue;
+
+// @public
+export interface RedactSensitiveValuesOptions {
+    readonly placeholder?: ToolJsonValue;
+    readonly sensitivePaths?: readonly string[];
+}
+
+// @public
 interface ReferenceBand {
     // (undocumented)
     axis: 'left' | 'right';
@@ -2881,6 +2913,9 @@ type RelativeDateDirection = 'past' | 'future';
 
 // @public
 type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
+
+// @public
+export type ReportRecordDetail = (snapshot: RecordDetailReport) => void;
 
 // @public
 interface RiverStream {
@@ -3092,6 +3127,12 @@ export interface SurfaceBindingBase {
 }
 
 // @public
+export interface SurfaceCapabilitiesOverlay {
+    readonly actionProvider?: WorkbenchActionProvider;
+    readonly detail?: RecordDetailBridge;
+}
+
+// @public
 export type SurfaceKind = 'record' | 'analysis' | 'dashboard';
 
 // @public
@@ -3227,6 +3268,18 @@ interface UnsavedViewTarget {
     // (undocumented)
     title: string;
 }
+
+// @public
+export function useAttachSurfaceCapabilities(targetId: string | null | undefined, capabilities: SurfaceCapabilitiesOverlay | null | undefined, registry?: ViewToolRegistry | null): void;
+
+// @public
+export function useRecordDetailBridge(openDetail: RecordDetailBridge['open'], onClose?: () => void): RecordDetailBridgeHandle;
+
+// @public
+export function useRegisterForm(handle: FormToolHandle | null, registry?: ViewToolRegistry | null): void;
+
+// @public
+export function useReportRecordDetail(snapshot: RecordDetailReport | null, report?: ReportRecordDetail | null): void;
 
 // @public
 export function useScopedToolRegistry(active: boolean): ViewToolRegistry | null;

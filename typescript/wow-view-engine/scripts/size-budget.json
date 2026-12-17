@@ -14,8 +14,8 @@
       "reason": "Raised 2026-12-16 to 190,500 B (~17% over 162,664 B measured) after adding LLM self-correcting error hints (mirrored into plural hints), closest-match field/definition suggestions, open_ad_hoc normalization, and structured warnings across tools (#9673) on top of #9672. Previously set 2026-12-16 at 158,000 B over 133,331 B."
     },
     "./tool-registry": {
-      "gzip": 1900,
-      "reason": "Set 2026-12-16 for lightweight ./tool-registry subpath (createViewToolRegistry, ToolRegistryContext, useToolRegistry), about 18.5% over the 1,604 B measured (unminified library output; well under the 3 KB consumer budget in #9655)."
+      "gzip": 6800,
+      "reason": "Raised 2026-12-17 to 6,800 B (~18.3% over 5,750 B measured unminified library output across four independent shared chunks) after moving pure security/fingerprint primitives (isSensitiveFieldName, redactSensitiveValues, computeStableFingerprint) and React form/detail bridge hooks (useRegisterForm, useRecordDetailBridge, useReportRecordDetail, useAttachSurfaceCapabilities) into ./tool-registry with zero runtime dependencies beyond React. Previously set 2026-12-16 at 1,900 B over 1,604 B."
     },
     "./ui": {
       "gzip": 965000,

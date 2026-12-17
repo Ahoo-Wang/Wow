@@ -15,10 +15,12 @@ import {
   createContext,
   createElement,
   useContext,
+  useEffect,
+  useRef,
   type ReactElement,
   type ReactNode,
 } from 'react';
-import type { ViewToolRegistry } from '../tools/types.js';
+import type { FormToolHandle, ViewToolRegistry } from '../tools/types.js';
 
 /** Context cascading an active {@link ViewToolRegistry} from `ViewHost` or a host shell to nested surfaces. */
 export const ToolRegistryContext =
@@ -56,4 +58,30 @@ export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement {
     { value: scoped },
     props.children,
   );
+}
+
+/** Registers a mounted command or action form handle into the active {@link ViewToolRegistry}. */
+export function useRegisterForm(
+  handle: FormToolHandle | null,
+  registry?: ViewToolRegistry | null,
+): void {
+  const activeRegistry = useToolRegistry(registry);
+  const formId = handle?.formId ?? null;
+  const latestRef = useRef<FormToolHandle | null>(handle);
+
+  useEffect(() => {
+    latestRef.current = handle;
+  }, [handle]);
+
+  useEffect(() => {
+    if (!activeRegistry || formId === null) return;
+    const current = latestRef.current;
+    if (!current || current.formId !== formId) return;
+    return activeRegistry.registerForm(current);
+  }, [activeRegistry, formId]);
+
+  useEffect(() => {
+    if (!activeRegistry || !handle) return;
+    activeRegistry.updateForm(handle);
+  }, [activeRegistry, handle]);
 }
