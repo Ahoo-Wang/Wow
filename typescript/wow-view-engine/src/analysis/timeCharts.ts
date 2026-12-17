@@ -30,6 +30,12 @@ import {
 } from './chartRows.js';
 import { zonedDay } from './buckets.js';
 import { forwardInTime, timeGroup, withoutHoles } from './timeAxis.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
+import { amountCurrency } from './currency.js';
 import { bucketReach } from './metricWindow.js';
 
 /** One day of a calendar: its bucket, its date in the zone, its number. */
@@ -77,21 +83,31 @@ export function shapeCalendar(
   const group = timeGroup(config, spec.date);
   const read = rowReader(config, numericMetrics);
   const days: CalendarDay[] = [];
+  const currencies: (string | undefined)[] = [];
   for (const row of forwardInTime(rows, entry => entry[spec.date])) {
     const value = read(row, spec.value);
     const instant = readInstant(row[spec.date]);
     if (value === UNMEASURED || !instant) continue;
     const zone = instant.wallClock ? 'UTC' : (group?.timeZone ?? timeZone);
     days.push({ at: row[spec.date], date: zonedDay(instant.ms, zone), value });
+    currencies.push(amountCurrency(spec.value, config, row));
   }
   const values = days.map(day => day.value);
-  return {
+  const data: CalendarData = {
     type: 'calendar',
     days,
     years: [...new Set(days.map(day => Number(day.date.slice(0, 4))))],
     low: values.length > 0 ? Math.min(...values) : 0,
     high: values.length > 0 ? Math.max(...values) : 0,
   };
+  if (hasAnyCurrency(currencies)) {
+    registerChartCurrencies(data, {
+      type: 'calendar',
+      days: currencies,
+      mixed: hasDistinctCurrencies(currencies),
+    });
+  }
+  return data;
 }
 
 /** One stream of a theme river: a split value, or the folded rest. */

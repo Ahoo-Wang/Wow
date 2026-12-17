@@ -11,8 +11,18 @@
  * limitations under the License.
  */
 
-import type { MapSpec, RecordData } from '../model/index.js';
+import type {
+  AnalysisViewConfig,
+  MapSpec,
+  RecordData,
+} from '../model/index.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
 import { measure, measuredRows, type RowReader } from './chartRows.js';
+import { amountCurrency } from './currency.js';
 
 /** One region of a map: a value of the region dimension and its number. */
 export interface MapRegion {
@@ -46,19 +56,30 @@ export function shapeMap(
   spec: MapSpec,
   rows: readonly RecordData[],
   read: RowReader = measure,
+  config?: Pick<AnalysisViewConfig, 'metrics'>,
 ): MapData {
   const { drawn, omitted } = measuredRows(rows, [spec.value], read);
-  const regions: MapRegion[] = drawn.map(({ row, values }) => ({
-    group: row[spec.region],
-    value: values[0],
+  const pairs = drawn.map(({ row, values }) => ({
+    region: { group: row[spec.region], value: values[0] },
+    currency: config ? amountCurrency(spec.value, config, row) : undefined,
   }));
-  regions.sort((a, b) => b.value - a.value);
+  pairs.sort((a, b) => b.region.value - a.region.value);
+  const regions = pairs.map(pair => pair.region);
   const values = regions.map(region => region.value);
-  return {
+  const data: MapData = {
     type: 'map',
     regions,
     low: values.length > 0 ? Math.min(...values) : 0,
     high: values.length > 0 ? Math.max(...values) : 0,
     omitted,
   };
+  const currencies = pairs.map(pair => pair.currency);
+  if (hasAnyCurrency(currencies)) {
+    registerChartCurrencies(data, {
+      type: 'map',
+      regions: currencies,
+      mixed: hasDistinctCurrencies(currencies),
+    });
+  }
+  return data;
 }

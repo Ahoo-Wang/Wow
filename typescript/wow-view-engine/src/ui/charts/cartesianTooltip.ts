@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { cartesianCurrencyAt } from '../../analysis/chartCurrencies.js';
 import { bucketChange, type BucketChange } from '../../analysis/index.js';
 import { earlierCurrencyUnverified } from '../../analysis/currency.js';
 import { formatChange, formatShare } from './axis.js';
@@ -39,7 +40,13 @@ export function cartesianTooltip(
 
   const rowAt = (entry: DrawnSeries, index: number): TooltipRow => {
     const point = data.points[index];
-    const read = label(entry.metric, point?.values[entry.key]);
+    const currency = cartesianCurrencyAt(data, entry.key, index);
+    const read = label(
+      entry.metric,
+      point?.values[entry.key],
+      undefined,
+      currency,
+    );
     // A filled-in 0 says it is one: no records there, not a count of none
     // that came back (D23, Q14).
     const value =
@@ -60,7 +67,11 @@ export function cartesianTooltip(
           ? value
           : `${value} · ${formatShare(share, locale)}`,
       ...(change
-        ? { note: changeText(change, delta => label(entry.metric, delta)) }
+        ? {
+            note: changeText(change, delta =>
+              label(entry.metric, delta, undefined, currency),
+            ),
+          }
         : {}),
     };
   };

@@ -11,6 +11,12 @@
  * limitations under the License.
  */
 
+import {
+  boxplotCurrencyAt,
+  calendarCurrencyAt,
+  mapCurrencyAt,
+  profileCurrencyAt,
+} from '../../analysis/chartCurrencies.js';
 import type { ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import { gaugeText, reachedShare } from './gaugeOption.js';
@@ -50,9 +56,17 @@ export function readBoxplot(
           ctx.messages.label('label.chart.column.value'),
       ),
     ],
-    rows: data.boxes.map(box => [
+    rows: data.boxes.map((box, index) => [
       ctx.label(boxplot?.category, box.group),
-      ...five.map(slot => number(box[slot], ctx, undefined, boxplot?.[slot])),
+      ...five.map(slot =>
+        number(
+          box[slot],
+          ctx,
+          undefined,
+          boxplot?.[slot],
+          boxplotCurrencyAt(data, index, slot),
+        ),
+      ),
     ]),
   };
 }
@@ -163,7 +177,13 @@ export function readProfiles(
     rows: data.profiles.map((profile, index) => [
       drawn[index]?.name ?? '',
       ...data.metrics.map((metric, at) =>
-        number(profile.values[at], ctx, undefined, metric),
+        number(
+          profile.values[at],
+          ctx,
+          undefined,
+          metric,
+          profileCurrencyAt(data, index, at),
+        ),
       ),
     ]),
   };
@@ -260,9 +280,15 @@ export function readCalendar(
       ctx.column(calendar?.value) ??
         ctx.messages.label('label.chart.column.value'),
     ],
-    rows: data.days.map(entry => [
+    rows: data.days.map((entry, index) => [
       ctx.label(calendar?.date, entry.at),
-      number(entry.value, ctx, undefined, calendar?.value),
+      number(
+        entry.value,
+        ctx,
+        undefined,
+        calendar?.value,
+        calendarCurrencyAt(data, index),
+      ),
     ]),
   };
 }
@@ -325,9 +351,15 @@ export function readMap(
       region ?? ctx.messages.label('label.chart.column.category'),
       ctx.column(map?.value) ?? ctx.messages.label('label.chart.column.value'),
     ],
-    rows: data.regions.map(entry => [
+    rows: data.regions.map((entry, index) => [
       ctx.label(map?.region, entry.group),
-      number(entry.value, ctx, undefined, map?.value),
+      number(
+        entry.value,
+        ctx,
+        undefined,
+        map?.value,
+        mapCurrencyAt(data, index),
+      ),
     ]),
   };
 }

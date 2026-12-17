@@ -49,6 +49,7 @@ import {
 import { peaksOnlyLabels } from './chartFamilies.js';
 import { bySize, foldOther, splitFoldable } from './splitOther.js';
 import { isAdditiveMetric } from './additive.js';
+import { hasAnyCurrency, registerChartCurrencies } from './chartCurrencies.js';
 import {
   amountCurrency,
   companionAliases,
@@ -352,11 +353,36 @@ export function shapeCartesian(
       );
     },
   });
-  return {
+  const result: CartesianData = {
     ...data,
     ...drawnOver(config, data, cutShort, rows, whole, numericMetrics),
     ...(crowded ? { crowded: true as const } : {}),
   };
+  const bySeries = new Map<string, (string | undefined)[]>();
+  let anyCurrency = false;
+  for (const entry of result.series) {
+    const along = entry.other === true ? wholeAt : readOff.get(entry.key);
+    const codes = result.points.map(point => {
+      if (
+        point.filled?.includes(entry.key) ||
+        typeof point.values[entry.key] !== 'number'
+      )
+        return undefined;
+      return amountCurrency(
+        entry.metric,
+        config,
+        along?.get(seriesKey(point.x)),
+      );
+    });
+    if (hasAnyCurrency(codes)) {
+      bySeries.set(entry.key, codes);
+      anyCurrency = true;
+    }
+  }
+  if (anyCurrency) {
+    registerChartCurrencies(result, { type: 'cartesian', bySeries });
+  }
+  return result;
 }
 
 /**

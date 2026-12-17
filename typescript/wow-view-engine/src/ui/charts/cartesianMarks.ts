@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { cartesianCurrencyAt } from '../../analysis/chartCurrencies.js';
 import type { DerivedKind, ReferenceBand } from '../../model/index.js';
 import { axisId } from './axis.js';
 import type { CartesianPlan, DrawnSeries } from './cartesianPlan.js';
@@ -461,7 +462,12 @@ export function extremePoints(
       : high || (max > min && (value - min) / (max - min) < FLOOR_SHARE);
   const point = (index: number, word: string | undefined, high: boolean) => {
     const value = plan.drawnAt(entry, index) ?? 0;
-    const text = context.label(entry.metric, value, true);
+    const text = context.label(
+      entry.metric,
+      value,
+      true,
+      cartesianCurrencyAt(plan.data, entry.key, index),
+    );
     const far = beyond(value, high);
     return {
       coord: horizontal ? [value, index] : [index, value],
@@ -530,7 +536,7 @@ export function extremeWords(
   if (!found) return undefined;
   const words = plan.context.words;
   const said = (index: number, word: string | undefined) => {
-    const text = plan.drawnText(entry, plan.drawnAt(entry, index) ?? 0);
+    const text = plan.drawnText(entry, plan.drawnAt(entry, index) ?? 0, index);
     return word === undefined ? text : `${word} ${text}`;
   };
   return new Map([

@@ -11,6 +11,11 @@
  * limitations under the License.
  */
 
+import {
+  cartesianCurrencyAt,
+  heatmapCurrencyAt,
+  scatterCurrencyAt,
+} from '../../analysis/chartCurrencies.js';
 import type { ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import { formatShare } from './axis.js';
@@ -69,6 +74,7 @@ export function readCartesian(
         ctx,
         formatOf(series.metric),
         series.metric,
+        cartesianCurrencyAt(data, series.key, index),
       ),
       data.points[index]?.filled?.includes(series.key) === true,
       ctx,
@@ -171,7 +177,13 @@ export function readHeatmap(
     rows: data.ys.map((value, row) => [
       ctx.label(heatmap?.y, value),
       ...data.xs.map((_, cell) =>
-        number(data.cells[row]?.[cell], ctx, undefined, heatmap?.value),
+        number(
+          data.cells[row]?.[cell],
+          ctx,
+          undefined,
+          heatmap?.value,
+          heatmapCurrencyAt(data, row, cell),
+        ),
       ),
     ]),
   };
@@ -197,11 +209,33 @@ export function readScatter(
       y ?? ctx.messages.label('label.chart.column.y'),
       ...(sized ? [ctx.column(scatter?.size) ?? ''] : []),
     ],
-    rows: data.points.map(point => [
+    rows: data.points.map((point, index) => [
       ctx.label(scatter?.category, point.category),
-      number(point.x, ctx, undefined, scatter?.x),
-      number(point.y, ctx, undefined, scatter?.y),
-      ...(sized ? [number(point.size, ctx, undefined, scatter?.size)] : []),
+      number(
+        point.x,
+        ctx,
+        undefined,
+        scatter?.x,
+        scatterCurrencyAt(data, index, 'x'),
+      ),
+      number(
+        point.y,
+        ctx,
+        undefined,
+        scatter?.y,
+        scatterCurrencyAt(data, index, 'y'),
+      ),
+      ...(sized
+        ? [
+            number(
+              point.size,
+              ctx,
+              undefined,
+              scatter?.size,
+              scatterCurrencyAt(data, index, 'size'),
+            ),
+          ]
+        : []),
     ]),
   };
 }

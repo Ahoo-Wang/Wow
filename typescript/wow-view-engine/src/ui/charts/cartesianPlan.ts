@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { cartesianCurrencyAt } from '../../analysis/chartCurrencies.js';
 import {
   peaksOnlyLabels,
   valueLabelsOn,
@@ -191,7 +192,7 @@ export interface CartesianPlan {
   /** What a series draws at one point: its value, or its share. */
   drawnAt(entry: DrawnSeries, index: number): number | null;
   /** A drawn number as text: a share as a percentage, a value as its column. */
-  drawnText(entry: DrawnSeries, value: number): string;
+  drawnText(entry: DrawnSeries, value: number, index?: number): string;
   /** Whether a series writes its values at all (`valueLabelsOn`). */
   labelled(entry: DrawnSeries): boolean;
   /**
@@ -347,7 +348,7 @@ function outerTextsOf(
           const value = drawnAt(entry, index);
           return value === null || filledAt(entry, index)
             ? ''
-            : drawnText(entry, value);
+            : drawnText(entry, value, index);
         }),
       ),
     ...totals.flatMap(total => total.texts),
@@ -439,10 +440,17 @@ export function cartesianPlan(
     if (!asShares(entry) || value === null) return value;
     return shareAt(entry, index) ?? null;
   };
-  const drawnText = (entry: DrawnSeries, value: number) =>
+  const drawnText = (entry: DrawnSeries, value: number, index?: number) =>
     asShares(entry)
       ? formatShare(value, context.locale)
-      : label(entry.metric, value, true);
+      : label(
+          entry.metric,
+          value,
+          true,
+          index === undefined
+            ? undefined
+            : cartesianCurrencyAt(data, entry.key, index),
+        );
   // Bars in large mode (`LARGE_FROM`) are one path, and carry no labels.
   const labelled = (entry: DrawnSeries) =>
     valueLabelsOn(spec, entry.kind) &&
@@ -520,26 +528,18 @@ export function cartesianPlan(
       reach: reachOn,
     });
 
-  const insideText = (entry: DrawnSeries, index: number): string => {
-    const value = drawnAt(entry, index);
-    if (value === null || value === 0 || filledAt(entry, index)) return '';
-    const stack = stackOf(entry);
-    const members = stack === undefined ? [] : (stacks.get(stack) ?? []);
-    const parts = members.filter(member => {
-      const at = data.points[index]?.values[member.key];
-      return typeof at === 'number' && at !== 0;
-    });
-    // The stack's one part is its whole: the total over the stack says it,
-    // and the segment saying it too wrote one number twice.
-    const totalled =
-      !asShares(entry) && totalsOn(members) && parts.length === 1;
-    return totalled ? '' : drawnText(entry, value);
-  };
   /** Whether a stack of these members writes a total over itself. */
   function totalsOn(members: readonly DrawnSeries[]) {
     const bars = members.filter(member => member.kind === 'bar');
     return bars.length > 1 && labelled(bars[0]) && !asShares(bars[0]);
   }
+  const insideText = (entry: DrawnSeries, index: number): string =>
+    insideTextOf(
+      { data, stackOf, stacks, asShares, drawnAt, filledAt, drawnText },
+      totalsOn,
+      entry,
+      index,
+    );
 
   // Past `PEAKS_ONLY_FROM` upright stacks left to their default, a total
   // over each is a row of numbers turned on their sides and read as noise:
@@ -676,6 +676,37 @@ function spanOf(
     // The library rounds the top up; a tenth is about what it adds.
     max: axis?.max ?? (reach.high > 0 ? reach.high * 1.1 : 1),
   };
+}
+
+/** What a stacked bar segment writes inside itself at one point (`CartesianPlan.insideText`). */
+function insideTextOf(
+  plan: Pick<
+    CartesianPlan,
+    | 'data'
+    | 'stackOf'
+    | 'stacks'
+    | 'asShares'
+    | 'drawnAt'
+    | 'filledAt'
+    | 'drawnText'
+  >,
+  totalsOn: (members: readonly DrawnSeries[]) => boolean,
+  entry: DrawnSeries,
+  index: number,
+): string {
+  const value = plan.drawnAt(entry, index);
+  if (value === null || value === 0 || plan.filledAt(entry, index)) return '';
+  const stack = plan.stackOf(entry);
+  const members = stack === undefined ? [] : (plan.stacks.get(stack) ?? []);
+  const parts = members.filter(member => {
+    const at = plan.data.points[index]?.values[member.key];
+    return typeof at === 'number' && at !== 0;
+  });
+  // The stack's one part is its whole: the total over the stack says it,
+  // and the segment saying it too wrote one number twice.
+  const totalled =
+    !plan.asShares(entry) && totalsOn(members) && parts.length === 1;
+  return totalled ? '' : plan.drawnText(entry, value, index);
 }
 
 /** The tenth at or below a number: -0.17 → -0.2, 0 → 0, 1 → 1. */

@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { mapCurrencyAt } from '../../analysis/chartCurrencies.js';
 import type { MapData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
@@ -47,6 +48,8 @@ interface DrawnRegion {
   /** The region as its column shows it: the name the map's area carries. */
   name: string;
   value: number;
+  /** Row-specific currency when regions differ in currency (#8019). */
+  currency?: string;
   /** Whether the map has an area of that name. */
   placed: boolean;
 }
@@ -62,12 +65,13 @@ export function drawnRegions(
   regions?: ReadonlySet<string>,
 ): DrawnRegion[] {
   const alias = spec?.map?.region;
-  return data.regions.map(region => {
+  return data.regions.map((region, index) => {
     const name = label(alias, region.group);
     return {
       row: alias === undefined ? {} : { [alias]: region.group },
       name,
       value: region.value,
+      currency: mapCurrencyAt(data, index),
       placed: regions === undefined || regions.has(name),
     };
   });
@@ -113,7 +117,12 @@ export function mapOption(
               {
                 color: shade(region.value),
                 name: measured,
-                value: label(spec?.map?.value, region.value),
+                value: label(
+                  spec?.map?.value,
+                  region.value,
+                  undefined,
+                  region.currency,
+                ),
               },
             ])
           : '';

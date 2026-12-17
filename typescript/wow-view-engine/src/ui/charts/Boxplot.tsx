@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { BoxplotData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -65,6 +66,9 @@ export function Boxplot({
     [onPick, data, spec, label],
   );
   const notes = [
+    ...(hasMixedChartCurrencies(data)
+      ? [messages.label('label.chart.mixed-currencies')]
+      : []),
     ...(data.approximate
       ? [messages.label('label.chart.boxplot.approximate')]
       : []),
