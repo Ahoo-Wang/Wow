@@ -28,12 +28,15 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  defineDataset,
   defaultRecordConfig,
   emptyPreferences,
   ephemeralViewStore,
   systemInstanceId,
+  ViewEngine,
   type CapabilityAwareViewStore,
 } from '../src/index.js';
+import { testSource } from './fixtures.js';
 import {
   bindEntity,
   createWowViewApp,
@@ -326,6 +329,221 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
       expect(document.body.textContent).toContain('App 旗舰店');
     });
     app.dispose();
+  });
+
+  it('passes resolved display label to entity.renderChip via context.label from remote labels, optionsFor, and static options', async () => {
+    const descriptor = retailDescriptor({
+      fields: [
+        ...retailDescriptor().fields,
+        describedField('customer_id', {
+          title: 'Customer',
+          semantic: {
+            type: QuerySemanticTypes.REFERENCE,
+            contextName: 'crm',
+            aggregateName: 'customer',
+          },
+        }),
+        describedField('sales_owner_id', {
+          title: 'Sales Owner',
+          semantic: {
+            type: QuerySemanticTypes.REFERENCE,
+            contextName: 'iam',
+            aggregateName: 'member',
+          },
+        }),
+        describedField('warehouse_id', {
+          title: 'Warehouse',
+          semantic: {
+            type: QuerySemanticTypes.REFERENCE,
+            contextName: 'wms',
+            aggregateName: 'warehouse',
+          },
+        }),
+      ],
+    });
+    let resolveCustomers!: (
+      options: { value: string; label: string }[],
+    ) => void;
+    const customersPromise = new Promise<{ value: string; label: string }[]>(
+      resolve => {
+        resolveCustomers = resolve;
+      },
+    );
+
+    const definition = defineDataset(descriptor, {
+      id: 'retail.sales',
+      source: 'retail.sales',
+      title: 'Sales Wide',
+      fields: {
+        order_id: 'Order ID',
+        customer_id: {
+          label: 'Customer',
+          kind: 'reference',
+          more: { remote: 'customers' },
+        },
+        sales_owner_id: {
+          label: 'Sales Owner',
+          kind: 'reference',
+          more: { remote: 'members' },
+        },
+        warehouse_id: {
+          label: 'Warehouse',
+          options: { 'wh-1': 'East Hub' },
+        },
+      },
+    });
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition,
+          source: testSource({
+            describe: () =>
+              Promise.resolve({
+                notModified: false,
+                descriptor,
+                version: descriptor.version,
+              }),
+            paged: () =>
+              Promise.resolve({
+                total: 2,
+                exact: true,
+                list: [
+                  {
+                    order_id: 'ord-1',
+                    tenant_id: 't-1',
+                    channel: 'APP',
+                    amount: '1200.00',
+                    order_time: 1704067200000,
+                    customer_id: 'cust-1',
+                    sales_owner_id: 'usr-1',
+                    warehouse_id: 'wh-1',
+                  },
+                  {
+                    order_id: 'ord-2',
+                    tenant_id: 't-1',
+                    channel: 'WEB',
+                    amount: '800.00',
+                    order_time: 1704067200000,
+                    customer_id: 'cust-missing',
+                    sales_owner_id: 'usr-missing',
+                    warehouse_id: 'wh-missing',
+                  },
+                ],
+              }),
+          }),
+        },
+      ],
+      store: ephemeralViewStore(),
+      optionSource: remote => ({
+        search: async () => ({ items: [], nextCursor: null }),
+        resolve: async () =>
+          remote === 'customers' ? await customersPromise : [],
+      }),
+    });
+
+    const entities = [
+      bindEntity('crm.customer', {
+        renderChip: (id, ctx) => (
+          <span
+            data-slot="customer-chip"
+            data-id={id}
+            data-has-label={String(ctx.label !== undefined)}
+          >
+            {ctx.label ?? id}
+          </span>
+        ),
+      }),
+      bindEntity('iam.member', {
+        renderChip: (id, ctx) => (
+          <span
+            data-slot="owner-chip"
+            data-id={id}
+            data-has-label={String(ctx.label !== undefined)}
+          >
+            {ctx.label ?? id}
+          </span>
+        ),
+      }),
+      bindEntity('wms.warehouse', {
+        renderChip: (id, ctx) => (
+          <span
+            data-slot="warehouse-chip"
+            data-id={id}
+            data-has-label={String(ctx.label !== undefined)}
+          >
+            {ctx.label ?? id}
+          </span>
+        ),
+      }),
+    ];
+
+    render(
+      <ViewHost engine={engine} entities={entities}>
+        <DataWorkbench
+          definitionId="retail.sales"
+          instanceId={systemInstanceId('retail.sales', 'detail')}
+          optionsFor={remote =>
+            remote === 'members'
+              ? [{ value: 'usr-1', label: 'Alice' }]
+              : undefined
+          }
+        />
+      </ViewHost>,
+    );
+
+    // Before remote labels resolve: optionsFor and static options already pass ctx.label;
+    // pending remote labels omit ctx.label (falling back to raw id).
+    await waitFor(() => {
+      const cust1 = document.querySelector(
+        '[data-slot="customer-chip"][data-id="cust-1"]',
+      );
+      expect(cust1?.textContent).toBe('cust-1');
+      expect(cust1?.getAttribute('data-has-label')).toBe('false');
+
+      const owner1 = document.querySelector(
+        '[data-slot="owner-chip"][data-id="usr-1"]',
+      );
+      expect(owner1?.textContent).toBe('Alice');
+      expect(owner1?.getAttribute('data-has-label')).toBe('true');
+
+      const ownerMissing = document.querySelector(
+        '[data-slot="owner-chip"][data-id="usr-missing"]',
+      );
+      expect(ownerMissing?.textContent).toBe('usr-missing');
+      expect(ownerMissing?.getAttribute('data-has-label')).toBe('false');
+
+      const wh1 = document.querySelector(
+        '[data-slot="warehouse-chip"][data-id="wh-1"]',
+      );
+      expect(wh1?.textContent).toBe('East Hub');
+      expect(wh1?.getAttribute('data-has-label')).toBe('true');
+
+      const whMissing = document.querySelector(
+        '[data-slot="warehouse-chip"][data-id="wh-missing"]',
+      );
+      expect(whMissing?.textContent).toBe('wh-missing');
+      expect(whMissing?.getAttribute('data-has-label')).toBe('false');
+    });
+
+    // Once remote optionSource resolves, EntityChipCell re-renders with ctx.label populated
+    // for resolved ids and still omitted for unresolved ids.
+    resolveCustomers([{ value: 'cust-1', label: 'Acme Corp' }]);
+
+    await waitFor(() => {
+      const cust1 = document.querySelector(
+        '[data-slot="customer-chip"][data-id="cust-1"]',
+      );
+      expect(cust1?.textContent).toBe('Acme Corp');
+      expect(cust1?.getAttribute('data-has-label')).toBe('true');
+
+      const custMissing = document.querySelector(
+        '[data-slot="customer-chip"][data-id="cust-missing"]',
+      );
+      expect(custMissing?.textContent).toBe('cust-missing');
+      expect(custMissing?.getAttribute('data-has-label')).toBe('false');
+    });
+
+    engine.dispose();
   });
 });
 
