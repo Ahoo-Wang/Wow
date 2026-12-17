@@ -26,31 +26,28 @@ import {
 } from '../model/index.js';
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
-import { executeManageAction } from './manageViewExec.js';
+import {
+  allowedAudiencesOf,
+  executeManageAction,
+  hintForManagePrecheckDenial,
+  validateAudienceArg,
+  VIEW_MANAGE_ACTIONS,
+} from './manageViewExec.js';
 import {
   ConfirmationSnapshotStore,
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
-import { buildTextResolver, resolveText, toolError } from './text.js';
+import {
+  ABORTED_HINT,
+  buildTextResolver,
+  resolveText,
+  toolError,
+} from './text.js';
 import {
   buildManageViewConfirmationPrompt,
   type ToolLocale,
 } from './titles.js';
-
-const VIEW_MANAGE_ACTIONS = [
-  'save',
-  'save_as',
-  'rename',
-  'duplicate',
-  'change_audience',
-  'publish_as_system',
-  'set_default',
-  'add_to_dashboard',
-  'save_owned_view',
-  'delete',
-  'resolve_conflict',
-] as const;
 
 const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -60,18 +57,51 @@ const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
     action: {
       type: 'string',
       enum: [...VIEW_MANAGE_ACTIONS],
+      description:
+        'View lifecycle action: save, save_as (requires title), rename (requires instanceId + title), duplicate (requires instanceId or panelId), change_audience (requires instanceId + audience), publish_as_system (requires instanceId), set_default (requires definitionId), add_to_dashboard (requires dashboardId + instanceId), save_owned_view (requires panelId + title), delete (requires instanceId), or resolve_conflict (requires conflictResolution).',
     },
-    targetId: { type: 'string' },
-    definitionId: { type: 'string' },
-    instanceId: { type: 'string' },
-    panelId: { type: 'string' },
-    dashboardId: { type: 'string' },
-    boardId: { type: 'string' },
-    title: { type: 'string', maxLength: MAX_VIEW_TITLE_LENGTH },
-    audience: { type: 'string', enum: ['personal', 'shared'] },
+    targetId: {
+      type: 'string',
+      description: 'Optional mounted surface targetId.',
+    },
+    definitionId: {
+      type: 'string',
+      description: 'Target view definition ID (used by set_default).',
+    },
+    instanceId: {
+      type: 'string',
+      description:
+        'Saved view instance ID (discoverable via view_inspect(include: ["views"])).',
+    },
+    panelId: {
+      type: 'string',
+      description:
+        'Dashboard panel ID (used by duplicate and save_owned_view).',
+    },
+    dashboardId: {
+      type: 'string',
+      description: 'Target dashboard ID (used by add_to_dashboard).',
+    },
+    boardId: {
+      type: 'string',
+      description: 'Alias for dashboardId.',
+    },
+    title: {
+      type: 'string',
+      maxLength: MAX_VIEW_TITLE_LENGTH,
+      description:
+        'Non-empty view title (required by save_as, rename, and save_owned_view).',
+    },
+    audience: {
+      type: 'string',
+      enum: ['personal', 'shared'],
+      description:
+        'Target audience scope ("personal" or "shared"; defaults to "personal"). System views use action="publish_as_system".',
+    },
     conflictResolution: {
       type: 'string',
       enum: ['reload', 'overwrite', 'retry', 'abandon'],
+      description: 'Resolution strategy when action="resolve_conflict".',
     },
   },
 };
@@ -112,25 +142,6 @@ function resolveDashboardId(args: ToolJsonObject): string {
   return '';
 }
 
-function hintForManagePrecheckDenial(action: string, reason: string): string {
-  if (reason.includes('save_as')) {
-    return 'Call view_manage(action: "save_as", title: "<new title>") to save a personal or shared copy instead.';
-  }
-  if (reason.includes('requires instanceId')) {
-    return 'Call view_inspect(include: ["views"]) to list saved view IDs, then pass instanceId.';
-  }
-  if (reason.includes('Unsupported view_manage action')) {
-    return `Use one of the supported actions: ${VIEW_MANAGE_ACTIONS.join(', ')}.`;
-  }
-  if (reason.includes('requires an active view surface')) {
-    return 'Mount/focus a view surface or pass a valid targetId from view_inspect.';
-  }
-  if (reason.includes('No ViewEngine')) {
-    return 'Register a ViewEngine in host context or mount a view surface before calling view_manage.';
-  }
-  return `Action "${action}" is blocked by policy or permissions; do not retry the same call and inform the user.`;
-}
-
 function checkPolicyAndPermissions(
   deps: ManageViewDeps,
   args: ToolJsonObject,
@@ -153,8 +164,10 @@ function checkPolicyAndPermissions(
     (typeof args.definitionId === 'string' ? args.definitionId : undefined) ??
     entry?.binding.runtime.definition.id;
   const perms = defId ? engine.permissions(defId) : undefined;
-  const audience: ViewAudience =
-    args.audience === 'shared' ? 'shared' : 'personal';
+  const audienceCheck = validateAudienceArg(args.audience);
+  const audience: ViewAudience = audienceCheck.ok
+    ? audienceCheck.audience
+    : 'personal';
 
   if (action === 'delete') {
     if (!allowDelete) {
@@ -192,6 +205,9 @@ function checkPolicyAndPermissions(
   }
 
   if (action === 'change_audience') {
+    if (!audienceCheck.ok) {
+      return { allowed: false, reason: audienceCheck.reason };
+    }
     if (audience === 'shared' && !allowShared) {
       return {
         allowed: false,
@@ -262,6 +278,9 @@ function checkPolicyAndPermissions(
     action === 'duplicate' ||
     action === 'save_owned_view'
   ) {
+    if (!audienceCheck.ok) {
+      return { allowed: false, reason: audienceCheck.reason };
+    }
     if (audience === 'shared' && !allowShared) {
       return {
         allowed: false,
@@ -384,7 +403,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'View management operation was aborted.', {
-          hint: 'The operation was cancelled; only retry if the user asks again.',
+          hint: ABORTED_HINT,
         });
       }
       if (ctx.confirmedAt === undefined) {
@@ -408,7 +427,8 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
             ? precheck.reason
             : 'Operation denied by policy.';
         return toolError('forbidden', reason, {
-          hint: hintForManagePrecheckDenial(actionName, reason),
+          allowedAudiences: allowedAudiencesOf(deps.policy),
+          hint: hintForManagePrecheckDenial(actionName, reason, deps.policy),
         });
       }
 

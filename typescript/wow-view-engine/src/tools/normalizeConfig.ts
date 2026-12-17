@@ -14,6 +14,7 @@
 import {
   CHART_FAMILY,
   CHART_TYPES,
+  FilterOperators,
   type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
@@ -21,8 +22,14 @@ import {
   type ChartType,
   type DataViewConfig,
   type DataViewDefinition,
+  type FieldDefinition,
+  type FilterNode,
+  type FilterTree,
+  type RecordColumn,
+  type RecordSummary,
   type RecordViewConfig,
   type RuntimeLimits,
+  type SummaryFunction,
 } from '../model/index.js';
 import { isFilterGroup, isSimpleTree } from '../filter/index.js';
 import {
@@ -32,8 +39,152 @@ import {
   momentMetrics,
 } from '../analysis/index.js';
 import { defaultRecordConfig } from '../record/index.js';
-import { normalizeFilterInput } from './normalizeFilter.js';
-import { isRecordObject } from './text.js';
+import {
+  normalizeFilterInput,
+  normalizeQueryCondition,
+} from './normalizeFilter.js';
+import { isRecordObject, normalizeSortDirection } from './text.js';
+
+/** Builds an updated filter tree (merge or replace) without modifying host `scopeFilter`. */
+export function buildNextFilter(
+  current: FilterTree,
+  clearFilter: boolean,
+  filterArg: Record<string, unknown> | null,
+  fields: readonly FieldDefinition[] = [],
+): FilterTree {
+  const base: FilterTree = clearFilter
+    ? { op: FilterOperators.AND, children: [] }
+    : current;
+  if (!filterArg) return base;
+  const rawOp = filterArg.op ?? filterArg.logic;
+  const op =
+    rawOp === FilterOperators.OR ? FilterOperators.OR : FilterOperators.AND;
+
+  let nodes: FilterNode[];
+  if (Array.isArray(filterArg.conditions)) {
+    nodes = filterArg.conditions
+      .filter(isRecordObject)
+      .flatMap(item => normalizeQueryCondition(item, fields));
+  } else if (
+    filterArg.conditions === undefined &&
+    typeof filterArg.field === 'string' &&
+    typeof filterArg.operator === 'string'
+  ) {
+    nodes = normalizeQueryCondition(filterArg, fields);
+  } else if (
+    filterArg.conditions === undefined &&
+    (Array.isArray(filterArg.children) ||
+      Array.isArray(filterArg.operands) ||
+      typeof filterArg.field === 'string')
+  ) {
+    const normalized = normalizeFilterInput(filterArg, fields);
+    nodes = isFilterGroup(normalized) ? normalized.children : [];
+  } else {
+    nodes = [];
+  }
+
+  if (filterArg.mode === 'merge') {
+    if (base.children.length === 0) return { op, children: nodes };
+    if (base.op === op) return { op, children: [...base.children, ...nodes] };
+    return {
+      op: FilterOperators.AND,
+      children: [base, { op, children: nodes }],
+    };
+  }
+  return { op, children: nodes };
+}
+
+function normalizeSortEntries(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return raw;
+  return raw.map((entry: unknown) => {
+    if (!isRecordObject(entry)) return entry;
+    const dir = normalizeSortDirection(entry.direction);
+    return dir !== null ? { ...entry, direction: dir } : entry;
+  });
+}
+
+/** Applies a `view_query` `record.columns` patch onto current table columns. */
+export function patchRecordColumns(
+  current: readonly RecordColumn[],
+  patch: Record<string, unknown>,
+  validFields: ReadonlySet<string>,
+): RecordColumn[] {
+  const map = new Map<string, RecordColumn>(
+    current.map(col => [col.field, { ...col }]),
+  );
+  const ensure = (field: string): RecordColumn | null => {
+    if (!validFields.has(field)) return null;
+    let col = map.get(field);
+    if (!col) {
+      col = { field };
+      map.set(field, col);
+    }
+    return col;
+  };
+  if (Array.isArray(patch.show)) {
+    for (const field of patch.show) {
+      if (typeof field !== 'string') continue;
+      const col = ensure(field);
+      if (col) delete col.hidden;
+    }
+  }
+  if (Array.isArray(patch.hide)) {
+    for (const field of patch.hide) {
+      if (typeof field !== 'string') continue;
+      const col = ensure(field);
+      if (col) col.hidden = true;
+    }
+  }
+  if (Array.isArray(patch.pin)) {
+    for (const field of patch.pin) {
+      if (typeof field !== 'string') continue;
+      const col = ensure(field);
+      if (col) col.pinned = true;
+    }
+  }
+  if (Array.isArray(patch.unpin)) {
+    for (const field of patch.unpin) {
+      if (typeof field !== 'string') continue;
+      const col = map.get(field);
+      if (col) delete col.pinned;
+    }
+  }
+  let list = [...map.values()];
+  if (Array.isArray(patch.order)) {
+    const ordered: RecordColumn[] = [];
+    const seen = new Set<string>();
+    for (const field of patch.order) {
+      if (typeof field !== 'string' || seen.has(field)) continue;
+      const col = ensure(field);
+      if (col) {
+        ordered.push(col);
+        seen.add(field);
+      }
+    }
+    for (const col of list) {
+      if (!seen.has(col.field)) ordered.push(col);
+    }
+    list = ordered;
+  }
+  return list;
+}
+
+/** Applies a `view_query` `record.summaries` patch onto current record summaries. */
+export function patchRecordSummaries(
+  current: readonly RecordSummary[] | undefined,
+  raw: readonly unknown[],
+): RecordSummary[] {
+  const map = new Map<string, SummaryFunction>(
+    (current ?? []).map(entry => [entry.field, entry.function]),
+  );
+  for (const item of raw) {
+    if (!isRecordObject(item) || typeof item.field !== 'string') continue;
+    const fn = item.function;
+    if (fn === null) map.delete(item.field);
+    else if (typeof fn === 'string') map.set(item.field, fn as SummaryFunction);
+  }
+  return [...map.entries()].map(([field, fn]) => ({ field, function: fn }));
+}
 
 function inferFilterMode(filter: unknown): 'simple' | 'advanced' {
   return isFilterGroup(filter) && !isSimpleTree(filter) ? 'advanced' : 'simple';
@@ -115,7 +266,7 @@ function normalizeAnalysisAdHoc(
 
   const sort =
     rawConfig.sort !== undefined
-      ? rawConfig.sort
+      ? normalizeSortEntries(rawConfig.sort)
       : rawConfig.groups === undefined &&
           rawConfig.groupBy === undefined &&
           rawConfig.metrics === undefined
@@ -235,6 +386,11 @@ function normalizeRecordAdHoc(
   const refresh =
     rawConfig.refresh === undefined ? base.refresh : rawConfig.refresh;
 
+  const sort =
+    rawConfig.sort !== undefined
+      ? normalizeSortEntries(rawConfig.sort)
+      : base.sort;
+
   return {
     ...base,
     ...rawConfig,
@@ -242,6 +398,7 @@ function normalizeRecordAdHoc(
     filter,
     filterMode,
     refresh,
+    sort,
   } as unknown as RecordViewConfig;
 }
 

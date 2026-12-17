@@ -226,7 +226,7 @@ async function handleSplitByAction(params: {
       'unsupported',
       'This surface does not expose a workbench follow bridge.',
       {
-        hint: 'Update groups directly via view_query(action: "set_groups") or use view_explore(action: "open_ad_hoc", adHoc: { kind: "analysis", config, showInWorkbench: false }).',
+        hint: 'Update groups directly via view_query({ analysis: { groups: [...] } }) or use view_explore(action: "open_ad_hoc", adHoc: { kind: "analysis", config, showInWorkbench: false }).',
       },
     );
   }
@@ -370,7 +370,7 @@ export async function handleAnalysisDrillAction(
         'unsupported',
         'This surface does not expose a workbench follow bridge.',
         {
-          hint: 'Apply the group filter directly via view_query(action: "set_filter") or view_explore(action: "open_ad_hoc", adHoc: { kind: "analysis", config, showInWorkbench: false }).',
+          hint: 'Apply the group filter directly via view_query({ filter: { mode: "merge", conditions: [...] } }) or view_explore(action: "open_ad_hoc", adHoc: { kind: "analysis", config, showInWorkbench: false }).',
         },
       );
     }

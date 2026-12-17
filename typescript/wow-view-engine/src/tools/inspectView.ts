@@ -39,7 +39,12 @@ import {
 import { buildAnalysisInspect } from './inspectAnalysis.js';
 import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
-import { buildTextResolver, resolveText, toolError } from './text.js';
+import {
+  ABORTED_HINT,
+  buildTextResolver,
+  resolveText,
+  toolError,
+} from './text.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -294,7 +299,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
     execute: (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'View inspection was aborted.', {
-          hint: 'The operation was cancelled; only retry if the user asks again.',
+          hint: ABORTED_HINT,
         });
       }
       const targetId =

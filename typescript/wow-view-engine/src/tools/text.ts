@@ -114,6 +114,10 @@ export function resolveJsonText(
   return value;
 }
 
+/** Shared self-correcting hint for aborted tool executions. */
+export const ABORTED_HINT =
+  'The operation was cancelled; only retry if the user asks again.';
+
 /** Creates a structured error payload returned by tools instead of throwing. */
 export function toolError(
   code: string,
@@ -161,6 +165,11 @@ export function isRecordObject(
   value: unknown,
 ): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Formats an unknown argument value safely for error messages without `[object Object]`. */
+export function formatUnknownArg(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
 /** Formats up to `max` unique string items for concise self-correcting error hints. */

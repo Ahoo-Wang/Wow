@@ -15,8 +15,130 @@ import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type { ViewAudience, ViewScope } from '../model/index.js';
 import type { ViewEngine } from '../runtime/index.js';
 import type { WriteHandle } from '../runtime/write.js';
-import type { SurfaceRegistrationEntry } from './types.js';
-import { toolError, toToolJsonObject } from './text.js';
+import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
+import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
+
+/** Supported `view_manage` action names. */
+export const VIEW_MANAGE_ACTIONS = [
+  'save',
+  'save_as',
+  'rename',
+  'duplicate',
+  'change_audience',
+  'publish_as_system',
+  'set_default',
+  'add_to_dashboard',
+  'save_owned_view',
+  'delete',
+  'resolve_conflict',
+] as const;
+
+/** Lists audiences enabled by `viewManagePolicy`. */
+export function allowedAudiencesOf(
+  policy: ViewManagePolicy,
+): readonly ViewAudience[] {
+  const allowed: ViewAudience[] = [];
+  if (policy.allowSavePersonal !== false) allowed.push('personal');
+  if (policy.allowSaveShared === true) allowed.push('shared');
+  return allowed;
+}
+
+/** Validates an optional `audience` argument for `view_manage`. */
+export function validateAudienceArg(
+  rawAudience: unknown,
+):
+  | { readonly ok: true; readonly audience: ViewAudience }
+  | { readonly ok: false; readonly reason: string } {
+  if (rawAudience === undefined) return { ok: true, audience: 'personal' };
+  if (rawAudience === 'personal' || rawAudience === 'shared') {
+    return { ok: true, audience: rawAudience };
+  }
+  if (rawAudience === 'system') {
+    return {
+      ok: false,
+      reason:
+        'audience="system" is not allowed on this action; use audience "personal" or "shared", or action "publish_as_system".',
+    };
+  }
+  return {
+    ok: false,
+    reason: `Invalid audience "${formatUnknownArg(rawAudience)}"; expected "personal" or "shared".`,
+  };
+}
+
+/** Builds an actionable 1-step hint for a `view_manage` precheck denial. */
+export function hintForManagePrecheckDenial(
+  action: string,
+  reason: string,
+  policy: ViewManagePolicy,
+): string {
+  const allowedAudiences = allowedAudiencesOf(policy);
+  const allowPersonal = allowedAudiences.includes('personal');
+  const allowShared = allowedAudiences.includes('shared');
+  const allowSystem = policy.allowPublishSystem === true;
+
+  if (reason.includes('save_as')) {
+    const audienceArg = allowPersonal
+      ? ', audience: "personal"'
+      : allowShared
+        ? ', audience: "shared"'
+        : '';
+    return `Call view_manage(action: "save_as", title: "<new title>"${audienceArg}) to save a copy instead.`;
+  }
+  if (
+    reason.includes('audience="system"') ||
+    reason.includes('Invalid audience')
+  ) {
+    const parts: string[] = [];
+    if (allowedAudiences.length > 0) {
+      parts.push(
+        `Retry with audience: "${allowedAudiences[0]}" (allowed audiences: ${allowedAudiences.join(', ')}).`,
+      );
+    }
+    if (allowSystem) {
+      parts.push('To publish a system view, use action: "publish_as_system".');
+    }
+    return (
+      parts.join(' ') ||
+      'No view audiences are enabled by viewManagePolicy; do not retry and inform the user.'
+    );
+  }
+  if (reason.includes('allowSaveShared')) {
+    if (allowPersonal) {
+      return action === 'save'
+        ? 'Saving shared views is disabled by policy (do not retry action: "save" on a shared view). Call view_manage(action: "save_as", title: "<new title>", audience: "personal") instead (allowed audiences: personal).'
+        : 'Shared views are disabled by policy (do not retry with audience: "shared"). Retry with audience: "personal" instead (allowed audiences: personal).';
+    }
+    return `Action "${action}" is blocked by viewManagePolicy.allowSaveShared; do not retry and inform the user.`;
+  }
+  if (
+    reason.includes('allowPublishSystem') ||
+    reason.includes('Saving stored system views')
+  ) {
+    if (allowedAudiences.length > 0) {
+      return `System view writes are disabled by policy (do not retry as system). Call view_manage(action: "save_as", title: "<new title>", audience: "${allowedAudiences[0]}") instead (allowed audiences: ${allowedAudiences.join(', ')}).`;
+    }
+    return `Action "${action}" is blocked by policy; do not retry and inform the user.`;
+  }
+  if (reason.includes('allowSavePersonal') && allowShared) {
+    return action === 'save'
+      ? 'Saving personal views is disabled by policy (do not retry action: "save" on a personal view). Retry with action: "save_as" and audience: "shared" (allowed audiences: shared).'
+      : 'Personal views are disabled by policy (do not retry with audience: "personal"). Retry with audience: "shared" instead (allowed audiences: shared).';
+  }
+  if (reason.includes('requires instanceId')) {
+    return 'Call view_inspect(include: ["views"]) to list saved view IDs, then pass instanceId.';
+  }
+  if (reason.includes('Unsupported view_manage action')) {
+    return `Use one of the supported actions: ${VIEW_MANAGE_ACTIONS.join(', ')}.`;
+  }
+  if (reason.includes('requires an active view surface')) {
+    return 'Mount/focus a view surface or pass a valid targetId from view_inspect.';
+  }
+  if (reason.includes('No ViewEngine')) {
+    return 'Register a ViewEngine in host context or mount a view surface before calling view_manage.';
+  }
+  return `Action "${action}" is blocked by policy or permissions; do not retry the same call and inform the user.`;
+}
 
 function resolveDashboardId(args: ToolJsonObject): string | undefined {
   if (typeof args.dashboardId === 'string' && args.dashboardId) {
@@ -58,7 +180,16 @@ async function executeSaveAndCopyActions(
         hint: 'Mount/focus a view surface or pass a valid targetId from view_inspect.',
       });
     }
-    const title = typeof args.title === 'string' ? args.title : '';
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+    if (!title) {
+      return toolError(
+        'invalid_arguments',
+        'save_as requires a non-empty title.',
+        {
+          hint: 'Pass a non-empty title (e.g. view_manage(action: "save_as", title: "My View", audience: "personal")).',
+        },
+      );
+    }
     const scope: ViewScope = args.audience === 'shared' ? 'shared' : 'personal';
     const saved = await engine.saveAs(entry.binding.runtime, {
       title,
@@ -78,7 +209,7 @@ async function executeSaveAndCopyActions(
     const instanceId =
       (typeof args.instanceId === 'string' ? args.instanceId : undefined) ??
       entry?.binding.runtime.getSnapshot().saved?.id;
-    const title = typeof args.title === 'string' ? args.title : '';
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
     if (!instanceId || !title) {
       return toolError(
         'invalid_arguments',
@@ -271,7 +402,7 @@ export async function executeManageAction(
       );
     }
     const panelId = typeof args.panelId === 'string' ? args.panelId : '';
-    const title = typeof args.title === 'string' ? args.title : '';
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
     if (!panelId || !title) {
       return toolError(
         'invalid_arguments',

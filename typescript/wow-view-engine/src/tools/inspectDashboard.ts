@@ -41,7 +41,9 @@ import {
   redactRecordCells,
 } from './redact.js';
 import {
+  formatBoundedList,
   resolveJsonText,
+  toolError,
   toToolJson,
   toToolJsonObject,
   truncateText,
@@ -277,6 +279,61 @@ function contentPreviewOf(panel: {
   return '';
 }
 
+function buildDashboardPanelDetail(
+  binding: DashboardSurfaceBinding,
+  snap: ReturnType<DashboardSurfaceBinding['runtime']['getSnapshot']>,
+  panelId: string,
+  rowLimit: number,
+  inspectPanelRuntime: BuildDashboardInspectOptions['inspectPanelRuntime'],
+): ToolJsonObject {
+  const targetPanel = snap.panels.find(entry => entry.id === panelId);
+  const availablePanelIds = snap.panels.map(entry => entry.id);
+  if (!targetPanel) {
+    return toolError(
+      'not_found',
+      `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
+      {
+        ...(availablePanelIds.length > 0 ? { availablePanelIds } : {}),
+        hint:
+          availablePanelIds.length > 0
+            ? `Choose panelId from availablePanelIds (${formatBoundedList(availablePanelIds)}) or omit panelId to inspect the whole dashboard.`
+            : 'This dashboard currently has no panels; omit panelId to inspect dashboard metadata.',
+      },
+    );
+  }
+  if (targetPanel.waiting) {
+    return toolError(
+      'waiting_inactive_tab',
+      `Panel "${panelId}" sits on an inactive tab and has not loaded yet. Switch to its tab with dashboard_control(action="show_tab") first.`,
+      {
+        panelId,
+        tabId: targetPanel.tab,
+        hint: `Call dashboard_control(action: "show_tab", tabId: "${targetPanel.tab}") first, then re-inspect panelId "${panelId}".`,
+      },
+    );
+  }
+  if (!targetPanel.runtime) {
+    const dataPanelIds = snap.panels
+      .filter(entry => entry.runtime !== null && entry.runtime !== undefined)
+      .map(entry => entry.id);
+    return toolError(
+      'unsupported',
+      `Panel "${panelId}" does not have an active data runtime.`,
+      {
+        panelId,
+        ...(dataPanelIds.length > 0
+          ? { availableDataPanels: dataPanelIds }
+          : {}),
+        hint:
+          dataPanelIds.length > 0
+            ? `Static or unloaded panels cannot be drilled into; pick an active data panelId (${formatBoundedList(dataPanelIds)}) or read panel content from panels[].`
+            : 'Static content panels have no data runtime; inspect their preview in panels[] instead.',
+      },
+    );
+  }
+  return inspectPanelRuntime(panelId, targetPanel.runtime, rowLimit);
+}
+
 /** Builds a polymorphic `DashboardInspectOutput` snapshot for a `DashboardRuntime`. */
 export function buildDashboardInspect({
   base,
@@ -423,34 +480,15 @@ export function buildDashboardInspect({
       })
     : undefined;
 
-  let panelDetail: ToolJsonObject | undefined;
-  if (panelId) {
-    const targetPanel = snap.panels.find(entry => entry.id === panelId);
-    if (!targetPanel) {
-      panelDetail = toToolJsonObject({
-        ok: false,
-        code: 'not_found',
-        message: `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
-      });
-    } else if (targetPanel.waiting) {
-      panelDetail = toToolJsonObject({
-        ok: false,
-        code: 'waiting_inactive_tab',
+  const panelDetail = panelId
+    ? buildDashboardPanelDetail(
+        binding,
+        snap,
         panelId,
-        tabId: targetPanel.tab,
-        message: `Panel "${panelId}" sits on an inactive tab and has not loaded yet. Switch to its tab with dashboard_control(action="show_tab") first.`,
-      });
-    } else if (!targetPanel.runtime) {
-      panelDetail = toToolJsonObject({
-        ok: false,
-        code: 'unsupported',
-        panelId,
-        message: `Panel "${panelId}" does not have an active data runtime.`,
-      });
-    } else {
-      panelDetail = inspectPanelRuntime(panelId, targetPanel.runtime, rowLimit);
-    }
-  }
+        rowLimit,
+        inspectPanelRuntime,
+      )
+    : undefined;
 
   const output: DashboardInspectOutput = {
     ...base,

@@ -17,6 +17,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   FilterOperator,
+  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
@@ -236,14 +237,23 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
       t => t.name === 'view_query',
     )!;
 
+    // 0. Malformed sort entry -> invalid_arguments with hint
+    const badSortRes = (await query.execute(
+      {
+        targetId: 'rec-no-detail',
+        sort: ['invalid-sort-item' as unknown as ToolJsonObject],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(badSortRes.ok).toBe(false);
+    expect(badSortRes.code).toBe('invalid_arguments');
+    expect(String(badSortRes.hint)).toContain('direction');
+
     // 1. Columns patching: non-string entries, unknown fields, new valid field ('createdAt' not yet in columns), duplicate order
     const colRes = (await query.execute(
       {
         targetId: 'rec-no-detail',
-        sort: [
-          'invalid-sort-item' as unknown as ToolJsonObject,
-          { field: 'amount', direction: 'asc' },
-        ],
+        sort: [{ field: 'amount', direction: SortDirection.ASC }],
         record: {
           columns: {
             show: [123 as unknown as string, 'unknownField', 'createdAt'],
@@ -304,7 +314,25 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(unknownSelMode.ok).toBe(true);
+    expect(unknownSelMode.ok).toBe(false);
+    expect(unknownSelMode.code).toBe('invalid_arguments');
+    expect(String(unknownSelMode.hint)).toContain('replace');
+
+    // Clear with non-array keys falls back to empty keys cleanly
+    const clearNonArrayKeys = (await query.execute(
+      {
+        targetId: 'rec-no-detail',
+        record: {
+          selection: {
+            mode: 'clear',
+            keys: 'not-array' as unknown as string[],
+          },
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(clearNonArrayKeys.ok).toBe(true);
+    expect(clearNonArrayKeys.selectionCount).toBe(0);
 
     // 3. Cursor paging (string cursor and null cursor)
     const pageSpy = vi.spyOn(rt, 'page').mockImplementation(() => {});
@@ -355,11 +383,13 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     expect(failOpen.ok).toBe(false);
     expect(failOpen.message).toBe('Failed to open record detail.');
 
-    const noopDetail = (await query.execute(
+    const invalidDetailAction = (await query.execute(
       { targetId: 'rec-with-detail', record: { detail: { action: 'other' } } },
       callCtx(),
     )) as ToolJsonObject;
-    expect(noopDetail.ok).toBe(true);
+    expect(invalidDetailAction.ok).toBe(false);
+    expect(invalidDetailAction.code).toBe('invalid_arguments');
+    expect(String(invalidDetailAction.hint)).toContain('open');
 
     // 6. validation_failed when def.record?.layouts is undefined -> ['table'] fallback
     const defSpy = vi
@@ -492,14 +522,22 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     )) as ToolJsonObject;
     expect(chartOnlyRes.ok).toBe(true);
 
-    // 1c. Sort skip + top with valid string within/metric and omitted direction (L137, L149, L153, L161)
+    // 1c. Malformed sort rejected with hint; valid sort + top with omitted direction works
+    const badAnaSort = (await query.execute(
+      {
+        targetId: 'ana-q',
+        sort: ['bad' as unknown as ToolJsonObject],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(badAnaSort.ok).toBe(false);
+    expect(badAnaSort.code).toBe('invalid_arguments');
+    expect(String(badAnaSort.hint)).toContain('direction');
+
     const res1 = (await query.execute(
       {
         targetId: 'ana-q',
-        sort: [
-          'bad' as unknown as ToolJsonObject,
-          { field: 'orders', direction: 'desc' },
-        ],
+        sort: [{ field: 'orders', direction: SortDirection.DESC }],
         analysis: {
           top: { within: 'day', metric: 'orders', count: 5 },
           chart: { type: 'bar', options: { stacked: true } },

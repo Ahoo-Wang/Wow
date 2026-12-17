@@ -24,7 +24,6 @@ import {
   offeredAt,
   splitFor,
   type ActionInput,
-  type ActionPlace,
   type RecordAction,
 } from '../runtime/actions.js';
 import type {
@@ -34,7 +33,12 @@ import type {
   WorkbenchActionDescriptor,
   WorkbenchActionPlace,
 } from './types.js';
-import { buildTextResolver, formatBoundedList, resolveText } from './text.js';
+import {
+  buildTextResolver,
+  formatBoundedList,
+  formatUnknownArg,
+  resolveText,
+} from './text.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_MAX_BULK_COUNT = 20;
@@ -87,45 +91,41 @@ function isActionWhitelisted(
 function collectLoadedRows(
   binding: RecordSurfaceBinding,
 ): Map<RecordKey, RecordRow> {
-  const snap = binding.runtime.getSnapshot();
   const map = new Map<RecordKey, RecordRow>();
-  const data = snap.result?.data;
+  const data = binding.runtime.getSnapshot().result?.data;
   if (data?.kind === 'record') {
-    for (const row of data.view.rows) {
-      map.set(row.key, row);
-    }
-    if (data.view.lanes) {
-      for (const lane of data.view.lanes) {
-        for (const row of lane.rows) {
-          if (!map.has(row.key)) map.set(row.key, row);
-        }
+    for (const row of data.view.rows) map.set(row.key, row);
+    for (const lane of data.view.lanes ?? []) {
+      for (const row of lane.rows) {
+        if (!map.has(row.key)) map.set(row.key, row);
       }
     }
   }
-  if (binding.detail?.openKey != null && binding.detail.record) {
-    if (!map.has(binding.detail.openKey)) {
-      map.set(binding.detail.openKey, {
-        key: binding.detail.openKey,
-        data: binding.detail.record,
-      });
-    }
+  if (
+    binding.detail?.openKey != null &&
+    binding.detail.record &&
+    !map.has(binding.detail.openKey)
+  ) {
+    map.set(binding.detail.openKey, {
+      key: binding.detail.openKey,
+      data: binding.detail.record,
+    });
   }
   return map;
 }
 
 function parseRowKeys(raw: unknown): RecordKey[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  return raw.filter(
-    (entry): entry is RecordKey =>
-      typeof entry === 'string' || typeof entry === 'number',
-  );
+  return Array.isArray(raw)
+    ? raw.filter(
+        (e): e is RecordKey => typeof e === 'string' || typeof e === 'number',
+      )
+    : undefined;
 }
 
 function parsePlace(raw: unknown): WorkbenchActionPlace | undefined {
-  if (raw === 'global' || raw === 'bulk' || raw === 'row' || raw === 'detail') {
-    return raw;
-  }
-  return undefined;
+  return raw === 'global' || raw === 'bulk' || raw === 'row' || raw === 'detail'
+    ? raw
+    : undefined;
 }
 
 function findProviderDescriptor(
@@ -137,20 +137,44 @@ function findProviderDescriptor(
 ): WorkbenchActionDescriptor | undefined {
   const provider = binding.actionProvider;
   if (!provider) return undefined;
-  if (place === 'global') {
-    return provider.listGlobalActions?.().find(item => item.id === actionId);
+  if (place === 'global')
+    return provider.listGlobalActions?.().find(i => i.id === actionId);
+  if (place === 'bulk')
+    return provider.listBulkActions?.(rowKeys).find(i => i.id === actionId);
+  const row = rowKeys[0] === undefined ? undefined : rowByKey.get(rowKeys[0]);
+  return row
+    ? provider.listRowActions?.(row.data, row.key).find(i => i.id === actionId)
+    : undefined;
+}
+
+function listAvailableActionsAtPlace(
+  binding: RecordSurfaceBinding,
+  place: WorkbenchActionPlace,
+  rowKeys: readonly RecordKey[],
+  rowByKey: ReadonlyMap<RecordKey, RecordRow>,
+  resolver: TextResolver,
+): readonly { readonly id: string; readonly title: string }[] {
+  const seen = new Map<string, string>();
+  if (place !== 'global') {
+    for (const item of offeredAt(binding.declaredActions, place)) {
+      seen.set(item.id, resolveText(item.label, resolver));
+    }
   }
-  if (place === 'bulk') {
-    return provider
-      .listBulkActions?.(rowKeys)
-      .find(item => item.id === actionId);
+  const provider = binding.actionProvider;
+  const row = rowKeys[0] === undefined ? undefined : rowByKey.get(rowKeys[0]);
+  const items = !provider
+    ? []
+    : place === 'global'
+      ? (provider.listGlobalActions?.() ?? [])
+      : place === 'bulk'
+        ? (provider.listBulkActions?.(rowKeys) ?? [])
+        : row
+          ? (provider.listRowActions?.(row.data, row.key) ?? [])
+          : [];
+  for (const item of items) {
+    if (!seen.has(item.id)) seen.set(item.id, item.label);
   }
-  const firstKey = rowKeys[0];
-  const row = firstKey === undefined ? undefined : rowByKey.get(firstKey);
-  if (!row) return undefined;
-  return provider
-    .listRowActions?.(row.data, row.key)
-    .find(item => item.id === actionId);
+  return [...seen.entries()].map(([id, title]) => ({ id, title }));
 }
 
 function evaluateDeclaredActionPlan(params: {
@@ -169,8 +193,6 @@ function evaluateDeclaredActionPlan(params: {
   const {
     deps,
     binding,
-    targetId,
-    definitionId,
     actionId,
     place,
     resolvedRowKeys,
@@ -179,18 +201,35 @@ function evaluateDeclaredActionPlan(params: {
     resolver,
     nowDate,
   } = params;
-  const declaredPlace: ActionPlace | null = place === 'global' ? null : place;
-  const declaredAction = declaredPlace
-    ? offeredAt(binding.declaredActions, declaredPlace).find(
-        item => item.id === actionId,
-      )
-    : undefined;
+  const declaredAction =
+    place !== 'global'
+      ? offeredAt(binding.declaredActions, place).find(i => i.id === actionId)
+      : undefined;
   if (!declaredAction) {
-    const atPlace = declaredPlace
-      ? offeredAt(binding.declaredActions, declaredPlace).map(item => item.id)
-      : [];
-    const altPlaces = (['row', 'bulk', 'detail'] as const).filter(p =>
-      offeredAt(binding.declaredActions, p).some(item => item.id === actionId),
+    const atPlaceItems = listAvailableActionsAtPlace(
+      binding,
+      place,
+      resolvedRowKeys,
+      rowByKey,
+      resolver,
+    );
+    const atPlaceFormatted = atPlaceItems.map(entry =>
+      entry.title && entry.title !== entry.id
+        ? `${entry.id} (${entry.title})`
+        : entry.id,
+    );
+    const altPlaces = (['global', 'row', 'bulk', 'detail'] as const).filter(
+      p =>
+        p !== place &&
+        ((p !== 'global' &&
+          offeredAt(binding.declaredActions, p).some(i => i.id === actionId)) ||
+          findProviderDescriptor(
+            binding,
+            actionId,
+            p,
+            resolvedRowKeys,
+            rowByKey,
+          ) !== undefined),
     );
     return {
       ok: false,
@@ -199,10 +238,17 @@ function evaluateDeclaredActionPlan(params: {
       hint:
         altPlaces.length > 0
           ? `Action "${actionId}" is offered at place ${altPlaces.map(p => `"${p}"`).join(' / ')}; retry with that place.`
-          : atPlace.length > 0
-            ? `Available actions at place "${place}": ${formatBoundedList(atPlace)}. Call view_inspect(include: ["actions"]) for full details.`
+          : atPlaceItems.length > 0
+            ? `Available actions at place "${place}": ${formatBoundedList(atPlaceFormatted)}. Call view_inspect(include: ["actions"]) for full details.`
             : 'Call view_inspect(include: ["actions"]) to list available action IDs and their places.',
-      ...(atPlace.length > 0 ? { details: { availableActions: atPlace } } : {}),
+      ...(atPlaceItems.length > 0
+        ? {
+            details: {
+              availableActions: atPlaceItems.map(item => item.id),
+              availableActionDetails: atPlaceItems,
+            },
+          }
+        : {}),
     };
   }
   const tone = declaredAction.tone ?? 'default';
@@ -251,14 +297,16 @@ function evaluateDeclaredActionPlan(params: {
     }
     const state = actionState(declaredAction, row, { now: nowDate, input });
     if (!state.available) {
+      const disabledReason =
+        state.reason === null
+          ? `Action "${actionId}" is currently unavailable.`
+          : resolveText(state.reason, resolver);
       return {
         ok: false,
         code: 'disabled',
-        message:
-          state.reason === null
-            ? `Action "${actionId}" is currently unavailable.`
-            : resolveText(state.reason, resolver),
-        hint: 'Check the refusal reason above or inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.',
+        message: disabledReason,
+        details: { disabledReason },
+        hint: `Action is disabled (${disabledReason}). Inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
       };
     }
   } else {
@@ -285,9 +333,9 @@ function evaluateDeclaredActionPlan(params: {
     ok: true,
     plan: {
       binding,
-      targetId,
+      targetId: params.targetId,
       runtimeId: binding.runtime.id,
-      definitionId,
+      definitionId: params.definitionId,
       actionId,
       label: resolveText(declaredAction.label, resolver),
       place,
@@ -360,6 +408,14 @@ export function buildActionPlan(
   const rowByKey = collectLoadedRows(binding);
   const explicitKeys = parseRowKeys(args.rowKeys);
   const explicitPlace = parsePlace(args.place);
+  if (args.place !== undefined && explicitPlace === undefined) {
+    return {
+      ok: false,
+      code: 'invalid_arguments',
+      message: `Invalid action place "${formatUnknownArg(args.place)}".`,
+      hint: 'Set place to "global", "bulk", "row", or "detail" (or omit place to infer from rowKeys/selection).',
+    };
+  }
   const moveToLane =
     typeof args.moveToLane === 'string' ? args.moveToLane : undefined;
 
@@ -426,13 +482,15 @@ export function buildActionPlan(
       };
     }
     if (!providerDesc.available) {
+      const disabledReason =
+        providerDesc.disabledReason ??
+        `Action "${actionId}" is currently unavailable.`;
       return {
         ok: false,
         code: 'disabled',
-        message:
-          providerDesc.disabledReason ??
-          `Action "${actionId}" is currently unavailable.`,
-        hint: 'Check the disabled reason above or inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]).',
+        message: disabledReason,
+        details: { disabledReason },
+        hint: `Action is disabled (${disabledReason}). Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
       };
     }
     return {

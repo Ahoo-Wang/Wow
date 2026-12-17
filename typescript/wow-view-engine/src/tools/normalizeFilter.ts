@@ -54,45 +54,88 @@ function isLogicalOp(op: unknown): op is FilterGroupOperator {
   );
 }
 
+function extractRawLeafValue(
+  raw: Readonly<Record<string, unknown>>,
+  operator: FilterOperatorName,
+): unknown {
+  if (raw.value !== undefined) return raw.value;
+  if (
+    (operator === FilterOperators.IN ||
+      operator === FilterOperators.NOT_IN ||
+      operator === FilterOperators.CONTAINS_ALL) &&
+    'values' in raw
+  ) {
+    return raw.values;
+  }
+  if (
+    operator === FilterOperators.BETWEEN &&
+    ('lowerBound' in raw || 'upperBound' in raw)
+  ) {
+    return [raw.lowerBound, raw.upperBound];
+  }
+  return null;
+}
+
 function normalizeLeaf(
-  leaf: FilterLeaf,
+  leaf:
+    | FilterLeaf
+    | (Readonly<Record<string, unknown>> & {
+        readonly field: string;
+        readonly operator: FilterOperatorName;
+      }),
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
 ): FilterLeaf | null {
+  const cleanLeaf: FilterLeaf = {
+    field: leaf.field,
+    operator: leaf.operator,
+    value: extractRawLeafValue(
+      leaf as unknown as Readonly<Record<string, unknown>>,
+      leaf.operator,
+    ) as FilterValue,
+  };
   if (
-    leaf.operator === FilterOperators.DELETION &&
-    !fieldsByName.has(leaf.field)
+    cleanLeaf.operator === FilterOperators.DELETION &&
+    !fieldsByName.has(cleanLeaf.field)
   ) {
     const deletionField = [...fieldsByName.values()].find(
       f => f.kind === 'deletion',
     );
-    if (deletionField) return { ...leaf, field: deletionField.name };
-    return leaf.value === DeletionStates.ACTIVE ? null : leaf;
+    if (deletionField) return { ...cleanLeaf, field: deletionField.name };
+    return cleanLeaf.value === DeletionStates.ACTIVE ? null : cleanLeaf;
   }
-  const field = fieldsByName.get(leaf.field);
-  if (!field) return leaf;
+  const field = fieldsByName.get(cleanLeaf.field);
+  if (!field) return cleanLeaf;
   if (isDateField(field)) {
     return {
-      ...leaf,
+      ...cleanLeaf,
       value: coerceDateTimeValue(
-        leaf.value,
-        leaf.operator,
+        cleanLeaf.value,
+        cleanLeaf.operator,
         field,
       ) as FilterValue,
     };
   }
   if (
     field.kind === 'elementMatch' &&
-    leaf.operator === FilterOperators.ELEMENT_MATCH
+    cleanLeaf.operator === FilterOperators.ELEMENT_MATCH
   ) {
     return {
-      ...leaf,
+      ...cleanLeaf,
       value: normalizeFilterInput(
-        leaf.value,
+        cleanLeaf.value,
         field.elements ?? [],
       ) as FilterValue,
     };
   }
-  return leaf;
+  return cleanLeaf;
+}
+
+function makeLeaf(
+  field: string,
+  operator: FilterOperatorName,
+  value: unknown,
+): FilterLeaf {
+  return { field, operator, value: value as FilterValue };
 }
 
 function convertEqualityExpression(
@@ -103,58 +146,35 @@ function convertEqualityExpression(
 ): FilterNode[] {
   if (value === null) {
     return [
-      {
-        field: fieldName,
-        operator:
-          op === FilterOperators.EQ
-            ? FilterOperators.IS_NULL
-            : FilterOperators.IS_NOT_NULL,
-        value: null,
-      },
+      makeLeaf(
+        fieldName,
+        op === FilterOperators.EQ
+          ? FilterOperators.IS_NULL
+          : FilterOperators.IS_NOT_NULL,
+        null,
+      ),
     ];
   }
-  if (field?.kind === 'enum') {
-    return [
-      {
-        field: fieldName,
-        operator:
-          op === FilterOperators.EQ
-            ? FilterOperators.IN
-            : FilterOperators.NOT_IN,
-        value: [value] as FilterValue,
-      },
-    ];
-  }
+  const listOp =
+    op === FilterOperators.EQ ? FilterOperators.IN : FilterOperators.NOT_IN;
+  if (field?.kind === 'enum') return [makeLeaf(fieldName, listOp, [value])];
   if (field?.kind === 'reference') {
     const refVal = toReferenceValue(value);
-    if (refVal) {
-      return [
-        {
-          field: fieldName,
-          operator:
-            op === FilterOperators.EQ
-              ? FilterOperators.IN
-              : FilterOperators.NOT_IN,
-          value: refVal as unknown as FilterValue,
-        },
-      ];
-    }
+    if (refVal) return [makeLeaf(fieldName, listOp, refVal)];
   }
   if (field && isDateField(field) && op === FilterOperators.EQ) {
     const bound = coerceDateBound(value, field);
     if (bound !== null) {
       return [
-        {
-          field: fieldName,
-          operator: FilterOperators.BETWEEN,
-          value: { type: 'absolute', from: bound, to: bound },
-        },
+        makeLeaf(fieldName, FilterOperators.BETWEEN, {
+          type: 'absolute',
+          from: bound,
+          to: bound,
+        }),
       ];
     }
   }
-  return [
-    { field: fieldName, operator: op, value: (value ?? null) as FilterValue },
-  ];
+  return [makeLeaf(fieldName, op, value ?? null)];
 }
 
 function convertFieldExpression(
@@ -165,14 +185,9 @@ function convertFieldExpression(
 ): FilterNode[] | null {
   if (op === FilterOperators.ELEMENT_MATCH) {
     const nested = normalizeFilterInput(expr.predicate, field?.elements ?? []);
-    if (!isFilterGroup(nested)) return null;
-    return [
-      {
-        field: fieldName,
-        operator: FilterOperators.ELEMENT_MATCH,
-        value: nested as unknown as FilterValue,
-      },
-    ];
+    return isFilterGroup(nested)
+      ? [makeLeaf(fieldName, FilterOperators.ELEMENT_MATCH, nested)]
+      : null;
   }
   if (
     isPresenceOperator(op as FilterOperatorName) ||
@@ -182,32 +197,25 @@ function convertFieldExpression(
     op === FilterOperators.BEFORE_NOW ||
     op === FilterOperators.AFTER_NOW
   ) {
-    return [
-      { field: fieldName, operator: op as FilterOperatorName, value: null },
-    ];
+    return [makeLeaf(fieldName, op as FilterOperatorName, null)];
   }
   const calendarPreset = CALENDAR_OP_TO_PRESET[op];
   if (calendarPreset !== undefined) {
     return [
-      {
-        field: fieldName,
-        operator: FilterOperators.BETWEEN,
-        value: { type: 'preset', preset: calendarPreset },
-      },
+      makeLeaf(fieldName, FilterOperators.BETWEEN, {
+        type: 'preset',
+        preset: calendarPreset,
+      }),
     ];
   }
   if (op === FilterOperators.RECENT_DAYS && typeof expr.days === 'number') {
     return [
-      {
-        field: fieldName,
-        operator: FilterOperators.BETWEEN,
-        value: {
-          type: 'relative',
-          amount: expr.days,
-          unit: 'day',
-          direction: 'past',
-        },
-      },
+      makeLeaf(fieldName, FilterOperators.BETWEEN, {
+        type: 'relative',
+        amount: expr.days,
+        unit: 'day',
+        direction: 'past',
+      }),
     ];
   }
   if (op === FilterOperators.BETWEEN) {
@@ -215,13 +223,7 @@ function convertFieldExpression(
     const value = field
       ? coerceDateTimeValue(tuple, FilterOperators.BETWEEN, field)
       : tuple;
-    return [
-      {
-        field: fieldName,
-        operator: FilterOperators.BETWEEN,
-        value: value as FilterValue,
-      },
-    ];
+    return [makeLeaf(fieldName, FilterOperators.BETWEEN, value)];
   }
   if (
     op === FilterOperators.IN ||
@@ -229,25 +231,9 @@ function convertFieldExpression(
     op === FilterOperators.CONTAINS_ALL
   ) {
     const rawValues = expr.values;
-    if (field?.kind === 'reference') {
-      const refVal = toReferenceValue(rawValues);
-      if (refVal) {
-        return [
-          {
-            field: fieldName,
-            operator: op as FilterOperatorName,
-            value: refVal as unknown as FilterValue,
-          },
-        ];
-      }
-    }
-    return [
-      {
-        field: fieldName,
-        operator: op as FilterOperatorName,
-        value: (rawValues ?? []) as FilterValue,
-      },
-    ];
+    const refVal =
+      field?.kind === 'reference' ? toReferenceValue(rawValues) : null;
+    return [makeLeaf(fieldName, op, refVal ?? rawValues ?? [])];
   }
   if (op === FilterOperators.EQ || op === FilterOperators.NE) {
     return convertEqualityExpression(op, fieldName, expr.value, field);
@@ -264,37 +250,21 @@ function convertFieldExpression(
           ? FilterOperators.GTE
           : FilterOperators.LTE;
       return [
-        {
-          field: fieldName,
-          operator: mappedOp,
-          value: coerceDateTimeValue(
-            expr.value,
-            mappedOp,
-            field,
-          ) as FilterValue,
-        },
+        makeLeaf(
+          fieldName,
+          mappedOp,
+          coerceDateTimeValue(expr.value, mappedOp, field),
+        ),
       ];
     }
-    return [
-      {
-        field: fieldName,
-        operator: op as FilterOperatorName,
-        value: (expr.value ?? null) as FilterValue,
-      },
-    ];
+    return [makeLeaf(fieldName, op, expr.value ?? null)];
   }
   if (
     op === FilterOperators.CONTAINS ||
     op === FilterOperators.STARTS_WITH ||
     op === FilterOperators.ENDS_WITH
   ) {
-    return [
-      {
-        field: fieldName,
-        operator: op as FilterOperatorName,
-        value: (expr.value ?? null) as FilterValue,
-      },
-    ];
+    return [makeLeaf(fieldName, op, expr.value ?? null)];
   }
   return null;
 }
@@ -393,64 +363,78 @@ function convertExpressionNodes(
   );
 }
 
+function isLogicalGroupLike(raw: unknown): raw is Record<string, unknown> & {
+  readonly logic: FilterGroupOperator;
+  readonly children: unknown[];
+} {
+  return (
+    isRecordObject(raw) && isLogicalOp(raw.logic) && Array.isArray(raw.children)
+  );
+}
+
+function isLooseFilterLeaf(raw: unknown): raw is Record<string, unknown> & {
+  readonly field: string;
+  readonly operator: FilterOperatorName;
+} {
+  return (
+    isRecordObject(raw) &&
+    typeof raw.field === 'string' &&
+    typeof raw.operator === 'string'
+  );
+}
+
 /**
- * Normalizes either a `FilterTree` (coercing date/datetime leaf values and
- * resolving fieldless deletion leaves) or a Wow DSL `FilterExpression` into a
- * `FilterTree`. Unrecognized/invalid shapes are returned unchanged so
- * `validateDataConfig` reports `config.filter.invalid`.
+ * Normalizes either a `FilterTree` (coercing date/datetime leaf values,
+ * `values`/`lowerBound`/`upperBound` aliases, and fieldless deletion leaves)
+ * or a Wow DSL `FilterExpression` into a `FilterTree`.
  */
 export function normalizeFilterInput(
   raw: unknown,
   fields: readonly FieldDefinition[],
 ): unknown {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
-
+  if (isLogicalGroupLike(raw)) {
+    return normalizeFilterInput(
+      { op: raw.logic, children: raw.children },
+      fields,
+    );
+  }
   if (isFilterGroup(raw)) {
     const children: FilterNode[] = [];
     for (const child of raw.children) {
-      if (isFilterGroup(child)) {
+      if (isFilterGroup(child) || isLogicalGroupLike(child)) {
         children.push(normalizeFilterInput(child, fields) as FilterNode);
-      } else if (isFilterLeaf(child)) {
+      } else if (isFilterLeaf(child) || isLooseFilterLeaf(child)) {
         const normalized = normalizeLeaf(child, fieldsByName);
         if (normalized !== null) children.push(normalized);
       } else {
         const childObj: unknown = child;
         if (isRecordObject(childObj) && typeof childObj.op === 'string') {
           const converted = convertExpressionNodes(childObj, fieldsByName);
-          if (converted !== null) {
-            children.push(...converted);
-          } else {
-            children.push(child);
-          }
+          if (converted !== null) children.push(...converted);
+          else children.push(child);
         } else {
           children.push(child);
         }
       }
     }
-    return { ...raw, children };
+    return { op: raw.op, children };
   }
-
   if (isRecordObject(raw) && typeof raw.op === 'string') {
     const converted = convertExpressionNodes(raw, fieldsByName);
     if (converted === null) return raw;
-    if (converted.length === 1 && isFilterGroup(converted[0])) {
+    if (converted.length === 1 && isFilterGroup(converted[0]))
       return converted[0];
-    }
     return {
       op: FilterOperators.AND,
       children: converted,
     } satisfies FilterTree;
   }
-
   return raw;
 }
 
 /**
  * Normalizes a single `view_query` filter condition entry into `FilterNode[]`.
- * Supports standard `{ field, operator, value }` leaves (including `recent-days`
- * and calendar operators such as `this-month` / `today`, ISO dates, `[from, to]`
- * tuples, and plural relative units) as well as Wow DSL `FilterExpression` items
- * using `op` instead of `operator`.
  */
 export function normalizeQueryCondition(
   item: Record<string, unknown>,
@@ -492,12 +476,31 @@ export function normalizeQueryCondition(
         },
       ];
     }
-    const rawValue = item.value === undefined ? null : item.value;
+    const rawValue = extractRawLeafValue(item, operator);
     const fieldDef = fieldsByName.get(fieldName);
+    if (
+      fieldDef?.kind === 'elementMatch' &&
+      operator === FilterOperators.ELEMENT_MATCH
+    ) {
+      return [
+        {
+          field: fieldName,
+          operator,
+          value: normalizeFilterInput(
+            rawValue,
+            fieldDef.elements ?? [],
+          ) as FilterValue,
+        },
+      ];
+    }
     const value = fieldDef
       ? coerceDateTimeValue(rawValue, operator, fieldDef)
       : rawValue;
     return [{ field: fieldName, operator, value: value as FilterValue }];
+  }
+  if (isFilterGroup(item) || isLogicalGroupLike(item)) {
+    const normalized = normalizeFilterInput(item, fields);
+    return isFilterGroup(normalized) ? [normalized] : [];
   }
   if (typeof item.op === 'string') {
     const converted = convertExpressionNodes(item, fieldsByName);

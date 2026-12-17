@@ -169,13 +169,20 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     const tools = createViewEngineTools({ registry });
     const explore = tools.find(t => t.name === 'view_explore')!;
 
-    // non-string action + no surface -> resolveSurfaceOrError fails
+    // non-string action -> invalid_arguments with valid actions hint; valid action with no surface -> not_found
     const nonStringAction = (await explore.execute(
       { action: 123 as unknown as string },
       callCtx(),
     )) as ToolJsonObject;
     expect(nonStringAction.ok).toBe(false);
-    expect(nonStringAction.code).toBe('not_found');
+    expect(nonStringAction.code).toBe('invalid_arguments');
+    expect(String(nonStringAction.hint)).toContain('drill_records');
+    const noSurfaceBack = (await explore.execute(
+      { action: 'back' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(noSurfaceBack.ok).toBe(false);
+    expect(noSurfaceBack.code).toBe('not_found');
 
     // open_ad_hoc with no surface and no host engine -> not_found
     const noEngine = (await explore.execute(

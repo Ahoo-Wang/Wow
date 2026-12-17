@@ -26,6 +26,7 @@ import {
 } from './lookupDashboard.js';
 import { lookupFromDataField, lookupFromDefinition } from './lookupOptions.js';
 import {
+  ABORTED_HINT,
   buildTextResolver,
   formatBoundedList,
   resolveJsonText,
@@ -35,6 +36,21 @@ import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
+const LOOKUP_SOURCES = [
+  'auto',
+  'surface',
+  'form',
+  'dashboard_filter',
+  'definition',
+] as const;
+const LOOKUP_MODES = [
+  'auto',
+  'remote_options',
+  'value_candidates',
+  'resolve_ids',
+] as const;
+const LOOKUP_SOURCE_SET = new Set<string>(LOOKUP_SOURCES);
+const LOOKUP_MODE_SET = new Set<string>(LOOKUP_MODES);
 
 const LOOKUP_VALUES_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -261,7 +277,7 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'Field value lookup was aborted.', {
-          hint: 'The operation was cancelled; only retry if the user asks again.',
+          hint: ABORTED_HINT,
         });
       }
       const parsed = parseLookupArgs(args);
@@ -269,6 +285,24 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
         return toolError('invalid_arguments', 'field is required.', {
           hint: 'Call view_inspect(include: ["schema"]) or form_inspect to discover field names, then pass field.',
         });
+      }
+      if (!LOOKUP_SOURCE_SET.has(parsed.source)) {
+        return toolError(
+          'invalid_arguments',
+          `Invalid lookup source "${parsed.source}".`,
+          {
+            hint: `Set source to one of: ${LOOKUP_SOURCES.join(', ')}.`,
+          },
+        );
+      }
+      if (!LOOKUP_MODE_SET.has(parsed.mode)) {
+        return toolError(
+          'invalid_arguments',
+          `Invalid lookup mode "${parsed.mode}".`,
+          {
+            hint: `Set mode to one of: ${LOOKUP_MODES.join(', ')}.`,
+          },
+        );
       }
       const hostWords = deps.registry.getHostContext().textWords;
 

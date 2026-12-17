@@ -37,6 +37,7 @@ import {
   stableFingerprint,
 } from './snapshots.js';
 import {
+  ABORTED_HINT,
   formatBoundedList,
   toolError,
   toToolJson,
@@ -412,7 +413,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
         return toolError('aborted', 'Form submission was aborted.', {
-          hint: 'The operation was cancelled; only retry if the user asks again.',
+          hint: ABORTED_HINT,
         });
       }
       if (!deps.policy.enabled) {
