@@ -19,7 +19,10 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { emptyPreferences, type WriteOptions } from '@ahoo-wang/wow-view-engine';
+import {
+  emptyPreferences,
+  type WriteOptions,
+} from '@ahoo-wang/wow-view-engine';
 import { WowViewStore } from '../src/index.js';
 import { problem } from './support/fakeViewStore.js';
 import {
