@@ -54,6 +54,16 @@ include("catalog-api", "catalog-domain", "catalog-server")
 
 Each plugin adds `platform("me.ahoo.wow:wow-bom:<its version>")` and the Wow module of its role, so no Wow dependency carries a version. Each plugin configures its own module only, so the build may use Gradle's isolated projects and its configuration cache.
 
+The root `build.gradle.kts` puts the Kotlin JVM plugin on the root class path once so subprojects share it rather than loading it separately:
+
+<!-- sample: test/publication-consumer/build.gradle.kts -->
+
+```kotlin
+plugins {
+    kotlin("jvm") apply false
+}
+```
+
 `catalog-api/build.gradle.kts` declares the domain module whose contract it carries:
 
 <!-- sample: test/publication-consumer/catalog-api/build.gradle.kts -->
