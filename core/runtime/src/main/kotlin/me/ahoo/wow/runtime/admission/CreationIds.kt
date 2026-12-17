@@ -45,6 +45,13 @@ import kotlin.time.Duration
 @InternalWowApi
 interface CommittedRequests {
     /**
+     * What holds [requestId]'s key for the aggregate [ref] (within [ref]'s partition on a log whose request key is
+     * narrower than the aggregate type), if anything: the stream committed for it, or [RequestLookup.Voided]
+     * ([EventLog.findByRequestId]).
+     */
+    suspend fun find(ref: AggregateRef, requestId: String): RequestLookup?
+
+    /**
      * What holds [requestId]'s key within [tenantId] in aggregate type [type], if anything: the stream committed for it,
      * or [RequestLookup.Voided] ([EventLog.findByRequestId]).
      */
@@ -64,6 +71,8 @@ interface CommittedRequests {
         /** Nothing is ever committed or claimed: every creation without an id takes a new one, of one partition. */
         @JvmField
         val NONE: CommittedRequests = object : CommittedRequests {
+            override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? = null
+
             override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? = null
 
             override suspend fun claim(
@@ -90,6 +99,15 @@ interface CommittedRequests {
             readTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
             logOf: (AggregateType) -> EventLog?,
         ): CommittedRequests = object : CommittedRequests {
+            override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
+                val log = logOf(ref.type) ?: return null
+                val found = withTimeoutOrNull(readTimeout) { Lookup(log.findByRequestId(ref, requestId)) }
+                    ?: throw StorageUnavailableException(
+                        "Timed out after $readTimeout while looking up request $requestId on ${ref.type}.",
+                    )
+                return found.value
+            }
+
             override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
                 val log = logOf(type) ?: return null
                 val found = withTimeoutOrNull(readTimeout) { Lookup(log.findByRequestId(type, tenantId, requestId)) }
@@ -119,12 +137,16 @@ interface CommittedRequests {
  * replay keeps it. Any other takes a new one from its aggregate type's generator in [ids], so that every attempt of
  * the request meets the others in one partition, where every log's request key is unique:
  *
- * - aimed at the request's partition ([Partitioner.partitionOfRequest]) when the generator can aim
- *   ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn], as Wow's UUIDv7 ids do): nothing is claimed, and an attempt that
- *   runs while an earlier one of its request is still deciding commits, or is answered as its duplicate, at the key;
- * - else drawn and claimed for its request ([CommittedRequests.claim]): the request's first claim holds, so every
- *   attempt targets the earlier one's aggregate, one partition, on a log whose key is narrower than the aggregate type
- *   (MongoDB's, within a partition); a log whose key spans the type keeps no claims, and its key meets them.
+ * - aimed at the request's full slot ([Partitioner.slotOfRequest] of [Partitioner.SLOTS], falling back to
+ *   [Partitioner.partitionOfRequest] for a custom generator that only aims at smaller partition counts) when the
+ *   generator can aim ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn], as Wow's UUIDv7 ids do): admission checks
+ *   idempotency in that single partition ([CommittedRequests.find] taking [AggregateRef]), nothing is claimed, an
+ *   attempt that runs while an earlier one of its request is still deciding commits or is answered as its duplicate at
+ *   the key, and aimed ids stay in the same child partition across online 2× splits;
+ * - else looked up across the aggregate type ([CommittedRequests.find] taking [AggregateType]), drawn, and claimed for
+ *   its request ([CommittedRequests.claim]): the request's first claim holds, so every attempt targets the earlier
+ *   one's aggregate, one partition, on a log whose key is narrower than the aggregate type (MongoDB's, within a
+ *   partition); a log whose key spans the type keeps no claims, and its key meets them.
  *
  * A generator aims on every call or on none, so the attempts of one request take one path. An id it gives that
  * admission refuses as an aggregate id ([AggregateIds.refused]) fails the command, the generator's defect, not the
@@ -157,14 +179,20 @@ class CreationIds(
         ownership: Ownership = Ownership.OWNER,
     ): String? {
         val caller = ownership.scopeOf(scope)
+        val partitions = committed.partitions(type)
+        val aimed = aim(type, tenantId, Partitioner.slotOfRequest(type, tenantId, requestId), partitions)
+        if (aimed != null) {
+            return when (val found = committed.find(type.ref(tenantId, aimed), requestId)) {
+                is EventStreamRecord -> if (admits(found.scope, caller)) found.ref.id else besides(found.ref)
+                RequestLookup.Voided -> null
+                null -> aimed
+            }
+        }
         when (val found = committed.find(type, tenantId, requestId)) {
             is EventStreamRecord -> return if (admits(found.scope, caller)) found.ref.id else besides(found.ref)
             RequestLookup.Voided -> return null
             null -> Unit
         }
-        val partitions = committed.partitions(type)
-        val partition = Partitioner.partitionOfRequest(type, tenantId, requestId, partitions)
-        ids.aggregates.nextIn(type, tenantId, partition, partitions)?.let { return generated(type, it) }
         val drawn = generated(type, ids.aggregates.next(type))
         val claim = committed.claim(type, tenantId, requestId, CreationClaim(drawn, scope))
         return when {
@@ -175,14 +203,28 @@ class CreationIds(
     }
 
     /**
+     * An id of [type] in [tenantId] aimed at [slot] across [Partitioner.SLOTS], falling back to `slot % partitions` of
+     * [partitions] when a custom generator cannot aim at [Partitioner.SLOTS], or null when the generator cannot aim.
+     */
+    private fun aim(type: AggregateType, tenantId: String, slot: Int, partitions: Int): String? {
+        val candidate = ids.aggregates.nextIn(type, tenantId, slot, Partitioner.SLOTS)
+            ?: if (partitions < Partitioner.SLOTS) {
+                ids.aggregates.nextIn(type, tenantId, slot % partitions, partitions)
+            } else {
+                null
+            }
+            ?: return null
+        return generated(type, candidate)
+    }
+
+    /**
      * A new id of [request]'s type in the partition of [request], the aggregate a request of another scope created or
-     * claimed: aimed there, else drawn until one falls there, at most [MAX_DRAWS] times.
+     * claimed: aimed at its slot (or partition), else drawn until one falls there, at most [MAX_DRAWS] times.
      */
     private fun besides(request: AggregateRef): String {
         val partitions = committed.partitions(request.type)
+        aim(request.type, request.tenantId, Partitioner.slotOf(request), partitions)?.let { return it }
         val partition = Partitioner.partitionOf(request, partitions)
-        ids.aggregates.nextIn(request.type, request.tenantId, partition, partitions)
-            ?.let { return generated(request.type, it) }
         repeat(MAX_DRAWS) {
             val id = generated(request.type, ids.aggregates.next(request.type))
             if (Partitioner.partitionOf(request.type.ref(request.tenantId, id), partitions) == partition) {

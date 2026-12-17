@@ -56,6 +56,9 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
     private val claims = CopyOnWriteArrayList<String>()
 
     private val recording = object : CommittedRequests {
+        override suspend fun find(ref: AggregateRef, requestId: String): EventStreamRecord? =
+            null.also { lookups += requestId }
+
         override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
             null.also { lookups += requestId }
 
@@ -267,6 +270,44 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
     }
 
     @Test
+    fun `an id holding an unpaired UTF-16 surrogate is malformed while a valid emoji surrogate pair succeeds`(): Unit =
+        runBlocking {
+            val gateway = gateway()
+            listOf("\uD83D", "\uDE00", "bad-\uD83D-id", "\uDE00\uD83D").forEach { bad ->
+                gateway.execute(request(requestId = bad)).also { refused ->
+                    refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                    refused.error!!.message.assert().contains("request id", "unpaired UTF-16 surrogate")
+                }
+                gateway.execute(request(aggregateId = bad)).also { refused ->
+                    refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                    refused.error!!.message.assert().contains("aggregate id", "unpaired UTF-16 surrogate")
+                }
+                gateway.execute(request(caller = Caller(bad, Scope("eve"), subject = "eve"))).also { refused ->
+                    refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                    refused.error!!.message.assert().contains("tenant id", "unpaired UTF-16 surrogate")
+                }
+                gateway.execute(request(caller = Caller(TENANT, Scope(bad, "home"), subject = "eve"))).also { refused ->
+                    refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                    refused.error!!.message.assert().contains("owner id", "unpaired UTF-16 surrogate")
+                }
+                gateway.execute(request(caller = Caller(TENANT, Scope("eve", bad), subject = "eve"))).also { refused ->
+                    refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                    refused.error!!.message.assert().contains("space id", "unpaired UTF-16 surrogate")
+                }
+            }
+            decided.assert().isEmpty()
+            val emoji = "order-😀-1"
+            gateway.execute(
+                request(
+                    requestId = "req-😀-1",
+                    aggregateId = emoji,
+                    caller = Caller("tenant-😀", Scope("owner-😀", "space-😀"), subject = "eve"),
+                    wait = WaitPlan.COMMITTED,
+                ),
+            ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        }
+
+    @Test
     fun `an aggregate id no store keeps, or no route reaches behind a gateway, is malformed`(): Unit = runBlocking {
         // #6501: each was accepted and stored, NUL and the white space as another aggregate than the one without it.
         // #6594: and a '/', ';' or '\', which CoSec's path check refuses, or more than 512 bytes in UTF-8, past the
@@ -304,6 +345,9 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
             val looked = CopyOnWriteArrayList<String>()
             val committed = CommittedRequests.of(
                 object : EventLog by log {
+                    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                        null.also { looked += requestId }
+
                     override suspend fun findByRequestId(
                         type: AggregateType,
                         tenantId: String,

@@ -166,12 +166,15 @@ abstract class CreationRetrySpec {
     }
     private val drawn = CopyOnWriteArrayList<String>()
 
-    /** The type's generator: [generatedAt] in turn, and, when it [aims], the next of them in the partition asked. */
+    /**
+     * The type's generator: [generatedAt] in turn, and, when it [aims], the next of them in the partition asked (only
+     * for [PARTITIONS], since [generatedAt] searches sequentially, exercising the partition-count fallback).
+     */
     private val generator = object : AggregateIdGenerator {
         override fun next(type: AggregateType): String = generatedAt(drawn.size).also(drawn::add)
 
         override fun nextIn(type: AggregateType, tenantId: String, partition: Int, partitions: Int): String? =
-            if (aims) {
+            if (aims && partitions == PARTITIONS) {
                 generateSequence { next(type) }
                     .first { Partitioner.partitionOf(type.ref(tenantId, it), partitions) == partition }
             } else {

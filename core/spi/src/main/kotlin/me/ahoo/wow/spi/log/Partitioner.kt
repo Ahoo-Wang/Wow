@@ -61,26 +61,31 @@ object Partitioner {
     }
 
     /**
-     * The partition of the request [requestId] within [tenantId] in aggregate type [type], among [partitions]: the slot
-     * of `context.aggregate/tenant?request` modulo [partitions], a function of these alone. A creation that names no
-     * id takes one in its request's partition where its type's generator can aim there
-     * ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn]), so that every attempt of the request meets the others at the
-     * log's request key. Nothing stores it, but it is fixed across nodes and versions as the aggregates' partition is:
-     * during a rolling upgrade the nodes of two versions must give one request one partition. Request ids are finished
-     * with [mix] as aggregate keys are, so they spread uniformly over the partitions at every count.
-     *
-     * It holds while the partition count does not change: an online split that doubles it must aim at the request's
-     * slot first, since two attempts taken before and after the split agree only modulo the older count.
+     * The slot of the request [requestId] within [tenantId] in aggregate type [type], in `0 until` [SLOTS]: fixed
+     * whatever the partition count, hashed from `context.aggregate/tenant?request` and finished with [mix]. A creation
+     * that names no id aims at this slot ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn]) where its type's generator
+     * can aim across [SLOTS], so every attempt of the request meets the others in one partition and stays in the same
+     * child partition after an online split that doubles the partition count.
      */
-    fun partitionOfRequest(type: AggregateType, tenantId: String, requestId: String, partitions: Int): Int {
+    fun slotOfRequest(type: AggregateType, tenantId: String, requestId: String): Int {
         var hash = hash(OFFSET_BASIS, type.context)
         hash = hash(hash, '.'.code)
         hash = hash(hash, type.name)
         hash = hash(hash, '/'.code)
         hash = hash(hash, tenantId)
         hash = hash(hash, '?'.code)
-        return Math.floorMod(mix(hash(hash, requestId)), SLOTS) % requirePartitions(partitions)
+        return Math.floorMod(mix(hash(hash, requestId)), SLOTS)
     }
+
+    /**
+     * The partition of the request [requestId] within [tenantId] in aggregate type [type], among [partitions]: its
+     * [slotOfRequest] modulo [partitions], a valid count ([requirePartitions]). Nothing stores it, but it is fixed
+     * across nodes and versions as the aggregates' partition is: during a rolling upgrade the nodes of two versions
+     * must give one request one partition. Request ids are finished with [mix] as aggregate keys are, so they spread
+     * uniformly over the partitions at every count.
+     */
+    fun partitionOfRequest(type: AggregateType, tenantId: String, requestId: String, partitions: Int): Int =
+        slotOfRequest(type, tenantId, requestId) % requirePartitions(partitions)
 
     /** The hash an empty text starts from: [hash] continues from it ([hash] of a seed). */
     internal const val EMPTY: Long = OFFSET_BASIS

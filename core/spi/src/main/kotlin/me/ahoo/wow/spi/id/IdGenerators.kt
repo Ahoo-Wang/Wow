@@ -64,8 +64,10 @@ fun interface AggregateIdGenerator {
      * claimed, slower but never wrong (the opposite of `claimCreation`, which has no default so that a wrapper cannot
      * drop the claims it does not forward). Wow's UUIDv7 ids aim ([UUID_V7]); [of] forwards it per type.
      *
-     * It holds while the partition count does not change: an online split that doubles it must aim at the request's
-     * slot first, since two attempts aimed before and after the split agree only modulo the older count.
+     * Admission asks it first for the request's full slot ([Partitioner.slotOfRequest] of [Partitioner.SLOTS]), and
+     * falls back to the log's partition count ([Partitioner.partitionOfRequest]) when a custom generator returns null
+     * for [Partitioner.SLOTS]. Aiming at the full slot ensures ids generated before an online 2× split stay in the same
+     * child partition after the split.
      */
     fun nextIn(type: AggregateType, tenantId: String, partition: Int, partitions: Int): String? = null
 

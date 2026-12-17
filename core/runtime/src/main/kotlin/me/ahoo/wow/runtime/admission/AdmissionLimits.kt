@@ -20,12 +20,12 @@ import tools.jackson.databind.JsonNode
  * What admission refuses as [me.ahoo.wow.api.result.FrameworkCodes.COMMAND_MALFORMED] before any store sees it, so that every
  * backend answers alike:
  *
- * - an id longer than [MAX_ID_LENGTH] characters: a request id, an aggregate id, a tenant id, an owner id or a space
- *   id, and the owner or space a lifecycle command transfers to ([AggregateIds.oversized], the one check of the gateway,
- *   a peer's admission and the test DSL). PostgreSQL's indexes do not take a
- *   key of more than about 2.7 KB, and a refused append must not look like one whose outcome is unknown, which the
- *   caller retries for ever. The ids a request names are checked before any store is read for it, the creation lookup
- *   by its request id included;
+ * - an id longer than [MAX_ID_LENGTH] characters or holding an unpaired UTF-16 surrogate (invalid UTF-8): a request id,
+ *   an aggregate id, a tenant id, an owner id or a space id, and the owner or space a lifecycle command transfers to
+ *   ([AggregateIds.oversized], the one check of the gateway, a peer's admission and the test DSL). PostgreSQL's indexes
+ *   do not take a key of more than about 2.7 KB, non-JVM UTF-8 encoders disagree with JVM's `?` on lone surrogates, and
+ *   a refused append must not look like one whose outcome is unknown, which the caller retries for ever. The ids a
+ *   request names are checked before any store is read for it, the creation lookup by its request id included;
  * - an aggregate id no route or store keeps as it was given ([AggregateIds.unaddressable]): one with `\u0000` or
  *   another control character, one with white space at either end (another aggregate than the one without it, to a
  *   reader), `.` or `..`, which a proxy normalizing the path would send as another request, and one a gateway's path

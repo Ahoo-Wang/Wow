@@ -45,6 +45,8 @@ object AggregateIds {
      * - white space at either end, another aggregate than the one without it, to a reader;
      * - `\u0000` or another control character (`\u0000` to `\u001f`, `\u007f` to `\u009f`), which not every store
      *   keeps;
+     * - an unpaired UTF-16 surrogate (a high surrogate not followed by a low surrogate, or an unpaired low surrogate),
+     *   which is not valid UTF-8 and hashes differently across JVM and non-JVM encoders;
      * - `/`, `;` or `\` ([UNCARRIED]), which a gateway's path check refuses encoded in a path (CoSec 8 answers
      *   `%2F`, `%3B` and `%5C` with 400), so no by-id route would reach it;
      * - more than [MAX_BYTES] bytes in UTF-8, past the share of the gateway's path a route by id leaves its id
@@ -64,6 +66,9 @@ object AggregateIds {
             id.any(Char::isISOControl) ->
                 "The aggregate id holds a control character (\\u0000 to \\u001f, \\u007f to \\u009f), which not every " +
                     "store keeps."
+
+            hasLoneSurrogate(id) ->
+                "The aggregate id holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
 
             uncarried != null ->
                 "The aggregate id '$id' holds '$uncarried', which a gateway's path check refuses in a path, so no route " +
@@ -102,9 +107,31 @@ object AggregateIds {
         else -> null
     }
 
-    /** Why [id], the [name] of a request, is too long; checked one by one, without a list of pairs per command. */
-    fun oversized(name: String, id: String?): String? = id?.takeIf { it.length > MAX_LENGTH }
-        ?.let { "The $name is at most $MAX_LENGTH characters; this one has ${it.length}." }
+    /**
+     * Why [id], the [name] of a request, is refused: longer than [MAX_LENGTH] characters, or holding an unpaired UTF-16
+     * surrogate (invalid UTF-8); checked one by one, without a list of pairs per command.
+     */
+    fun oversized(name: String, id: String?): String? = when {
+        id == null -> null
+        id.length > MAX_LENGTH -> "The $name is at most $MAX_LENGTH characters; this one has ${id.length}."
+        hasLoneSurrogate(id) -> "The $name holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+        else -> null
+    }
+
+    /** Whether [text] holds an unpaired UTF-16 surrogate (a high without a low after it, or an unpaired low). */
+    fun hasLoneSurrogate(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val char = text[index++]
+            if (char.isHighSurrogate()) {
+                if (index >= text.length || !text[index].isLowSurrogate()) return true
+                index++
+            } else if (char.isLowSurrogate()) {
+                return true
+            }
+        }
+        return false
+    }
 
     /** The bytes in UTF-8 of a character of Chinese, Japanese or Korean, as of most of the Basic Multilingual Plane. */
     private const val THREE_BYTE = 3

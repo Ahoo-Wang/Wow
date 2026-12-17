@@ -180,7 +180,12 @@ internal object StoreInstances {
         }
         if (properties.stores.isEmpty()) {
             val name = ContextBackends.DEFAULT_STORE
-            val type = BackendSelection.select(properties.backend, providers.stores, resources, memoryOptIn)
+            val type = BackendSelection.select(
+                properties.backend,
+                providers.stores,
+                resources,
+                memoryOptIn,
+            ) { provider -> settings.options("wow.${provider.type}", provider.options) }
             return mapOf(name to open(name, type, null, "wow.backend"))
         }
         configCheck(

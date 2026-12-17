@@ -18,11 +18,13 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.core.env.Environment
@@ -58,18 +60,25 @@ enum class TransportSelection {
 
         /** The selection of [context], a condition's: the environment, the classpath's providers and the beans. */
         fun of(context: ConditionContext): TransportSelection {
-            val beans = context.beanFactory?.getBeanNamesForType(TransportProvider::class.java, true, false).orEmpty()
-            return of(context.environment, PortProviders.load(context.classLoader), beans.isNotEmpty())
+            val beanFactory = context.beanFactory
+            val beans = beanFactory?.getBeanNamesForType(TransportProvider::class.java, true, false).orEmpty()
+            val resources = beanFactory?.let(::ConditionStoreResources) ?: StoreResources.NONE
+            return of(context.environment, PortProviders.load(context.classLoader), beans.isNotEmpty(), resources)
         }
 
-        /** The selection of [environment], with [providers] on the classpath and [beans] of the application's. */
-        internal fun of(environment: Environment, providers: PortProviders, beans: Boolean): TransportSelection {
+        /** The selection of [environment], with [providers] on the classpath, [beans] and [resources] of the application's. */
+        internal fun of(
+            environment: Environment,
+            providers: PortProviders,
+            beans: Boolean,
+            resources: StoreResources = StoreResources.NONE,
+        ): TransportSelection {
             val properties = WowProperties.of(environment)
             return when (properties.transport.trim().lowercase()) {
                 MEMORY_TYPE -> MEMORY
                 NONE_TYPE -> NONE
                 AUTO, "" -> when {
-                    beans || configured(environment, providers).isNotEmpty() -> PROVIDER
+                    beans || configured(environment, providers, resources).isNotEmpty() -> PROVIDER
                     DevelopmentMode.of(properties, environment).active -> MEMORY
                     else -> NONE
                 }
@@ -78,17 +87,41 @@ enum class TransportSelection {
             }
         }
 
-        /** The types of the transports of [providers] that [environment] configures. */
-        internal fun configured(environment: Environment, providers: PortProviders): List<String> =
+        /** The types of the transports of [providers] that [environment] and [resources] make available. */
+        internal fun configured(
+            environment: Environment,
+            providers: PortProviders,
+            resources: StoreResources = StoreResources.NONE,
+        ): List<String> =
             providers.transports.values.filter { provider ->
                 provider.available(
                     TransportConfig.of(
                         provider.type,
                         provider.type,
                         PortProviders.bound(environment, "wow.${provider.type}", TopicTransportOptions.of(provider)),
+                        resources,
                     )
                 )
             }.map { it.type }
+
+        /** Bean presence over [beanFactory] during condition evaluation, without eagerly initializing factory beans. */
+        internal fun resourcesOf(beanFactory: ConfigurableListableBeanFactory): StoreResources =
+            ConditionStoreResources(beanFactory)
+
+        /**
+         * Bean presence during condition evaluation without eagerly initializing factory beans
+         * (`allowEagerInit = false`), matching Spring Boot's bean conditions.
+         */
+        private class ConditionStoreResources(
+            private val beanFactory: ConfigurableListableBeanFactory,
+        ) : StoreResources {
+            override fun has(type: Class<*>): Boolean =
+                beanFactory.getBeanNamesForType(type, true, false).isNotEmpty()
+
+            override fun <T : Any> resource(type: Class<T>, name: String?, key: String): T = error(
+                "ConditionStoreResources checks bean presence only; do not resolve ${type.name} from available()."
+            )
+        }
     }
 }
 
