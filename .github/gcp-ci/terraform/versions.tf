@@ -3,7 +3,7 @@
 # you may not use this file except in compliance with the License.
 
 terraform {
-  required_version = ">= 1.7.0"
+  required_version = ">= 1.17.3"
 
   required_providers {
     google = {
