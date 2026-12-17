@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useContext, useMemo, useState } from 'react';
+import { carryChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { AnalysisColumnView, ChartData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { Cartesian } from '../charts/Cartesian.js';
@@ -116,7 +117,10 @@ export function AnalysisChart({
   const messages = useViewMessages();
   // What is drawn is said as it comes in (D2): a series, a line, a stage,
   // an axis the view names — every option built from here reads words.
-  const data = useMemo(() => sayAll(given, messages.say), [given, messages]);
+  const data = useMemo(
+    () => carryChartCurrencies(given, sayAll(given, messages.say)),
+    [given, messages],
+  );
   const spec = useMemo(
     () => specified && sayAll(specified, messages.say),
     [specified, messages],

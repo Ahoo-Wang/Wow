@@ -321,7 +321,10 @@ export function cartesianFit(
     for (let index = first; index < first + shown; index += 1) {
       const value = plan.drawnAt(entry, index);
       if (value !== null)
-        widest = Math.max(widest, labelWidth(plan.drawnText(entry, value)));
+        widest = Math.max(
+          widest,
+          labelWidth(plan.drawnText(entry, value, index)),
+        );
     }
     return widest + 2 <= band;
   };
@@ -365,7 +368,8 @@ export function cartesianFit(
             }) =>
               typeof value !== 'number' || plan.filledAt(entry, dataIndex)
                 ? ''
-                : (words?.get(dataIndex) ?? plan.drawnText(entry, value)),
+                : (words?.get(dataIndex) ??
+                  plan.drawnText(entry, value, dataIndex)),
           },
           ...marksSay(entry, outer !== 'none'),
         };
@@ -526,7 +530,9 @@ function onScreenOuterTexts(
         for (let index = first; index < first + shown; index += 1) {
           const value = plan.drawnAt(entry, index);
           if (value !== null && !plan.filledAt(entry, index))
-            texts.push(words?.get(index) ?? plan.drawnText(entry, value));
+            texts.push(
+              words?.get(index) ?? plan.drawnText(entry, value, index),
+            );
         }
         return texts;
       })

@@ -408,7 +408,7 @@ function markOf(
     typeof value !== 'number' || plan.filledAt(entry, dataIndex)
       ? ''
       : (carried?.get(dataIndex) ??
-        (marked.has(dataIndex) ? '' : plan.drawnText(entry, value)));
+        (marked.has(dataIndex) ? '' : plan.drawnText(entry, value, dataIndex)));
   if (entry.kind === 'bar') {
     // Inside its segment when stacked — the total goes over the stack —
     // in the ink that stands off the segment's own colour, with no halo

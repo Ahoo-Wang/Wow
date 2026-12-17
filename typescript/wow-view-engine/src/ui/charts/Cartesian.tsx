@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo, type ReactNode } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import {
   valueLabelsOn,
   type CartesianData,
@@ -170,6 +171,9 @@ export function Cartesian({
   // numbers on its axis refuse, drawn linear instead (D33 batch E).
   const notes = useMemo(
     () => [
+      ...(hasMixedChartCurrencies(drawn)
+        ? [messages.label('label.chart.mixed-currencies')]
+        : []),
       ...gapNotes(messages, data, column),
       ...plan.logRefused.map(side =>
         messages.label('label.chart.log-refused', {
@@ -180,7 +184,7 @@ export function Cartesian({
         referenceOutsideNote(messages, plan, line, locale),
       ),
     ],
-    [messages, data, column, plan, locale],
+    [messages, drawn, data, column, plan, locale],
   );
   const option = useCallback(
     (theme: ChartTheme) => faded(optionOf(plan, theme), lit),

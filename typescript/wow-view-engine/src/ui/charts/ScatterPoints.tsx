@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { ScatterData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -82,6 +83,9 @@ export function ScatterPoints({
   // plot, as a cartesian chart's does (D33 batch E); so do the groups left
   // out for want of a number, as a map's are.
   const notes = [
+    ...(hasMixedChartCurrencies(data)
+      ? [messages.label('label.chart.mixed-currencies')]
+      : []),
     ...scatterLogRefused(data, spec).map(which =>
       messages.label('label.chart.log-refused', {
         axis: messages.label(`label.chart.axis.${which}`),

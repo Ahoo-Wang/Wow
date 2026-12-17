@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { profileCurrencyAt } from '../../analysis/chartCurrencies.js';
 import type { ParallelData, RadarData } from '../../analysis/index.js';
 import { roundUp } from '../../analysis/gauge.js';
 import { CHART_COLOR_SLOTS, type ChartSpec } from '../../model/index.js';
@@ -118,7 +119,12 @@ function profileTooltip(
     data.metrics.map((metric, at) => ({
       color: fill,
       name: column(metric) ?? metric,
-      value: label(metric, profile.values[at]),
+      value: label(
+        metric,
+        profile.values[at],
+        undefined,
+        profileCurrencyAt(data, index, at),
+      ),
     })),
   );
 }

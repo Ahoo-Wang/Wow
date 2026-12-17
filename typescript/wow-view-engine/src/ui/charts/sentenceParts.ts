@@ -11,6 +11,9 @@
  * limitations under the License.
  */
 
+import { scatterCurrencyAt } from '../../analysis/chartCurrencies.js';
+import type { ChartData } from '../../analysis/index.js';
+import type { ChartSpec } from '../../model/index.js';
 import type { ReadingContext } from './reading.js';
 
 /*
@@ -25,6 +28,8 @@ export interface Named {
   value: number | null;
   /** The column it prints as. */
   alias?: string;
+  /** Row-specific currency when amounts cross currencies across rows (#8019). */
+  currency?: string;
 }
 
 /** The highest and the lowest measured number; none without one. */
@@ -51,9 +56,9 @@ export function said(
 ) {
   return {
     high: high.name,
-    highValue: ctx.label(high.alias, high.value),
+    highValue: ctx.label(high.alias, high.value, undefined, high.currency),
     low: low.name,
-    lowValue: ctx.label(low.alias, low.value),
+    lowValue: ctx.label(low.alias, low.value, undefined, low.currency),
   };
 }
 
@@ -102,4 +107,90 @@ export function direction(from: number, to: number): 'up' | 'down' | 'flat' {
   const scale = Math.abs(from) || Math.abs(to);
   if (scale === 0 || Math.abs(change) <= scale * 0.05) return 'flat';
   return change > 0 ? 'up' : 'down';
+}
+
+/** Whether `at` is the period still under way at the axis's end. */
+export function ongoing(
+  data: { unfinished?: { at: unknown } },
+  at: unknown,
+): boolean {
+  return data.unfinished !== undefined && data.unfinished.at === at;
+}
+
+/** 「2026年9月还没结束，未计入。」, where the chart left a period out. */
+export function unfinishedClause(
+  ctx: ReadingContext,
+  data: { unfinished?: { at: unknown } },
+  alias: string | undefined,
+): string {
+  return data.unfinished
+    ? ctx.messages.label('label.chart.sentence.unfinished', {
+        period: ctx.label(alias, data.unfinished.at),
+      })
+    : '';
+}
+
+/**
+ * Where the chart stands at one point: these series added up — nothing
+ * where any of them has no number there, which is no point of the trend
+ * rather than the parts that were measured, or 0 (`fittedDirection`). A
+ * filled part is a known 0 and adds as one.
+ */
+export function standing(
+  values: Readonly<Record<string, number | null>>,
+  series: readonly { key: string }[],
+): number | null {
+  const parts = series.map(entry => values[entry.key]);
+  return parts.length > 0 &&
+    parts.every((value): value is number => typeof value === 'number')
+    ? parts.reduce((sum, value) => sum + value, 0)
+    : null;
+}
+
+/** A scatter: how many points, and the span each axis's metric runs over. */
+export function scatterSentence(
+  data: Extract<ChartData, { type: 'scatter' }>,
+  spec: ChartSpec | undefined,
+  ctx: ReadingContext,
+): string | undefined {
+  const scatter = spec?.scatter;
+  if (data.points.length === 0) return undefined;
+  const span = (which: 'x' | 'y') => {
+    const alias = scatter?.[which];
+    let lowIndex = 0;
+    let highIndex = 0;
+    for (let index = 1; index < data.points.length; index += 1) {
+      if (data.points[index][which] < data.points[lowIndex][which])
+        lowIndex = index;
+      if (data.points[index][which] > data.points[highIndex][which])
+        highIndex = index;
+    }
+    return {
+      name:
+        ctx.column(alias) ?? ctx.messages.label(`label.chart.column.${which}`),
+      low: ctx.label(
+        alias,
+        data.points[lowIndex][which],
+        undefined,
+        scatterCurrencyAt(data, lowIndex, which),
+      ),
+      high: ctx.label(
+        alias,
+        data.points[highIndex][which],
+        undefined,
+        scatterCurrencyAt(data, highIndex, which),
+      ),
+    };
+  };
+  const x = span('x');
+  const y = span('y');
+  return ctx.messages.label('label.chart.sentence.scatter', {
+    count: data.points.length,
+    x: x.name,
+    xLow: x.low,
+    xHigh: x.high,
+    y: y.name,
+    yLow: y.low,
+    yHigh: y.high,
+  });
 }

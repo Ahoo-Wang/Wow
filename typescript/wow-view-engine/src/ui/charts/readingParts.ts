@@ -58,10 +58,11 @@ export function number(
   ctx: ReadingContext,
   format?: ValueFormat,
   alias?: string,
+  currency?: string,
 ): string {
   if (value === null || value === undefined)
     return ctx.messages.label('label.summary.unavailable');
   return format === undefined
-    ? ctx.label(alias, value)
+    ? ctx.label(alias, value, undefined, currency)
     : formatValue(value, format, ctx.locale);
 }

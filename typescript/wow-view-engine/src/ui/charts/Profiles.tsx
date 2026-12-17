@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { ParallelData, RadarData } from '../../analysis/index.js';
 import { CHART_COLOR_SLOTS } from '../../model/index.js';
 import { pointAnchor } from '../kit/anchor.js';
@@ -117,14 +118,18 @@ export function Profiles({
     label: profile.name,
     color: profile.color,
   }));
-  const notes =
-    data.omitted > 0
+  const notes = [
+    ...(hasMixedChartCurrencies(data)
+      ? [messages.label('label.chart.mixed-currencies')]
+      : []),
+    ...(data.omitted > 0
       ? [
           messages.label(`label.chart.${data.type}.omitted`, {
             count: data.omitted,
           }),
         ]
-      : [];
+      : []),
+  ];
   // What was left out is said above the plot, and the key goes with it
   // there; without such a note the key stands where the spec puts it.
   const key =

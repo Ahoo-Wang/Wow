@@ -2743,6 +2743,7 @@ const enCatalogue: {
     'label.chart.reference-outside': string;
     'label.chart.reference-outside.unnamed': string;
     'label.chart.crowded': string;
+    'label.chart.mixed-currencies': string;
     'label.chart.other': string;
     'label.chart.series.of-field': string;
     'label.chart.share-basis': string;

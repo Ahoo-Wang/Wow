@@ -12,6 +12,10 @@
  */
 
 import {
+  carryChartCurrencies,
+  cartesianStackCurrencyAt,
+} from '../../analysis/chartCurrencies.js';
+import {
   seriesMark,
   type CartesianData,
   type DerivedLine,
@@ -40,7 +44,11 @@ export function withoutHidden(
     line =>
       !hidden.has(line.key) && series.some(entry => entry.key === line.metric),
   );
-  return { ...data, series, ...(data.derived ? { derived } : {}) };
+  return carryChartCurrencies(data, {
+    ...data,
+    series,
+    ...(data.derived ? { derived } : {}),
+  });
 }
 
 /** A side of the plot, and so of a value axis. */
@@ -246,8 +254,15 @@ export function stackTotals(
     .filter(members => totalsOn(members))
     .map(members => {
       const sums = stackSums(members, data.points);
-      const every = sums.map(sum =>
-        sum === null ? '' : label(members[0].metric, sum, true),
+      const every = sums.map((sum, index) =>
+        sum === null
+          ? ''
+          : label(
+              members[0].metric,
+              sum,
+              true,
+              cartesianStackCurrencyAt(data, members, index),
+            ),
       );
       // Totals all equal, or one stack among window-filled ones, have no
       // highest and lowest to tell apart: each is written, as bars are.

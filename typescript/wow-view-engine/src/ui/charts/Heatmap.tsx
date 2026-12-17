@@ -12,9 +12,12 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import { valueLabelsOn, type HeatmapData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { useViewMessages } from '../kit/MessagesProvider.js';
 import { categoryFit } from './cartesianFit.js';
+import { chartNotes } from './ChartNotes.js';
 import { EChart, type ChartClick } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
@@ -39,7 +42,11 @@ export function Heatmap({
   highlight,
 }: FamilyProps<HeatmapData>) {
   const animate = useChartMotion();
+  const messages = useViewMessages();
   const pickable = onPick !== undefined;
+  const notes = hasMixedChartCurrencies(data)
+    ? [messages.label('label.chart.mixed-currencies')]
+    : [];
   // The cell pressed, when a press set the board's filter (D22 I): the
   // cells are drawn in the order the option lists them, empty ones left out.
   const heatmap = spec?.heatmap;
@@ -133,6 +140,7 @@ export function Heatmap({
       option={option}
       adapt={adapt}
       onClick={onClick}
+      legend={chartNotes(notes, 'heatmap-notes')}
       data={{
         'data-chart': 'heatmap',
         'data-marks': data.cells.flat().filter(cell => cell !== null).length,

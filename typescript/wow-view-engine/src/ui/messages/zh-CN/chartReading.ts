@@ -49,6 +49,7 @@ export const chartReadingZhCN = {
   'label.chart.reference-outside.unnamed':
     '参考线（{value}）没有画：超出了坐标轴范围（{min}～{max}）。',
   'label.chart.crowded': '超过 {slots} 条，颜色会重复，建议改用热力图或表格。',
+  'label.chart.mixed-currencies': '图中金额分属不同币种，显示在同一刻度上。',
   'label.chart.other': '其他',
   'label.chart.series.of-field': '{field}：{value}',
   'label.chart.share-basis': '占比按显示的组计算',

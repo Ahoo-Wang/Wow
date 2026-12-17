@@ -25,7 +25,13 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
 import { measuredRows, metricReader } from './chartRows.js';
+import { amountCurrency } from './currency.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
@@ -324,5 +330,24 @@ export function shapeBoxplot(
       high,
     }),
   );
-  return { type: 'boxplot', boxes, omitted, approximate };
+  const data: BoxplotData = { type: 'boxplot', boxes, omitted, approximate };
+  const boxCurrencies = drawn.map(({ row }) => {
+    const entry: Partial<Record<keyof FiveNumbers, string>> = {};
+    for (const slot of FIVE_NUMBER_SLOTS) {
+      const code = amountCurrency(spec[slot], config, row);
+      if (code !== undefined) entry[slot] = code;
+    }
+    return entry;
+  });
+  const allCodes = boxCurrencies.flatMap(entry => Object.values(entry));
+  if (hasAnyCurrency(allCodes)) {
+    registerChartCurrencies(data, {
+      type: 'boxplot',
+      boxes: boxCurrencies,
+      mixed: FIVE_NUMBER_SLOTS.some(slot =>
+        hasDistinctCurrencies(boxCurrencies.map(entry => entry[slot])),
+      ),
+    });
+  }
+  return data;
 }

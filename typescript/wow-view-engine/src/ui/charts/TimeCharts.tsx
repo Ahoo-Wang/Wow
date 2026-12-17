@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -131,14 +132,18 @@ export function TimeCharts({
     label: stream.name,
     color: stream.color,
   }));
-  const notes =
-    data.type === 'themeRiver' && data.uncertain > 0
+  const notes = [
+    ...(data.type === 'calendar' && hasMixedChartCurrencies(data)
+      ? [messages.label('label.chart.mixed-currencies')]
+      : []),
+    ...(data.type === 'themeRiver' && data.uncertain > 0
       ? [
           messages.label('label.chart.themeRiver.uncertain', {
             count: data.uncertain,
           }),
         ]
-      : [];
+      : []),
+  ];
   const key =
     at === undefined
       ? undefined

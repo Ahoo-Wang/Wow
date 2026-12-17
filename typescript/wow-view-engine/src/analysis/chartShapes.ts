@@ -16,13 +16,22 @@ import {
   type AnalysisViewConfig,
   type RecordData,
 } from '../model/index.js';
+import {
+  carryChartCurrencies,
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+  type ScatterPointCurrency,
+} from './chartCurrencies.js';
 import type {
+  ChartData,
   HeatmapData,
   PieData,
   PieSlice,
   ScatterData,
   ShapeContext,
 } from './chart.js';
+import { amountCurrency } from './currency.js';
 import {
   measuredRows,
   metricReader,
@@ -58,12 +67,13 @@ function cellKey(y: unknown, x: unknown): string {
 }
 
 /** The chart's data, with the period still under way named when there is one. */
-export function withUnfinished<T extends { unfinished?: { at: unknown } }>(
-  data: T,
-  find: (data: T) => { at: unknown } | undefined,
-): T {
+export function withUnfinished<
+  T extends ChartData & { unfinished?: { at: unknown } },
+>(data: T, find: (data: T) => { at: unknown } | undefined): T {
   const unfinished = find(data);
-  return unfinished ? { ...data, unfinished } : data;
+  return unfinished
+    ? carryChartCurrencies(data, { ...data, unfinished })
+    : data;
 }
 
 /**
@@ -135,6 +145,7 @@ export function shapeHeatmap(
   let xs: unknown[] = [];
   let ys: unknown[] = [];
   const cells = new Map<string, number | null>();
+  const cellCurrencies = new Map<string, string | undefined>();
   const read = metricReader(config, numericMetrics);
 
   for (const row of rows) {
@@ -142,7 +153,12 @@ export function shapeHeatmap(
     const y = row[spec.y];
     if (!xs.includes(x)) xs.push(x);
     if (!ys.includes(y)) ys.push(y);
-    cells.set(cellKey(y, x), orNull(read(row, spec.value)));
+    const key = cellKey(y, x);
+    const value = orNull(read(row, spec.value));
+    cells.set(key, value);
+    if (value !== null) {
+      cellCurrencies.set(key, amountCurrency(spec.value, config, row));
+    }
   }
   // Columns run left to right and rows top to bottom, so either one over
   // time reads forward; the cells follow, being looked up by key.
@@ -182,13 +198,25 @@ export function shapeHeatmap(
   if (!across && !cycleAcross) xs = inListedOrder(xs, valueOrder?.[spec.x]);
   if (!down && !cycleDown) ys = inListedOrder(ys, valueOrder?.[spec.y]);
 
-  return {
+  const data: HeatmapData = {
     type: 'heatmap',
     xs,
     ys,
     cells: ys.map(y => xs.map(x => cells.get(cellKey(y, x)) ?? null)),
     ...(across || cycleAcross ? { xAlong: true as const } : {}),
   };
+  const currencyGrid = ys.map(y =>
+    xs.map(x => cellCurrencies.get(cellKey(y, x))),
+  );
+  const flatCurrencies = currencyGrid.flat();
+  if (hasAnyCurrency(flatCurrencies)) {
+    registerChartCurrencies(data, {
+      type: 'heatmap',
+      cells: currencyGrid,
+      mixed: hasDistinctCurrencies(flatCurrencies),
+    });
+  }
+  return data;
 }
 
 /**
@@ -226,13 +254,14 @@ export function shapeScatter(
   spec: NonNullable<AnalysisViewConfig['chart']['scatter']>,
   rows: readonly RecordData[],
   read: RowReader,
+  config?: Pick<AnalysisViewConfig, 'metrics'>,
 ): ScatterData {
   const measured = measuredRows(
     rows,
     spec.size === undefined ? [spec.x, spec.y] : [spec.x, spec.y, spec.size],
     read,
   );
-  return {
+  const data: ScatterData = {
     type: 'scatter',
     points: measured.drawn.map(({ row, values: [x, y, size] }) => ({
       category: row[spec.category],
@@ -242,4 +271,33 @@ export function shapeScatter(
     })),
     ...withOmitted(measured.omitted),
   };
+  if (config) {
+    const points: ScatterPointCurrency[] = measured.drawn.map(({ row }) => {
+      const x = amountCurrency(spec.x, config, row);
+      const y = amountCurrency(spec.y, config, row);
+      const size =
+        spec.size === undefined
+          ? undefined
+          : amountCurrency(spec.size, config, row);
+      return {
+        ...(x === undefined ? {} : { x }),
+        ...(y === undefined ? {} : { y }),
+        ...(size === undefined ? {} : { size }),
+      };
+    });
+    const xs = points.map(point => point.x);
+    const ys = points.map(point => point.y);
+    const sizes = points.map(point => point.size);
+    if (hasAnyCurrency(xs) || hasAnyCurrency(ys) || hasAnyCurrency(sizes)) {
+      registerChartCurrencies(data, {
+        type: 'scatter',
+        points,
+        mixed:
+          hasDistinctCurrencies(xs) ||
+          hasDistinctCurrencies(ys) ||
+          hasDistinctCurrencies(sizes),
+      });
+    }
+  }
+  return data;
 }

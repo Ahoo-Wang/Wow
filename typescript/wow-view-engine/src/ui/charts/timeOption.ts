@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { calendarCurrencyAt } from '../../analysis/chartCurrencies.js';
 import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { ColumnTitle, SeriesName, ToneOf, ValueLabel } from './family.js';
@@ -131,7 +132,12 @@ export function calendarOption(
                     (day.value - data.low) / (high - data.low),
                   ),
                   name: column(calendar?.value) ?? '',
-                  value: label(calendar?.value, day.value),
+                  value: label(
+                    calendar?.value,
+                    day.value,
+                    undefined,
+                    at === undefined ? undefined : calendarCurrencyAt(data, at),
+                  ),
                 },
               ],
             )

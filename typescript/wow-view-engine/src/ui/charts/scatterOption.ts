@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { scatterCurrencyAt } from '../../analysis/chartCurrencies.js';
 import { groupKeyText, type ScatterData } from '../../analysis/index.js';
 import type { AxisSpec, ChartSpec } from '../../model/index.js';
 import { logScaleFits } from '../../analysis/logScale.js';
@@ -209,17 +210,23 @@ export function scatterOption(
           alias: string | undefined,
           which: string,
           value: number,
+          slot: 'x' | 'y' | 'size',
         ) => ({
           color: pointFill,
           name: column(alias) ?? which,
-          value: label(alias, value),
+          value: label(
+            alias,
+            value,
+            undefined,
+            scatterCurrencyAt(data, dataIndex, slot),
+          ),
         });
         return tooltipHtml(names[dataIndex] ?? '', [
-          row(measured?.x, fallback.x, point.x),
-          row(measured?.y, fallback.y, point.y),
+          row(measured?.x, fallback.x, point.x, 'x'),
+          row(measured?.y, fallback.y, point.y, 'y'),
           ...(point.size === undefined || measured?.size === undefined
             ? []
-            : [row(measured.size, measured.size, point.size)]),
+            : [row(measured.size, measured.size, point.size, 'size')]),
         ]);
       },
     },

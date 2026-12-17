@@ -11,6 +11,14 @@
  * limitations under the License.
  */
 
+import {
+  boxplotCurrencyAt,
+  calendarCurrencyAt,
+  cartesianCurrencyAt,
+  heatmapCurrencyAt,
+  mapCurrencyAt,
+  profileCurrencyAt,
+} from '../../analysis/chartCurrencies.js';
 import type { ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import { stepValue } from '../../analysis/waterfall.js';
@@ -18,7 +26,18 @@ import { drawnStages, dropText } from './funnelOption.js';
 import { gaugeText, reachedShare } from './gaugeOption.js';
 import { drawnFlow, drawnParts } from './hierarchyOption.js';
 import type { ReadingContext } from './reading.js';
-import { fittedDirection, highLow, said, type Named } from './sentenceParts.js';
+import {
+  fittedDirection,
+  highLow,
+  ongoing,
+  said,
+  scatterSentence,
+  standing,
+  unfinishedClause,
+  type Named,
+} from './sentenceParts.js';
+
+export { scatterSentence };
 
 /**
  * Each family's sentence (`chartSentence`, which reaches it through the
@@ -60,6 +79,7 @@ export function heatmapSentence(
       name: `${ctx.label(heatmap?.y, y)} · ${ctx.label(heatmap?.x, x)}`,
       value: data.cells[row]?.[column] ?? null,
       alias: heatmap?.value,
+      currency: heatmapCurrencyAt(data, row, column),
     })),
   );
   return extremes(ctx, cells.filter(cell => cell.value !== null).length, cells);
@@ -115,10 +135,11 @@ export function boxplotSentence(
 ): string | undefined {
   const boxplot = spec?.boxplot;
   const bounds = highLow(
-    data.boxes.map(box => ({
+    data.boxes.map((box, index) => ({
       name: ctx.label(boxplot?.category, box.group),
       value: box.median,
       alias: boxplot?.median,
+      currency: boxplotCurrencyAt(data, index, 'median'),
     })),
   );
   return bounds
@@ -235,14 +256,17 @@ export function calendarSentence(
   spec: ChartSpec | undefined,
   ctx: ReadingContext,
 ): string | undefined {
-  const days = data.days.filter(day => !ongoing(data, day.at));
+  const days = data.days
+    .map((day, index) => ({ day, index }))
+    .filter(({ day }) => !ongoing(data, day.at));
   const line = extremes(
     ctx,
     days.length,
-    days.map(day => ({
+    days.map(({ day, index }) => ({
       name: ctx.label(spec?.calendar?.date, day.at),
       value: day.value,
       alias: spec?.calendar?.value,
+      currency: calendarCurrencyAt(data, index),
     })),
   );
   return line && line + unfinishedClause(ctx, data, spec?.calendar?.date);
@@ -289,10 +313,11 @@ export function mapSentence(
   return extremes(
     ctx,
     data.regions.length,
-    data.regions.map(region => ({
+    data.regions.map((region, index) => ({
       name: ctx.label(spec?.map?.region, region.group),
       value: region.value,
       alias: spec?.map?.value,
+      currency: mapCurrencyAt(data, index),
     })),
   );
 }
@@ -351,10 +376,11 @@ function profileReadings(
   if (data.profiles.length < 2) return '';
   const readings = data.metrics.flatMap((metric, index) => {
     const bounds = highLow(
-      data.profiles.map(profile => ({
+      data.profiles.map((profile, profileIndex) => ({
         name: ctx.label(category, profile.group),
         value: profile.values[index] ?? null,
         alias: metric,
+        currency: profileCurrencyAt(data, profileIndex, index),
       })),
     );
     return bounds
@@ -423,9 +449,11 @@ export function cartesianSentence(
   // The period still under way is drawn, and read for nothing: its days so
   // far are no period, and the lowest or the way down they would make is no
   // finding (second review R2-P1-7). The sentence says it left it out.
-  const read = data.points.filter(point => !ongoing(data, point.x));
+  const read = data.points
+    .map((point, index) => ({ point, index }))
+    .filter(({ point }) => !ongoing(data, point.x));
   const itemsOn = (other: boolean) =>
-    read.flatMap(point =>
+    read.flatMap(({ point, index }) =>
       data.series
         .filter(entry => onOther(entry) === other)
         .map(entry => ({
@@ -436,6 +464,7 @@ export function cartesianSentence(
             ? null
             : (point.values[entry.key] ?? null),
           alias: entry.metric,
+          currency: cartesianCurrencyAt(data, entry.key, index),
         })),
     );
   const bounds = highLow(itemsOn(false));
@@ -459,8 +488,10 @@ export function cartesianSentence(
   // (second review R2-P1-4: 「从 2024年 Q3 到 ，」).
   const periods =
     data.timeline === true
-      ? read.filter(point => point.x !== null && point.x !== undefined)
-      : read;
+      ? read
+          .map(({ point }) => point)
+          .filter(point => point.x !== null && point.x !== undefined)
+      : read.map(({ point }) => point);
   const count = periods.length;
   if (data.timeline !== true || count < 2)
     return (
@@ -502,72 +533,6 @@ export function cartesianSentence(
     otherClause +
     skipped
   );
-}
-
-/** Whether `at` is the period still under way at the axis's end. */
-function ongoing(data: { unfinished?: { at: unknown } }, at: unknown): boolean {
-  return data.unfinished !== undefined && data.unfinished.at === at;
-}
-
-/** 「2026年9月还没结束，未计入。」, where the chart left a period out. */
-function unfinishedClause(
-  ctx: ReadingContext,
-  data: { unfinished?: { at: unknown } },
-  alias: string | undefined,
-): string {
-  return data.unfinished
-    ? ctx.messages.label('label.chart.sentence.unfinished', {
-        period: ctx.label(alias, data.unfinished.at),
-      })
-    : '';
-}
-
-/**
- * Where the chart stands at one point: these series added up — nothing
- * where any of them has no number there, which is no point of the trend
- * rather than the parts that were measured, or 0 (`fittedDirection`). A
- * filled part is a known 0 and adds as one.
- */
-function standing(
-  values: Readonly<Record<string, number | null>>,
-  series: readonly { key: string }[],
-): number | null {
-  const parts = series.map(entry => values[entry.key]);
-  return parts.length > 0 &&
-    parts.every((value): value is number => typeof value === 'number')
-    ? parts.reduce((sum, value) => sum + value, 0)
-    : null;
-}
-
-/** A scatter: how many points, and the span each axis's metric runs over. */
-export function scatterSentence(
-  data: Extract<ChartData, { type: 'scatter' }>,
-  spec: ChartSpec | undefined,
-  ctx: ReadingContext,
-): string | undefined {
-  const scatter = spec?.scatter;
-  if (data.points.length === 0) return undefined;
-  const span = (which: 'x' | 'y') => {
-    const values = data.points.map(point => point[which]);
-    const alias = scatter?.[which];
-    return {
-      name:
-        ctx.column(alias) ?? ctx.messages.label(`label.chart.column.${which}`),
-      low: ctx.label(alias, Math.min(...values)),
-      high: ctx.label(alias, Math.max(...values)),
-    };
-  };
-  const x = span('x');
-  const y = span('y');
-  return ctx.messages.label('label.chart.sentence.scatter', {
-    count: data.points.length,
-    x: x.name,
-    xLow: x.low,
-    xHigh: x.high,
-    y: y.name,
-    yLow: y.low,
-    yHigh: y.high,
-  });
 }
 
 /**

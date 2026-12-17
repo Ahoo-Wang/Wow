@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { boxplotCurrencyAt } from '../../analysis/chartCurrencies.js';
 import { groupKeyText, type BoxplotData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { categoryFrame } from './categoryFrame.js';
@@ -121,7 +122,12 @@ export function boxplotOption(
           [...FIVE].reverse().map(slot => ({
             color: slot === 'median' ? boxEdge : boxFill,
             name: column(boxplot[slot]) ?? slot,
-            value: label(boxplot[slot], box[slot]),
+            value: label(
+              boxplot[slot],
+              box[slot],
+              undefined,
+              boxplotCurrencyAt(data, dataIndex, slot),
+            ),
           })),
         );
       },

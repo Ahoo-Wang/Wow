@@ -305,7 +305,8 @@ export const FAMILY_RULES = Object.freeze({
       scatter: scatterSlots(chart.scatter, shape),
     }),
     shape: (chart, input) =>
-      chart.scatter && shapeScatter(chart.scatter, input.rows, rowsOf(input)),
+      chart.scatter &&
+      shapeScatter(chart.scatter, input.rows, rowsOf(input), input.config),
     validate: scatterIssues,
     boundTo: UNBOUND,
   },
@@ -548,7 +549,8 @@ export const FAMILY_RULES = Object.freeze({
     }),
     fit: (chart, shape) => ({ ...chart, map: mapSlots(chart.map, shape) }),
     shape: (chart, input) =>
-      chart.map && shapeMap(chart.map, input.rows, metricsOf(input)),
+      chart.map &&
+      shapeMap(chart.map, input.rows, metricsOf(input), input.config),
     validate: mapIssues,
     boundTo: chart => chart.map?.region,
   },

@@ -24,6 +24,7 @@ import {
   AggregationMetricTypes,
   AggregationFunctions,
 } from '../../model/index.js';
+import { inCurrency } from '../../model/currency.js';
 import type { PickAnchor } from '../kit/anchor.js';
 import { bandText } from '../kit/band.js';
 import {
@@ -60,6 +61,11 @@ export type ValueLabel = (
    * short too, with the digits it takes to be itself (`formatTick`).
    */
   compact?: boolean | 'tick',
+  /**
+   * Row-specific ISO 4217 currency code for money whose currency each record
+   * holds when rows differ in currency (#8019).
+   */
+  currency?: string,
 ) => string;
 
 /** What `AnalysisChart` hands whichever family the data asked for. */
@@ -178,8 +184,12 @@ export function useValueLabel(
     // what the field's kind names next, then a number in its format and a
     // boolean in words, all in the surface's language. A band is short
     // already, so the axis and the tooltip read it alike.
-    return (alias, value, compact) => {
+    return (alias, value, compact, currency) => {
       const column = alias === undefined ? undefined : byAlias.get(alias);
+      const format =
+        currency !== undefined
+          ? inCurrency(column?.numberFormat, currency)
+          : column?.numberFormat;
       return (
         (column &&
           (missingText(value, column, messages) ??
@@ -188,10 +198,10 @@ export function useValueLabel(
         (compact && typeof value === 'number'
           ? (compact === 'tick' ? formatTick : formatNumber)(
               value,
-              compactFormat(column?.numberFormat),
+              compactFormat(format),
               display.locale,
             )
-          : valueText(value, messages, column?.numberFormat, display.locale))
+          : valueText(value, messages, format, display.locale))
       );
     };
   }, [columns, display, messages]);

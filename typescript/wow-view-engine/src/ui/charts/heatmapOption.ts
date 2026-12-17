@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { heatmapCurrencyAt } from '../../analysis/chartCurrencies.js';
 import { valueLabelsOn, type HeatmapData } from '../../analysis/index.js';
 import { logScaleFits } from '../../analysis/logScale.js';
 import type { ChartSpec } from '../../model/index.js';
@@ -166,7 +167,12 @@ export function heatmapOption(
           {
             color: fill,
             name: column(heatmap?.value) ?? '',
-            value: label(heatmap?.value, value[3]),
+            value: label(
+              heatmap?.value,
+              value[3],
+              undefined,
+              heatmapCurrencyAt(data, value[1], value[0]),
+            ),
           },
         ]),
     },
@@ -204,7 +210,12 @@ export function heatmapOption(
           show: valueLabelsOn(spec),
           fontSize: theme.text.labelSize,
           formatter: ({ value }: { value: Cell }) =>
-            label(heatmap?.value, value[3], true),
+            label(
+              heatmap?.value,
+              value[3],
+              true,
+              heatmapCurrencyAt(data, value[1], value[0]),
+            ),
         },
         // The cell under the pointer is ringed in the ink; its own shade
         // is its value, so it keeps it.
@@ -237,15 +248,25 @@ export function heatmapLabelsFit(
     0,
     ...data.ys.map(y => measure(categoryTick(label(heatmap?.y, y)))),
   );
-  const values = data.cells
-    .flat()
-    .filter((cell): cell is number => cell !== null);
   const widest = Math.max(
     0,
-    ...values.map(
-      value =>
-        (measure(label(heatmap?.value, value, true)) * text.labelSize) /
-        text.size,
+    ...data.cells.flatMap((row, rowIndex) =>
+      row.flatMap((value, colIndex) =>
+        value === null
+          ? []
+          : [
+              (measure(
+                label(
+                  heatmap?.value,
+                  value,
+                  true,
+                  heatmapCurrencyAt(data, rowIndex, colIndex),
+                ),
+              ) *
+                text.labelSize) /
+                text.size,
+            ],
+      ),
     ),
   );
   // The row names and their title beside the cells; under them the column

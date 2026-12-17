@@ -18,7 +18,13 @@ import {
   type RadarSpec,
   type RecordData,
 } from '../model/index.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
 import { measuredRows, rowReader } from './chartRows.js';
+import { amountCurrency } from './currency.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /**
@@ -88,7 +94,11 @@ function profilesOf(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
-): { profiles: ChartProfile[]; missing: number } {
+): {
+  profiles: ChartProfile[];
+  currencies: (string | undefined)[][];
+  missing: number;
+} {
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(rows, row => row[spec.category])
     : rows;
@@ -102,8 +112,26 @@ function profilesOf(
       group: row[spec.category],
       values,
     })),
+    currencies: drawn.map(({ row }) =>
+      spec.metrics.map(metric => amountCurrency(metric, config, row)),
+    ),
     missing: omitted,
   };
+}
+
+function registerProfileCurrencies(
+  data: RadarData | ParallelData,
+  currencies: readonly (readonly (string | undefined)[])[],
+): void {
+  if (!hasAnyCurrency(currencies.flat())) return;
+  const mixed = data.metrics.some((_, at) =>
+    hasDistinctCurrencies(currencies.map(row => row[at])),
+  );
+  registerChartCurrencies(data, {
+    type: 'profiles',
+    profiles: currencies,
+    mixed,
+  });
 }
 
 /**
@@ -116,13 +144,20 @@ export function shapeRadar(
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
 ): RadarData {
-  const { profiles, missing } = profilesOf(spec, config, rows, numericMetrics);
-  return {
+  const { profiles, currencies, missing } = profilesOf(
+    spec,
+    config,
+    rows,
+    numericMetrics,
+  );
+  const data: RadarData = {
     type: 'radar',
     metrics: [...spec.metrics],
     profiles: profiles.slice(0, CHART_COLOR_SLOTS),
     omitted: missing + Math.max(0, profiles.length - CHART_COLOR_SLOTS),
   };
+  registerProfileCurrencies(data, currencies.slice(0, CHART_COLOR_SLOTS));
+  return data;
 }
 
 /**
@@ -136,11 +171,18 @@ export function shapeParallel(
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
 ): ParallelData {
-  const { profiles, missing } = profilesOf(spec, config, rows, numericMetrics);
-  return {
+  const { profiles, currencies, missing } = profilesOf(
+    spec,
+    config,
+    rows,
+    numericMetrics,
+  );
+  const data: ParallelData = {
     type: 'parallel',
     metrics: [...spec.metrics],
     profiles,
     omitted: missing,
   };
+  registerProfileCurrencies(data, currencies);
+  return data;
 }

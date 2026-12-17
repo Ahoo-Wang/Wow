@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { MapData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -117,6 +118,9 @@ export function GeoMap({
   );
   const unplaced = ready ? drawn.filter(region => !region.placed).length : 0;
   const notes = [
+    ...(hasMixedChartCurrencies(data)
+      ? [messages.label('label.chart.mixed-currencies')]
+      : []),
     ...(map.state.status === 'missing'
       ? [messages.label('label.chart.map.missing')]
       : map.state.status === 'failed'
