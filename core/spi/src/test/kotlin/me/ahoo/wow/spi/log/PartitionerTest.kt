@@ -15,8 +15,10 @@ package me.ahoo.wow.spi.log
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 import kotlin.random.Random
 
@@ -271,8 +273,86 @@ class PartitionerTest {
         Partitioner.hash(Partitioner.hash(Partitioner.EMPTY, "a"), '/'.code).assert().isEqualTo(Partitioner.hash("a/"))
     }
 
+    @Test
+    fun `cross-language golden fixture pins constants, raw hashes, aggregates and requests`() {
+        val fixture = loadGoldenFixture()
+        fixture["slots"].intValue().assert().isEqualTo(Partitioner.SLOTS)
+        fixture["fnv1a64"]["offsetBasis"].stringValue().assert().isEqualTo("0xcbf29ce484222325")
+        fixture["fnv1a64"]["prime"].stringValue().assert().isEqualTo("0x100000001b3")
+        fixture["fmix64"]["shift"].intValue().assert().isEqualTo(33)
+        fixture["fmix64"]["mul1"].stringValue().assert().isEqualTo("0xff51afd7ed558ccd")
+        fixture["fmix64"]["mul2"].stringValue().assert().isEqualTo("0xc4ceb9fe1a85ec53")
+
+        val raw = fixture["raw"]
+        raw.size().assert().isGreaterThan(0)
+        for (entry in raw) {
+            val text = entry["text"].stringValue()
+            assertHashAndMix(text, entry)
+        }
+
+        val aggregates = fixture["aggregates"]
+        aggregates.size().assert().isGreaterThan(0)
+        for (entry in aggregates) {
+            val ref = AggregateType(entry["context"].stringValue(), entry["aggregate"].stringValue())
+                .ref(entry["tenant"].stringValue(), entry["id"].stringValue())
+            val key = entry["key"].stringValue()
+            Partitioner.key(ref).assert().describedAs("key of $ref").isEqualTo(key)
+            assertHashAndMix(key, entry)
+            val slot = entry["slot"].intValue()
+            Partitioner.slotOf(ref).assert().describedAs("slot of $key").isEqualTo(slot)
+            Partitioner.partitionOf(ref, 1).assert().describedAs("p1 of $key").isEqualTo(0)
+            Partitioner.partitionOf(ref, 2).assert().describedAs("p2 of $key").isEqualTo(entry["p2"].intValue())
+            Partitioner.partitionOf(ref, 8).assert().describedAs("p8 of $key").isEqualTo(entry["p8"].intValue())
+            Partitioner.partitionOf(ref, 32).assert().describedAs("p32 of $key").isEqualTo(entry["p32"].intValue())
+            Partitioner.partitionOf(ref, 64).assert().describedAs("p64 of $key").isEqualTo(entry["p64"].intValue())
+            Partitioner.partitionOf(ref, 4096).assert().describedAs("p4096 of $key").isEqualTo(slot)
+        }
+
+        val requests = fixture["requests"]
+        requests.size().assert().isGreaterThan(0)
+        for (entry in requests) {
+            val type = AggregateType(entry["context"].stringValue(), entry["aggregate"].stringValue())
+            val tenant = entry["tenant"].stringValue()
+            val requestId = entry["requestId"].stringValue()
+            val key = entry["key"].stringValue()
+            "${type.context}.${type.name}/$tenant?$requestId".assert().isEqualTo(key)
+            assertHashAndMix(key, entry)
+            val slot = entry["slot"].intValue()
+            Partitioner.partitionOfRequest(type, tenant, requestId, 1).assert().isEqualTo(0)
+            Partitioner.partitionOfRequest(type, tenant, requestId, 2).assert().isEqualTo(entry["p2"].intValue())
+            Partitioner.partitionOfRequest(type, tenant, requestId, 8).assert().isEqualTo(entry["p8"].intValue())
+            Partitioner.partitionOfRequest(type, tenant, requestId, 32).assert().isEqualTo(entry["p32"].intValue())
+            Partitioner.partitionOfRequest(type, tenant, requestId, 64).assert().isEqualTo(entry["p64"].intValue())
+            Partitioner.partitionOfRequest(type, tenant, requestId, 4096).assert().isEqualTo(slot)
+        }
+    }
+
     private companion object {
         val validCounts = (0..12).map { 1 shl it }
+
+        fun loadGoldenFixture(): JsonNode {
+            val resource = PartitionerTest::class.java.getResourceAsStream("/protocols/partitioner-golden.json")
+            val stream = checkNotNull(resource) { "Missing /protocols/partitioner-golden.json test resource." }
+            return stream.use { WowJson.mapper.readTree(it) }
+        }
+
+        fun assertHashAndMix(text: String, entry: JsonNode) {
+            val expectedHash = parseHex64(entry["fnv1a64"].stringValue())
+            val expectedMixed = parseHex64(entry["mixed"].stringValue())
+            val expectedSlot = entry["slot"].intValue()
+
+            val actualHash = Partitioner.hash(text)
+            val actualMixed = Partitioner.mix(actualHash)
+            actualHash.assert().describedAs("fnv1a64($text)").isEqualTo(expectedHash.toLong())
+            actualMixed.assert().describedAs("mixed($text)").isEqualTo(expectedMixed.toLong())
+            Math.floorMod(actualMixed, Partitioner.SLOTS).assert().describedAs("slot($text)").isEqualTo(expectedSlot)
+
+            referenceFnv1a64(text).assert().describedAs("ref fnv1a64($text)").isEqualTo(expectedHash)
+            referenceFmix64(expectedHash).assert().describedAs("ref mixed($text)").isEqualTo(expectedMixed)
+            referenceSlot(text).assert().describedAs("ref slot($text)").isEqualTo(expectedSlot)
+        }
+
+        fun parseHex64(hex: String): ULong = hex.removePrefix("0x").toULong(16)
 
         /** A 64-bit snowflake id (41-bit timestamp, 10-bit worker, 12-bit sequence) formatted as decimal text. */
         fun snowflake(index: Int): String =

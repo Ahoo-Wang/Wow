@@ -195,7 +195,7 @@ A command sent to a context's command topic, and a command forwarded between the
 | `relayed` | Whether a relaying node wrote it for a caller's request, which only that node's relay sets: the target's intake answers such a record for an internal command (`@InternalCommand`) as a command type it does not have, `wow.command.unhandled`, decided from `type` before the body is read: the topic's counterpart of the `404` its public port gives a path with no route. For any other command it asks its own command authorizers about the caller once it has admitted it, before the body is read: the `caller` as written, told that it is one a calling service vouches for (`CommandAction.vouched`, which CoSec's authorizer denies when `wow.cosec.authorizer.enabled` is on), in the tenant and scope its admission decided; a denial is answered with its own code and words. A producer that sets it is answered so too; a record without it, or one that carries no `caller`, is not authorized there. A non-relayed record carrying another service's identity (`caller.service = true`, outside the serving service's own `service:<name>`) is instead checked against the serving service's `wow.callers.<service>.commands` before the body is read, refusing disallowed commands (including `@InternalCommand` and unlisted `wow.*` system commands) with `wow.call.command-forbidden`, matching the internal port. A failure of the authorizer fails that request alone: `FAILED`, `wow.storage.unavailable` for a store's outage, as at the port, and `wow.command.failed` for any other, which the port answers as an unexpected error, a 500 with no Wow code (or an application mapper's); nothing is retried, paused or parked for it. A relayed request whose plan ends at `ACCEPTED` is not run while the authorizer fails and leaves a WARN line, as a denial of one does. The subscription's own per-attempt timeout of `wow.commands`, where one is set, is the only thing that retries and parks an entry for its authorizer, one that hangs; a stop of the node leaves the entry for a redelivery. A redelivery of a record whose request was answered `FAILED` asks the authorizer again and may commit; the aggregate's next command on the topic waits until the intake's checkpoint has passed the failed one, so it is not decided again behind a later command of the topic, while a commit that reaches the aggregate another way is not held. `false` for the service's own records (a topic-routed command, a saga's, the ledger's) whatever caller they carry, and when omitted by a producer. A `null` makes the record undecodable, which parks its aggregate ([Reading other contexts' streams](../operate/kafka#reading-other-contexts-streams)). |
 | `assigned` | Whether admission chose the id of a creation that named none: another attempt of the same request may have been given another id, so the request found committed on another aggregate is answered as this request's creation, not as a request id reused there (`wow.command.request-id-reused`). Only admission sets it; nothing a caller sends does. A producer that sets it is answered, for a request committed on another aggregate, with that commit, and only if its caller may reach that aggregate, as every retry is. `false` for every other command, and when omitted by a producer. A `null` makes the record undecodable, which parks its aggregate ([Reading other contexts' streams](../operate/kafka#reading-other-contexts-streams)). |
 
-The topic's partition is the one the target context's log assigns to `ref`, so the topic has as many partitions as that log. A producer that is not a Wow node sets it on the record, because Kafka's own partitioner picks another: the 64-bit FNV-1a hash (offset basis `0xcbf29ce484222325`, prime `0x100000001b3`) of the UTF-8 text `context.aggregate/tenant/id`, finished with MurmurHash3's 64-bit mixer `fmix64` (`h ^= h >>> 33; h *= 0xff51afd7ed558ccd; h ^= h >>> 33; h *= 0xc4ceb9fe1a85ec53; h ^= h >>> 33`), then its low bits `h & (partitions - 1)` (equivalently `(h & 4095) % partitions`, the partition count being a power of two that divides 4,096; for example, `example.cart/tenant/id-1` maps to slot `326`, partition `6` of `64`). The hash is part of the log's storage format and does not change between versions. The wait plan does not travel with the command; the wait context of an open wait goes in `transport`:
+The topic's partition is the one the target context's log assigns to `ref`, so the topic has as many partitions as that log. A producer that is not a Wow node sets it on the record, because Kafka's own partitioner picks another; see [Partitioning](#partitioning) for the hash, constants and golden test vectors. The hash is part of the log's storage format and does not change between versions. The wait plan does not travel with the command; the wait context of an open wait goes in `transport`:
 
 <!-- sample: core/runtime/src/test/resources/protocols/command.json -->
 
@@ -461,6 +461,303 @@ A snapshot is the latest state of one aggregate with its metadata, as the snapsh
 | `schedules` | The schedules it keeps, each rule by its key. |
 
 The `snapshot` query model reads them as its system fields, flattened: `tenantId`, `aggregateId`, `version`, `ownerId`, `spaceId`, `deleted`, `access`, `firstEventTime`, `lastEventTime`, `operator`, `firstOperator`, `schedules` and `state`; `schemaFingerprint` and `stateRevision` are not among them.
+
+## Partitioning
+
+The partition hash is part of the storage and wire format (`me.ahoo.wow.spi.log.Partitioner`): every node, third-party storage backend and non-JVM producer must produce the same slot and partition for every key, and it does not change between versions.
+
+- **Key text.** Fields are joined raw as UTF-8, without `AggregateRef`'s percent-escaping:
+  - Aggregate partition: `context.aggregate/tenant/id`
+  - Request partition (id-less creation and request lookup): `context.aggregate/tenant?requestId`
+- **Hash and mixer.** Compute 64-bit unsigned FNV-1a over the key's UTF-8 bytes (offset basis `0xcbf29ce484222325`, prime `0x100000001b3`, wrapping 64-bit multiplication), then finish with MurmurHash3's 64-bit mixer `fmix64` (`h ^= h >>> 33; h *= 0xff51afd7ed558ccd; h ^= h >>> 33; h *= 0xc4ceb9fe1a85ec53; h ^= h >>> 33`, logical right shift and wrapping 64-bit multiplication).
+- **Slots and partitions.** `slot = h & 4095` (out of `4096` fixed slots; on the JVM `Math.floorMod(signedH, 4096)` is bit-identical to `unsignedH & 0xFFF`), and `partition = slot % partitions` (equivalently `h & (partitions - 1)`). Valid partition counts are powers of two dividing `4096` (`1, 2, 4, …, 4096`), so doubling `partitions` splits every partition `p` only into `p` and `p + P`.
+
+Non-JVM implementations (such as Rust, Go or TypeScript backends and producers) can verify exact bit parity against the golden test vectors pinned by `PartitionerTest`:
+
+<!-- sample: core/spi/src/test/resources/protocols/partitioner-golden.json -->
+
+```json
+{
+  "slots": 4096,
+  "fnv1a64": {
+    "offsetBasis": "0xcbf29ce484222325",
+    "prime": "0x100000001b3"
+  },
+  "fmix64": {
+    "shift": 33,
+    "mul1": "0xff51afd7ed558ccd",
+    "mul2": "0xc4ceb9fe1a85ec53"
+  },
+  "raw": [
+    {
+      "text": "",
+      "fnv1a64": "0xcbf29ce484222325",
+      "mixed": "0xefd01f60ba992926",
+      "slot": 2342
+    },
+    {
+      "text": "a",
+      "fnv1a64": "0xaf63dc4c8601ec8c",
+      "mixed": "0x82a2a958a9bece5b",
+      "slot": 3675
+    },
+    {
+      "text": "foobar",
+      "fnv1a64": "0x85944171f73967e8",
+      "mixed": "0x2c22194922d1672b",
+      "slot": 1835
+    },
+    {
+      "text": "example.cart//id-1",
+      "fnv1a64": "0xe7bca5c568bf6ac2",
+      "mixed": "0x35a109321e04e2fb",
+      "slot": 763
+    }
+  ],
+  "aggregates": [
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "id": "id-1",
+      "key": "example.cart/tenant/id-1",
+      "fnv1a64": "0x122c4afdb049964a",
+      "mixed": "0x94f3d1e6861f2146",
+      "slot": 326,
+      "p2": 0,
+      "p8": 6,
+      "p32": 6,
+      "p64": 6
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "(0)",
+      "id": "id-1",
+      "key": "example.cart/(0)/id-1",
+      "fnv1a64": "0x289c94d0553c790f",
+      "mixed": "0xe68a3c07bde91e0a",
+      "slot": 3594,
+      "p2": 0,
+      "p8": 2,
+      "p32": 10,
+      "p64": 10
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "a/b",
+      "id": "c",
+      "key": "example.cart/a/b/c",
+      "fnv1a64": "0x4ec56e178ea5f164",
+      "mixed": "0xdd0dda8d0ef75f05",
+      "slot": 3845,
+      "p2": 1,
+      "p8": 5,
+      "p32": 5,
+      "p64": 5
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "a",
+      "id": "b/c",
+      "key": "example.cart/a/b/c",
+      "fnv1a64": "0x4ec56e178ea5f164",
+      "mixed": "0xdd0dda8d0ef75f05",
+      "slot": 3845,
+      "p2": 1,
+      "p8": 5,
+      "p32": 5,
+      "p64": 5
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "t",
+      "id": "50%",
+      "key": "example.cart/t/50%",
+      "fnv1a64": "0x132af664d9eb7263",
+      "mixed": "0x435135f5355ca39c",
+      "slot": 924,
+      "p2": 0,
+      "p8": 4,
+      "p32": 28,
+      "p64": 28
+    },
+    {
+      "context": "c",
+      "aggregate": "a",
+      "tenant": "t",
+      "id": "a",
+      "key": "c.a/t/a",
+      "fnv1a64": "0x75dcd9efe7acd8b8",
+      "mixed": "0x8fc00521779e0de9",
+      "slot": 3561,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 41
+    },
+    {
+      "context": "c",
+      "aggregate": "a",
+      "tenant": "t",
+      "id": "A",
+      "key": "c.a/t/A",
+      "fnv1a64": "0x75dcb9efe7aca258",
+      "mixed": "0x3e83f2eac8c53fbe",
+      "slot": 4030,
+      "p2": 0,
+      "p8": 6,
+      "p32": 30,
+      "p64": 62
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "café",
+      "id": "straße",
+      "key": "shop.order/café/straße",
+      "fnv1a64": "0xd5b617a84304296a",
+      "mixed": "0x610dc3d2350729cb",
+      "slot": 2507,
+      "p2": 1,
+      "p8": 3,
+      "p32": 11,
+      "p64": 11
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "租户",
+      "id": "订单-1",
+      "key": "shop.order/租户/订单-1",
+      "fnv1a64": "0x7a6af700141ed6d0",
+      "mixed": "0xdc05b62acf7d4a89",
+      "slot": 2697,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 9
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "tenant",
+      "id": "😀-1",
+      "key": "shop.order/tenant/😀-1",
+      "fnv1a64": "0x088c94e9de146d22",
+      "mixed": "0x53f9711db74cc3f2",
+      "slot": 1010,
+      "p2": 0,
+      "p8": 2,
+      "p32": 18,
+      "p64": 50
+    }
+  ],
+  "requests": [
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "requestId": "request-1",
+      "key": "example.cart/tenant?request-1",
+      "fnv1a64": "0xf761ee974949543c",
+      "mixed": "0xc2adafe9bbc998ab",
+      "slot": 2219,
+      "p2": 1,
+      "p8": 3,
+      "p32": 11,
+      "p64": 43
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "requestId": "request-2",
+      "key": "example.cart/tenant?request-2",
+      "fnv1a64": "0xf761f19749495955",
+      "mixed": "0x3dfd1868cbfe63e2",
+      "slot": 994,
+      "p2": 0,
+      "p8": 2,
+      "p32": 2,
+      "p64": 34
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "other",
+      "requestId": "request-1",
+      "key": "example.cart/other?request-1",
+      "fnv1a64": "0xaabbf91580855a12",
+      "mixed": "0x35f45192212fec81",
+      "slot": 3201,
+      "p2": 1,
+      "p8": 1,
+      "p32": 1,
+      "p64": 1
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "(0)",
+      "requestId": "request-1",
+      "key": "example.cart/(0)?request-1",
+      "fnv1a64": "0x767a27320458364b",
+      "mixed": "0x2b2b2b6da06b3069",
+      "slot": 105,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 41
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "",
+      "requestId": "request-1",
+      "key": "example.cart/?request-1",
+      "fnv1a64": "0x1dc7bc85267a7c54",
+      "mixed": "0x01c09d057f1ef568",
+      "slot": 1384,
+      "p2": 0,
+      "p8": 0,
+      "p32": 8,
+      "p64": 40
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "租户",
+      "requestId": "请求-1",
+      "key": "shop.order/租户?请求-1",
+      "fnv1a64": "0xd514417337a2f7fe",
+      "mixed": "0xdff4d98dc266024f",
+      "slot": 591,
+      "p2": 1,
+      "p8": 7,
+      "p32": 15,
+      "p64": 15
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "tenant",
+      "requestId": "😀-req",
+      "key": "shop.order/tenant?😀-req",
+      "fnv1a64": "0x6f50da9469a1f06d",
+      "mixed": "0x75a79c00672e89aa",
+      "slot": 2474,
+      "p2": 0,
+      "p8": 2,
+      "p32": 10,
+      "p64": 42
+    }
+  ]
+}
+```
 
 ## Format versions
 

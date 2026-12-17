@@ -1,0 +1,280 @@
+{
+  "slots": 4096,
+  "fnv1a64": {
+    "offsetBasis": "0xcbf29ce484222325",
+    "prime": "0x100000001b3"
+  },
+  "fmix64": {
+    "shift": 33,
+    "mul1": "0xff51afd7ed558ccd",
+    "mul2": "0xc4ceb9fe1a85ec53"
+  },
+  "raw": [
+    {
+      "text": "",
+      "fnv1a64": "0xcbf29ce484222325",
+      "mixed": "0xefd01f60ba992926",
+      "slot": 2342
+    },
+    {
+      "text": "a",
+      "fnv1a64": "0xaf63dc4c8601ec8c",
+      "mixed": "0x82a2a958a9bece5b",
+      "slot": 3675
+    },
+    {
+      "text": "foobar",
+      "fnv1a64": "0x85944171f73967e8",
+      "mixed": "0x2c22194922d1672b",
+      "slot": 1835
+    },
+    {
+      "text": "example.cart//id-1",
+      "fnv1a64": "0xe7bca5c568bf6ac2",
+      "mixed": "0x35a109321e04e2fb",
+      "slot": 763
+    }
+  ],
+  "aggregates": [
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "id": "id-1",
+      "key": "example.cart/tenant/id-1",
+      "fnv1a64": "0x122c4afdb049964a",
+      "mixed": "0x94f3d1e6861f2146",
+      "slot": 326,
+      "p2": 0,
+      "p8": 6,
+      "p32": 6,
+      "p64": 6
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "(0)",
+      "id": "id-1",
+      "key": "example.cart/(0)/id-1",
+      "fnv1a64": "0x289c94d0553c790f",
+      "mixed": "0xe68a3c07bde91e0a",
+      "slot": 3594,
+      "p2": 0,
+      "p8": 2,
+      "p32": 10,
+      "p64": 10
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "a/b",
+      "id": "c",
+      "key": "example.cart/a/b/c",
+      "fnv1a64": "0x4ec56e178ea5f164",
+      "mixed": "0xdd0dda8d0ef75f05",
+      "slot": 3845,
+      "p2": 1,
+      "p8": 5,
+      "p32": 5,
+      "p64": 5
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "a",
+      "id": "b/c",
+      "key": "example.cart/a/b/c",
+      "fnv1a64": "0x4ec56e178ea5f164",
+      "mixed": "0xdd0dda8d0ef75f05",
+      "slot": 3845,
+      "p2": 1,
+      "p8": 5,
+      "p32": 5,
+      "p64": 5
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "t",
+      "id": "50%",
+      "key": "example.cart/t/50%",
+      "fnv1a64": "0x132af664d9eb7263",
+      "mixed": "0x435135f5355ca39c",
+      "slot": 924,
+      "p2": 0,
+      "p8": 4,
+      "p32": 28,
+      "p64": 28
+    },
+    {
+      "context": "c",
+      "aggregate": "a",
+      "tenant": "t",
+      "id": "a",
+      "key": "c.a/t/a",
+      "fnv1a64": "0x75dcd9efe7acd8b8",
+      "mixed": "0x8fc00521779e0de9",
+      "slot": 3561,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 41
+    },
+    {
+      "context": "c",
+      "aggregate": "a",
+      "tenant": "t",
+      "id": "A",
+      "key": "c.a/t/A",
+      "fnv1a64": "0x75dcb9efe7aca258",
+      "mixed": "0x3e83f2eac8c53fbe",
+      "slot": 4030,
+      "p2": 0,
+      "p8": 6,
+      "p32": 30,
+      "p64": 62
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "café",
+      "id": "straße",
+      "key": "shop.order/café/straße",
+      "fnv1a64": "0xd5b617a84304296a",
+      "mixed": "0x610dc3d2350729cb",
+      "slot": 2507,
+      "p2": 1,
+      "p8": 3,
+      "p32": 11,
+      "p64": 11
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "租户",
+      "id": "订单-1",
+      "key": "shop.order/租户/订单-1",
+      "fnv1a64": "0x7a6af700141ed6d0",
+      "mixed": "0xdc05b62acf7d4a89",
+      "slot": 2697,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 9
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "tenant",
+      "id": "😀-1",
+      "key": "shop.order/tenant/😀-1",
+      "fnv1a64": "0x088c94e9de146d22",
+      "mixed": "0x53f9711db74cc3f2",
+      "slot": 1010,
+      "p2": 0,
+      "p8": 2,
+      "p32": 18,
+      "p64": 50
+    }
+  ],
+  "requests": [
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "requestId": "request-1",
+      "key": "example.cart/tenant?request-1",
+      "fnv1a64": "0xf761ee974949543c",
+      "mixed": "0xc2adafe9bbc998ab",
+      "slot": 2219,
+      "p2": 1,
+      "p8": 3,
+      "p32": 11,
+      "p64": 43
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "requestId": "request-2",
+      "key": "example.cart/tenant?request-2",
+      "fnv1a64": "0xf761f19749495955",
+      "mixed": "0x3dfd1868cbfe63e2",
+      "slot": 994,
+      "p2": 0,
+      "p8": 2,
+      "p32": 2,
+      "p64": 34
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "other",
+      "requestId": "request-1",
+      "key": "example.cart/other?request-1",
+      "fnv1a64": "0xaabbf91580855a12",
+      "mixed": "0x35f45192212fec81",
+      "slot": 3201,
+      "p2": 1,
+      "p8": 1,
+      "p32": 1,
+      "p64": 1
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "(0)",
+      "requestId": "request-1",
+      "key": "example.cart/(0)?request-1",
+      "fnv1a64": "0x767a27320458364b",
+      "mixed": "0x2b2b2b6da06b3069",
+      "slot": 105,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 41
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "",
+      "requestId": "request-1",
+      "key": "example.cart/?request-1",
+      "fnv1a64": "0x1dc7bc85267a7c54",
+      "mixed": "0x01c09d057f1ef568",
+      "slot": 1384,
+      "p2": 0,
+      "p8": 0,
+      "p32": 8,
+      "p64": 40
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "租户",
+      "requestId": "请求-1",
+      "key": "shop.order/租户?请求-1",
+      "fnv1a64": "0xd514417337a2f7fe",
+      "mixed": "0xdff4d98dc266024f",
+      "slot": 591,
+      "p2": 1,
+      "p8": 7,
+      "p32": 15,
+      "p64": 15
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "tenant",
+      "requestId": "😀-req",
+      "key": "shop.order/tenant?😀-req",
+      "fnv1a64": "0x6f50da9469a1f06d",
+      "mixed": "0x75a79c00672e89aa",
+      "slot": 2474,
+      "p2": 0,
+      "p8": 2,
+      "p32": 10,
+      "p64": 42
+    }
+  ]
+}
