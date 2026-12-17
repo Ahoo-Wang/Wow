@@ -72,11 +72,26 @@ export {
 export type * from './manifestTypes.js';
 export * from './wire.js';
 export {
+  type ExtractedWowError,
+  extractWowError,
   httpStatusOf,
+  type IndexedViolation,
   isNotFoundProblem,
+  type PartitionedViolations,
+  partitionViolations,
   problemOf,
   violationsMessage,
 } from './errorHelpers.js';
+export {
+  type AggregateEventLogEntry,
+  type AggregateEventLogPage,
+  type AggregateEventLogQuery,
+  type AggregateEventLogQueryParams,
+  buildAggregateEventLogQuery,
+  createAggregateEventLogQuery,
+  type EventLogQuerySource,
+  flattenEventStreams,
+} from './eventLog.js';
 export {
   CommandFailedError,
   CommandRejectedError,

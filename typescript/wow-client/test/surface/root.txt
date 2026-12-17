@@ -1,10 +1,14 @@
-# @ahoo-wang/wow-client — 165 names, from src/index.ts.
+# @ahoo-wang/wow-client — 178 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
 type  AccessField
 type  AccessValue
 type  AccessValues
+type  AggregateEventLogEntry
+type  AggregateEventLogPage
+type  AggregateEventLogQuery
+type  AggregateEventLogQueryParams
 type  AggregateManifest
 type  AggregateRef
 type  AggregateTextNumbers
@@ -43,10 +47,12 @@ type  DevelopmentCaller
 value DevelopmentCallerHeaders
 type  ErrorInfo
 type  ErrorManifest
+type  EventLogQuerySource
 type  EventManifest
 value EventQueryClient
 type  EventStream
 type  EventStreamField
+type  ExtractedWowError
 type  FrameworkErrorCode
 value FrameworkErrorCodes
 type  FunctionInfo
@@ -54,6 +60,7 @@ value FunctionKind
 type  FunctionManifest
 value Hop
 type  Including
+type  IndexedViolation
 type  JobManifest
 type  LifecycleCommand
 value LifecycleCommands
@@ -67,6 +74,7 @@ type  OwnerTransferred
 type  PagedClient
 type  PagedExecutor
 type  PagedSource
+type  PartitionedViolations
 type  Positioned
 type  Problem
 type  PublishedManifest
@@ -133,9 +141,13 @@ type  WowClientDefaults
 type  WowClientOptions
 value WowHeaders
 value WowProblemError
+value buildAggregateEventLogQuery
+value createAggregateEventLogQuery
 value developmentCaller
 value developmentCallerHeaders
+value extractWowError
 value fetchManifest
+value flattenEventStreams
 value formatHop
 value formatScope
 value formatWaitPlan
@@ -152,6 +164,7 @@ value newRequestId
 value parseHop
 value parseJson
 value parseWaitPlan
+value partitionViolations
 value problemOf
 value readAllPages
 value readProblem

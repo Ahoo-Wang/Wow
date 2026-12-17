@@ -9,13 +9,14 @@ description: 'Every name @ahoo-wang/wow-view-store exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-store test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-store` exports — 19 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 3 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-store/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-store` exports — 21 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 3 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-store/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
 | Symbol | Kind | Summary | Covered in |
 |---|---|---|---|
 | `AudienceCapabilities` | interface | CRUD write capabilities for one view audience (`personal` or `shared`). | — |
+| `SnapshotViewSourceOptions` | type | Options for `snapshotViewSource`. | — |
 | `SystemAudienceCapabilities` | interface | Edit capability for stored system views. | — |
 | `UNAVAILABLE_VIEW_STORE_CAPABILITIES` | const | Fallback returned by `WowViewStore.capabilities` when the server responds `404` or `501` (view-store not deployed or capabilities endpoint absent), signalling hosts to fall back cleanly to local storage. | — |
 | `VIEW_STORE_ROLES` | const | The view store service's writer roles, mirroring Kotlin's `ViewStoreRoles` (`platform/view-store/view-store-server/.../ViewStoreRoles.kt`): | — |
@@ -33,6 +34,7 @@ Every name `@ahoo-wang/wow-view-store` exports — 19 — with its kind and the 
 | `WowViewStoreOptions` | interface | How a V10 `WowViewStore` reaches the view store service: wow-client's options, as every Wow client takes them (`basePath`, a gateway's prefix before every route; `defaultWaitMs`, the service's default wait, which bounds a write that states none), the fetcher required. | — |
 | `createRoleViewPermissions` | function | Builds a `WowViewStoreOptions.permissions` resolver from the caller's current roles, aligned with the view store service's `VIEW_STORE_ROLES`: | — |
 | `datasetCatalogOf` | function | What a `DatasetCatalog` reads of a Wow **V10** service's datasets: the directory (`GET /wow/dataset`) and each dataset's query client, which is a `ViewSource` as it is. | — |
+| `snapshotViewSource` | function | Adapts a snapshot `QueryModelClient` (or any `ViewSource`) for the view engine beside `datasetCatalogOf`, with optional `fullRecords` projection removal, `extraFields`, and per-record normalization while preserving `describe` and `readsNumberExactly`. | — |
 | `toViewPermissions` | function | Maps a `ViewStoreCapabilities` snapshot 1:1 to the view engine's `ViewPermissions`. | — |
 
 :::

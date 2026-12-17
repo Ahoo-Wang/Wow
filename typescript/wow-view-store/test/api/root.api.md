@@ -10,6 +10,7 @@ import { DatasetOverrides } from '@ahoo-wang/wow-view-engine';
 import { DatasetWordingStore } from '@ahoo-wang/wow-view-engine';
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { ReadOptions } from '@ahoo-wang/wow-view-engine';
+import { SnapshotSourceOptions } from '@ahoo-wang/wow-view-engine';
 import { StoredDatasetWording } from '@ahoo-wang/wow-view-engine';
 import { ViewAudience } from '@ahoo-wang/wow-view-engine';
 import { ViewConfig } from '@ahoo-wang/wow-view-engine';
@@ -19,6 +20,7 @@ import { ViewListPage } from '@ahoo-wang/wow-view-engine';
 import { ViewPermissions } from '@ahoo-wang/wow-view-engine';
 import { ViewPreferences } from '@ahoo-wang/wow-view-engine';
 import { ViewScope } from '@ahoo-wang/wow-view-engine';
+import { ViewSource } from '@ahoo-wang/wow-view-engine';
 import { ViewStore } from '@ahoo-wang/wow-view-engine';
 import { WowClientOptions } from '@ahoo-wang/wow-client';
 import { WriteOptions } from '@ahoo-wang/wow-view-engine';
@@ -40,6 +42,12 @@ export function createRoleViewPermissions(readRoles: (definitionId: string) => I
 
 // @public
 export function datasetCatalogOf(client: DatasetClient): Pick<DatasetCatalog, 'list' | 'source'>;
+
+// @public
+export function snapshotViewSource<T extends object = object>(client: ViewSource, options?: SnapshotViewSourceOptions<T>): ViewSource;
+
+// @public
+export type SnapshotViewSourceOptions<T extends object = object> = SnapshotSourceOptions<T>;
 
 // @public
 export interface SystemAudienceCapabilities {

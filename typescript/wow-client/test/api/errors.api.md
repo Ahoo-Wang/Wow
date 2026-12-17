@@ -126,6 +126,18 @@ export interface ErrorInfo {
 }
 
 // @public
+export interface ExtractedWowError {
+    readonly code?: string;
+    readonly detail?: string;
+    readonly message: string;
+    readonly status?: number;
+    readonly violations: readonly Violation[];
+}
+
+// @public
+export function extractWowError(error: unknown, fallbackMessage?: string): ExtractedWowError;
+
+// @public
 export type FrameworkErrorCode = (typeof FrameworkErrorCodes)[keyof typeof FrameworkErrorCodes];
 
 // @public
@@ -226,6 +238,14 @@ const Hop: {
 export function httpStatusOf(error: unknown): number | undefined;
 
 // @public
+export interface IndexedViolation {
+    readonly field: string;
+    readonly index: number;
+    readonly subPath: string;
+    readonly violation: Violation;
+}
+
+// @public
 export function isCommandFailedError(error: unknown): error is CommandFailedError;
 
 // @public
@@ -245,6 +265,16 @@ const MAP: unique symbol;
 
 // @public
 const OR: unique symbol;
+
+// @public
+export interface PartitionedViolations {
+    readonly fieldErrors: Readonly<Record<string, readonly string[]>>;
+    readonly formErrors: readonly Violation[];
+    readonly indexedErrors: readonly IndexedViolation[];
+}
+
+// @public
+export function partitionViolations(violations: readonly Violation[] | undefined, knownFields?: ReadonlySet<string> | readonly string[]): PartitionedViolations;
 
 // @public
 export interface Problem {

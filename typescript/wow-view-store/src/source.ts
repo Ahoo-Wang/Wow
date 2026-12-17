@@ -12,9 +12,12 @@
  */
 
 import type { DatasetClient } from '@ahoo-wang/wow-client';
-import type {
-  DatasetCatalog,
-  DatasetDirectoryEntry,
+import {
+  snapshotSource,
+  type DatasetCatalog,
+  type DatasetDirectoryEntry,
+  type SnapshotSourceOptions,
+  type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
 
 /**
@@ -50,4 +53,28 @@ export function datasetCatalogOf(
     },
     source: entry => client.dataset(entry.context, entry.dataset),
   };
+}
+
+/**
+ * Options for {@link snapshotViewSource}.
+ *
+ * @typeParam T - The snapshot record type passed to `normalizeRecord`.
+ */
+export type SnapshotViewSourceOptions<T extends object = object> =
+  SnapshotSourceOptions<T>;
+
+/**
+ * Adapts a snapshot `QueryModelClient` (or any {@link ViewSource}) for the view
+ * engine beside {@link datasetCatalogOf}, with optional `fullRecords`
+ * projection removal, `extraFields`, and per-record normalization while
+ * preserving `describe` and `readsNumberExactly`.
+ *
+ * @param client - A snapshot query client or compatible `ViewSource`
+ * @param options - Projection and record-normalization options
+ */
+export function snapshotViewSource<T extends object = object>(
+  client: ViewSource,
+  options: SnapshotViewSourceOptions<T> = {},
+): ViewSource {
+  return snapshotSource<T>(client, options);
 }

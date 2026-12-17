@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/errors exports, generated from it
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/errors` exports — 22 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/errors.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/errors` exports — 27 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/errors.api.md). This index is English only.
 
 ::: v-pre
 
@@ -18,19 +18,24 @@ Every name `@ahoo-wang/wow-client/errors` exports — 22 — with its kind and t
 | `CommandFailedError` | class | The command failed technically (`CommandResultStatus.FAILED`), thrown when `CommandRequest.throwOnFailed` is `true`. | — |
 | `CommandRejectedError` | class | The command was rejected: its result's status is `rejected`, decided by its aggregate (a business outcome with the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids). | — |
 | `ErrorInfo` | interface | Why a command was rejected or failed. | — |
+| `ExtractedWowError` | interface | Normalized error fields extracted from a Wow error, RFC 9457 problem, or nested `cause` / `exchange.error` chain. | — |
 | `FrameworkErrorCode` | type | A `FrameworkErrorCodes` value. | — |
 | `FrameworkErrorCodes` | const | The framework's error codes, each answered with the status of the error catalog. | — |
+| `IndexedViolation` | interface | A field violation targeting an indexed element inside an array field (such as `items[0].quantity` or `items.0.quantity`). | — |
+| `PartitionedViolations` | interface | RFC 9457 field violations partitioned against a form's known field paths into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `Problem` | interface | An RFC 9457 problem as a Wow service writes it: `type` is `urn:wow:error:<code>`, or `about:blank` for an error that is only HTTP's (a missing route, 406, 415). | — |
 | `RefusedResult` | interface | A result that may not have succeeded, as a rejection or a problem carries it (`CommandRejectedError.result`, `WowProblemError.result`): a command refused before an aggregate id was decided names none (`CommandRef`). | — |
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |
 | `Violation` | interface | Why a request broke a rule, one field or part at a time: a command's body that failed its validation, or a query the server refused (`QueryViolation` narrows its `code`). | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
+| `extractWowError` | function | Extracts a normalized `ExtractedWowError` uniformly across `CommandRejectedError`, `CommandFailedError`, `WowProblemError`, plain `Problem` payloads, standard `Error` instances, and nested `cause` / Fetcher `exchange.error` chains. | — |
 | `httpStatusOf` | function | Finds the HTTP status code associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `isCommandFailedError` | function | Whether `error` is a `CommandFailedError`. | — |
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
 | `isNotFoundProblem` | function | Whether `error` (or any entry in its cycle-safe `cause` chain) represents a not-found failure: HTTP `404`, `FrameworkErrorCodes.QUERY_NOT_FOUND`, or `FrameworkErrorCodes.AGGREGATE_NOT_FOUND`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
+| `partitionViolations` | function | Partitions RFC 9457 `Violation` entries (including indexed array paths such as `items[0].quantity` or `items.0.quantity`) into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
