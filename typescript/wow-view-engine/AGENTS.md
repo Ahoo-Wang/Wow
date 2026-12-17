@@ -445,8 +445,9 @@ src/
     controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
     controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel`, layout, and content-panel URL validators delegated by `controlDashboardDraft`
     controlDashboardSchema.ts — Action lists and JSON parameter schema builder delegated by `controlDashboard`
+    exploreAdHoc.ts           — Ad-hoc record and analysis view validation, workbench navigation, and headless execution with optional label resolution for `view_explore`
     exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
-    exploreExport.ts          — Formula-neutralized CSV export and ad-hoc view execution helpers delegated by `view_explore`
+    exploreExport.ts          — Formula-neutralized CSV export helper delegated by `view_explore`
     exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and CSV export
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
@@ -471,6 +472,7 @@ src/
     queryView.ts              — Polymorphic `view_query` tool for record and analysis queries preserving locked scope filters and leave guards
     redact.ts                 — Sensitive field redaction honoring field sensitivity metadata, secret form inputs, and key heuristics
     registry.ts               — `createViewToolRegistry` managing role-prioritized surface resolution, focus timestamps, and LIFO form stacks
+    resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
     runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
     snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
     submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and anti-TOCTOU session checks

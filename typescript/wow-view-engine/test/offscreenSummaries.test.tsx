@@ -446,6 +446,44 @@ describe('the hint in a record table', () => {
       named('全部 · Warehouse 计数 2 等 2 项，不在视野内，滚动到Warehouse'),
     ).toBe(total);
   });
+
+  it('formats zh-CN currency summaries without extra spaces in textContent or accessible name', () => {
+    const { container } = render(
+      <ViewSurface messages={zhCN} locale="zh-CN">
+        <RecordTable
+          table={twoColumnTable({
+            summaries: {
+              over: 'total',
+              cells: [
+                {
+                  field: 'amount',
+                  label: '实付',
+                  function: AggregationFunction.SUM,
+                  value: 3184,
+                  numberFormat: { style: 'currency', currency: 'CNY' },
+                },
+              ],
+            },
+            paging: pagedPaging({ index: 1, size: 20, total: 42 }),
+          })}
+        />
+      </ViewSurface>,
+    );
+    ObserverDouble.latest!.report({ amount: 'right' });
+    const [page, total] = buttons(container);
+    const totalValue = total.querySelector(
+      '[data-slot="summary-offscreen-value"]',
+    );
+    expect(totalValue?.textContent).toBe('¥3,184.00');
+    expect(total.textContent).toContain('¥3,184.00');
+    expect(total.textContent).not.toContain('¥3, 184');
+    expect(named('Amount 总和 本页 · ¥10.00，不在视野内，滚动到Amount')).toBe(
+      page,
+    );
+    expect(
+      named('全部 · ¥3,184.00 Amount 总和，不在视野内，滚动到Amount'),
+    ).toBe(total);
+  });
 });
 
 describe('bringing a summarised column into view', () => {

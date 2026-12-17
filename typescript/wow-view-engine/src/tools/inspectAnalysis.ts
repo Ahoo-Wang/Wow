@@ -33,7 +33,7 @@ import {
   momentMetrics,
 } from '../analysis/index.js';
 import { drawnResultIssues } from '../runtime/execute.js';
-import type { AnalysisViewRuntime } from '../runtime/index.js';
+import type { AnalysisViewRuntime, ViewEngine } from '../runtime/index.js';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import { extractChartInsights } from './insights.js';
 import {
@@ -41,6 +41,7 @@ import {
   REDACTED_VALUE,
   redactRecordCells,
 } from './redact.js';
+import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
   containsMarkerValue,
   resolveJsonText,
@@ -447,4 +448,48 @@ export function buildAnalysisInspect({
     ...(warnings.length > 0 ? { warnings } : {}),
   };
   return resolveJsonText(payload, resolver) as unknown as AnalysisInspectOutput;
+}
+
+/** Enriches an `AnalysisInspectOutput` payload with `resolvedLabels` for group keys when `resolveLabels` is enabled. */
+export async function attachAnalysisResolvedLabels(params: {
+  readonly output: ToolJsonObject;
+  readonly runtime: AnalysisViewRuntime;
+  readonly engine: ViewEngine;
+  readonly include: ReadonlySet<string>;
+  readonly rowLimit: number;
+  readonly resolver: TextResolver;
+  readonly signal: AbortSignal;
+}): Promise<ToolJsonObject> {
+  const { output, runtime, engine, include, rowLimit, resolver, signal } =
+    params;
+  const snap = runtime.getSnapshot();
+  const resultView =
+    snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
+  if (!resultView || resultView.rows.length === 0) return output;
+
+  const rows =
+    include.has('data') && rowLimit > 0
+      ? resultView.rows.slice(0, rowLimit)
+      : resultView.rows;
+
+  const resolved = await resolveAnalysisConfigLabels(
+    runtime.definition,
+    snap.applied,
+    rows,
+    { engine, runtime, resolver, signal },
+  );
+
+  const hasLabels = Object.keys(resolved.resolvedLabels).length > 0;
+  if (!hasLabels && resolved.warnings.length === 0) return output;
+
+  const existingWarnings = Array.isArray(output.warnings)
+    ? (output.warnings as readonly string[])
+    : [];
+  const mergedWarnings = [...existingWarnings, ...resolved.warnings];
+  const enriched = toToolJsonObject({
+    ...output,
+    ...(hasLabels ? { resolvedLabels: resolved.resolvedLabels } : {}),
+    ...(mergedWarnings.length > 0 ? { warnings: mergedWarnings } : {}),
+  });
+  return resolveJsonText(enriched, resolver) as ToolJsonObject;
 }
