@@ -37,12 +37,18 @@ import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
+import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.context.annotation.ConditionContext
+import org.springframework.core.env.Environment
+import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.ResourceLoader
 import org.springframework.mock.env.MockEnvironment
 
 /**
@@ -98,8 +104,28 @@ class HostTransportTest {
         beanFactory.registerBeanDefinition("customClient", RootBeanDefinition(CustomClient::class.java))
         TransportSelection.of(environment(), customProviders, beans = false, resources = resources)
             .assert().isEqualTo(TransportSelection.PROVIDER)
-        // Checking presence in a Spring condition must not eagerly instantiate the bean.
+        // Checking presence in a Spring condition must not eagerly instantiate the bean, nor resolve it.
         beanFactory.containsSingleton("customClient").assert().isFalse()
+        assertThrows<IllegalStateException> {
+            resources.resource(CustomClient::class.java, null, "wow.custom.client")
+        }.message.assert().contains("ConditionStoreResources checks bean presence only", "do not resolve")
+
+        // 2-arg configured() defaults resources to StoreResources.NONE, still matching option-configured providers.
+        TransportSelection.configured(environment(), customProviders).assert().isEmpty()
+        TransportSelection.configured(environment("wow.kafka.bootstrap-servers" to "k:9092"), providers)
+            .assert().containsExactly("kafka")
+
+        // ConditionContext with a null beanFactory falls back cleanly to StoreResources.NONE.
+        fun conditionContext(env: Environment): ConditionContext = object : ConditionContext {
+            override fun getRegistry(): BeanDefinitionRegistry = beanFactory
+            override fun getBeanFactory(): ConfigurableListableBeanFactory? = null
+            override fun getEnvironment(): Environment = env
+            override fun getResourceLoader(): ResourceLoader = DefaultResourceLoader(javaClass.classLoader)
+            override fun getClassLoader(): ClassLoader? = javaClass.classLoader
+        }
+        TransportSelection.of(conditionContext(environment())).assert().isEqualTo(TransportSelection.NONE)
+        TransportSelection.of(conditionContext(environment("wow.kafka.bootstrap-servers" to "k:9092")))
+            .assert().isEqualTo(TransportSelection.PROVIDER)
     }
 
     @Test
