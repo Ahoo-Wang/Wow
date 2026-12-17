@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 178 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -19,6 +19,10 @@ Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the fir
 | `AccessField` | type | The `access.<name>` field paths of the access attributes `A`. | — |
 | `AccessValue` | type | An access attribute's value as a record carries it: a single attribute's value or null, a multiple one's values, distinct and sorted. | — |
 | `AccessValues` | type | A record's access attributes by name, as the aggregate declares them (`@Access` on its state, the Manifest's `access`): a generated client types them as an `<Aggregate>Access` interface instead. | — |
+| `AggregateEventLogEntry` | interface | A single committed event flattened from an `EventStream` commit with its commit metadata for timeline and audit views. | — |
+| `AggregateEventLogPage` | interface | Page returned by `AggregateEventLogQuery.load`: commit page totals, raw `EventStream` commits, and flattened `AggregateEventLogEntry` rows. | — |
+| `AggregateEventLogQuery` | interface | Reusable event-log query handle returned by `createAggregateEventLogQuery`. | — |
+| `AggregateEventLogQueryParams` | interface | Parameters for building a paged aggregate event-log query against `POST /{context}/{aggregate}/events/query`. | — |
 | `AggregateManifest` | interface | An aggregate type: its state, snapshots, commands, events and query models. | — |
 | `AggregateRef` | interface | One aggregate: its type, its tenant and its id. | — |
 | `AggregateTextNumbers` | interface | The numbers of an aggregate type kept as their exact text (`TextNumbers`). | — |
@@ -57,10 +61,12 @@ Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the fir
 | `DevelopmentCallerHeaders` | const | The identity headers a development run of a Wow service reads the caller from (the host's development callers, in a profile of `wow.dev-profiles`, when CoSec is off): any client can set them, so a deployment never reads them. | — |
 | `ErrorInfo` | interface | Why a command was rejected or failed. | — |
 | `ErrorManifest` | interface | An error code, the HTTP status it is answered with, and what a retry may do. | — |
+| `EventLogQuerySource` | interface | Minimal event-query client contract accepted by `createAggregateEventLogQuery`, satisfied directly by `EventQueryClient` and generated event query clients. | — |
 | `EventManifest` | interface | An event of an aggregate and its revision. | — |
 | `EventQueryClient` | class | Queries an aggregate type's event streams on the same engine as its snapshots: one record per commit, `count` counts commits, a condition on an event is an `elementMatch` on `events`, and per-event analytics expand `events` in an aggregation (`elements`). | — |
 | `EventStream` | interface | A record of the `events` query model: one commit of one aggregate and its events. | — |
 | `EventStreamField` | type | The fields of an event stream record a query names: its system fields, `access` and its built-in `owner` and `space` (a declared attribute is an `AccessField`), and `events`, the array an `elementMatch` filter and an aggregation's `elements` reach an event through, by the event's own `name`, `revision` and `body.*`. | — |
+| `ExtractedWowError` | interface | Normalized error fields extracted from a Wow error, RFC 9457 problem, or nested `cause` / `exchange.error` chain. | — |
 | `FrameworkErrorCode` | type | A `FrameworkErrorCodes` value. | — |
 | `FrameworkErrorCodes` | const | The framework's error codes, each answered with the status of the error catalog. | — |
 | `FunctionInfo` | interface | Who produced a result: a function of `kind` in `context`. | — |
@@ -68,6 +74,7 @@ Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the fir
 | `FunctionManifest` | interface | The handler function of a subscription. | — |
 | `Hop` | interface, const | One hop of a wait chain: a stage, in a context (the command's own when absent), of a subscription when the stage is `handled`. | — |
 | `Including` | type | A query whose projection includes the literal paths `INCLUDE`: a query client narrows its records to them (`Projected`). | — |
+| `IndexedViolation` | interface | A field violation targeting an indexed element inside an array field (such as `items[0].quantity` or `items.0.quantity`). | — |
 | `JobManifest` | interface | The scheduled job a subscription runs. | — |
 | `LifecycleCommand` | type | A `LifecycleCommands` value. | — |
 | `LifecycleCommands` | const | The lifecycle commands an aggregate may list. | — |
@@ -81,6 +88,7 @@ Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the fir
 | `PagedClient` | interface | A client (such as `QueryModelClient` or `SnapshotQueryClient`) whose `paged` method fetches one page of records. | — |
 | `PagedExecutor` | type | A function that fetches a single page matching `query`. | — |
 | `PagedSource` | type | Either a `PagedClient` or a `PagedExecutor`. | — |
+| `PartitionedViolations` | interface | RFC 9457 field violations partitioned against a form's known field paths into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `Positioned` | interface | One row of a streamed list, with its position. | — |
 | `Problem` | interface | An RFC 9457 problem as a Wow service writes it: `type` is `urn:wow:error:<code>`, or `about:blank` for an error that is only HTTP's (a missing route, 406, 415). | — |
 | `PublishedManifest` | interface | A stream a context publishes of an aggregate's events, and its topic. | — |
@@ -147,9 +155,13 @@ Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the fir
 | `WowClientOptions` | interface | How a client reaches its service. | — |
 | `WowHeaders` | const | The request headers of a Wow service's public port. | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
+| `buildAggregateEventLogQuery` | function | Builds a paged `EventStream` query for aggregate audit and operation log views (`POST /{context}/{aggregate}/events/query`), applying optional aggregate, event-name (`element-match`), operator, and `commitTime` filters and sorting by `commitTime` then `version`. | — |
+| `createAggregateEventLogQuery` | function | Creates a reusable aggregate event-log query handle over an `EventQueryClient` (or any `EventLogQuerySource`), applying default parameters and flattening returned `EventStream` commits. | — |
 | `developmentCaller` | function | A request interceptor that sends every request as `caller`, by the headers a development run reads (`developmentCallerHeaders`): a fetcher that uses it asks as that caller, as a host's CoSec interceptors send its token. | — |
 | `developmentCallerHeaders` | function | The headers that name `caller` to a development run: only those it sets. | — |
+| `extractWowError` | function | Extracts a normalized `ExtractedWowError` uniformly across `CommandRejectedError`, `CommandFailedError`, `WowProblemError`, plain `Problem` payloads, standard `Error` instances, and nested `cause` / Fetcher `exchange.error` chains. | — |
 | `fetchManifest` | function | The service's Manifest, `GET /wow/manifest`, authorized as any API. | — |
+| `flattenEventStreams` | function | Flattens `EventStream` commits into `AggregateEventLogEntry` items, optionally keeping only events whose `name` is in `eventNames`. | — |
 | `formatHop` | function | A hop as `Wow-Wait` spells it: `accepted`, `committed`, `snapshot`, `queryable` and `handled(subscription)`, each with its context when it has one: `committed(ctx)`, `snapshot(ctx)`, `queryable(ctx)`, `handled(ctx/subscription)`. | — |
 | `formatScope` | function | A target scope as the `Wow-Scope` header spells it, an RFC 8941 dictionary: `tenant="t1", owner="u1", space="s1"`. | — |
 | `formatWaitPlan` | function | A wait plan as the `Wow-Wait` header spells it: its hops, in order, separated by `>`; the inverse of `parseWaitPlan`. | — |
@@ -166,6 +178,7 @@ Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the fir
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
+| `partitionViolations` | function | Partitions RFC 9457 `Violation` entries (including indexed array paths such as `items[0].quantity` or `items.0.quantity`) into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `readAllPages` | function | Collects all records matching `query` across pages into an array, narrowing each record to `query.projection.include` (`Projected`). | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |

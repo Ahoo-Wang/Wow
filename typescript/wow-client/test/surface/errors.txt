@@ -1,22 +1,27 @@
-# @ahoo-wang/wow-client/errors — 22 names, from src/errors.ts.
+# @ahoo-wang/wow-client/errors — 27 names, from src/errors.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 value CommandFailedError
 value CommandRejectedError
 type  ErrorInfo
+type  ExtractedWowError
 type  FrameworkErrorCode
 value FrameworkErrorCodes
+type  IndexedViolation
+type  PartitionedViolations
 type  Problem
 type  RefusedResult
 type  RetryAdvice
 type  Violation
 value WowProblemError
+value extractWowError
 value httpStatusOf
 value isCommandFailedError
 value isCommandRejectedError
 value isNotFoundProblem
 value isProblem
 value isWowProblemError
+value partitionViolations
 value problemOf
 value readProblem
 value requestIdOf

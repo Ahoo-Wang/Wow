@@ -28,8 +28,13 @@
  * work across both entries.
  */
 export {
+  type ExtractedWowError,
+  extractWowError,
   httpStatusOf,
+  type IndexedViolation,
   isNotFoundProblem,
+  type PartitionedViolations,
+  partitionViolations,
   problemOf,
   violationsMessage,
 } from './errorHelpers.js';

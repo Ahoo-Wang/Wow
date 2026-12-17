@@ -40,6 +40,8 @@ describe('@ahoo-wang/wow-client/errors', () => {
     expect(errorsEntry.problemOf).toBe(rootEntry.problemOf);
     expect(errorsEntry.violationsMessage).toBe(rootEntry.violationsMessage);
     expect(errorsEntry.isNotFoundProblem).toBe(rootEntry.isNotFoundProblem);
+    expect(errorsEntry.extractWowError).toBe(rootEntry.extractWowError);
+    expect(errorsEntry.partitionViolations).toBe(rootEntry.partitionViolations);
   });
 
   it('guards WowProblemError and CommandRejectedError without false positives', () => {
@@ -499,6 +501,368 @@ describe('@ahoo-wang/wow-client/errors', () => {
       expect(errorsEntry.problemOf(node1)).toEqual(foundProblem);
       expect(errorsEntry.violationsMessage(node1)).toBe('No such item');
       expect(errorsEntry.isNotFoundProblem(node1)).toBe(true);
+    });
+
+    it('extractWowError normalizes WowProblemError, CommandRejectedError, CommandFailedError, nested causes, and fallbacks', () => {
+      const violations: errorsEntry.Violation[] = [
+        { path: 'amount', code: 'min', message: 'Amount must be positive' },
+      ];
+      const problemErr = new errorsEntry.WowProblemError({
+        type: 'urn:wow:error:wow.command.invalid',
+        title: 'Invalid command',
+        detail: 'Command failed validation',
+        status: 400,
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_INVALID,
+        violations,
+      });
+      expect(errorsEntry.extractWowError(problemErr)).toEqual({
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_INVALID,
+        detail: 'Command failed validation',
+        message: 'Command failed validation',
+        status: 400,
+        violations,
+      });
+      expectTypeOf(
+        errorsEntry.extractWowError(problemErr),
+      ).toEqualTypeOf<errorsEntry.ExtractedWowError>();
+
+      // Wrapped inside a generic Error: inner Wow rejection wins over outer message.
+      const rejected = new errorsEntry.CommandRejectedError(
+        makeRefused(CommandResultStatus.REJECTED, {
+          code: 'order.insufficient-stock',
+          message: 'Insufficient stock',
+          violations: [
+            {
+              path: 'items[0].quantity',
+              code: 'max',
+              message: 'Exceeds stock',
+            },
+          ],
+        }),
+        {
+          problem: {
+            type: 'urn:wow:error:order.insufficient-stock',
+            title: 'Rejected',
+            status: 409,
+            code: 'order.insufficient-stock',
+          },
+        },
+      );
+      expect(
+        errorsEntry.extractWowError(withCause('submit failed', rejected)),
+      ).toEqual({
+        code: 'order.insufficient-stock',
+        message: 'Insufficient stock',
+        status: 409,
+        violations: [
+          { path: 'items[0].quantity', code: 'max', message: 'Exceeds stock' },
+        ],
+      });
+
+      // Rejected with problem.detail overrides error.message.
+      const rejectedWithDetail = new errorsEntry.CommandRejectedError(
+        makeRefused(CommandResultStatus.REJECTED, {
+          code: 'order.invalid',
+          message: 'Generic',
+        }),
+        {
+          problem: {
+            type: 'urn:wow:error:order.invalid',
+            title: 'Invalid',
+            detail: 'Detailed reason',
+            status: 422,
+            code: 'order.invalid',
+            violations,
+          },
+        },
+      );
+      expect(errorsEntry.extractWowError(rejectedWithDetail)).toEqual({
+        code: 'order.invalid',
+        detail: 'Detailed reason',
+        message: 'Detailed reason',
+        status: 422,
+        violations,
+      });
+
+      // CommandFailedError with and without error payload.
+      const failed = new errorsEntry.CommandFailedError(
+        makeRefused(CommandResultStatus.FAILED, {
+          code: 'wow.storage.unavailable',
+          message: 'Storage unavailable',
+          violations,
+        }),
+      );
+      expect(errorsEntry.extractWowError(failed)).toEqual({
+        code: 'wow.storage.unavailable',
+        message: 'Storage unavailable',
+        violations,
+      });
+      const failedBare = new errorsEntry.CommandFailedError({
+        ...makeRefused(CommandResultStatus.FAILED),
+        error: null,
+      });
+      expect(errorsEntry.extractWowError(failedBare)).toMatchObject({
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_FAILED,
+        violations: [],
+      });
+      expect(errorsEntry.extractWowError(failedBare).message).toContain(
+        'failed the command',
+      );
+
+      // CommandRejectedError fallback branches: blank error.message -> problem.title -> error.message.
+      const rejectedTitleFallback = new errorsEntry.CommandRejectedError(
+        makeRefused(CommandResultStatus.REJECTED, {
+          code: 'order.locked',
+          message: '   ',
+        }),
+        {
+          problem: {
+            type: 'urn:wow:error:order.locked',
+            title: 'Order locked',
+            status: 409,
+            code: 'order.locked',
+          },
+        },
+      );
+      expect(errorsEntry.extractWowError(rejectedTitleFallback)).toEqual({
+        code: 'order.locked',
+        message: 'Order locked',
+        status: 409,
+        violations: [],
+      });
+      const rejectedMessageFallback = new errorsEntry.CommandRejectedError(
+        makeRefused(CommandResultStatus.REJECTED, {
+          code: 'order.locked',
+          message: '   ',
+        }),
+      );
+      expect(
+        errorsEntry.extractWowError(rejectedMessageFallback).message,
+      ).toContain('rejected the command');
+
+      // WowProblemError fallback branches: title-only and blank title/detail -> Error.message.
+      const problemTitleOnly = new errorsEntry.WowProblemError({
+        type: 'urn:wow:error:wow.command.busy',
+        title: 'Busy',
+        status: 429,
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_BUSY,
+      });
+      expect(errorsEntry.extractWowError(problemTitleOnly)).toEqual({
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_BUSY,
+        message: 'Busy',
+        status: 429,
+        violations: [],
+      });
+      const problemBlankText = new errorsEntry.WowProblemError({
+        type: 'about:blank',
+        title: '   ',
+        status: 500,
+      });
+      expect(errorsEntry.extractWowError(problemBlankText)).toEqual({
+        message: '500',
+        status: 500,
+        violations: [],
+      });
+
+      // Plain Problem with detail, nested .problem.detail/.problem.violations, and malformed violation entries.
+      expect(
+        errorsEntry.extractWowError({
+          problem: {
+            detail: 'Nested problem detail',
+            violations: [
+              null,
+              { message: '   ' },
+              { path: 123, code: null, message: 'Normalized violation' },
+            ],
+          },
+        }),
+      ).toEqual({
+        detail: 'Nested problem detail',
+        message: 'Normalized violation',
+        violations: [{ path: '', code: '', message: 'Normalized violation' }],
+      });
+      expect(
+        errorsEntry.extractWowError({
+          problem: { detail: '   ', violations: [null, { message: '  ' }] },
+          detail: 'Direct detail',
+          type: 'urn:wow:error:order.expired',
+          title: 'Expired',
+          status: 410,
+          code: 'order.expired',
+        }),
+      ).toEqual({
+        code: 'order.expired',
+        detail: 'Direct detail',
+        message: 'Direct detail',
+        status: 410,
+        violations: [],
+      });
+
+      // Plain Problem, nested exchange.error, nested error object, violations-only, Error, string, and fallback.
+      expect(
+        errorsEntry.extractWowError({
+          exchange: {
+            error: {
+              type: 'urn:wow:error:order.closed',
+              title: 'Order closed',
+              status: 409,
+              code: 'order.closed',
+            },
+          },
+        }),
+      ).toEqual({
+        code: 'order.closed',
+        message: 'Order closed',
+        status: 409,
+        violations: [],
+      });
+      expect(
+        errorsEntry.extractWowError({
+          error: {
+            code: 'custom.err',
+            message: 'Nested message',
+            violations: [{ path: 'x', code: 'bad', message: 'Bad x' }],
+          },
+        }),
+      ).toEqual({
+        code: 'custom.err',
+        message: 'Nested message',
+        violations: [{ path: 'x', code: 'bad', message: 'Bad x' }],
+      });
+      expect(
+        errorsEntry.extractWowError({
+          violations: [{ path: 'name', code: 'required', message: 'Required' }],
+        }),
+      ).toEqual({
+        message: 'Required',
+        violations: [{ path: 'name', code: 'required', message: 'Required' }],
+      });
+      expect(errorsEntry.extractWowError(new Error('Network offline'))).toEqual(
+        {
+          message: 'Network offline',
+          violations: [],
+        },
+      );
+      expect(errorsEntry.extractWowError('  Temporary failure  ')).toEqual({
+        message: 'Temporary failure',
+        violations: [],
+      });
+      expect(errorsEntry.extractWowError(null)).toEqual({
+        message: 'Request failed',
+        violations: [],
+      });
+      expect(errorsEntry.extractWowError(undefined, 'Save failed')).toEqual({
+        message: 'Save failed',
+        violations: [],
+      });
+
+      // Cycle-safe termination.
+      const cyclic: Record<string, unknown> = { detail: '  ' };
+      cyclic.cause = cyclic;
+      expect(errorsEntry.extractWowError(cyclic, 'Fallback')).toEqual({
+        message: 'Fallback',
+        violations: [],
+      });
+    });
+
+    it('partitionViolations separates fieldErrors, indexedErrors, and formErrors', () => {
+      expect(errorsEntry.partitionViolations(undefined)).toEqual({
+        fieldErrors: {},
+        indexedErrors: [],
+        formErrors: [],
+      });
+      expect(errorsEntry.partitionViolations([])).toEqual({
+        fieldErrors: {},
+        indexedErrors: [],
+        formErrors: [],
+      });
+
+      const violations: errorsEntry.Violation[] = [
+        { path: 'customerName', code: 'required', message: 'Name is required' },
+        { path: 'customerName', code: 'required', message: 'Name is required' },
+        { path: 'customerName', code: 'min', message: 'At least 2 chars' },
+        { path: 'customerName', code: 'blank', message: '   ' },
+        {
+          path: 'items[0].quantity',
+          code: 'min',
+          message: 'Quantity must be positive',
+        },
+        {
+          path: 'shipping.items.2.sku',
+          code: 'required',
+          message: 'SKU required',
+        },
+        { path: 'tags[1]', code: 'pattern', message: 'Invalid tag' },
+        { path: 'unknownField', code: 'invalid', message: 'Unknown' },
+        { path: 'otherList[0].code', code: 'invalid', message: 'Unknown list' },
+        { path: '   ', code: 'cross-field', message: 'Totals do not match' },
+      ];
+
+      const partitioned = errorsEntry.partitionViolations(violations, [
+        'customerName',
+        'items',
+        'shipping.items.sku',
+        'tags',
+      ]);
+      expectTypeOf(
+        partitioned,
+      ).toEqualTypeOf<errorsEntry.PartitionedViolations>();
+      expect(partitioned.fieldErrors).toEqual({
+        customerName: ['Name is required', 'At least 2 chars'],
+      });
+      expect(partitioned.indexedErrors).toEqual([
+        {
+          field: 'items',
+          index: 0,
+          subPath: 'quantity',
+          violation: violations[4],
+        },
+        {
+          field: 'shipping.items',
+          index: 2,
+          subPath: 'sku',
+          violation: violations[5],
+        },
+        {
+          field: 'tags',
+          index: 1,
+          subPath: '',
+          violation: violations[6],
+        },
+      ]);
+      expect(partitioned.formErrors).toEqual([
+        violations[7],
+        violations[8],
+        violations[9],
+      ]);
+
+      // Set input with explicit indexed field path routes directly to fieldErrors.
+      const directIndexed = errorsEntry.partitionViolations(
+        [{ path: 'items[0].quantity', code: 'min', message: 'Too small' }],
+        new Set(['items[0].quantity']),
+      );
+      expect(directIndexed).toEqual({
+        fieldErrors: { 'items[0].quantity': ['Too small'] },
+        indexedErrors: [],
+        formErrors: [],
+      });
+
+      // Without knownFields, every non-blank path is treated as known.
+      const open = errorsEntry.partitionViolations([
+        { path: 'title', code: 'required', message: 'Title required' },
+        { path: 'rows[3].amount', code: 'min', message: 'Positive amount' },
+        { path: '', code: 'form', message: 'Form error' },
+      ]);
+      expect(open.fieldErrors).toEqual({ title: ['Title required'] });
+      expect(open.indexedErrors).toHaveLength(1);
+      expect(open.indexedErrors[0]).toMatchObject({
+        field: 'rows',
+        index: 3,
+        subPath: 'amount',
+      });
+      expect(open.formErrors).toEqual([
+        { path: '', code: 'form', message: 'Form error' },
+      ]);
     });
   });
 });

@@ -26,6 +26,52 @@ export type AccessValue = string | number | boolean | null | readonly (string | 
 export type AccessValues = Readonly<Record<string, AccessValue>>;
 
 // @public
+export interface AggregateEventLogEntry<E extends CommittedEvent = CommittedEvent> {
+    readonly aggregateId: string;
+    readonly body: E['body'];
+    readonly commandId: string;
+    readonly commandType: string;
+    readonly commitTime: number;
+    readonly event: E;
+    readonly eventIndex: number;
+    readonly key: string;
+    readonly name: E['name'];
+    readonly operator: Operator | null;
+    readonly requestId: string;
+    readonly revision: number;
+    readonly tenantId: string;
+    readonly version: number;
+}
+
+// @public
+export interface AggregateEventLogPage<E extends CommittedEvent = CommittedEvent, A = unknown> {
+    readonly entries: readonly AggregateEventLogEntry<E>[];
+    readonly exact: boolean;
+    readonly streams: readonly EventStream<E, A>[];
+    readonly total: number | null;
+}
+
+// @public
+export interface AggregateEventLogQuery<E extends CommittedEvent = CommittedEvent, A = unknown> {
+    build(params?: AggregateEventLogQueryParams): PagedQuery<EventStreamField>;
+    load(params?: AggregateEventLogQueryParams, options?: RequestOptions): Promise<AggregateEventLogPage<E, A>>;
+}
+
+// @public
+export interface AggregateEventLogQueryParams {
+    readonly aggregateId?: string;
+    readonly direction?: SortDirection;
+    readonly eventNames?: readonly string[];
+    readonly extraFilter?: FilterExpression<EventStreamField>;
+    readonly fromTime?: number;
+    readonly operatorIds?: string | readonly string[];
+    readonly page?: number;
+    readonly size?: number;
+    readonly total?: TotalMode;
+    readonly toTime?: number;
+}
+
+// @public
 export interface AggregateManifest {
     readonly access?: readonly AccessAttributeManifest[];
     // (undocumented)
@@ -295,6 +341,9 @@ interface BinaryAggregationExpression<FIELDS extends string = string> {
 }
 
 // @public
+export function buildAggregateEventLogQuery(params?: AggregateEventLogQueryParams): PagedQuery<EventStreamField>;
+
+// @public
 const BY: unique symbol;
 
 // @public
@@ -556,6 +605,9 @@ interface CountResult {
     // (undocumented)
     readonly exact: boolean;
 }
+
+// @public
+export function createAggregateEventLogQuery<E extends CommittedEvent = CommittedEvent, A = unknown>(client: EventLogQuerySource<E, A>, defaults?: AggregateEventLogQueryParams): AggregateEventLogQuery<E, A>;
 
 // @public
 export interface CreateCommandOptions extends CommandOptions {
@@ -951,6 +1003,11 @@ export interface ErrorManifest {
 }
 
 // @public
+export interface EventLogQuerySource<E extends CommittedEvent = CommittedEvent, A = unknown> {
+    paged(query: PagedQuery<EventStreamField>, options?: RequestOptions): Promise<PagedList<EventStream<E, A>>>;
+}
+
+// @public
 export interface EventManifest {
     readonly aliases: readonly string[];
     // (undocumented)
@@ -1003,6 +1060,18 @@ type ExpressionFilter<FIELDS extends string = string> = {
     comparison: ComparisonOperator;
     value: number;
 };
+
+// @public
+export interface ExtractedWowError {
+    readonly code?: string;
+    readonly detail?: string;
+    readonly message: string;
+    readonly status?: number;
+    readonly violations: readonly Violation[];
+}
+
+// @public
+export function extractWowError(error: unknown, fallbackMessage?: string): ExtractedWowError;
 
 // @public
 export function fetchManifest(client?: WowClientOptions, options?: RequestOptions): Promise<Manifest>;
@@ -1147,6 +1216,9 @@ const FilterOperator: {
 
 // @public
 type FilterOperator = (typeof FilterOperator)[keyof typeof FilterOperator];
+
+// @public
+export function flattenEventStreams<E extends CommittedEvent = CommittedEvent, A = unknown>(streams: readonly EventStream<E, A>[], eventNames?: readonly string[]): AggregateEventLogEntry<E>[];
 
 // @public
 export function formatHop(value: Hop): string;
@@ -1334,6 +1406,14 @@ export type Including<Q, INCLUDE extends string> = Q & {
         readonly include: readonly INCLUDE[];
     };
 };
+
+// @public
+export interface IndexedViolation {
+    readonly field: string;
+    readonly index: number;
+    readonly subPath: string;
+    readonly violation: Violation;
+}
 
 // @public
 export function isCommandFailedError(error: unknown): error is CommandFailedError;
@@ -1577,6 +1657,16 @@ export function parseJson(text: string, marks?: TextNumbers): unknown;
 
 // @public
 export function parseWaitPlan(value: string): WaitPlan;
+
+// @public
+export interface PartitionedViolations {
+    readonly fieldErrors: Readonly<Record<string, readonly string[]>>;
+    readonly formErrors: readonly Violation[];
+    readonly indexedErrors: readonly IndexedViolation[];
+}
+
+// @public
+export function partitionViolations(violations: readonly Violation[] | undefined, knownFields?: ReadonlySet<string> | readonly string[]): PartitionedViolations;
 
 // @public
 interface PercentileAggregationMetric<FIELDS extends string = string> {

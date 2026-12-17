@@ -16,6 +16,7 @@ import {
   DatasetClient,
   EventQueryClient,
   QueryModelClient,
+  SnapshotQueryClient,
 } from '@ahoo-wang/wow-client';
 import {
   DatasetResources,
@@ -33,7 +34,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
 } from '@ahoo-wang/wow-client/dsl';
-import { datasetCatalogOf } from '../src/index.js';
+import { datasetCatalogOf, snapshotViewSource } from '../src/index.js';
 import type { FakeDataset } from './support/fakeViewStore.js';
 import { actingAs, installFake } from './support.js';
 
@@ -370,5 +371,102 @@ describe('the V10 data sources', () => {
       new DatasetClient({ fetcher: actingAs({}) }),
     ).list();
     expect(entry).toEqual({ context: 'sales', dataset: 'orders' });
+  });
+});
+
+describe('snapshotViewSource', () => {
+  it('omits projection when fullRecords is true and preserves readsNumberExactly and describe', async () => {
+    const paged = vi.fn(async () => ({ total: 1, exact: true, list: ROWS }));
+    const cursor = vi.fn(async () => ({ list: ROWS, nextCursor: null }));
+    const aggregate = vi.fn(async () => ({ rows: [{ count: 2 }] }));
+    const describe = vi.fn(async () => ({
+      notModified: false as const,
+      descriptor: DATASET_DESCRIPTOR,
+    }));
+    const readsNumberExactly = vi.fn((path: string) => path === 'state.amount');
+    const base: ViewSource = {
+      paged,
+      cursor,
+      aggregate,
+      describe,
+      readsNumberExactly,
+    };
+
+    const full = snapshotViewSource(base, { fullRecords: true });
+    await full.paged({
+      filter: { op: FilterOperator.MATCH_ALL },
+      projection: { include: ['aggregateId'] },
+      pagination: { index: 1, size: 10 },
+    });
+    expect(paged).toHaveBeenCalledWith(
+      {
+        filter: { op: FilterOperator.MATCH_ALL },
+        pagination: { index: 1, size: 10 },
+      },
+      undefined,
+    );
+    await full.cursor({
+      filter: { op: FilterOperator.MATCH_ALL },
+      projection: { include: ['aggregateId'] },
+      size: 10,
+    });
+    expect(cursor).toHaveBeenCalledWith(
+      {
+        filter: { op: FilterOperator.MATCH_ALL },
+        size: 10,
+      },
+      undefined,
+    );
+    expect(full.readsNumberExactly?.('state.amount')).toBe(true);
+    expect(full.readsNumberExactly?.('state.name')).toBe(false);
+    expect(await full.describe?.()).toEqual({
+      notModified: false,
+      descriptor: DATASET_DESCRIPTOR,
+    });
+  });
+
+  it('supports extraFields, normalizeRecord, and SnapshotQueryClient directly', async () => {
+    const paged = vi.fn(async () => ({
+      total: 1,
+      exact: true,
+      list: [{ id: 'a', amount: 1 }],
+    }));
+    const base: ViewSource = {
+      paged,
+      cursor: vi.fn(async () => ({ list: [], nextCursor: null })),
+      aggregate: vi.fn(async () => ({ rows: [] })),
+    };
+
+    const adapted = snapshotViewSource<{ id: string; amount: number }>(base, {
+      extraFields: ['state.status'],
+      normalizeRecord: row => ({ ...row, amount: row.amount * 10 }),
+    });
+    const page = await adapted.paged({
+      filter: { op: FilterOperator.MATCH_ALL },
+      projection: { include: ['aggregateId'] },
+      pagination: { index: 1, size: 10 },
+    });
+    expect(paged).toHaveBeenCalledWith(
+      {
+        filter: { op: FilterOperator.MATCH_ALL },
+        projection: { include: ['aggregateId', 'state.status'] },
+        pagination: { index: 1, size: 10 },
+      },
+      undefined,
+    );
+    expect(page.list).toEqual([{ id: 'a', amount: 10 }]);
+
+    // SnapshotQueryClient with exact-number marks adapts directly and preserves readsNumberExactly.
+    const snapshotClient = new SnapshotQueryClient(
+      {
+        context: 'sales',
+        name: 'order',
+        textNumbers: { state: { amount: true } },
+      },
+      { fetcher: actingAs({}) },
+    );
+    const wrapped = snapshotViewSource(snapshotClient, { fullRecords: true });
+    expect(wrapped.readsNumberExactly?.('state.amount')).toBe(true);
+    expect(wrapped.readsNumberExactly?.('state.title')).toBe(false);
   });
 });

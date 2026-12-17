@@ -19,6 +19,7 @@ import {
   isWowProblemError,
   type Problem,
 } from './problem.js';
+import type { Violation } from './wire.js';
 
 /** Framework error codes that explicitly represent a missing record or aggregate. */
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
@@ -34,6 +35,115 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value)
     ? value
     : undefined;
+}
+
+function nonBlankString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function violationsFromArray(list: unknown): readonly Violation[] | undefined {
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+  const parsed: Violation[] = [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const message = nonBlankString(item.message);
+    if (message === undefined) continue;
+    parsed.push({
+      path: typeof item.path === 'string' ? item.path : '',
+      code: typeof item.code === 'string' ? item.code : '',
+      message,
+    });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function violationsAt(
+  current: Record<string, unknown>,
+): readonly Violation[] | undefined {
+  if (isWowProblemError(current)) {
+    return violationsFromArray(current.violations);
+  }
+  if (isCommandRejectedError(current)) {
+    return (
+      violationsFromArray(current.problem?.violations) ??
+      violationsFromArray(current.violations)
+    );
+  }
+  if (isCommandFailedError(current)) {
+    return violationsFromArray(current.violations);
+  }
+  return (
+    violationsFromArray(current.violations) ??
+    (isRecord(current.problem)
+      ? violationsFromArray(current.problem.violations)
+      : undefined) ??
+    (isRecord(current.error)
+      ? violationsFromArray(current.error.violations)
+      : undefined)
+  );
+}
+
+function structuredMessageAt(
+  current: Record<string, unknown>,
+): string | undefined {
+  if (isCommandRejectedError(current)) {
+    return (
+      nonBlankString(current.problem?.detail) ??
+      nonBlankString(current.error.message) ??
+      nonBlankString(current.problem?.title) ??
+      nonBlankString(current.message)
+    );
+  }
+  if (isCommandFailedError(current)) {
+    return (
+      nonBlankString(current.error?.message) ?? nonBlankString(current.message)
+    );
+  }
+  if (isWowProblemError(current)) {
+    return (
+      nonBlankString(current.problem.detail) ??
+      nonBlankString(current.problem.title) ??
+      nonBlankString(current.message)
+    );
+  }
+  const problem = problemAt(current);
+  if (problem !== undefined) {
+    return nonBlankString(problem.detail) ?? nonBlankString(problem.title);
+  }
+  if (isRecord(current.error)) {
+    return nonBlankString(current.error.message);
+  }
+  return undefined;
+}
+
+function detailAt(current: Record<string, unknown>): string | undefined {
+  if (isWowProblemError(current)) {
+    return nonBlankString(current.problem.detail);
+  }
+  if (isCommandRejectedError(current)) {
+    return nonBlankString(current.problem?.detail);
+  }
+  if (isRecord(current.problem)) {
+    const nested = nonBlankString(current.problem.detail);
+    if (nested !== undefined) return nested;
+  }
+  return nonBlankString(current.detail);
+}
+
+const BRACKET_INDEX_PATH = /^([^[\]]+?)\[(\d+)\](?:\.(.+))?$/;
+const DOT_INDEX_PATH = /^(.+?)\.(\d+)(?:\.(.+))?$/;
+
+function parseIndexedPath(
+  path: string,
+): { field: string; index: number; subPath: string } | undefined {
+  const match = BRACKET_INDEX_PATH.exec(path) ?? DOT_INDEX_PATH.exec(path);
+  if (!match) return undefined;
+  const field = match[1]!;
+  const index = Number(match[2]!);
+  const subPath = match[3] ?? '';
+  return { field, index, subPath };
 }
 
 /**
@@ -222,4 +332,158 @@ export function isNotFoundProblem(error: unknown): boolean {
       return code !== undefined && NOT_FOUND_CODES.has(code) ? true : undefined;
     }) === true
   );
+}
+
+/**
+ * Normalized error fields extracted from a Wow error, RFC 9457 problem, or
+ * nested `cause` / `exchange.error` chain.
+ */
+export interface ExtractedWowError {
+  /** The Wow error code (`wow.*` or domain code), when present. */
+  readonly code?: string;
+  /** RFC 9457 `detail` message, when present. */
+  readonly detail?: string;
+  /** Primary human-readable error message. */
+  readonly message: string;
+  /** Finite HTTP status code, when present. */
+  readonly status?: number;
+  /** Field violations carried by the error or problem (empty when none). */
+  readonly violations: readonly Violation[];
+}
+
+/**
+ * Extracts a normalized {@link ExtractedWowError} uniformly across
+ * {@link CommandRejectedError}, {@link CommandFailedError},
+ * {@link WowProblemError}, plain {@link Problem} payloads, standard `Error`
+ * instances, and nested `cause` / Fetcher `exchange.error` chains.
+ *
+ * @param error - What a request or command failed with
+ * @param fallbackMessage - Message used when no non-blank text is found (defaults to `'Request failed'`)
+ */
+export function extractWowError(
+  error: unknown,
+  fallbackMessage = 'Request failed',
+): ExtractedWowError {
+  const code = alongCauses(error, codeAt);
+  const status = httpStatusOf(error);
+  const detail = alongCauses(error, detailAt);
+  const violations = alongCauses(error, violationsAt) ?? [];
+  const message =
+    alongCauses(error, structuredMessageAt) ??
+    violationsMessage(violations) ??
+    alongCauses(error, current => nonBlankString(current.message)) ??
+    nonBlankString(error) ??
+    fallbackMessage;
+  return {
+    ...(code === undefined ? {} : { code }),
+    ...(detail === undefined ? {} : { detail }),
+    message,
+    ...(status === undefined ? {} : { status }),
+    violations,
+  };
+}
+
+/**
+ * A field violation targeting an indexed element inside an array field (such
+ * as `items[0].quantity` or `items.0.quantity`).
+ */
+export interface IndexedViolation {
+  /** The array field path preceding the element index. */
+  readonly field: string;
+  /** Zero-based element index parsed from the violation path. */
+  readonly index: number;
+  /** Nested property path inside the element, or `''` for the element itself. */
+  readonly subPath: string;
+  /** The underlying RFC 9457 violation. */
+  readonly violation: Violation;
+}
+
+/**
+ * RFC 9457 field violations partitioned against a form's known field paths into
+ * direct field errors, indexed array-item errors, and unmatched form-level
+ * errors.
+ */
+export interface PartitionedViolations {
+  /** Deduplicated violation messages in first-seen order, keyed by matched field path. */
+  readonly fieldErrors: Readonly<Record<string, readonly string[]>>;
+  /** Violations whose path is blank or unmatched against `knownFields`. */
+  readonly formErrors: readonly Violation[];
+  /** Violations targeting indexed array elements. */
+  readonly indexedErrors: readonly IndexedViolation[];
+}
+
+/**
+ * Partitions RFC 9457 {@link Violation} entries (including indexed array paths
+ * such as `items[0].quantity` or `items.0.quantity`) into direct field errors,
+ * indexed array-item errors, and unmatched form-level errors.
+ *
+ * When `knownFields` is omitted, every non-blank path is treated as known.
+ *
+ * @param violations - Violations returned by a rejected command or problem
+ * @param knownFields - Optional set or array of field paths rendered by the form
+ */
+export function partitionViolations(
+  violations: readonly Violation[] | undefined,
+  knownFields?: ReadonlySet<string> | readonly string[],
+): PartitionedViolations {
+  if (!violations || violations.length === 0) {
+    return { fieldErrors: {}, indexedErrors: [], formErrors: [] };
+  }
+  const known =
+    knownFields === undefined
+      ? undefined
+      : knownFields instanceof Set
+        ? knownFields
+        : new Set(knownFields);
+  const fieldErrors: Record<string, string[]> = {};
+  const indexedErrors: IndexedViolation[] = [];
+  const formErrors: Violation[] = [];
+
+  for (const violation of violations) {
+    const path = violation.path.trim();
+    if (!path) {
+      formErrors.push(violation);
+      continue;
+    }
+    if (known?.has(path)) {
+      appendFieldError(fieldErrors, path, violation.message);
+      continue;
+    }
+    const indexed = parseIndexedPath(path);
+    if (indexed !== undefined) {
+      const knownIndexed =
+        known === undefined ||
+        known.has(indexed.field) ||
+        (indexed.subPath !== '' &&
+          known.has(`${indexed.field}.${indexed.subPath}`));
+      if (knownIndexed) {
+        indexedErrors.push({ ...indexed, violation });
+      } else {
+        formErrors.push(violation);
+      }
+      continue;
+    }
+    if (known === undefined) {
+      appendFieldError(fieldErrors, path, violation.message);
+    } else {
+      formErrors.push(violation);
+    }
+  }
+
+  return { fieldErrors, indexedErrors, formErrors };
+}
+
+function appendFieldError(
+  fieldErrors: Record<string, string[]>,
+  path: string,
+  rawMessage: string,
+): void {
+  const message = rawMessage.trim();
+  if (!message) return;
+  const list = fieldErrors[path];
+  if (list === undefined) {
+    fieldErrors[path] = [message];
+  } else if (!list.includes(message)) {
+    list.push(message);
+  }
 }
