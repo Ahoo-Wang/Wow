@@ -487,6 +487,8 @@ fun `the binding index should name the context and the fragment and build the or
 
 `processors(dependencies)` 构建模块的所有处理器，所以需要它们全部的服务。只需要自己服务的处理器测试，改用它生成的处理函数。
 
+对于无需引入内部 API 的契约测试：`wow-test` 在类路径已补全的 Manifest 片段上提供 `queryIndexesOf`、`expectQueryIndexKeys`、`stateSchemaOf` 与 `statePropertiesOf`；`wow-test-query` 提供 `serviceManifest`、`peerContracts`、`peerContractOf` 以及面向已编译快照查询字段描述符（如 `@QueryTemporal`、标题与敏感级别）的 `snapshotFieldsOf` / `snapshotFieldOf`；`wow-test-spring-boot` 提供 `serviceOpenApi`、`serviceOpenApiTree` 与 `openApiTreeOf`，可在不启动 Spring 的情况下于进程内渲染服务的 OpenAPI 3.1 文档。
+
 生成的代码带有 `@WowGenerated`，所以覆盖率报告只度量你自己的代码：JaCoCo 自动跳过它，Kover 用 `annotatedBy` 排除它；JaCoCo 仍需要的两个名字模式见[编译器生成了什么](./generated-code#coverage)。
 
 ## 领域测试之外 {#beyond-domain-tests}

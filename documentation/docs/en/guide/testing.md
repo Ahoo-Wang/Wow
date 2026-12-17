@@ -487,6 +487,8 @@ fun `the binding index should name the context and the fragment and build the or
 
 `processors(dependencies)` constructs every processor of the module, so it needs the services of all of them. A processor test that needs only its own uses its generated handlers instead.
 
+For contract tests without opting in to internal APIs, `wow-test` provides `queryIndexesOf`, `expectQueryIndexKeys`, `stateSchemaOf`, and `statePropertiesOf` over completed Manifest fragments on the class path; `wow-test-query` provides `serviceManifest`, `peerContracts`, `peerContractOf`, and `snapshotFieldsOf` / `snapshotFieldOf` for compiled snapshot query field descriptors (such as `@QueryTemporal`, titles, and sensitivity); and `wow-test-spring-boot` provides `serviceOpenApi`, `serviceOpenApiTree`, and `openApiTreeOf` to render the service's OpenAPI 3.1 document in-process without starting Spring.
+
 The generated code carries `@WowGenerated`, so a coverage report measures your code alone: JaCoCo skips it by itself, and Kover with `annotatedBy`; see [What the Compiler Generates](./generated-code#coverage) for the two name patterns JaCoCo still needs.
 
 ## Beyond domain tests

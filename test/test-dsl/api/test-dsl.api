@@ -227,6 +227,18 @@ public final class me/ahoo/wow/test/ManifestAssertionsKt {
 	public static synthetic fun queryIndexesOf$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
 	public static synthetic fun queryIndexesOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
 	public static synthetic fun queryIndexesOf$default (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun statePropertiesOf (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/util/Set;
+	public static final fun statePropertiesOf (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;)Ljava/util/Set;
+	public static final fun statePropertiesOf (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;)Ljava/util/Set;
+	public static synthetic fun statePropertiesOf$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/Set;
+	public static synthetic fun statePropertiesOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/Set;
+	public static synthetic fun statePropertiesOf$default (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/Set;
+	public static final fun stateSchemaOf (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)Ltools/jackson/databind/JsonNode;
+	public static final fun stateSchemaOf (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;)Ltools/jackson/databind/JsonNode;
+	public static final fun stateSchemaOf (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;)Ltools/jackson/databind/JsonNode;
+	public static synthetic fun stateSchemaOf$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ltools/jackson/databind/JsonNode;
+	public static synthetic fun stateSchemaOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ltools/jackson/databind/JsonNode;
+	public static synthetic fun stateSchemaOf$default (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ltools/jackson/databind/JsonNode;
 }
 
 public final class me/ahoo/wow/test/ProcessorExpectations {

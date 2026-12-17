@@ -52,6 +52,15 @@ public final class me/ahoo/wow/test/server/LocalPorts$Companion {
 	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/test/server/LocalPorts;
 }
 
+public final class me/ahoo/wow/test/server/OpenApiFixturesKt {
+	public static final fun openApiTreeOf (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/openapi/OpenApiOptions;)Ltools/jackson/databind/JsonNode;
+	public static synthetic fun openApiTreeOf$default (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/openapi/OpenApiOptions;ILjava/lang/Object;)Ltools/jackson/databind/JsonNode;
+	public static final fun serviceOpenApi (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/openapi/OpenApiOptions;Ljava/lang/ClassLoader;)Ljava/util/Map;
+	public static synthetic fun serviceOpenApi$default (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/openapi/OpenApiOptions;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/Map;
+	public static final fun serviceOpenApiTree (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/openapi/OpenApiOptions;Ljava/lang/ClassLoader;)Ltools/jackson/databind/JsonNode;
+	public static synthetic fun serviceOpenApiTree$default (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/openapi/OpenApiOptions;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ltools/jackson/databind/JsonNode;
+}
+
 public final class me/ahoo/wow/test/server/PeerAnswer {
 	public static final field Companion Lme/ahoo/wow/test/server/PeerAnswer$Companion;
 	public static final fun failed (Ljava/lang/String;)Lme/ahoo/wow/test/server/PeerAnswer;

@@ -122,6 +122,31 @@ class ManifestAssertionsTest {
     }
 
     @Test
+    fun `stateSchemaOf and statePropertiesOf inspect compiled Manifest state schemas on a ClassLoader`() {
+        val loader = classLoaderWithFragment(
+            "META-INF/wow/manifest/shop-indexes.json",
+            SHOP_MANIFEST_JSON,
+            ShopIndexesProvider::class.java,
+        )
+
+        val byType = stateSchemaOf(AggregateType("shop", "order"), loader)
+        val byNames = stateSchemaOf("shop", "order", loader)
+        val byModel = stateSchemaOf(orderModel, loader)
+        byType.get("type").asString().assert().isEqualTo("object")
+        byNames.assert().isEqualTo(byType)
+        byModel.assert().isEqualTo(byType)
+
+        statePropertiesOf(AggregateType("shop", "order"), loader).assert().containsExactly("status", "createdAt")
+        statePropertiesOf("shop", "order", loader).assert().containsExactly("status", "createdAt")
+        statePropertiesOf(orderModel, loader).assert().containsExactly("status", "createdAt")
+        statePropertiesOf(emptyModel, loader).assert().isEmpty()
+
+        assertThrownBy<IllegalStateException> {
+            stateSchemaOf("shop", "missing", loader)
+        }.hasMessageContaining("Found: shop.empty, shop.order")
+    }
+
+    @Test
     fun `expectQueryIndexKeys asserts declared key lists in any order and reports diffs clearly`() {
         val loader = classLoaderWithFragment(
             "META-INF/wow/manifest/shop-indexes.json",
@@ -358,6 +383,10 @@ class ManifestAssertionsTest {
               "${'$'}defs": {
                 "OrderState": {
                   "type": "object",
+                  "properties": {
+                    "status": {"type": "string"},
+                    "createdAt": {"type": "integer"}
+                  },
                   "x-wow-index": [
                     {
                       "name": "ix_order_last_event_time",

@@ -1,3 +1,18 @@
+public final class me/ahoo/wow/test/query/ManifestFixturesKt {
+	public static final fun aggregateOf (Lme/ahoo/wow/manifest/Manifest;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/manifest/AggregateManifest;
+	public static final fun aggregateOf (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/manifest/AggregateManifest;
+	public static final fun peerContractOf (Ljava/lang/String;Ljava/lang/ClassLoader;)Lme/ahoo/wow/manifest/Manifest;
+	public static synthetic fun peerContractOf$default (Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Lme/ahoo/wow/manifest/Manifest;
+	public static final fun peerContracts (Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static synthetic fun peerContracts$default (Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun serviceManifest (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)Lme/ahoo/wow/manifest/Manifest;
+	public static synthetic fun serviceManifest$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Lme/ahoo/wow/manifest/Manifest;
+	public static final fun statePropertiesOf (Lme/ahoo/wow/manifest/Manifest;Ljava/lang/String;Ljava/lang/String;)Ljava/util/Set;
+	public static final fun statePropertiesOf (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/util/Set;
+	public static final fun stateSchemaOf (Lme/ahoo/wow/manifest/Manifest;Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
+	public static final fun stateSchemaOf (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/util/Map;
+}
+
 public final class me/ahoo/wow/test/query/MemoryQueries : me/ahoo/wow/spi/read/TenantQueryApi {
 	public static final field Companion Lme/ahoo/wow/test/query/MemoryQueries$Companion;
 	public final fun dataset (Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;Ljava/util/Map;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
@@ -66,5 +81,44 @@ public final class me/ahoo/wow/test/query/MemoryQueriesKt {
 	public static synthetic fun givenSnapshots$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun memoryQueries (Lme/ahoo/wow/kernel/Dependencies;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static synthetic fun memoryQueries$default (Lme/ahoo/wow/kernel/Dependencies;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
+}
+
+public final class me/ahoo/wow/test/query/SnapshotFieldAssertionsKt {
+	public static final fun snapshotFieldOf (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/ClassLoader;)Lme/ahoo/wow/test/query/SnapshotFieldDescriptor;
+	public static final fun snapshotFieldOf (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/test/query/SnapshotFieldDescriptor;
+	public static synthetic fun snapshotFieldOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Lme/ahoo/wow/test/query/SnapshotFieldDescriptor;
+	public static final fun snapshotFieldsOf (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun snapshotFieldsOf (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun snapshotFieldsOf (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun snapshotFieldsOf (Lme/ahoo/wow/manifest/Manifest;Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/util/List;
+	public static synthetic fun snapshotFieldsOf$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun snapshotFieldsOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun snapshotFieldsOf$default (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class me/ahoo/wow/test/query/SnapshotFieldDescriptor {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregatable ()Z
+	public final fun getAliases ()Ljava/util/List;
+	public final fun getCursorSortable ()Z
+	public final fun getDeprecated ()Z
+	public final fun getDeprecationMessage ()Ljava/lang/String;
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getExactNumber ()Ljava/lang/Boolean;
+	public final fun getFilterOperators ()Ljava/util/List;
+	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroupable ()Z
+	public final fun getKind ()Lme/ahoo/wow/api/query/QueryValueKind;
+	public final fun getNullable ()Z
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getRole ()Ljava/lang/String;
+	public final fun getScope ()Ljava/lang/String;
+	public final fun getSemantic ()Lme/ahoo/wow/query/schema/QuerySemanticType;
+	public final fun getSensitivity ()Lme/ahoo/wow/api/query/annotation/SensitivityLevel;
+	public final fun getSortable ()Z
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getTypes ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
