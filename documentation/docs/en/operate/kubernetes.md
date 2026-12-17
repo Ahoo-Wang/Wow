@@ -776,3 +776,29 @@ Build the image from the service module directory after `./gradlew :<server>:ins
 ./gradlew :<server>:installDist :<server>:generateWowDockerfile
 docker build -f build/wow/docker/Dockerfile -t <service>:local .
 ```
+
+### Migrating from a hand-written Dockerfile {#migrating-from-a-hand-written-dockerfile}
+
+Existing CI pipelines that invoke `:server:installDist` and `:server:generateWowHelmValues` without `:server:assemble` do not run `generateWowDockerfile` automatically. To replace a hand-written `server/Dockerfile`:
+
+1. Configure any non-default image settings in `server/build.gradle.kts` (ports are derived automatically when `wow { kubernetes { values } }` is set; override only what differs):
+
+   ```kotlin
+   wow {
+       docker {
+           baseImage = "eclipse-temurin:25-jre-noble"
+       }
+   }
+   ```
+
+2. Remove the hand-written `server/Dockerfile` and update the CI build step to generate and point `docker build` at `build/wow/docker/Dockerfile`:
+
+   ```bash
+   # Before
+   ./gradlew :server:installDist :server:generateWowHelmValues
+   docker build -t <registry>/<service>:<tag> server
+
+   # After
+   ./gradlew :server:installDist :server:generateWowHelmValues :server:generateWowDockerfile
+   docker build -f server/build/wow/docker/Dockerfile -t <registry>/<service>:<tag> server
+   ```

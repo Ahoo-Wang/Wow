@@ -105,4 +105,6 @@ kover {
 
   Observed with Kover 0.9.8: the filter also leaves out the synthetic classes of an annotated facade, so no name pattern is needed.
 
+If an existing build still excludes Wow-generated classes with brittle name globs (`*ModelProvider`, `*Model`, `*ModelKt*`, `*SubscriptionsKt*`, `*StateProperties`, `*Contract`), replace them with `annotatedBy("me.ahoo.wow.api.annotation.WowGenerated")` in Kover (and keep only `*ModelKt$*` and `*SubscriptionsKt$*` in JaCoCo). Annotation-based exclusion avoids hiding hand-written classes whose names match a suffix and automatically covers new generated types added in future Wow releases.
+
 `@StateView` on a generated view is another thing: the read side finds the aggregate type by it, and a hand-written view carries it too. A generated view carries both.

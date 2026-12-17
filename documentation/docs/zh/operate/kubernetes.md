@@ -776,3 +776,29 @@ wow {
 ./gradlew :<server>:installDist :<server>:generateWowDockerfile
 docker build -f build/wow/docker/Dockerfile -t <service>:local .
 ```
+
+### 从手写 Dockerfile 迁移 {#migrating-from-a-hand-written-dockerfile}
+
+已有的 CI 流水线如果直接调用 `:server:installDist` 和 `:server:generateWowHelmValues` 而跳过 `:server:assemble`，不会自动执行 `generateWowDockerfile`。用它替换手写的 `server/Dockerfile` 时：
+
+1. 在 `server/build.gradle.kts` 中只配置与默认值不同的项（配置了 `wow { kubernetes { values } }` 时端口会自动推导）：
+
+   ```kotlin
+   wow {
+       docker {
+           baseImage = "eclipse-temurin:25-jre-noble"
+       }
+   }
+   ```
+
+2. 删除手写的 `server/Dockerfile`，并把 CI 中的构建步骤改为显式运行 `:server:generateWowDockerfile` 且通过 `-f` 指向生成的 `build/wow/docker/Dockerfile`：
+
+   ```bash
+   # 迁移前
+   ./gradlew :server:installDist :server:generateWowHelmValues
+   docker build -t <registry>/<service>:<tag> server
+
+   # 迁移后
+   ./gradlew :server:installDist :server:generateWowHelmValues :server:generateWowDockerfile
+   docker build -f server/build/wow/docker/Dockerfile -t <registry>/<service>:<tag> server
+   ```
