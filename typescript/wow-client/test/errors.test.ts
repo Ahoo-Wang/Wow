@@ -597,6 +597,105 @@ describe('@ahoo-wang/wow-client/errors', () => {
         message: 'Storage unavailable',
         violations,
       });
+      const failedBare = new errorsEntry.CommandFailedError(
+        makeRefused(CommandResultStatus.FAILED),
+      );
+      expect(errorsEntry.extractWowError(failedBare)).toMatchObject({
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_FAILED,
+        violations: [],
+      });
+      expect(errorsEntry.extractWowError(failedBare).message).toContain(
+        'failed the command',
+      );
+
+      // CommandRejectedError fallback branches: blank error.message -> problem.title -> error.message.
+      const rejectedTitleFallback = new errorsEntry.CommandRejectedError(
+        makeRefused(CommandResultStatus.REJECTED, {
+          code: 'order.locked',
+          message: '   ',
+        }),
+        {
+          problem: {
+            type: 'urn:wow:error:order.locked',
+            title: 'Order locked',
+            status: 409,
+            code: 'order.locked',
+          },
+        },
+      );
+      expect(errorsEntry.extractWowError(rejectedTitleFallback)).toEqual({
+        code: 'order.locked',
+        message: 'Order locked',
+        status: 409,
+        violations: [],
+      });
+      const rejectedMessageFallback = new errorsEntry.CommandRejectedError(
+        makeRefused(CommandResultStatus.REJECTED, {
+          code: 'order.locked',
+          message: '   ',
+        }),
+      );
+      expect(
+        errorsEntry.extractWowError(rejectedMessageFallback).message,
+      ).toContain('rejected the command');
+
+      // WowProblemError fallback branches: title-only and blank title/detail -> Error.message.
+      const problemTitleOnly = new errorsEntry.WowProblemError({
+        type: 'urn:wow:error:wow.command.busy',
+        title: 'Busy',
+        status: 429,
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_BUSY,
+      });
+      expect(errorsEntry.extractWowError(problemTitleOnly)).toEqual({
+        code: errorsEntry.FrameworkErrorCodes.COMMAND_BUSY,
+        message: 'Busy',
+        status: 429,
+        violations: [],
+      });
+      const problemBlankText = new errorsEntry.WowProblemError({
+        type: 'about:blank',
+        title: '   ',
+        status: 500,
+      });
+      expect(errorsEntry.extractWowError(problemBlankText)).toEqual({
+        message: '500',
+        status: 500,
+        violations: [],
+      });
+
+      // Plain Problem with detail, nested .problem.detail/.problem.violations, and malformed violation entries.
+      expect(
+        errorsEntry.extractWowError({
+          problem: {
+            detail: 'Nested problem detail',
+            violations: [
+              null,
+              { message: '   ' },
+              { path: 123, code: null, message: 'Normalized violation' },
+            ],
+          },
+        }),
+      ).toEqual({
+        detail: 'Nested problem detail',
+        message: 'Normalized violation',
+        violations: [{ path: '', code: '', message: 'Normalized violation' }],
+      });
+      expect(
+        errorsEntry.extractWowError({
+          problem: { detail: '   ', violations: [null, { message: '  ' }] },
+          detail: 'Direct detail',
+          type: 'urn:wow:error:order.expired',
+          title: 'Expired',
+          status: 410,
+          code: 'order.expired',
+        }),
+      ).toEqual({
+        code: 'order.expired',
+        detail: 'Direct detail',
+        message: 'Direct detail',
+        status: 410,
+        violations: [],
+      });
 
       // Plain Problem, nested exchange.error, nested error object, violations-only, Error, string, and fallback.
       expect(

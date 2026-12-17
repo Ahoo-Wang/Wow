@@ -234,7 +234,7 @@ describe('aggregate event-log helpers', () => {
     const bound = createAggregateEventLogQuery(typedClient, {
       aggregateId: 'ord-1',
     });
-    expectTypeOf(bound.load()).toEqualTypeOf<
+    expectTypeOf(bound.load).returns.toEqualTypeOf<
       Promise<AggregateEventLogPage<OrderEvent, OrderAccess>>
     >();
   });
