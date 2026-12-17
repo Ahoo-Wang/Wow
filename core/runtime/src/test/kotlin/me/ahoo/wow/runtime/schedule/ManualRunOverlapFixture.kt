@@ -28,7 +28,11 @@ import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.cluster.ForwardCommand
+import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
@@ -54,6 +58,7 @@ import me.ahoo.wow.spi.timer.TimerStore
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -63,20 +68,30 @@ import kotlin.time.Duration.Companion.seconds
  * and held ([Probe]), for #9014: a manual run-job against the handling of the ticks before it.
  */
 internal class ManualRunOverlapFixture {
-    /** Once set, the next reply of a forward is held until [replyRelease]: its sender gives up on it first. */
-    @Volatile
-    var holdNextReply = false
+    private val holdReplyFor = AtomicReference<String?>(null)
     val replyRelease = CompletableDeferred<Unit>()
-    private val channel = LoopbackClusterChannel(
-        latency = {
-            if (holdNextReply) {
-                holdNextReply = false
+    private val loopback = LoopbackClusterChannel()
+    private val channel = object : ClusterChannel {
+        override suspend fun forward(address: String, request: ForwardCommand): ForwardReply {
+            val reply = loopback.forward(address, request)
+            val requestId = request.command.requestId
+            if (holdReplyFor.getAndUpdate { if (it == requestId) null else it } == requestId) {
                 replyRelease.await()
             }
-        },
-    )
+            return reply
+        }
+
+        override suspend fun notifyParked(address: String, notification: ParkedNotification) {
+            loopback.notifyParked(address, notification)
+        }
+    }
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val gates = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+
+    /** Holds the reply to the next forward carrying [requestId] until [replyRelease]: its sender gives up first. */
+    fun holdReplyFor(requestId: String) {
+        holdReplyFor.set(requestId)
+    }
 
     /** Opens every gate and stops every node. */
     suspend fun close() {
@@ -191,7 +206,7 @@ internal class ManualRunOverlapFixture {
         contracts = ContractDirectory(manifest()),
     ).also {
         nodes += it
-        channel.bind(it.address, it.forwardHandler)
+        loopback.bind(it.address, it.forwardHandler)
     }
 
     /**
