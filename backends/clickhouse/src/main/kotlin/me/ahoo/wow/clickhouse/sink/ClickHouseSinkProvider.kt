@@ -51,6 +51,8 @@ class ClickHouseSinkProvider : SinkProvider {
         ClickHouseClients.PASSWORD,
         ClickHouseClients.DATABASE,
         ClickHouseClients.OPERATION_TIMEOUT,
+        ClickHouseClients.KEEP_ALIVE_TIMEOUT,
+        ClickHouseClients.CONNECTION_TTL,
         DDL,
         ENABLED,
         BATCH_SIZE,

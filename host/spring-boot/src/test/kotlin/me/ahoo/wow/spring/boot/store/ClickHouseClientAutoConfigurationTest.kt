@@ -124,7 +124,7 @@ class ClickHouseClientAutoConfigurationTest {
     }
 
     @Test
-    fun `environment variables should bind endpoint, credentials, and operation-timeout onto the shared Client`() {
+    fun `environment variables should bind endpoint, credentials, timeouts and connection lifetimes onto the shared Client`() {
         runner.withInitializer { applicationContext ->
             applicationContext.environment.propertySources.addFirst(
                 SystemEnvironmentPropertySource(
@@ -134,6 +134,8 @@ class ClickHouseClientAutoConfigurationTest {
                         "WOW_CLICKHOUSE_USERNAME" to "analytics",
                         "WOW_CLICKHOUSE_PASSWORD" to "secret",
                         "WOW_CLICKHOUSE_OPERATIONTIMEOUT" to "5s",
+                        "WOW_CLICKHOUSE_KEEPALIVETIMEOUT" to "2s",
+                        "WOW_CLICKHOUSE_CONNECTIONTTL" to "45s",
                     ),
                 ),
             )
@@ -141,11 +143,13 @@ class ClickHouseClientAutoConfigurationTest {
             val client = context.getBean("wowClickHouseClient", Client::class.java)
             client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key].assert().isEqualTo("5000")
             client.configuration[ClientConfigProperties.CONNECTION_TIMEOUT.key].assert().isEqualTo("5000")
+            client.configuration[ClientConfigProperties.HTTP_KEEP_ALIVE_TIMEOUT.key].assert().isEqualTo("2000")
+            client.configuration[ClientConfigProperties.CONNECTION_TTL.key].assert().isEqualTo("45000")
         }
     }
 
     @Test
-    fun `an invalid endpoint or operation-timeout should refuse startup naming the ClickHouse key`() {
+    fun `an invalid endpoint, timeout or connection lifetime should refuse startup naming the ClickHouse key`() {
         runner.withPropertyValues("wow.clickhouse.endpoint=not-a-url").run { context ->
             val failure = generateSequence(context.startupFailure) { it.cause }
                 .filterIsInstance<WowConfigurationException>().first()
@@ -159,6 +163,22 @@ class ClickHouseClientAutoConfigurationTest {
             val failure = generateSequence(context.startupFailure) { it.cause }
                 .filterIsInstance<WowConfigurationException>().first()
             failure.key.assert().isEqualTo("wow.clickhouse.operation-timeout")
+        }
+        runner.withPropertyValues(
+            "wow.clickhouse.endpoint=http://127.0.0.1:1",
+            "wow.clickhouse.keep-alive-timeout=0s",
+        ).run { context ->
+            val failure = generateSequence(context.startupFailure) { it.cause }
+                .filterIsInstance<WowConfigurationException>().first()
+            failure.key.assert().isEqualTo("wow.clickhouse.keep-alive-timeout")
+        }
+        runner.withPropertyValues(
+            "wow.clickhouse.endpoint=http://127.0.0.1:1",
+            "wow.clickhouse.connection-ttl=-5s",
+        ).run { context ->
+            val failure = generateSequence(context.startupFailure) { it.cause }
+                .filterIsInstance<WowConfigurationException>().first()
+            failure.key.assert().isEqualTo("wow.clickhouse.connection-ttl")
         }
     }
 }

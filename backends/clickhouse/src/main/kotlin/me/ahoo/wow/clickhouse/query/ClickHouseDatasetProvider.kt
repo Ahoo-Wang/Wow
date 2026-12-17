@@ -51,6 +51,8 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         ClickHouseClients.PASSWORD,
         ClickHouseClients.DATABASE,
         ClickHouseClients.OPERATION_TIMEOUT,
+        ClickHouseClients.KEEP_ALIVE_TIMEOUT,
+        ClickHouseClients.CONNECTION_TTL,
         ENABLED,
         METADATA_TTL,
         MAX_OFFSET_WINDOW,

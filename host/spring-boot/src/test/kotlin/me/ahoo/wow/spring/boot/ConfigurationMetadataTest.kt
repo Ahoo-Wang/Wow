@@ -141,6 +141,8 @@ class ConfigurationMetadataTest {
             "wow.kafka.topics.partition-refresh-interval",
             "wow.kafka.topics.configs",
             "wow.clickhouse.endpoint",
+            "wow.clickhouse.keep-alive-timeout",
+            "wow.clickhouse.connection-ttl",
             "wow.clickhouse.sink.batch-size",
             "wow.clickhouse.sink.max-batch-bytes",
             "wow.clickhouse.sink.include-client-facts",
