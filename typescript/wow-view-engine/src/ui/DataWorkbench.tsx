@@ -58,7 +58,10 @@ import {
   useViewsInAddress,
 } from './workbench/ViewEngineProvider.js';
 import { inRowCurrency } from './kit/currency.js';
+import { optionLabel } from './kit/badges.js';
+import { effectiveOptions, type DisplayContext } from './kit/display.js';
 import { useSurfaceDisplay } from './kit/ViewSurface.js';
+import type { EntityBinding } from './workbench/entityBindings.js';
 import { cellValue } from './record/cells.js';
 import type { RecordCell } from './record/RecordTable.js';
 import type { ViewMessages } from './kit/messages.js';
@@ -255,6 +258,46 @@ function FallbackCell({ cell }: { cell: RecordCell }) {
   );
 }
 
+function resolveEntityChipLabel(
+  value: string | number,
+  column: RecordCell['column'],
+  remote: string | undefined,
+  display: DisplayContext,
+): string | undefined {
+  const options = effectiveOptions(
+    { options: column.options, remote },
+    display,
+  );
+  if (options && options.length > 0) {
+    const label = optionLabel(value, options, display.say);
+    if (label !== undefined) return label;
+  }
+  if (remote !== undefined && display.labels) {
+    const read = display.labels.label(remote, value);
+    if (read.status === 'resolved') return read.option.label;
+  }
+  return undefined;
+}
+
+function EntityChipCell({
+  cell,
+  remote,
+  renderChip,
+}: {
+  cell: RecordCell;
+  remote?: string;
+  renderChip: NonNullable<EntityBinding['renderChip']>;
+}) {
+  const display = useSurfaceDisplay();
+  const value = cell.value as string | number;
+  const label = resolveEntityChipLabel(value, cell.column, remote, display);
+  return renderChip(String(value), {
+    ...(label !== undefined ? { label } : {}),
+    row: { key: cell.key, data: cell.row },
+    field: cell.column,
+  });
+}
+
 function useBoundRecord(
   definitionId: string,
   given: RecordViewOptions | undefined,
@@ -284,10 +327,13 @@ function useBoundRecord(
                 const key = `${field.reference.contextName}.${field.reference.aggregateName}`;
                 const entity = entities.get(key);
                 if (entity?.renderChip) {
-                  return entity.renderChip(String(cell.value), {
-                    row: { key: cell.key, data: cell.row },
-                    field: cell.column,
-                  });
+                  return (
+                    <EntityChipCell
+                      cell={cell}
+                      remote={cell.column.remote ?? field.remote}
+                      renderChip={entity.renderChip}
+                    />
+                  );
                 }
               }
             }

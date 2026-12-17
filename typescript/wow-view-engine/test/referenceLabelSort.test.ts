@@ -109,7 +109,7 @@ const fieldOf = (definition: DataViewDefinition, name: string) =>
   definition.fields.find(field => field.name === name);
 
 describe('defineView on a reference read as names', () => {
-  it('offers no sort on it by default, though the descriptor sorts', () => {
+  it('offers no sort on it by default, though the descriptor sorts, and stays closed when reopened', () => {
     const definition = define({
       id: 'Order',
       customerId: {
@@ -119,12 +119,92 @@ describe('defineView on a reference read as names', () => {
       },
     });
     expect(fieldOf(definition, 'customerId')?.sortable).toBeUndefined();
-    // A path read as itself still sorts by default.
+    expect(definition.described?.open?.sort).not.toContain('customerId');
+    // A path read as itself still sorts by default and stays open.
     expect(fieldOf(definition, 'id')?.sortable).toBe(true);
+    expect(definition.described?.open?.sort).toContain('id');
+
+    // Runtime narrowing against an online descriptor that sorts the field
+    // must not reopen `sortable: true` or derive `sortsById: true`.
+    const narrowed = narrowDefinition(
+      definition,
+      descriptor(),
+      builtinFieldKindRegistry,
+    ).definition;
+    expect(fieldOf(narrowed, 'customerId')?.sortable).toBeUndefined();
+    const column = projectRecord(
+      narrowed,
+      recordConfig({
+        table: { columns: [{ field: 'id' }, { field: 'customerId' }] },
+      }),
+      { total: 0, exact: true, list: [] },
+    ).columns.find(entry => entry.field === 'customerId');
+    expect(column?.sortable).toBe(false);
+    expect(column?.sortsById).toBeUndefined();
   });
 
-  it('sorts by the id where the spec says `sortable: true`', () => {
+  it('keeps explicit sortable: false closed on a reference read as names', () => {
     const definition = define({
+      id: 'Order',
+      customerId: {
+        label: 'Customer',
+        kind: 'reference',
+        sortable: false,
+        more: { remote: 'customers' },
+      },
+    });
+    expect(fieldOf(definition, 'customerId')?.sortable).toBeUndefined();
+    expect(definition.described?.open?.sort).not.toContain('customerId');
+    const narrowed = narrowDefinition(
+      definition,
+      descriptor(),
+      builtinFieldKindRegistry,
+    ).definition;
+    expect(fieldOf(narrowed, 'customerId')?.sortable).toBeUndefined();
+  });
+
+  it('sorts by the id where the spec says `sortable: true`, including when reopened on a sortable store', () => {
+    const unsortedSnapshot = ordersDescriptor({
+      fields: [
+        describedField('id'),
+        describedField('customerId', {
+          sort: { paged: false, cursor: false },
+        }),
+      ],
+    });
+    const definition = define(
+      {
+        id: 'Order',
+        customerId: {
+          label: 'Customer',
+          kind: 'reference',
+          sortable: true,
+          more: { remote: 'customers' },
+        },
+      },
+      unsortedSnapshot,
+    );
+    expect(fieldOf(definition, 'customerId')?.sortable).toBeUndefined();
+    expect(definition.described?.open?.sort).toContain('customerId');
+
+    const narrowed = narrowDefinition(
+      definition,
+      descriptor(),
+      builtinFieldKindRegistry,
+    ).definition;
+    expect(fieldOf(narrowed, 'customerId')?.sortable).toBe(true);
+    const column = projectRecord(
+      narrowed,
+      recordConfig({
+        table: { columns: [{ field: 'id' }, { field: 'customerId' }] },
+      }),
+      { total: 0, exact: true, list: [] },
+    ).columns.find(entry => entry.field === 'customerId');
+    expect(column?.sortable).toBe(true);
+    expect(column?.sortsById).toBe(true);
+
+    // Also stays sortable when the snapshot itself already grants sort.
+    const sortableDefinition = define({
       id: 'Order',
       customerId: {
         label: 'Customer',
@@ -133,7 +213,8 @@ describe('defineView on a reference read as names', () => {
         more: { remote: 'customers' },
       },
     });
-    expect(fieldOf(definition, 'customerId')?.sortable).toBe(true);
+    expect(fieldOf(sortableDefinition, 'customerId')?.sortable).toBe(true);
+    expect(sortableDefinition.described?.open?.sort).toContain('customerId');
   });
 
   it('keeps the default for a reference with no remote', () => {
@@ -142,6 +223,7 @@ describe('defineView on a reference read as names', () => {
       customerId: { label: 'Customer', kind: 'reference' },
     });
     expect(fieldOf(definition, 'customerId')?.sortable).toBe(true);
+    expect(definition.described?.open?.sort).toContain('customerId');
   });
 });
 

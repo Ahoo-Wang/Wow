@@ -29,7 +29,7 @@ import {
   type FieldKindRegistry,
 } from '../../filter/index.js';
 import type { DefineViewSpec } from './spec.js';
-import { PagingModes } from '../../model/index.js';
+import { PagingModes, readsAsNames } from '../../model/index.js';
 
 /**
  * A data definition built from its source's descriptor (host-integration.md
@@ -92,7 +92,9 @@ export function defineView(
   // narrows (`reopened`), the snapshot's written here for a source that
   // has none.
   const sort = fields.flatMap(({ field, spec: given, described }) =>
-    described && field.kind !== 'elementMatch' && given.sortable !== false
+    described &&
+    field.kind !== 'elementMatch' &&
+    (readsAsNames(field) ? given.sortable === true : given.sortable !== false)
       ? [field.name]
       : [],
   );
