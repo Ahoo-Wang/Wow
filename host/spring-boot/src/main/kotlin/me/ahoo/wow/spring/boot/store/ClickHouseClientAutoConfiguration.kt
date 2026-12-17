@@ -36,9 +36,10 @@ import org.springframework.core.type.AnnotatedTypeMetadata
 /**
  * The shared ClickHouse [Client] bean, from `wow.clickhouse.*` alone: when `wow-clickhouse` is on the classpath,
  * `wow.clickhouse.endpoint` is set to a non-blank value, and the application declares no [Client] bean of its own, the
- * host creates one [Client] via [ClickHouseClients.of] (with `operation-timeout` applied) and closes it with the
- * context. Both the ClickHouse Sink and the ClickHouse dataset backend reuse this bean instead of opening separate
- * clients; a [Client] bean alone never starts the Sink (`wow.clickhouse.sink.enabled` still decides).
+ * host creates one [Client] via [ClickHouseClients.of] (with `operation-timeout`, `keep-alive-timeout`, and
+ * `connection-ttl` applied) and closes it with the context. Both the ClickHouse Sink and the ClickHouse dataset
+ * backend reuse this bean instead of opening separate clients; a [Client] bean alone never starts the Sink
+ * (`wow.clickhouse.sink.enabled` still decides).
  */
 @AutoConfiguration(before = [WowAutoConfiguration::class, QueryAutoConfiguration::class, SinkAutoConfiguration::class])
 @ConditionalOnClass(name = [CLICKHOUSE_CLIENTS, CLICKHOUSE_CLIENT])
@@ -56,6 +57,8 @@ class ClickHouseClientAutoConfiguration {
                 ClickHouseClients.USERNAME,
                 ClickHouseClients.PASSWORD,
                 ClickHouseClients.OPERATION_TIMEOUT,
+                ClickHouseClients.KEEP_ALIVE_TIMEOUT,
+                ClickHouseClients.CONNECTION_TTL,
             ),
         )
         val client = PortProviders.configured(PREFIX) { ClickHouseClients.of(settings, PREFIX) }

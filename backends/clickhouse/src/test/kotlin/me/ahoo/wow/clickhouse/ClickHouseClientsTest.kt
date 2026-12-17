@@ -58,6 +58,8 @@ class ClickHouseClientsTest {
             own.client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key].assert().isEqualTo("30000")
             own.client.configuration[ClientConfigProperties.CONNECTION_TIMEOUT.key].assert().isEqualTo("30000")
             own.client.configuration[ClientConfigProperties.CONNECTION_REQUEST_TIMEOUT.key].assert().isEqualTo("30000")
+            own.client.configuration[ClientConfigProperties.HTTP_KEEP_ALIVE_TIMEOUT.key].assert().isEqualTo("5000")
+            own.client.configuration[ClientConfigProperties.CONNECTION_TTL.key].assert().isEqualTo("60000")
             ClickHouseClients.socketTimeoutMillis(own.client).assert().isEqualTo(30_000L)
             own.close()
         }
@@ -104,9 +106,67 @@ class ClickHouseClientsTest {
     }
 
     @Test
-    fun `both ClickHouse providers should declare operation-timeout`() {
-        ClickHouseSinkProvider().options.assert().contains(ClickHouseClients.OPERATION_TIMEOUT)
-        ClickHouseDatasetProvider().options.assert().contains(ClickHouseClients.OPERATION_TIMEOUT)
+    fun `keep-alive-timeout and connection-ttl should configure pooled HTTP connection expiry and lifetime`() {
+        ClickHouseClients.of(
+            mapOf(
+                "endpoint" to "http://127.0.0.1:1",
+                "keep-alive-timeout" to "2s",
+                "connection-ttl" to "30s",
+            ),
+        ).use { client ->
+            client.configuration[ClientConfigProperties.HTTP_KEEP_ALIVE_TIMEOUT.key].assert().isEqualTo("2000")
+            client.configuration[ClientConfigProperties.CONNECTION_TTL.key].assert().isEqualTo("30000")
+        }
+        ClickHouseClients.of(
+            mapOf(
+                "endpoint" to "http://127.0.0.1:1",
+                "keep-alive-timeout" to "   ",
+                "connection-ttl" to "   ",
+            ),
+        ).use { client ->
+            client.configuration[ClientConfigProperties.HTTP_KEEP_ALIVE_TIMEOUT.key].assert().isEqualTo("5000")
+            client.configuration[ClientConfigProperties.CONNECTION_TTL.key].assert().isEqualTo("60000")
+        }
+        val own = ClickHouseClients.clientOf(
+            StoreResources.NONE,
+            settings(
+                "endpoint" to "http://127.0.0.1:1",
+                "keep-alive-timeout" to "1500ms",
+                "connection-ttl" to "2m",
+            ),
+            "The ClickHouse datasets",
+        )
+        own.use {
+            it.client.configuration[ClientConfigProperties.HTTP_KEEP_ALIVE_TIMEOUT.key].assert().isEqualTo("1500")
+            it.client.configuration[ClientConfigProperties.CONNECTION_TTL.key].assert().isEqualTo("120000")
+        }
+    }
+
+    @Test
+    fun `a non-positive or infinite keep-alive-timeout or connection-ttl should fail naming its key`() {
+        listOf("keep-alive-timeout", "connection-ttl").forEach { optionKey ->
+            listOf("0s", "-1s", "500us", "100000000000d").forEach { invalid ->
+                val failure = assertThrows<WowConfigurationException> {
+                    ClickHouseClients.of(mapOf("endpoint" to "http://127.0.0.1:1", optionKey to invalid))
+                }
+                failure.key.assert().isEqualTo("wow.clickhouse.$optionKey")
+                failure.fix.assert().contains("at least 1ms")
+            }
+        }
+    }
+
+    @Test
+    fun `both ClickHouse providers should declare operation-timeout, keep-alive-timeout and connection-ttl`() {
+        ClickHouseSinkProvider().options.assert().contains(
+            ClickHouseClients.OPERATION_TIMEOUT,
+            ClickHouseClients.KEEP_ALIVE_TIMEOUT,
+            ClickHouseClients.CONNECTION_TTL,
+        )
+        ClickHouseDatasetProvider().options.assert().contains(
+            ClickHouseClients.OPERATION_TIMEOUT,
+            ClickHouseClients.KEEP_ALIVE_TIMEOUT,
+            ClickHouseClients.CONNECTION_TTL,
+        )
     }
 
     /** An endpoint may hold a credential: the refusal names its key, never it, in its message or a cause (#7640). */

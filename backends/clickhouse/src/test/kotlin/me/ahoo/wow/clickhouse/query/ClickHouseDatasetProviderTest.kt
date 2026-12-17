@@ -61,6 +61,8 @@ class ClickHouseDatasetProviderTest {
             "password",
             "database",
             "operation-timeout",
+            "keep-alive-timeout",
+            "connection-ttl",
             "query.enabled",
             "query.metadata-ttl",
             "query.max-offset-window",

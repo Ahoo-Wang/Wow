@@ -404,6 +404,12 @@
     "description" : "What each service that calls this one may call and read on the internal port, by the name it states (`Wow-Service`, its `spring.application.name`): optional lists that catch a misconfiguration. The internal port is reachable by the platform's own pods alone; a service that names itself is taken on that network's word.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties"
   }, {
+    "name" : "wow.clickhouse.connection-ttl",
+    "type" : "java.time.Duration",
+    "description" : "Maximum total lifetime of a pooled HTTP connection of a ClickHouse client Wow builds (connection_ttl): bounds how long even active connections stay open before the pool replaces them.",
+    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
+    "defaultValue" : "PT1M"
+  }, {
     "name" : "wow.clickhouse.database",
     "type" : "java.lang.String",
     "description" : "The database of the Sink's tables and of a dataset whose table names none.",
@@ -419,6 +425,12 @@
     "type" : "java.lang.String",
     "description" : "The ClickHouse server's HTTP endpoint, such as http://localhost:8123: the Sink and the datasets open a client of it and its credentials, unless the application has a ClickHouse Client bean, which they use.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider"
+  }, {
+    "name" : "wow.clickhouse.keep-alive-timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long an idle pooled HTTP connection of a ClickHouse client Wow builds may be reused (http_keep_alive_timeout): kept below ClickHouse's server keep_alive_timeout so idle connections expire locally before the server drops them.",
+    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
+    "defaultValue" : "PT5S"
   }, {
     "name" : "wow.clickhouse.operation-timeout",
     "type" : "java.time.Duration",
