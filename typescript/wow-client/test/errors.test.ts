@@ -532,7 +532,11 @@ describe('@ahoo-wang/wow-client/errors', () => {
           code: 'order.insufficient-stock',
           message: 'Insufficient stock',
           violations: [
-            { path: 'items[0].quantity', code: 'max', message: 'Exceeds stock' },
+            {
+              path: 'items[0].quantity',
+              code: 'max',
+              message: 'Exceeds stock',
+            },
           ],
         }),
         {
