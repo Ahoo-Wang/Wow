@@ -33,13 +33,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 fun interface CallerResolver {
     suspend fun resolve(request: ServerRequest): Caller?
 
-    /**
-     * Resolves the caller of a raw WebFlux [exchange] (for example in a `WebFilter` or a WebFlux
-     * `HandlerMethodArgumentResolver`) by adapting it to a [ServerRequest] with no body readers.
-     */
-    suspend fun resolve(exchange: ServerWebExchange): Caller? =
-        resolve(ServerRequest.create(exchange, emptyList()))
-
     companion object {
         /**
          * Every request is [Caller.ANONYMOUS]: the default tenant, no scope. For a service without
@@ -49,6 +42,13 @@ fun interface CallerResolver {
         val ANONYMOUS: CallerResolver = AnonymousCallerResolver()
     }
 }
+
+/**
+ * Resolves the caller of a raw WebFlux [exchange] (for example in a `WebFilter` or a WebFlux
+ * `HandlerMethodArgumentResolver`) by adapting it to a [ServerRequest] with no body readers.
+ */
+suspend fun CallerResolver.resolve(exchange: ServerWebExchange): Caller? =
+    resolve(ServerRequest.create(exchange, emptyList()))
 
 internal class AnonymousCallerResolver : CallerResolver {
     private val warned = AtomicBoolean()

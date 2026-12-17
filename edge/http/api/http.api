@@ -54,10 +54,13 @@ public abstract interface class me/ahoo/wow/http/caller/CallerResolver {
 	public static final field ANONYMOUS Lme/ahoo/wow/http/caller/CallerResolver;
 	public static final field Companion Lme/ahoo/wow/http/caller/CallerResolver$Companion;
 	public abstract fun resolve (Lorg/springframework/web/reactive/function/server/ServerRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun resolve (Lorg/springframework/web/server/ServerWebExchange;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/http/caller/CallerResolver$Companion {
+}
+
+public final class me/ahoo/wow/http/caller/CallerResolverKt {
+	public static final fun resolve (Lme/ahoo/wow/http/caller/CallerResolver;Lorg/springframework/web/server/ServerWebExchange;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/http/internal/InternalPort {

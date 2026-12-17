@@ -156,12 +156,19 @@ class CallerArgumentResolverTest {
 
         val platformOptions = WowHttpOptions(platformRoles = PlatformRoles.of("ops.admin"))
         val tenantCallerWithPlatformRole = Caller.of("acme", Scope(), subject = "mallory", roles = listOf("ops.admin"))
-        assertForbidden(CallerArgumentResolver(CallerResolver { tenantCallerWithPlatformRole }, platformOptions), exchange()) {
+        val platformResolver = CallerArgumentResolver(
+            CallerResolver { tenantCallerWithPlatformRole },
+            platformOptions,
+        )
+        assertForbidden(platformResolver, exchange()) {
             it.assert().contains("ops.admin")
         }
 
         val spaceCaller = Caller.of("acme", Scope(ownerId = "alice", spaceId = "sp-1"), subject = "alice")
-        assertForbidden(CallerArgumentResolver(CallerResolver { spaceCaller }), exchange(WowHeaders.SPACE to "sp-2")) {
+        assertForbidden(
+            CallerArgumentResolver(CallerResolver { spaceCaller }),
+            exchange(WowHeaders.SPACE to "sp-2"),
+        ) {
             it.assert().isEqualTo("The caller does not act in space 'sp-2'.")
         }
 
