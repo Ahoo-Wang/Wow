@@ -67,8 +67,8 @@ export interface AggregateEventLogQueryParams {
     readonly operatorIds?: string | readonly string[];
     readonly page?: number;
     readonly size?: number;
-    readonly toTime?: number;
     readonly total?: TotalMode;
+    readonly toTime?: number;
 }
 
 // @public
