@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { createContext, useContext } from 'react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import type { ViewToolRegistry } from '../tools/types.js';
 
 /** Context cascading an active {@link ViewToolRegistry} from `ViewHost` or a host shell to nested surfaces. */
@@ -24,4 +30,30 @@ export function useToolRegistry(
 ): ViewToolRegistry | null {
   const inherited = useContext(ToolRegistryContext);
   return own ?? inherited;
+}
+
+/** Returns the nearest {@link ToolRegistryContext} registry while `active` is true, or `null` when inactive. */
+export function useScopedToolRegistry(
+  active: boolean,
+): ViewToolRegistry | null {
+  const inherited = useContext(ToolRegistryContext);
+  return active ? inherited : null;
+}
+
+/** Props for {@link ToolSurfaceScope}. */
+export interface ToolSurfaceScopeProps {
+  /** Whether surfaces and forms inside this subtree remain registered in the active {@link ViewToolRegistry}. */
+  readonly active: boolean;
+  /** Subtree whose tool registrations follow `active`. */
+  readonly children?: ReactNode;
+}
+
+/** Scopes {@link ToolRegistryContext} so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state. */
+export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement {
+  const scoped = useScopedToolRegistry(props.active);
+  return createElement(
+    ToolRegistryContext.Provider,
+    { value: scoped },
+    props.children,
+  );
 }

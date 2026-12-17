@@ -28,6 +28,7 @@ import { HavingExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { PagedList } from '@ahoo-wang/wow-client/dsl';
 import { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { QueryViolation } from '@ahoo-wang/wow-client/dsl';
+import { ReactElement } from 'react';
 import { ReactNode } from 'react';
 import { SearchMode } from '@ahoo-wang/wow-client/dsl';
 import { SemanticMetricDescriptor } from '@ahoo-wang/wow-client/dsl';
@@ -4347,6 +4348,15 @@ interface ToolHostContext {
 export const ToolRegistryContext: Context<ViewToolRegistry | null>;
 
 // @public
+export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement;
+
+// @public
+export interface ToolSurfaceScopeProps {
+    readonly active: boolean;
+    readonly children?: ReactNode;
+}
+
+// @public
 interface TreemapData {
     nested: boolean;
     omitted: number;
@@ -4451,6 +4461,9 @@ export function useRegisterWorkbench(binding: RecordSurfaceBinding | AnalysisSur
 
 // @public
 export function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime | null): SaveCommands;
+
+// @public
+export function useScopedToolRegistry(active: boolean): ViewToolRegistry | null;
 
 // @public
 export function useToolRegistry(own?: ViewToolRegistry | null): ViewToolRegistry | null;

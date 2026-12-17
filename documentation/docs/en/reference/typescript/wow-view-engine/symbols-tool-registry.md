@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/tool-registry exports, gener
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 42 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tool-registry.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 45 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tool-registry.api.md). This index is English only.
 
 ::: v-pre
 
@@ -45,6 +45,8 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 42 — with it
 | `SurfaceToolBinding` | type | Union of all view surface bindings registered in `ViewToolRegistry`. | — |
 | `ToolHostContext` | interface | Host-level context attached to `ViewToolRegistry` for blank-page discovery and routing. | — |
 | `ToolRegistryContext` | const | Context cascading an active `ViewToolRegistry` from `ViewHost` or a host shell to nested surfaces. | — |
+| `ToolSurfaceScope` | function | Scopes `ToolRegistryContext` so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state. | — |
+| `ToolSurfaceScopeProps` | interface | Props for `ToolSurfaceScope`. | — |
 | `ViewToolRegistry` | interface | Registry tracking active view surfaces and open command/action forms. | — |
 | `WorkbenchActionDescriptor` | interface | Normalized descriptor of a record surface action, including its disabled reason. | — |
 | `WorkbenchActionPlace` | type | Location where a workbench action is offered. | — |
@@ -56,6 +58,7 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 42 — with it
 | `WorkbenchExploreBridge` | interface | Bridge to a workbench's drill, follow-up, and navigation stack. | — |
 | `WorkbenchSwitchResult` | type | Result of switching the active view inside a workbench. | — |
 | `createViewToolRegistry` | function | Creates a headless `ViewToolRegistry` that tracks mounted view surfaces (`record`, `analysis`, `dashboard`) and open forms with React StrictMode-safe token-guarded unregistration. | — |
+| `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive. | — |
 | `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry. | — |
 
 :::

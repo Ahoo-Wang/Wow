@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/tool-registry — 42 names, from src/tool-registry/index.ts.
+# @ahoo-wang/wow-view-engine/tool-registry — 45 names, from src/tool-registry/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AnalysisSurfaceBinding
@@ -31,6 +31,8 @@ type  SurfaceRole
 type  SurfaceToolBinding
 type  ToolHostContext
 value ToolRegistryContext
+value ToolSurfaceScope
+type  ToolSurfaceScopeProps
 type  ViewToolRegistry
 type  WorkbenchActionDescriptor
 type  WorkbenchActionPlace
@@ -42,4 +44,5 @@ type  WorkbenchBulkActionSummary
 type  WorkbenchExploreBridge
 type  WorkbenchSwitchResult
 value createViewToolRegistry
+value useScopedToolRegistry
 value useToolRegistry
