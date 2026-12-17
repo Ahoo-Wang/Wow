@@ -13,12 +13,12 @@
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type { FieldOption, TextWords } from '../model/index.js';
-import type {
-  DashboardRuntime,
-  OptionSource,
-  ViewEngine,
-} from '../runtime/index.js';
+import type { DashboardRuntime, ViewEngine } from '../runtime/index.js';
 import type { FormRegistrationEntry } from './types.js';
+import {
+  safeResolveOptionSource,
+  searchOptionSourcePage,
+} from './lookupOptions.js';
 import {
   isFormPathDeclaredSensitive,
   isSensitiveFieldDefinition,
@@ -32,88 +32,6 @@ import {
 } from './text.js';
 
 const MAX_FORM_RESOLVE_LIMIT = 50;
-
-const PAGE_CURSOR_PREFIX = '__fve_page__:';
-
-interface EncodedPageCursor {
-  readonly c?: string;
-  readonly o: number;
-}
-
-/** Resolves a remote `OptionSource` from a runtime or engine, returning `null` if unregistered or throwing. */
-export function safeResolveOptionSource(
-  runtime: { optionSource(remote: string): OptionSource | null },
-  engine: ViewEngine,
-  remote: string,
-): OptionSource | null {
-  const fromRuntime = runtime.optionSource(remote);
-  if (fromRuntime) return fromRuntime;
-  try {
-    return engine.optionSource(remote);
-  } catch {
-    return null;
-  }
-}
-
-function decodePageCursor(cursor: string | undefined): {
-  readonly baseCursor: string | undefined;
-  readonly offset: number;
-} {
-  if (!cursor || !cursor.startsWith(PAGE_CURSOR_PREFIX)) {
-    return { baseCursor: cursor, offset: 0 };
-  }
-  try {
-    const parsed = JSON.parse(
-      cursor.slice(PAGE_CURSOR_PREFIX.length),
-    ) as Partial<EncodedPageCursor>;
-    const offset =
-      typeof parsed.o === 'number' &&
-      Number.isInteger(parsed.o) &&
-      parsed.o >= 0
-        ? parsed.o
-        : 0;
-    const baseCursor =
-      typeof parsed.c === 'string' && parsed.c !== '' ? parsed.c : undefined;
-    return { baseCursor, offset };
-  } catch {
-    return { baseCursor: cursor, offset: 0 };
-  }
-}
-
-function encodePageCursor(
-  baseCursor: string | undefined,
-  offset: number,
-): string {
-  const payload: EncodedPageCursor = baseCursor
-    ? { c: baseCursor, o: offset }
-    : { o: offset };
-  return `${PAGE_CURSOR_PREFIX}${JSON.stringify(payload)}`;
-}
-
-/** Searches a remote `OptionSource` without skipping items when a page exceeds `limit`. */
-export async function searchOptionSourcePage(
-  optionSource: OptionSource,
-  query: string,
-  cursor: string | undefined,
-  limit: number,
-  signal: AbortSignal,
-): Promise<{
-  readonly items: readonly FieldOption[];
-  readonly nextCursor: string | null;
-}> {
-  const { baseCursor, offset } = decodePageCursor(cursor);
-  const result = await optionSource.search(
-    { query, ...(baseCursor ? { cursor: baseCursor } : {}) },
-    { signal },
-  );
-  const pageItems = result.items.slice(offset, offset + limit);
-  const nextOffset = offset + pageItems.length;
-  const nextCursor =
-    nextOffset < result.items.length
-      ? encodePageCursor(baseCursor, nextOffset)
-      : (result.nextCursor ?? null);
-  return { items: pageItems, nextCursor };
-}
 
 async function resolveDashboardFilterIds(params: {
   readonly runtime: DashboardRuntime;
@@ -192,6 +110,84 @@ async function resolveDashboardFilterIds(params: {
   });
 }
 
+function findDashboardFilterSuggestions(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+  filterName: string,
+): {
+  readonly matchingPanels: readonly {
+    readonly panelId: string;
+    readonly definitionId: string;
+  }[];
+  readonly matchingDefinitionIds: readonly string[];
+} {
+  const matchingPanels: {
+    readonly panelId: string;
+    readonly definitionId: string;
+  }[] = [];
+  for (const panel of runtime.getSnapshot().draft.panels) {
+    const panelRt = runtime.panelRuntime(panel.id);
+    if (
+      panelRt &&
+      panelRt.definition.fields.some(entry => entry.name === filterName)
+    ) {
+      matchingPanels.push({
+        panelId: panel.id,
+        definitionId: panelRt.definition.id,
+      });
+    }
+  }
+  const matchingDefinitionIds = [...engine.definitions.values()]
+    .filter(
+      def =>
+        def.kind === 'data' &&
+        def.fields.some(entry => entry.name === filterName),
+    )
+    .map(def => def.id);
+  return { matchingPanels, matchingDefinitionIds };
+}
+
+function buildMissingDashboardFilterError(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+  filterName: string,
+): ToolJsonObject {
+  const availableFilters = runtime.fields.map(entry => entry.name);
+  const { matchingPanels, matchingDefinitionIds } =
+    findDashboardFilterSuggestions(runtime, engine, filterName);
+  const prefix =
+    availableFilters.length > 0
+      ? `Pick field from dashboard filters (${formatBoundedList(availableFilters)})`
+      : 'This dashboard declares no global filters';
+  let suffix: string;
+  if (matchingPanels.length > 0) {
+    const first = matchingPanels[0];
+    const others = matchingPanels.slice(1).map(p => p.panelId);
+    suffix = `retry with panelId: "${first.panelId}" (definitionId: "${first.definitionId}") which defines "${filterName}"${others.length > 0 ? ` (other matching panels: ${formatBoundedList(others)})` : ''}.`;
+  } else if (matchingDefinitionIds.length > 0) {
+    const [firstDef, ...otherDefs] = matchingDefinitionIds;
+    suffix = `retry with definitionId: "${firstDef}"${otherDefs.length > 0 ? ` (also defined in: ${formatBoundedList(otherDefs)})` : ''} or pass panelId to look up a panel field.`;
+  } else {
+    suffix =
+      'pass panelId or definitionId (from catalog_discover) to look up a panel, dataset, or record field.';
+  }
+  const separator = availableFilters.length > 0 ? ', or ' : '; ';
+  return toolError(
+    'not_found',
+    `Dashboard filter "${filterName}" was not found.`,
+    {
+      availableFilters,
+      ...(matchingPanels.length > 0
+        ? { matchingPanels: matchingPanels.slice(0, 10) }
+        : {}),
+      ...(matchingDefinitionIds.length > 0
+        ? { matchingDefinitionIds: matchingDefinitionIds.slice(0, 10) }
+        : {}),
+      hint: `${prefix}${separator}${suffix}`,
+    },
+  );
+}
+
 /** Looks up selectable options or value candidates for a dashboard-level global filter. */
 export async function lookupFromDashboardFilter(
   runtime: DashboardRuntime,
@@ -208,18 +204,7 @@ export async function lookupFromDashboardFilter(
 ): Promise<ToolJsonObject> {
   const fieldDef = runtime.fields.find(entry => entry.name === filterName);
   if (!fieldDef) {
-    const availableFilters = runtime.fields.map(entry => entry.name);
-    return toolError(
-      'not_found',
-      `Dashboard filter "${filterName}" was not found.`,
-      {
-        availableFilters,
-        hint:
-          availableFilters.length > 0
-            ? `Pick field from dashboard filters (${formatBoundedList(availableFilters)}) or pass panelId to look up a panel field.`
-            : 'This dashboard declares no global filters; pass panelId to look up a panel field.',
-      },
-    );
+    return buildMissingDashboardFilterError(runtime, engine, filterName);
   }
   if (isSensitiveFieldDefinition(fieldDef)) {
     return toolError(

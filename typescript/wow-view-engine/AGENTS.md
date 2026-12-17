@@ -455,7 +455,8 @@ src/
     inspectTypes.ts           — Polymorphic `view_inspect` output contracts for record, analysis, and dashboard surfaces
     inspectView.ts            — Polymorphic `view_inspect` tool covering record, analysis, and dashboard surfaces with action disabled reasons
     lookupDashboard.ts        — Dashboard global filter option and value-candidate lookup helper delegated by `field_lookup_values`
-    lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, and form option search
+    lookupOptions.ts          — Shared remote OptionSource pagination, data-field lookup, and registered `DataViewDefinition` lookup helpers delegated by `field_lookup_values`
+    lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, definition lookup, and form option search
     manageView.ts             — Fail-closed `view_manage` tool with static user confirmation, permission checks, and anti-TOCTOU snapshots
     manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
     normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
