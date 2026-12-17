@@ -82,10 +82,13 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'capabilities',
     'runtime',
     'store',
+    'tool-registry',
   ],
-  // Lightweight entry for root-shell registry wiring (#9655): only imports
-  // `tools/registry` and `tools/types`, never `ViewEngine`, UI, or tool builders.
-  'tool-registry': ['tools'],
+  // Lightweight entry for root-shell registry wiring, form/detail bridge hooks,
+  // and pure security/fingerprint primitives (#9655): only type-imports from
+  // `model/index` and `tools/types`, never runtime code from `ViewEngine`, UI,
+  // `/react`, or tool builders.
+  'tool-registry': ['model', 'tools'],
   react: [
     'model',
     'filter',
@@ -122,7 +125,8 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
  */
 const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
   runtime: { store: 'store/ViewStore' },
-  'tool-registry': { tools: 'tools/types' },
+  tools: { 'tool-registry': 'tool-registry/security' },
+  'tool-registry': { model: 'model/index', tools: 'tools/types' },
   react: { tools: 'tools/types' },
   testing: { runtime: 'runtime/source' },
   'react-router': { runtime: 'runtime/routes' },
@@ -134,13 +138,15 @@ const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
  * (host-integration.md 6), `resolveNavigation` the engine's own
  * routing of a way off (host-integration.md 4), and `actionHarness` the
  * engine's own reading of declared actions (host-integration.md 5, 6), so a
- * host's tests run the runtime's own and never a copy of it.
+ * host's tests run the runtime's own and never a copy of it. Headless
+ * `tools` may import only the pure zero-React `tool-registry/registry` and
+ * `tool-registry/security` modules from `tool-registry`.
  */
 const VALUE_PORTS: Partial<
   Record<Location, Partial<Record<Layer, readonly string[]>>>
 > = {
-  'tool-registry': {
-    tools: ['tools/registry'],
+  tools: {
+    'tool-registry': ['tool-registry/registry', 'tool-registry/security'],
   },
   testing: {
     runtime: ['runtime/admission', 'runtime/routes', 'runtime/actions'],
@@ -302,6 +308,7 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
     'capabilities',
     'runtime',
     'tools',
+    'tool-registry',
     'react',
     'ui',
     'testing',
@@ -1162,6 +1169,17 @@ describe('architecture', () => {
           ),
         )
         .map(describePath);
+      expect(violations).toEqual([]);
+    });
+
+    it('keeps tool-registry free of runtime Wow imports (type-only DSL imports only)', () => {
+      const violations = at('tool-registry').flatMap(file =>
+        file.imports
+          .filter(
+            ({ specifier, typeOnly }) => specifier.startsWith(WOW) && !typeOnly,
+          )
+          .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
+      );
       expect(violations).toEqual([]);
     });
   });

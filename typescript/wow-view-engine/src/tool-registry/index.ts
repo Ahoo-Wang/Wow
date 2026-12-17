@@ -13,18 +13,35 @@
 
 /**
  * Lightweight, zero-runtime-overhead `/tool-registry` entry for wiring a shared
- * {@link ViewToolRegistry} and {@link ToolRegistryContext} at the application
- * shell root without pulling `ViewEngine`, UI components, filter runtime, or
- * any tool builders into the initial bundle.
+ * {@link ViewToolRegistry}, {@link ToolRegistryContext}, form/detail bridge
+ * hooks, and pure security/fingerprint primitives without pulling `ViewEngine`,
+ * UI components, filter runtime, or any tool builders into the initial bundle.
  */
-export { createViewToolRegistry } from '../tools/registry.js';
+export { createViewToolRegistry } from './registry.js';
 export {
   ToolRegistryContext,
   ToolSurfaceScope,
+  useRegisterForm,
   useScopedToolRegistry,
   useToolRegistry,
   type ToolSurfaceScopeProps,
 } from './context.js';
+export {
+  type RecordDetailBridgeHandle,
+  type RecordDetailReport,
+  type RecordDetailStatus,
+  type ReportRecordDetail,
+  type SurfaceCapabilitiesOverlay,
+  useAttachSurfaceCapabilities,
+  useRecordDetailBridge,
+  useReportRecordDetail,
+} from './detailBridge.js';
+export {
+  type RedactSensitiveValuesOptions,
+  computeStableFingerprint,
+  isSensitiveFieldName,
+  redactSensitiveValues,
+} from './security.js';
 export type {
   AnalysisSurfaceBinding,
   CreateViewToolRegistryOptions,

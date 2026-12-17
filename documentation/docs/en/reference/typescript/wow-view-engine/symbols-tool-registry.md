@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/tool-registry exports, gener
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 45 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tool-registry.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 58 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tool-registry.api.md). This index is English only.
 
 ::: v-pre
 
@@ -35,9 +35,15 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 45 — with it
 | `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
 | `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
 | `RecordDetailBridge` | interface | Bridge to a record surface's slide-over detail drawer. | — |
+| `RecordDetailBridgeHandle` | interface | Live `RecordDetailBridge` paired with its stable `ReportRecordDetail` callback. | — |
+| `RecordDetailReport` | interface | Snapshot reported by a custom host detail drawer into `useRecordDetailBridge`. | — |
+| `RecordDetailStatus` | type | Loading state reported by a host record detail drawer. | — |
 | `RecordSurfaceBinding` | interface | Registration binding for a record view surface. | — |
+| `RedactSensitiveValuesOptions` | interface | Options for `redactSensitiveValues`. | — |
 | `RegistryResolveResult` | type | Resolution outcome for looking up a registered surface or form. | — |
+| `ReportRecordDetail` | type | Callback returned by `useRecordDetailBridge` to synchronize host detail state. | — |
 | `SurfaceBindingBase` | interface | Shared registration properties for all view surfaces. | — |
+| `SurfaceCapabilitiesOverlay` | interface | Capabilities overlaid onto an existing record surface in `ViewToolRegistry`. | — |
 | `SurfaceKind` | type | Polymorphic view surface kind tracked by `ViewToolRegistry`. | — |
 | `SurfaceRegistrationEntry` | interface | Registered view surface entry with registration and focus timestamps. | — |
 | `SurfaceResolveResult` | type | Resolution outcome for looking up a view surface with optional kind filtering. | — |
@@ -57,7 +63,14 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 45 — with it
 | `WorkbenchBulkActionSummary` | interface | Bulk selection eligibility summary attached to a bulk action descriptor. | — |
 | `WorkbenchExploreBridge` | interface | Bridge to a workbench's drill, follow-up, and navigation stack. | — |
 | `WorkbenchSwitchResult` | type | Result of switching the active view inside a workbench. | — |
+| `computeStableFingerprint` | function | Computes a compact, deterministic FNV-1a fingerprint from the canonical key-order-independent JSON representation of `value`. | — |
 | `createViewToolRegistry` | function | Creates a headless `ViewToolRegistry` that tracks mounted view surfaces (`record`, `analysis`, `dashboard`) and open forms with React StrictMode-safe token-guarded unregistration. | — |
+| `isSensitiveFieldName` | function | Returns `true` when a field name or path matches sensitive secret or credential naming heuristics. | — |
+| `redactSensitiveValues` | function | Recursively converts a value into `ToolJsonValue` while redacting keys matching sensitive naming heuristics or optional `sensitivePaths`. | — |
+| `useAttachSurfaceCapabilities` | function | Declaratively attaches `detail` and/or `actionProvider` capabilities onto a registered record surface in `ViewToolRegistry`, re-applying across surface updates and cleanly detaching on unmount. | — |
+| `useRecordDetailBridge` | function | Creates a live `RecordDetailBridge` and stable `ReportRecordDetail` callback for synchronizing a custom host detail drawer with a record surface. | — |
+| `useRegisterForm` | function | Registers a mounted command or action form handle into the active `ViewToolRegistry`. | — |
+| `useReportRecordDetail` | function | Synchronizes a custom host detail drawer's live state into a `ReportRecordDetail` callback and automatically resets it to idle on unmount. | — |
 | `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive. | — |
 | `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry. | — |
 

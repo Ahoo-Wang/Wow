@@ -16,7 +16,6 @@ import { useToolRegistry } from '../tool-registry/context.js';
 import type {
   AnalysisSurfaceBinding,
   DashboardSurfaceBinding,
-  FormToolHandle,
   RecordSurfaceBinding,
   SurfaceToolBinding,
   ViewToolRegistry,
@@ -30,6 +29,7 @@ import {
 export {
   ToolRegistryContext,
   ToolSurfaceScope,
+  useRegisterForm,
   useScopedToolRegistry,
   useToolRegistry,
   type ToolSurfaceScopeProps,
@@ -43,7 +43,7 @@ export {
   useAttachSurfaceCapabilities,
   useRecordDetailBridge,
   useReportRecordDetail,
-} from './detailBridge.js';
+} from '../tool-registry/detailBridge.js';
 
 /**
  * Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into
@@ -89,32 +89,6 @@ export function useRegisterDashboard(
   registry?: ViewToolRegistry | null,
 ): void {
   useRegisterSurface(binding, registry);
-}
-
-/** Registers a mounted command or action form handle into the active {@link ViewToolRegistry}. */
-export function useRegisterForm(
-  handle: FormToolHandle | null,
-  registry?: ViewToolRegistry | null,
-): void {
-  const activeRegistry = useToolRegistry(registry);
-  const formId = handle?.formId ?? null;
-  const latestRef = useRef<FormToolHandle | null>(handle);
-
-  useEffect(() => {
-    latestRef.current = handle;
-  }, [handle]);
-
-  useEffect(() => {
-    if (!activeRegistry || formId === null) return;
-    const current = latestRef.current;
-    if (!current || current.formId !== formId) return;
-    return activeRegistry.registerForm(current);
-  }, [activeRegistry, formId]);
-
-  useEffect(() => {
-    if (!activeRegistry || !handle) return;
-    activeRegistry.updateForm(handle);
-  }, [activeRegistry, handle]);
 }
 
 /** Options configuring {@link useRegisterPendingActionForm}. */

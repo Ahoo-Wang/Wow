@@ -15,27 +15,49 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { render, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { build as viteBuild } from 'vite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ToolRegistryContext as ReactToolRegistryContext,
   ToolSurfaceScope as ReactToolSurfaceScope,
+  useAttachSurfaceCapabilities as useReactAttachSurfaceCapabilities,
+  useRecordDetailBridge as useReactRecordDetailBridge,
+  useRegisterForm as useReactRegisterForm,
+  useReportRecordDetail as useReactReportRecordDetail,
   useScopedToolRegistry as useReactScopedToolRegistry,
   useToolRegistry as useReactToolRegistry,
 } from '../../src/react/index.js';
 import {
   ToolRegistryContext,
   ToolSurfaceScope,
+  computeStableFingerprint,
   createViewToolRegistry,
+  isSensitiveFieldName,
+  redactSensitiveValues,
+  useAttachSurfaceCapabilities,
+  useRecordDetailBridge,
+  useRegisterForm,
+  useReportRecordDetail,
   useScopedToolRegistry,
   useToolRegistry,
+  type FormToolHandle,
+  type RecordDetailReport,
+  type RecordSurfaceBinding,
+  type ReportRecordDetail,
   type ViewToolRegistry,
+  type WorkbenchActionProvider,
 } from '../../src/tool-registry/index.js';
-import { createViewToolRegistry as createToolsViewToolRegistry } from '../../src/tools/index.js';
+import {
+  computeStableFingerprint as computeToolsStableFingerprint,
+  createViewToolRegistry as createToolsViewToolRegistry,
+  isSensitiveFieldName as isToolsSensitiveFieldName,
+  redactSensitiveValues as redactToolsSensitiveValues,
+} from '../../src/tools/index.js';
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '../..');
-const MAX_ENTRY_GZIP_BYTES = 3 * 1024;
+const MAX_SHELL_ENTRY_GZIP_BYTES = 3 * 1024;
+const MAX_FULL_ENTRY_GZIP_BYTES = 5 * 1024;
 const FORBIDDEN_IN_ENTRY = [
   'createViewEngineTools',
   'ViewEngine',
@@ -101,30 +123,50 @@ function collectStaticEntryClosure(chunks: readonly BuiltChunk[]): {
   };
 }
 
-async function bundleAndVerifyConsumerApp(targets: {
-  readonly registryModule: string;
-  readonly reactModule: string;
-  readonly toolsModule: string;
-}): Promise<{
+async function bundleAndVerifyConsumerApp(
+  targets: {
+    readonly registryModule: string;
+    readonly reactModule: string;
+    readonly toolsModule: string;
+  },
+  includeExtendedPrimitives = false,
+): Promise<{
   readonly entryFiles: readonly string[];
   readonly staticCode: string;
   readonly lazyCode: string;
   readonly gzipBytes: number;
   readonly sharedContextAcrossLazyChunks: boolean;
   readonly sharedHookAcrossLazyChunks: boolean;
+  readonly sharedFormHookAcrossLazyChunks: boolean;
+  readonly sharedDetailBridgeAcrossLazyChunks: boolean;
   readonly sharedFactoryAcrossLazyChunks: boolean;
+  readonly sharedSecurityAcrossLazyChunks: boolean;
 }> {
   const scratch = mkdtempSync(join(PACKAGE_ROOT, '.tool-registry-bundle-'));
   try {
     const entryFile = join(scratch, 'shell.ts');
     const outDir = join(scratch, 'out');
+    const imports = includeExtendedPrimitives
+      ? [
+          'createViewToolRegistry',
+          'ToolRegistryContext',
+          'useToolRegistry',
+          'useRegisterForm',
+          'useRecordDetailBridge',
+          'useReportRecordDetail',
+          'useAttachSurfaceCapabilities',
+          'isSensitiveFieldName',
+          'redactSensitiveValues',
+          'computeStableFingerprint',
+        ]
+      : ['createViewToolRegistry', 'ToolRegistryContext', 'useToolRegistry'];
     writeFileSync(
       entryFile,
       [
-        `import { createViewToolRegistry, ToolRegistryContext, useToolRegistry } from ${JSON.stringify(targets.registryModule)};`,
+        `import { ${imports.join(', ')} } from ${JSON.stringify(targets.registryModule)};`,
         `export function mountShell() {`,
         `  const registry = createViewToolRegistry();`,
-        `  return { registry, createViewToolRegistry, ToolRegistryContext, useToolRegistry };`,
+        `  return { registry, ${imports.join(', ')} };`,
         `}`,
         `export async function loadLazyFeatures() {`,
         `  const [reactEntry, toolsEntry] = await Promise.all([`,
@@ -187,10 +229,40 @@ async function bundleAndVerifyConsumerApp(targets: {
         shell.useToolRegistry,
         lazy.reactEntry.useToolRegistry,
       ),
+      sharedFormHookAcrossLazyChunks: Object.is(
+        shell.useRegisterForm,
+        lazy.reactEntry.useRegisterForm,
+      ),
+      sharedDetailBridgeAcrossLazyChunks:
+        Object.is(
+          shell.useRecordDetailBridge,
+          lazy.reactEntry.useRecordDetailBridge,
+        ) &&
+        Object.is(
+          shell.useReportRecordDetail,
+          lazy.reactEntry.useReportRecordDetail,
+        ) &&
+        Object.is(
+          shell.useAttachSurfaceCapabilities,
+          lazy.reactEntry.useAttachSurfaceCapabilities,
+        ),
       sharedFactoryAcrossLazyChunks: Object.is(
         shell.createViewToolRegistry,
         lazy.toolsEntry.createViewToolRegistry,
       ),
+      sharedSecurityAcrossLazyChunks:
+        Object.is(
+          shell.isSensitiveFieldName,
+          lazy.toolsEntry.isSensitiveFieldName,
+        ) &&
+        Object.is(
+          shell.redactSensitiveValues,
+          lazy.toolsEntry.redactSensitiveValues,
+        ) &&
+        Object.is(
+          shell.computeStableFingerprint,
+          lazy.toolsEntry.computeStableFingerprint,
+        ),
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -198,16 +270,38 @@ async function bundleAndVerifyConsumerApp(targets: {
 }
 
 describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
-  it('shares the exact singleton ToolRegistryContext, ToolSurfaceScope, useScopedToolRegistry, useToolRegistry, and createViewToolRegistry references with /react and /tools', () => {
+  it('shares exact singleton references with /react and /tools for every runtime export', () => {
     expect(Object.is(ToolRegistryContext, ReactToolRegistryContext)).toBe(true);
     expect(Object.is(ToolSurfaceScope, ReactToolSurfaceScope)).toBe(true);
     expect(Object.is(useScopedToolRegistry, useReactScopedToolRegistry)).toBe(
       true,
     );
     expect(Object.is(useToolRegistry, useReactToolRegistry)).toBe(true);
+    expect(Object.is(useRegisterForm, useReactRegisterForm)).toBe(true);
+    expect(Object.is(useRecordDetailBridge, useReactRecordDetailBridge)).toBe(
+      true,
+    );
+    expect(Object.is(useReportRecordDetail, useReactReportRecordDetail)).toBe(
+      true,
+    );
+    expect(
+      Object.is(
+        useAttachSurfaceCapabilities,
+        useReactAttachSurfaceCapabilities,
+      ),
+    ).toBe(true);
     expect(Object.is(createViewToolRegistry, createToolsViewToolRegistry)).toBe(
       true,
     );
+    expect(Object.is(isSensitiveFieldName, isToolsSensitiveFieldName)).toBe(
+      true,
+    );
+    expect(Object.is(redactSensitiveValues, redactToolsSensitiveValues)).toBe(
+      true,
+    );
+    expect(
+      Object.is(computeStableFingerprint, computeToolsStableFingerprint),
+    ).toBe(true);
   });
 
   it('cascades a registry provided via /tool-registry into consumers calling useToolRegistry from /react', () => {
@@ -257,6 +351,162 @@ describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
     expect(seen[2]).toBe(explicit);
   });
 
+  it('provides zero-dependency security and fingerprint primitives directly from /tool-registry', () => {
+    expect(isSensitiveFieldName('connection.apiKey')).toBe(true);
+    expect(isSensitiveFieldName('order.title')).toBe(false);
+
+    expect(
+      redactSensitiveValues(
+        {
+          title: 'Order #1',
+          password: 'plain',
+          nested: { customToken: 'tok', customField: 'secret-val' },
+        },
+        { sensitivePaths: ['nested.customField'], placeholder: '***' },
+      ),
+    ).toEqual({
+      title: 'Order #1',
+      password: '***',
+      nested: { customToken: '***', customField: '***' },
+    });
+
+    const hashA = computeStableFingerprint({ b: 2, a: 1 });
+    const hashB = computeStableFingerprint({ a: 1, b: 2 });
+    expect(hashA).toMatch(/^[0-9a-f]{8}$/);
+    expect(hashA).toBe(hashB);
+  });
+
+  it('registers forms and bridges record detail/capabilities directly via /tool-registry hooks', () => {
+    const registry = createViewToolRegistry();
+    const formHandle: FormToolHandle = {
+      formId: 'create-order',
+      isOpen: () => true,
+      snapshot: () => ({
+        formId: 'create-order',
+        sessionId: 'sess-1',
+        title: 'Create Order',
+        mode: 'create',
+        risk: 'safe',
+        readOnly: false,
+        submitting: false,
+        dirty: false,
+        dirtyFields: [],
+        valid: true,
+        submitBlockedReason: null,
+        fields: [],
+        values: {},
+        fieldErrors: {},
+        formErrors: [],
+      }),
+      validate: () => Promise.resolve([]),
+      prefill: () => ({
+        applied: [],
+        skipped: [],
+        rejected: [],
+        valid: true,
+        dirtyFields: [],
+        fieldErrors: {},
+        formErrors: [],
+      }),
+    };
+
+    const actionProvider: WorkbenchActionProvider = {
+      listGlobalActions: () => [],
+    };
+    const openSpy = vi.fn();
+    const closeSpy = vi.fn();
+
+    const unregisterSurface = registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders-grid',
+      surfaceRole: 'workbench',
+      engine: {} as RecordSurfaceBinding['engine'],
+      runtime: {} as RecordSurfaceBinding['runtime'],
+    });
+
+    function Drawer(props: {
+      readonly snapshot: RecordDetailReport | null;
+      readonly report: ReportRecordDetail;
+    }) {
+      useReportRecordDetail(props.snapshot, props.report);
+      return null;
+    }
+
+    function FormAndDetailShell(props: {
+      readonly snapshot: RecordDetailReport | null;
+    }) {
+      useRegisterForm(formHandle);
+      const { bridge, report } = useRecordDetailBridge(openSpy, closeSpy);
+      useAttachSurfaceCapabilities('orders-grid', {
+        detail: bridge,
+        actionProvider,
+      });
+      return <Drawer snapshot={props.snapshot} report={report} />;
+    }
+
+    const { rerender, unmount } = render(
+      <ToolRegistryContext.Provider value={registry}>
+        <FormAndDetailShell
+          snapshot={{
+            openKey: 'ord-42',
+            status: 'success',
+            record: { id: 'ord-42', status: 'PAID' },
+          }}
+        />
+      </ToolRegistryContext.Provider>,
+    );
+
+    expect(registry.resolveForm('create-order').status).toBe('ok');
+    const resolved = registry.resolveSurface('orders-grid', ['record']);
+    expect(resolved.status).toBe('ok');
+    if (resolved.status === 'ok' && resolved.entry.binding.kind === 'record') {
+      const { detail } = resolved.entry.binding;
+      expect(detail?.openKey).toBe('ord-42');
+      expect(detail?.status).toBe('success');
+      expect(resolved.entry.binding.actionProvider).toBe(actionProvider);
+      act(() => {
+        detail?.open('ord-99');
+        detail?.close();
+      });
+    }
+    expect(openSpy).toHaveBeenCalledWith('ord-99');
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ToolRegistryContext.Provider value={registry}>
+        <FormAndDetailShell snapshot={null} />
+      </ToolRegistryContext.Provider>,
+    );
+    const afterClose = registry.resolveSurface('orders-grid', ['record']);
+    if (
+      afterClose.status === 'ok' &&
+      afterClose.entry.binding.kind === 'record'
+    ) {
+      expect(afterClose.entry.binding.detail?.openKey).toBeNull();
+      expect(afterClose.entry.binding.detail?.status).toBe('idle');
+    }
+
+    unmount();
+    expect(registry.resolveForm('create-order').status).toBe('not_found');
+    const afterUnmount = registry.resolveSurface('orders-grid', ['record']);
+    if (
+      afterUnmount.status === 'ok' &&
+      afterUnmount.entry.binding.kind === 'record'
+    ) {
+      expect(afterUnmount.entry.binding.detail).toBeUndefined();
+      expect(afterUnmount.entry.binding.actionProvider).toBeUndefined();
+    }
+    unregisterSurface();
+
+    // Verify useRegisterForm works with an explicit registry outside context.
+    const { unmount: unmountHook } = renderHook(() =>
+      useRegisterForm(formHandle, registry),
+    );
+    expect(registry.resolveForm('create-order').status).toBe('ok');
+    unmountHook();
+    expect(registry.resolveForm('create-order').status).toBe('not_found');
+  });
+
   it(
     'keeps initial Vite consumer bundle <= 3 KB gzipped and code-splits ViewEngine and all 11 tool builders into lazy chunks',
     { timeout: 30_000 },
@@ -269,34 +519,49 @@ describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
         existsSync(distReact) &&
         existsSync(distTools);
 
-      const result = await bundleAndVerifyConsumerApp(
-        useDist
-          ? {
-              registryModule: distRegistry,
-              reactModule: distReact,
-              toolsModule: distTools,
-            }
-          : {
-              registryModule: join(PACKAGE_ROOT, 'src/tool-registry/index.ts'),
-              reactModule: join(PACKAGE_ROOT, 'src/react/index.ts'),
-              toolsModule: join(PACKAGE_ROOT, 'src/tools/index.ts'),
-            },
-      );
+      const targets = useDist
+        ? {
+            registryModule: distRegistry,
+            reactModule: distReact,
+            toolsModule: distTools,
+          }
+        : {
+            registryModule: join(PACKAGE_ROOT, 'src/tool-registry/index.ts'),
+            reactModule: join(PACKAGE_ROOT, 'src/react/index.ts'),
+            toolsModule: join(PACKAGE_ROOT, 'src/tools/index.ts'),
+          };
 
-      expect(result.gzipBytes).toBeLessThanOrEqual(MAX_ENTRY_GZIP_BYTES);
-      expect(result.sharedContextAcrossLazyChunks).toBe(true);
-      expect(result.sharedHookAcrossLazyChunks).toBe(true);
-      expect(result.sharedFactoryAcrossLazyChunks).toBe(true);
+      const shellResult = await bundleAndVerifyConsumerApp(targets, false);
+      expect(shellResult.gzipBytes).toBeLessThanOrEqual(
+        MAX_SHELL_ENTRY_GZIP_BYTES,
+      );
+      expect(shellResult.sharedContextAcrossLazyChunks).toBe(true);
+      expect(shellResult.sharedHookAcrossLazyChunks).toBe(true);
+      expect(shellResult.sharedFactoryAcrossLazyChunks).toBe(true);
       for (const forbidden of FORBIDDEN_IN_ENTRY) {
-        expect(result.staticCode).not.toContain(forbidden);
+        expect(shellResult.staticCode).not.toContain(forbidden);
       }
-      expect(result.lazyCode).toContain('createViewEngineTools');
-      expect(result.lazyCode).toContain('catalog_discover');
-      expect(result.lazyCode).toContain('view_inspect');
+
+      const fullResult = await bundleAndVerifyConsumerApp(targets, true);
+      expect(fullResult.gzipBytes).toBeLessThanOrEqual(
+        MAX_FULL_ENTRY_GZIP_BYTES,
+      );
+      expect(fullResult.sharedContextAcrossLazyChunks).toBe(true);
+      expect(fullResult.sharedHookAcrossLazyChunks).toBe(true);
+      expect(fullResult.sharedFormHookAcrossLazyChunks).toBe(true);
+      expect(fullResult.sharedDetailBridgeAcrossLazyChunks).toBe(true);
+      expect(fullResult.sharedFactoryAcrossLazyChunks).toBe(true);
+      expect(fullResult.sharedSecurityAcrossLazyChunks).toBe(true);
+      for (const forbidden of FORBIDDEN_IN_ENTRY) {
+        expect(fullResult.staticCode).not.toContain(forbidden);
+      }
+      expect(fullResult.lazyCode).toContain('createViewEngineTools');
+      expect(fullResult.lazyCode).toContain('catalog_discover');
+      expect(fullResult.lazyCode).toContain('view_inspect');
     },
   );
 
-  it('preserves strict ToolRegistryContext and createViewToolRegistry identity across built dist/ entries when built', async () => {
+  it('preserves strict singleton identity across built dist/ entries when built', async () => {
     const distRegistry = join(PACKAGE_ROOT, 'dist/tool-registry.js');
     const distReact = join(PACKAGE_ROOT, 'dist/react.js');
     const distTools = join(PACKAGE_ROOT, 'dist/tools.js');
@@ -314,18 +579,27 @@ describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
       import(pathToFileURL(distTools).href),
     ]);
 
-    expect(
-      Object.is(registryMod.ToolRegistryContext, reactMod.ToolRegistryContext),
-    ).toBe(true);
-    expect(
-      Object.is(registryMod.useToolRegistry, reactMod.useToolRegistry),
-    ).toBe(true);
-    expect(
-      Object.is(
-        registryMod.createViewToolRegistry,
-        toolsMod.createViewToolRegistry,
-      ),
-    ).toBe(true);
+    for (const key of [
+      'ToolRegistryContext',
+      'ToolSurfaceScope',
+      'useScopedToolRegistry',
+      'useToolRegistry',
+      'useRegisterForm',
+      'useRecordDetailBridge',
+      'useReportRecordDetail',
+      'useAttachSurfaceCapabilities',
+    ] as const) {
+      expect(Object.is(registryMod[key], reactMod[key])).toBe(true);
+    }
+
+    for (const key of [
+      'createViewToolRegistry',
+      'isSensitiveFieldName',
+      'redactSensitiveValues',
+      'computeStableFingerprint',
+    ] as const) {
+      expect(Object.is(registryMod[key], toolsMod[key])).toBe(true);
+    }
 
     // Render using built dist/ exports: provider from /tool-registry, hook from /react.
     const distReg = registryMod.createViewToolRegistry();
