@@ -56,6 +56,10 @@ export function createViewEngineTools(
   const allowDraftEdit =
     options.allowDashboardDraftEdit ??
     (profile === 'analyst' || profile === 'full');
+  const allowSaveAsPersonal =
+    profile !== 'readonly' &&
+    options.viewManagePolicy?.enabled === true &&
+    options.viewManagePolicy.allowSavePersonal !== false;
 
   const tools: WowTool[] = [
     createCatalogDiscoverTool({
@@ -95,6 +99,7 @@ export function createViewEngineTools(
     createDashboardControlTool({
       registry: options.registry,
       allowDraftEdit,
+      allowSaveAsPersonal,
       textWords: options.textWords,
     }),
   );

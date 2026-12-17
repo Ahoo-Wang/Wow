@@ -443,6 +443,7 @@ src/
     controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
     controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
     controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel`, layout, and content-panel URL validators delegated by `controlDashboardDraft`
+    controlDashboardSchema.ts — Action lists and JSON parameter schema builder delegated by `controlDashboard`
     exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
     exploreExport.ts          — Formula-neutralized CSV export and ad-hoc view execution helpers delegated by `view_explore`
     exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and CSV export
