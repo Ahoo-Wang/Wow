@@ -24,6 +24,7 @@ import {
   resolveToolRisk,
   runWowToolWithApproval,
   type ToolApprovalRequest,
+  type WowToolObservation,
 } from '../../src/tools.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
@@ -714,5 +715,343 @@ describe('runWowToolWithApproval', () => {
       },
     });
     expect(fetchMock.requests).toHaveLength(2);
+  });
+
+  it('invokes observer on executed success, logical/soft failure, and thrown errors with clamped durationMs', async () => {
+    const events: WowToolObservation[] = [];
+    const readTool: WowTool = {
+      name: 'sample_read',
+      title: 'Sample Read',
+      description: 'Read tool',
+      domain: 'wow',
+      safety: 'read',
+      risk: 'safe',
+      parameters: { type: 'object' },
+      execute: () => ({ ok: true, items: [1, 2] }),
+    };
+
+    // 1. Executed & logical success (read tool)
+    let tick = 1000;
+    await runWowToolWithApproval(readTool, {}, makeCtx(), {
+      now: () => {
+        const current = tick;
+        tick += 25;
+        return current;
+      },
+      observer: event => events.push(event),
+    });
+    expect(events).toEqual([
+      {
+        toolName: 'sample_read',
+        risk: 'safe',
+        approval: null,
+        durationMs: 25,
+        ok: true,
+      },
+    ]);
+    expect('errorCode' in events[0]!).toBe(false);
+
+    // 2. Executed & logical { ok: false } failure (auto_approved write tool)
+    events.length = 0;
+    const softFailTool = makeConfirmTool({
+      promptRisk: 'confirm',
+      onExecute: () => ({
+        ok: false,
+        code: 'validation_failed',
+        message: 'Invalid payload',
+      }),
+    });
+    const softFailRes = await runWowToolWithApproval(
+      softFailTool,
+      {},
+      makeCtx(),
+      {
+        mode: 'auto',
+        now: () => 5000,
+        observer: event => events.push(event),
+      },
+    );
+    expect(softFailRes.status).toBe('executed');
+    expect(events).toEqual([
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: 'auto_approved',
+        durationMs: 0,
+        ok: false,
+        errorCode: 'validation_failed',
+      },
+    ]);
+
+    // 3. Executed & queryStatus="error" soft failure (non-inspect tool)
+    events.length = 0;
+    const querySoftFailTool: WowTool = {
+      ...readTool,
+      name: 'view_query',
+      execute: () => ({
+        ok: true,
+        queryStatus: 'error',
+        queryError: 'wow.query.timeout',
+      }),
+    };
+    await runWowToolWithApproval(querySoftFailTool, {}, makeCtx(), {
+      now: () => 100,
+      observer: event => events.push(event),
+    });
+    expect(events).toEqual([
+      {
+        toolName: 'view_query',
+        risk: 'safe',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'wow.query.timeout',
+      },
+    ]);
+
+    // 4. Executed & threw coded error after user confirmation (still rethrows!)
+    events.length = 0;
+    const codedError = Object.assign(new Error('Backend timeout'), {
+      code: '  wow.timeout  ',
+    });
+    const throwingConfirmTool = makeConfirmTool({
+      promptRisk: 'destructive',
+      onExecute: () => {
+        throw codedError;
+      },
+    });
+    let clockStep = 0;
+    const clockTimes = [2000, 2010, 2045];
+    await expect(
+      runWowToolWithApproval(throwingConfirmTool, {}, makeCtx(), {
+        mode: 'review',
+        now: () => clockTimes[clockStep++] ?? 2045,
+        requestApproval: () => 'confirmed',
+        observer: event => events.push(event),
+      }),
+    ).rejects.toBe(codedError);
+    expect(events).toEqual([
+      {
+        toolName: 'sample_write',
+        risk: 'destructive',
+        approval: 'confirmed',
+        durationMs: 45,
+        ok: false,
+        errorCode: 'wow.timeout',
+      },
+    ]);
+
+    // 5. Executed & threw plain error without code or blank code -> 'execution_failed'
+    events.length = 0;
+    const blankCodeError = Object.assign(new Error('Boom'), { code: '   ' });
+    const throwingReadTool: WowTool = {
+      ...readTool,
+      execute: () => {
+        throw blankCodeError;
+      },
+    };
+    await expect(
+      runWowToolWithApproval(throwingReadTool, {}, makeCtx(), {
+        // Clock moving backward clamps durationMs to 0
+        now: (() => {
+          let first = true;
+          return () => {
+            if (first) {
+              first = false;
+              return 500;
+            }
+            return 450;
+          };
+        })(),
+        observer: event => events.push(event),
+      }),
+    ).rejects.toBe(blankCodeError);
+    expect(events).toEqual([
+      {
+        toolName: 'sample_read',
+        risk: 'safe',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'execution_failed',
+      },
+    ]);
+
+    // 5b. Thrown object with non-string .code -> 'execution_failed'
+    events.length = 0;
+    const numericCodeError = Object.assign(new Error('HTTP error'), {
+      code: 500,
+    });
+    const numericThrowingTool: WowTool = {
+      ...readTool,
+      execute: () => {
+        throw numericCodeError;
+      },
+    };
+    await expect(
+      runWowToolWithApproval(numericThrowingTool, {}, makeCtx(), {
+        now: () => 100,
+        observer: event => events.push(event),
+      }),
+    ).rejects.toBe(numericCodeError);
+    expect(events[0]?.errorCode).toBe('execution_failed');
+
+    // 6. Thrown error after signal abort -> errorCode: 'aborted'
+    events.length = 0;
+    const abortCtx = makeCtx();
+    const abortThrowingTool: WowTool = {
+      ...readTool,
+      execute: () => {
+        abortCtx.controller.abort();
+        throw new Error('Request cancelled');
+      },
+    };
+    await expect(
+      runWowToolWithApproval(abortThrowingTool, {}, abortCtx, {
+        now: () => 100,
+        observer: event => events.push(event),
+      }),
+    ).rejects.toThrow('Request cancelled');
+    expect(events).toEqual([
+      {
+        toolName: 'sample_read',
+        risk: 'safe',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'aborted',
+      },
+    ]);
+  });
+
+  it('invokes observer on every refusal/abort path and ignores exceptions thrown by observer', async () => {
+    const events: WowToolObservation[] = [];
+    const observe = (event: WowToolObservation) => events.push(event);
+    const tool = makeConfirmTool({ promptRisk: 'confirm' });
+
+    // Host gate refusal
+    await runWowToolWithApproval(tool, {}, makeCtx(), {
+      now: () => 10,
+      hostGate: () => ({ allowed: false, reason: 'Blocked' }),
+      observer: observe,
+    });
+    // Precheck refusal
+    await runWowToolWithApproval(
+      makeConfirmTool({ precheck: () => false }),
+      {},
+      makeCtx(),
+      { now: () => 10, observer: observe },
+    );
+    // Missing requestApproval handler
+    await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+      now: () => 10,
+      observer: observe,
+    });
+    // User declined
+    await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+      now: () => 10,
+      requestApproval: () => 'declined',
+      observer: observe,
+    });
+    // User confirmation expired
+    await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+      now: () => 10,
+      requestApproval: () => 'expired',
+      observer: observe,
+    });
+    // Pre-aborted
+    const abortedCtx = makeCtx();
+    abortedCtx.controller.abort();
+    await runWowToolWithApproval(tool, {}, abortedCtx, {
+      now: () => 10,
+      observer: observe,
+    });
+
+    expect(events).toEqual([
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'host_refused',
+      },
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'precheck_refused',
+      },
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: 'declined',
+        durationMs: 0,
+        ok: false,
+        errorCode: 'confirmation_required',
+      },
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: 'declined',
+        durationMs: 0,
+        ok: false,
+        errorCode: 'declined',
+      },
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: 'expired',
+        durationMs: 0,
+        ok: false,
+        errorCode: 'expired',
+      },
+      {
+        toolName: 'sample_write',
+        risk: 'confirm',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'aborted',
+      },
+    ]);
+
+    // Observer throwing an exception never breaks execution, refusal, or error propagation
+    const explodingObserver = vi.fn(() => {
+      throw new Error('Telemetry sink offline');
+    });
+    const okRes = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'auto',
+      now: () => 1000,
+      observer: explodingObserver,
+    });
+    expect(okRes.status).toBe('executed');
+    expect(explodingObserver).toHaveBeenCalledTimes(1);
+
+    const refusedRes = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      hostGate: () => false,
+      observer: explodingObserver,
+    });
+    expect(refusedRes.status).toBe('refused');
+    expect(explodingObserver).toHaveBeenCalledTimes(2);
+
+    const boom = new Error('Primary tool failure');
+    const failTool = makeConfirmTool({
+      onExecute: () => {
+        throw boom;
+      },
+    });
+    await expect(
+      runWowToolWithApproval(failTool, {}, makeCtx(), {
+        mode: 'auto',
+        observer: explodingObserver,
+      }),
+    ).rejects.toBe(boom);
+    expect(explodingObserver).toHaveBeenCalledTimes(3);
   });
 });

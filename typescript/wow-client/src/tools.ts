@@ -48,6 +48,8 @@ export {
   type WowServiceEndpoint,
   type WowServiceRouteOutput,
   type WowToolErrorOutput,
+  type WowToolObservation,
+  type WowToolObserver,
   type WowToolResultInspection,
   type WowVisualSuggestion,
 } from './tools/index.js';

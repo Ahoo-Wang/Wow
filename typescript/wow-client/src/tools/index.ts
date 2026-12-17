@@ -107,6 +107,8 @@ export {
   type ToolApprovalPolicy,
   type ToolApprovalRequest,
   type ToolApprovalRunResult,
+  type WowToolObservation,
+  type WowToolObserver,
 } from './approval.js';
 
 /**

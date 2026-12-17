@@ -152,6 +152,7 @@ export function formatWowToolError(output: unknown, options?: FormatWowToolError
 
 // @public
 export interface FormatWowToolErrorOptions {
+    readonly locale?: 'en' | 'zh-CN';
     readonly maxChars?: number;
 }
 
@@ -432,10 +433,14 @@ type ToolApprovalDecision = 'confirmed' | 'declined' | 'expired' | {
 type ToolApprovalMode = 'review' | 'auto' | 'turbo';
 
 // @public
+type ToolApprovalOutcome = 'confirmed' | 'auto_approved' | 'declined' | 'expired';
+
+// @public
 export interface ToolApprovalPolicy<Args extends ToolJsonObject = ToolJsonObject> {
     readonly hostGate?: (args: Args, ctx: ToolCallContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
     readonly mode?: ToolApprovalMode;
     readonly now?: () => number;
+    readonly observer?: WowToolObserver;
     readonly requestApproval?: (request: ToolApprovalRequest<Args>) => ToolApprovalDecision | Promise<ToolApprovalDecision>;
 }
 
@@ -767,6 +772,19 @@ export interface WowToolErrorOutput {
     readonly retry?: string;
     readonly retryAfterMs?: number;
 }
+
+// @public
+export interface WowToolObservation {
+    readonly approval: ToolApprovalOutcome | null;
+    readonly durationMs: number;
+    readonly errorCode?: string;
+    readonly ok: boolean;
+    readonly risk: ToolRisk;
+    readonly toolName: string;
+}
+
+// @public
+export type WowToolObserver = (event: WowToolObservation) => void;
 
 // @public
 export type WowToolResultInspection = {
