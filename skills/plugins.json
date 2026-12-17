@@ -3,7 +3,7 @@
   "plugins": [
     {
       "name": "ahoo-wow-skills",
-      "version": "0.2.0",
+      "version": "1.0.0",
       "description": "Agent Skills for downstream applications built on Wow, the reactive DDD, Event Sourcing and CQRS framework: building, reviewing, debugging and operating Wow services, breaking migrations, TypeScript clients generated from the Manifest or written by hand, answering business data questions from a running service's read-only queries, and writing and hosting Wow View Engine views.",
       "skills": {
         "include": [
