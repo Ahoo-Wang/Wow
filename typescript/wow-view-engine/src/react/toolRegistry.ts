@@ -34,6 +34,16 @@ export {
   useToolRegistry,
   type ToolSurfaceScopeProps,
 } from '../tool-registry/context.js';
+export {
+  type RecordDetailBridgeHandle,
+  type RecordDetailReport,
+  type RecordDetailStatus,
+  type ReportRecordDetail,
+  type SurfaceCapabilitiesOverlay,
+  useAttachSurfaceCapabilities,
+  useRecordDetailBridge,
+  useReportRecordDetail,
+} from './detailBridge.js';
 
 /**
  * Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into

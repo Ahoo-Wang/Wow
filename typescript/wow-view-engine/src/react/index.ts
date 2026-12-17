@@ -174,14 +174,22 @@ export {
 export type { NewViewOptions } from './workbench/newView.js';
 export {
   type PendingActionFormOptions,
+  type RecordDetailBridgeHandle,
+  type RecordDetailReport,
+  type RecordDetailStatus,
+  type ReportRecordDetail,
+  type SurfaceCapabilitiesOverlay,
   ToolRegistryContext,
   ToolSurfaceScope,
   type ToolSurfaceScopeProps,
+  useAttachSurfaceCapabilities,
+  useRecordDetailBridge,
   useRegisterDashboard,
   useRegisterForm,
   useRegisterPendingActionForm,
   useRegisterSurface,
   useRegisterWorkbench,
+  useReportRecordDetail,
   useScopedToolRegistry,
   useToolRegistry,
 } from './toolRegistry.js';
