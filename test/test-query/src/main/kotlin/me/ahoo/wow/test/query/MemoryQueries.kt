@@ -36,6 +36,7 @@ import me.ahoo.wow.kernel.MissingDependencyException
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ClassPathContracts
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
@@ -443,7 +444,8 @@ class MemoryQueries @InternalWowApi constructor(
             val providers = ModelProvider.load(classLoader)
             val fragments = providers.map { it.fragment }.distinct().map { fragment(classLoader, it) }
             val localContexts = fragments.flatMap { it.manifest.contexts }.mapTo(HashSet()) { it.name }
-            val peers = peerFragments(classLoader, localContexts)
+            val localDefs = fragments.flatMap { it.manifest.defs.keys }.toSet()
+            val peers = peerFragments(classLoader, localContexts, localDefs)
             val manifest = ManifestMerger.merge(fragments + peers)
             val built = providers.flatMap { provider ->
                 try {
@@ -458,32 +460,51 @@ class MemoryQueries @InternalWowApi constructor(
 
         /**
          * Peer contract fragments on [classLoader] trimmed to contexts not already declared by local fragments (or an
-         * earlier peer contract). Clearing top-level `errors` avoids framework-table conflicts with contracts built by
-         * another minor version while keeping each context's own domain errors.
+         * earlier peer contract) and to the snapshot-read surface [MemoryQueries] serves. Stripping peer commands,
+         * events, subscriptions, published streams, service routes, query routes and top-level `errors`, and
+         * deduplicating `$defs` keys against [localDefs] and earlier peers, prevents cross-version framework schemas
+         * (such as `wow.schedule.*`) or shared value-object `$defs` from colliding in [ManifestMerger.merge] while
+         * keeping each peer aggregate's state schema, ownership, access attributes and context domain errors.
          */
         private fun peerFragments(
             classLoader: ClassLoader,
             localContexts: Set<String>,
+            localDefs: Set<String>,
         ): List<ManifestFragment> {
-            val seen = localContexts.toMutableSet()
+            val seenContexts = localContexts.toMutableSet()
+            val seenDefs = localDefs.toMutableSet()
             return ClassPathContracts.load(
                 classLoader,
                 {},
             ) { bytes -> WowJson.mapper.readValue(bytes, Map::class.java) }.mapNotNull { fragment ->
-                val kept = fragment.manifest.contexts.filter { seen.add(it.name) }
+                val kept = fragment.manifest.contexts
+                    .filter { seenContexts.add(it.name) }
+                    .map(::peerContextForQueries)
                 if (kept.isEmpty()) return@mapNotNull null
                 val trimmed = fragment.manifest.copyWith(contexts = kept, errors = emptyList())
-                val defs = if (kept.size == fragment.manifest.contexts.size) {
-                    fragment.manifest.defs
-                } else {
-                    SchemaWalk.reachable(
-                        trimmed.schemaRefs.filter(Manifest::isSchemaRef).map(Manifest::schemaKey),
-                        fragment.manifest.defs,
-                    )
-                }
+                val reachable = SchemaWalk.reachable(
+                    trimmed.schemaRefs.filter(Manifest::isSchemaRef).map(Manifest::schemaKey),
+                    fragment.manifest.defs,
+                )
+                val defs = reachable.filterKeys { seenDefs.add(it) }
                 ManifestFragment(fragment.source, trimmed.copyWith(defs = defs))
             }
         }
+
+        private fun peerContextForQueries(context: ContextManifest): ContextManifest = context.copyWith(
+            aggregates = context.aggregates.map { aggregate ->
+                aggregate.copyWith(
+                    commands = emptyList(),
+                    events = emptyList(),
+                    queries = aggregate.queries.map { it.copyWith(routes = emptyList()) },
+                    schedules = null,
+                )
+            },
+            subscriptions = emptyList(),
+            published = emptyList(),
+            commands = emptyList(),
+            routes = emptyList(),
+        )
 
         /** The state classes [manifest] names by `x-wow-class` that [classLoader] has, by aggregate type. */
         private fun declared(manifest: Manifest, classLoader: ClassLoader): Map<AggregateType, Class<*>> =
