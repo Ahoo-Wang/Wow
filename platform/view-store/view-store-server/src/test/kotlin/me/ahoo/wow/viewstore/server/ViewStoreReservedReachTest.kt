@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.DevelopmentHeaders.OWNER
 import me.ahoo.wow.api.wire.DevelopmentHeaders.ROLES
@@ -32,10 +33,13 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -53,7 +57,7 @@ import java.time.Duration
  * (#7333): the operator's routes answer it as any caller of its own tenant. The view store's callers in development,
  * behind its reserved owners, before the parked routes and the view store's authorizer, as the node wires them.
  */
-@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 class ViewStoreReservedReachTest {
     private val ledger = InMemoryFailureLedger()
     private val failing = Subscription(NAME, SubscriptionFilter(ViewStoreContext.NAME)) { error("${it.ref.id} fails") }
@@ -63,6 +67,8 @@ class ViewStoreReservedReachTest {
         InMemoryCheckpointStore(),
         ledger,
         listOf(failing),
+        // Disable automatic parked retries so parkedScan cannot resolve and remove test entries against the empty log.
+        SubscriptionOptions(parked = ParkedRetryOptions(ParkedRetrySpec.of(maxRetries = 0))),
     )
     private val client = WebTestClient.bindToRouterFunction(
         parkedRoutes(

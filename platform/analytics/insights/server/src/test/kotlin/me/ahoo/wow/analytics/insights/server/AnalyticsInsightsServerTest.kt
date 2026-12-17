@@ -20,14 +20,18 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spring.boot.store.HostBackends
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
+import org.springframework.http.client.ReactorResourceFactory
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.Executors
 import javax.sql.DataSource
 
 /**
@@ -41,19 +45,40 @@ import javax.sql.DataSource
 class AnalyticsInsightsServerTest {
     private fun startServer(vararg properties: String): ConfigurableApplicationContext =
         SpringApplicationBuilder(AnalyticsInsightsServer::class.java)
+            .initializers({ context -> context.beanFactory.addBeanPostProcessor(OwnEventLoops) })
             .run(
+                "--spring.main.banner-mode=off",
+                "--server.address=127.0.0.1",
                 "--server.port=0",
                 "--wow.cosec.mode=disabled",
                 *properties.map { "--$it" }.toTypedArray(),
             )
 
     private fun webClient(context: ConfigurableApplicationContext): WebTestClient =
-        WebTestClient.bindToApplicationContext(context).build()
+        WebTestClient.bindToApplicationContext(context)
+            .configureClient()
+            .responseTimeout(RESPONSE_TIMEOUT)
+            .build()
 
-    private fun startMockUpstream(): HttpServer =
-        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+    private class MockUpstream(
+        private val server: HttpServer,
+        private val executor: java.util.concurrent.ExecutorService,
+    ) : AutoCloseable {
+        val baseUrl: String get() = "http://127.0.0.1:${server.address.port}"
+
+        override fun close() {
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    private fun startMockUpstream(): MockUpstream {
+        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            this.executor = executor
             createContext("/wow/dataset") { exchange ->
                 exchange.use {
+                    it.requestBody.readAllBytes()
                     val path = it.requestURI.rawPath
                     val bytes = if (path == "/wow/dataset") {
                         WowJson.mapper.writeValueAsBytes(
@@ -82,6 +107,7 @@ class AnalyticsInsightsServerTest {
             }
             createContext("/view-store/capabilities") { exchange ->
                 exchange.use {
+                    it.requestBody.readAllBytes()
                     val bytes = """{"available":true,"audiences":{"personal":true,"shared":true,"system":false}}"""
                         .toByteArray()
                     it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
@@ -91,6 +117,8 @@ class AnalyticsInsightsServerTest {
             }
             start()
         }
+        return MockUpstream(server, executor)
+    }
 
     @Test
     fun `server should start with zero database beans and serve empty dataset directory fallback with ETag`() {
@@ -198,9 +226,8 @@ class AnalyticsInsightsServerTest {
 
     @Test
     fun `server should federate configured dataset upstreams and relay view-store capabilities`() {
-        val upstream = startMockUpstream()
-        try {
-            val baseUrl = "http://127.0.0.1:${upstream.address.port}"
+        startMockUpstream().use { upstream ->
+            val baseUrl = upstream.baseUrl
             startServer(
                 "wow.bff.datasets.prefix=/api/datasets",
                 "wow.bff.datasets.upstreams.catalog=$baseUrl",
@@ -253,8 +280,17 @@ class AnalyticsInsightsServerTest {
                         json["audiences"]["shared"].asBoolean().assert().isTrue()
                     }
             }
-        } finally {
-            upstream.stop(0)
         }
+    }
+
+    private object OwnEventLoops : BeanPostProcessor {
+        override fun postProcessBeforeInitialization(bean: Any, beanName: String): Any {
+            if (bean is ReactorResourceFactory) bean.isUseGlobalResources = false
+            return bean
+        }
+    }
+
+    private companion object {
+        val RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(30)
     }
 }

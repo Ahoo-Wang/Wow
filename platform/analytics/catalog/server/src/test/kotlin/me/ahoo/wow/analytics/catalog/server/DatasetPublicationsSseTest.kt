@@ -15,9 +15,12 @@ package me.ahoo.wow.analytics.catalog.server
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -26,6 +29,7 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationNotification
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
@@ -114,8 +118,8 @@ class DatasetPublicationsSseTest {
         sseResponse.headers().firstValue("Cache-Control").orElse("").assert().isEqualTo("no-cache")
         sseResponse.headers().firstValue("X-Accel-Buffering").orElse("").assert().isEqualTo("no")
         val connected = CompletableDeferred<Unit>()
-        kotlinx.coroutines.coroutineScope {
-            val sseData = async(kotlinx.coroutines.Dispatchers.IO) {
+        coroutineScope {
+            val sseData = async(Dispatchers.IO) {
                 sseResponse.body().use { lines ->
                     lines.iterator().asSequence()
                         .firstOrNull { line ->
@@ -127,14 +131,44 @@ class DatasetPublicationsSseTest {
                         ?.removePrefix("data:")?.trim()
                 }
             }
-            withTimeout(5.seconds) { connected.await() }
-            node.datasetCommand(datasetId, "retire-dataset", "{}", Who.EDITOR).assertOk()
-            val retiredJson = withTimeout(5.seconds) { sseData.await() }
-            retiredJson.assert().isNotNull()
-            retiredJson!!.assert()
-                .contains("\"name\":\"shop.sse_orders\"")
-                .contains("\"channel\":\"stable\"")
-                .contains("\"status\":\"RETIRED\"")
+            try {
+                withTimeout(WAIT_TIMEOUT) { connected.await() }
+                node.datasetCommand(datasetId, "retire-dataset", "{}", Who.EDITOR).assertOk()
+                val retiredJson = withTimeout(WAIT_TIMEOUT) { sseData.await() }
+                retiredJson.assert().isNotNull()
+                retiredJson!!.assert()
+                    .contains("\"name\":\"shop.sse_orders\"")
+                    .contains("\"channel\":\"stable\"")
+                    .contains("\"status\":\"RETIRED\"")
+            } finally {
+                if (!sseData.isCompleted) {
+                    sseResponse.body().close()
+                    sseData.cancel()
+                }
+            }
+        }
+    }
+
+    /**
+     * Subscribes on [Dispatchers.Default] before running blocking [action], then bounds only the post-command
+     * notification wait with [WAIT_TIMEOUT] so slow HTTP commands never starve or expire the collector.
+     */
+    private suspend fun awaitNotification(
+        predicate: (DatasetPublicationSignal) -> Boolean,
+        action: () -> Unit,
+    ): DatasetPublicationNotification = coroutineScope {
+        val subscribed = CompletableDeferred<Unit>()
+        val next = async(Dispatchers.Default) {
+            events.stream()
+                .onSubscription { subscribed.complete(Unit) }
+                .first(predicate)
+        }
+        try {
+            withTimeout(WAIT_TIMEOUT) { subscribed.await() }
+            action()
+            withTimeout(WAIT_TIMEOUT) { next.await() }.notification
+        } finally {
+            next.cancel()
         }
     }
 
@@ -142,46 +176,44 @@ class DatasetPublicationsSseTest {
     fun `sse publications events pushes minimal notification on publish, rollback and retire`() {
         runBlocking {
             val sourceId = registerSseOrdersSource()
-            val next = async(start = CoroutineStart.UNDISPATCHED) {
-                withTimeout(5.seconds) { events.stream().first { it.notification.name == "shop.sse_orders" } }
-            }
             val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "sse_orders")
             val def = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
                 """"columns":[{"name":"order_id","from":"o.order_id"},{"name":"amount","from":"o.amount"}]}"""
-            node.datasetCommand(
-                datasetId,
-                "draft-dataset",
-                """{"context":"shop","name":"sse_orders","definition":$def,"title":"SSE Orders"}""",
-                Who.EDITOR
-            ).assertOk()
-            node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
-            next.await().notification.assert().isEqualTo(
+            val published = awaitNotification({ it.notification.name == "shop.sse_orders" }) {
+                node.datasetCommand(
+                    datasetId,
+                    "draft-dataset",
+                    """{"context":"shop","name":"sse_orders","definition":$def,"title":"SSE Orders"}""",
+                    Who.EDITOR
+                ).assertOk()
+                node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+            }
+            published.assert().isEqualTo(
                 DatasetPublicationNotification("shop.sse_orders", "stable", 1, DatasetStatus.PUBLISHED),
             )
-            val canaryNext = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                withTimeout(5.seconds) {
-                    events.stream().first { it.notification.channel == "canary" && it.notification.catalogVersion == 2 }
-                }
-            }
             val defV2 = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
                 """"description":"Orders with KPIs","columns":[""" +
                 """{"name":"order_id","from":"o.order_id","group":"order","semantic":{"type":"REFERENCE","contextName":"shop","aggregateName":"order","tenantField":"tenant"}},""" +
                 """{"name":"amount","from":"o.amount","description":"Order total","group":"finance","exactNumber":true,"semantic":{"type":"MONEY","currency":"CNY","scale":2}}],""" +
                 """"metrics":[{"name":"gmv","kind":"SUM","field":"amount","title":"GMV","semantic":{"type":"MONEY","currency":"CNY","scale":2},"group":"revenue"}]}"""
-            node.datasetCommand(
-                datasetId,
-                "revise-dataset",
-                """{"definition":$defV2,"title":"SSE Orders v2"}""",
-                Who.EDITOR
-            ).assertOk()
-            node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
-            node.datasetCommand(
-                datasetId,
-                "promote-dataset-channel",
-                """{"channel":"canary","version":2}""",
-                Who.EDITOR
-            ).assertOk()
-            canaryNext.await().notification.assert().isEqualTo(
+            val canary = awaitNotification(
+                { it.notification.channel == "canary" && it.notification.catalogVersion == 2 },
+            ) {
+                node.datasetCommand(
+                    datasetId,
+                    "revise-dataset",
+                    """{"definition":$defV2,"title":"SSE Orders v2"}""",
+                    Who.EDITOR
+                ).assertOk()
+                node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+                node.datasetCommand(
+                    datasetId,
+                    "promote-dataset-channel",
+                    """{"channel":"canary","version":2}""",
+                    Who.EDITOR
+                ).assertOk()
+            }
+            canary.assert().isEqualTo(
                 DatasetPublicationNotification("shop.sse_orders", "canary", 2, DatasetStatus.PUBLISHED),
             )
             val feedResponse = node.get("/analytics-catalog/publications?channel=canary", Who.VIEWER)
@@ -225,12 +257,12 @@ class DatasetPublicationsSseTest {
             }
             try {
                 // Waiting for connected and keep-alive ensures the subscription and heartbeat loop are live.
-                val connectedFrame = withTimeout(5.seconds) { connected.await() }
+                val connectedFrame = withTimeout(WAIT_TIMEOUT) { connected.await() }
                 connectedFrame.retry().assert().isEqualTo(java.time.Duration.ofMillis(500))
-                withTimeout(5.seconds) { keepAlive.await() }
+                withTimeout(WAIT_TIMEOUT) { keepAlive.await() }
                 // Non-matching target should be filtered out before the subsequent matching target is delivered.
                 hub.notify(
-                    me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal(
+                    DatasetPublicationSignal(
                         notification = DatasetPublicationNotification("other.ds", "stable", 1, DatasetStatus.PUBLISHED),
                         targets = me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets(
                             apps = setOf("other-app")
@@ -239,14 +271,14 @@ class DatasetPublicationsSseTest {
                 )
                 // Matching target on canary channel should be delivered under '*' wildcard.
                 hub.notify(
-                    me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal(
+                    DatasetPublicationSignal(
                         notification = DatasetPublicationNotification("shop.ds", "canary", 3, DatasetStatus.PUBLISHED),
                         targets = me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets(
                             apps = setOf("eshop")
                         ),
                     ),
                 )
-                withTimeout(5.seconds) { publication.await() }
+                withTimeout(WAIT_TIMEOUT) { publication.await() }
             } finally {
                 job.cancelAndJoin()
             }
@@ -339,5 +371,9 @@ class DatasetPublicationsSseTest {
                 is me.ahoo.wow.query.schema.DeclarationValue.Set
                 ).assert().isTrue()
         }
+    }
+
+    private companion object {
+        val WAIT_TIMEOUT = 30.seconds
     }
 }
