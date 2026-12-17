@@ -14,12 +14,31 @@
 const DEFAULT_MAX_ERROR_CHARS = 1800;
 const MIN_SECTION_BODY_CHARS = 8;
 
+type WowToolErrorLocale = 'en' | 'zh-CN';
+type WowToolFailureKind = 'ok_false' | 'query_error' | 'prefill_rejected';
+
+const DEFAULT_QUERY_ERROR_HINT: Readonly<Record<WowToolErrorLocale, string>> = {
+  en: 'Check filter, sort, field names, or permissions; call view_inspect or catalog_discover to verify available fields before retrying.',
+  'zh-CN':
+    '请检查筛选条件、排序、字段名或权限配置，可先调用 view_inspect 或 catalog_discover 核对可用字段后重试。',
+};
+
+const DEFAULT_PREFILL_REJECTED_HINT: Readonly<
+  Record<WowToolErrorLocale, string>
+> = {
+  en: 'Call form_inspect to verify editable field paths, read-only/sensitive restrictions, and field constraints before retrying.',
+  'zh-CN':
+    '请先调用 form_inspect 核对可编辑字段路径、只读/敏感限制及字段约束后重试。',
+};
+
 /**
  * Options controlling bounded formatting in {@link formatWowToolError}.
  */
 export interface FormatWowToolErrorOptions {
   /** Maximum character length of the formatted summary; defaults to `1800`. */
   readonly maxChars?: number;
+  /** Locale for fallback messages and default self-correcting hints; defaults to `'en'`. */
+  readonly locale?: 'en' | 'zh-CN';
 }
 
 /**
@@ -51,9 +70,13 @@ function readNonEmptyString(value: unknown): string | undefined {
 
 function truncateChars(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
-  return maxChars <= 1
-    ? text.slice(0, maxChars)
-    : `${text.slice(0, maxChars - 1)}…`;
+  if (maxChars <= 1) return text.slice(0, maxChars);
+  let cut = maxChars - 1;
+  const lastCodeUnit = text.charCodeAt(cut - 1);
+  if (cut > 1 && lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
+    cut -= 1;
+  }
+  return `${text.slice(0, cut)}…`;
 }
 
 function pushUnique(target: string[], candidate: string | undefined): void {
@@ -103,10 +126,10 @@ function formatStructuredEntry(entry: unknown): string | undefined {
   return stringifyCompact(entry);
 }
 
-function collectRejected(record: Record<string, unknown>): readonly string[] {
-  if (!Array.isArray(record.rejected)) return [];
+function collectStructuredEntries(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
   const items: string[] = [];
-  for (const entry of record.rejected) {
+  for (const entry of value) {
     pushUnique(items, formatStructuredEntry(entry));
   }
   return items;
@@ -141,6 +164,28 @@ function collectIssues(record: Record<string, unknown>): readonly string[] {
     }
   }
   return items;
+}
+
+function formatDetails(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') return readNonEmptyString(value);
+  if (Array.isArray(value)) {
+    return value.length > 0 ? stringifyCompact(value) : undefined;
+  }
+  if (isRecord(value)) {
+    const remaining: Record<string, unknown> = {};
+    let count = 0;
+    for (const [key, entry] of Object.entries(value)) {
+      if ((key === 'issues' || key === 'violations') && Array.isArray(entry)) {
+        continue;
+      }
+      if (entry === undefined) continue;
+      remaining[key] = entry;
+      count += 1;
+    }
+    return count > 0 ? stringifyCompact(remaining) : undefined;
+  }
+  return stringifyCompact(value);
 }
 
 function collectHints(record: Record<string, unknown>): readonly string[] {
@@ -179,6 +224,15 @@ function isPrefillAllRejected(record: Record<string, unknown>): boolean {
   );
 }
 
+function detectFailureKind(
+  record: Record<string, unknown>,
+): WowToolFailureKind {
+  if (record.ok === false) return 'ok_false';
+  if (record.queryStatus === 'error') return 'query_error';
+  if (isPrefillAllRejected(record)) return 'prefill_rejected';
+  return 'ok_false';
+}
+
 function isInspectToolName(toolName: string): boolean {
   return (
     toolName === 'view_inspect' ||
@@ -187,9 +241,23 @@ function isInspectToolName(toolName: string): boolean {
   );
 }
 
+function defaultFailureMessage(locale: WowToolErrorLocale): string {
+  return locale === 'zh-CN' ? '工具执行失败。' : 'Tool execution failed.';
+}
+
+function extractNestedErrorMessage(error: unknown): string | undefined {
+  const direct = readNonEmptyString(error);
+  if (direct !== undefined) return direct;
+  return isRecord(error) ? readNonEmptyString(error.message) : undefined;
+}
+
 function extractFailureCode(record: Record<string, unknown>): string {
   const explicit = readNonEmptyString(record.code);
   if (explicit !== undefined) return explicit;
+  if (isRecord(record.error)) {
+    const nestedCode = readNonEmptyString(record.error.code);
+    if (nestedCode !== undefined) return nestedCode;
+  }
   if (record.queryStatus === 'error') {
     const queryErrCode =
       readNonEmptyString(record.queryError) ??
@@ -204,9 +272,14 @@ function extractFailureCode(record: Record<string, unknown>): string {
   return readNonEmptyString(record.blockedBy) ?? 'failed';
 }
 
-function extractFailureMessage(record: Record<string, unknown>): string {
+function extractFailureMessage(
+  record: Record<string, unknown>,
+  locale: WowToolErrorLocale,
+): string {
   const direct =
-    readNonEmptyString(record.message) ?? readNonEmptyString(record.reason);
+    readNonEmptyString(record.message) ??
+    readNonEmptyString(record.reason) ??
+    extractNestedErrorMessage(record.error);
   if (direct !== undefined) return direct;
   if (record.queryStatus === 'error') {
     if (isRecord(record.queryError)) {
@@ -219,7 +292,9 @@ function extractFailureMessage(record: Record<string, unknown>): string {
         if (text !== undefined) return text;
       }
     }
-    return 'Query execution ended with status "error".';
+    return locale === 'zh-CN'
+      ? '查询执行失败（queryStatus: error）。'
+      : 'Query execution ended with status "error".';
   }
   if (Array.isArray(record.rejected) && record.rejected.length > 0) {
     if (Array.isArray(record.warnings)) {
@@ -228,14 +303,17 @@ function extractFailureMessage(record: Record<string, unknown>): string {
         if (text !== undefined) return text;
       }
     }
-    return `Rejected ${record.rejected.length} field(s).`;
+    return locale === 'zh-CN'
+      ? `表单预填被拒绝（共 ${record.rejected.length} 个字段）。`
+      : `Rejected ${record.rejected.length} field(s).`;
   }
-  return 'Tool execution failed.';
+  return defaultFailureMessage(locale);
 }
 
 interface FormattedPart {
   readonly prefix: string;
   readonly body: string;
+  readonly weight: number;
 }
 
 function waterFillParts(
@@ -267,13 +345,31 @@ function waterFillParts(
   let pending = active.map((_, index) => index);
 
   while (pending.length > 0) {
-    const share = Math.floor(remaining / pending.length);
-    const fitting = pending.filter(index => active[index].body.length <= share);
+    const totalWeight = pending.reduce(
+      (sum, index) => sum + active[index].weight,
+      0,
+    );
+    const fitting = pending.filter(index => {
+      const share = Math.floor(
+        (remaining * active[index].weight) / totalWeight,
+      );
+      return active[index].body.length <= share;
+    });
     if (fitting.length === 0) {
-      const extra = remaining - share * pending.length;
-      pending.forEach((index, pos) => {
-        allocations[index] = share + (pos < extra ? 1 : 0);
-      });
+      let distributed = 0;
+      for (const index of pending) {
+        const share = Math.floor(
+          (remaining * active[index].weight) / totalWeight,
+        );
+        allocations[index] = share;
+        distributed += share;
+      }
+      let extra = remaining - distributed;
+      for (const index of pending) {
+        if (extra <= 0) break;
+        allocations[index] += 1;
+        extra -= 1;
+      }
       break;
     }
     for (const index of fitting) {
@@ -294,9 +390,9 @@ function waterFillParts(
 
 /**
  * Formats a structured Wow tool failure payload into a bounded single-line
- * summary (`[code] summary | rejected: ... | issues: ... | hints: ...`) using
- * water-filling truncation so short diagnostic sections are preserved alongside
- * verbose ones.
+ * summary (`[code] summary | rejected: ... | issues: ... | scopeFilterIssues: ... | hints: ... | details: ...`)
+ * using weighted water-filling truncation so short diagnostic sections are
+ * preserved alongside verbose ones.
  */
 export function formatWowToolError(
   output: unknown,
@@ -305,40 +401,81 @@ export function formatWowToolError(
   const rawMax = options?.maxChars ?? DEFAULT_MAX_ERROR_CHARS;
   if (!Number.isFinite(rawMax) || rawMax <= 0) return '';
   const maxChars = Math.floor(rawMax);
+  const locale: WowToolErrorLocale = options?.locale ?? 'en';
+  const fallback = defaultFailureMessage(locale);
 
   if (typeof output === 'string') {
-    return truncateChars(output.trim() || 'Tool execution failed.', maxChars);
+    return truncateChars(output.trim() || fallback, maxChars);
   }
   if (output instanceof Error) {
     return truncateChars(
-      output.message.trim() || output.name || 'Tool execution failed.',
+      output.message.trim() || output.name || fallback,
       maxChars,
     );
   }
   if (!isRecord(output)) {
     return truncateChars(
       output === null || output === undefined
-        ? 'Tool execution failed.'
+        ? fallback
         : stringifyCompact(output),
       maxChars,
     );
   }
 
+  const failureKind = detectFailureKind(output);
   const code = extractFailureCode(output);
-  const summary = extractFailureMessage(output);
-  const parts: FormattedPart[] = [{ prefix: '', body: `[${code}] ${summary}` }];
+  const summary = extractFailureMessage(output, locale);
+  const parts: FormattedPart[] = [
+    { prefix: '', body: `[${code}] ${summary}`, weight: 35 },
+  ];
 
-  const rejected = collectRejected(output);
+  const rejected = collectStructuredEntries(output.rejected);
   if (rejected.length > 0) {
-    parts.push({ prefix: ' | rejected: ', body: rejected.join('; ') });
+    parts.push({
+      prefix: ' | rejected: ',
+      body: rejected.join('; '),
+      weight: 40,
+    });
   }
   const issues = collectIssues(output);
   if (issues.length > 0) {
-    parts.push({ prefix: ' | issues: ', body: issues.join('; ') });
+    parts.push({
+      prefix: ' | issues: ',
+      body: issues.join('; '),
+      weight: 35,
+    });
   }
-  const hints = collectHints(output);
+  const scopeFilterIssues = collectStructuredEntries(output.scopeFilterIssues);
+  if (scopeFilterIssues.length > 0) {
+    parts.push({
+      prefix: ' | scopeFilterIssues: ',
+      body: scopeFilterIssues.join('; '),
+      weight: 20,
+    });
+  }
+  const explicitHints = collectHints(output);
+  const hints =
+    explicitHints.length > 0
+      ? explicitHints
+      : failureKind === 'query_error'
+        ? [DEFAULT_QUERY_ERROR_HINT[locale]]
+        : failureKind === 'prefill_rejected'
+          ? [DEFAULT_PREFILL_REJECTED_HINT[locale]]
+          : [];
   if (hints.length > 0) {
-    parts.push({ prefix: ' | hints: ', body: hints.join('; ') });
+    parts.push({
+      prefix: ' | hints: ',
+      body: hints.join('; '),
+      weight: 30,
+    });
+  }
+  const details = formatDetails(output.details);
+  if (details !== undefined) {
+    parts.push({
+      prefix: ' | details: ',
+      body: details,
+      weight: 15,
+    });
   }
 
   return waterFillParts(parts, maxChars);

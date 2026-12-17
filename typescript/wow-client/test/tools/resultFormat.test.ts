@@ -126,7 +126,7 @@ describe('inspectWowToolResult', () => {
     if (!objectQueryError.ok) {
       expect(objectQueryError.code).toBe('backend_down');
       expect(objectQueryError.summary).toBe(
-        '[backend_down] Query backend offline',
+        '[backend_down] Query backend offline | hints: Check filter, sort, field names, or permissions; call view_inspect or catalog_discover to verify available fields before retrying.',
       );
     }
   });
@@ -317,7 +317,8 @@ describe('formatWowToolError', () => {
     expect(bareQueryErr).toEqual({
       ok: false,
       code: 'query_error',
-      summary: '[query_error] Query execution ended with status "error".',
+      summary:
+        '[query_error] Query execution ended with status "error". | hints: Check filter, sort, field names, or permissions; call view_inspect or catalog_discover to verify available fields before retrying.',
     });
 
     // queryStatus="error" with object queryError lacking code and message
@@ -330,7 +331,8 @@ describe('formatWowToolError', () => {
     expect(objNoCode).toEqual({
       ok: false,
       code: 'query_error',
-      summary: '[query_error] Query fell back to warning message',
+      summary:
+        '[query_error] Query fell back to warning message | hints: Check filter, sort, field names, or permissions; call view_inspect or catalog_discover to verify available fields before retrying.',
     });
 
     // form_prefill all-rejected with warnings taking precedence as summary
@@ -344,7 +346,7 @@ describe('formatWowToolError', () => {
       ok: false,
       code: 'prefill_rejected',
       summary:
-        '[prefill_rejected] All prefill fields were rejected. | rejected: status',
+        '[prefill_rejected] All prefill fields were rejected. | rejected: status | hints: Call form_inspect to verify editable field paths, read-only/sensitive restrictions, and field constraints before retrying.',
     });
 
     // Bare { ok: false } without code or message
@@ -403,5 +405,204 @@ describe('formatWowToolError', () => {
     expect(twoLong).toContain('[err]');
     expect(twoLong).toContain(' | issues: ');
     expect(twoLong).not.toContain(' | hints: ');
+  });
+
+  it('extracts scopeFilterIssues and low-weight structured details while skipping empty or duplicated details', () => {
+    const formatted = formatWowToolError({
+      ok: false,
+      code: 'invalid_scope',
+      message: 'Scope filter rejected.',
+      issues: [{ path: 'filter.status', message: 'Invalid enum' }],
+      scopeFilterIssues: [
+        {
+          path: 'scope.tenantId',
+          code: 'forbidden_scope',
+          message: 'Tenant override not allowed',
+        },
+        {
+          path: 'scope.tenantId',
+          code: 'forbidden_scope',
+          message: 'Tenant override not allowed',
+        },
+        '   ',
+      ],
+      details: {
+        issues: [{ path: 'filter.status', message: 'Invalid enum' }],
+        violations: [{ path: 'filter.op', message: 'Unsupported op' }],
+        status: 403,
+        ignored: undefined,
+      },
+      hints: ['Remove tenantId from scope filter.'],
+    });
+
+    expect(formatted).toBe(
+      '[invalid_scope] Scope filter rejected. | issues: filter.status: Invalid enum; filter.op: Unsupported op | scopeFilterIssues: scope.tenantId (forbidden_scope): Tenant override not allowed | hints: Remove tenantId from scope filter. | details: {"status":403}',
+    );
+
+    // Empty objects, arrays, whitespace strings, and undefined-only objects are skipped
+    expect(
+      formatWowToolError({ ok: false, code: 'err', message: 'm', details: {} }),
+    ).toBe('[err] m');
+    expect(
+      formatWowToolError({ ok: false, code: 'err', message: 'm', details: [] }),
+    ).toBe('[err] m');
+    expect(
+      formatWowToolError({
+        ok: false,
+        code: 'err',
+        message: 'm',
+        details: '   ',
+      }),
+    ).toBe('[err] m');
+    expect(
+      formatWowToolError({
+        ok: false,
+        code: 'err',
+        message: 'm',
+        details: { onlyUndef: undefined },
+      }),
+    ).toBe('[err] m');
+
+    // Non-empty string, array, and primitive details are formatted compactly
+    expect(
+      formatWowToolError({
+        ok: false,
+        code: 'err',
+        message: 'm',
+        details: '  extra context  ',
+      }),
+    ).toBe('[err] m | details: extra context');
+    expect(
+      formatWowToolError({
+        ok: false,
+        code: 'err',
+        message: 'm',
+        details: ['a', 'b'],
+      }),
+    ).toBe('[err] m | details: ["a","b"]');
+    expect(
+      formatWowToolError({
+        ok: false,
+        code: 'err',
+        message: 'm',
+        details: 503,
+      }),
+    ).toBe('[err] m | details: 503');
+  });
+
+  it('localizes fallback summaries and default self-correcting hints for en and zh-CN', () => {
+    // Generic / soft failure fallbacks
+    expect(formatWowToolError({ ok: false }, { locale: 'zh-CN' })).toBe(
+      '[failed] 工具执行失败。',
+    );
+    expect(formatWowToolError('   ', { locale: 'zh-CN' })).toBe(
+      '工具执行失败。',
+    );
+    expect(formatWowToolError(null, { locale: 'zh-CN' })).toBe(
+      '工具执行失败。',
+    );
+    expect(
+      formatWowToolError(Object.assign(new Error(''), { name: '' }), {
+        locale: 'zh-CN',
+      }),
+    ).toBe('工具执行失败。');
+
+    // queryStatus="error" in zh-CN via inspectWowToolResult
+    const zhQuery = inspectWowToolResult(
+      'view_query',
+      { ok: true, queryStatus: 'error' },
+      { locale: 'zh-CN' },
+    );
+    expect(zhQuery).toEqual({
+      ok: false,
+      code: 'query_error',
+      summary:
+        '[query_error] 查询执行失败（queryStatus: error）。 | hints: 请检查筛选条件、排序、字段名或权限配置，可先调用 view_inspect 或 catalog_discover 核对可用字段后重试。',
+    });
+
+    // form_prefill all-rejected in zh-CN via inspectWowToolResult
+    const zhPrefill = inspectWowToolResult(
+      'form_prefill',
+      {
+        ok: true,
+        applied: [],
+        rejected: [{ path: 'email', reason: 'read_only', message: '只读字段' }],
+      },
+      { locale: 'zh-CN' },
+    );
+    expect(zhPrefill).toEqual({
+      ok: false,
+      code: 'prefill_rejected',
+      summary:
+        '[prefill_rejected] 表单预填被拒绝（共 1 个字段）。 | rejected: email (read_only): 只读字段 | hints: 请先调用 form_inspect 核对可编辑字段路径、只读/敏感限制及字段约束后重试。',
+    });
+
+    // Explicit hints suppress default self-correcting hints
+    const explicitQuery = inspectWowToolResult(
+      'view_query',
+      {
+        ok: true,
+        queryStatus: 'error',
+        hints: ['Use narrower time range.'],
+      },
+      { locale: 'zh-CN' },
+    );
+    expect(explicitQuery).toEqual({
+      ok: false,
+      code: 'query_error',
+      summary:
+        '[query_error] 查询执行失败（queryStatus: error）。 | hints: Use narrower time range.',
+    });
+
+    // Nested error object and string error extraction
+    expect(
+      formatWowToolError({
+        ok: false,
+        error: { code: 'nested_code', message: 'Nested error message' },
+      }),
+    ).toBe('[nested_code] Nested error message');
+    expect(
+      formatWowToolError({
+        ok: false,
+        error: 'Plain string nested error',
+      }),
+    ).toBe('[failed] Plain string nested error');
+    expect(
+      formatWowToolError({
+        ok: false,
+        error: {},
+      }),
+    ).toBe('[failed] Tool execution failed.');
+
+    // Direct formatWowToolError call on record without ok: false or soft failure markers
+    expect(formatWowToolError({ message: 'Direct error' })).toBe(
+      '[failed] Direct error',
+    );
+  });
+
+  it('allocates proportional weighted budgets across sections and preserves UTF-16 surrogate pairs on truncation', () => {
+    const formatted = formatWowToolError(
+      {
+        ok: false,
+        code: 'validation_failed',
+        message: 'Summary text',
+        issues: ['I'.repeat(500)],
+        scopeFilterIssues: ['S'.repeat(500)],
+        hints: ['H'.repeat(500)],
+        details: { blob: 'D'.repeat(500) },
+      },
+      { maxChars: 240 },
+    );
+    expect(formatted.length).toBeLessThanOrEqual(240);
+    const issuesPart = formatted.match(/\| issues: ([^|]+)/)?.[1]?.trim() ?? '';
+    const detailsPart =
+      formatted.match(/\| details: ([^|]+)/)?.[1]?.trim() ?? '';
+    expect(issuesPart.length).toBeGreaterThan(detailsPart.length);
+
+    // Surrogate pair boundary truncation never leaves a lone high surrogate
+    const emojiText = 'A😀B😀C';
+    const truncated = formatWowToolError(emojiText, { maxChars: 3 });
+    expect(truncated).toBe('A…');
+    expect(truncated.length).toBeLessThanOrEqual(3);
   });
 });
