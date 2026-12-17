@@ -195,7 +195,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `relayed` | 是否由转发节点为调用方请求写入，只有那个节点的转发会设置它：目标的接收端对这样的内部命令（`@InternalCommand`）记录，按它没有的命令类型回答，即 `wow.command.unhandled`，在读取命令体之前按 `type` 判定：这是命令主题上对应它的公开端口对没有路由的路径给出的 `404`。对其他命令，它在准入调用方之后、读取命令体之前询问它自己的命令授权器：调用方照 `caller` 所写，并被告知是调用服务为之担保的（`CommandAction.vouched`，打开 `wow.cosec.authorizer.enabled` 时 CoSec 的授权器拒绝这样的调用方），所在的租户和作用域是它的准入决定的；拒绝以授权器自己的码和文字回答。生产者设置它时也这样处理；没有它的记录，或不带 `caller` 的记录，在那里不授权。携带其他服务身份（`caller.service = true`，非提供服务自己的 `service:<name>`）的非转发记录，改为在读取命令体之前按提供服务的 `wow.callers.<service>.commands` 检查，未允许的命令（包括 `@InternalCommand` 与未列出的 `wow.*` 系统命令）以 `wow.call.command-forbidden` 拒绝，与内部端口一致。授权器出错时只让这个请求失败：`FAILED`，存储不可用时为 `wow.storage.unavailable`，和在端口上一样；其他失败为 `wow.command.failed`，而端口把它当作意外错误回答，即不带 Wow 码的 500（或应用自己的映射）；不会因此重试、暂停或停放任何东西。计划止于 `ACCEPTED` 的转发请求，在授权器出错期间不会执行，并留下一行 WARN，和被拒绝时一样。只有订阅自己为 `wow.commands` 设置的单次尝试超时（如果设置了）会因授权器而重试并停放一个条目，针对卡住的授权器；节点停止时，条目留待再次投递。一条请求已答复 `FAILED` 的记录被再次投递时，会再次询问授权器，并可能提交；该聚合在主题上的下一条命令要等到接收端的检查点越过失败的那一条，所以它不会排在主题上之后的命令后面被再次决定，而经其他途径到达该聚合的提交不受约束。服务自己的记录（按主题路由的命令、saga 的、账本的）不论带什么调用方都为 `false`，生产者省略时也为 `false`。为 `null` 时记录无法解码，让它的聚合停放（[读取其他上下文的事件流](../operate/kafka#reading-other-contexts-streams)）。 |
 | `assigned` | 是否由准入为一个没有指定 ID 的创建命令选定了 ID：同一请求的另一次尝试可能拿到了另一个 ID，所以在另一个聚合上找到这个请求已提交时，回答它是这个请求的创建，而不是在那里复用了请求 ID（`wow.command.request-id-reused`）。只有准入会设置它，调用方发送的内容都不会。生产者设置了它时，对一个已在另一个聚合上提交的请求，只有调用方能触及那个聚合，才以那次提交回答，与每次重试相同。其他命令以及生产者省略时为 `false`。`null` 使记录无法解码，会停放它的聚合（[读取其他上下文的流](../operate/kafka#reading-other-contexts-streams)）。 |
 
-主题的分区就是目标上下文的日志分配给 `ref` 的那个分区，所以主题的分区数与那份日志相同。不是 Wow 节点的生产者要在记录上自己设置分区，因为 Kafka 自带的分区器会选另一个：对 UTF-8 文本 `context.aggregate/tenant/id` 取 64 位 FNV-1a 哈希（偏移基数 `0xcbf29ce484222325`，质数 `0x100000001b3`），再用 MurmurHash3 的 64 位混合函数 `fmix64` 收尾（`h ^= h >>> 33; h *= 0xff51afd7ed558ccd; h ^= h >>> 33; h *= 0xc4ceb9fe1a85ec53; h ^= h >>> 33`），然后取它的低位 `h & (partitions - 1)`（等价于 `(h & 4095) % partitions`，分区数是整除 4,096 的 2 的幂；例如 `example.cart/tenant/id-1` 落到槽位 `326`，64 分区中的第 `6` 分区）。这个哈希是日志存储格式的一部分，各版本之间不会改变。等待计划不随命令传递；未结束的等待的等待上下文放在 `transport` 里：
+主题的分区就是目标上下文的日志分配给 `ref` 的那个分区，所以主题的分区数与那份日志相同。不是 Wow 节点的生产者要在记录上自己设置分区，因为 Kafka 自带的分区器会选另一个；哈希算法、常量与跨语言黄金测试向量见[分区](#partitioning)。这个哈希是日志存储格式的一部分，各版本之间不会改变。等待计划不随命令传递；未结束的等待的等待上下文放在 `transport` 里：
 
 <!-- sample: core/runtime/src/test/resources/protocols/command.json -->
 
@@ -461,6 +461,303 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `schedules` | 它保持的定时，每条规则按它的键。 |
 
 `snapshot` 查询模型把它们作为系统字段读取，并展开为：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`access`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`schedules` 和 `state`；`schemaFingerprint` 和 `stateRevision` 不在其中。
+
+## 分区 {#partitioning}
+
+分区哈希是存储与线上格式的一部分（`me.ahoo.wow.spi.log.Partitioner`）：每个节点、第三方存储后端与非 JVM 生产者都必须对同一键算出完全相同的槽位和分区，各版本之间不会改变。
+
+- **键文本**：各字段按原始 UTF-8 拼接，不做 `AggregateRef` 的百分号转义：
+  - 聚合分区：`context.aggregate/tenant/id`
+  - 请求分区（无指定 ID 的创建与请求查询）：`context.aggregate/tenant?requestId`
+- **哈希与混合**：对键的 UTF-8 字节序列计算 64 位无符号 FNV-1a（偏移基数 `0xcbf29ce484222325`，质数 `0x100000001b3`，64 位回绕乘法），再以 MurmurHash3 的 64 位混合函数 `fmix64` 收尾（`h ^= h >>> 33; h *= 0xff51afd7ed558ccd; h ^= h >>> 33; h *= 0xc4ceb9fe1a85ec53; h ^= h >>> 33`，逻辑右移与 64 位回绕乘法）。
+- **槽位与分区**：`slot = h & 4095`（共 `4096` 个固定槽位；JVM 上的 `Math.floorMod(signedH, 4096)` 与无符号 `unsignedH & 0xFFF` 逐位等价），`partition = slot % partitions`（等价于 `h & (partitions - 1)`）。合法分区数是整除 `4096` 的 2 的幂（`1, 2, 4, …, 4096`），因此分区数翻倍时，每个分区 `p` 只拆分为 `p` 和 `p + P`。
+
+非 JVM 实现（如 Rust、Go 或 TypeScript 存储后端与生产者）可直接用 `PartitionerTest` 锁定的黄金测试向量做逐位一致性校验：
+
+<!-- sample: core/spi/src/test/resources/protocols/partitioner-golden.json -->
+
+```json
+{
+  "slots": 4096,
+  "fnv1a64": {
+    "offsetBasis": "0xcbf29ce484222325",
+    "prime": "0x100000001b3"
+  },
+  "fmix64": {
+    "shift": 33,
+    "mul1": "0xff51afd7ed558ccd",
+    "mul2": "0xc4ceb9fe1a85ec53"
+  },
+  "raw": [
+    {
+      "text": "",
+      "fnv1a64": "0xcbf29ce484222325",
+      "mixed": "0xefd01f60ba992926",
+      "slot": 2342
+    },
+    {
+      "text": "a",
+      "fnv1a64": "0xaf63dc4c8601ec8c",
+      "mixed": "0x82a2a958a9bece5b",
+      "slot": 3675
+    },
+    {
+      "text": "foobar",
+      "fnv1a64": "0x85944171f73967e8",
+      "mixed": "0x2c22194922d1672b",
+      "slot": 1835
+    },
+    {
+      "text": "example.cart//id-1",
+      "fnv1a64": "0xe7bca5c568bf6ac2",
+      "mixed": "0x35a109321e04e2fb",
+      "slot": 763
+    }
+  ],
+  "aggregates": [
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "id": "id-1",
+      "key": "example.cart/tenant/id-1",
+      "fnv1a64": "0x122c4afdb049964a",
+      "mixed": "0x94f3d1e6861f2146",
+      "slot": 326,
+      "p2": 0,
+      "p8": 6,
+      "p32": 6,
+      "p64": 6
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "(0)",
+      "id": "id-1",
+      "key": "example.cart/(0)/id-1",
+      "fnv1a64": "0x289c94d0553c790f",
+      "mixed": "0xe68a3c07bde91e0a",
+      "slot": 3594,
+      "p2": 0,
+      "p8": 2,
+      "p32": 10,
+      "p64": 10
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "a/b",
+      "id": "c",
+      "key": "example.cart/a/b/c",
+      "fnv1a64": "0x4ec56e178ea5f164",
+      "mixed": "0xdd0dda8d0ef75f05",
+      "slot": 3845,
+      "p2": 1,
+      "p8": 5,
+      "p32": 5,
+      "p64": 5
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "a",
+      "id": "b/c",
+      "key": "example.cart/a/b/c",
+      "fnv1a64": "0x4ec56e178ea5f164",
+      "mixed": "0xdd0dda8d0ef75f05",
+      "slot": 3845,
+      "p2": 1,
+      "p8": 5,
+      "p32": 5,
+      "p64": 5
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "t",
+      "id": "50%",
+      "key": "example.cart/t/50%",
+      "fnv1a64": "0x132af664d9eb7263",
+      "mixed": "0x435135f5355ca39c",
+      "slot": 924,
+      "p2": 0,
+      "p8": 4,
+      "p32": 28,
+      "p64": 28
+    },
+    {
+      "context": "c",
+      "aggregate": "a",
+      "tenant": "t",
+      "id": "a",
+      "key": "c.a/t/a",
+      "fnv1a64": "0x75dcd9efe7acd8b8",
+      "mixed": "0x8fc00521779e0de9",
+      "slot": 3561,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 41
+    },
+    {
+      "context": "c",
+      "aggregate": "a",
+      "tenant": "t",
+      "id": "A",
+      "key": "c.a/t/A",
+      "fnv1a64": "0x75dcb9efe7aca258",
+      "mixed": "0x3e83f2eac8c53fbe",
+      "slot": 4030,
+      "p2": 0,
+      "p8": 6,
+      "p32": 30,
+      "p64": 62
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "café",
+      "id": "straße",
+      "key": "shop.order/café/straße",
+      "fnv1a64": "0xd5b617a84304296a",
+      "mixed": "0x610dc3d2350729cb",
+      "slot": 2507,
+      "p2": 1,
+      "p8": 3,
+      "p32": 11,
+      "p64": 11
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "租户",
+      "id": "订单-1",
+      "key": "shop.order/租户/订单-1",
+      "fnv1a64": "0x7a6af700141ed6d0",
+      "mixed": "0xdc05b62acf7d4a89",
+      "slot": 2697,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 9
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "tenant",
+      "id": "😀-1",
+      "key": "shop.order/tenant/😀-1",
+      "fnv1a64": "0x088c94e9de146d22",
+      "mixed": "0x53f9711db74cc3f2",
+      "slot": 1010,
+      "p2": 0,
+      "p8": 2,
+      "p32": 18,
+      "p64": 50
+    }
+  ],
+  "requests": [
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "requestId": "request-1",
+      "key": "example.cart/tenant?request-1",
+      "fnv1a64": "0xf761ee974949543c",
+      "mixed": "0xc2adafe9bbc998ab",
+      "slot": 2219,
+      "p2": 1,
+      "p8": 3,
+      "p32": 11,
+      "p64": 43
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "tenant",
+      "requestId": "request-2",
+      "key": "example.cart/tenant?request-2",
+      "fnv1a64": "0xf761f19749495955",
+      "mixed": "0x3dfd1868cbfe63e2",
+      "slot": 994,
+      "p2": 0,
+      "p8": 2,
+      "p32": 2,
+      "p64": 34
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "other",
+      "requestId": "request-1",
+      "key": "example.cart/other?request-1",
+      "fnv1a64": "0xaabbf91580855a12",
+      "mixed": "0x35f45192212fec81",
+      "slot": 3201,
+      "p2": 1,
+      "p8": 1,
+      "p32": 1,
+      "p64": 1
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "(0)",
+      "requestId": "request-1",
+      "key": "example.cart/(0)?request-1",
+      "fnv1a64": "0x767a27320458364b",
+      "mixed": "0x2b2b2b6da06b3069",
+      "slot": 105,
+      "p2": 1,
+      "p8": 1,
+      "p32": 9,
+      "p64": 41
+    },
+    {
+      "context": "example",
+      "aggregate": "cart",
+      "tenant": "",
+      "requestId": "request-1",
+      "key": "example.cart/?request-1",
+      "fnv1a64": "0x1dc7bc85267a7c54",
+      "mixed": "0x01c09d057f1ef568",
+      "slot": 1384,
+      "p2": 0,
+      "p8": 0,
+      "p32": 8,
+      "p64": 40
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "租户",
+      "requestId": "请求-1",
+      "key": "shop.order/租户?请求-1",
+      "fnv1a64": "0xd514417337a2f7fe",
+      "mixed": "0xdff4d98dc266024f",
+      "slot": 591,
+      "p2": 1,
+      "p8": 7,
+      "p32": 15,
+      "p64": 15
+    },
+    {
+      "context": "shop",
+      "aggregate": "order",
+      "tenant": "tenant",
+      "requestId": "😀-req",
+      "key": "shop.order/tenant?😀-req",
+      "fnv1a64": "0x6f50da9469a1f06d",
+      "mixed": "0x75a79c00672e89aa",
+      "slot": 2474,
+      "p2": 0,
+      "p8": 2,
+      "p32": 10,
+      "p64": 42
+    }
+  ]
+}
+```
 
 ## 格式版本 {#format-versions}
 
