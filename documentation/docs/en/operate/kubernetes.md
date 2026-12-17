@@ -748,3 +748,31 @@ dependencies:
 ```
 
 The schema accepts the umbrella's `global` values, which the chart does not read.
+
+## Container image {#container-image}
+
+`./gradlew :<server>:generateWowDockerfile`, which `assemble` runs, writes a multi-stage non-root JVM `Dockerfile` into `build/wow/docker/Dockerfile` from facts the build and chart values already hold:
+
+- the service name from `generateWowHelmValues`;
+- the Gradle distribution and launcher name (`application.applicationName` when the `application` plugin is applied, else `project.name`);
+- `EXPOSE <http> <internal>` derived from `ports.http` and `ports.internal` in `wow { kubernetes { values } }` in file order (falling back to the chart defaults `8080` and `9093`);
+- a numeric non-root user (`10001`), `STOPSIGNAL SIGTERM`, and `ENV JAVA_OPTS="-XX:+ExitOnOutOfMemoryError"`.
+
+Override any value in `wow { docker { … } }` (or override the base image at build time with `--build-arg BASE_IMAGE=...`):
+
+```kotlin
+wow {
+    docker {
+        baseImage = "eclipse-temurin:25-jre-noble"
+        httpPort = 8083
+        internalPort = 9093
+    }
+}
+```
+
+Build the image from the service module directory after `./gradlew :<server>:installDist`:
+
+```bash
+./gradlew :<server>:installDist :<server>:generateWowDockerfile
+docker build -f build/wow/docker/Dockerfile -t <service>:local .
+```

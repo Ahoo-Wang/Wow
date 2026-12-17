@@ -748,3 +748,31 @@ dependencies:
 ```
 
 schema 接受总 chart 的 `global` values，本 chart 不读取它们。
+
+## 容器镜像 {#container-image}
+
+`./gradlew :<server>:generateWowDockerfile`（属于 `assemble`）根据构建和 chart values 已经持有的事实，把多阶段非 root JVM 的 `Dockerfile` 写到 `build/wow/docker/Dockerfile`：
+
+- 来自 `generateWowHelmValues` 的服务名；
+- Gradle 分发包与启动脚本名（应用了 `application` 插件时取 `application.applicationName`，否则取 `project.name`）；
+- 按 `wow { kubernetes { values } }` 文件顺序推导出的 `EXPOSE <http> <internal>`（读取 `ports.http` 与 `ports.internal`，缺省回退到 chart 默认值 `8080` 和 `9093`）；
+- 数字非 root 用户（`10001`）、`STOPSIGNAL SIGTERM` 以及 `ENV JAVA_OPTS="-XX:+ExitOnOutOfMemoryError"`。
+
+可在 `wow { docker { … } }` 中覆写任意项（也可在构建镜像时通过 `--build-arg BASE_IMAGE=...` 覆写基础镜像）：
+
+```kotlin
+wow {
+    docker {
+        baseImage = "eclipse-temurin:25-jre-noble"
+        httpPort = 8083
+        internalPort = 9093
+    }
+}
+```
+
+在 `./gradlew :<server>:installDist` 之后，于服务模块目录下构建镜像：
+
+```bash
+./gradlew :<server>:installDist :<server>:generateWowDockerfile
+docker build -f build/wow/docker/Dockerfile -t <service>:local .
+```

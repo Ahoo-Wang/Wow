@@ -87,6 +87,9 @@ class WowPlugin : Plugin<Project> {
 
         /** The service module's task that renders its Kubernetes manifests from the chart ([GenerateKubernetes]). */
         internal const val KUBERNETES_TASK = "generateWowKubernetes"
+
+        /** The service module's task that writes its container Dockerfile ([GenerateDockerfile]). */
+        internal const val DOCKERFILE_TASK = "generateWowDockerfile"
         internal const val TOOLS_CONFIGURATION = "wowTools"
         internal const val GENERATE_SCHEMA_OVERRIDES_TASK = "generateWowSchemaOverrides"
         internal const val GENERATE_CONTRACT_TASK = "generateWowContract"
@@ -286,6 +289,9 @@ class WowApiPlugin : Plugin<Project> {
  * - [WowPlugin.HELM_VALUES_TASK] ([GenerateHelmValues]) writes the values of the `wow-service` Helm chart the build
  *   knows into `build/wow/helm/values.yaml`: the service's name, the peers whose contracts are on its runtime class
  *   path, and the route of its Manifest; the deployment's own values go in a file passed after it;
+ * - [WowPlugin.DOCKERFILE_TASK] ([GenerateDockerfile]) writes a multi-stage non-root JVM Dockerfile into
+ *   `build/wow/docker/Dockerfile` from the service's name, Gradle distribution name, chart `ports` values and any
+ *   `wow { docker { … } }` overrides;
  * - [WowPlugin.CHECK_TASK] ([CheckManifestCompatibility]), part of `check`, compares the merged Manifest with the
  *   committed baseline (`manifest/baseline.json`, [WowServiceExtension.manifestBaseline]) and fails, naming
  *   [WowPlugin.UPDATE_BASELINE_TASK], when there is none, on a breaking change within the baseline's compatibility
