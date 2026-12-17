@@ -47,6 +47,23 @@ Move to the next minor on purpose, every Wow package together, after reading the
 
 If you publish a shared client library built with `wow-generator`, do not pin an exact `@ahoo-wang/wow-client` version in `peerDependencies`: declare a minor-compatible range instead — `>=10.0.0-rc.27 <10.1.0` during pre-releases, or `~10.0.0` after 10.0.0 GA — and avoid `^10.0.0` since minor releases may introduce breaking changes. Pin exact versions of `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-client` in `devDependencies` only so the library's own build stays reproducible while consuming frontend apps can upgrade across pre-releases and patches in the same minor line without unmet peer dependency warnings ([Packaging generated clients as a library](./generate#packaging-generated-clients-as-a-library)).
 
+### Upgrading across a repository {#upgrading-across-a-repository}
+
+- **pnpm `minimumReleaseAge`**: Workspaces that enable pnpm's `minimumReleaseAge` supply-chain delay reject freshly published Wow releases if individual pre-release versions are listed by exact string. Exclude the `@ahoo-wang/*` scope instead in `pnpm-workspace.yaml`:
+
+  ```yaml
+  minimumReleaseAge: 1440
+  minimumReleaseAgeExclude:
+    - '@ahoo-wang/*'
+  ```
+
+- **Version-pin checklist**: Keep the Wow version aligned across every file in a service repository that pins it:
+  1. Gradle version catalog (`gradle/libs.versions.toml` — Wow plugins, BOM, and modules).
+  2. TypeScript manifests (`package.json` / `client/package.json` — `@ahoo-wang/wow-*`, leaving `peerDependencies` on a minor-compatible range for published client libraries).
+  3. Workspace configuration (`pnpm-workspace.yaml` — `catalog` entries if used, and scope-level `minimumReleaseAgeExclude`).
+  4. Helm chart deployment commands (`oci://ghcr.io/ahoo-wang/wow-service --version <wow-version>` and any umbrella `Chart.yaml` dependency).
+- **Generated-client drift check**: After updating versions, regenerate with `--strict` or run `wow-generator generate --check` in CI ([Keep the clients in step](./generate#keep-the-clients-in-step)) to verify committed clients remain byte-for-byte consistent with the service's Manifest baseline.
+
 ### Experimental declarations
 
 Experimental TypeScript declarations mirror Kotlin's `@ExperimentalWowApi` surface ([API Levels](../reference/api-levels#experimental-declarations)) and carry `@experimental` in their TSDoc, which an editor shows on hover. The freeze of the 10.0 API and the compatibility of patch releases do not cover experimental declarations: any 10.x release may change or remove them, and its release notes say so. In 10.0.0, the aggregation protocol, dataset queries and actions, query schema value and semantic types (`QueryValueType`, `QuerySemanticType`), and the view engine's analysis and dataset surfaces graduated to stable.

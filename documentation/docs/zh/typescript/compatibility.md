@@ -47,6 +47,23 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 如果你发布用 `wow-generator` 构建的共享客户端库，不要在 `peerDependencies` 中固定 `@ahoo-wang/wow-client` 的精确版本：改为声明次版本兼容范围——预发布期间用 `>=10.0.0-rc.27 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——并避免使用 `^10.0.0`（因为次版本可能带有破坏性改动）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 和 `@ahoo-wang/wow-client` 的精确版本，既保证客户端库自身的构建可复现，又让消费它的各个前端应用在同一个次版本线内升级预发布或补丁版本时不出现 unmet peer 依赖警告（[将生成的客户端打包为共享库](./generate#packaging-generated-clients-as-a-library)）。
 
+### 在多文件仓库中升级 {#upgrading-across-a-repository}
+
+- **pnpm `minimumReleaseAge`**：启用了 pnpm `minimumReleaseAge` 供应链延迟的工作区，如果按精确预发布版本号字符串填写例外，安装刚发布的 Wow 新版本时会被拒绝。改为在 `pnpm-workspace.yaml` 中按作用域排除 `@ahoo-wang/*`：
+
+  ```yaml
+  minimumReleaseAge: 1440
+  minimumReleaseAgeExclude:
+    - '@ahoo-wang/*'
+  ```
+
+- **版本固定清单**：在同时包含 JVM 服务和 TypeScript 客户端的仓库中，同步更新以下四处 Wow 版本：
+  1. Gradle 版本目录（`gradle/libs.versions.toml` —— Wow 插件、BOM 与模块）。
+  2. TypeScript 清单（`package.json` / `client/package.json` —— `@ahoo-wang/wow-*`，共享客户端库的 `peerDependencies` 保持次版本兼容范围）。
+  3. 工作区配置（`pnpm-workspace.yaml` —— 使用了 `catalog` 时的条目，以及按作用域配置的 `minimumReleaseAgeExclude`）。
+  4. Helm chart 部署命令（`oci://ghcr.io/ahoo-wang/wow-service --version <wow-version>` 以及总 chart 的 `Chart.yaml` 依赖）。
+- **生成客户端漂移检查**：升级版本后，使用 `--strict` 重新生成或在 CI 中运行 `wow-generator generate --check`（[让客户端保持同步](./generate#keep-the-clients-in-step)），确认已提交的客户端与服务的 Manifest 基线逐字节一致。
+
 ### 实验性声明 {#experimental-declarations}
 
 实验性的 TypeScript 声明与 Kotlin 的 `@ExperimentalWowApi` 接口面相对应（见 [API 级别](../reference/api-levels#experimental-declarations)），在 TSDoc 中带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不覆盖实验性声明：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。在 10.0.0 中，聚合协议、数据集查询与操作、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎的分析与数据集接口面均已毕业为稳定 API。

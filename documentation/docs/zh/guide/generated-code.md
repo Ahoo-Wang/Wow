@@ -105,4 +105,6 @@ kover {
 
   在 Kover 0.9.8 上观察到：这个过滤也排除了带注解的门面类的合成类，不需要名字模式。
 
+如果已有构建仍在使用容易脆弱的名字通配符（`*ModelProvider`、`*Model`、`*ModelKt*`、`*SubscriptionsKt*`、`*StateProperties`、`*Contract`）来排除 Wow 生成的类，可以在 Kover 中直接替换为 `annotatedBy("me.ahoo.wow.api.annotation.WowGenerated")`（JaCoCo 则只需保留 `*ModelKt$*` 与 `*SubscriptionsKt$*`）。按注解排除不会误伤同后缀的手写类，也能自动覆盖后续 Wow 版本新增的生成类型。
+
 生成的视图上的 `@StateView` 是另一回事：读取端靠它找到聚合类型，手写的视图也带着它。生成的视图两者都带。
