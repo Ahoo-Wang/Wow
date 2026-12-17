@@ -39,6 +39,8 @@ curl localhost:8083/eshop-ordering/order/order-1/state "${BUYER[@]}"
 
 With `wow-cosec`, CoSec's resolver does this from the authenticated principal and its roles ([Secure a Deployment](../operate/security#authenticate-callers)). The eShop's services run that way behind the CoSec gateway: their `cosec` profile reads the identity the gateway forwards (`wow.cosec.mode: gateway`), the development headers above step aside, and an employee is a principal with the role `employee` (`wow.cosec.tenant-level.roles`). The tenant, owner and space come from the caller, never from the path or the body (on a CoSec host the space is the one CoSec accepted from `CoSec-Space-Id`), but for an aggregate whose id is its owner's, whose owner a caller with no owner names by the id in the path ([Who names the id](./ownership#who-names-the-id)); a caller allowed to act across scopes names another in `Wow-Scope`.
 
+Custom Spring WebFlux `@RestController` methods can declare a `Caller` parameter directly (`caller: Caller`, `caller: Caller?`, or `Optional<Caller>`): the host resolves it through the same `CallerResolver` bean and enforces the same public-port identity guardrails, answering `401 wow.auth.unauthenticated` when a required `Caller` is absent and passing `null` (or `Optional.empty()`) for optional parameters. Custom `WebFilter`s and WebFlux integrations can call `callerResolver.resolve(exchange)` directly without wrapping the `ServerWebExchange` into a `ServerRequest` by hand.
+
 ## Send a command
 
 ```bash
