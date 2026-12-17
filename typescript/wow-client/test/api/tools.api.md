@@ -227,6 +227,9 @@ interface QueryManifest {
 }
 
 // @public
+export function resolveToolRisk(tool: Pick<WowTool, 'safety' | 'confirm' | 'risk'>, prompt?: ToolConfirmationPrompt | null): ToolRisk;
+
+// @public
 interface RetryManifest {
     // (undocumented)
     readonly initialBackoff?: string;
@@ -263,6 +266,9 @@ interface RouteParameterManifest {
     readonly required: boolean;
     readonly schema: unknown;
 }
+
+// @public
+export function runWowToolWithApproval<Args extends ToolJsonObject = ToolJsonObject>(tool: WowTool<Args>, args: Args, ctx: ToolCallContext, policy?: ToolApprovalPolicy<Args>): Promise<ToolApprovalRunResult>;
 
 // @public
 interface ServiceManifest {
@@ -406,6 +412,49 @@ interface TextNumbersOr {
 }
 
 // @public
+type ToolApprovalDecision = 'confirmed' | 'declined' | 'expired' | {
+    readonly outcome: 'confirmed' | 'declined' | 'expired';
+    readonly reason?: string;
+};
+
+// @public
+type ToolApprovalMode = 'review' | 'auto' | 'turbo';
+
+// @public
+export interface ToolApprovalPolicy<Args extends ToolJsonObject = ToolJsonObject> {
+    readonly hostGate?: (args: Args, ctx: ToolCallContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
+    readonly mode?: ToolApprovalMode;
+    readonly now?: () => number;
+    readonly requestApproval?: (request: ToolApprovalRequest<Args>) => ToolApprovalDecision | Promise<ToolApprovalDecision>;
+}
+
+// @public
+export interface ToolApprovalRequest<Args extends ToolJsonObject = ToolJsonObject> {
+    readonly args: Args;
+    readonly ctx: ToolCallContext;
+    readonly prompt: ToolConfirmationPrompt | null;
+    readonly risk: ToolRisk;
+    readonly tool: WowTool<Args>;
+}
+
+// @public
+export type ToolApprovalRunResult = {
+    readonly status: 'executed';
+    readonly risk: ToolRisk;
+    readonly approval: 'confirmed' | 'auto_approved' | null;
+    readonly confirmedAt?: number;
+    readonly prompt: ToolConfirmationPrompt | null;
+    readonly output: ToolJsonValue;
+} | {
+    readonly status: 'refused';
+    readonly refusedBy: 'host' | 'precheck' | 'user' | 'expired' | 'aborted';
+    readonly risk: ToolRisk;
+    readonly approval: 'declined' | 'expired' | null;
+    readonly prompt: ToolConfirmationPrompt | null;
+    readonly reason: string;
+};
+
+// @public
 interface ToolCallContext {
     readonly callId?: string;
     readonly confirmedAt?: number;
@@ -426,6 +475,7 @@ interface ToolConfirmationPrompt {
     readonly denyLabel?: string;
     readonly lines: readonly ToolConfirmationLine[];
     readonly note?: string;
+    readonly risk?: 'confirm' | 'destructive';
     readonly title: string;
     readonly tone?: 'default' | 'danger';
 }
@@ -454,6 +504,9 @@ interface ToolPrecheckContext {
 
 // @public
 type ToolProfile = 'readonly' | 'analyst' | 'operator' | 'full';
+
+// @public
+type ToolRisk = 'safe' | 'confirm' | 'destructive';
 
 // @public
 type ToolSafety = 'read' | 'draft' | 'write';
@@ -677,6 +730,7 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly name: string;
     readonly parameters: ToolSchemaObject;
     readonly precheck?: (args: Args, ctx?: ToolPrecheckContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
+    readonly risk?: ToolRisk;
     readonly safety: ToolSafety;
     readonly timeoutMs?: number;
     readonly title: string;

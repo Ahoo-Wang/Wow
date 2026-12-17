@@ -257,6 +257,7 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
       'Search remote entity options (OptionSource / form searchOptions), discover top frequent field values within the active scope (valueCandidates), or resolve entity IDs to human-readable labels. Pass definitionId to look up or resolve IDs on any registered DataViewDefinition without navigating away from the current page.',
     domain: 'catalog',
     safety: 'read',
+    risk: 'safe',
     parameters: LOOKUP_VALUES_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

@@ -272,6 +272,7 @@ export function createViewRunActionTool(
       'Invoke a whitelisted record action (global, row, detail, bulk, or kanban lane move) after explicit user confirmation. Enforces actionPolicy whitelists, blocks danger actions by default, caps bulk count, and verifies target rows against stale confirmations.',
     domain: 'view',
     safety: 'write',
+    risk: 'confirm',
     confirm: 'user',
     parameters: VIEW_RUN_ACTION_SCHEMA,
     precheck: args => {

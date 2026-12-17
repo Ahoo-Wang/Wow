@@ -691,6 +691,7 @@ export function createWowCommandTool(
       'Execute an allowlisted Wow domain command via CommandClient.wait (or open and prefill its host form when preferForm is enabled) with explicit user confirmation.',
     domain: 'wow',
     safety: 'write',
+    risk: 'confirm',
     confirm: 'user',
     parameters: WOW_COMMAND_PARAMETERS,
 

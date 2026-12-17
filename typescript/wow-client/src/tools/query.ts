@@ -552,6 +552,7 @@ export function createWowQueryTool(
       'Read-only Wow queries across snapshots, event streams, datasets, aggregate state, and state traces using V10 FilterExpression and descriptor validation.',
     domain: 'wow',
     safety: 'read',
+    risk: 'safe',
     parameters: WOW_QUERY_PARAMETERS,
     async execute(args, ctx): Promise<ToolJsonValue> {
       const forbidden = rejectForbiddenArgs(args);

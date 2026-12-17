@@ -239,6 +239,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
       'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or export CSV with formula neutralization.',
     domain: 'view',
     safety: 'read',
+    risk: 'safe',
     parameters: VIEW_EXPLORE_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

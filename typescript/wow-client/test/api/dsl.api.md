@@ -1629,6 +1629,18 @@ export const TimeUnit: {
 export type TimeUnit = (typeof TimeUnit)[keyof typeof TimeUnit];
 
 // @public
+export type ToolApprovalDecision = 'confirmed' | 'declined' | 'expired' | {
+    readonly outcome: 'confirmed' | 'declined' | 'expired';
+    readonly reason?: string;
+};
+
+// @public
+export type ToolApprovalMode = 'review' | 'auto' | 'turbo';
+
+// @public
+export type ToolApprovalOutcome = 'confirmed' | 'auto_approved' | 'declined' | 'expired';
+
+// @public
 export interface ToolCallContext {
     readonly callId?: string;
     readonly confirmedAt?: number;
@@ -1649,6 +1661,7 @@ export interface ToolConfirmationPrompt {
     readonly denyLabel?: string;
     readonly lines: readonly ToolConfirmationLine[];
     readonly note?: string;
+    readonly risk?: 'confirm' | 'destructive';
     readonly title: string;
     readonly tone?: 'default' | 'danger';
 }
@@ -1677,6 +1690,9 @@ export interface ToolPrecheckContext {
 
 // @public
 export type ToolProfile = 'readonly' | 'analyst' | 'operator' | 'full';
+
+// @public
+export type ToolRisk = 'safe' | 'confirm' | 'destructive';
 
 // @public
 export type ToolSafety = 'read' | 'draft' | 'write';
@@ -1764,6 +1780,7 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly name: string;
     readonly parameters: ToolSchemaObject;
     readonly precheck?: (args: Args, ctx?: ToolPrecheckContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
+    readonly risk?: ToolRisk;
     readonly safety: ToolSafety;
     readonly timeoutMs?: number;
     readonly title: string;

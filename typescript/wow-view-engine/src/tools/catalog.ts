@@ -321,6 +321,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
       'Progressively discover view definitions, datasets, dashboards, saved views, Wow aggregates, commands, and service routes. Call action="list" first, then expand one item via view_schema, model_descriptor, or command_schema.',
     domain: 'catalog',
     safety: 'read',
+    risk: 'safe',
     parameters: CATALOG_DISCOVER_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

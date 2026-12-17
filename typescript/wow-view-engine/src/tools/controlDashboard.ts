@@ -382,6 +382,7 @@ export function createDashboardControlTool(
       : 'Read-only dashboard control for tabs, global filters (respecting fixed/held locks), time grouping, cross-filtering, refreshes, and opening panels in workbench.',
     domain: 'view',
     safety: deps.allowDraftEdit ? 'draft' : 'read',
+    risk: 'safe',
     parameters: buildDashboardControlSchema(deps.allowDraftEdit),
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

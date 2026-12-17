@@ -23,7 +23,12 @@
 export {
   createWowCatalogProvider,
   createWowClientTools,
+  resolveToolRisk,
+  runWowToolWithApproval,
   type CreateWowClientToolsOptions,
+  type ToolApprovalPolicy,
+  type ToolApprovalRequest,
+  type ToolApprovalRunResult,
   type WowAggregateOutput,
   type WowCatalogAccessSubject,
   type WowCatalogDegradedItem,

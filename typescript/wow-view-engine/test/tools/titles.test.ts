@@ -480,6 +480,7 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     );
     expect(unavailable.title).toBe('执行操作');
     expect(unavailable.tone).toBe('danger');
+    expect(unavailable.risk).toBe('destructive');
 
     // Global action (0 rows)
     const globalPrompt = await actionTool.confirmation!(
@@ -487,6 +488,7 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       callCtx({ callId: 'a1' }),
     );
     expect(globalPrompt.title).toBe('执行操作：同步数据');
+    expect(globalPrompt.risk).toBe('confirm');
     expect(globalPrompt.note).toBe('在「orders」上执行「同步数据」。');
     expect(globalPrompt.allowLabel).toBe('同步数据');
     expect(globalPrompt.lines).toEqual([
@@ -538,9 +540,30 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     );
     expect(formActionPrompt.allowLabel).toBe('打开表单');
     expect(formActionPrompt.tone).toBe('danger');
+    expect(formActionPrompt.risk).toBe('destructive');
     expect(formActionPrompt.lines).toContainEqual({
       label: '下一步',
       value: '打开操作表单供填写，不会自动提交。',
+    });
+  });
+
+  it('declares static semantic risk on all standard view-engine tools', () => {
+    const registry = createViewToolRegistry();
+    const risks = Object.fromEntries(
+      createAllViewEngineTools({ registry }).map(t => [t.name, t.risk]),
+    );
+    expect(risks).toEqual({
+      catalog_discover: 'safe',
+      field_lookup_values: 'safe',
+      view_inspect: 'safe',
+      view_query: 'safe',
+      view_explore: 'safe',
+      dashboard_control: 'safe',
+      form_inspect: 'safe',
+      form_prefill: 'safe',
+      view_manage: 'confirm',
+      form_submit: 'confirm',
+      view_run_action: 'confirm',
     });
   });
 });

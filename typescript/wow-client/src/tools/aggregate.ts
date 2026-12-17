@@ -903,6 +903,7 @@ export function createWowAggregateTool(
       'Execute ad-hoc V10 aggregations over snapshots, event streams, or datasets with descriptor validation, exact-number handling, and suggested chart configuration.',
     domain: 'wow',
     safety: 'read',
+    risk: 'safe',
     parameters: WOW_AGGREGATE_PARAMETERS,
     async execute(args, ctx): Promise<ToolJsonValue> {
       const forbidden = rejectForbiddenArgs(args);

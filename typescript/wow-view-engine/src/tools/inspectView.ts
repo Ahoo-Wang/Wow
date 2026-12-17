@@ -290,6 +290,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
       'Inspect the active record table/cards/kanban, analysis chart/table, or dashboard (and optionally a specific dashboard panelId). Returns schema, filters, paging, rows, structured chart insights, and action disabledReason within a 24 KB budget.',
     domain: 'view',
     safety: 'read',
+    risk: 'safe',
     parameters: VIEW_INSPECT_SCHEMA,
     execute: (args, ctx) => {
       if (ctx.signal.aborted) {

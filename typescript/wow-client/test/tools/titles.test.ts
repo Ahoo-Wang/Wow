@@ -146,6 +146,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     expect(invalidPrompt.title).toBe('无法执行该命令');
     expect(invalidPrompt.lines[0]?.label).toBe('原因');
     expect(invalidPrompt.tone).toBe('danger');
+    expect(invalidPrompt.risk).toBe('destructive');
 
     // Open-form mode
     const formPrompt = await cmdTool.confirmation!(
@@ -169,6 +170,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       '参数内容',
     ]);
     expect(formPrompt.tone).toBe('default');
+    expect(formPrompt.risk).toBe('confirm');
 
     // Direct execute with aggregateId + expectedVersion + destructive tone
     const execPrompt = await cmdTool.confirmation!(
@@ -192,6 +194,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       '等待策略',
     ]);
     expect(execPrompt.tone).toBe('default');
+    expect(execPrompt.risk).toBe('confirm');
 
     const dangerPrompt = await cmdTool.confirmation!(
       {
@@ -203,6 +206,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       { callId: 'c3', signal: new AbortController().signal },
     );
     expect(dangerPrompt.tone).toBe('danger');
+    expect(dangerPrompt.risk).toBe('destructive');
   });
 
   it('localizes wow_service_route confirmation prompts in zh-CN (unavailable, GET, POST, and DELETE)', async () => {
@@ -218,6 +222,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     expect(invalidPrompt.title).toBe('无法调用该服务路由');
     expect(invalidPrompt.lines[0]?.label).toBe('原因');
     expect(invalidPrompt.tone).toBe('danger');
+    expect(invalidPrompt.risk).toBe('destructive');
 
     // GET route without body or summary
     const getPrompt = await routeTool.confirmation!(
@@ -232,6 +237,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       '接口地址',
     ]);
     expect(getPrompt.tone).toBe('default');
+    expect(getPrompt.risk).toBe('confirm');
 
     // POST route with body & summary
     const postPrompt = await routeTool.confirmation!(
@@ -252,6 +258,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       '请求体',
     ]);
     expect(postPrompt.tone).toBe('default');
+    expect(postPrompt.risk).toBe('confirm');
 
     // DELETE route uses danger tone
     const deletePrompt = await routeTool.confirmation!(
@@ -260,5 +267,19 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     );
     expect(deletePrompt.title).toBe('调用服务路由：crm:clearCache');
     expect(deletePrompt.tone).toBe('danger');
+    expect(deletePrompt.risk).toBe('destructive');
+  });
+
+  it('declares static semantic risk on all standard wow-client tools', () => {
+    const risks = Object.fromEntries(
+      createAllClientTools().map(t => [t.name, t.risk]),
+    );
+    expect(risks).toEqual({
+      catalog_discover: 'safe',
+      wow_query: 'safe',
+      wow_aggregate: 'safe',
+      wow_command_execute: 'confirm',
+      wow_service_route: 'confirm',
+    });
   });
 });

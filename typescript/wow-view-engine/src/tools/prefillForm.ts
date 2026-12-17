@@ -158,6 +158,7 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
       'Fill draft values into the topmost open form without submitting. Respects user dirtyFields by default and rejects readOnly, disabled, hidden, secret/sensitive, unknown, or invalid-option fields.',
     domain: 'form',
     safety: 'draft',
+    risk: 'safe',
     parameters: FORM_PREFILL_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

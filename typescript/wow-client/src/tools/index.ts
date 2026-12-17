@@ -94,6 +94,13 @@ export function createWowClientTools(
   return localizeClientTools(tools, locale, options.toolTitles);
 }
 
+export {
+  resolveToolRisk,
+  runWowToolWithApproval,
+  type ToolApprovalPolicy,
+  type ToolApprovalRequest,
+  type ToolApprovalRunResult,
+} from './approval.js';
 export { createWowCatalogProvider } from './catalog.js';
 export type {
   CreateWowClientToolsOptions,

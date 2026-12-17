@@ -349,6 +349,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       'Submit the topmost open whitelisted form after explicit user confirmation. Enforces policy whitelists, blocks destructive and secret-bearing forms by default, validates before confirming, and rejects stale confirmation payloads.',
     domain: 'form',
     safety: 'write',
+    risk: 'confirm',
     confirm: 'user',
     parameters: FORM_SUBMIT_SCHEMA,
     precheck: async args => {

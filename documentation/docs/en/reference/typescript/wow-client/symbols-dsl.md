@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 189 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 193 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -171,6 +171,9 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 189 — with its kind and the
 | `TermsAggregationGroup` | type | One group per distinct value of a field, or of an expression; `aggregation.terms`. | — |
 | `TermsAggregationOptions` | interface | The options of `aggregation.terms`. | — |
 | `TimeUnit` | type, const | A `TimeUnit` value. | — |
+| `ToolApprovalDecision` | type | Decision returned by a host confirmation handler when user approval is required. | — |
+| `ToolApprovalMode` | type | Three-tier execution approval mode governing how confirming write tools are authorized before execution. | — |
+| `ToolApprovalOutcome` | type | Recorded outcome of the confirmation step for a confirming tool invocation. | — |
 | `ToolCallContext` | interface | Runtime context passed to a tool's confirmation builder and executor. | — |
 | `ToolConfirmDecision` | type | Decision returned by a host-side `WowTool.precheck` gate. | — |
 | `ToolConfirmationLine` | interface | Single summary line rendered on a user confirmation prompt. | — |
@@ -180,6 +183,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 189 — with its kind and the
 | `ToolJsonValue` | type | Recursive readonly JSON value compatible with standard JSON Schema and downstream read-only tool protocols. | — |
 | `ToolPrecheckContext` | interface | Context passed to a tool's optional host-side `WowTool.precheck` gate. | — |
 | `ToolProfile` | type | Preset capability profile controlling which tools are enabled by default. | — |
+| `ToolRisk` | type | Semantic risk classification of a Wow tool or a specific invocation. | — |
 | `ToolSafety` | type | Side-effect safety classification of a Wow tool: - `'read'`: read-only inspection, querying, aggregation, or exploration with zero persistence writes. | — |
 | `ToolSchemaObject` | type | JSON Schema 2020-12 object describing a tool's top-level input parameters. | — |
 | `TotalMode` | type | How a paged query counts its total (`TotalMode`). | — |
