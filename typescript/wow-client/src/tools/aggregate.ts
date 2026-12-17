@@ -112,7 +112,7 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
     filter: {
       type: 'object',
       description:
-        'Optional Wow V10 FilterExpression with lowercase kebab-case "op", e.g. { "op": "and", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }, { "op": "in", "field": "state.region", "values": ["CN", "US"] }] } (uses "operands", not "children"; "in"/"not-in" use "values" array).',
+        'Optional Wow V10 FilterExpression with lowercase kebab-case "op", e.g. { "op": "and", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }, { "op": "in", "field": "state.region", "values": ["CN", "US"] }, { "op": "between", "field": "state.amount", "lowerBound": 100, "upperBound": 500 }] } (uses "operands", not "children"; "in"/"not-in" use "values" array; "between" uses "lowerBound" and "upperBound", not "value").',
     },
     deletion: {
       type: 'string',
@@ -223,7 +223,7 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
         },
       },
       description:
-        'Metric definitions: count ({ type, alias, filter? }), numeric ({ type, function, expression, alias, filter? }), distinct-count ({ type, expression, alias, filter? }), percentile ({ type, expression, percentile, alias, filter? }), any ({ type, field, alias, filter? }), first|last ({ type, field, alias, orderBy?, filter? }), derived ({ type, expression, alias }).',
+        'Metric definitions: count ({ type, alias, filter? }), numeric ({ type, function, expression, alias, filter? }), distinct-count ({ type, expression, alias, filter? }), percentile ({ type, expression, percentile, alias, filter? }), any ({ type, field, alias, filter? }), first|last ({ type, field, alias, orderBy?, filter? }), derived ({ type: "derived", alias, expression: { type: "binary", operator: "divide", left: { type: "metric-ref", metric }, right: { type: "metric-ref", metric } } }).',
     },
     having: {
       type: 'object',

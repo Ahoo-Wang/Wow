@@ -127,10 +127,11 @@ const VALID_HAVING_TYPES: ReadonlySet<string> = new Set(
 
 const NUMERIC_METRIC_EXAMPLE =
   '{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }';
+const DERIVED_METRIC_EXAMPLE =
+  '{ "type": "derived", "alias": "rate", "expression": { "type": "binary", "operator": "divide", "left": { "type": "metric-ref", "metric": "paid" }, "right": { "type": "metric-ref", "metric": "total" } } }';
 const AGGREGATION_EXPR_HINT =
   'Aggregation expression must be an object: { "type": "field", "field": "state.amount" }, { "type": "constant", "value": 1 }, { "type": "binary", "operator": "add"|"subtract"|"multiply"|"divide", "left": <expr>, "right": <expr> }, or { "type": "date-diff", "from": "<field>", "to": "<field>", "unit": "second"|"minute"|"hour"|"day" }.';
-const DERIVED_EXPR_HINT =
-  'Derived expression must be an object: { "type": "metric-ref", "metric": "<alias>" }, { "type": "constant", "value": 1 }, { "type": "binary", "operator": "add"|"subtract"|"multiply"|"divide", "left": <expr>, "right": <expr> }, or window { "type": "total"|"running"|"previous"|"rank", "metric": "<alias>" }.';
+const DERIVED_EXPR_HINT = `Derived expression example: ${DERIVED_METRIC_EXAMPLE}. Supported types: "metric-ref" ({ type, metric }), "constant" ({ type, value }), "binary" ({ type, operator: "add"|"subtract"|"multiply"|"divide", left, right }), or window ("total"|"running"|"previous"|"rank" with "metric").`;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
@@ -233,7 +234,7 @@ function validateDerivedExprShape(
   if (VALID_DERIVED_METRIC_TYPES.has(expr.type)) {
     if (!isNonEmptyString(expr.metric)) {
       issues.push(
-        `${label} (type "${expr.type}") requires a non-empty string "metric" referencing an earlier metric alias.`,
+        `${label} (type "${expr.type}") requires a non-empty string "metric" referencing an earlier metric alias (e.g. { "type": "${expr.type}", "metric": "total" }).`,
       );
       hintSet.add(DERIVED_EXPR_HINT);
     }
@@ -253,8 +254,9 @@ function validateDerivedExprShape(
       typeof expr.operator !== 'string' ||
       !VALID_BINARY_OPS.has(expr.operator)
     ) {
+      const opNote = 'op' in expr ? ' (use "operator", not "op")' : '';
       issues.push(
-        `${label} (type "binary") requires "operator" in ["add", "subtract", "multiply", "divide"].`,
+        `${label} (type "binary") requires "operator" in ["add", "subtract", "multiply", "divide"]${opNote}.`,
       );
       hintSet.add(DERIVED_EXPR_HINT);
     }

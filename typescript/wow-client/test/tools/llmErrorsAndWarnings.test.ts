@@ -779,7 +779,7 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     );
     expect(inNoFieldFb.hints[0]).toContain('"values"');
 
-    // Missing field on field-requiring operators (list, scalar, field-only)
+    // Missing field on field-requiring operators (list, scalar, between, field-only)
     expect(
       validateFilterExpression(
         { op: 'in', values: ['A'] },
@@ -794,6 +794,13 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
         lookup,
       )[0],
     ).toContain('"value"');
+    expect(
+      validateFilterExpression(
+        { op: 'between', lowerBound: 0, upperBound: 10 },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('"lowerBound": 0, "upperBound": 100');
     expect(
       validateFilterExpression({ op: 'is-null' }, TEST_DESCRIPTOR, lookup)[0],
     ).toContain('non-empty string "field"');
@@ -847,6 +854,83 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
         TEST_DESCRIPTOR,
         lookup,
       )[0],
+    ).toContain('upperBound');
+    // "between" passing "value" alongside bounds or null bounds is rejected with 1-step hint
+    const betweenWithValueAndBounds = validateFilterExpression(
+      {
+        op: 'between',
+        field: 'state.amount',
+        lowerBound: 1,
+        upperBound: 10,
+        value: [1, 10],
+      },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(betweenWithValueAndBounds[0]).toContain(
+      '{ "op": "between", "field": "state.amount", "lowerBound": 0, "upperBound": 100 }',
+    );
+    const betweenWithValueFb = buildFilterValidationFeedback(
+      {
+        op: 'between',
+        field: 'state.amount',
+        lowerBound: 1,
+        upperBound: 10,
+        value: [1, 10],
+      },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(betweenWithValueFb.hints[0]).toContain(
+      '{ "op": "between", "field": "state.amount", "lowerBound": 0, "upperBound": 100 }',
+    );
+    expect(
+      validateFilterExpression(
+        {
+          op: 'between',
+          field: 'state.amount',
+          lowerBound: null,
+          upperBound: 10,
+        },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('lowerBound');
+    expect(
+      validateFilterExpression(
+        {
+          op: 'between',
+          field: 'state.amount',
+          lowerBound: 1,
+          upperBound: null,
+        },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('upperBound');
+    expect(
+      buildFilterValidationFeedback(
+        {
+          op: 'between',
+          field: 'state.amount',
+          lowerBound: null,
+          upperBound: 10,
+        },
+        TEST_DESCRIPTOR,
+        lookup,
+      ).hints[0],
+    ).toContain('(not "value")');
+    expect(
+      buildFilterValidationFeedback(
+        {
+          op: 'between',
+          field: 'state.amount',
+          lowerBound: 1,
+          upperBound: null,
+        },
+        TEST_DESCRIPTOR,
+        lookup,
+      ).hints[0],
     ).toContain('upperBound');
     expect(
       validateFilterExpression(
@@ -1344,19 +1428,126 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     const signal = new AbortController().signal;
     const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
 
-    // Schema descriptions include operands + values concrete examples
-    expect(
-      (
-        queryTool.parameters.properties as Record<
-          string,
-          Record<string, unknown>
-        >
-      ).filter.description as string,
-    ).toContain('operands');
-    expect(
-      (aggTool.parameters.properties as Record<string, Record<string, unknown>>)
-        .filter.description as string,
-    ).toContain('values');
+    // Schema descriptions include operands, values, between (lowerBound/upperBound), and derived binary/metric-ref examples
+    const queryFilterDesc = (
+      queryTool.parameters.properties as Record<string, Record<string, unknown>>
+    ).filter.description as string;
+    expect(queryFilterDesc).toContain('operands');
+    expect(queryFilterDesc).toContain('"op": "between"');
+    expect(queryFilterDesc).toContain('"lowerBound"');
+    expect(queryFilterDesc).toContain('"upperBound"');
+
+    const aggProps = aggTool.parameters.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const aggFilterDesc = aggProps.filter.description as string;
+    expect(aggFilterDesc).toContain('values');
+    expect(aggFilterDesc).toContain('"op": "between"');
+    expect(aggFilterDesc).toContain('"lowerBound"');
+    expect(aggFilterDesc).toContain('"upperBound"');
+
+    const aggMetricsDesc = aggProps.metrics.description as string;
+    expect(aggMetricsDesc).toContain('type: "derived"');
+    expect(aggMetricsDesc).toContain('type: "binary"');
+    expect(aggMetricsDesc).toContain('operator: "divide"');
+    expect(aggMetricsDesc).toContain('type: "metric-ref"');
+
+    // End-to-end wow_query and wow_aggregate reject "between" with "value" client-side with 1-step hint
+    const queryBadBetween = (await queryTool.execute(
+      {
+        target,
+        mode: 'list',
+        filter: { op: 'between', field: 'state.amount', value: [10, 50] },
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(queryBadBetween.ok).toBe(false);
+    expect(queryBadBetween.code).toBe('validation_failed');
+    expect((queryBadBetween.hints as string[])[0]).toContain(
+      '{ "op": "between", "field": "state.amount", "lowerBound": 0, "upperBound": 100 }',
+    );
+
+    const aggBadBetween = (await aggTool.execute(
+      {
+        target,
+        filter: {
+          op: 'and',
+          operands: [{ op: 'between', field: 'state.amount', value: [10, 50] }],
+        },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(aggBadBetween.ok).toBe(false);
+    expect(aggBadBetween.code).toBe('validation_failed');
+    expect((aggBadBetween.hints as string[])[0]).toContain(
+      '{ "op": "between", "field": "state.amount", "lowerBound": 0, "upperBound": 100 }',
+    );
+
+    // End-to-end wow_aggregate rejects derived binary missing operator / op alias / missing metric-ref.metric with 1-step hint and zero TypeErrors
+    const derivedMissingOp = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          { type: 'count', alias: 'paid' },
+          { type: 'count', alias: 'total' },
+          {
+            type: 'derived',
+            alias: 'rate',
+            expression: {
+              type: 'binary',
+              op: 'divide',
+              left: { type: 'metric-ref' },
+              right: { type: 'metric-ref', metric: 'total' },
+            },
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(derivedMissingOp.ok).toBe(false);
+    expect(derivedMissingOp.code).toBe('validation_failed');
+    expect(String(derivedMissingOp.message)).toContain(
+      '(use "operator", not "op")',
+    );
+    expect(String(derivedMissingOp.message)).toContain(
+      'requires a non-empty string "metric"',
+    );
+    const derivedHints = (derivedMissingOp.hints as string[]).join(' ');
+    expect(derivedHints).toContain('"type": "derived"');
+    expect(derivedHints).toContain('"operator": "divide"');
+    expect(derivedHints).toContain('"type": "metric-ref"');
+    expect(derivedHints).toContain('"metric": "paid"');
+
+    const derivedNoOpNoRight = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          { type: 'count', alias: 'paid' },
+          {
+            type: 'derived',
+            alias: 'rate',
+            expression: {
+              type: 'binary',
+              left: { type: 'metric-ref', metric: 'paid' },
+            },
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(derivedNoOpNoRight.ok).toBe(false);
+    expect(derivedNoOpNoRight.code).toBe('validation_failed');
+    expect(String(derivedNoOpNoRight.message)).toContain(
+      'requires "operator" in ["add", "subtract", "multiply", "divide"].',
+    );
+    expect(String(derivedNoOpNoRight.message)).toContain(
+      'metrics[1].expression.right must be a DerivedExpression',
+    );
+    expect((derivedNoOpNoRight.hints as string[]).join(' ')).toContain(
+      '"operator": "divide"',
+    );
 
     // Invalid target, empty metrics, forbidden, invalid deletion all have hints
     const badTarget = (await aggTool.execute(
