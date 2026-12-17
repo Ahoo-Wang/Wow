@@ -11,6 +11,7 @@ public final class me/ahoo/wow/gradle/WowApiPlugin : org/gradle/api/Plugin {
 
 public abstract class me/ahoo/wow/gradle/WowDockerExtension {
 	public fun <init> ()V
+	public abstract fun getAppJarPatterns ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getApplicationName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getBaseImage ()Lorg/gradle/api/provider/Property;
 	public abstract fun getHttpPort ()Lorg/gradle/api/provider/Property;
