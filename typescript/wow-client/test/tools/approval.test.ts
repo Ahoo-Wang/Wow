@@ -659,7 +659,7 @@ describe('runWowToolWithApproval', () => {
         command: 'crm.customer.UpdateCustomer',
       },
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.requests).toHaveLength(1);
 
     // Destructive purge still prompts in auto mode
     const askPurge = vi.fn(() => 'declined' as const);
@@ -685,7 +685,7 @@ describe('runWowToolWithApproval', () => {
       risk: 'destructive',
       approval: 'declined',
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.requests).toHaveLength(1);
 
     // Destructive purge auto-approves in turbo mode with anti-TOCTOU snapshot captured
     const purgeTurboRes = await runWowToolWithApproval(
@@ -713,6 +713,6 @@ describe('runWowToolWithApproval', () => {
         command: 'crm.customer.PurgeCustomer',
       },
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.requests).toHaveLength(2);
   });
 });
