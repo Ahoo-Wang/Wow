@@ -3545,6 +3545,12 @@ interface RecordDetailBridge {
 }
 
 // @public
+export interface RecordDetailBridgeHandle {
+    readonly bridge: RecordDetailBridge;
+    readonly report: ReportRecordDetail;
+}
+
+// @public
 export interface RecordDetailControl {
     onOpenChange?(key: RecordKey | null): void;
     open?: RecordKey | null;
@@ -3554,6 +3560,14 @@ export interface RecordDetailControl {
 export type RecordDetailPlacement = 'start' | 'end' | {
     after: string;
 };
+
+// @public
+export interface RecordDetailReport {
+    readonly close?: () => void;
+    readonly openKey: RecordKey | null;
+    readonly record: RecordData | null;
+    readonly status: RecordDetailStatus;
+}
 
 // @public
 export interface RecordDetailSection {
@@ -3573,6 +3587,9 @@ export interface RecordDetailSectionContext {
     // (undocumented)
     runtime: RecordViewRuntime;
 }
+
+// @public
+export type RecordDetailStatus = 'idle' | 'loading' | 'success' | 'error';
 
 // @public
 export interface RecordExportController {
@@ -3947,6 +3964,9 @@ type RelativeDateDirection = 'past' | 'future';
 type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 // @public
+export type ReportRecordDetail = (snapshot: RecordDetailReport) => void;
+
+// @public
 interface RiverStream {
     // (undocumented)
     key: string;
@@ -4253,6 +4273,12 @@ interface SurfaceBindingBase {
 }
 
 // @public
+export interface SurfaceCapabilitiesOverlay {
+    readonly actionProvider?: WorkbenchActionProvider;
+    readonly detail?: RecordDetailBridge;
+}
+
+// @public
 type SurfaceKind = 'record' | 'analysis' | 'dashboard';
 
 // @public
@@ -4406,6 +4432,9 @@ export function useAnalysisEditor(runtime: AnalysisViewRuntime | null): Analysis
 export function useAnalysisResult(runtime: ViewRuntime<AnalysisViewConfig> | null, input: AnalysisResultOptions): AnalysisResultController;
 
 // @public
+export function useAttachSurfaceCapabilities(targetId: string | null | undefined, capabilities: SurfaceCapabilitiesOverlay | null | undefined, registry?: ViewToolRegistry | null): void;
+
+// @public
 export function useCreateViewEngine(options: ViewEngineOptions): ViewEngine;
 
 // @public
@@ -4436,6 +4465,9 @@ export function useOpenView(engine: ViewEngine, instanceId: string | null, input
 export function useRecordActions(input: RecordActionsOptions): RecordActionsController;
 
 // @public
+export function useRecordDetailBridge(openDetail: RecordDetailBridge['open'], onClose?: () => void): RecordDetailBridgeHandle;
+
+// @public
 export function useRecordExport(runtime: RecordViewRuntime | null, input: RecordExportOptions): RecordExportController;
 
 // @public
@@ -4458,6 +4490,9 @@ export function useRegisterSurface(binding: SurfaceToolBinding | null, registry?
 
 // @public
 export function useRegisterWorkbench(binding: RecordSurfaceBinding | AnalysisSurfaceBinding | null, registry?: ViewToolRegistry | null): void;
+
+// @public
+export function useReportRecordDetail(snapshot: RecordDetailReport | null, report?: ReportRecordDetail | null): void;
 
 // @public
 export function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime | null): SaveCommands;

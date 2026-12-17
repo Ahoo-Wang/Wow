@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/react — 118 names, from src/react/index.ts.
+# @ahoo-wang/wow-view-engine/react — 126 names, from src/react/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionFailureContext
@@ -50,10 +50,13 @@ type  RecordActionTable
 type  RecordActionsController
 type  RecordActionsOptions
 type  RecordBulkActionContext
+type  RecordDetailBridgeHandle
 type  RecordDetailControl
 type  RecordDetailPlacement
+type  RecordDetailReport
 type  RecordDetailSection
 type  RecordDetailSectionContext
+type  RecordDetailStatus
 type  RecordExportController
 type  RecordExportExtent
 type  RecordExportExtents
@@ -67,6 +70,7 @@ type  RecordRowActionContext
 type  RecordTableController
 type  RecoveredWrite
 type  RefreshController
+type  ReportRecordDetail
 type  RowActionView
 type  SaveAbilities
 type  SaveCommandState
@@ -74,6 +78,7 @@ type  SaveCommands
 type  SettledWrite
 type  SnapshotOf
 type  SplitOption
+type  SurfaceCapabilitiesOverlay
 type  ToggleSelectionOptions
 type  ToggleSortOptions
 value ToolRegistryContext
@@ -96,6 +101,7 @@ value documentVisibility
 value isPreferencesUnread
 value useAnalysisEditor
 value useAnalysisResult
+value useAttachSurfaceCapabilities
 value useCreateViewEngine
 value useDashboard
 value useDatasets
@@ -104,6 +110,7 @@ value useFilterEditor
 value useLeaveGuard
 value useOpenView
 value useRecordActions
+value useRecordDetailBridge
 value useRecordExport
 value useRecordKanban
 value useRecordTable
@@ -112,6 +119,7 @@ value useRegisterForm
 value useRegisterPendingActionForm
 value useRegisterSurface
 value useRegisterWorkbench
+value useReportRecordDetail
 value useSaveCommands
 value useScopedToolRegistry
 value useToolRegistry

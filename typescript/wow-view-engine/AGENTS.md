@@ -514,6 +514,7 @@ src/
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
     pendingActionForm.ts      — Internal `FormToolHandle` factory bridging `RecordActionsController.pending` forms, dynamic `optionsFor`, validation, prefill, and confirmation
     toolRegistry.ts           — React context and StrictMode-safe hooks registering mounted workbenches, dashboards, surfaces, and pending action forms into a `ViewToolRegistry`
+    detailBridge.ts           — Host detail-drawer bridge hooks (`useRecordDetailBridge`, `useReportRecordDetail`) and declarative surface capability overlay hook (`useAttachSurfaceCapabilities`)
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)
     useReferenceLabels.ts     — `useReferenceLabels`: the version of what reference ids read as (`ViewRuntime.labels`, D354), followed so a reader draws again as names arrive
     referenceNames.ts         — A filter's reference items stored as their bare id, named from the engine's cache before a pill describes them (`namedReferences`, `useReferenceNamer`)
