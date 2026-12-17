@@ -1,0 +1,4 @@
+# The mongo arm shares the single kind node with three MongoDB members, mongo-shell and Elasticsearch, leaving less
+# memory headroom during eshop-ordering's 2->3->2 scale-out and rolling restart (#8774, #9372). No GA e2e scenario
+# scales or kills analytics-catalog pods (two replicas stay covered on the postgres arm).
+replicas: 1
