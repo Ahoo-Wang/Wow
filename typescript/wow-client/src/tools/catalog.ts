@@ -651,7 +651,25 @@ export function buildWowCatalogProvider(
           input.signal,
         );
         const summary = summarizeDescriptor(descriptor);
-        const fields = descriptor.fields.map(
+        const trimmedKeyword =
+          typeof input.keyword === 'string' ? input.keyword.trim() : '';
+        const keyword = trimmedKeyword === '' ? undefined : trimmedKeyword;
+        const totalFieldCount = descriptor.fields.length;
+        const matchedFields = keyword
+          ? descriptor.fields.filter(field =>
+              matchesKeyword(
+                keyword,
+                field.path,
+                field.aliases,
+                field.title,
+                field.description,
+                field.types,
+                field.kind,
+                field.semantic?.type,
+              ),
+            )
+          : descriptor.fields;
+        const fields = matchedFields.map(
           field =>
             toToolJsonValue({
               path: field.path,
@@ -685,12 +703,20 @@ export function buildWowCatalogProvider(
               name: input.name,
             },
             descriptor: summary,
-            totalFieldCount: fields.length,
+            totalFieldCount,
+            ...(keyword !== undefined
+              ? {
+                  filteredByKeyword: keyword,
+                  matchedFieldCount: fields.length,
+                }
+              : {}),
             fields: sliced,
             ...(outputTruncated
               ? {
                   warnings: [
-                    `Descriptor field list was truncated (${sliced.length} of ${fields.length} fields shown) to fit the output byte budget.`,
+                    keyword !== undefined
+                      ? `Descriptor field list was truncated (${sliced.length} of ${fields.length} matching fields shown, ${totalFieldCount} total) to fit the output byte budget. Narrow keyword to inspect fewer fields.`
+                      : `Descriptor field list was truncated (${sliced.length} of ${totalFieldCount} fields shown) to fit the output byte budget. Pass keyword (e.g. keyword: "items") to filter fields by path, title, description, or type.`,
                   ],
                 }
               : {}),
@@ -1087,7 +1113,7 @@ const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
       type: 'string',
       maxLength: 100,
       description:
-        'Optional keyword matched against names, titles, tags, or descriptions.',
+        'Optional case-insensitive keyword filter for action="list" (matches names, titles, tags, or descriptions) and action="model_descriptor" (filters returned descriptor fields by path, title, description, or type).',
     },
     tag: {
       type: 'string',
@@ -1175,11 +1201,16 @@ export function createCatalogDiscoverTool(
             ),
           );
         }
+        const keyword =
+          typeof args.keyword === 'string' && args.keyword.trim() !== ''
+            ? args.keyword.trim()
+            : undefined;
         return provider.describeModel({
           kind: model.kind as WowCatalogModelKind,
           context: model.context,
           name: model.name,
           service,
+          ...(keyword !== undefined ? { keyword } : {}),
           signal: ctx.signal,
         });
       }

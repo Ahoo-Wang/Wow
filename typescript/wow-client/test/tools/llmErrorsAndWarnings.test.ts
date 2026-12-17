@@ -1806,4 +1806,334 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
       'allowed group types, metric types, and aggregatable fields',
     );
   });
+
+  it('validates before-today (time) & earlier-days (days) client-side, enriches backend .time 400s, and documents schema hints', async () => {
+    const timeDescriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        {
+          path: 'state.dueAt',
+          types: ['integer'],
+          kind: 'scalar',
+          nullable: false,
+          exactNumber: false,
+          project: true,
+          semantic: {
+            type: QuerySemanticTypes.TEMPORAL_EPOCH,
+            timeUnit: 'milliseconds',
+          },
+          filter: {
+            operators: [
+              FilterOperator.BEFORE_TODAY,
+              FilterOperator.BEFORE_NOW,
+              FilterOperator.EARLIER_DAYS,
+              FilterOperator.RECENT_DAYS,
+            ],
+          },
+          sort: { paged: true, cursor: false },
+          aliases: [],
+        },
+      ],
+    };
+    const lookup = buildFieldLookup(timeDescriptor);
+
+    // 1. Missing field on before-today & earlier-days
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.BEFORE_TODAY, time: '00:00' },
+        timeDescriptor,
+        lookup,
+      )[0],
+    ).toContain('"time": "00:00"');
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EARLIER_DAYS, days: 7 },
+        timeDescriptor,
+        lookup,
+      )[0],
+    ).toContain('"days": 7');
+
+    // 2. Missing / invalid time on before-today rejected client-side
+    for (const badTime of [
+      undefined,
+      '',
+      '24:00',
+      '9:00',
+      '12:60',
+      '2026-12-16',
+      123,
+    ]) {
+      const issues = validateFilterExpression(
+        {
+          op: FilterOperator.BEFORE_TODAY,
+          field: 'state.dueAt',
+          ...(badTime === undefined ? {} : { time: badTime }),
+        },
+        timeDescriptor,
+        lookup,
+      );
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toContain(
+        '{ "op": "before-today", "field": "state.dueAt", "time": "00:00" }',
+      );
+      expect(issues[0]).toContain(
+        '{ "op": "before-now", "field": "state.dueAt" }',
+      );
+    }
+
+    // Valid 24-hour HH:mm, HH:mm:ss, HH:mm:ss.SSS accepted
+    for (const goodTime of ['00:00', '23:59', '08:30:15', '18:00:00.123']) {
+      expect(
+        validateFilterExpression(
+          {
+            op: FilterOperator.BEFORE_TODAY,
+            field: 'state.dueAt',
+            time: goodTime,
+          },
+          timeDescriptor,
+          lookup,
+        ),
+      ).toEqual([]);
+    }
+
+    // 3. Missing / invalid days on earlier-days & recent-days rejected client-side
+    for (const badDays of [
+      undefined,
+      0,
+      -5,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      '7',
+      2_147_483_648,
+    ]) {
+      const issues = validateFilterExpression(
+        {
+          op: FilterOperator.EARLIER_DAYS,
+          field: 'state.dueAt',
+          ...(badDays === undefined ? {} : { days: badDays }),
+        },
+        timeDescriptor,
+        lookup,
+      );
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toContain('positive number "days"');
+      expect(issues[0]).toContain('"op": "earlier-days"');
+    }
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EARLIER_DAYS, field: 'state.dueAt', days: 7 },
+        timeDescriptor,
+        lookup,
+      ),
+    ).toEqual([]);
+
+    // 4. buildFilterValidationFeedback crisp 1-step hints (with field, without field, empty descriptor)
+    const beforeTodayFb = buildFilterValidationFeedback(
+      { op: FilterOperator.BEFORE_TODAY, field: 'state.dueAt' },
+      timeDescriptor,
+      lookup,
+    );
+    expect(beforeTodayFb.hints[0]).toBe(
+      'Use { "op": "before-today", "field": "state.dueAt", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "state.dueAt" } for anything before the current instant.',
+    );
+    const earlierDaysFb = buildFilterValidationFeedback(
+      { op: FilterOperator.EARLIER_DAYS, field: 'state.dueAt', days: 0 },
+      timeDescriptor,
+      lookup,
+    );
+    expect(earlierDaysFb.hints[0]).toBe(
+      'Use { "op": "earlier-days", "field": "state.dueAt", "days": 7 } with a positive number of days.',
+    );
+    const emptyDesc: QueryModelDescriptor = { ...timeDescriptor, fields: [] };
+    expect(
+      buildFilterValidationFeedback(
+        { op: FilterOperator.BEFORE_TODAY },
+        emptyDesc,
+        buildFieldLookup(emptyDesc),
+      ).hints[0],
+    ).toContain('"field": "firstEventTime", "time": "00:00"');
+    expect(
+      buildFilterValidationFeedback(
+        { op: FilterOperator.EARLIER_DAYS },
+        emptyDesc,
+        buildFieldLookup(emptyDesc),
+      ).hints[0],
+    ).toContain('"field": "firstEventTime", "days": 7');
+
+    // 5. enrichClientError handles backend 400 malformed .time path & BEFORE_TODAY message
+    const backendTime400 = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Invalid or missing value at [filter.operands[3].time].',
+        { details: { status: 400 } },
+      ),
+    );
+    expect(backendTime400.hints?.[0]).toBe(
+      'Use { "op": "before-today", "field": "<field>", "time": "00:00" } (24-hour HH:mm or HH:mm:ss), or use { "op": "before-now", "field": "<field>" } for anything before the current instant.',
+    );
+
+    const backendBeforeTodayMsg = enrichClientError(
+      toolError(
+        'validation_failed',
+        'BEFORE_TODAY time must be a time such as 18:00 or 18:00:30.',
+        { details: { status: 400 } },
+      ),
+    );
+    expect(backendBeforeTodayMsg.hints?.[0]).toContain('"op": "before-today"');
+
+    // Unknown logical field ending in .time must NOT emit before-today hint
+    const unknownTimeField = enrichClientError(
+      toolError('validation_failed', 'Unknown logical field [state.time]', {
+        details: { status: 400 },
+      }),
+      { descriptor: timeDescriptor },
+    );
+    expect(unknownTimeField.hints?.join(' ')).not.toContain('before-today');
+
+    // 6. End-to-end wow_query & wow_aggregate schema notes and client-side rejection
+    let postCalls = 0;
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(timeDescriptor);
+      }
+      postCalls += 1;
+      return jsonResponse({ list: [], rows: [] });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const queryTool = tools.find(t => t.name === 'wow_query')!;
+    const aggTool = tools.find(t => t.name === 'wow_aggregate')!;
+    const signal = new AbortController().signal;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    const qFilterDesc = (
+      queryTool.parameters.properties as Record<string, Record<string, unknown>>
+    ).filter.description as string;
+    expect(qFilterDesc).toContain('"before-today" requires "time": "00:00"');
+    expect(qFilterDesc).toContain('"before-now"');
+
+    const aProps = aggTool.parameters.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(aProps.filter.description as string).toContain(
+      '"before-today" requires "time": "00:00"',
+    );
+    expect(aProps.elements.description as string).toContain(
+      'Element fields in groupBy/metrics are relative to path (do not repeat path prefix); root fields in groupBy require scope: "root".',
+    );
+
+    const queryBadBeforeToday = (await queryTool.execute(
+      {
+        target,
+        mode: 'list',
+        filter: {
+          op: FilterOperator.AND,
+          operands: [{ op: FilterOperator.BEFORE_TODAY, field: 'state.dueAt' }],
+        },
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(queryBadBeforeToday.ok).toBe(false);
+    expect(queryBadBeforeToday.code).toBe('validation_failed');
+    expect((queryBadBeforeToday.hints as string[])[0]).toContain(
+      '{ "op": "before-today", "field": "state.dueAt", "time": "00:00" }',
+    );
+
+    const aggBadEarlierDays = (await aggTool.execute(
+      {
+        target,
+        filter: {
+          op: FilterOperator.EARLIER_DAYS,
+          field: 'state.dueAt',
+          days: -1,
+        },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(aggBadEarlierDays.ok).toBe(false);
+    expect(aggBadEarlierDays.code).toBe('validation_failed');
+    expect((aggBadEarlierDays.hints as string[])[0]).toBe(
+      'Use { "op": "earlier-days", "field": "state.dueAt", "days": 7 } with a positive number of days.',
+    );
+    expect(postCalls).toBe(0);
+  });
+
+  it('suggestClosestNames boosts same parent-prefix siblings and longest matching dot-prefixes', () => {
+    // Prajna real-world scenario: state.items.quantity on a large order aggregate
+    const orderFields = [
+      'access',
+      'access.contactId',
+      'access.customerOwnerId',
+      'access.draftCreatorId',
+      'access.salesOwnerId',
+      'aggregateId',
+      'deleted',
+      'state',
+      'state.items',
+      'state.status',
+      'state.items.skuId.brandName',
+      'state.items.totalRealPrice',
+      'state.items.effectiveQty',
+      'state.items.qty',
+      'state.items.commercialInfo.unit',
+    ];
+    const suggestions = suggestClosestNames(
+      'state.items.quantity',
+      orderFields,
+      6,
+    );
+    // All state.items.* fields rank ahead of unrelated access.* / state / aggregateId / deleted
+    expect(suggestions.slice(0, 5)).toEqual([
+      'state.items.commercialInfo.unit',
+      'state.items.qty',
+      'state.items.effectiveQty',
+      'state.items.totalRealPrice',
+      'state.items.skuId.brandName',
+    ]);
+    expect(suggestions.slice(0, 5)).not.toContain('access.contactId');
+    expect(suggestions.slice(0, 5)).not.toContain('state');
+
+    // Nested prefix fallback (longest matching dot-prefix wins)
+    const nested = suggestClosestNames(
+      'state.items.commercial.unitPrice',
+      [
+        'access.contactId',
+        'access.price',
+        'state.status',
+        'state.items.qty',
+        'state.items.commercialInfo.unit',
+        'state.items.commercialInfo.unitPrice',
+      ],
+      6,
+    );
+    expect(nested[0]).toBe('state.items.commercialInfo.unitPrice');
+    expect(nested[1]).toBe('state.items.commercialInfo.unit');
+    expect(nested.indexOf('state.items.qty')).toBeLessThan(
+      nested.indexOf('state.status'),
+    );
+    expect(nested.indexOf('state.status')).toBeLessThan(
+      nested.indexOf('access.contactId'),
+    );
+
+    // Exact full match, exact leaf under parent, exact leaf with partial/no shared parent
+    const exactAndLeaf = suggestClosestNames(
+      'state.items.qty',
+      ['other.qty', 'state.qty', 'state.items.nested.qty', 'state.items.QTY'],
+      4,
+    );
+    expect(exactAndLeaf).toEqual([
+      'state.items.QTY',
+      'state.items.nested.qty',
+      'state.qty',
+      'other.qty',
+    ]);
+  });
 });

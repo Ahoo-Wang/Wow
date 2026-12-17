@@ -1086,4 +1086,196 @@ describe('createWowCatalogProvider & catalog_discover', () => {
       await edgeProvider.describeCommand({ command: 'wow.job.SharedJob' }),
     ).toMatchObject({ ok: false, code: 'ambiguous' });
   });
+
+  it('filters model_descriptor fields by keyword (path, title, description, type, alias) and avoids budget truncation', async () => {
+    const bigDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...Array.from({ length: 60 }, (_, idx) => ({
+          path: `state.metaField${idx}`,
+          types: ['string'] as const,
+          kind: 'scalar' as const,
+          nullable: true,
+          project: true,
+          filter: { operators: ['eq'] },
+          sort: { paged: false, cursor: false },
+          aliases: [],
+          title: `Metadata ${idx}`,
+          description: `Generic metadata column ${idx} with extra padding text to exercise response byte budgets cleanly`,
+        })),
+        {
+          path: 'state.items.qty',
+          types: ['integer'] as const,
+          kind: 'scalar' as const,
+          nullable: false,
+          project: true,
+          filter: { operators: ['eq', 'gt', 'between'] },
+          sort: { paged: true, cursor: false },
+          aliases: ['itemQuantity'],
+          title: 'Line Quantity',
+          description: 'Ordered unit count',
+        },
+        {
+          path: 'state.items.skuId.brandName',
+          types: ['string'] as const,
+          kind: 'scalar' as const,
+          nullable: true,
+          project: true,
+          filter: { operators: ['eq', 'in'] },
+          sort: { paged: false, cursor: false },
+          aliases: [],
+          title: 'Brand Label',
+          description: 'Product brand display name',
+        },
+        {
+          path: 'state.orderAmount',
+          types: ['number'] as const,
+          kind: 'scalar' as const,
+          nullable: false,
+          project: true,
+          filter: { operators: ['gte', 'lte'] },
+          sort: { paged: true, cursor: false },
+          aliases: [],
+          title: 'Deal Amount',
+          description: 'Total order monetary amount',
+          semantic: { type: 'currency' },
+        },
+      ],
+    };
+
+    stubFetch(req => {
+      if (req.url.endsWith('/crm/customer/snapshot/query')) {
+        return jsonResponse(bigDescriptor);
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+      includeCatalogTool: true,
+      maxOutputBytes: 4096,
+    });
+    const discover = tools.find(t => t.name === 'catalog_discover')!;
+    const signal = new AbortController().signal;
+
+    // Schema description documents keyword support on model_descriptor
+    const kwDesc = (
+      discover.parameters.properties as Record<string, Record<string, unknown>>
+    ).keyword.description as string;
+    expect(kwDesc).toContain('model_descriptor');
+
+    // Without keyword (or whitespace-only keyword): preserves original shape & warns to pass keyword on truncation
+    const unfiltered = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: '   ',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(unfiltered.ok).toBe(true);
+    expect(unfiltered.outputTruncated).toBe(true);
+    expect(unfiltered.totalFieldCount).toBe(63);
+    expect('filteredByKeyword' in unfiltered).toBe(false);
+    expect('matchedFieldCount' in unfiltered).toBe(false);
+    expect((unfiltered.warnings as string[])[0]).toContain('Pass keyword');
+
+    // Keyword matching path ("ITEMS" case-insensitive) fits comfortably without truncation
+    const byPath = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: ' ITEMS ',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(byPath.ok).toBe(true);
+    expect(byPath.outputTruncated).toBe(false);
+    expect(byPath.totalFieldCount).toBe(63);
+    expect(byPath.matchedFieldCount).toBe(2);
+    expect(byPath.filteredByKeyword).toBe('ITEMS');
+    expect(
+      (byPath.fields as Array<Record<string, unknown>>).map(f => f.path),
+    ).toEqual(['state.items.qty', 'state.items.skuId.brandName']);
+
+    // Keyword matching title, description, alias, type, or semantic.type
+    const byTitle = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: 'brand label',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(
+      (byTitle.fields as Array<Record<string, unknown>>).map(f => f.path),
+    ).toEqual(['state.items.skuId.brandName']);
+
+    const byDesc = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: 'monetary',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(
+      (byDesc.fields as Array<Record<string, unknown>>).map(f => f.path),
+    ).toEqual(['state.orderAmount']);
+
+    const byType = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: 'integer',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(
+      (byType.fields as Array<Record<string, unknown>>).map(f => f.path),
+    ).toEqual(['state.items.qty']);
+
+    const byAlias = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: 'itemQuantity',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(
+      (byAlias.fields as Array<Record<string, unknown>>).map(f => f.path),
+    ).toEqual(['state.items.qty']);
+
+    const bySemantic = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: 'currency',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(
+      (bySemantic.fields as Array<Record<string, unknown>>).map(f => f.path),
+    ).toEqual(['state.orderAmount']);
+
+    // Broad keyword that still exceeds budget emits keyword-specific truncation warning
+    const truncatedFiltered = (await discover.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        keyword: 'metaField',
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(truncatedFiltered.ok).toBe(true);
+    expect(truncatedFiltered.outputTruncated).toBe(true);
+    expect(truncatedFiltered.filteredByKeyword).toBe('metaField');
+    expect(truncatedFiltered.matchedFieldCount).toBe(60);
+    expect(truncatedFiltered.totalFieldCount).toBe(63);
+    expect((truncatedFiltered.warnings as string[])[0]).toContain(
+      'matching fields shown, 63 total',
+    );
+  });
 });

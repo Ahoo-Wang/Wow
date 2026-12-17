@@ -518,6 +518,7 @@ interface WowCatalogDescribeCommandInput {
 // @public
 interface WowCatalogDescribeModelInput {
     readonly context: string;
+    readonly keyword?: string;
     readonly kind: WowCatalogModelKind;
     readonly name: string;
     readonly service?: string;
