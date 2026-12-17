@@ -296,8 +296,15 @@ export function validateFilterExpression(
     }
     const hasField = typeof expr.field === 'string' && expr.field.trim() !== '';
     if (requiresFieldName(op) && !hasField) {
+      const shapeSuffix = LIST_VALUE_OPS.has(op)
+        ? ', "values": ["A", "B"]'
+        : SCALAR_VALUE_OPS.has(op)
+          ? ', "value": "ACTIVE"'
+          : op === FilterOperator.BETWEEN
+            ? ', "lowerBound": 0, "upperBound": 100'
+            : '';
       issues.push(
-        `Filter "${op}" requires a non-empty string "field" (e.g. { "op": "${op}", "field": "state.status"${LIST_VALUE_OPS.has(op) ? ', "values": ["A", "B"]' : SCALAR_VALUE_OPS.has(op) ? ', "value": "ACTIVE"' : ''} }).`,
+        `Filter "${op}" requires a non-empty string "field" (e.g. { "op": "${op}", "field": "state.status"${shapeSuffix} }).`,
       );
       return;
     }
@@ -317,10 +324,15 @@ export function validateFilterExpression(
       );
     } else if (
       op === FilterOperator.BETWEEN &&
-      (expr.lowerBound === undefined || expr.upperBound === undefined)
+      (expr.lowerBound === undefined ||
+        expr.lowerBound === null ||
+        expr.upperBound === undefined ||
+        expr.upperBound === null ||
+        'value' in expr)
     ) {
+      const sampleField = expr.field as string;
       issues.push(
-        `Filter "between" on field "${expr.field as string}" requires both "lowerBound" and "upperBound" (not "value").`,
+        `Filter "between" on field "${sampleField}" requires both "lowerBound" and "upperBound" (not "value"), e.g. { "op": "between", "field": "${sampleField}", "lowerBound": 0, "upperBound": 100 }.`,
       );
     } else if (
       op === FilterOperator.RECENT_DAYS &&
@@ -676,14 +688,18 @@ export function buildFilterValidationFeedback(
     }
     if (
       op === FilterOperator.BETWEEN &&
-      (node.lowerBound === undefined || node.upperBound === undefined)
+      (node.lowerBound === undefined ||
+        node.lowerBound === null ||
+        node.upperBound === undefined ||
+        node.upperBound === null ||
+        'value' in node)
     ) {
       const f =
         typeof node.field === 'string' && node.field.trim() !== ''
           ? node.field
           : (filterableAll[0] ?? 'state.amount');
       hints.push(
-        `Use "lowerBound" and "upperBound" with "between": { "op": "between", "field": "${f}", "lowerBound": 0, "upperBound": 100 }.`,
+        `Use "lowerBound" and "upperBound" (not "value") with "between": { "op": "between", "field": "${f}", "lowerBound": 0, "upperBound": 100 }.`,
       );
     }
     if (typeof node.field === 'string' && node.field !== '') {
