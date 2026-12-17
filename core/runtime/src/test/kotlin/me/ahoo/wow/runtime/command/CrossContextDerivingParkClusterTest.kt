@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -319,9 +320,14 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         // Version 2 was held back immediately by the cluster-channel push: only version 1 ran so far.
         handled.filter { it.first == order }.map { it.second }.assert().containsExactly(1)
 
+        // Satisfy the stock prerequisite before retrying so the replayed reservation commits instead of triggering a
+        // fresh cross-node rejection on sales-2 that races sales-1's resolve (#9540).
+        stock.available = AVAILABLE + 1
         // Retrying on the holder runs version 1 and version 2 in order: [1, 1, 2].
         holder.parked.retry(SAGA_SUBSCRIPTION, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         handled.filter { it.first == order }.map { it.second }.assert().containsExactly(1, 1, 2)
+        eventually { stockBackends.backends(STOCK).log.read(ITEM.ref(TENANT, order.id)).toList().isNotEmpty() }
+        parked(order).assert().isNull()
     }
 
     /** #8940 graceful degradation: when the log holder is unreachable on the channel, the ledger write still succeeds. */
