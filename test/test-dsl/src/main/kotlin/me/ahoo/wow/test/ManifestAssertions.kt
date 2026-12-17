@@ -180,19 +180,84 @@ fun expectQueryIndexKeys(
     classLoader: ClassLoader = defaultClassLoader(),
 ): List<DeclaredQueryIndex> = expectQueryIndexKeys(model.type, *expected, classLoader = classLoader)
 
+/**
+ * The compiled state JSON Schema of [type] read from completed Manifest fragments on [classLoader]'s class path.
+ *
+ * Fails with [IllegalStateException] when no completed Manifest fragment on [classLoader] defines a state schema
+ * for [type].
+ */
+fun stateSchemaOf(
+    type: AggregateType,
+    classLoader: ClassLoader = defaultClassLoader(),
+): JsonNode = stateSchemaOf(ClassPathSchemas.of(classLoader), type)
+
+/**
+ * The compiled state JSON Schema of [aggregate] in [context] read from completed Manifest fragments on [classLoader].
+ */
+fun stateSchemaOf(
+    context: String,
+    aggregate: String,
+    classLoader: ClassLoader = defaultClassLoader(),
+): JsonNode = stateSchemaOf(AggregateType(context, aggregate), classLoader)
+
+/**
+ * The compiled state JSON Schema of [model]'s aggregate read from completed Manifest fragments on [classLoader].
+ */
+fun stateSchemaOf(
+    model: AggregateModel<*>,
+    classLoader: ClassLoader = defaultClassLoader(),
+): JsonNode = stateSchemaOf(model.type, classLoader)
+
+/**
+ * The top-level property names declared on [type]'s compiled Manifest state JSON Schema on [classLoader]'s class path,
+ * in schema declaration order; empty when the state schema declares no `properties` object.
+ */
+fun statePropertiesOf(
+    type: AggregateType,
+    classLoader: ClassLoader = defaultClassLoader(),
+): Set<String> = statePropertiesOf(stateSchemaOf(type, classLoader))
+
+/**
+ * The top-level property names declared on [aggregate] in [context]'s compiled Manifest state JSON Schema.
+ */
+fun statePropertiesOf(
+    context: String,
+    aggregate: String,
+    classLoader: ClassLoader = defaultClassLoader(),
+): Set<String> = statePropertiesOf(AggregateType(context, aggregate), classLoader)
+
+/**
+ * The top-level property names declared on [model]'s compiled Manifest state JSON Schema.
+ */
+fun statePropertiesOf(
+    model: AggregateModel<*>,
+    classLoader: ClassLoader = defaultClassLoader(),
+): Set<String> = statePropertiesOf(model.type, classLoader)
+
 private const val INDEX_KEYWORD = "x-wow-index"
 
 private fun defaultClassLoader(): ClassLoader =
     Thread.currentThread().contextClassLoader ?: DeclaredQueryIndex::class.java.classLoader
 
-internal fun queryIndexesOf(schemas: ClassPathSchemas, type: AggregateType): List<DeclaredQueryIndex> {
+internal fun stateSchemaOf(schemas: ClassPathSchemas, type: AggregateType): JsonNode {
     val aggregateSchemas = schemas.forAggregate(type) ?: throw IllegalStateException(
         missingAggregateMessage(schemas, type),
     )
     val stateRef = aggregateSchemas.stateSchema
-    val stateSchema = stateRef?.let(aggregateSchemas::definition) ?: throw IllegalStateException(
+    return stateRef?.let(aggregateSchemas::definition) ?: throw IllegalStateException(
         "Manifest fragment for $type does not define a state schema (ref=$stateRef).",
     )
+}
+
+internal fun statePropertiesOf(stateSchema: JsonNode): Set<String> {
+    val properties = stateSchema.get("properties")?.takeIf { it.isObject } ?: return emptySet()
+    val names = LinkedHashSet<String>(properties.size())
+    properties.properties().forEach { (name, _) -> names.add(name) }
+    return names
+}
+
+internal fun queryIndexesOf(schemas: ClassPathSchemas, type: AggregateType): List<DeclaredQueryIndex> {
+    val stateSchema = stateSchemaOf(schemas, type)
     val entries = stateSchema.get(INDEX_KEYWORD)?.takeUnless { it.isNull } ?: return emptyList()
     check(entries.isArray) { "$INDEX_KEYWORD of $type must be a JSON array." }
     return entries.values().map { entry -> parseQueryIndex(type, entry) }
