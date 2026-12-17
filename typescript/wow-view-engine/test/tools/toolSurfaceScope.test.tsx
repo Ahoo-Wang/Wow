@@ -246,7 +246,7 @@ describe('ToolSurfaceScope & useScopedToolRegistry (#9712)', () => {
   it('isolates KeepAlive multi-tab surfaces so view_inspect and form_inspect see only the active tab', async () => {
     const registry = createViewToolRegistry();
     const engine = makeEngine();
-    const tools = createViewEngineTools({ registry, profile: 'readonly' });
+    const tools = createViewEngineTools({ registry, profile: 'operator' });
     const viewInspect = tools.find(tool => tool.name === 'view_inspect')!;
     const formInspect = tools.find(tool => tool.name === 'form_inspect')!;
 
