@@ -16,6 +16,7 @@ package me.ahoo.wow.http.caller
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.caller.Caller
 import org.springframework.web.reactive.function.server.ServerRequest
+import org.springframework.web.server.ServerWebExchange
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -31,6 +32,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 fun interface CallerResolver {
     suspend fun resolve(request: ServerRequest): Caller?
+
+    /**
+     * Resolves the caller of a raw WebFlux [exchange] (for example in a `WebFilter` or a WebFlux
+     * `HandlerMethodArgumentResolver`) by adapting it to a [ServerRequest] with no body readers.
+     */
+    suspend fun resolve(exchange: ServerWebExchange): Caller? =
+        resolve(ServerRequest.create(exchange, emptyList()))
 
     companion object {
         /**

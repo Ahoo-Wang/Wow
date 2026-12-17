@@ -21,6 +21,7 @@ import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.http.caller.CallerArgumentResolver
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
@@ -74,9 +75,11 @@ import org.springframework.core.env.Environment
 import org.springframework.http.codec.ServerCodecConfigurer
 import org.springframework.util.unit.DataSize
 import org.springframework.web.reactive.HandlerMapping
+import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping
+import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import reactor.netty.http.HttpDecoderSpec
@@ -313,6 +316,30 @@ internal class NodePublicPort {
         return object : HandlerMapping, Ordered {
             override fun getOrder(): Int = FALLBACK_HANDLER_ORDER
             override fun getHandler(exchange: ServerWebExchange): Mono<Any> = delegate.getHandler(exchange)
+        }
+    }
+
+    /**
+     * Resolves [me.ahoo.wow.api.caller.Caller] (`Caller`, `Caller?`, and `Optional<Caller>`) parameters on custom
+     * WebFlux `@RestController` methods through the host's [CallerResolver], applying the public port's identity
+     * guardrails ([CallerArgumentResolver]). Dependencies are resolved lazily through [ObjectProvider] so registering
+     * this [WebFluxConfigurer] does not force eager initialization of [CallerResolver] or [WowHttpOptions] before
+     * `BeanPostProcessor`s such as [wowPlatformRoles] run.
+     */
+    @Bean
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+    @InternalWowApi
+    fun wowCallerWebFluxConfigurer(
+        callers: ObjectProvider<CallerResolver>,
+        options: ObjectProvider<WowHttpOptions>,
+    ): WebFluxConfigurer = object : WebFluxConfigurer {
+        override fun configureArgumentResolvers(configurer: ArgumentResolverConfigurer) {
+            configurer.addCustomResolver(
+                CallerArgumentResolver(
+                    resolver = { callers.getObject() },
+                    options = { options.getIfAvailable { WowHttpOptions() } },
+                ),
+            )
         }
     }
 

@@ -27,6 +27,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.server.CoWebFilter
+import org.springframework.web.server.ServerWebExchange
 import reactor.core.Disposable
 import reactor.core.publisher.Mono
 import reactor.core.publisher.MonoSink
@@ -93,12 +94,7 @@ internal fun <T : Any> suspendMono(
     request: ServerRequest,
     block: suspend (ServerRequest) -> T,
 ): Mono<T> = Mono.create { sink ->
-    val attrContext = request.attributes()[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] as? CoroutineContext
-    val baseContext = when {
-        attrContext == null -> Dispatchers.Unconfined
-        attrContext[ContinuationInterceptor] == null -> Dispatchers.Unconfined + attrContext
-        else -> attrContext
-    }
+    val baseContext = baseContextOf(request.attributes()[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] as? CoroutineContext)
     val job = Job(baseContext[Job])
     val context = buildCoroutineContext(baseContext, sink.currentContext(), job)
     val completion = MonoContinuation(context, sink, job)
@@ -106,6 +102,30 @@ internal fun <T : Any> suspendMono(
     if (!completion.cancelled) {
         block.startCoroutine(request, completion)
     }
+}
+
+/**
+ * Bridges a suspending [ServerWebExchange] lookup to a Reactor [Mono] that emits the non-null result or completes empty
+ * on `null`, cancelling its coroutine only when the downstream subscriber cancels ([MonoSink.onCancel]).
+ */
+internal fun <T : Any> suspendMonoOrEmpty(
+    exchange: ServerWebExchange,
+    block: suspend (ServerWebExchange) -> T?,
+): Mono<T> = Mono.create { sink ->
+    val baseContext = baseContextOf(exchange.attributes[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] as? CoroutineContext)
+    val job = Job(baseContext[Job])
+    val context = buildCoroutineContext(baseContext, sink.currentContext(), job)
+    val completion = MonoContinuation(context, sink, job)
+    sink.onCancel(completion)
+    if (!completion.cancelled) {
+        block.startCoroutine(exchange, completion)
+    }
+}
+
+private fun baseContextOf(attrContext: CoroutineContext?): CoroutineContext = when {
+    attrContext == null -> Dispatchers.Unconfined
+    attrContext[ContinuationInterceptor] == null -> Dispatchers.Unconfined + attrContext
+    else -> attrContext
 }
 
 private fun buildCoroutineContext(
@@ -131,15 +151,20 @@ private class MonoContinuation<T : Any>(
     override val context: CoroutineContext,
     private val sink: MonoSink<T>,
     private val job: CompletableJob,
-) : Continuation<T>, Disposable {
+) : Continuation<T?>, Disposable {
     @Volatile
     var cancelled: Boolean = false
         private set
 
-    override fun resumeWith(result: Result<T>) {
+    override fun resumeWith(result: Result<T?>) {
         job.complete()
         if (result.isSuccess) {
-            sink.success(result.getOrThrow())
+            val value = result.getOrThrow()
+            if (value == null) {
+                sink.success()
+            } else {
+                sink.success(value)
+            }
             return
         }
         val cause = result.exceptionOrNull()!!
