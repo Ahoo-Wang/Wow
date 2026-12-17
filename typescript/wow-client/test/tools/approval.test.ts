@@ -205,7 +205,7 @@ describe('runWowToolWithApproval', () => {
       promptTone: 'default',
       log,
     });
-    const seenRequests: ToolApprovalRequest[] = [];
+    const seenRequests: ToolApprovalRequest<{ name: string }>[] = [];
 
     const result = await runWowToolWithApproval(
       tool,
@@ -577,7 +577,7 @@ describe('runWowToolWithApproval', () => {
         mode: 'review',
         requestApproval: async () => {
           duringAsk.controller.abort();
-          return 'confirmed';
+          return 'confirmed' as const;
         },
       }),
     ).toMatchObject({
