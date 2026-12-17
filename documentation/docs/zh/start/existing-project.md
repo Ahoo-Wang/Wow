@@ -54,6 +54,16 @@ include("catalog-api", "catalog-domain", "catalog-server")
 
 每个插件都会加上 `platform("me.ahoo.wow:wow-bom:<其版本>")` 和其角色的 Wow 模块，所以 Wow 依赖都不写版本。每个插件只配置自己所在的模块，所以构建可以使用 Gradle 的 isolated projects 和配置缓存。
 
+根目录的 `build.gradle.kts` 把 Kotlin JVM 插件放在根类路径上一次，让各子模块共享它，而不是各自重复加载：
+
+<!-- sample: test/publication-consumer/build.gradle.kts -->
+
+```kotlin
+plugins {
+    kotlin("jvm") apply false
+}
+```
+
 `catalog-api/build.gradle.kts` 声明它携带其契约的领域模块：
 
 <!-- sample: test/publication-consumer/catalog-api/build.gradle.kts -->
