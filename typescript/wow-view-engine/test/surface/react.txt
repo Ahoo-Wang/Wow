@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/react — 115 names, from src/react/index.ts.
+# @ahoo-wang/wow-view-engine/react — 118 names, from src/react/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionFailureContext
@@ -77,6 +77,8 @@ type  SplitOption
 type  ToggleSelectionOptions
 type  ToggleSortOptions
 value ToolRegistryContext
+value ToolSurfaceScope
+type  ToolSurfaceScopeProps
 type  UseDatasetsOptions
 type  UseViewListOptions
 type  ViewListPreferences
@@ -111,6 +113,7 @@ value useRegisterPendingActionForm
 value useRegisterSurface
 value useRegisterWorkbench
 value useSaveCommands
+value useScopedToolRegistry
 value useToolRegistry
 value useViewList
 value useViewManager

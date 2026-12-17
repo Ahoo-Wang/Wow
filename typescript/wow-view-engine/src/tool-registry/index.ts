@@ -18,7 +18,13 @@
  * any tool builders into the initial bundle.
  */
 export { createViewToolRegistry } from '../tools/registry.js';
-export { ToolRegistryContext, useToolRegistry } from './context.js';
+export {
+  ToolRegistryContext,
+  ToolSurfaceScope,
+  useScopedToolRegistry,
+  useToolRegistry,
+  type ToolSurfaceScopeProps,
+} from './context.js';
 export type {
   AnalysisSurfaceBinding,
   CreateViewToolRegistryOptions,

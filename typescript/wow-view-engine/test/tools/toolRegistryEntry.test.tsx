@@ -20,11 +20,15 @@ import { build as viteBuild } from 'vite';
 import { describe, expect, it } from 'vitest';
 import {
   ToolRegistryContext as ReactToolRegistryContext,
+  ToolSurfaceScope as ReactToolSurfaceScope,
+  useScopedToolRegistry as useReactScopedToolRegistry,
   useToolRegistry as useReactToolRegistry,
 } from '../../src/react/index.js';
 import {
   ToolRegistryContext,
+  ToolSurfaceScope,
   createViewToolRegistry,
+  useScopedToolRegistry,
   useToolRegistry,
   type ViewToolRegistry,
 } from '../../src/tool-registry/index.js';
@@ -194,8 +198,12 @@ async function bundleAndVerifyConsumerApp(targets: {
 }
 
 describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
-  it('shares the exact singleton ToolRegistryContext, useToolRegistry, and createViewToolRegistry references with /react and /tools', () => {
+  it('shares the exact singleton ToolRegistryContext, ToolSurfaceScope, useScopedToolRegistry, useToolRegistry, and createViewToolRegistry references with /react and /tools', () => {
     expect(Object.is(ToolRegistryContext, ReactToolRegistryContext)).toBe(true);
+    expect(Object.is(ToolSurfaceScope, ReactToolSurfaceScope)).toBe(true);
+    expect(Object.is(useScopedToolRegistry, useReactScopedToolRegistry)).toBe(
+      true,
+    );
     expect(Object.is(useToolRegistry, useReactToolRegistry)).toBe(true);
     expect(Object.is(createViewToolRegistry, createToolsViewToolRegistry)).toBe(
       true,

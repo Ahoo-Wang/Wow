@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/react exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/react` exports — 115 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/react` exports — 118 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
 
 ::: v-pre
 
@@ -91,6 +91,8 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 115 — with its kind 
 | `ToggleSelectionOptions` | interface | How `RecordTableController.toggle` treats the rows around one. | — |
 | `ToggleSortOptions` | interface | How `RecordTableController.toggleSort` treats the other columns. | — |
 | `ToolRegistryContext` | const | Context cascading an active `ViewToolRegistry` from `ViewHost` or a host shell to nested surfaces. | — |
+| `ToolSurfaceScope` | function | Scopes `ToolRegistryContext` so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state. | — |
+| `ToolSurfaceScopeProps` | interface | Props for `ToolSurfaceScope`. | — |
 | `UseDatasetsOptions` | interface | When `useDatasets` reads the directories. | — |
 | `UseViewListOptions` | interface | What `useViewList` reads of the list beside the definition. | — |
 | `ViewListPreferences` | interface | The reader's preferences for the definition, read beside the list. | [React Hooks](./react#api-useViewList) |
@@ -125,6 +127,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 115 — with its kind 
 | `useRegisterSurface` | function | Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into the active `ViewToolRegistry`. | — |
 | `useRegisterWorkbench` | function | Registers a record or analysis workbench surface into the active `ViewToolRegistry`. | — |
 | `useSaveCommands` | function | The write commands of one open view, with the permissions that decide which buttons are live. | [React Hooks](./react#api-useSaveCommands) |
+| `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive. | — |
 | `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry. | — |
 | `useViewList` | function | The list, the preferences and the permissions of one definition. | [React Hooks](./react#api-useViewList) |
 | `useViewManager` | function | Managing the views a list shows, rather than the one that is open: rename, move to the other audience, delete, reorder and choose a default, with the recovery actions for writes that no runtime owns. | [React Hooks](./react#api-useViewList) |

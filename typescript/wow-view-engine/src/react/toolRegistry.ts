@@ -29,7 +29,10 @@ import {
 
 export {
   ToolRegistryContext,
+  ToolSurfaceScope,
+  useScopedToolRegistry,
   useToolRegistry,
+  type ToolSurfaceScopeProps,
 } from '../tool-registry/context.js';
 
 /**

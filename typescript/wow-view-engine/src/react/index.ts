@@ -175,10 +175,13 @@ export type { NewViewOptions } from './workbench/newView.js';
 export {
   type PendingActionFormOptions,
   ToolRegistryContext,
+  ToolSurfaceScope,
+  type ToolSurfaceScopeProps,
   useRegisterDashboard,
   useRegisterForm,
   useRegisterPendingActionForm,
   useRegisterSurface,
   useRegisterWorkbench,
+  useScopedToolRegistry,
   useToolRegistry,
 } from './toolRegistry.js';
