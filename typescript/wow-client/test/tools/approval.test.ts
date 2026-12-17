@@ -1,0 +1,718 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ToolCallContext,
+  ToolConfirmationPrompt,
+  ToolJsonObject,
+  ToolRisk,
+  WowTool,
+} from '../../src/dsl/toolContract.js';
+import {
+  createWowClientTools,
+  resolveToolRisk,
+  runWowToolWithApproval,
+  type ToolApprovalRequest,
+} from '../../src/tools.js';
+import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
+import { TEST_MANIFEST } from './fixtures.js';
+
+afterEach(() => vi.unstubAllGlobals());
+
+function makeCtx(
+  overrides: Partial<ToolCallContext> = {},
+): ToolCallContext & { readonly controller: AbortController } {
+  const controller = new AbortController();
+  return {
+    controller,
+    callId: 'call-1',
+    turnId: 'turn-1',
+    conversationId: 'conv-1',
+    signal: controller.signal,
+    ...overrides,
+  };
+}
+
+function makeConfirmTool(options: {
+  readonly risk?: ToolRisk;
+  readonly promptRisk?: 'confirm' | 'destructive';
+  readonly promptTone?: 'default' | 'danger';
+  readonly withConfirmation?: boolean;
+  readonly log?: string[];
+  readonly precheck?: WowTool['precheck'];
+  readonly onExecute?: (args: ToolJsonObject, ctx: ToolCallContext) => unknown;
+}): WowTool {
+  const log = options.log ?? [];
+  const snapshots = new Map<string, string>();
+  const tool: WowTool = {
+    name: 'sample_write',
+    title: 'Sample Write',
+    description: 'Sample confirming write tool',
+    domain: 'wow',
+    safety: 'write',
+    ...(options.risk !== undefined ? { risk: options.risk } : {}),
+    confirm: 'user',
+    parameters: { type: 'object' },
+    precheck:
+      options.precheck ??
+      (() => {
+        log.push('precheck');
+        return { allowed: true };
+      }),
+    ...(options.withConfirmation === false
+      ? {}
+      : {
+          confirmation: (args, ctx): ToolConfirmationPrompt => {
+            log.push('confirmation');
+            snapshots.set(ctx.callId ?? 'default', JSON.stringify(args));
+            return {
+              title: 'Confirm Sample Write',
+              lines: [{ label: 'Action', value: 'write' }],
+              ...(options.promptTone !== undefined
+                ? { tone: options.promptTone }
+                : {}),
+              ...(options.promptRisk !== undefined
+                ? { risk: options.promptRisk }
+                : {}),
+            };
+          },
+        }),
+    execute: (args, ctx) => {
+      log.push('execute');
+      if (options.onExecute) {
+        return options.onExecute(args, ctx) as ToolJsonObject;
+      }
+      const captured = snapshots.get(ctx.callId ?? 'default') ?? null;
+      return {
+        ok: true,
+        confirmedAt: ctx.confirmedAt ?? null,
+        snapshotMatched:
+          options.withConfirmation === false
+            ? true
+            : captured === JSON.stringify(args),
+      };
+    },
+  };
+  return tool;
+}
+
+describe('resolveToolRisk', () => {
+  it('follows precedence: prompt.risk > prompt.tone=danger > tool.risk > confirm/write > safe', () => {
+    expect(
+      resolveToolRisk(
+        { safety: 'write', confirm: 'user', risk: 'destructive' },
+        {
+          title: 'Safe override',
+          lines: [],
+          tone: 'danger',
+          risk: 'confirm',
+        },
+      ),
+    ).toBe('confirm');
+
+    expect(
+      resolveToolRisk(
+        { safety: 'write', confirm: 'user', risk: 'confirm' },
+        { title: 'Delete', lines: [], tone: 'danger', risk: 'destructive' },
+      ),
+    ).toBe('destructive');
+
+    expect(
+      resolveToolRisk(
+        { safety: 'write', confirm: 'user', risk: 'confirm' },
+        { title: 'Legacy danger', lines: [], tone: 'danger' },
+      ),
+    ).toBe('destructive');
+
+    expect(
+      resolveToolRisk(
+        { safety: 'read', risk: 'destructive' },
+        { title: 'Default tone', lines: [], tone: 'default' },
+      ),
+    ).toBe('destructive');
+
+    expect(resolveToolRisk({ safety: 'write' }, null)).toBe('confirm');
+    expect(resolveToolRisk({ safety: 'read', confirm: 'user' })).toBe(
+      'confirm',
+    );
+    expect(resolveToolRisk({ safety: 'draft' })).toBe('safe');
+    expect(resolveToolRisk({ safety: 'read' })).toBe('safe');
+  });
+});
+
+describe('runWowToolWithApproval', () => {
+  it('executes read/draft tools directly without confirmation while enforcing hostGate and precheck', async () => {
+    const log: string[] = [];
+    const readTool: WowTool = {
+      name: 'sample_read',
+      title: 'Sample Read',
+      description: 'Read-only tool',
+      domain: 'wow',
+      safety: 'read',
+      risk: 'safe',
+      parameters: { type: 'object' },
+      precheck: () => {
+        log.push('precheck');
+        return true;
+      },
+      execute: (_args, ctx) => {
+        log.push('execute');
+        return { ok: true, hasConfirmedAt: ctx.confirmedAt !== undefined };
+      },
+    };
+    const requestApproval = vi.fn();
+    const result = await runWowToolWithApproval(
+      readTool,
+      { id: '1' },
+      makeCtx(),
+      {
+        mode: 'review',
+        hostGate: () => {
+          log.push('hostGate');
+          return true;
+        },
+        requestApproval,
+      },
+    );
+
+    expect(log).toEqual(['hostGate', 'precheck', 'execute']);
+    expect(requestApproval).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      status: 'executed',
+      risk: 'safe',
+      approval: null,
+      prompt: null,
+      output: { ok: true, hasConfirmedAt: false },
+    });
+  });
+
+  it('enforces canonical pipeline order in review mode and records confirmedAt', async () => {
+    const log: string[] = [];
+    const tool = makeConfirmTool({
+      risk: 'confirm',
+      promptRisk: 'confirm',
+      promptTone: 'default',
+      log,
+    });
+    const seenRequests: ToolApprovalRequest<{ name: string }>[] = [];
+
+    const result = await runWowToolWithApproval(
+      tool,
+      { name: 'Alice' },
+      makeCtx(),
+      {
+        now: () => 1_700_000_000_000,
+        hostGate: () => {
+          log.push('hostGate');
+          return { allowed: true };
+        },
+        requestApproval: req => {
+          log.push('requestApproval');
+          seenRequests.push(req);
+          return 'confirmed';
+        },
+      },
+    );
+
+    expect(log).toEqual([
+      'hostGate',
+      'precheck',
+      'confirmation',
+      'requestApproval',
+      'execute',
+    ]);
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.risk).toBe('confirm');
+    expect(seenRequests[0]?.prompt?.risk).toBe('confirm');
+    expect(result).toEqual({
+      status: 'executed',
+      risk: 'confirm',
+      approval: 'confirmed',
+      confirmedAt: 1_700_000_000_000,
+      prompt: {
+        title: 'Confirm Sample Write',
+        lines: [{ label: 'Action', value: 'write' }],
+        tone: 'default',
+        risk: 'confirm',
+      },
+      output: {
+        ok: true,
+        confirmedAt: 1_700_000_000_000,
+        snapshotMatched: true,
+      },
+    });
+  });
+
+  it('handles declined, expired, and missing requestApproval (fail-closed) in review mode', async () => {
+    const tool = makeConfirmTool({ promptRisk: 'confirm' });
+
+    const noHandler = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+    });
+    expect(noHandler.status).toBe('refused');
+    if (noHandler.status === 'refused') {
+      expect(noHandler.refusedBy).toBe('user');
+      expect(noHandler.approval).toBe('declined');
+      expect(noHandler.reason).toContain('no approval handler');
+    }
+
+    const declined = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+      requestApproval: () => ({
+        outcome: 'declined',
+        reason: 'Operator rejected',
+      }),
+    });
+    expect(declined).toMatchObject({
+      status: 'refused',
+      refusedBy: 'user',
+      approval: 'declined',
+      reason: 'Operator rejected',
+    });
+
+    const declinedDefault = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+      requestApproval: () => 'declined',
+    });
+    expect(declinedDefault).toMatchObject({
+      status: 'refused',
+      refusedBy: 'user',
+      approval: 'declined',
+      reason: 'User declined tool execution.',
+    });
+
+    const expired = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'review',
+      requestApproval: () => ({ outcome: 'expired', reason: '   ' }),
+    });
+    expect(expired).toMatchObject({
+      status: 'refused',
+      refusedBy: 'expired',
+      approval: 'expired',
+      reason: 'User confirmation expired.',
+    });
+  });
+
+  it('auto-approves routine writes in auto mode while still running precheck, confirmation(), and stamping confirmedAt', async () => {
+    const log: string[] = [];
+    const tool = makeConfirmTool({
+      risk: 'confirm',
+      promptRisk: 'confirm',
+      promptTone: 'default',
+      log,
+    });
+    const requestApproval = vi.fn();
+
+    const result = await runWowToolWithApproval(
+      tool,
+      { amount: 42 },
+      makeCtx(),
+      {
+        mode: 'auto',
+        now: () => 1_700_000_000_123,
+        hostGate: () => {
+          log.push('hostGate');
+          return true;
+        },
+        requestApproval,
+      },
+    );
+
+    expect(log).toEqual(['hostGate', 'precheck', 'confirmation', 'execute']);
+    expect(requestApproval).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      status: 'executed',
+      risk: 'confirm',
+      approval: 'auto_approved',
+      confirmedAt: 1_700_000_000_123,
+      prompt: {
+        title: 'Confirm Sample Write',
+        lines: [{ label: 'Action', value: 'write' }],
+        tone: 'default',
+        risk: 'confirm',
+      },
+      output: {
+        ok: true,
+        confirmedAt: 1_700_000_000_123,
+        snapshotMatched: true,
+      },
+    });
+  });
+
+  it('still prompts in auto mode for destructive risk (semantic risk or legacy tone=danger)', async () => {
+    const destructiveSemantic = makeConfirmTool({
+      promptRisk: 'destructive',
+      promptTone: 'danger',
+    });
+    const ask1 = vi.fn(() => ({ outcome: 'confirmed' as const }));
+    const res1 = await runWowToolWithApproval(
+      destructiveSemantic,
+      { id: 'c1' },
+      makeCtx(),
+      {
+        mode: 'auto',
+        now: () => 5000,
+        requestApproval: ask1,
+      },
+    );
+    expect(ask1).toHaveBeenCalledTimes(1);
+    expect(res1).toMatchObject({
+      status: 'executed',
+      risk: 'destructive',
+      approval: 'confirmed',
+      confirmedAt: 5000,
+    });
+
+    const legacyDanger = makeConfirmTool({ promptTone: 'danger' });
+    const ask2 = vi.fn(() => 'declined' as const);
+    const res2 = await runWowToolWithApproval(
+      legacyDanger,
+      { id: 'c2' },
+      makeCtx(),
+      {
+        mode: 'auto',
+        requestApproval: ask2,
+      },
+    );
+    expect(ask2).toHaveBeenCalledTimes(1);
+    expect(res2).toMatchObject({
+      status: 'refused',
+      refusedBy: 'user',
+      risk: 'destructive',
+      approval: 'declined',
+    });
+  });
+
+  it('auto-approves destructive writes in turbo mode while still running hostGate, precheck, confirmation(), and stamping confirmedAt', async () => {
+    const log: string[] = [];
+    const destructiveTool = makeConfirmTool({
+      risk: 'destructive',
+      promptRisk: 'destructive',
+      promptTone: 'danger',
+      log,
+    });
+    const requestApproval = vi.fn();
+
+    const result = await runWowToolWithApproval(
+      destructiveTool,
+      { purge: true },
+      makeCtx(),
+      {
+        mode: 'turbo',
+        now: () => 9_000,
+        hostGate: () => {
+          log.push('hostGate');
+          return true;
+        },
+        requestApproval,
+      },
+    );
+
+    expect(log).toEqual(['hostGate', 'precheck', 'confirmation', 'execute']);
+    expect(requestApproval).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      status: 'executed',
+      risk: 'destructive',
+      approval: 'auto_approved',
+      confirmedAt: 9_000,
+      output: {
+        ok: true,
+        confirmedAt: 9_000,
+        snapshotMatched: true,
+      },
+    });
+  });
+
+  it('supports confirming tools without a confirmation() builder', async () => {
+    const tool = makeConfirmTool({
+      risk: 'confirm',
+      withConfirmation: false,
+    });
+    const res = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'auto',
+      now: () => 1234,
+    });
+    expect(res).toMatchObject({
+      status: 'executed',
+      risk: 'confirm',
+      approval: 'auto_approved',
+      confirmedAt: 1234,
+      prompt: null,
+    });
+  });
+
+  it('short-circuits on hostGate and precheck refusals with custom and fallback reasons', async () => {
+    const log: string[] = [];
+    const tool = makeConfirmTool({ log });
+
+    const hostRefused = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'turbo',
+      hostGate: () => ({ allowed: false, reason: 'Maintenance window' }),
+    });
+    expect(hostRefused).toEqual({
+      status: 'refused',
+      refusedBy: 'host',
+      risk: 'confirm',
+      approval: null,
+      prompt: null,
+      reason: 'Maintenance window',
+    });
+    expect(log).toEqual([]);
+
+    const hostBoolRefused = await runWowToolWithApproval(tool, {}, makeCtx(), {
+      mode: 'turbo',
+      hostGate: () => false,
+    });
+    expect(hostBoolRefused).toMatchObject({
+      status: 'refused',
+      refusedBy: 'host',
+      reason: 'Tool invocation was refused by host policy.',
+    });
+
+    const precheckRefusedTool = makeConfirmTool({
+      log,
+      precheck: () => ({ allowed: false, reason: 'Command not allowlisted' }),
+    });
+    const precheckRefused = await runWowToolWithApproval(
+      precheckRefusedTool,
+      {},
+      makeCtx(),
+      { mode: 'turbo' },
+    );
+    expect(precheckRefused).toEqual({
+      status: 'refused',
+      refusedBy: 'precheck',
+      risk: 'confirm',
+      approval: null,
+      prompt: null,
+      reason: 'Command not allowlisted',
+    });
+    expect(log).toEqual([]);
+
+    const precheckBoolTool = makeConfirmTool({
+      precheck: () => false,
+    });
+    const precheckBoolRefused = await runWowToolWithApproval(
+      precheckBoolTool,
+      {},
+      makeCtx(),
+      { mode: 'turbo' },
+    );
+    expect(precheckBoolRefused).toMatchObject({
+      status: 'refused',
+      refusedBy: 'precheck',
+      reason: 'Tool precheck refused execution.',
+    });
+  });
+
+  it('stops cleanly when aborted before start or during any async stage', async () => {
+    const tool = makeConfirmTool({});
+
+    // Already aborted before invocation
+    const preAborted = makeCtx();
+    preAborted.controller.abort();
+    expect(await runWowToolWithApproval(tool, {}, preAborted)).toMatchObject({
+      status: 'refused',
+      refusedBy: 'aborted',
+      approval: null,
+    });
+
+    // Aborted during hostGate
+    const duringHost = makeCtx();
+    expect(
+      await runWowToolWithApproval(tool, {}, duringHost, {
+        hostGate: async () => {
+          duringHost.controller.abort();
+          return true;
+        },
+      }),
+    ).toMatchObject({ status: 'refused', refusedBy: 'aborted' });
+
+    // Aborted during precheck
+    const duringPrecheck = makeCtx();
+    const abortPrecheckTool = makeConfirmTool({
+      precheck: async () => {
+        duringPrecheck.controller.abort();
+        return true;
+      },
+    });
+    expect(
+      await runWowToolWithApproval(abortPrecheckTool, {}, duringPrecheck),
+    ).toMatchObject({ status: 'refused', refusedBy: 'aborted' });
+
+    // Aborted during confirmation
+    const duringConfirm = makeCtx();
+    const abortConfirmTool: WowTool = {
+      ...tool,
+      confirmation: async () => {
+        duringConfirm.controller.abort();
+        return { title: 'Confirm', lines: [], risk: 'confirm' };
+      },
+    };
+    expect(
+      await runWowToolWithApproval(abortConfirmTool, {}, duringConfirm, {
+        mode: 'turbo',
+      }),
+    ).toMatchObject({
+      status: 'refused',
+      refusedBy: 'aborted',
+      prompt: { title: 'Confirm', lines: [], risk: 'confirm' },
+    });
+
+    // Aborted during requestApproval
+    const duringAsk = makeCtx();
+    expect(
+      await runWowToolWithApproval(tool, {}, duringAsk, {
+        mode: 'review',
+        requestApproval: async () => {
+          duringAsk.controller.abort();
+          return 'confirmed' as const;
+        },
+      }),
+    ).toMatchObject({
+      status: 'refused',
+      refusedBy: 'aborted',
+      approval: null,
+    });
+  });
+
+  it('integrates end-to-end with wow_command_execute across auto and turbo modes while preserving anti-TOCTOU', async () => {
+    const fetchMock = stubFetch(() =>
+      jsonResponse({
+        format: 1,
+        commandId: 'cmd-1',
+        requestId: 'req-1',
+        correlationId: 'corr-1',
+        ref: {
+          type: { context: 'crm', name: 'customer' },
+          tenantId: 't1',
+          id: 'cust-1',
+        },
+        hop: { stage: 'committed' },
+        function: {
+          kind: 'command',
+          context: 'crm',
+          processor: 'customer',
+          name: 'UpdateCustomer',
+        },
+        status: 'succeeded',
+        version: 2,
+        duplicate: false,
+        results: { updated: true },
+        derived: [],
+        signalTime: 1000,
+      }),
+    );
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      profile: 'full',
+      now: () => 2000,
+      commandPolicy: {
+        enabled: true,
+        allowedCommands: [
+          'crm.customer.UpdateCustomer',
+          'crm.customer.PurgeCustomer',
+        ],
+        allowDestructive: true,
+      },
+    });
+    const cmdTool = tools.find(t => t.name === 'wow_command_execute')!;
+
+    // Routine update auto-approves in auto mode and passes anti-TOCTOU snapshot check
+    const askAuto = vi.fn(() => 'confirmed' as const);
+    const updateRes = await runWowToolWithApproval(
+      cmdTool,
+      {
+        command: 'crm.customer.UpdateCustomer',
+        aggregateId: 'cust-1',
+        body: { name: 'Bob' },
+        preferForm: false,
+      },
+      makeCtx({ callId: 'cmd-auto-1' }),
+      {
+        mode: 'auto',
+        now: () => 2050,
+        requestApproval: askAuto,
+      },
+    );
+    expect(askAuto).not.toHaveBeenCalled();
+    expect(updateRes).toMatchObject({
+      status: 'executed',
+      risk: 'confirm',
+      approval: 'auto_approved',
+      confirmedAt: 2050,
+      output: {
+        ok: true,
+        mode: 'executed',
+        command: 'crm.customer.UpdateCustomer',
+      },
+    });
+    expect(fetchMock.requests).toHaveLength(1);
+
+    // Destructive purge still prompts in auto mode
+    const askPurge = vi.fn(() => 'declined' as const);
+    const purgeAutoRes = await runWowToolWithApproval(
+      cmdTool,
+      {
+        command: 'crm.customer.PurgeCustomer',
+        aggregateId: 'cust-1',
+        body: {},
+        preferForm: false,
+      },
+      makeCtx({ callId: 'cmd-auto-2' }),
+      {
+        mode: 'auto',
+        now: () => 2100,
+        requestApproval: askPurge,
+      },
+    );
+    expect(askPurge).toHaveBeenCalledTimes(1);
+    expect(purgeAutoRes).toMatchObject({
+      status: 'refused',
+      refusedBy: 'user',
+      risk: 'destructive',
+      approval: 'declined',
+    });
+    expect(fetchMock.requests).toHaveLength(1);
+
+    // Destructive purge auto-approves in turbo mode with anti-TOCTOU snapshot captured
+    const purgeTurboRes = await runWowToolWithApproval(
+      cmdTool,
+      {
+        command: 'crm.customer.PurgeCustomer',
+        aggregateId: 'cust-1',
+        body: {},
+        preferForm: false,
+      },
+      makeCtx({ callId: 'cmd-turbo-1' }),
+      {
+        mode: 'turbo',
+        now: () => 2150,
+      },
+    );
+    expect(purgeTurboRes).toMatchObject({
+      status: 'executed',
+      risk: 'destructive',
+      approval: 'auto_approved',
+      confirmedAt: 2150,
+      output: {
+        ok: true,
+        mode: 'executed',
+        command: 'crm.customer.PurgeCustomer',
+      },
+    });
+    expect(fetchMock.requests).toHaveLength(2);
+  });
+});

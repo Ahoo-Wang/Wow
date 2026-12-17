@@ -9,13 +9,16 @@ description: 'Every name @ahoo-wang/wow-client/tools exports, generated from its
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/tools` exports — 19 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/tools.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/tools` exports — 24 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/tools.api.md). This index is English only.
 
 ::: v-pre
 
 | Symbol | Kind | Summary | Covered in |
 |---|---|---|---|
 | `CreateWowClientToolsOptions` | interface | Configuration options for `createWowClientTools`. | — |
+| `ToolApprovalPolicy` | interface | Policy options governing `runWowToolWithApproval`. | — |
+| `ToolApprovalRequest` | interface | Context passed to `ToolApprovalPolicy.requestApproval` when user confirmation is required. | — |
+| `ToolApprovalRunResult` | type | Discriminated outcome returned by `runWowToolWithApproval`. | — |
 | `WowAggregateOutput` | interface | Successful output payload returned by the `wow_aggregate` tool. | — |
 | `WowCatalogAccessSubject` | interface | Identifies a catalog or protocol resource evaluated by `WowCatalogProviderOptions.canAccess` so host applications (for example CoSec / `@linyi/saas-ui` `useCan()`) can filter out unauthorized aggregates, commands, datasets, and routes before exposing them to an LLM. | — |
 | `WowCatalogDegradedItem` | interface | Describes a catalog discovery endpoint that degraded gracefully (for example after a CoSec gateway `403 Forbidden`, `404 Not Found`, or disabled runtime Manifest fetch) without collapsing the rest of the catalog response. | — |
@@ -34,5 +37,7 @@ Every name `@ahoo-wang/wow-client/tools` exports — 19 — with its kind and th
 | `WowVisualSuggestion` | interface | Visual chart suggestion attached to `WowAggregateOutput` for one-step interactive exploration. | — |
 | `createWowCatalogProvider` | function | Creates a protocol-side `WowCatalogProvider` over full Manifests, `DatasetClient`, and `QueryModelClient.describe()` with ETag caching. | — |
 | `createWowClientTools` | function | Creates protocol-neutral Wow client tools (`wow_query`, `wow_aggregate`, optional `catalog_discover`, and fail-closed P2 `wow_command_execute` / `wow_service_route`) runnable in browsers, Node, MCP servers, and CLIs with zero React or DOM dependencies. | — |
+| `resolveToolRisk` | function | Resolves the effective `ToolRisk` for a tool invocation from its confirmation prompt and static declaration. | — |
+| `runWowToolWithApproval` | function | Executes a `WowTool` under a three-tier `ToolApprovalMode` while enforcing the canonical safety pipeline. | — |
 
 :::

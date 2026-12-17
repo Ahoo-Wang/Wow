@@ -240,6 +240,7 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
       'Filter, search, sort, page, switch presets/layouts/columns/summaries/selection/detail on record views, or configure elements/groups/metrics/having/top/charts on analysis views. Validates via validateDataConfig before applying and never alters host scopeFilter.',
     domain: 'view',
     safety: 'read',
+    risk: 'safe',
     parameters: VIEW_QUERY_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {

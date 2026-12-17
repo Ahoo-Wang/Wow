@@ -1177,6 +1177,7 @@ export function createCatalogDiscoverTool(
       'Discover Wow contexts, aggregates, commands, datasets, custom service routes, query model descriptors, and command JSON Schemas.',
     domain: 'catalog',
     safety: 'read',
+    risk: 'safe',
     parameters: CATALOG_DISCOVER_PARAMETERS,
     async execute(args, ctx): Promise<ToolJsonValue> {
       const forbidden = rejectForbiddenArgs(args);

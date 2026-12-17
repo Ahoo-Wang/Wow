@@ -185,6 +185,7 @@ export function buildManageViewConfirmationPrompt(
     lines,
     ...(isZh ? { allowLabel: '确认' } : {}),
     tone: input.danger ? 'danger' : 'default',
+    risk: input.danger ? 'destructive' : 'confirm',
   };
 }
 
@@ -208,6 +209,7 @@ export function buildFormUnavailableConfirmationPrompt(
       },
     ],
     tone: 'danger',
+    risk: 'destructive',
   };
 }
 
@@ -245,6 +247,7 @@ export function buildFormSubmitConfirmationPrompt(
     lines: input.lines,
     note,
     tone: input.destructive ? 'danger' : 'default',
+    risk: input.destructive ? 'destructive' : 'confirm',
     allowLabel: isZh ? '确认提交' : 'Submit',
   };
 }
@@ -258,6 +261,7 @@ export function buildActionUnavailableConfirmationPrompt(
     title: locale === 'zh-CN' ? '执行操作' : 'Run Action',
     lines: [{ value: reason }],
     tone: 'danger',
+    risk: 'destructive',
   };
 }
 
@@ -328,6 +332,7 @@ export function buildViewActionConfirmationPrompt(
         ? `Run "${input.label}" on ${input.rowKeys.length} record(s).`
         : `Run "${input.label}" on ${input.definitionId}.`,
     tone: input.tone,
+    risk: input.tone === 'danger' ? 'destructive' : 'confirm',
     allowLabel: input.hasForm ? (isZh ? '打开表单' : 'Open Form') : input.label,
   };
 }

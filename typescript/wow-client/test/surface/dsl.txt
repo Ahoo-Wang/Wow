@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client/dsl — 189 names, from src/dsl.ts.
+# @ahoo-wang/wow-client/dsl — 193 names, from src/dsl.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 value AGGREGATION_LIMITS
@@ -157,6 +157,9 @@ type  TemporalFormatted
 type  TermsAggregationGroup
 type  TermsAggregationOptions
 value TimeUnit
+type  ToolApprovalDecision
+type  ToolApprovalMode
+type  ToolApprovalOutcome
 type  ToolCallContext
 type  ToolConfirmDecision
 type  ToolConfirmationLine
@@ -166,6 +169,7 @@ type  ToolJsonObject
 type  ToolJsonValue
 type  ToolPrecheckContext
 type  ToolProfile
+type  ToolRisk
 type  ToolSafety
 type  ToolSchemaObject
 type  TotalMode

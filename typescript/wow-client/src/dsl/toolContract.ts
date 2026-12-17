@@ -37,6 +37,42 @@ export type ToolJsonValue =
 export type ToolSafety = 'read' | 'draft' | 'write';
 
 /**
+ * Semantic risk classification of a Wow tool or a specific invocation.
+ *
+ * - `'safe'`: read-only or non-persistent draft operation requiring no user approval.
+ * - `'confirm'`: standard write operation that prompts in `'review'` mode and auto-approves in `'auto'` and `'turbo'` modes.
+ * - `'destructive'`: irreversible or high-impact operation that still prompts in `'auto'` mode and only auto-approves in `'turbo'` mode.
+ */
+export type ToolRisk = 'safe' | 'confirm' | 'destructive';
+
+/**
+ * Three-tier execution approval mode governing how confirming write tools are authorized before execution.
+ *
+ * - `'review'`: prompt the user before every tool declaring `confirm: 'user'`.
+ * - `'auto'`: auto-approve non-destructive write operations while still prompting on `'destructive'` invocations.
+ * - `'turbo'`: auto-approve all confirming write operations while preserving host gates, `precheck`, anti-TOCTOU `confirmation()` capture, and `confirmedAt` auditing.
+ */
+export type ToolApprovalMode = 'review' | 'auto' | 'turbo';
+
+/**
+ * Recorded outcome of the confirmation step for a confirming tool invocation.
+ */
+export type ToolApprovalOutcome =
+  'confirmed' | 'auto_approved' | 'declined' | 'expired';
+
+/**
+ * Decision returned by a host confirmation handler when user approval is required.
+ */
+export type ToolApprovalDecision =
+  | 'confirmed'
+  | 'declined'
+  | 'expired'
+  | {
+      readonly outcome: 'confirmed' | 'declined' | 'expired';
+      readonly reason?: string;
+    };
+
+/**
  * Preset capability profile controlling which tools are enabled by default.
  */
 export type ToolProfile = 'readonly' | 'analyst' | 'operator' | 'full';
@@ -107,6 +143,8 @@ export interface ToolConfirmationPrompt {
   readonly denyLabel?: string;
   /** Visual severity tone of the prompt. */
   readonly tone?: 'default' | 'danger';
+  /** Semantic risk classification for this invocation, independent of visual styling. */
+  readonly risk?: 'confirm' | 'destructive';
 }
 
 /**
@@ -148,6 +186,8 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
   readonly domain: WowToolDomain;
   /** Side-effect safety classification of this tool. */
   readonly safety: ToolSafety;
+  /** Optional static risk hint used when no dynamic risk is reported by {@link confirmation}. */
+  readonly risk?: ToolRisk;
   /** JSON Schema 2020-12 object describing the tool's input arguments. */
   readonly parameters: ToolSchemaObject;
   /** Static declaration requiring explicit user confirmation before execution. */

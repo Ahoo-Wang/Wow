@@ -79,6 +79,7 @@ export function buildCommandUnavailablePrompt(
     title: locale === 'zh-CN' ? '无法执行该命令' : 'Command cannot be executed',
     lines: [{ label: locale === 'zh-CN' ? '原因' : 'Reason', value: reason }],
     tone: 'danger',
+    risk: 'destructive',
   };
 }
 
@@ -134,6 +135,7 @@ export function buildCommandConfirmationPrompt(
         : 'This only opens and prefills the command form for your review; it will not submit the command directly.',
       allowLabel: isZh ? '打开表单' : 'Open form',
       tone: 'default',
+      risk: 'confirm',
     };
   }
 
@@ -147,6 +149,7 @@ export function buildCommandConfirmationPrompt(
     ],
     allowLabel: isZh ? '确认执行' : 'Execute',
     tone: input.destructive ? 'danger' : 'default',
+    risk: input.destructive ? 'destructive' : 'confirm',
   };
 }
 
@@ -162,6 +165,7 @@ export function buildRouteUnavailablePrompt(
         : 'Service route cannot be called',
     lines: [{ label: locale === 'zh-CN' ? '原因' : 'Reason', value: reason }],
     tone: 'danger',
+    risk: 'destructive',
   };
 }
 
@@ -200,5 +204,6 @@ export function buildRouteConfirmationPrompt(
     lines,
     allowLabel: isZh ? '确认调用' : 'Call route',
     tone: input.method === 'DELETE' ? 'danger' : 'default',
+    risk: input.method === 'DELETE' ? 'destructive' : 'confirm',
   };
 }

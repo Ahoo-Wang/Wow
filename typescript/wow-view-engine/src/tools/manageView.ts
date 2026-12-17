@@ -360,6 +360,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       'Persist view and dashboard changes (save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict). Always requires user confirmation.',
     domain: 'view',
     safety: 'write',
+    risk: 'confirm',
     confirm: 'user',
     parameters: VIEW_MANAGE_SCHEMA,
     precheck: args => checkPolicyAndPermissions(deps, args),

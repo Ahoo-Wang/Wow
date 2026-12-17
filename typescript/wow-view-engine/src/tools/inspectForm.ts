@@ -63,6 +63,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
       'Inspect the topmost open command form or action dialog: fields, constraints, options, current values, dirtyFields, and validation errors. Sensitive/secret fields are always redacted.',
     domain: 'form',
     safety: 'read',
+    risk: 'safe',
     parameters: FORM_INSPECT_SCHEMA,
     execute: (args, ctx) => {
       if (ctx.signal.aborted) {

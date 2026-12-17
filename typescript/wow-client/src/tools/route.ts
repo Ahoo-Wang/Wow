@@ -409,6 +409,7 @@ export function createWowServiceRouteTool(
       'Call an allowlisted custom Wow service route declared in the Manifest via ServiceRoutes.call with explicit user confirmation.',
     domain: 'wow',
     safety: 'write',
+    risk: 'confirm',
     confirm: 'user',
     parameters: WOW_ROUTE_PARAMETERS,
 
