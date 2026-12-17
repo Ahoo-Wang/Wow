@@ -119,19 +119,48 @@ export function snapshotKeyOf(ctx: {
   return ctx.callId ? `${ctx.turnId ?? ''}#${ctx.callId}` : undefined;
 }
 
+const FNV1A_OFFSET_BASIS = 0x811c9dc5;
+const FNV1A_PRIME = 0x01000193;
+
 /** Produces a deterministic key-order-independent JSON fingerprint string. */
 export function stableFingerprint(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
+  return JSON.stringify(canonicalize(value, new Set()));
 }
 
-function canonicalize(value: unknown): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(canonicalize);
-  const record = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(record).sort()) {
-    const entry = record[key];
-    if (entry !== undefined) out[key] = canonicalize(entry);
+/**
+ * Computes a compact, deterministic FNV-1a fingerprint from the canonical
+ * key-order-independent JSON representation of `value`.
+ */
+export function computeStableFingerprint(value: unknown): string {
+  const canonical = stableFingerprint(value) ?? '';
+  let hash = FNV1A_OFFSET_BASIS;
+  for (let i = 0; i < canonical.length; i += 1) {
+    hash ^= canonical.charCodeAt(i);
+    hash = Math.imul(hash, FNV1A_PRIME);
   }
-  return out;
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function canonicalize(value: unknown, ancestors: Set<object>): unknown {
+  if (typeof value === 'bigint') return value.toString();
+  if (value === null || typeof value !== 'object') return value;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  if (ancestors.has(value)) return '[circular]';
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map(item => canonicalize(item, ancestors));
+    }
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const entry = record[key];
+      if (entry !== undefined) out[key] = canonicalize(entry, ancestors);
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
+  }
 }

@@ -162,6 +162,12 @@ export function createViewEngineTools(
 }
 
 export { createViewToolRegistry } from './registry.js';
+export {
+  type RedactSensitiveValuesOptions,
+  isSensitiveFieldName,
+  redactSensitiveValues,
+} from './redact.js';
+export { computeStableFingerprint } from './snapshots.js';
 
 export type {
   AnalysisSurfaceBinding,

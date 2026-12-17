@@ -745,6 +745,9 @@ type ColumnEdge = 'left' | 'right';
 type ComparisonOperatorName = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'ne';
 
 // @public
+export function computeStableFingerprint(value: unknown): string;
+
+// @public
 type ConflictChoice = 'reload' | 'overwrite';
 
 // @public
@@ -2219,6 +2222,9 @@ interface InstancePermissions {
 }
 
 // @public
+export function isSensitiveFieldName(name: string): boolean;
+
+// @public
 interface Issue {
     code: string;
     // (undocumented)
@@ -3004,6 +3010,15 @@ interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> exten
     page(target: RecordPageTarget<P>): void;
     // (undocumented)
     select(keys: RecordKey[]): void;
+}
+
+// @public
+export function redactSensitiveValues(value: unknown, options?: RedactSensitiveValuesOptions): ToolJsonValue;
+
+// @public
+export interface RedactSensitiveValuesOptions {
+    readonly placeholder?: ToolJsonValue;
+    readonly sensitivePaths?: readonly string[];
 }
 
 // @public

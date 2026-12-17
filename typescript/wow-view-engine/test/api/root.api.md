@@ -19,6 +19,7 @@ import { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { DateDiffUnit } from '@ahoo-wang/wow-client/dsl';
 import { DerivedExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
+import { EnumValueDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { FilterExpression } from '@ahoo-wang/wow-client/dsl';
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import { HavingExpression } from '@ahoo-wang/wow-client/dsl';
@@ -1591,6 +1592,18 @@ export function emptyPreferences(): ViewPreferences;
 export interface EntityActionsOverride {
     readonly actions?: RecordActions;
     readonly entityKey: string;
+}
+
+// @public
+export type EnumLabelExtractor = (entry: EnumValueDescriptor, fieldDescription?: string) => string;
+
+// @public
+export function enumOptionsFromDescriptor(descriptor: QueryModelDescriptor | null | undefined, path: string, tones?: Readonly<Record<string, FieldTone>>, options?: EnumOptionsFromDescriptorOptions): FieldOption[];
+
+// @public
+export interface EnumOptionsFromDescriptorOptions {
+    readonly labelExtractor?: EnumLabelExtractor;
+    readonly scope?: string;
 }
 
 // @public

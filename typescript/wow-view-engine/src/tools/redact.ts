@@ -64,6 +64,14 @@ interface CompiledSensitivePaths {
   readonly fieldPatterns: readonly (readonly string[])[];
 }
 
+/** Options for {@link redactSensitiveValues}. */
+export interface RedactSensitiveValuesOptions {
+  /** Additional dot/bracket/wildcard paths (e.g. `'connection.apiKey'`, `'items.*.secret'`) to redact. */
+  readonly sensitivePaths?: readonly string[];
+  /** Replacement value written for non-empty redacted entries; defaults to `'[REDACTED]'`. */
+  readonly placeholder?: ToolJsonValue;
+}
+
 /** Result of recursively redacting a form field value for `form_inspect`. */
 export interface RedactFormValueResult {
   readonly value: ToolJsonValue;
@@ -157,9 +165,14 @@ function isNestedPathDeclaredSensitive(
   return false;
 }
 
+/** Returns `true` when a field name or path matches sensitive secret or credential naming heuristics. */
+export function isSensitiveFieldName(name: string): boolean {
+  return splitPathSegments(name).some(isSensitiveSegmentName);
+}
+
 /** Returns `true` when a field name or path matches common secret/credential naming heuristics. */
 export function isSensitiveKeyName(name: string): boolean {
-  return splitPathSegments(name).some(isSensitiveSegmentName);
+  return isSensitiveFieldName(name);
 }
 
 /**
@@ -205,24 +218,17 @@ export function isFormPathDeclaredSensitive(
   return patterns.some(pattern => matchesPatternSegments(segments, pattern));
 }
 
-/**
- * Recursively converts a form field's raw value into `ToolJsonValue` while
- * redacting any nested value matching declared `sensitivePaths` or well-known
- * sensitive key names to `null`. Guards against circular references, excessive
- * depth, and prototype-pollution keys.
- */
-export function redactFormValue(
-  field: Pick<FormFieldDescriptor, 'path' | 'sensitivePaths'>,
+function redactValueTree(
   value: unknown,
-  formSensitivePaths?: readonly string[],
-): RedactFormValueResult {
-  const baseSegments = splitPathSegments(field.path);
-  const compiled: CompiledSensitivePaths = {
-    formPatterns: compilePatterns(formSensitivePaths),
-    fieldPatterns: compilePatterns(field.sensitivePaths),
-  };
-  const redactedPaths: string[] = [];
+  baseSegments: readonly string[],
+  compiled: CompiledSensitivePaths,
+  placeholder: ToolJsonValue,
+  redactedPaths: string[],
+): ToolJsonValue {
   const ancestors = new Set<object>();
+
+  const redactEntry = (entry: unknown): ToolJsonValue =>
+    entry === null || entry === '' ? null : placeholder;
 
   const walk = (
     current: unknown,
@@ -254,7 +260,7 @@ export function redactFormValue(
           const full = [...baseSegments, ...nextRel];
           if (isNestedPathDeclaredSensitive(full, nextRel, compiled)) {
             redactedPaths.push(full.join('.'));
-            return null;
+            return redactEntry(item);
           }
           return walk(item, nextRel, depth + 1);
         });
@@ -273,7 +279,7 @@ export function redactFormValue(
           isNestedPathDeclaredSensitive(full, nextRel, compiled)
         ) {
           redactedPaths.push(full.join('.'));
-          out[key] = null;
+          out[key] = redactEntry(entry);
           continue;
         }
         out[key] = walk(entry, nextRel, depth + 1);
@@ -284,7 +290,51 @@ export function redactFormValue(
     }
   };
 
-  const redactedValue = walk(value, [], 0);
+  return walk(value, [], 0);
+}
+
+/**
+ * Recursively converts a value into `ToolJsonValue` while redacting keys
+ * matching sensitive naming heuristics or optional `sensitivePaths`. Guards
+ * against circular references, excessive depth, and prototype-pollution keys.
+ */
+export function redactSensitiveValues(
+  value: unknown,
+  options?: RedactSensitiveValuesOptions,
+): ToolJsonValue {
+  const compiled: CompiledSensitivePaths = {
+    formPatterns: compilePatterns(options?.sensitivePaths),
+    fieldPatterns: [],
+  };
+  const placeholder =
+    options?.placeholder !== undefined ? options.placeholder : REDACTED_VALUE;
+  return redactValueTree(value, [], compiled, placeholder, []);
+}
+
+/**
+ * Recursively converts a form field's raw value into `ToolJsonValue` while
+ * redacting any nested value matching declared `sensitivePaths` or well-known
+ * sensitive key names to `null`. Guards against circular references, excessive
+ * depth, and prototype-pollution keys.
+ */
+export function redactFormValue(
+  field: Pick<FormFieldDescriptor, 'path' | 'sensitivePaths'>,
+  value: unknown,
+  formSensitivePaths?: readonly string[],
+): RedactFormValueResult {
+  const baseSegments = splitPathSegments(field.path);
+  const compiled: CompiledSensitivePaths = {
+    formPatterns: compilePatterns(formSensitivePaths),
+    fieldPatterns: compilePatterns(field.sensitivePaths),
+  };
+  const redactedPaths: string[] = [];
+  const redactedValue = redactValueTree(
+    value,
+    baseSegments,
+    compiled,
+    null,
+    redactedPaths,
+  );
   return {
     value: redactedValue,
     redacted: redactedPaths.length > 0,
