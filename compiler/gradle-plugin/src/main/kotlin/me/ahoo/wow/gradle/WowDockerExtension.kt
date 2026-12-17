@@ -71,7 +71,7 @@ abstract class WowDockerExtension {
     abstract val javaOpts: Property<String>
 
     /**
-     * Shell filename globs (`case` patterns matched against JAR basenames in `lib/*.jar`) that stay in the
+     * Shell filename globs (`case` patterns matched against JAR basenames under `lib/`) that stay in the
      * fast-changing application layer instead of the immutable third-party dependency layer.
      *
      * Unset (or empty), derived as `*-SNAPSHOT*.jar`, `<prefix>-*.jar` (from the service and application names with
