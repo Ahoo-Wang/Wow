@@ -117,8 +117,9 @@ fun orderModel(
     }
 
 /**
- * The stock items of the stock context: a reservation of more than [AVAILABLE] is rejected, one of [BREAKING] fails
- * while [broken], and one waits for [gates] of its item, if any. Every reservation decided is recorded in [decided].
+ * The stock items of the stock context: a reservation of more than [available] (initially [AVAILABLE]) is rejected, one
+ * of [BREAKING] fails while [broken], and one waits for [gates] of its item, if any. Every reservation decided is
+ * recorded in [decided].
  */
 class StockItems {
     val decided: MutableList<String> = CopyOnWriteArrayList()
@@ -126,6 +127,9 @@ class StockItems {
     /** The reservations decided, as the intake handed them on: their ref, scope, operator and caller. */
     val reservations: MutableList<Command<*>> = CopyOnWriteArrayList()
     val gates = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    @Volatile
+    var available: Int = AVAILABLE
 
     @Volatile
     var broken: Boolean = true
@@ -142,8 +146,9 @@ class StockItems {
             }
             decided += command.id
             reservations += command
-            if (body.quantity > AVAILABLE) {
-                Decision.reject(INSUFFICIENT, "Only $AVAILABLE left.")
+            val limit = available
+            if (body.quantity > limit) {
+                Decision.reject(INSUFFICIENT, "Only $limit left.")
             } else {
                 Decision.events(Reserved(body.quantity))
             }
