@@ -14,6 +14,7 @@
 package me.ahoo.wow.gradle
 
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 
 /**
@@ -68,6 +69,17 @@ abstract class WowDockerExtension {
      * out-of-memory error terminates the process and lets the orchestrator restart it.
      */
     abstract val javaOpts: Property<String>
+
+    /**
+     * Shell filename globs (`case` patterns matched against JAR basenames under `lib/`) that stay in the
+     * fast-changing application layer instead of the immutable third-party dependency layer.
+     *
+     * Unset (or empty), derived as `*-SNAPSHOT*.jar`, `<prefix>-*.jar` (from the service and application names with
+     * any trailing `-service` or `-server` removed), and `${APP_NAME}-*.jar`. Every other JAR in `lib/` is staged
+     * into the dependency layer first with `chmod 0644` and `touch -d '@0'` so its layer digest stays stable across
+     * CI runners. When set, replaces the derived defaults with the specified patterns.
+     */
+    abstract val appJarPatterns: ListProperty<String>
 
     /** Where `generateWowDockerfile` writes the Dockerfile; `build/wow/docker/Dockerfile` by default. */
     abstract val outputFile: RegularFileProperty

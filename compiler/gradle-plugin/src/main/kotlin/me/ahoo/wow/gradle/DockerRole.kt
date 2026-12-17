@@ -32,6 +32,7 @@ internal object DockerRole {
         docker.baseImage.convention(GenerateDockerfile.DEFAULT_BASE_IMAGE)
         docker.applicationName.convention(project.name)
         docker.javaOpts.convention(GenerateDockerfile.DEFAULT_JAVA_OPTS)
+        docker.appJarPatterns.convention(emptyList())
         docker.outputFile.convention(project.layout.buildDirectory.file("wow/docker/Dockerfile"))
         project.pluginManager.withPlugin(ApplicationPlugin.APPLICATION_PLUGIN_NAME) {
             val distributions = project.extensions.getByType(DistributionContainer::class.java)
@@ -50,6 +51,7 @@ internal object DockerRole {
             task.httpPort.set(docker.httpPort)
             task.internalPort.set(docker.internalPort)
             task.javaOpts.set(docker.javaOpts)
+            task.appJarPatterns.set(docker.appJarPatterns)
             task.outputFile.set(docker.outputFile)
         }
         project.tasks.named(BasePlugin.ASSEMBLE_TASK_NAME) { it.dependsOn(dockerfile) }
