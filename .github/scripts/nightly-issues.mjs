@@ -58,6 +58,31 @@ const LABEL_DESCRIPTION =
 /** Run and job conclusions that count as a failure. */
 const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
 
+/**
+ * Advisory jobs outside a workflow's merge gate, by workflow name (matching
+ * release-admission.mjs, #8814): when a failed run's gate job passed and every
+ * failed job is advisory, the run counts as green for nightly-failure tracking.
+ */
+export const ADVISORY_JOBS = {
+  CI: { gate: 'ci-gate', advisory: new Set(['Coverage trend']) },
+};
+
+/**
+ * Whether a failed run failed only in advisory job(s) while its gate job
+ * passed.
+ */
+export function isAdvisoryOnlyFailure(run, jobs) {
+  if (!FAILED.has(run.conclusion)) return false;
+  const rule = ADVISORY_JOBS[run.name];
+  if (!rule) return false;
+  const failed = failedJobs(jobs);
+  if (failed.length === 0) return false;
+  const gatePassed = jobs.some(
+    job => job.name === rule.gate && job.conclusion === 'success',
+  );
+  return gatePassed && failed.every(job => rule.advisory.has(job.name));
+}
+
 export function issueTitle(workflow) {
   return `Nightly: ${workflow} failed`;
 }
@@ -144,6 +169,22 @@ export function plan({ run, jobs, issues, repository, reported = new Set() }) {
           action: 'none',
           reason: `${run.name} run ${run.id} passed; no open issue`,
         };
+  if (isAdvisoryOnlyFailure(run, jobs)) {
+    const advisory = failedJobs(jobs)
+      .map(job => job.name)
+      .join(', ');
+    return issue
+      ? {
+          action: 'close',
+          number: issue.number,
+          reason: `${run.name} run ${run.id} passed (${advisory} advisory only); closing #${issue.number}`,
+          body: `Passed again (${advisory} advisory only); closing.\n\n${text}`,
+        }
+      : {
+          action: 'none',
+          reason: `${run.name} run ${run.id} passed (${advisory} advisory only); no open issue`,
+        };
+  }
   if (!FAILED.has(run.conclusion))
     return {
       action: 'none',
