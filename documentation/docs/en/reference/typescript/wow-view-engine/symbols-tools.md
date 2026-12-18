@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/tools exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/tools` exports — 59 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tools.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/tools` exports — 61 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tools.api.md). This index is English only.
 
 ::: v-pre
 
@@ -68,7 +68,9 @@ Every name `@ahoo-wang/wow-view-engine/tools` exports — 59 — with its kind a
 | `WorkbenchBulkActionSummary` | interface | Bulk selection eligibility summary attached to a bulk action descriptor. | — |
 | `WorkbenchExploreBridge` | interface | Bridge to a workbench's drill, follow-up, and navigation stack. | — |
 | `WorkbenchSwitchResult` | type | Result of switching the active view inside a workbench. | — |
-| `composeWowTools` | function | Composes view-engine tools, Wow protocol client tools, and optional extra tools with automatic shared `WowCatalogProvider` wiring and deterministic priority deduplication (`viewEngine > wowClient > extraTools`). | — |
+| `WowToolObservation` | type | Structured telemetry event emitted per tool invocation (re-exported from `@ahoo-wang/wow-client/tools`). | — |
+| `WowToolObserver` | type | Telemetry callback invoked safely per tool invocation (re-exported from `@ahoo-wang/wow-client/tools`). | — |
+| `composeWowTools` | function | Composes view-engine tools, Wow protocol client tools, and optional extra tools with automatic shared `WowCatalogProvider` wiring, unified `locale` propagation, optional `observer` telemetry, `wow_aggregate` `resolveLabels` enrichment when both toolsets are present, and deterministic priority deduplication (`viewEngine > wowClient > extraTools`). | — |
 | `computeStableFingerprint` | function | Computes a compact, deterministic FNV-1a fingerprint from the canonical key-order-independent JSON representation of `value`. | — |
 | `createViewEngineTools` | function | Builds the headless, framework-neutral `wow-view-engine` toolset for the active `ViewToolRegistry`. | — |
 | `createViewToolRegistry` | function | Creates a headless `ViewToolRegistry` that tracks mounted view surfaces (`record`, `analysis`, `dashboard`) and open forms with React StrictMode-safe token-guarded unregistration. | — |

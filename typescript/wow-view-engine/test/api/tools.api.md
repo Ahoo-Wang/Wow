@@ -39,6 +39,8 @@ import { ToolProfile } from '@ahoo-wang/wow-client/dsl';
 import { WindowFunction } from '@ahoo-wang/wow-client/dsl';
 import { WowCatalogProvider } from '@ahoo-wang/wow-client/dsl';
 import { WowTool } from '@ahoo-wang/wow-client/dsl';
+import { WowToolObservation as WowToolObservation_2 } from '@ahoo-wang/wow-client/tools';
+import { WowToolObserver as WowToolObserver_2 } from '@ahoo-wang/wow-client/tools';
 
 // @public
 interface ActionConfirm {
@@ -751,6 +753,8 @@ export function composeWowTools(options: ComposeWowToolsOptions): readonly WowTo
 // @public
 export interface ComposeWowToolsOptions {
     readonly extraTools?: readonly WowTool[];
+    readonly locale?: 'zh-CN' | 'en';
+    readonly observer?: WowToolObserver;
     readonly viewEngine?: CreateViewEngineToolsOptions;
     readonly wowClient?: CreateWowClientToolsOptions;
 }
@@ -4087,6 +4091,12 @@ export type WorkbenchSwitchResult = {
     readonly blockedBy: 'dirty' | 'unknown_write' | 'not_found' | 'unsupported';
     readonly message: string;
 };
+
+// @public
+export type WowToolObservation = WowToolObservation_2;
+
+// @public
+export type WowToolObserver = WowToolObserver_2;
 
 // @public
 interface WriteHandle {
