@@ -949,14 +949,50 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
   });
 
   it('validates wow_aggregate inputs structurally (metrics, groupBy, expressions, having, sort aliases) with zero TypeErrors', () => {
-    // 1. numeric metric with top-level "field" instead of "expression"
-    const numericFieldErr = validateAggregationInputs(undefined, undefined, [
-      { type: 'numeric', function: 'sum', field: 'state.amount', alias: 'tot' },
-    ]);
-    expect(numericFieldErr.ok).toBe(false);
-    if (!numericFieldErr.ok) {
-      expect(numericFieldErr.hints.join(' ')).toContain('"expression"');
-      expect(numericFieldErr.hints.join(' ')).toContain('state.amount');
+    // 1. numeric metric with top-level "field" (without "expression") auto-normalizes; conflicting "field" + "expression" still rejects
+    const numericFieldNormalized = validateAggregationInputs(
+      undefined,
+      undefined,
+      [
+        {
+          type: 'numeric',
+          function: 'sum',
+          field: 'state.amount',
+          alias: 'tot',
+        },
+      ],
+    );
+    expect(numericFieldNormalized.ok).toBe(true);
+    if (numericFieldNormalized.ok) {
+      expect(numericFieldNormalized.metrics).toEqual([
+        {
+          type: 'numeric',
+          function: 'sum',
+          expression: { type: 'field', field: 'state.amount' },
+          alias: 'tot',
+        },
+      ]);
+      expect(numericFieldNormalized.warnings[0]).toContain('metrics[0]');
+      expect(numericFieldNormalized.warnings[0]).toContain('state.amount');
+    }
+
+    const numericFieldConflict = validateAggregationInputs(
+      undefined,
+      undefined,
+      [
+        {
+          type: 'numeric',
+          function: 'sum',
+          field: 'state.amount',
+          expression: { type: 'field', field: 'state.amount' },
+          alias: 'tot',
+        },
+      ],
+    );
+    expect(numericFieldConflict.ok).toBe(false);
+    if (!numericFieldConflict.ok) {
+      expect(numericFieldConflict.hints.join(' ')).toContain('"expression"');
+      expect(numericFieldConflict.hints.join(' ')).toContain('state.amount');
     }
 
     // 2. numeric metric with bad function, missing alias, malformed expressions (field/constant/date-diff/binary/unknown/deep)
@@ -2557,7 +2593,7 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
       expect(metricTopScope.hints).toEqual([expectedScopeHint]);
     }
 
-    // scope combined with top-level field or another unknown key
+    // scope combined with conflicting top-level field + expression or another unknown key
     const metricScopeAndField = validateAggregationInputs(
       undefined,
       undefined,
@@ -2566,6 +2602,7 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
           type: 'numeric',
           function: 'sum',
           field: 'state.amount',
+          expression: { type: 'field', field: 'state.amount' },
           scope: 'root',
           alias: 'gmv',
         },

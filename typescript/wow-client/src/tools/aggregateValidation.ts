@@ -651,12 +651,47 @@ export type AggregateInputValidationResult =
   | {
       readonly ok: true;
       readonly elements: AggregationElement[] | undefined;
+      readonly metrics: readonly unknown[];
+      readonly warnings: readonly string[];
     }
   | {
       readonly ok: false;
       readonly issues: readonly string[];
       readonly hints: readonly string[];
     };
+
+function normalizeNumericMetrics(rawMetrics: readonly unknown[]): {
+  readonly metrics: readonly unknown[];
+  readonly warnings: readonly string[];
+} {
+  const warnings: string[] = [];
+  let changed = false;
+  const normalized = rawMetrics.map((rawMetric, i) => {
+    if (
+      !isPlainObject(rawMetric) ||
+      rawMetric.type !== AggregationMetricType.NUMERIC ||
+      rawMetric.expression !== undefined ||
+      typeof rawMetric.field !== 'string' ||
+      rawMetric.field.trim().length === 0
+    ) {
+      return rawMetric;
+    }
+    changed = true;
+    const { field, ...rest } = rawMetric;
+    const trimmedField = field.trim();
+    warnings.push(
+      `Normalized metrics[${i}] (type "numeric"): moved top-level "field" ("${trimmedField}") to expression: { type: "field", field: "${trimmedField}" }. Prefer the expression form directly.`,
+    );
+    return {
+      ...rest,
+      expression: { type: 'field', field: trimmedField },
+    };
+  });
+  return {
+    metrics: changed ? normalized : rawMetrics,
+    warnings,
+  };
+}
 
 function collectFilterFieldPaths(expr: unknown, out: string[]): void {
   if (!isPlainObject(expr)) return;
@@ -706,6 +741,8 @@ export function validateAggregationInputs(
 ): AggregateInputValidationResult {
   const issues: string[] = [];
   const hintSet = new Set<string>();
+  const { metrics: normalizedMetrics, warnings } =
+    normalizeNumericMetrics(rawMetrics);
   let sanitizedElements: AggregationElement[] | undefined;
 
   if (rawElements !== undefined && !Array.isArray(rawElements)) {
@@ -963,8 +1000,8 @@ export function validateAggregationInputs(
     }
   }
 
-  for (let i = 0; i < rawMetrics.length; i += 1) {
-    const rawMetric = rawMetrics[i];
+  for (let i = 0; i < normalizedMetrics.length; i += 1) {
+    const rawMetric = normalizedMetrics[i];
     if (!isPlainObject(rawMetric) || typeof rawMetric.type !== 'string') {
       issues.push(
         `metrics[${i}] must be an object with a valid string "type" ("${VALID_METRIC_TYPES}") and "alias".`,
@@ -1150,7 +1187,7 @@ export function validateAggregationInputs(
       }
     }
   }
-  for (const rawMetric of rawMetrics) {
+  for (const rawMetric of normalizedMetrics) {
     if (isPlainObject(rawMetric) && isNonEmptyString(rawMetric.alias)) {
       metricAliases.push(rawMetric.alias);
       if (
@@ -1249,7 +1286,12 @@ export function validateAggregationInputs(
   if (issues.length > 0) {
     return { ok: false, issues, hints: [...hintSet] };
   }
-  return { ok: true, elements: sanitizedElements };
+  return {
+    ok: true,
+    elements: sanitizedElements,
+    metrics: normalizedMetrics,
+    warnings,
+  };
 }
 
 function collectDerivedMetricRefs(expr: unknown, out: string[]): void {

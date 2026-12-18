@@ -218,12 +218,16 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
           },
           expression: { type: 'object' },
           percentile: { type: 'number' },
-          field: { type: 'string' },
+          field: {
+            type: 'string',
+            description:
+              'Field path for "any", "first", and "last" metrics only (do NOT use on "numeric"; use expression: { type: "field", field }).',
+          },
           orderBy: { type: 'string' },
         },
       },
       description:
-        'Metric definitions: count ({ type, alias, filter? }), numeric ({ type, function, expression, alias, filter? }), distinct-count ({ type, expression, alias, filter? }), percentile ({ type, expression, percentile, alias, filter? }), any ({ type, field, alias, filter? }), first|last ({ type, field, alias, orderBy?, filter? }), derived ({ type: "derived", alias, expression: { type: "binary", operator: "divide", left: { type: "metric-ref", metric }, right: { type: "metric-ref", metric } } }).',
+        'Numeric metric example: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }. IMPORTANT: "numeric" metrics require expression: { "type": "field", "field": "<path>" } (do NOT pass a top-level "field" property). Metric definitions: count ({ type, alias, filter? }), numeric ({ type, function, expression, alias, filter? }), distinct-count ({ type, expression, alias, filter? }), percentile ({ type, expression, percentile, alias, filter? }), any ({ type, field, alias, filter? }), first|last ({ type, field, alias, orderBy?, filter? }), derived ({ type: "derived", alias, expression: { type: "binary", operator: "divide", left: { type: "metric-ref", metric }, right: { type: "metric-ref", metric } } }).',
     },
     having: {
       type: 'object',
@@ -1069,6 +1073,8 @@ export function createWowAggregateTool(
           );
         }
         const sanitizedElements = inputValidation.elements;
+        const normalizedMetrics = inputValidation.metrics;
+        const normalizationWarnings = inputValidation.warnings;
 
         for (let i = 0; i < (sanitizedElements?.length ?? 0); i += 1) {
           const elem = sanitizedElements![i];
@@ -1111,8 +1117,8 @@ export function createWowAggregateTool(
           sanitizedElements && sanitizedElements.length > 0
             ? sanitizedElements[sanitizedElements.length - 1].path
             : undefined;
-        for (let i = 0; i < args.metrics.length; i += 1) {
-          const metricObj = args.metrics[i] as Record<string, unknown>;
+        for (let i = 0; i < normalizedMetrics.length; i += 1) {
+          const metricObj = normalizedMetrics[i] as Record<string, unknown>;
           if (metricObj.filter !== undefined) {
             const metricFilterIssues = validateFilterExpression(
               metricObj.filter,
@@ -1152,7 +1158,7 @@ export function createWowAggregateTool(
           ...(Array.isArray(args.groupBy) && args.groupBy.length > 0
             ? { groupBy: args.groupBy as unknown as AggregationGroup[] }
             : {}),
-          metrics: args.metrics as unknown as [
+          metrics: normalizedMetrics as unknown as [
             AggregationMetric,
             ...AggregationMetric[],
           ],
@@ -1239,7 +1245,7 @@ export function createWowAggregateTool(
         const { payload } = truncateListToBudget(
           rows,
           (sliced, outputTruncated) => {
-            const warnings: string[] = [];
+            const warnings: string[] = [...normalizationWarnings];
             if (outputTruncated) {
               warnings.push(
                 'Output was truncated to fit the response byte budget. Narrow filter, reduce groupBy cardinality, or lower limit.',
