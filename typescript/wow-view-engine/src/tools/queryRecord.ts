@@ -30,11 +30,14 @@ import {
 import { validateDataConfig } from '../runtime/execute.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
-  buildNextFilter,
+  buildNextFilterWithWarnings,
   patchRecordColumns,
   patchRecordSummaries,
 } from './normalizeConfig.js';
-import { validationIssueHint } from './normalizeDateValue.js';
+import {
+  topValidationHint,
+  validationIssueHint,
+} from './normalizeDateValue.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -311,18 +314,20 @@ export async function handleRecordQuery(
   let configChanged = false;
   let needsApply = false;
 
+  let filterWarnings: readonly string[] = [];
   const filterArg = isRecordObject(args.filter) ? args.filter : null;
   if (args.clearFilter === true || filterArg) {
-    const nextFilter = buildNextFilter(
+    const next = buildNextFilterWithWarnings(
       nextConfig.filter,
       args.clearFilter === true,
       filterArg,
       def.fields,
     );
+    filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
-      filter: nextFilter,
-      ...(isSimpleTree(nextFilter) ? {} : { filterMode: 'advanced' }),
+      filter: next.filter,
+      ...(isSimpleTree(next.filter) ? {} : { filterMode: 'advanced' }),
     };
     configChanged = true;
     needsApply = true;
@@ -383,7 +388,7 @@ export async function handleRecordQuery(
     const errors = issues.filter(found => found.severity === 'error');
     if (errors.length > 0) {
       const issuePayloads = errors.map(found => {
-        const hint = validationIssueHint(found.code);
+        const hint = validationIssueHint(found.code, found.params);
         return {
           severity: found.severity,
           code: found.code,
@@ -392,9 +397,11 @@ export async function handleRecordQuery(
           ...(hint ? { hint } : {}),
         };
       });
-      const topHint =
-        issuePayloads.find(i => i.hint)?.hint ??
-        'Inspect valid fields, operators, layouts, and pageSize via view_inspect(include: ["schema"]) before retrying.';
+      const topHint = topValidationHint(
+        errors,
+        issuePayloads,
+        'Inspect valid fields, operators, layouts, and pageSize via view_inspect(include: ["schema"]) before retrying.',
+      );
       return toolError(
         'validation_failed',
         'Record query configuration failed validation; current applied query was left unchanged.',
@@ -484,5 +491,6 @@ export async function handleRecordQuery(
     rowCount,
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
+    ...(filterWarnings.length > 0 ? { warnings: filterWarnings } : {}),
   });
 }

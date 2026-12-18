@@ -81,6 +81,8 @@ const ISSUE_HINTS: Readonly<Record<string, string>> = {
     'Use a smaller positive relative time amount within the allowed window.',
   'filter.field.unknown':
     'Check the active view definition fields (via view_inspect or catalog_discover) and use only declared logical field names.',
+  'filter.field.duplicate-in-group':
+    'A field can appear only once as a direct condition in the same filter group (except one lower/upper bound pair under "and"). Combine multiple values with operator "in" (or a range with "between"), nest a subgroup for separate conditions, or replace the existing condition instead of duplicating the field.',
   'filter.operator.unsupported':
     'Use an operator listed in the field\'s "operators" array (inspect via view_inspect(include: ["schema"]) or catalog_discover(action: "view_schema")).',
   'filter.group.unknown-operator': 'Set group.op to "and", "or", or "nor".',
@@ -245,14 +247,55 @@ const ISSUE_PREFIX_HINTS: readonly (readonly [string, string])[] = [
   ],
 ];
 
+function duplicateFieldHint(fields: readonly string[]): string {
+  if (fields.length === 1) {
+    return `Field "${fields[0]}" appears more than once in the same filter group. Combine multiple values with operator "in" (or a range with "between"), nest a subgroup for separate conditions, or replace the existing condition instead of duplicating the field in the same group.`;
+  }
+  const listed = fields.map(field => `"${field}"`).join(', ');
+  return `Fields ${listed} appear more than once in the same filter group. Combine multiple values with operator "in" (or a range with "between"), nest a subgroup for separate conditions, or replace the existing conditions instead of duplicating a field in the same group.`;
+}
+
 /** Returns a concise self-correcting schema hint for validation issue codes. */
-export function validationIssueHint(code: string): string | undefined {
+export function validationIssueHint(
+  code: string,
+  params?: Readonly<Record<string, unknown>>,
+): string | undefined {
+  if (
+    code === 'filter.field.duplicate-in-group' &&
+    typeof params?.field === 'string' &&
+    params.field.length > 0
+  ) {
+    return duplicateFieldHint([params.field]);
+  }
   const exact = ISSUE_HINTS[code];
   if (exact !== undefined) return exact;
   for (const [prefix, hint] of ISSUE_PREFIX_HINTS) {
     if (code.startsWith(prefix)) return hint;
   }
   return undefined;
+}
+
+/** Picks the top-level validation hint, aggregating conflicting field names for `filter.field.duplicate-in-group`. */
+export function topValidationHint(
+  errors: readonly Issue[],
+  issuePayloads: readonly { readonly hint?: string }[],
+  fallback: string,
+): string {
+  const dupFields = [
+    ...new Set(
+      errors
+        .filter(found => found.code === 'filter.field.duplicate-in-group')
+        .map(found => found.params?.field)
+        .filter(
+          (field): field is string =>
+            typeof field === 'string' && field.length > 0,
+        ),
+    ),
+  ];
+  if (dupFields.length > 1) {
+    return duplicateFieldHint(dupFields);
+  }
+  return issuePayloads.find(i => i.hint)?.hint ?? fallback;
 }
 
 /** Formats validation error issues into a structured `validation_failed` tool error with per-issue and top-level hints. */
@@ -283,7 +326,7 @@ export function buildAdHocValidationError(
     ) {
       hint = `Use only declared analysis fields for "${def.id}": ${formatBoundedList(analysisFields)}.`;
     } else {
-      hint = validationIssueHint(found.code);
+      hint = validationIssueHint(found.code, found.params);
     }
     return {
       severity: found.severity,
@@ -297,9 +340,11 @@ export function buildAdHocValidationError(
     'Ad-hoc view config failed validation.',
     {
       issues: issuePayloads,
-      hint:
-        issuePayloads.find(i => i.hint)?.hint ??
+      hint: topValidationHint(
+        errors,
+        issuePayloads,
         `Inspect valid fields and capabilities via catalog_discover(action: "view_schema", definitionId: "${def.id}") before retrying.`,
+      ),
     },
   );
 }

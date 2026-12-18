@@ -39,8 +39,11 @@ import { hiddenMetrics } from '../analysis/serverLines.js';
 import { countLeaves, isSimpleTree } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { AnalysisSurfaceBinding } from './types.js';
-import { buildNextFilter } from './normalizeConfig.js';
-import { validationIssueHint } from './normalizeDateValue.js';
+import { buildNextFilterWithWarnings } from './normalizeConfig.js';
+import {
+  topValidationHint,
+  validationIssueHint,
+} from './normalizeDateValue.js';
 import { normalizeFilterInput } from './normalizeFilter.js';
 import {
   formatBoundedList,
@@ -247,6 +250,57 @@ function patchAnalysisFields(
   return { ok: true, config: nextConfig, configChanged, questionChanged };
 }
 
+function parseAnalysisSort(
+  rawSort: readonly unknown[],
+  config: AnalysisViewConfig,
+):
+  | { readonly ok: true; readonly sort: AnalysisSort[] }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  const validAliases = [
+    ...config.groups.map(g => g.alias),
+    ...config.metrics.map(m => m.alias),
+  ];
+  const sortHint =
+    validAliases.length > 0
+      ? `Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }] (current aliases: ${formatBoundedList(validAliases)}).`
+      : 'Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }].';
+  const nextSort: AnalysisSort[] = [];
+  for (const item of rawSort) {
+    const targetAlias = isRecordObject(item)
+      ? typeof item.field === 'string'
+        ? item.field
+        : typeof item.alias === 'string'
+          ? item.alias
+          : null
+      : null;
+    if (targetAlias === null) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Each sort entry must be an object { field, direction }.',
+          { hint: sortHint },
+        ),
+      };
+    }
+    const dir = normalizeSortDirection(
+      (item as Record<string, unknown>).direction,
+    );
+    if (!dir) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Invalid sort direction; expected "asc" or "desc".',
+          { hint: sortHint },
+        ),
+      };
+    }
+    nextSort.push({ alias: targetAlias, direction: dir });
+  }
+  return { ok: true, sort: nextSort };
+}
+
 /** Handles `view_query` operations targeting an `AnalysisSurfaceBinding`. */
 export async function handleAnalysisQuery(
   binding: AnalysisSurfaceBinding,
@@ -263,61 +317,29 @@ export async function handleAnalysisQuery(
   let configChanged = false;
   let questionChanged = false;
 
+  let filterWarnings: readonly string[] = [];
   const filterArg = isRecordObject(args.filter) ? args.filter : null;
   if (args.clearFilter === true || filterArg) {
-    const nextFilter = buildNextFilter(
+    const next = buildNextFilterWithWarnings(
       nextConfig.filter,
       args.clearFilter === true,
       filterArg,
       def.fields,
     );
+    filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
-      filter: nextFilter,
-      ...(isSimpleTree(nextFilter) ? {} : { filterMode: 'advanced' }),
+      filter: next.filter,
+      ...(isSimpleTree(next.filter) ? {} : { filterMode: 'advanced' }),
     };
     configChanged = true;
     questionChanged = true;
   }
 
   if (Array.isArray(args.sort)) {
-    const validAliases = [
-      ...nextConfig.groups.map(g => g.alias),
-      ...nextConfig.metrics.map(m => m.alias),
-    ];
-    const sortHint =
-      validAliases.length > 0
-        ? `Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }] (current aliases: ${formatBoundedList(validAliases)}).`
-        : 'Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }].';
-    const nextSort: AnalysisSort[] = [];
-    for (const item of args.sort) {
-      const targetAlias = isRecordObject(item)
-        ? typeof item.field === 'string'
-          ? item.field
-          : typeof item.alias === 'string'
-            ? item.alias
-            : null
-        : null;
-      if (targetAlias === null) {
-        return toolError(
-          'invalid_arguments',
-          'Each sort entry must be an object { field, direction }.',
-          { hint: sortHint },
-        );
-      }
-      const dir = normalizeSortDirection(
-        (item as Record<string, unknown>).direction,
-      );
-      if (!dir) {
-        return toolError(
-          'invalid_arguments',
-          'Invalid sort direction; expected "asc" or "desc".',
-          { hint: sortHint },
-        );
-      }
-      nextSort.push({ alias: targetAlias, direction: dir });
-    }
-    nextConfig = { ...nextConfig, sort: nextSort };
+    const parsedSort = parseAnalysisSort(args.sort, nextConfig);
+    if (!parsedSort.ok) return parsedSort.error;
+    nextConfig = { ...nextConfig, sort: parsedSort.sort };
     configChanged = true;
     questionChanged = true;
   }
@@ -380,7 +402,7 @@ export async function handleAnalysisQuery(
           })
         : null;
       const issuePayloads = errors.map(found => {
-        const hint = validationIssueHint(found.code);
+        const hint = validationIssueHint(found.code, found.params);
         return {
           severity: found.severity,
           code: found.code,
@@ -395,9 +417,11 @@ export async function handleAnalysisQuery(
       const compatibleCharts = fits
         ? CHART_TYPES.filter(type => fits[type].available)
         : [];
-      const topHint =
-        issuePayloads.find(i => i.hint)?.hint ??
-        'Inspect supported analysis fields, groups, metrics, and charts via view_inspect(include: ["schema"]).';
+      const topHint = topValidationHint(
+        errors,
+        issuePayloads,
+        'Inspect supported analysis fields, groups, metrics, and charts via view_inspect(include: ["schema"]).',
+      );
       return toolError(
         'validation_failed',
         'Analysis configuration failed validation; current applied query was left unchanged.',
@@ -455,5 +479,6 @@ export async function handleAnalysisQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
+    ...(filterWarnings.length > 0 ? { warnings: filterWarnings } : {}),
   });
 }
