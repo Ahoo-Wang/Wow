@@ -298,7 +298,12 @@ export function redactObjectFields(
         raw === undefined || raw === null || raw === '' ? null : REDACTED_VALUE;
       continue;
     }
-    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    if (
+      raw !== null &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      !(raw instanceof Date)
+    ) {
       out[key] = redactObjectFields(
         raw as Readonly<Record<string, unknown>>,
         fieldsByName,

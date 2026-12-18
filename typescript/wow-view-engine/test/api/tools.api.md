@@ -786,6 +786,7 @@ export interface CreateViewEngineToolsOptions {
     readonly locale?: 'zh-CN' | 'en';
     readonly maxOutputBytes?: number;
     readonly now?: () => number;
+    readonly onExportCsv?: ExportCsvHandler;
     readonly profile?: ToolProfile;
     readonly registry: ViewToolRegistry;
     readonly submitPolicy?: FormSubmitPolicy;
@@ -1367,6 +1368,25 @@ interface EpochTemporal {
 
 // @public
 type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`;
+
+// @public
+export interface ExportCsvColumn {
+    readonly field: string;
+    readonly label: string;
+}
+
+// @public
+export type ExportCsvHandler = (payload: ExportCsvPayload) => void | boolean | Promise<void | boolean>;
+
+// @public
+export interface ExportCsvPayload {
+    readonly columns: readonly ExportCsvColumn[];
+    readonly csv: string;
+    readonly filename: string;
+    readonly rowCount: number;
+    readonly rows: readonly Record<string, unknown>[];
+    readonly truncated: boolean;
+}
 
 // @public
 interface ExportedRows {

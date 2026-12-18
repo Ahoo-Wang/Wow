@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/tools exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/tools` exports — 61 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tools.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/tools` exports — 64 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/tools.api.md). This index is English only.
 
 ::: v-pre
 
@@ -22,6 +22,9 @@ Every name `@ahoo-wang/wow-view-engine/tools` exports — 61 — with its kind a
 | `CreateViewToolRegistryOptions` | interface | Options configuring `createViewToolRegistry`. | — |
 | `DashboardInspectOutput` | interface | Dashboard surface output returned by `view_inspect`. | — |
 | `DashboardSurfaceBinding` | interface | Registration binding for a dashboard view surface. | — |
+| `ExportCsvColumn` | interface | Column descriptor included in an `ExportCsvPayload`. | — |
+| `ExportCsvHandler` | type | Host callback invoked by `view_explore(action: "export_csv")` to deliver a generated CSV file. | — |
+| `ExportCsvPayload` | interface | Redacted, formula-neutralized CSV export payload delivered to `CreateViewEngineToolsOptions.onExportCsv`. | — |
 | `FormFieldConstraints` | interface | Validation and display constraints declared for a form field. | — |
 | `FormFieldDescriptor` | interface | Structural descriptor of one field inside a registered form. | — |
 | `FormFieldOption` | interface | Static or preloaded selectable option of a form field. | — |

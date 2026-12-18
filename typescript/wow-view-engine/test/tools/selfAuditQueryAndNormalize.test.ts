@@ -759,8 +759,11 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
       callCtx(),
     )) as ToolJsonObject;
     expect(emptySelected.ok).toBe(true);
+    expect(emptySelected.downloaded).toBe(false);
     expect(emptySelected.rowCount).toBe(0);
+    expect(String(emptySelected.note)).toContain('Preview only');
     expect(emptySelected.warnings).toEqual([
+      expect.stringContaining('Preview only'),
       expect.stringContaining('No rows are currently selected'),
     ]);
 
