@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
 import type { Manifest } from '@ahoo-wang/wow-client';
 import type {
@@ -23,10 +23,12 @@ import type {
 import {
   composeWowTools,
   createViewToolRegistry,
+  type WowToolObservation,
+  type WowToolObserver,
 } from '../../src/tools/index.js';
 
-function callCtx(): ToolCallContext {
-  return { signal: new AbortController().signal };
+function callCtx(signal?: AbortSignal): ToolCallContext {
+  return { signal: signal ?? new AbortController().signal };
 }
 
 function makeCustomTool(name: string, tag: string): WowTool {
@@ -235,5 +237,284 @@ describe('composeWowTools', () => {
     expect(extraOnly.map(tool => tool.name)).toEqual(['a', 'b']);
 
     expect(composeWowTools({})).toEqual([]);
+  });
+});
+
+describe('composeWowTools unified locale (4a)', () => {
+  it('propagates top-level locale to both viewEngine and wowClient and localizes wow_aggregate resolveLabels description', () => {
+    const registry = createViewToolRegistry();
+    const tools = composeWowTools({
+      locale: 'zh-CN',
+      viewEngine: { registry, profile: 'readonly' },
+      wowClient: {
+        services: {
+          shop: {
+            fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+            manifest: SAMPLE_MANIFEST,
+            allowManifestFetch: false,
+          },
+        },
+        defaultService: 'shop',
+      },
+    });
+
+    const inspect = tools.find(t => t.name === 'view_inspect')!;
+    const query = tools.find(t => t.name === 'wow_query')!;
+    const aggregate = tools.find(t => t.name === 'wow_aggregate')!;
+    expect(inspect.title).toBe('查看当前视图');
+    expect(query.title).toBe('查询业务数据');
+    expect(aggregate.title).toBe('执行聚合分析');
+    const aggProps = aggregate.parameters.properties as Record<
+      string,
+      { readonly description?: string }
+    >;
+    expect(aggProps.resolveLabels?.description).toContain('resolvedLabels');
+    expect(aggProps.resolveLabels?.description).toContain('可选');
+  });
+
+  it('respects explicit viewEngine.locale and wowClient.locale overrides over top-level locale', () => {
+    const registry = createViewToolRegistry();
+    const toolsA = composeWowTools({
+      locale: 'zh-CN',
+      viewEngine: { registry, profile: 'readonly', locale: 'en' },
+      wowClient: {
+        services: {
+          shop: {
+            fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+            manifest: SAMPLE_MANIFEST,
+            allowManifestFetch: false,
+          },
+        },
+        defaultService: 'shop',
+      },
+    });
+    expect(toolsA.find(t => t.name === 'view_inspect')!.title).toBe(
+      'Inspect Active View',
+    );
+    expect(toolsA.find(t => t.name === 'wow_query')!.title).toBe(
+      '查询业务数据',
+    );
+
+    const toolsB = composeWowTools({
+      locale: 'zh-CN',
+      viewEngine: { registry, profile: 'readonly' },
+      wowClient: {
+        locale: 'en',
+        services: {
+          shop: {
+            fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+            manifest: SAMPLE_MANIFEST,
+            allowManifestFetch: false,
+          },
+        },
+        defaultService: 'shop',
+      },
+    });
+    expect(toolsB.find(t => t.name === 'view_inspect')!.title).toBe(
+      '查看当前视图',
+    );
+    const aggB = toolsB.find(t => t.name === 'wow_aggregate')!;
+    expect(aggB.title).toBe('Run Wow Aggregation');
+    const aggBProps = aggB.parameters.properties as Record<
+      string,
+      { readonly description?: string }
+    >;
+    expect(aggBProps.resolveLabels?.description).toContain('Optional:');
+  });
+
+  it('preserves default locale behavior when neither top-level nor sub-option sets locale', () => {
+    const registry = createViewToolRegistry();
+    const tools = composeWowTools({
+      viewEngine: {
+        registry,
+        profile: 'readonly',
+        textWords: { greeting: '你好' },
+      },
+      wowClient: {
+        services: {
+          shop: {
+            fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+            manifest: SAMPLE_MANIFEST,
+            allowManifestFetch: false,
+          },
+        },
+        defaultService: 'shop',
+      },
+    });
+    expect(tools.find(t => t.name === 'view_inspect')!.title).toBe(
+      '查看当前视图',
+    );
+    expect(tools.find(t => t.name === 'wow_query')!.title).toBe(
+      'Query Wow Data',
+    );
+  });
+});
+
+describe('composeWowTools unified observer (4b)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('observes success, soft failure, risk levels, thrown errors, clock skew clamping, and swallows sync/async observer failures', async () => {
+    const events: WowToolObservation[] = [];
+    const observer: WowToolObserver = event => {
+      events.push(event);
+    };
+
+    const softFailTool: WowTool = {
+      name: 'custom_soft_fail',
+      title: 'Soft Fail',
+      description: 'Returns a soft failure envelope',
+      domain: 'view',
+      safety: 'write',
+      parameters: { type: 'object', properties: {} },
+      execute: () => ({
+        ok: false,
+        error: { code: 'bad_payload', message: 'Invalid' },
+      }),
+    };
+    const throwingWithCode: WowTool = {
+      name: 'custom_throw_code',
+      title: 'Throw Code',
+      description: 'Throws error with code',
+      domain: 'wow',
+      safety: 'write',
+      risk: 'destructive',
+      parameters: { type: 'object', properties: {} },
+      execute: () => {
+        throw Object.assign(new Error('boom'), { code: ' rate_limited ' });
+      },
+    };
+    const throwingBlankCode: WowTool = {
+      name: 'custom_throw_blank',
+      title: 'Throw Blank',
+      description: 'Throws error with blank code',
+      domain: 'view',
+      safety: 'read',
+      parameters: { type: 'object', properties: {} },
+      execute: () => {
+        throw Object.assign(new Error('blank'), { code: '   ' });
+      },
+    };
+    const throwingPlain: WowTool = {
+      name: 'custom_throw_plain',
+      title: 'Throw Plain',
+      description: 'Throws plain error',
+      domain: 'view',
+      safety: 'read',
+      parameters: { type: 'object', properties: {} },
+      execute: () => {
+        throw new Error('unexpected');
+      },
+    };
+
+    const nowSpy = vi.spyOn(Date, 'now');
+    nowSpy
+      .mockReturnValueOnce(1000)
+      .mockReturnValueOnce(1025)
+      .mockReturnValueOnce(2000)
+      .mockReturnValueOnce(1990)
+      .mockReturnValue(3000);
+
+    const tools = composeWowTools({
+      extraTools: [
+        makeCustomTool('custom_ok', 'ok'),
+        softFailTool,
+        throwingWithCode,
+        throwingBlankCode,
+        throwingPlain,
+      ],
+      observer,
+    });
+
+    const okOut = await tools
+      .find(t => t.name === 'custom_ok')!
+      .execute({}, callCtx());
+    expect(okOut).toEqual({ ok: true, source: 'ok' });
+
+    await tools
+      .find(t => t.name === 'custom_soft_fail')!
+      .execute({}, callCtx());
+
+    await expect(
+      tools.find(t => t.name === 'custom_throw_code')!.execute({}, callCtx()),
+    ).rejects.toThrow('boom');
+
+    await expect(
+      tools.find(t => t.name === 'custom_throw_blank')!.execute({}, callCtx()),
+    ).rejects.toThrow('blank');
+
+    const abortCtrl = new AbortController();
+    abortCtrl.abort();
+    await expect(
+      tools
+        .find(t => t.name === 'custom_throw_plain')!
+        .execute({}, callCtx(abortCtrl.signal)),
+    ).rejects.toThrow('unexpected');
+
+    expect(events).toEqual([
+      {
+        toolName: 'custom_ok',
+        risk: 'safe',
+        approval: null,
+        durationMs: 25,
+        ok: true,
+      },
+      {
+        toolName: 'custom_soft_fail',
+        risk: 'confirm',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'bad_payload',
+      },
+      {
+        toolName: 'custom_throw_code',
+        risk: 'destructive',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'rate_limited',
+      },
+      {
+        toolName: 'custom_throw_blank',
+        risk: 'safe',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'execution_failed',
+      },
+      {
+        toolName: 'custom_throw_plain',
+        risk: 'safe',
+        approval: null,
+        durationMs: 0,
+        ok: false,
+        errorCode: 'aborted',
+      },
+    ]);
+
+    const syncFaultyTools = composeWowTools({
+      extraTools: [makeCustomTool('safe_sync', 'sync')],
+      observer: () => {
+        throw new Error('observer crash');
+      },
+    });
+    expect(await syncFaultyTools[0].execute({}, callCtx())).toEqual({
+      ok: true,
+      source: 'sync',
+    });
+
+    const asyncFaultyTools = composeWowTools({
+      extraTools: [makeCustomTool('safe_async', 'async')],
+      observer: (() =>
+        Promise.reject(
+          new Error('async observer crash'),
+        )) as unknown as WowToolObserver,
+    });
+    expect(await asyncFaultyTools[0].execute({}, callCtx())).toEqual({
+      ok: true,
+      source: 'async',
+    });
   });
 });

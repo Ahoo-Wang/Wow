@@ -164,8 +164,10 @@ export function createViewEngineTools(
 
 /**
  * Composes view-engine tools, Wow protocol client tools, and optional extra
- * tools with automatic shared `WowCatalogProvider` wiring and deterministic
- * priority deduplication (`viewEngine > wowClient > extraTools`).
+ * tools with automatic shared `WowCatalogProvider` wiring, unified `locale`
+ * propagation, optional `observer` telemetry, `wow_aggregate` `resolveLabels`
+ * enrichment when both toolsets are present, and deterministic priority
+ * deduplication (`viewEngine > wowClient > extraTools`).
  *
  * @experimental
  */
@@ -176,7 +178,11 @@ export function composeWowTools(
 }
 
 export { createViewToolRegistry } from './registry.js';
-export type { ComposeWowToolsOptions } from './compose.js';
+export type {
+  ComposeWowToolsOptions,
+  WowToolObservation,
+  WowToolObserver,
+} from './compose.js';
 export {
   type RedactSensitiveValuesOptions,
   isSensitiveFieldName,
