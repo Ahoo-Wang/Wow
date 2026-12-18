@@ -13,6 +13,7 @@
 
 import { cursorQuery } from '../dsl/cursorQuery.js';
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
+import { SensitivityLevel } from '../dsl/fieldDescriptor.js';
 import {
   filter as filterBuilders,
   type FilterExpression,
@@ -58,6 +59,8 @@ import {
   buildQueryWarnings,
   containsRedactedMarker,
   enrichClientError,
+  formatBoundedList,
+  suggestClosestNames,
 } from './errorHints.js';
 import {
   confidentialPathsOf,
@@ -899,19 +902,59 @@ export function createWowQueryTool(
         const projParsed = validateProjection(args.projection, lookup);
         if (!projParsed.ok) {
           const projectable = sampleProjectableFields(descriptor);
+          const nonProjectable = projParsed.nonProjectableFields;
+          let hint: string;
+          if (nonProjectable && nonProjectable.length > 0) {
+            const allProjectable = descriptor.fields
+              .filter(
+                f =>
+                  f.sensitivity?.level !== SensitivityLevel.CONFIDENTIAL &&
+                  f.project,
+              )
+              .map(f => f.path);
+            const projectableSet = new Set(allProjectable);
+            const ancestors: string[] = [];
+            for (const field of nonProjectable) {
+              const parts = field.split('.');
+              for (let len = parts.length - 1; len >= 1; len -= 1) {
+                const parent = parts.slice(0, len).join('.');
+                if (projectableSet.has(parent) && !ancestors.includes(parent)) {
+                  ancestors.push(parent);
+                }
+              }
+            }
+            const suggested = [
+              ...ancestors,
+              ...suggestClosestNames(
+                nonProjectable[0],
+                allProjectable,
+                6,
+              ).filter(name => !ancestors.includes(name)),
+            ].slice(0, 6);
+            const fieldList = formatBoundedList(nonProjectable);
+            const suggestionSuffix =
+              suggested.length > 0
+                ? ` Projectable parent/sibling fields: ${suggested.join(', ')}.`
+                : '';
+            hint = `Field(s) ${fieldList} do not support projection; omit "projection" or select projectable parent/sibling fields instead.${suggestionSuffix}`;
+          } else {
+            hint =
+              projectable.length > 0
+                ? `Pass projection as { include?: string[], exclude?: string[] } with non-confidential projectable fields: ${projectable.join(', ')}.`
+                : 'Omit projection or inspect projectable fields via catalog_discover(action: "model_descriptor").';
+          }
           return toToolJsonValue(
             toolError('validation_failed', projParsed.issues.join(' '), {
               details: {
                 issues: [...projParsed.issues],
+                ...(nonProjectable && nonProjectable.length > 0
+                  ? { nonProjectableFields: [...nonProjectable] }
+                  : {}),
                 ...(projectable.length > 0
                   ? { sampleProjectableFields: [...projectable] }
                   : {}),
               },
-              hints: [
-                projectable.length > 0
-                  ? `Pass projection as { include?: string[], exclude?: string[] } with non-confidential projectable fields: ${projectable.join(', ')}.`
-                  : 'Omit projection or inspect projectable fields via catalog_discover(action: "model_descriptor").',
-              ],
+              hints: [hint],
             }),
           );
         }

@@ -15,6 +15,8 @@ import { DeletionState } from '../dsl/deletionState.js';
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
 import {
   type FieldDescriptor,
+  QueryValueKind,
+  QueryValueTypes,
   SensitivityLevel,
 } from '../dsl/fieldDescriptor.js';
 import {
@@ -324,8 +326,42 @@ export function collectExpressionFields(expr: unknown, out: string[]): void {
   }
 }
 
+/**
+ * Whether a declared field is array/multi-valued based on its `kind`,
+ * `descriptor.elements`, or a union with `aggregate.inMetricFilter === false`.
+ */
+export function isArrayField(
+  field: FieldDescriptor,
+  elementPaths?: ReadonlySet<string>,
+): boolean {
+  if (field.kind === QueryValueKind.ARRAY) return true;
+  if (elementPaths !== undefined && elementPaths.has(field.path)) return true;
+  return (
+    field.kind === QueryValueKind.UNION &&
+    field.aggregate?.inMetricFilter === false
+  );
+}
+
+/**
+ * Whether a declared field supports `terms.missingKey` (a single-valued string
+ * field whose aggregate descriptor does not explicitly disallow `missingKey`).
+ */
+export function supportsMissingKey(
+  field: FieldDescriptor,
+  elementPaths?: ReadonlySet<string>,
+): boolean {
+  if (field.aggregate?.missingKey === false) return false;
+  if (isArrayField(field, elementPaths)) return false;
+  return (
+    field.kind === QueryValueKind.SCALAR &&
+    field.types.length === 1 &&
+    field.types[0] === QueryValueTypes.STRING
+  );
+}
+
 /** Scope context controlling which operators are permitted inside nested filter expressions. */
-export type FilterScopeKind = 'element-match' | 'aggregation-element';
+export type FilterScopeKind =
+  'element-match' | 'aggregation-element' | 'metric-filter';
 
 interface FilterAnalysisResult {
   readonly issues: string[];
@@ -364,6 +400,18 @@ function analyzeFilterExpression(
   const filterableAll = descriptor.fields
     .filter(f => isAccessibleField(f) && f.filter.operators.length > 0)
     .map(f => f.path);
+  const elementPaths = new Set(descriptor.elements.map(e => e.path));
+  const isDisallowedInMetricFilter = (field: FieldDescriptor): boolean =>
+    isArrayField(field, elementPaths) ||
+    field.aggregate?.inMetricFilter === false;
+  const rejectMetricFilterArrayField = (fieldName: string): void => {
+    issues.push(
+      `Array/collection field "${fieldName}" cannot be used inside a metric's "filter".`,
+    );
+    hints.push(
+      `Metric filters only support single-valued scalar fields; move array field "${fieldName}" predicates to top-level "filter" (e.g. "element-match", "is-empty", or "nor" over "is-empty") or "elements[].filter", or filter on a scalar field instead.`,
+    );
+  };
   let nodeCount = 0;
   const maxNodes = descriptor.limits.maxFilterNodes;
 
@@ -434,7 +482,10 @@ function analyzeFilterExpression(
       return;
     }
     if (METADATA_VALUE_OPS.has(op)) {
-      if (scopeKind !== undefined) {
+      if (
+        scopeKind === 'element-match' ||
+        scopeKind === 'aggregation-element'
+      ) {
         push(`Root filter "${op}" cannot be used inside ${scopeKind}.`);
         return;
       }
@@ -451,7 +502,10 @@ function analyzeFilterExpression(
       return;
     }
     if (METADATA_VALUES_OPS.has(op)) {
-      if (scopeKind !== undefined) {
+      if (
+        scopeKind === 'element-match' ||
+        scopeKind === 'aggregation-element'
+      ) {
         push(`Root filter "${op}" cannot be used inside ${scopeKind}.`);
         return;
       }
@@ -472,7 +526,10 @@ function analyzeFilterExpression(
       return;
     }
     if (op === FilterOperator.DELETION) {
-      if (scopeKind !== undefined) {
+      if (
+        scopeKind === 'element-match' ||
+        scopeKind === 'aggregation-element'
+      ) {
         push(`Root filter "deletion" cannot be used inside ${scopeKind}.`);
         return;
       }
@@ -487,6 +544,12 @@ function analyzeFilterExpression(
       return;
     }
     if (op === FilterOperator.ELEMENT_MATCH) {
+      if (scopeKind === 'metric-filter') {
+        push(
+          'Filter "element-match" cannot be used inside a metric\'s "filter"; move it to top-level "filter" or "elements[].filter".',
+        );
+        return;
+      }
       const field = expr.field;
       const sampleElemField = isNonBlankString(field)
         ? field
@@ -533,6 +596,12 @@ function analyzeFilterExpression(
       if (scopeKind === 'aggregation-element') {
         push(
           'Filter "search" is not allowed inside elements[].filter; use top-level filter or "contains"/"eq".',
+        );
+        return;
+      }
+      if (scopeKind === 'metric-filter') {
+        push(
+          'Filter "search" is not allowed inside a metric\'s "filter"; move it to top-level "filter" or use "contains"/"eq".',
         );
         return;
       }
@@ -614,6 +683,12 @@ function analyzeFilterExpression(
           issues.push(
             `Field "${f}" is protected (${desc.sensitivity.level}) and cannot be referenced in an expression filter.`,
           );
+        } else if (
+          scopeKind === 'metric-filter' &&
+          desc !== undefined &&
+          isDisallowedInMetricFilter(desc)
+        ) {
+          rejectMetricFilterArrayField(f);
         }
       }
       return;
@@ -768,6 +843,13 @@ function analyzeFilterExpression(
         issues.push(
           `Field "${fieldName}" is protected (${fieldDesc.sensitivity.level}) and cannot be filtered.`,
         );
+        return;
+      }
+      if (
+        scopeKind === 'metric-filter' &&
+        isDisallowedInMetricFilter(fieldDesc)
+      ) {
+        rejectMetricFilterArrayField(fieldName);
         return;
       }
       if (fieldDesc.filter.operators.length === 0) {
@@ -934,13 +1016,18 @@ export function validateProjection(
           }
         | undefined;
     }
-  | { readonly ok: false; readonly issues: readonly string[] } {
+  | {
+      readonly ok: false;
+      readonly issues: readonly string[];
+      readonly nonProjectableFields?: readonly string[];
+    } {
   if (raw === undefined) return { ok: true, projection: undefined };
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, issues: ['"projection" must be an object.'] };
   }
   const obj = raw as ToolJsonObject;
   const issues: string[] = [];
+  const nonProjectable: string[] = [];
   const unknownKeys = Object.keys(obj).filter(
     key => key !== 'include' && key !== 'exclude',
   );
@@ -970,6 +1057,7 @@ export function validateProjection(
           continue;
         }
         if (desc && !desc.project) {
+          nonProjectable.push(path);
           issues.push(`Field "${path}" cannot be projected.`);
           continue;
         }
@@ -991,10 +1079,28 @@ export function validateProjection(
         '"projection.exclude" must be an array of non-empty field paths.',
       );
     } else {
-      exclude = [...(obj.exclude as readonly string[])];
+      exclude = [];
+      for (const path of obj.exclude as readonly string[]) {
+        const desc = lookup.resolve(path);
+        if (desc && !desc.project) {
+          nonProjectable.push(path);
+          issues.push(`Field "${path}" cannot be projected.`);
+          continue;
+        }
+        exclude.push(path);
+      }
     }
   }
-  if (issues.length > 0) return { ok: false, issues };
+  if (issues.length > 0) {
+    const uniqueNonProjectable = [...new Set(nonProjectable)];
+    return {
+      ok: false,
+      issues,
+      ...(uniqueNonProjectable.length > 0
+        ? { nonProjectableFields: uniqueNonProjectable }
+        : {}),
+    };
+  }
   const projection = {
     ...(include && include.length > 0 ? { include } : {}),
     ...(exclude && exclude.length > 0 ? { exclude } : {}),

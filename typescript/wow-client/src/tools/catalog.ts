@@ -32,7 +32,11 @@ import {
   truncateListToBudget,
   truncateTextToBudget,
 } from './budget.js';
-import { isPlainObject, parseModelTarget } from './descriptorValidation.js';
+import {
+  isArrayField,
+  isPlainObject,
+  parseModelTarget,
+} from './descriptorValidation.js';
 import {
   enrichClientError,
   formatBoundedList,
@@ -677,28 +681,30 @@ export function buildWowCatalogProvider(
               ),
             )
           : descriptor.fields;
-        const fields = matchedFields.map(
-          field =>
-            toToolJsonValue({
-              path: field.path,
-              types: field.types,
-              kind: field.kind,
-              nullable: field.nullable,
-              title: field.title,
-              description: field.description,
-              semantic: field.semantic,
-              enum: field.enum,
-              project: field.project,
-              filterOperators: field.filter.operators,
-              sort: field.sort,
-              aggregate: field.aggregate,
-              scope: field.scope,
-              exactNumber: field.exactNumber,
-              sensitivity: field.sensitivity,
-              deprecated: field.deprecated,
-              aliases: field.aliases,
-            }) as ToolJsonObject,
-        );
+        const elementPaths = new Set(descriptor.elements.map(e => e.path));
+        const fields = matchedFields.map(field => {
+          const isArray = isArrayField(field, elementPaths);
+          return toToolJsonValue({
+            path: field.path,
+            types: field.types,
+            kind: field.kind,
+            ...(isArray ? { array: true } : {}),
+            nullable: field.nullable,
+            title: field.title,
+            description: field.description,
+            semantic: field.semantic,
+            enum: field.enum,
+            ...(field.project === false ? { projectable: false } : {}),
+            filterOperators: field.filter.operators,
+            sort: field.sort,
+            aggregate: field.aggregate,
+            scope: field.scope,
+            exactNumber: field.exactNumber,
+            sensitivity: field.sensitivity,
+            deprecated: field.deprecated,
+            aliases: field.aliases,
+          }) as ToolJsonObject;
+        });
 
         const { payload } = truncateListToBudget(
           fields,

@@ -60,6 +60,7 @@ import {
   isPlainObject,
   parseDeletionState,
   parseModelTarget,
+  supportsMissingKey,
   validateFilterExpression,
 } from './descriptorValidation.js';
 import {
@@ -403,6 +404,7 @@ function validateAggregationAgainstDescriptor(
           descriptor,
           lookup,
           innerScope,
+          'metric-filter',
         ),
       );
     }
@@ -886,6 +888,50 @@ function buildVisualSuggestion(
   };
 }
 
+function normalizeGroupByMissingKeys(
+  rawGroupBy: unknown,
+  lookup: FieldLookup,
+  descriptor: QueryModelDescriptor,
+  innerScope: string | undefined,
+): {
+  readonly groupBy: unknown;
+  readonly warnings: readonly string[];
+} {
+  if (!Array.isArray(rawGroupBy) || rawGroupBy.length === 0) {
+    return { groupBy: rawGroupBy, warnings: [] };
+  }
+  const elementPaths = new Set(descriptor.elements.map(e => e.path));
+  const warnings: string[] = [];
+  let changed = false;
+  const normalized = rawGroupBy.map((rawGroup, i) => {
+    if (
+      !isPlainObject(rawGroup) ||
+      rawGroup.type !== AggregationGroupType.TERMS ||
+      rawGroup.missingKey === undefined ||
+      typeof rawGroup.field !== 'string' ||
+      rawGroup.field.trim() === ''
+    ) {
+      return rawGroup;
+    }
+    const scope = rawGroup.scope === 'root' ? undefined : innerScope;
+    const desc = lookup.resolve(rawGroup.field, scope);
+    if (desc === undefined || supportsMissingKey(desc, elementPaths)) {
+      return rawGroup;
+    }
+    changed = true;
+    const rest: Record<string, unknown> = { ...rawGroup };
+    delete rest.missingKey;
+    warnings.push(
+      `Ignored groupBy[${i}].missingKey for field "${rawGroup.field}": missingKey is only supported on single-valued string fields.`,
+    );
+    return rest;
+  });
+  return {
+    groupBy: changed ? normalized : rawGroupBy,
+    warnings,
+  };
+}
+
 /**
  * Builds the read-only `wow_aggregate` tool for ad-hoc aggregations with
  * visual chart suggestions.
@@ -1125,6 +1171,7 @@ export function createWowAggregateTool(
               descriptor,
               lookup,
               innerScope,
+              'metric-filter',
             );
             if (metricFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(
@@ -1132,6 +1179,7 @@ export function createWowAggregateTool(
                 descriptor,
                 lookup,
                 innerScope,
+                'metric-filter',
               );
               return toToolJsonValue(
                 toolError(
@@ -1152,11 +1200,23 @@ export function createWowAggregateTool(
           }
         }
 
+        const { groupBy: sanitizedGroupBy, warnings: missingKeyWarnings } =
+          normalizeGroupByMissingKeys(
+            args.groupBy,
+            lookup,
+            descriptor,
+            innerScope,
+          );
+        const allNormalizationWarnings = [
+          ...normalizationWarnings,
+          ...missingKeyWarnings,
+        ];
+
         const candidate: AggregationQuery = {
           ...(effectiveFilter === undefined ? {} : { filter: effectiveFilter }),
           ...(sanitizedElements ? { elements: sanitizedElements } : {}),
-          ...(Array.isArray(args.groupBy) && args.groupBy.length > 0
-            ? { groupBy: args.groupBy as unknown as AggregationGroup[] }
+          ...(Array.isArray(sanitizedGroupBy) && sanitizedGroupBy.length > 0
+            ? { groupBy: sanitizedGroupBy as unknown as AggregationGroup[] }
             : {}),
           metrics: normalizedMetrics as unknown as [
             AggregationMetric,
@@ -1245,7 +1305,7 @@ export function createWowAggregateTool(
         const { payload } = truncateListToBudget(
           rows,
           (sliced, outputTruncated) => {
-            const warnings: string[] = [...normalizationWarnings];
+            const warnings: string[] = [...allNormalizationWarnings];
             if (outputTruncated) {
               warnings.push(
                 'Output was truncated to fit the response byte budget. Narrow filter, reduce groupBy cardinality, or lower limit.',
