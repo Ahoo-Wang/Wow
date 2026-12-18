@@ -611,3 +611,412 @@ describe('#9663 #3b: wow_aggregate redacts aliased sensitive/masked/derived fiel
     expect(canonicalOnly.has('g_via_alias')).toBe(true);
   });
 });
+
+describe('wow_aggregate numeric metric top-level field schema & safe normalization', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function makeElementQtyDescriptor(): QueryModelDescriptor {
+    const base = makeOrderDescriptor();
+    return {
+      ...base,
+      fields: [
+        ...base.fields,
+        {
+          path: 'state.items.qty',
+          scope: 'state.items',
+          aliases: [],
+          types: ['number'],
+          kind: 'scalar',
+          nullable: false,
+          filter: { operators: [FilterOperator.GT] },
+          sort: { paged: false, cursor: false },
+          project: true,
+          aggregate: {
+            groups: [AggregationGroupType.HISTOGRAM],
+            missingKey: false,
+            functions: [AggregationFunction.SUM, AggregationFunction.AVG],
+            distinctCount: false,
+            percentile: false,
+            any: true,
+            firstLast: false,
+            expressionInput: true,
+            inMetricFilter: true,
+          },
+        },
+      ],
+    };
+  }
+
+  it('places the minimal numeric metric example prominently at the top of metrics schema description', () => {
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const agg = tools.find(t => t.name === 'wow_aggregate')!;
+    const props = (agg.parameters as ToolSchemaObject).properties as Record<
+      string,
+      ToolSchemaObject
+    >;
+    const metricsDesc = String(props.metrics.description ?? '');
+    const minimalExample =
+      '{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }';
+    expect(
+      metricsDesc.startsWith(`Numeric metric example: ${minimalExample}`),
+    ).toBe(true);
+    expect(metricsDesc).toContain('do NOT pass a top-level "field" property');
+    expect(metricsDesc).toContain(
+      'expression: { "type": "field", "field": "<path>" }',
+    );
+
+    const metricItemProps = (props.metrics.items as ToolSchemaObject)
+      .properties as Record<string, ToolSchemaObject>;
+    expect(String(metricItemProps.field.description ?? '')).toContain(
+      'do NOT use on "numeric"',
+    );
+  });
+
+  it('auto-normalizes numeric metrics with top-level field without mutating caller input and preserves existing warnings', async () => {
+    const descriptor = makeElementQtyDescriptor();
+    const capturedQueries: AggregationQuery[] = [];
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(descriptor);
+      }
+      if (req.method === 'POST' && req.url.endsWith('/query')) {
+        const body = (
+          typeof req.body === 'string' ? JSON.parse(req.body) : req.body
+        ) as { query?: AggregationQuery } & AggregationQuery;
+        capturedQueries.push(body.query ?? body);
+        return jsonResponse({
+          rows: [{ total: '120', secretTotal: '999', cnt: 2 }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const agg = tools.find(t => t.name === 'wow_aggregate')!;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    const originalMetric = {
+      type: 'numeric',
+      function: 'sum',
+      field: '  state.amount  ',
+      alias: 'total',
+      filter: { op: 'eq', field: 'state.status', value: 'PAID' },
+    };
+    const originalSecretMetric = {
+      type: 'numeric',
+      function: 'sum',
+      field: 'state.secretScore',
+      alias: 'secretTotal',
+    };
+    const originalMetrics = [
+      originalMetric,
+      { type: 'count', alias: 'cnt' },
+      originalSecretMetric,
+    ];
+    const originalArgs = {
+      target,
+      metrics: originalMetrics,
+      limit: 1,
+    };
+
+    const res = (await agg.execute(
+      originalArgs,
+      createCallContext(),
+    )) as ToolJsonObject;
+
+    expect(res.ok).toBe(true);
+    // Caller input was NOT mutated
+    expect(originalMetric).toEqual({
+      type: 'numeric',
+      function: 'sum',
+      field: '  state.amount  ',
+      alias: 'total',
+      filter: { op: 'eq', field: 'state.status', value: 'PAID' },
+    });
+    expect('expression' in originalMetric).toBe(false);
+    expect('expression' in originalSecretMetric).toBe(false);
+
+    // Backend received canonical expression form without top-level field
+    expect(capturedQueries).toHaveLength(1);
+    const sent = capturedQueries[0] as unknown as {
+      metrics: Array<Record<string, unknown>>;
+    };
+    expect(sent.metrics[0]).toEqual({
+      type: 'numeric',
+      function: 'sum',
+      expression: { type: 'field', field: 'state.amount' },
+      alias: 'total',
+      filter: { op: 'eq', field: 'state.status', value: 'PAID' },
+    });
+    expect('field' in sent.metrics[0]).toBe(false);
+    expect(sent.metrics[2]).toEqual({
+      type: 'numeric',
+      function: 'sum',
+      expression: { type: 'field', field: 'state.secretScore' },
+      alias: 'secretTotal',
+    });
+
+    // Downstream redaction still protected alias derived from sensitive field
+    const rows = res.rows as ToolJsonObject[];
+    expect(rows[0].total).toBe('120');
+    expect(rows[0].secretTotal).toBe(REDACTED_VALUE);
+
+    // Normalization warnings merged cleanly alongside limit + redaction warnings
+    const warnings = res.warnings as string[];
+    expect(warnings).toContain(
+      'Normalized metrics[0] (type "numeric"): moved top-level "field" ("state.amount") to expression: { type: "field", field: "state.amount" }. Prefer the expression form directly.',
+    );
+    expect(warnings).toContain(
+      'Normalized metrics[2] (type "numeric"): moved top-level "field" ("state.secretScore") to expression: { type: "field", field: "state.secretScore" }. Prefer the expression form directly.',
+    );
+    expect(warnings.some(w => w.includes('Result reached limit (1)'))).toBe(
+      true,
+    );
+    expect(warnings.some(w => w.includes('[REDACTED]'))).toBe(true);
+  });
+
+  it('auto-normalizes element-scoped numeric metrics and enforces relative path & descriptor checks', async () => {
+    const descriptor = makeElementQtyDescriptor();
+    const capturedQueries: AggregationQuery[] = [];
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(descriptor);
+      }
+      if (req.method === 'POST' && req.url.endsWith('/query')) {
+        const body = (
+          typeof req.body === 'string' ? JSON.parse(req.body) : req.body
+        ) as { query?: AggregationQuery } & AggregationQuery;
+        capturedQueries.push(body.query ?? body);
+        return jsonResponse({ rows: [{ totalQty: 7 }] });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const agg = tools.find(t => t.name === 'wow_aggregate')!;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    // Valid element-scoped relative field on numeric metric
+    const okElemRes = (await agg.execute(
+      {
+        target,
+        elements: [{ path: 'state.items' }],
+        metrics: [
+          { type: 'numeric', function: 'sum', field: 'qty', alias: 'totalQty' },
+        ],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(okElemRes.ok).toBe(true);
+    expect(capturedQueries).toHaveLength(1);
+    expect(capturedQueries[0].metrics).toEqual([
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: { type: 'field', field: 'qty' },
+        alias: 'totalQty',
+      },
+    ]);
+    expect(okElemRes.warnings).toEqual([
+      'Normalized metrics[0] (type "numeric"): moved top-level "field" ("qty") to expression: { type: "field", field: "qty" }. Prefer the expression form directly.',
+    ]);
+
+    // Prefixed element field is still caught by relative-path validation after normalization
+    const prefixedElemRes = (await agg.execute(
+      {
+        target,
+        elements: [{ path: 'state.items' }],
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            field: 'state.items.qty',
+            alias: 'totalQty',
+          },
+        ],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(prefixedElemRes.ok).toBe(false);
+    expect(prefixedElemRes.code).toBe('validation_failed');
+    expect(String(prefixedElemRes.message)).toContain(
+      'must be relative to active elements path "state.items"',
+    );
+    expect(capturedQueries).toHaveLength(1);
+  });
+
+  it('preserves strict validation for conflicting expression+field, blank/non-string field, non-numeric metrics, and unknown fields', async () => {
+    const descriptor = makeElementQtyDescriptor();
+    let postCount = 0;
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(descriptor);
+      }
+      if (req.method === 'POST' && req.url.endsWith('/query')) {
+        postCount += 1;
+        return new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:wow.query.invalid',
+            title: 'Invalid query',
+            status: 400,
+            detail: 'Unknown field "state.amnt".',
+            code: 'wow.query.invalid',
+            violations: [{ code: 'unknown-field', path: 'state.amnt' }],
+          }),
+          {
+            status: 400,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const agg = tools.find(t => t.name === 'wow_aggregate')!;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    // 1. Both expression AND top-level field -> rejected, never silently ignored
+    const bothPresent = (await agg.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            field: 'state.amount',
+            expression: { type: 'field', field: 'state.amount' },
+            alias: 'total',
+          },
+        ],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(bothPresent.ok).toBe(false);
+    expect(bothPresent.code).toBe('validation_failed');
+    expect(String(bothPresent.message)).toContain(
+      'contains unsupported property "field"',
+    );
+
+    // 2. Empty, whitespace, and non-string field without expression -> rejected
+    for (const badField of ['', '   ', 123, null, {}]) {
+      const badRes = (await agg.execute(
+        {
+          target,
+          metrics: [
+            {
+              type: 'numeric',
+              function: 'sum',
+              field: badField,
+              alias: 'total',
+            },
+          ],
+        },
+        createCallContext(),
+      )) as ToolJsonObject;
+      expect(badRes.ok).toBe(false);
+      expect(badRes.code).toBe('validation_failed');
+      expect(String(badRes.message)).toContain(
+        'contains unsupported property "field"',
+      );
+    }
+
+    // 3. Non-numeric metrics with top-level field remain untouched (still rejected for count/distinct-count/derived)
+    for (const badMetric of [
+      { type: 'count', field: 'state.amount', alias: 'c' },
+      { type: 'distinct-count', field: 'state.status', alias: 'dc' },
+      { type: 'derived', field: 'state.amount', alias: 'd' },
+    ]) {
+      const res = (await agg.execute(
+        { target, metrics: [badMetric] },
+        createCallContext(),
+      )) as ToolJsonObject;
+      expect(res.ok).toBe(false);
+      expect(res.code).toBe('validation_failed');
+      expect(String(res.message)).toContain(
+        'contains unsupported property "field"',
+      );
+    }
+
+    // 4. Normalized field that does not support numeric function is rejected client-side by descriptor validation
+    const unsupportedFnRes = (await agg.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            field: 'state.status',
+            alias: 'badSum',
+          },
+        ],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(unsupportedFnRes.ok).toBe(false);
+    expect(unsupportedFnRes.code).toBe('validation_failed');
+    expect(String(unsupportedFnRes.message)).toContain(
+      'does not support numeric aggregation function "sum"',
+    );
+    expect((unsupportedFnRes.hints as string[]).join(' ')).toContain(
+      'Sample aggregatable fields',
+    );
+    expect(postCount).toBe(0);
+
+    // 5. Normalized confidential/non-aggregatable field is rejected client-side by descriptor validation
+    const confidentialRes = (await agg.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            field: 'state.phone',
+            alias: 'badConf',
+          },
+        ],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(confidentialRes.ok).toBe(false);
+    expect(confidentialRes.code).toBe('validation_failed');
+    expect(String(confidentialRes.message)).toContain('cannot be aggregated');
+    expect(postCount).toBe(0);
+
+    // 6. Normalized unknown field still gets enriched with closest-field hint when backend rejects unknown-field
+    const unknownFieldRes = (await agg.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            field: 'state.amnt',
+            alias: 'total',
+          },
+        ],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(unknownFieldRes.ok).toBe(false);
+    expect(unknownFieldRes.code).toBe('validation_failed');
+    expect((unknownFieldRes.hints as string[]).join(' ')).toContain(
+      'state.amount',
+    );
+    expect(postCount).toBe(1);
+  });
+});
