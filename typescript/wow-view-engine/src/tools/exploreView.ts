@@ -18,11 +18,15 @@ import type {
 } from '@ahoo-wang/wow-client/dsl';
 import type { TextWords } from '../model/index.js';
 import type { AnalysisViewRuntime, ViewNavigation } from '../runtime/index.js';
-import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
+import type {
+  ExportCsvHandler,
+  SurfaceRegistrationEntry,
+  ViewToolRegistry,
+} from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
 import { handleOpenAdHoc } from './exploreAdHoc.js';
 import { handleAnalysisDrillAction } from './exploreDrill.js';
-import { handleExportCsv } from './exploreExport.js';
+import { EXPORT_CSV_SHRINK_STEPS, handleExportCsv } from './exploreExport.js';
 import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
 import {
   ABORTED_HINT,
@@ -61,7 +65,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
       type: 'string',
       enum: [...VIEW_EXPLORE_ACTIONS],
       description:
-        'Explore action: drill_records/drill_to_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard/to_board, or export_csv.',
+        'Explore action: drill_records/drill_to_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard/to_board, or export_csv (downloaded: true confirms the host export handler delivered the file; downloaded: false means preview-only and no browser download occurred).',
     },
     targetId: { type: 'string' },
     panelId: {
@@ -128,6 +132,8 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
     },
     export: {
       type: 'object',
+      description:
+        'Options for action="export_csv". Result always includes downloaded: true confirms the host export handler delivered the file, while false means preview-only (no browser download occurred).',
       additionalProperties: false,
       properties: {
         scope: { type: 'string', enum: ['all', 'selected'] },
@@ -142,6 +148,7 @@ export interface ExploreViewDeps {
   readonly registry: ViewToolRegistry;
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
+  readonly onExportCsv?: ExportCsvHandler;
 }
 
 function resolveAnalysisRuntime(
@@ -260,7 +267,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
     name: 'view_explore',
     title: 'Explore, Drill & Export Views',
     description:
-      'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or export CSV with formula neutralization.',
+      'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or export CSV with formula neutralization (export_csv returns downloaded: true when the host export handler delivered the file, or downloaded: false for preview-only when no browser download occurred).',
     domain: 'view',
     safety: 'read',
     risk: 'safe',
@@ -383,10 +390,12 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           exportArg,
           resolver,
           ctx.signal,
+          deps.onExportCsv,
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,
           maxBytes,
+          EXPORT_CSV_SHRINK_STEPS,
         );
       }
 

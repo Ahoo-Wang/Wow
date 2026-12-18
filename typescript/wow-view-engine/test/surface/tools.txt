@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/tools — 61 names, from src/tools/index.ts.
+# @ahoo-wang/wow-view-engine/tools — 64 names, from src/tools/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AnalysisInspectOutput
@@ -8,6 +8,9 @@ type  CreateViewEngineToolsOptions
 type  CreateViewToolRegistryOptions
 type  DashboardInspectOutput
 type  DashboardSurfaceBinding
+type  ExportCsvColumn
+type  ExportCsvHandler
+type  ExportCsvPayload
 type  FormFieldConstraints
 type  FormFieldDescriptor
 type  FormFieldOption

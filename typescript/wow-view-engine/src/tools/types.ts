@@ -555,6 +555,35 @@ export interface ViewActionPolicy {
   readonly allowDanger?: boolean;
 }
 
+/** Column descriptor included in an {@link ExportCsvPayload}. */
+export interface ExportCsvColumn {
+  /** Field path (record view) or group/metric alias (analysis view). */
+  readonly field: string;
+  /** Localized column header label written to the CSV header row. */
+  readonly label: string;
+}
+
+/** Redacted, formula-neutralized CSV export payload delivered to {@link CreateViewEngineToolsOptions.onExportCsv}. */
+export interface ExportCsvPayload {
+  /** Suggested download filename (for example `"orders.csv"`). */
+  readonly filename: string;
+  /** Projected columns in display order with localized header labels. */
+  readonly columns: readonly ExportCsvColumn[];
+  /** Redacted row objects matching the exported CSV rows. */
+  readonly rows: readonly Record<string, unknown>[];
+  /** Complete RFC-4180 UTF-8 CSV (with BOM and formula neutralization) built from the redacted rows. */
+  readonly csv: string;
+  /** Total number of exported rows (excluding the header row). */
+  readonly rowCount: number;
+  /** Whether exported rows were capped or truncated at the runtime's export or group limit. */
+  readonly truncated: boolean;
+}
+
+/** Host callback invoked by `view_explore(action: "export_csv")` to deliver a generated CSV file. */
+export type ExportCsvHandler = (
+  payload: ExportCsvPayload,
+) => void | boolean | Promise<void | boolean>;
+
 /** Options configuring {@link createViewEngineTools}. */
 export interface CreateViewEngineToolsOptions {
   /** Active view and form registry. */
@@ -589,6 +618,16 @@ export interface CreateViewEngineToolsOptions {
    * values take precedence over built-in localized titles.
    */
   readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
+  /**
+   * Optional host callback invoked by `view_explore(action: "export_csv")` to
+   * deliver the generated CSV (for example triggering a browser download).
+   *
+   * Returning `void`, `undefined`, or `true` confirms delivery (`downloaded: true`).
+   * Returning `false` declines delivery (`downloaded: false`, preview-only).
+   * When omitted, `export_csv` returns `downloaded: false` with a preview-only
+   * note and warning.
+   */
+  readonly onExportCsv?: ExportCsvHandler;
 }
 
 /** Options configuring {@link createViewToolRegistry}. */

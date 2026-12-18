@@ -92,6 +92,7 @@ export function createViewEngineTools(
         registry: options.registry,
         textWords: options.textWords,
         maxOutputBytes: options.maxOutputBytes,
+        onExportCsv: options.onExportCsv,
       }),
     );
   }
@@ -195,6 +196,9 @@ export type {
   CreateViewEngineToolsOptions,
   CreateViewToolRegistryOptions,
   DashboardSurfaceBinding,
+  ExportCsvColumn,
+  ExportCsvHandler,
+  ExportCsvPayload,
   FormFieldConstraints,
   FormFieldDescriptor,
   FormFieldOption,
