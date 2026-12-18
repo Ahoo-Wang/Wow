@@ -1,0 +1,242 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  DataViewConfig,
+  DataViewDefinition,
+  FieldDefinition,
+} from '../model/index.js';
+import { valueCandidateField } from '../analysis/index.js';
+import type {
+  DashboardRuntime,
+  OptionSource,
+  ViewEngine,
+  ViewRuntime,
+} from '../runtime/index.js';
+import { isSensitiveFieldDefinition } from './redact.js';
+
+/** Valid `mode` values accepted by `field_lookup_values`. */
+export type FieldLookupMode =
+  'auto' | 'remote_options' | 'value_candidates' | 'resolve_ids';
+
+export interface ResolveFieldLookupModesOptions {
+  readonly runtime?: ViewRuntime<DataViewConfig>;
+  readonly engine?: ViewEngine;
+  readonly source?: 'surface' | 'definition';
+}
+
+/** Resolves a remote `OptionSource` from a runtime or engine, returning `null` if unregistered or throwing. */
+export function safeResolveOptionSource(
+  runtime:
+    { optionSource(remote: string): OptionSource | null } | null | undefined,
+  engine: ViewEngine | null | undefined,
+  remote: string,
+): OptionSource | null {
+  const fromRuntime = runtime?.optionSource(remote) ?? null;
+  if (fromRuntime) return fromRuntime;
+  if (!engine) return null;
+  try {
+    return engine.optionSource(remote) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns `true` when `fieldName` is masked by definition-level `access.maskedColumns` or `access.joinMasks`. */
+export function isMaskedFieldInDefinition(
+  definition: DataViewDefinition,
+  fieldName: string,
+): boolean {
+  if (definition.access?.maskedColumns?.includes(fieldName)) return true;
+  return (
+    definition.access?.joinMasks?.some(mask =>
+      mask.columns.includes(fieldName),
+    ) === true
+  );
+}
+
+/**
+ * Resolves the exact `field_lookup_values` modes actually supported by `field`.
+ * Returns an empty array for plain/non-lookup, unwired remote, sensitive, or masked fields.
+ */
+export function resolveFieldLookupModes(
+  field: FieldDefinition,
+  definition: DataViewDefinition,
+  options: ResolveFieldLookupModesOptions = {},
+): readonly FieldLookupMode[] {
+  if (
+    isSensitiveFieldDefinition(field) ||
+    isMaskedFieldInDefinition(definition, field.name)
+  ) {
+    return [];
+  }
+  const { runtime, engine, source } = options;
+  const modes: FieldLookupMode[] = [];
+  const hasWiredRemote =
+    field.remote !== undefined &&
+    safeResolveOptionSource(runtime, engine, field.remote) !== null;
+  const hasStaticOptions =
+    field.options !== undefined && field.options.length > 0;
+  const hasCandidates = runtime
+    ? runtime.valueCandidates(field.name) !== null
+    : source !== 'definition' &&
+      engine !== undefined &&
+      valueCandidateField(definition, field.name, engine.kinds) !== null;
+
+  if (hasWiredRemote) {
+    modes.push('remote_options');
+  }
+  if (hasCandidates) {
+    modes.push('value_candidates');
+  }
+  if (!field.remote && hasStaticOptions && !hasCandidates) {
+    modes.push('auto');
+  }
+  if (hasWiredRemote || (!field.remote && hasStaticOptions)) {
+    modes.push('resolve_ids');
+  }
+  return modes;
+}
+
+/**
+ * Resolves the exact `field_lookup_values` modes actually supported by a dashboard filter.
+ * Returns an empty array for plain/non-lookup, unwired remote, or sensitive filters.
+ */
+export function resolveDashboardFilterLookupModes(
+  field: FieldDefinition,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): readonly FieldLookupMode[] {
+  if (isSensitiveFieldDefinition(field)) {
+    return [];
+  }
+  const modes: FieldLookupMode[] = [];
+  const hasWiredRemote =
+    field.remote !== undefined &&
+    safeResolveOptionSource(runtime, engine, field.remote) !== null;
+  const staticOpts = field.options ?? runtime.wiredOptions(field.name);
+  const hasStaticOptions = staticOpts !== null && staticOpts.length > 0;
+  const hasCandidates = runtime.valueCandidates(field.name) !== null;
+
+  if (hasWiredRemote) {
+    modes.push('remote_options');
+  }
+  if (hasCandidates) {
+    modes.push('value_candidates');
+  }
+  if (hasStaticOptions && !hasWiredRemote && !hasCandidates) {
+    modes.push('auto');
+  }
+  if (hasWiredRemote || hasStaticOptions) {
+    modes.push('resolve_ids');
+  }
+  return modes;
+}
+
+function definitionAdHocHint(definitionId: string): string {
+  return `wow_aggregate or view_explore(action: "open_ad_hoc", targetDefinitionId: "${definitionId}", adHoc: { kind: "record", config: {}, showInWorkbench: false })`;
+}
+
+function plainFieldLookupHint(
+  fieldName: string,
+  source: 'surface' | 'definition',
+  definitionId: string,
+): string {
+  if (source === 'definition') {
+    return `Field "${fieldName}" is a plain/non-lookup field and does not support static options, remote optionSource, or value candidates; filter it directly (e.g. using contains/eq) or inspect live values via ${definitionAdHocHint(definitionId)} instead of calling field_lookup_values.`;
+  }
+  return `Field "${fieldName}" is a plain/non-lookup field and does not support static options, remote optionSource, or value candidates; filter it directly (e.g. using contains/eq) instead of calling field_lookup_values.`;
+}
+
+/** Builds an accurate hint when `remote_options` is requested on a field without a remote `optionSource`. */
+export function buildMissingRemoteOptionSourceHint(params: {
+  readonly field: FieldDefinition;
+  readonly definition: DataViewDefinition;
+  readonly engine: ViewEngine;
+  readonly runtime?: ViewRuntime<DataViewConfig>;
+  readonly source: 'surface' | 'definition';
+}): string {
+  const { field, definition, engine, runtime, source } = params;
+  const supportedModes = resolveFieldLookupModes(field, definition, {
+    runtime,
+    engine,
+    source,
+  });
+  if (supportedModes.includes('value_candidates')) {
+    return 'Retry with mode: "value_candidates" or "auto" to discover frequent values, or filter directly with view_query.';
+  }
+  if (
+    source === 'definition' &&
+    valueCandidateField(definition, field.name, engine.kinds) !== null
+  ) {
+    return `Field "${field.name}" on definition "${definition.id}" does not declare static options or a remote optionSource; value_candidates requires a mounted view surface, or inspect live values via ${definitionAdHocHint(definition.id)}.`;
+  }
+  return plainFieldLookupHint(field.name, source, definition.id);
+}
+
+/** Builds an accurate hint when a field declares `remote` but no `OptionSource` is wired. */
+export function buildUnwiredOptionSourceHint(params: {
+  readonly field: FieldDefinition;
+  readonly definition: DataViewDefinition;
+  readonly engine: ViewEngine;
+  readonly runtime?: ViewRuntime<DataViewConfig>;
+  readonly source: 'surface' | 'definition';
+  readonly remote: string;
+}): string {
+  const { field, definition, engine, runtime, source, remote } = params;
+  const supportedModes = resolveFieldLookupModes(field, definition, {
+    runtime,
+    engine,
+    source,
+  });
+  if (supportedModes.includes('value_candidates')) {
+    return 'Try mode: "value_candidates" to inspect existing values in the dataset, or ask the user for the exact ID.';
+  }
+  if (source === 'definition') {
+    return `No OptionSource is wired for remote key "${remote}" and "${field.name}" does not support value candidates on definition "${definition.id}"; inspect live values via ${definitionAdHocHint(definition.id)} or ask the user for the exact ID instead of retrying field_lookup_values.`;
+  }
+  return `No OptionSource is wired for remote key "${remote}" and "${field.name}" does not support value candidates; inspect sample values via view_inspect(include: ["data"]), filter it directly, or ask the user for the exact ID instead of retrying field_lookup_values.`;
+}
+
+/** Builds an accurate hint when `value_candidates` (or `auto`) is unsupported on a data field. */
+export function buildUnsupportedCandidatesHint(params: {
+  readonly field: FieldDefinition;
+  readonly definition: DataViewDefinition;
+  readonly engine: ViewEngine;
+  readonly runtime?: ViewRuntime<DataViewConfig>;
+  readonly source: 'surface' | 'definition';
+}): string {
+  const { field, definition, engine, runtime, source } = params;
+  const supportedModes = resolveFieldLookupModes(field, definition, {
+    runtime,
+    engine,
+    source,
+  });
+  if (supportedModes.includes('remote_options')) {
+    return source === 'definition'
+      ? `Field "${field.name}" on definition "${definition.id}" uses a remote optionSource; retry with mode: "remote_options", "auto", or "resolve_ids".`
+      : `Field "${field.name}" uses a remote optionSource; retry with mode: "remote_options", "auto", or "resolve_ids".`;
+  }
+  if (field.remote) {
+    return source === 'definition'
+      ? `Field "${field.name}" on definition "${definition.id}" declares remote key "${field.remote}", but no OptionSource is wired; inspect live values via ${definitionAdHocHint(definition.id)} instead of retrying field_lookup_values.`
+      : `Field "${field.name}" declares remote key "${field.remote}", but no OptionSource is wired and value candidates are not supported; inspect sample values via view_inspect(include: ["data"]) or filter it directly instead of retrying field_lookup_values.`;
+  }
+  if (
+    source === 'definition' &&
+    valueCandidateField(definition, field.name, engine.kinds) !== null
+  ) {
+    return `Field "${field.name}" on definition "${definition.id}" does not declare static options or a remote optionSource; value_candidates requires a mounted view surface, or inspect live values via ${definitionAdHocHint(definition.id)}.`;
+  }
+  return plainFieldLookupHint(field.name, source, definition.id);
+}

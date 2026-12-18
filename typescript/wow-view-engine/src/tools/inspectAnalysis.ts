@@ -36,6 +36,7 @@ import { drawnResultIssues } from '../runtime/execute.js';
 import type { AnalysisViewRuntime, ViewEngine } from '../runtime/index.js';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import { extractChartInsights } from './insights.js';
+import { resolveFieldLookupModes } from './lookupModes.js';
 import {
   isSensitiveFieldDefinition,
   REDACTED_VALUE,
@@ -331,6 +332,10 @@ export function buildAnalysisInspect({
     include.has('schema') && scope
       ? [...scope.aggregations.values()].map(agg => {
           const fieldDef = scope.fields.get(agg.field);
+          const rootField = fieldsByName.get(agg.field);
+          const lookupModes = rootField
+            ? resolveFieldLookupModes(rootField, def, { runtime })
+            : [];
           return toToolJsonObject({
             name: agg.field,
             label: fieldDef?.label ?? agg.field,
@@ -344,6 +349,7 @@ export function buildAnalysisInspect({
             firstLast: agg.firstLast === true,
             any: agg.any === true,
             expressionInput: agg.expressionInput !== false,
+            ...(lookupModes.length > 0 ? { lookupModes } : {}),
           });
         })
       : undefined;

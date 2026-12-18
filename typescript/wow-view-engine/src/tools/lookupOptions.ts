@@ -25,6 +25,13 @@ import type {
   ViewRuntime,
 } from '../runtime/index.js';
 import type { ViewToolRegistry } from './types.js';
+import {
+  buildMissingRemoteOptionSourceHint,
+  buildUnsupportedCandidatesHint,
+  buildUnwiredOptionSourceHint,
+  isMaskedFieldInDefinition,
+  safeResolveOptionSource,
+} from './lookupModes.js';
 import { isSensitiveFieldDefinition } from './redact.js';
 import {
   formatBoundedList,
@@ -52,22 +59,7 @@ export interface DataFieldLookupTarget {
   readonly hostWords?: TextWords;
 }
 
-/** Resolves a remote `OptionSource` from a runtime or engine, returning `null` if unregistered or throwing. */
-export function safeResolveOptionSource(
-  runtime:
-    { optionSource(remote: string): OptionSource | null } | null | undefined,
-  engine: ViewEngine | null | undefined,
-  remote: string,
-): OptionSource | null {
-  const fromRuntime = runtime?.optionSource(remote) ?? null;
-  if (fromRuntime) return fromRuntime;
-  if (!engine) return null;
-  try {
-    return engine.optionSource(remote) ?? null;
-  } catch {
-    return null;
-  }
-}
+export { isMaskedFieldInDefinition, safeResolveOptionSource };
 
 function decodePageCursor(cursor: string | undefined): {
   readonly baseCursor: string | undefined;
@@ -139,19 +131,6 @@ export function findLookupEngine(
   const resolved = registry.resolveSurface(targetId);
   if (resolved.status === 'ok') return resolved.entry.binding.engine;
   return registry.getSnapshot().surfaces[0]?.binding.engine;
-}
-
-/** Returns `true` when `fieldName` is masked by definition-level `access.maskedColumns` or `access.joinMasks`. */
-export function isMaskedFieldInDefinition(
-  definition: DataViewDefinition,
-  fieldName: string,
-): boolean {
-  if (definition.access?.maskedColumns?.includes(fieldName)) return true;
-  return (
-    definition.access?.joinMasks?.some(mask =>
-      mask.columns.includes(fieldName),
-    ) === true
-  );
 }
 
 function lookupSourceMeta(target: DataFieldLookupTarget) {
@@ -332,7 +311,13 @@ export async function lookupFromDataField(
         'unsupported',
         `Field "${fieldName}" does not declare a remote optionSource.`,
         {
-          hint: 'Retry with mode: "value_candidates" or "auto" to discover frequent values, or filter directly with view_query.',
+          hint: buildMissingRemoteOptionSourceHint({
+            field: fieldDef,
+            definition,
+            engine,
+            runtime,
+            source: target.source,
+          }),
         },
       );
     }
@@ -346,7 +331,14 @@ export async function lookupFromDataField(
         'unsupported',
         `No OptionSource is wired for remote key "${fieldDef.remote}".`,
         {
-          hint: 'Try mode: "value_candidates" to inspect existing values in the dataset, or ask the user for the exact ID.',
+          hint: buildUnwiredOptionSourceHint({
+            field: fieldDef,
+            definition,
+            engine,
+            runtime,
+            source: target.source,
+            remote: fieldDef.remote,
+          }),
         },
       );
     }
@@ -399,18 +391,17 @@ export async function lookupFromDataField(
     return buildStaticOptionsPayload(target, fieldDef, fieldName, query, limit);
   }
 
-  const unsupportedHint =
-    target.source === 'definition'
-      ? fieldDef.remote
-        ? `Field "${fieldName}" on definition "${definition.id}" uses a remote optionSource; retry with mode: "remote_options", "auto", or "resolve_ids".`
-        : `Field "${fieldName}" on definition "${definition.id}" has no static options or remote optionSource; inspect live values via wow_aggregate or view_explore(action: "open_ad_hoc", targetDefinitionId: "${definition.id}", adHoc: { kind: "record", config: {}, showInWorkbench: false }).`
-      : 'This field has no enumerated options; inspect sample values via view_inspect(include: ["data"]) or apply a free-text/range filter via view_query.';
-
   return toolError(
     'unsupported',
     `Field "${fieldName}" does not support value candidates or static options.`,
     {
-      hint: unsupportedHint,
+      hint: buildUnsupportedCandidatesHint({
+        field: fieldDef,
+        definition,
+        engine,
+        runtime,
+        source: target.source,
+      }),
     },
   );
 }
