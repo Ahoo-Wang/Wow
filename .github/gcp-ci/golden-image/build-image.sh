@@ -29,8 +29,8 @@ PREWARM_GRADLE="${PREWARM_GRADLE:-true}"
 WOW_REPO_URL="${WOW_REPO_URL:-https://github.com/Ahoo-Wang/Wow.git}"
 
 # renovate: datasource=github-release-attachments depName=actions/runner
-RUNNER_VERSION="v2.339.0"
-RUNNER_SHA256="f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599"
+RUNNER_VERSION="v2.339.1"
+RUNNER_SHA256="54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 
 # Pinned backend images (kept aligned with .github/ga-e2e/ and Renovate-managed).
 # renovate: datasource=docker
