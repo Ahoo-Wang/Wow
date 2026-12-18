@@ -55,6 +55,9 @@ import { resolveSurfaceOrError } from './wait.js';
 const DEFAULT_ROW_LIMIT = 20;
 const MAX_ROW_LIMIT = 50;
 
+const NO_ACTIVE_SURFACE_HINT =
+  'No view surface is currently registered on this page (e.g., a non-view-engine page). Use catalog_discover, wow_query, or wow_aggregate to query data directly, or navigate to a view page first.';
+
 const DEFAULT_INCLUDE = [
   'views',
   'schema',
@@ -72,7 +75,7 @@ const VIEW_INSPECT_SCHEMA: ToolSchemaObject = {
     targetId: {
       type: 'string',
       description:
-        'Optional target surface ID; omitted resolves by role and focus priority.',
+        'Optional target surface ID; omitted resolves by role and focus priority, or returns hasActiveSurface: false when no surface is registered.',
     },
     panelId: {
       type: 'string',
@@ -162,6 +165,7 @@ function buildInspectBase(
   const page = entry.binding.pageContext?.();
   return {
     ok: true,
+    hasActiveSurface: true,
     targets,
     target: {
       targetId: entry.targetId,
@@ -303,7 +307,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
     name: 'view_inspect',
     title: 'Inspect Active View',
     description:
-      'Inspect the active record table/cards/kanban, analysis chart/table, or dashboard (and optionally a specific dashboard panelId). Returns schema, filters, paging, rows, structured chart insights, and action disabledReason within a 24 KB budget.',
+      'Inspect the active record table/cards/kanban, analysis chart/table, or dashboard (and optionally a specific dashboard panelId). Omitting targetId and panelId safely probes current page state (returns ok: true with hasActiveSurface: false when no view surface is registered). Returns schema, filters, paging, rows, structured chart insights, and action disabledReason within a 24 KB budget.',
     domain: 'view',
     safety: 'read',
     risk: 'safe',
@@ -341,6 +345,19 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
               typeof key === 'string' || typeof key === 'number',
           )
         : undefined;
+
+      if (
+        args.targetId === undefined &&
+        args.panelId === undefined &&
+        deps.registry.getSnapshot().surfaces.length === 0
+      ) {
+        return {
+          ok: true,
+          hasActiveSurface: false,
+          availableTargetIds: [],
+          hint: NO_ACTIVE_SURFACE_HINT,
+        };
+      }
 
       const resolved = resolveSurfaceOrError(deps.registry, targetId);
       if (!resolved.ok) return resolved.error;

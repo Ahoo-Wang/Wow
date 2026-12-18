@@ -265,7 +265,7 @@ describe('view_manage, form tools, and view_run_action edge cases', () => {
     const prefillF = tools.find(t => t.name === 'form_prefill')!;
     const submitF = tools.find(t => t.name === 'form_submit')!;
 
-    // Aborted & no open form
+    // Aborted, empty-state probe, and explicit missing formId
     expect(
       (
         (await inspectF.execute(
@@ -274,8 +274,20 @@ describe('view_manage, form tools, and view_run_action edge cases', () => {
         )) as ToolJsonObject
       ).code,
     ).toBe('aborted');
+    expect(await inspectF.execute({}, callCtx())).toEqual(
+      expect.objectContaining({
+        ok: true,
+        hasOpenForm: false,
+        openForms: [],
+      }),
+    );
     expect(
-      ((await inspectF.execute({}, callCtx())) as ToolJsonObject).code,
+      (
+        (await inspectF.execute(
+          { formId: 'missing-form' },
+          callCtx(),
+        )) as ToolJsonObject
+      ).code,
     ).toBe('not_found');
     expect(
       (

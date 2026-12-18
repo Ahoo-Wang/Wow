@@ -31,13 +31,17 @@ import {
   toToolJsonObject,
 } from './text.js';
 
+const NO_OPEN_FORM_HINT =
+  'No form is currently open on this page. Guide the user to open a form drawer or modal first (or trigger a form-backed action via view_run_action) before calling form_prefill or form_submit.';
+
 const FORM_INSPECT_SCHEMA: ToolSchemaObject = {
   type: 'object',
   additionalProperties: false,
   properties: {
     formId: {
       type: 'string',
-      description: 'Optional form ID; omitted targets the topmost open form.',
+      description:
+        'Optional form ID; omitted targets the topmost open form or returns hasOpenForm: false when none is open.',
     },
     includeHidden: {
       type: 'boolean',
@@ -60,7 +64,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
     name: 'form_inspect',
     title: 'Inspect Active Form',
     description:
-      'Inspect the topmost open command form or action dialog: fields, constraints, options, current values, dirtyFields, and validation errors. Sensitive/secret fields are always redacted.',
+      'Inspect the topmost open command form or action dialog: fields, constraints, options, current values, dirtyFields, and validation errors. Omitting formId safely probes current page state (returns ok: true with hasOpenForm: false when no form is open). Sensitive/secret fields are always redacted.',
     domain: 'form',
     safety: 'read',
     risk: 'safe',
@@ -74,6 +78,14 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
       const formId = typeof args.formId === 'string' ? args.formId : undefined;
       const includeHidden = args.includeHidden === true;
       const resolved = deps.registry.resolveForm(formId);
+      if (resolved.status === 'empty' && args.formId === undefined) {
+        return {
+          ok: true,
+          hasOpenForm: false,
+          openForms: [],
+          hint: NO_OPEN_FORM_HINT,
+        };
+      }
       if (resolved.status !== 'ok') {
         const available =
           resolved.status === 'not_found'
@@ -85,7 +97,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
         const openIds = available.map(item => item.formId);
         return toolError(
           'not_found',
-          formId
+          formId !== undefined
             ? `Open form "${formId}" was not found.`
             : 'No open form is currently registered.',
           {
@@ -211,6 +223,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
 
       const payload: ToolJsonObject = toToolJsonObject({
         ok: true,
+        hasOpenForm: true,
         openForms,
         form: {
           formId: snap.formId,

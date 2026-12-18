@@ -61,6 +61,7 @@ export interface ViewInspectViewEntry {
 /** Shared base fields of polymorphic `view_inspect` outputs. */
 export interface ViewInspectBase {
   readonly ok: true;
+  readonly hasActiveSurface?: true;
   readonly targets: readonly ViewInspectTargetSummary[];
   readonly target: {
     readonly targetId: string;
