@@ -538,7 +538,7 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
     const catalog = tools.find(t => t.name === 'catalog_discover')!;
     const viewInspect = tools.find(t => t.name === 'view_inspect')!;
 
-    // 1. form_inspect: abort + not_found (empty)
+    // 1. form_inspect: abort, empty-state probe, and explicit formId not_found
     expect(
       ((await inspectForm.execute({}, abortedCtx())) as ToolJsonObject).hint,
     ).toBeTruthy();
@@ -546,8 +546,17 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
       {},
       callCtx(),
     )) as ToolJsonObject;
-    expect(noFormInspect.code).toBe('not_found');
+    expect(noFormInspect.ok).toBe(true);
+    expect(noFormInspect.hasOpenForm).toBe(false);
+    expect(noFormInspect.openForms).toEqual([]);
     expect(String(noFormInspect.hint)).toContain('view_run_action');
+    const explicitMissingInspect = (await inspectForm.execute(
+      { formId: 'missing-form' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(explicitMissingInspect.ok).toBe(false);
+    expect(explicitMissingInspect.code).toBe('not_found');
+    expect(String(explicitMissingInspect.hint)).toContain('view_run_action');
 
     // 2. form_prefill: abort, empty values, not_found (empty)
     expect(

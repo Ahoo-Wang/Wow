@@ -3656,6 +3656,8 @@ interface ViewErrorPlace {
 // @public
 export interface ViewInspectBase {
     // (undocumented)
+    readonly hasActiveSurface?: true;
+    // (undocumented)
     readonly ok: true;
     // (undocumented)
     readonly outputTruncated: boolean;
