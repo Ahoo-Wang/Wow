@@ -270,7 +270,7 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
     name: 'field_lookup_values',
     title: 'Lookup Field Options & Values',
     description:
-      'Search remote entity options (OptionSource / form searchOptions), discover top frequent field values within the active scope (valueCandidates), or resolve entity IDs to human-readable labels. Pass definitionId to look up or resolve IDs on any registered DataViewDefinition without navigating away from the current page.',
+      'Search remote entity options (OptionSource / form searchOptions), discover top frequent field values within the active scope (valueCandidates), or resolve entity IDs to human-readable labels. Check lookupModes in view_inspect or catalog_discover(view_schema) first; skip this tool on plain fields without lookupModes. Pass definitionId to look up or resolve IDs on any registered DataViewDefinition without navigating away from the current page.',
     domain: 'catalog',
     safety: 'read',
     risk: 'safe',

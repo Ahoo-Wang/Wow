@@ -33,6 +33,7 @@ import type {
   ViewInspectBase,
 } from './inspectTypes.js';
 import { buildRecordActionsSummary } from './inspectRecordActions.js';
+import { resolveFieldLookupModes } from './lookupModes.js';
 import {
   REDACTED_VALUE,
   redactObjectFields,
@@ -192,6 +193,7 @@ export function buildRecordInspect(options: {
     ? def.fields.map(field => {
         const kind = runtime.kinds.get(field.kind);
         const col = colByField.get(field.name);
+        const lookupModes = resolveFieldLookupModes(field, def, { runtime });
         return toToolJsonObject({
           name: field.name,
           label: field.label,
@@ -208,6 +210,7 @@ export function buildRecordInspect(options: {
           })),
           searchable: field.kind === 'reference' && Boolean(field.remote),
           supportsCandidates: runtime.valueCandidates(field.name) !== null,
+          ...(lookupModes.length > 0 ? { lookupModes } : {}),
           sensitivity: field.sensitivity,
         });
       })

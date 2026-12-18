@@ -35,6 +35,7 @@ import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
+import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import {
   isSensitiveFieldDefinition,
   REDACTED_VALUE,
@@ -367,12 +368,21 @@ export function buildDashboardInspect({
       }
     : null;
 
+  const runtimeFieldsByName = new Map(
+    runtime.fields.map(field => [field.name, field]),
+  );
   const filters = draft.fields.map(field => {
     const type = filterTypeOf(field.kind) ?? 'text';
     const value = snap.filters.values[field.name] ?? null;
     const fromPanel = snap.filters.from?.[field.name] ?? null;
     const wired = runtime.wiredOptions(field.name);
     const options = field.options ?? wired ?? undefined;
+    const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
+    const lookupModes = resolveDashboardFilterLookupModes(
+      runtimeField,
+      runtime,
+      binding.engine,
+    );
     return toToolJsonObject({
       name: field.name,
       label: field.label,
@@ -387,6 +397,7 @@ export function buildDashboardInspect({
         label: option.label,
       })),
       searchable: field.remote !== undefined,
+      ...(lookupModes.length > 0 ? { lookupModes } : {}),
     });
   });
 

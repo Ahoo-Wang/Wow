@@ -21,6 +21,7 @@ import type {
 import { operatorsOf } from '../filter/index.js';
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewToolRegistry } from './types.js';
+import { resolveFieldLookupModes } from './lookupModes.js';
 import {
   formatBoundedList,
   resolveText,
@@ -62,11 +63,13 @@ export function summarizeDefinition(
 
 function describeField(
   field: FieldDefinition,
+  definition: DataViewDefinition,
   engine: ViewEngine,
   words?: TextWords,
   hostWords?: TextWords,
 ): ToolJsonObject {
   const kind = engine.kinds.get(field.kind);
+  const lookupModes = resolveFieldLookupModes(field, definition, { engine });
   return toToolJsonObject({
     name: field.name,
     label: resolveText(field.label, words, hostWords, engine),
@@ -82,6 +85,7 @@ function describeField(
       value: option.value,
       label: resolveText(option.label, words, hostWords, engine),
     })),
+    ...(lookupModes.length > 0 ? { lookupModes } : {}),
     reference: field.reference,
     duration: field.duration,
     sensitivity: field.sensitivity,
@@ -136,7 +140,7 @@ export function describeDataDefinition(
     metrics: def.metrics ?? [],
     access: def.access ?? null,
     fields: def.fields.map(field =>
-      describeField(field, engine, words, hostWords),
+      describeField(field, def, engine, words, hostWords),
     ),
     systemViews: (def.views ?? []).map(view => ({
       id: `system:${def.id}:${view.id}`,

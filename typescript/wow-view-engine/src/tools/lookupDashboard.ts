@@ -16,9 +16,10 @@ import type { FieldOption, TextWords } from '../model/index.js';
 import type { DashboardRuntime, ViewEngine } from '../runtime/index.js';
 import type { FormRegistrationEntry } from './types.js';
 import {
+  resolveDashboardFilterLookupModes,
   safeResolveOptionSource,
-  searchOptionSourcePage,
-} from './lookupOptions.js';
+} from './lookupModes.js';
+import { searchOptionSourcePage } from './lookupOptions.js';
 import {
   isFormPathDeclaredSensitive,
   isSensitiveFieldDefinition,
@@ -282,12 +283,18 @@ export async function lookupFromDashboardFilter(
     if (staticOpts && staticOpts.length > 0) {
       return buildStaticResponse();
     }
+    const supportedModes = resolveDashboardFilterLookupModes(
+      fieldDef,
+      runtime,
+      engine,
+    );
+    const hint = supportedModes.includes('remote_options')
+      ? `Dashboard filter "${filterName}" uses a remote optionSource; retry with mode: "remote_options", "auto", or "resolve_ids".`
+      : `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filters") instead of calling field_lookup_values.`;
     return toolError(
       'unsupported',
       `Dashboard filter "${filterName}" has no option source or value candidates.`,
-      {
-        hint: 'This dashboard filter accepts free-form values; set it directly via dashboard_control(action: "set_filters").',
-      },
+      { hint },
     );
   }
 
@@ -327,12 +334,18 @@ export async function lookupFromDashboardFilter(
     if (staticOpts && staticOpts.length > 0) {
       return buildStaticResponse();
     }
+    const supportedModes = resolveDashboardFilterLookupModes(
+      fieldDef,
+      runtime,
+      engine,
+    );
+    const hint = supportedModes.includes('value_candidates')
+      ? 'Retry with mode: "value_candidates" or "auto", or set the filter value directly via dashboard_control(action: "set_filters").'
+      : `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filters") instead of calling field_lookup_values.`;
     return toolError(
       'unsupported',
       `Dashboard filter "${filterName}" has no option source or value candidates.`,
-      {
-        hint: 'Try mode: "value_candidates" or set the filter value directly via dashboard_control(action: "set_filters").',
-      },
+      { hint },
     );
   }
   const candidates = runtime.valueCandidates(filterName);
@@ -358,7 +371,7 @@ export async function lookupFromDashboardFilter(
     'unsupported',
     `Dashboard filter "${filterName}" has no option source or value candidates.`,
     {
-      hint: 'This dashboard filter accepts direct values via dashboard_control(action: "set_filters").',
+      hint: `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filters") instead of calling field_lookup_values.`,
     },
   );
 }
@@ -487,7 +500,7 @@ export async function lookupFromForm(
     'unsupported',
     `Form field "${field}" does not expose static options or remote search.`,
     {
-      hint: "Check form_inspect for this field's type/constraints and prefill its value directly via form_prefill.",
+      hint: `Form field "${field}" is a plain/non-lookup field without static options or remote search; check form_inspect for its type/constraints and prefill its value directly via form_prefill instead of calling field_lookup_values.`,
     },
   );
 }
