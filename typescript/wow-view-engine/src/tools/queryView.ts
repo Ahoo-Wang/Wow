@@ -73,7 +73,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'object',
       additionalProperties: false,
       description:
-        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or", conditions: [{ field, operator, value }] }. Also accepts FilterTree / Wow FilterExpression shapes.',
+        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or", conditions: [{ field, operator, value }] }. In "merge" mode, conditions on a field already in the current group replace the existing condition instead of duplicating it. Also accepts FilterTree / Wow FilterExpression shapes.',
       properties: {
         mode: { type: 'string', enum: ['merge', 'replace'] },
         op: {
@@ -346,7 +346,9 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
           ? await handleRecordQuery(binding, args, ctx.signal)
           : await handleAnalysisQuery(binding, args, ctx.signal);
       if (result.ok === true) {
-        const warnings: string[] = [];
+        const warnings: string[] = Array.isArray(result.warnings)
+          ? result.warnings.filter((w): w is string => typeof w === 'string')
+          : [];
         if (result.queryStatus === 'error') {
           const errCode =
             typeof result.queryError === 'string'

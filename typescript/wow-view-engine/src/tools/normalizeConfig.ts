@@ -23,6 +23,8 @@ import {
   type DataViewConfig,
   type DataViewDefinition,
   type FieldDefinition,
+  type FilterGroupOperator,
+  type FilterLeaf,
   type FilterNode,
   type FilterTree,
   type RecordColumn,
@@ -31,7 +33,7 @@ import {
   type RuntimeLimits,
   type SummaryFunction,
 } from '../model/index.js';
-import { isFilterGroup, isSimpleTree } from '../filter/index.js';
+import { isFilterGroup, isFilterLeaf, isSimpleTree } from '../filter/index.js';
 import {
   analysisScope,
   defaultAnalysisConfig,
@@ -45,17 +47,114 @@ import {
 } from './normalizeFilter.js';
 import { isRecordObject, normalizeSortDirection } from './text.js';
 
-/** Builds an updated filter tree (merge or replace) without modifying host `scopeFilter`. */
-export function buildNextFilter(
+const LOWER_BOUNDS: ReadonlySet<string> = new Set([
+  FilterOperators.GT,
+  FilterOperators.GTE,
+]);
+const UPPER_BOUNDS: ReadonlySet<string> = new Set([
+  FilterOperators.LT,
+  FilterOperators.LTE,
+]);
+
+function isBoundPair(a: FilterLeaf, b: FilterLeaf): boolean {
+  return (
+    (LOWER_BOUNDS.has(a.operator) && UPPER_BOUNDS.has(b.operator)) ||
+    (UPPER_BOUNDS.has(a.operator) && LOWER_BOUNDS.has(b.operator))
+  );
+}
+
+interface MergeEntry {
+  node: FilterNode;
+  fromBase: boolean;
+}
+
+function mergeGroupChildren(
+  op: FilterGroupOperator,
+  existing: readonly FilterNode[],
+  incoming: readonly FilterNode[],
+): {
+  readonly children: FilterNode[];
+  readonly replacedFields: readonly string[];
+} {
+  const entries: MergeEntry[] = existing.map(node => ({
+    node,
+    fromBase: true,
+  }));
+  const replacedFields = new Set<string>();
+
+  for (const inc of incoming) {
+    if (!isFilterLeaf(inc) || inc.operator === FilterOperators.EXPRESSION) {
+      entries.push({ node: inc, fromBase: false });
+      continue;
+    }
+    let replacedAt = -1;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (
+        !entry.fromBase ||
+        !isFilterLeaf(entry.node) ||
+        entry.node.field !== inc.field ||
+        entry.node.operator === FilterOperators.EXPRESSION
+      ) {
+        continue;
+      }
+      if (op === FilterOperators.AND && isBoundPair(entry.node, inc)) {
+        continue;
+      }
+      if (replacedAt === -1) {
+        entries[i] = { node: inc, fromBase: false };
+        replacedAt = i;
+      } else {
+        entries.splice(i, 1);
+        i--;
+      }
+    }
+    if (replacedAt !== -1) {
+      replacedFields.add(inc.field);
+    } else {
+      entries.push({ node: inc, fromBase: false });
+    }
+  }
+
+  return {
+    children: entries.map(entry => entry.node),
+    replacedFields: [...replacedFields],
+  };
+}
+
+function formatReplacedFieldsWarning(
+  replacedFields: readonly string[],
+): string | null {
+  if (replacedFields.length === 0) return null;
+  if (replacedFields.length === 1) {
+    return `Replaced existing filter condition on field "${replacedFields[0]}" in the current filter group with the new condition.`;
+  }
+  const listed = replacedFields.map(field => `"${field}"`).join(', ');
+  return `Replaced existing filter conditions on fields ${listed} in the current filter group with the new conditions.`;
+}
+
+export interface NextFilterResult {
+  readonly filter: FilterTree;
+  readonly warnings: readonly string[];
+}
+
+/**
+ * Builds an updated filter tree (merge or replace) without modifying host
+ * `scopeFilter`. In `"merge"` mode, incoming direct leaves targeting a field
+ * already present in the same group replace conflicting existing leaves in
+ * place and emit a non-fatal warning instead of causing
+ * `filter.field.duplicate-in-group`.
+ */
+export function buildNextFilterWithWarnings(
   current: FilterTree,
   clearFilter: boolean,
   filterArg: Record<string, unknown> | null,
   fields: readonly FieldDefinition[] = [],
-): FilterTree {
+): NextFilterResult {
   const base: FilterTree = clearFilter
     ? { op: FilterOperators.AND, children: [] }
     : current;
-  if (!filterArg) return base;
+  if (!filterArg) return { filter: base, warnings: [] };
   const rawOp = filterArg.op ?? filterArg.logic;
   const op =
     rawOp === FilterOperators.OR ? FilterOperators.OR : FilterOperators.AND;
@@ -84,14 +183,37 @@ export function buildNextFilter(
   }
 
   if (filterArg.mode === 'merge') {
-    if (base.children.length === 0) return { op, children: nodes };
-    if (base.op === op) return { op, children: [...base.children, ...nodes] };
+    if (base.children.length === 0) {
+      return { filter: { op, children: nodes }, warnings: [] };
+    }
+    if (base.op === op) {
+      const merged = mergeGroupChildren(op, base.children, nodes);
+      const warning = formatReplacedFieldsWarning(merged.replacedFields);
+      return {
+        filter: { op, children: merged.children },
+        warnings: warning ? [warning] : [],
+      };
+    }
     return {
-      op: FilterOperators.AND,
-      children: [base, { op, children: nodes }],
+      filter: {
+        op: FilterOperators.AND,
+        children: [base, { op, children: nodes }],
+      },
+      warnings: [],
     };
   }
-  return { op, children: nodes };
+  return { filter: { op, children: nodes }, warnings: [] };
+}
+
+/** Builds an updated filter tree (merge or replace) without modifying host `scopeFilter`. */
+export function buildNextFilter(
+  current: FilterTree,
+  clearFilter: boolean,
+  filterArg: Record<string, unknown> | null,
+  fields: readonly FieldDefinition[] = [],
+): FilterTree {
+  return buildNextFilterWithWarnings(current, clearFilter, filterArg, fields)
+    .filter;
 }
 
 function normalizeSortEntries(raw: unknown): unknown {
