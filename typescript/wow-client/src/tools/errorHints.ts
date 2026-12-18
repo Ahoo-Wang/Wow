@@ -300,7 +300,8 @@ const VIOLATION_HINTS: Readonly<Record<string, string>> = {
   'cursor-sort-too-many': HINT_SORT_LIMITS,
   'protected-aggregation': HINT_PROTECTED_FIELD,
   'protected-comparison': HINT_PROTECTED_FIELD,
-  'not-projectable': HINT_PROTECTED_FIELD,
+  'not-projectable':
+    'Field cannot be used in projection; omit "projection" or select projectable parent/sibling fields from model_descriptor.',
   'incomplete-projection':
     'Pass projection.include with projectable fields from model_descriptor.',
   'temporal-representation-required': HINT_TEMPORAL_FIELD,
@@ -316,7 +317,7 @@ const VIOLATION_HINTS: Readonly<Record<string, string>> = {
     'Cannot sort by two independent arrays; sort by root fields or one array.',
   'any-requires-single-value': HINT_SINGLE_VALUE_METRIC,
   'missing-key-requires-string':
-    'terms.missingKey requires a single-valued string field.',
+    'Remove "missingKey" from this terms group: "missingKey" is only supported on single-valued string fields.',
   'first-last-requires-single-value': HINT_SINGLE_VALUE_METRIC,
   'first-last-requires-order-by':
     'Specify a sortable "orderBy" field on "first"/"last" metrics.',
