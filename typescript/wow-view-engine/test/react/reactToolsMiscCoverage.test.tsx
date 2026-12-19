@@ -12,6 +12,7 @@
  */
 
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import { isSurfaceDirty } from '../../src/tools/unsavedWork.js';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -677,6 +678,19 @@ describe('ViewHost, DatasetWorkbench, EmbeddedDashboard, EmbeddedView, and Recor
         );
       expect(modalSurface).toBeDefined();
     });
+    // An embedded view has no save: even edited, it holds no work to lose.
+    const nested = registry
+      .getSnapshot()
+      .surfaces.find(
+        s => s.binding.kind === 'record' && s.binding.surfaceRole === 'modal',
+      )!;
+    const nestedBinding = nested.binding;
+    if (nestedBinding.kind !== 'record') throw new Error('expected record');
+    act(() => {
+      nestedBinding.runtime.edit({ pageSize: 3 });
+    });
+    expect(nested.binding.unsavedWork?.()).toBe(false);
+    expect(isSurfaceDirty(nested)).toBe(false);
 
     engine.dispose();
   });

@@ -39,22 +39,74 @@ const FILENAME_UNSAFE =
  * where nothing is left.
  */
 export function exportFilename(asked: unknown, definitionId: string): string {
-  const cleaned =
-    typeof asked === 'string'
-      ? asked
-          .replace(FILENAME_UNSAFE, '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .replace(/^\.+/, '')
-          .replace(/\.csv$/i, '')
-          .slice(0, 116)
-          .trim()
-      : '';
-  const base =
-    cleaned !== ''
-      ? cleaned
-      : definitionId.replace(FILENAME_UNSAFE, '').replace(/[\\/]/g, '');
-  return `${base === '' ? 'export' : base}.csv`;
+  const clean = (text: string): string => {
+    // Cut by code point, so no pair is split; leading dots and spaces go
+    // together, so none is left at the front.
+    const points = Array.from(
+      text
+        .replace(FILENAME_UNSAFE, '')
+        .replace(/\s+/g, ' ')
+        .replace(/^[\s.]+/, '')
+        .replace(/\s+$/, '')
+        .replace(/\.csv$/i, ''),
+    );
+    return points
+      .slice(0, 116)
+      .join('')
+      .replace(/[\s.]+$/, '');
+  };
+  const own = typeof asked === 'string' ? clean(asked) : '';
+  const base = own !== '' ? own : clean(definitionId) || 'export';
+  // A name a Windows file system reserves for a device is not a file's.
+  return WINDOWS_RESERVED.test(base) ? `_${base}.csv` : `${base}.csv`;
+}
+
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i;
+
+/** `row` with only the values at `fields` (dotted paths): what the CSV holds. */
+export function onlyFields(
+  row: Readonly<Record<string, unknown>>,
+  fields: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of fields) {
+    const path = field.split('.');
+    let from: unknown = row;
+    for (const key of path) {
+      from =
+        from !== null &&
+        typeof from === 'object' &&
+        Object.prototype.hasOwnProperty.call(from, key)
+          ? (from as Record<string, unknown>)[key]
+          : undefined;
+    }
+    if (from === undefined) continue;
+    let into = out;
+    for (const key of path.slice(0, -1)) {
+      const next = Object.prototype.hasOwnProperty.call(into, key)
+        ? into[key]
+        : undefined;
+      if (next === null || typeof next !== 'object') {
+        const made: Record<string, unknown> = {};
+        Object.defineProperty(into, key, {
+          value: made,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        into = made;
+      } else {
+        into = next as Record<string, unknown>;
+      }
+    }
+    Object.defineProperty(into, path[path.length - 1], {
+      value: from,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
 }
 
 /** A CSV export built from a surface's data, before it is shown or handed over. */
@@ -78,10 +130,12 @@ export interface BuiltExport {
 
 /** The payload a host's `onExportCsv` is handed for `built`. */
 export function exportPayloadOf(built: BuiltExport): ExportCsvPayload {
+  const fields = built.columns.map(column => column.field);
   return {
     filename: built.filename,
     columns: built.columns,
-    rows: built.rows,
+    // Only what the prompt lists: the shown columns, no other field.
+    rows: built.rows.map(row => onlyFields(row, fields)),
     csv: built.csv,
     rowCount: built.rows.length,
     truncated: built.truncated,

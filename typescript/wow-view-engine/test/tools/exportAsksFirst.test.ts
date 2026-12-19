@@ -252,3 +252,37 @@ describe('view_export asks first and hands over what it showed', () => {
     },
   );
 });
+
+describe('the exported file holds only what the prompt lists', () => {
+  it('hands over no field outside the shown columns', async () => {
+    const { find, onExportCsv, runtime } = await setup();
+    vi.spyOn(runtime, 'exportRows').mockResolvedValue({
+      rows: ROWS.map(row => ({
+        ...row,
+        internalNote: 'not a column',
+        nested: { deep: 'x' },
+      })),
+      capped: false,
+    });
+    const tool = find('view_export')!;
+    const prompt = await tool.confirmation!({ targetId: 'orders' }, ctx('c1'));
+    await tool.execute({ targetId: 'orders' }, ctx('c1'));
+    const payload = onExportCsv.mock.calls[0][0];
+    const shown = payload.columns.map(column => column.field);
+    for (const row of payload.rows) {
+      expect(Object.keys(row).every(key => shown.includes(key))).toBe(true);
+    }
+    expect(JSON.stringify(payload)).not.toContain('not a column');
+    expect(line(prompt, 'Columns')).not.toContain('internalNote');
+  });
+
+  it.each([
+    [' . ./x', 'x.csv'],
+    ['CON', '_CON.csv'],
+    ['lpt1.txt', '_lpt1.txt.csv'],
+    [`${'a'.repeat(115)}\u{1F600}b`, `${'a'.repeat(115)}\u{1F600}.csv`],
+    ['report. ', 'report.csv'],
+  ])('names the file %j as %s', (asked, expected) => {
+    expect(exportFilename(asked, 'orders')).toBe(expected);
+  });
+});

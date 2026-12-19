@@ -205,6 +205,8 @@ function EmbeddedData({
       targetId: `embed:${data.definition.id}:${surfaceUid}`,
       surfaceRole,
       engine: engineForTools,
+      // An embedded view has no save: its draft is never work to lose.
+      unsavedWork: () => false,
       ...(props.messages ? { textWords: props.messages } : {}),
       ...(onNavigate
         ? {
