@@ -114,7 +114,7 @@ class ProcessorConstructorsTest {
             """.trimIndent(),
         )
 
-        private const val TWO_PUBLIC = "processor Totals has the constructors Totals(), Totals(java.time.Clock), and " +
+        private const val UNDETERMINED = "processor Totals has the constructors Totals(), Totals(java.time.Clock), and " +
             "its source does not say which the generated subscriptions call"
 
         @Suppress("LongMethod") // The table's rows, whole.
@@ -151,7 +151,7 @@ class ProcessorConstructorsTest {
                 public Totals(Clock clock) { }
                 """,
                 java = true,
-                problem = TWO_PUBLIC,
+                problem = "$UNDETERMINED: leave one public, the others private or package-private",
             ),
             Row(
                 "#9848 a Java processor of two package-private constructors and no public one is refused",
@@ -160,7 +160,7 @@ class ProcessorConstructorsTest {
                 Totals(Clock clock) { }
                 """,
                 java = true,
-                problem = TWO_PUBLIC,
+                problem = UNDETERMINED,
             ),
             Row(
                 "a Java processor's one private constructor is refused, as before",
@@ -200,7 +200,7 @@ class ProcessorConstructorsTest {
                 }
                 """,
                 java = false,
-                problem = TWO_PUBLIC,
+                problem = "$UNDETERMINED: leave one public, the others private or internal",
             ),
             Row(
                 "a Kotlin primary constructor, beside a public secondary one, as before",
