@@ -32,6 +32,7 @@ import {
 import type { RecordViewRuntime } from '../../src/runtime/index.js';
 import { memorySource } from '../../src/testing/index.js';
 import { createViewToolRegistry } from '../../src/tools/index.js';
+import type { WorkbenchActionProvider } from '../../src/tools/types.js';
 import { createViewRunActionTool } from '../../src/tools/runAction.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { ordersDefinition } from '../fixtures.js';
@@ -71,7 +72,11 @@ function laneDefinition() {
   };
 }
 
-async function setup(declared: RecordActions, allowed: readonly string[]) {
+async function setup(
+  declared: RecordActions,
+  allowed: readonly string[],
+  actionProvider?: WorkbenchActionProvider,
+) {
   const engine = new ViewEngine({
     resources: [{ definition: laneDefinition(), source: memorySource(ROWS) }],
     store: new MemoryViewStore(),
@@ -88,6 +93,7 @@ async function setup(declared: RecordActions, allowed: readonly string[]) {
     engine,
     runtime,
     declaredActions: declared,
+    ...(actionProvider ? { actionProvider } : {}),
   });
   let clock = 1000;
   const tool = createViewRunActionTool({
@@ -319,5 +325,59 @@ describe('view_run_action moves a card only to a lane its field offers', () => {
     expect(await t.run(args)).toMatchObject({ ok: true });
     expect(run).toHaveBeenCalledWith({ stage: 2 });
     expect(available).toHaveBeenCalledWith({ stage: 2 });
+  });
+});
+
+describe('view_run_action runs only on records loaded on screen, each once', () => {
+  const plain = (run: (key: unknown) => void) =>
+    actions([
+      {
+        id: 'approve',
+        label: 'Approve',
+        on: ['row', 'bulk'],
+        run: row => {
+          run(row.key);
+          return Promise.resolve();
+        },
+      },
+    ]);
+
+  it.each([
+    ['a bulk run naming a record not loaded', ['o1', 'zz'], 'not_found'],
+    ['a bulk run naming a record twice', ['o1', 'o1'], 'invalid_arguments'],
+  ])('refuses %s and sends nothing', async (_name, rowKeys, code) => {
+    const run = vi.fn();
+    const t = await setup(plain(run), ['approve']);
+    const args = { actionId: 'approve', place: 'bulk', rowKeys };
+    await t.ask(args);
+    expect((await t.run(args)).code).toBe(code);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('refuses a host action on a record not loaded', async () => {
+    const runAction = vi.fn(async () => ({
+      ok: true as const,
+      kind: 'completed' as const,
+    }));
+    const provider: WorkbenchActionProvider = {
+      listBulkActions: () => [
+        {
+          id: 'hostBulk',
+          label: 'Host bulk',
+          place: 'bulk',
+          tone: 'default',
+          available: true,
+          disabledReason: null,
+          asksFirst: false,
+          hasForm: false,
+        },
+      ],
+      runAction,
+    };
+    const t = await setup(actions([]), ['hostBulk'], provider);
+    const args = { actionId: 'hostBulk', place: 'bulk', rowKeys: ['o1', 'zz'] };
+    await t.ask(args);
+    expect((await t.run(args)).code).toBe('not_found');
+    expect(runAction).not.toHaveBeenCalled();
   });
 });

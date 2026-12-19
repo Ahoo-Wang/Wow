@@ -271,7 +271,7 @@ describe('buildActionPlan coverage', () => {
       hint: expect.any(String),
     });
 
-    // 4. Provider listRowActions when rowKey is NOT loaded -> findProviderDescriptor returns undefined -> declared lookup -> not_found
+    // 4. A rowKey that is NOT loaded -> refused before any action is looked up
     const rowNotLoaded = buildActionPlan(
       deps,
       { actionId: 'inspectOne', place: 'row', rowKeys: ['missing-key'] },
@@ -280,7 +280,7 @@ describe('buildActionPlan coverage', () => {
     expect(rowNotLoaded).toMatchObject({
       ok: false,
       code: 'not_found',
-      message: 'Action "inspectOne" was not found at place "row".',
+      message: 'Row(s) "missing-key" are not currently loaded on screen.',
       hint: expect.any(String),
     });
 

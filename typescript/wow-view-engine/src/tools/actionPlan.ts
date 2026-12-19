@@ -37,6 +37,7 @@ import {
   chooseOption,
   parsePlace,
   parseRowKeys,
+  rowKeysProblem,
   type ChosenLane,
   type ChosenOption,
 } from './actionInput.js';
@@ -287,15 +288,8 @@ function evaluateDeclaredActionPlan(params: {
     declaredAction.moves === undefined;
 
   if (resolvedRowKeys.length === 1) {
-    const row = rowByKey.get(resolvedRowKeys[0]);
-    if (!row) {
-      return {
-        ok: false,
-        code: 'not_found',
-        message: `Row "${String(resolvedRowKeys[0])}" is not currently loaded on screen.`,
-        hint: 'Filter or paginate the view via view_query so the target row is loaded on screen, then retry.',
-      };
-    }
+    // Loaded: `rowKeysProblem` held every key to the screen.
+    const row = rowByKey.get(resolvedRowKeys[0])!;
     const state = actionState(declaredAction, row, { now: nowDate, input });
     if (!state.available) {
       const disabledReason =
@@ -463,6 +457,9 @@ export function buildActionPlan(
       hint: 'Pass rowKeys from view_inspect(include: ["data"]) (or select rows first); use place: "global" for toolbar actions without target rows.',
     };
   }
+
+  const rowProblem = rowKeysProblem(resolvedRowKeys, rowByKey);
+  if (rowProblem) return rowProblem;
 
   const resolver: TextResolver = buildTextResolver(
     binding.textWords ?? deps.textWords,

@@ -436,7 +436,7 @@ src/
     ViewStore.ts              — The only port a backend must satisfy: eight methods and the optional `changeAudience`
     index.ts                  — Persistence is one port with eight methods
   tools/                      — Headless AI tool registry and framework-neutral view/form tools (`/tools`); free of React and DOM
-    actionInput.ts            — What `view_run_action`'s arguments name: the row keys and place, and a choice action's option (`chooseOption`: one of its declared options, by its value or the one value it spells, never none), and a kanban move's lane (`chooseLane`: an option of the field it `moves`, run with the option's own value)
+    actionInput.ts            — What `view_run_action`'s arguments name: the row keys and place, and a choice action's option (`chooseOption`: one of its declared options, by its value or the one value it spells, never none), and a kanban move's lane (`chooseLane`: an option of the field it `moves`, run with the option's own value); `rowKeysProblem`: every row key a record loaded on screen, each once, on the declared and the host provider's path alike
     actionPlan.ts             — Policy validation, target row resolution, and availability checks preparing execution plans for `view_run_action`
     budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider

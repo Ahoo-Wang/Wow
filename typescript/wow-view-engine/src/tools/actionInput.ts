@@ -13,6 +13,7 @@
 
 import type { WowToolErrorCode } from '@ahoo-wang/wow-client/dsl';
 import type { FieldOption, RecordKey, TextResolver } from '../model/index.js';
+import type { RecordRow } from '../record/index.js';
 import { choiceOf, type RecordAction } from '../runtime/actions.js';
 import type { WorkbenchActionPlace } from './types.js';
 import { formatBoundedList, formatUnknownArg, resolveText } from './text.js';
@@ -150,5 +151,32 @@ export function chooseLane(
       value: option.value,
       label: resolveText(option.label, resolver),
     },
+  };
+}
+
+/**
+ * Why `keys` name no records an action may run on, or `null`: each must be
+ * a record loaded on screen (a row, a card, the open detail), as the screen
+ * runs an action only on what it shows, and each once.
+ */
+export function rowKeysProblem(
+  keys: readonly RecordKey[],
+  rowByKey: ReadonlyMap<RecordKey, RecordRow>,
+): InputRefusal | null {
+  if (new Set(keys).size !== keys.length) {
+    return {
+      ok: false,
+      code: 'invalid_arguments',
+      message: 'rowKeys names a record more than once.',
+      hint: 'Pass each target rowKey once.',
+    };
+  }
+  const unloaded = keys.filter(key => !rowByKey.has(key));
+  if (unloaded.length === 0) return null;
+  return {
+    ok: false,
+    code: 'not_found',
+    message: `Row(s) ${formatBoundedList(unloaded.map(key => `"${String(key)}"`))} are not currently loaded on screen.`,
+    hint: 'Filter or paginate the view via view_query so the target rows are loaded on screen, then retry.',
   };
 }
