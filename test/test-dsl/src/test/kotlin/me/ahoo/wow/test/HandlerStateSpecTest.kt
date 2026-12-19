@@ -174,6 +174,8 @@ class HandlerStateSpecTest {
 
     data class Wrapped(val sealed: Sealed)
 
+    data class Listed(val items: List<Wrapped>)
+
     /** An event written as one string, which no creator reads back. */
     class Opaque {
         @get:JsonValue
@@ -243,6 +245,12 @@ class HandlerStateSpecTest {
                 whenEvent(stateEvent(sealedModel.type.ref(DEFAULT_TENANT, "sealed-2"), null, Wrapped(Sealed("x"))))
             }
         }.message.assert().contains("The event ${Wrapped::class.java.name}", "at sealed")
+        // A member of a list's element, by its index.
+        assertThrows<AssertionError> {
+            projectionSpec(listOf(any)) {
+                whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), null, Listed(listOf(Wrapped(Sealed("x"))))))
+            }
+        }.message.assert().contains("The event ${Listed::class.java.name}", "at items[0].sealed")
         // The event itself, not one of its members.
         assertThrows<AssertionError> {
             projectionSpec(listOf(any)) {
