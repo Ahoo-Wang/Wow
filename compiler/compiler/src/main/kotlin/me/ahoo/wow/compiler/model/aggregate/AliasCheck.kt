@@ -57,25 +57,36 @@ internal object AliasCheck {
     }
 
     /**
-     * The former names that two types of the module claim, across [bindings]: a type's former name that another type
-     * of the same kind has as its name or former name. Problems by the [AggregateBinding.root] they belong to.
+     * The names that two types of the module claim, across [bindings]: a type's former name that another type of the
+     * same kind has as its name or former name, and a type's name that another type of the same kind in the same
+     * aggregate has as its name, which the kernel refuses when the host builds the model (#9846). A mounted command
+     * that takes a decided command's name is [MountedCommandResolver]'s to report. Problems by the
+     * [AggregateBinding.root] they belong to.
      */
     fun duplicates(bindings: List<AggregateBinding>, context: String?): Map<String, List<String>> {
         val entries = bindings.flatMap { binding ->
             binding.commands.flatMap { command ->
                 entries(binding, "command", command.type, command.commandName, command.aliases, context)
             } + binding.mounted.flatMap { command ->
-                entries(binding, "command", command.type, command.commandName, command.aliases, context)
+                entries(binding, "command", command.type, command.commandName, command.aliases, context, mounted = true)
             } + binding.sourcing.filterNot { it.event in SYSTEM_EVENTS }.flatMap { event ->
                 entries(binding, "event", event.type, event.eventName, event.aliases, context)
             }
         }
-        return entries.filter { it.alias != null }.mapNotNull { entry ->
+        return entries.mapNotNull { entry ->
+            // A former name is compared with every name, current or former; a current name with the other current ones.
             val others = entries.filter {
-                it.kind == entry.kind && it.key == entry.key && it.type != entry.type
+                it.kind == entry.kind && it.key == entry.key && it.type != entry.type &&
+                    (entry.alias != null || it.alias == null && it.mounted == entry.mounted)
             }
             if (others.isEmpty()) {
                 return@mapNotNull null
+            }
+            if (entry.alias == null) {
+                // Two classes of one simple name are told apart by their full names.
+                return@mapNotNull entry.root to "${entry.kind} ${sourceName(entry.type)}'s name \"${entry.written}\" is " +
+                    "also the name of ${others.joinToString { "${it.kind} ${sourceName(it.type)}" }}: the kernel " +
+                    "refuses two ${entry.kind} types of one aggregate with one name; give one of them a @Name of its own"
             }
             entry.root to "${entry.kind} ${simpleName(entry.type)}'s former name \"${entry.alias}\" is also " +
                 others.joinToString { other ->
@@ -93,6 +104,9 @@ internal object AliasCheck {
         val key: String,
         /** The alias as written; null for the type's current name. */
         val alias: String?,
+        /** The name or the alias as written. */
+        val written: String,
+        val mounted: Boolean,
     )
 
     private fun entries(
@@ -102,15 +116,20 @@ internal object AliasCheck {
         name: String?,
         aliases: List<String>,
         context: String?,
+        mounted: Boolean = false,
     ): List<Entry> {
         fun key(
             value: String
         ) = if ('.' in value) value else "${context ?: UNKNOWN_CONTEXT}.${binding.aggregateName}.$value"
-        val current = Entry(binding.root, kind, type, key(name ?: simpleName(type)), null)
+        val written = name ?: simpleName(type)
+        val current = Entry(binding.root, kind, type, key(written), null, written, mounted)
         return listOf(current) + aliases.filter { it.isNotBlank() }.distinct().map {
-            Entry(binding.root, kind, type, key(it), it)
+            Entry(binding.root, kind, type, key(it), it, it, mounted)
         }
     }
+
+    /** The binary name [type] as Kotlin source names the class: its nesting separated by dots. */
+    private fun sourceName(type: String): String = type.replace('$', '.')
 
     /** What `Class.getSimpleName` gives for the binary name [type]. */
     fun simpleName(type: String): String = type.substringAfterLast('.').substringAfterLast('$')
