@@ -72,7 +72,7 @@ export async function serve(
     baseURL: `http://127.0.0.1:${port}`,
     headers: {},
   });
-  return { fetcher, received };
+  return { fetcher, received, host: `127.0.0.1:${port}` };
 }
 
 /**

@@ -61,7 +61,8 @@ export interface WowClientOptions {
   /**
    * A path put before every route, such as a gateway's prefix; falls back to
    * the default set via {@link setWowClientOptions} or
-   * {@link setDefaultWowClientOptions} when absent.
+   * {@link setDefaultWowClientOptions} when absent. A trailing `/` is dropped:
+   * the base path and a route join with one `/`.
    */
   readonly basePath?: string;
   /**
@@ -526,6 +527,15 @@ export interface PreparedCall {
 }
 
 /**
+ * `basePath` without its trailing `/` (internal): every path starts with its
+ * own `/`, so the two join with one, and a base path of `/` never makes a URL
+ * start with `//`, which a fetcher takes for another host.
+ */
+function basePathOf(basePath: string | undefined): string {
+  return basePath === undefined ? '' : basePath.replace(/\/+$/, '');
+}
+
+/**
  * Validates `call`'s options and headers and builds its URL, headers and body
  * without invoking the fetcher (internal). Any error thrown here happened
  * before anything was sent.
@@ -559,7 +569,7 @@ export function prepareCall(
   if (call.body !== undefined || call.method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
-  const url = `${resolved.basePath ?? ''}${call.path}${queryString(call.query)}`;
+  const url = `${basePathOf(resolved.basePath)}${call.path}${queryString(call.query)}`;
   const body =
     call.body === undefined
       ? undefined
@@ -650,7 +660,8 @@ export async function send(
  *
  * @param value - The path variable's value
  * @param what - What names it in the error, such as `The aggregate id`
- * @throws TypeError for an empty value, `.` or `..`
+ * @throws TypeError for an empty value, `.`, `..` or text that is not
+ *   well-formed (a lone surrogate)
  */
 export function pathSegment(value: string, what: string): string {
   if (value === '' || value === '.' || value === '..') {
@@ -658,7 +669,29 @@ export function pathSegment(value: string, what: string): string {
       `${what} [${value}] cannot be sent in a path: it is empty or a relative segment, which the URL resolves away.`,
     );
   }
-  return encodeURIComponent(value);
+  try {
+    return encodeURIComponent(value);
+  } catch {
+    throw new TypeError(
+      `${what} cannot be sent in a path: it is not well-formed text (it holds a lone surrogate).`,
+    );
+  }
+}
+
+/**
+ * The path of an aggregate type's routes, `/{context}/{aggregate}`, each name
+ * one segment, percent-encoded (internal): a name is the type's, never a
+ * path, so a `/`, `?` or `#` in it stays inside its segment, and the request
+ * never reaches another route or another origin.
+ *
+ * @param type - The aggregate type
+ * @throws TypeError when the context or the name is empty, `.` or `..`
+ */
+export function typePath(type: {
+  readonly context: string;
+  readonly name: string;
+}): string {
+  return `/${pathSegment(type.context, 'The context')}/${pathSegment(type.name, 'The aggregate name')}`;
 }
 
 /**

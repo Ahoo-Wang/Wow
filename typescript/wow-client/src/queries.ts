@@ -45,6 +45,7 @@ import {
   entityTag,
   type RequestOptions,
   send,
+  typePath,
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
@@ -538,9 +539,14 @@ export type Including<Q, INCLUDE extends string> = Q & {
   readonly projection: { readonly include: readonly INCLUDE[] };
 };
 
-/** The query route of a model of an aggregate type. */
+/**
+ * The query route of a model of an aggregate type, its context and name each
+ * one segment of the path.
+ *
+ * @throws TypeError when the context or the name is empty, `.` or `..`
+ */
 function queryPath(type: AggregateType, model: string): string {
-  return `/${type.context}/${type.name}/${model}/query`;
+  return `${typePath(type)}/${model}/query`;
 }
 
 /**
@@ -564,6 +570,7 @@ export class SnapshotQueryClient<
   /**
    * @param type - The aggregate type
    * @param options - How the service is reached
+   * @throws TypeError when the type's context or name is empty, `.` or `..`
    */
   constructor(
     readonly type: AggregateType,
@@ -603,6 +610,7 @@ export class EventQueryClient<
   /**
    * @param type - The aggregate type
    * @param options - How the service is reached
+   * @throws TypeError when the type's context or name is empty, `.` or `..`
    */
   constructor(
     readonly type: AggregateType,
