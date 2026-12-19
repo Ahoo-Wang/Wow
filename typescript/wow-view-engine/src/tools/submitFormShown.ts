@@ -17,6 +17,7 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import type { FormSnapshot } from './types.js';
 import { utf8ByteLength } from './budget.js';
+import { MAX_REDACT_DEPTH } from '../tool-registry/security.js';
 import {
   isFormPathDeclaredSensitive,
   isSensitiveFormField,
@@ -84,6 +85,15 @@ function shownValue(value: unknown, display: string | undefined): string {
     : sent;
 }
 
+/** Whether `value` nests deeper than the redaction reads: what is past it is not known to hold no secret. */
+function deeperThanRedaction(value: unknown, depth = 0): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  if (depth >= MAX_REDACT_DEPTH) return true;
+  return Object.values(value as Record<string, unknown>).some(item =>
+    deeperThanRedaction(item, depth + 1),
+  );
+}
+
 /**
  * The value at `path` as the prompt shows it: a secret — of a secret field,
  * at a declared sensitive path or under a secret key name — is never shown
@@ -101,7 +111,7 @@ function shownSentValue(
       ? isSensitiveFormField(field)
       : isSensitiveKeyName(path)) ||
     isFormPathDeclaredSensitive(path, snap.sensitivePaths);
-  if (secret) return labels.secret;
+  if (secret || deeperThanRedaction(value)) return labels.secret;
   const nested = redactFormValue(field ?? { path }, value, snap.sensitivePaths);
   return nested.redacted
     ? `${shownValue(nested.value, undefined)}${labels.secretParts(

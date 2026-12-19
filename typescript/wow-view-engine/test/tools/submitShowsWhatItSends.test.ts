@@ -191,6 +191,19 @@ describe('form_submit shows every value it sends, whole, and nothing the model w
       },
     },
     {
+      name: 'a value nested deeper than the redaction reads, as not shown',
+      snap: {
+        fields: [field('config', 'Config')],
+        values: {
+          config: Array.from({ length: 30 }).reduce<unknown>(
+            inner => ({ inner }),
+            { token: 't-1' },
+          ),
+        },
+      },
+      lines: { Config: '[sensitive value, not shown]' },
+    },
+    {
       name: 'a string and a number apart',
       snap: { values: { customer: '10', amount: 10 } },
       lines: { Customer: '"10"', Amount: '10' },

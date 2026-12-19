@@ -29,9 +29,20 @@ import { createViewToolRegistry } from '../../src/tools/index.js';
 import { createViewManageTool } from '../../src/tools/manageView.js';
 import { analysisConfig, ordersDefinition } from '../fixtures.js';
 
-/** A store whose next create, rename, change of audience, delete or preference write is lost on the way (`UNAVAILABLE`). */
+/** A store whose next create, save, rename, change of audience, delete or preference write is lost on the way (`UNAVAILABLE`). */
 export class FlakyStore extends MemoryViewStore {
   loseNextCreate = false;
+  loseNextSave = false;
+
+  override save(
+    ...args: Parameters<MemoryViewStore['save']>
+  ): Promise<ViewInstance> {
+    if (this.loseNextSave) {
+      this.loseNextSave = false;
+      return Promise.reject(new ViewStoreError('UNAVAILABLE', 'lost'));
+    }
+    return super.save(...args);
+  }
   loseNextChangeAudience = false;
   loseNextPreferences = false;
 

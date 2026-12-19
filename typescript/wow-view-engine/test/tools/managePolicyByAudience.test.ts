@@ -18,7 +18,7 @@
  * audience its arguments name; a write over work other people see is marked
  * destructive; and a default is never set to another definition's view.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type { ViewManagePolicy } from '../../src/tools/index.js';
 import { createViewManageTool } from '../../src/tools/manageView.js';
@@ -261,6 +261,32 @@ describe('view_manage refuses a resolve_conflict by what the pending write sends
       reason:
         'Moving a view to shared audience is disabled by viewManagePolicy.allowSaveShared.',
     },
+    {
+      name: 'retry of a pending delete of a shared view, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      lose: async (f: Fixture) => {
+        f.store.loseNextDelete = true;
+        await expect(f.engine.delete(f.team.id)).rejects.toThrow();
+        return { instanceId: f.team.id };
+      },
+      resolution: 'retry',
+      reason:
+        'Deleting a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
+    {
+      name: 'overwrite of a pending save of a shared view, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      lose: async (f: Fixture) => {
+        const shown = await f.engine.open(f.team.id);
+        if (shown.kind !== 'record') throw new Error('expected a record view');
+        f.store.loseNextSave = true;
+        await expect(f.engine.save(shown)).rejects.toThrow();
+        return { instanceId: f.team.id };
+      },
+      resolution: 'overwrite',
+      reason:
+        'Writing a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
   ])('$name', async ({ policy, lose, resolution, reason }) => {
     const f = await fixture();
     const target = await lose(f);
@@ -323,6 +349,20 @@ describe('view_manage refuses a resolve_conflict by what the pending write sends
     });
     expect(precheck).toEqual({ allowed: true });
     expect(prompt.risk).toBe('destructive');
+  });
+
+  it('a resend to a view the engine could not read now is refused, not guessed at', async () => {
+    const f = await fixture();
+    f.store.loseNextRename = true;
+    await expect(f.engine.rename(f.team.id, 'Lost')).rejects.toThrow();
+    vi.spyOn(f.engine, 'instance').mockRejectedValue(new Error('store down'));
+    const { out } = await gates(f, PERSONAL_ONLY, {
+      action: 'resolve_conflict',
+      instanceId: f.team.id,
+      conflictResolution: 'retry',
+    });
+    expect(out).toMatchObject({ ok: false, code: 'failed' });
+    expect(f.engine.pendingWrites().size).toBe(1);
   });
 
   it('a reload or an abandon, which sends nothing, is not held to the write', async () => {
@@ -421,6 +461,31 @@ describe('view_manage marks a write over work other people see destructive', () 
       {
         action: 'resolve_conflict',
         instanceId: f.mine.id,
+        conflictResolution: 'retry',
+      },
+      ctx({ callId: 'c' }),
+    );
+    expect(prompt.risk).toBe('destructive');
+  });
+
+  it('a retry of a pending create of a shared view is destructive', async () => {
+    const f = await fixture();
+    const base = await f.engine.open('system:orders:all');
+    f.registry.registerSurface({
+      kind: 'record',
+      targetId: 'P',
+      surfaceRole: 'workbench',
+      engine: f.engine,
+      runtime: base as Extract<typeof base, { kind: 'record' }>,
+    });
+    f.store.loseNextCreate = true;
+    await expect(
+      f.engine.saveAs(base, { title: 'Lost team view', scope: 'shared' }),
+    ).rejects.toThrow();
+    const prompt = await f.manage.confirmation!(
+      {
+        action: 'resolve_conflict',
+        targetId: 'P',
         conflictResolution: 'retry',
       },
       ctx({ callId: 'c' }),
