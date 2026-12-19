@@ -24,6 +24,9 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.subscription.Member
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.time.Clock
@@ -86,6 +89,53 @@ class HandOffForwardTest {
         }
     }
 
+    @Test
+    fun `a node its routes no longer name forwards a partition it hands off by the members they name`(): Unit =
+        runTest(timeout = 1.minutes) {
+            // Reader 1 of #9762: its own record lists the group, but the members it reads leave it out (its heartbeats
+            // failed, and the others dropped it): it is not counted back in, so the forward goes where they compute.
+            val partitions = 16
+            val nodes = (1..4).map { "node-$it" }
+            val joiner = "node-5"
+            val after = nodes + joiner
+            val (staying, partition) = nodes.flatMap { node ->
+                Hrw.partitionsOf(node, nodes, partitions).map { node to it }
+            }.first { (node, partition) ->
+                Hrw.owner(partition, after, partitions) != node &&
+                    Hrw.owner(partition, after - node, partitions) != Hrw.owner(partition, after, partitions)
+            }
+            val store = InMemoryLeaseStore(virtualClock())
+            val dropped = object : LeaseStore by store {
+                override suspend fun members(service: String, membership: String): List<Member> =
+                    store.members(service, membership).filter { it.node != staying }
+            }
+            val ownerships = nodes.associateWith { ownership(it, if (it == staying) dropped else store, partitions) }
+            val joining = ownership(joiner, store, partitions)
+            val running = CompletableDeferred<Unit>()
+            try {
+                ownerships.values.forEach { it.start() }
+                delay(5.seconds)
+                val handing = ownerships.getValue(staying)
+                handing.accepts(partition).assert().isTrue()
+                backgroundScope.launch { handing.runIfAccepting(partition) { running.await() } }
+                delay(100.milliseconds)
+                joining.start()
+                withTimeout(9.seconds) {
+                    while (handing.accepts(partition) || handing.routes.members.none { it.node == joiner }) {
+                        delay(100.milliseconds)
+                    }
+                }
+
+                handing.routes.members.map { it.node }.assert().doesNotContain(staying)
+                handing.forwardTarget(partition)?.node.assert().describedAs("partition $partition")
+                    .isEqualTo(Hrw.owner(partition, after - staying, partitions))
+            } finally {
+                running.complete(Unit)
+                joining.stop()
+                ownerships.values.forEach { it.stop() }
+            }
+        }
+
     @ParameterizedTest(name = "{0} partitions, {1} members, one leaves")
     @CsvSource("16, 5", "64, 3")
     fun `a node that leaves forwards each partition to its owner among the others`(
@@ -120,7 +170,7 @@ class HandOffForwardTest {
         }
     }
 
-    private fun TestScope.ownership(node: String, leases: InMemoryLeaseStore, partitions: Int) = PartitionOwnership(
+    private fun TestScope.ownership(node: String, leases: LeaseStore, partitions: Int) = PartitionOwnership(
         GROUP,
         node,
         { "$node.internal:7070" },

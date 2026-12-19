@@ -540,15 +540,18 @@ class PartitionOwnership internal constructor(
 
     /**
      * The owner of [partition], which this node holds and does not accept, under the members [routes] name: the
-     * assignment of them all, this node among them while its record lists the group, as its reconcile counts it (a
-     * member joined, and took the partition), and left out once it does not (it leaves, steps out, or is fenced). The
+     * assignment of them all, this node among them as they name it while its record lists the group (a member joined,
+     * and took the partition), and left out once its record does not (it leaves, steps out, or is fenced). A node the
+     * routes no longer name, its heartbeats failing say, is not counted back in: the others compute without it. The
      * assignment is a bounded-load one: the other members' alone would name another owner for some partitions (#9762).
      * Should it name this node, the gate is closed for another reason than a hand-off, and the live lease's owner is
      * the one.
      */
     private fun nextOwner(partition: Int, routes: RouteTable): Member? {
         val nodes = routes.members.mapTo(HashSet()) { it.node }
-        if (membership.lists(group)) nodes += node else nodes -= node
+        if (!membership.lists(group)) {
+            nodes -= node
+        }
         val next = assignments.ownerOf(partition, nodes) ?: return null
         return if (next == node) routes.owners[partition] else routes.members.firstOrNull { it.node == next }
     }
