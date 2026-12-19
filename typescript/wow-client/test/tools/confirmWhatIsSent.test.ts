@@ -97,6 +97,86 @@ const ALL_COMMANDS = {
   },
 };
 
+describe('a call with no call id', () => {
+  for (const { what, tool, args } of WRITES) {
+    it(`refuses to send ${what} whose confirmation was declined, though the call has no id`, async () => {
+      const { sent } = serve();
+      const write = tool(
+        toolsOf({ crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } }),
+      );
+      const run = await runWowToolWithApproval(
+        write,
+        args,
+        { signal },
+        {
+          requestApproval: () => 'declined',
+        },
+      );
+      expect(run).toMatchObject({ status: 'refused' });
+      const answer = await write.execute(args, {
+        signal,
+        confirmedAt: Date.now() + 1,
+      });
+      expect(result(answer)).toMatchObject({ code: 'stale_confirmation' });
+      expect(sent()).toEqual([]);
+    });
+  }
+});
+
+describe('a write whose request cannot be built is refused before it is shown', () => {
+  it('refuses a command with no route for its aggregate id, or whose body names another aggregate', async () => {
+    const { sent } = serve();
+    const tools = toolsOf(
+      { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      ALL_COMMANDS,
+    );
+    for (const [args, reason] of [
+      [
+        {
+          command: 'crm.customer.CreateCustomer',
+          aggregateId: 'c-1',
+          body: { name: 'Ann', tier: 'free' },
+        },
+        'has no route to an aggregate by its id',
+      ],
+      [
+        {
+          command: 'crm.customer.PatchByBodyId',
+          aggregateId: 'c-1',
+          body: { customerId: 'c-2', name: 'n' },
+        },
+        'names another aggregate',
+      ],
+    ] as const) {
+      const decision = await tools.command.precheck!(
+        { ...args, preferForm: false },
+        { signal },
+      );
+      expect(decision, reason).toMatchObject({ allowed: false });
+      expect(String((decision as { reason?: string }).reason)).toMatch(
+        reason === 'names another aggregate' ? /names c-2/ : new RegExp(reason),
+      );
+    }
+    expect(sent()).toEqual([]);
+  });
+
+  it('refuses a route call whose path variable a path cannot carry', async () => {
+    const { sent } = serve();
+    const tools = toolsOf({
+      crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+    });
+    const decision = await tools.route.precheck!(
+      { context: 'crm', route: 'summary', pathParams: { day: '..' } },
+      { signal },
+    );
+    expect(decision).toMatchObject({ allowed: false });
+    expect(String((decision as { reason?: string }).reason)).toContain(
+      'cannot be sent in a path',
+    );
+    expect(sent()).toEqual([]);
+  });
+});
+
 describe('a confirmation shows what is sent', () => {
   it("shows a service route's endpoint as it is called: path variables filled and encoded, the query string, the base path", async () => {
     serve();
