@@ -1711,6 +1711,9 @@ interface Violation {
 }
 
 // @public
+export function visibleText(text: string): string;
+
+// @public
 export const WindowFunction: {
     readonly TOTAL: "total";
     readonly RUNNING: "running";

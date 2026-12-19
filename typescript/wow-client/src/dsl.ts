@@ -64,3 +64,4 @@ export type {
   WowToolDomain,
   WowToolErrorCode,
 } from './dsl/toolContract.js';
+export { visibleText } from './dsl/toolContract.js';
