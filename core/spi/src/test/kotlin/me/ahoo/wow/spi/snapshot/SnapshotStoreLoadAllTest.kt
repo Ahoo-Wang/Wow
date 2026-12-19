@@ -45,4 +45,16 @@ class SnapshotStoreLoadAllTest {
         store.asked.assert().containsExactly(a, absent, b)
         store.loadAll(emptyList()).assert().isEmpty()
     }
+
+    @Test
+    fun `consistency overloads should delegate to load and loadAll by default`(): Unit = runBlocking {
+        val a = type.ref("t", "a")
+        val b = type.ref("t", "b")
+        val store = Minimal(setOf(a, b))
+        store.load(a, ReadConsistency.LINEARIZABLE)?.ref.assert().isEqualTo(a)
+        store.load(b, ReadConsistency.BOUNDED_STALE)?.ref.assert().isEqualTo(b)
+        val batch = store.loadAll(listOf(a, b), ReadConsistency.BOUNDED_STALE)
+        batch.keys.assert().containsExactly(a, b)
+        store.asked.assert().containsExactly(a, b, a, b)
+    }
 }

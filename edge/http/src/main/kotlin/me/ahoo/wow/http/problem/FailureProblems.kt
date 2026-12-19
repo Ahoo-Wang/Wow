@@ -23,6 +23,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.RepeatedWarnings
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import org.springframework.core.codec.CodecException
@@ -39,6 +40,7 @@ import tools.jackson.databind.JsonNode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The problem a route answers a failure with that is none of its own (#6510): the one step the application's routes
@@ -166,7 +168,11 @@ class FailureProblems(
     private fun unavailable(failure: Throwable, context: String?): Problem? {
         causesOf(failure).firstOrNull { it is StorageUnavailableException } ?: return null
         logger.warn(failure) { "A request failed: a store is unavailable." }
-        return statuses.problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, context)
+        val retryAfter = causesOf(failure)
+            .firstNotNullOfOrNull { (it as? StorageBusyException)?.retryAfter }
+            ?.takeIf { it >= 1.milliseconds }
+        val problem = statuses.problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, context)
+        return retryAfter?.let { problem.copyWith(retryAfter = it) } ?: problem
     }
 
     private fun mapped(failure: Throwable, context: String?): Problem? {

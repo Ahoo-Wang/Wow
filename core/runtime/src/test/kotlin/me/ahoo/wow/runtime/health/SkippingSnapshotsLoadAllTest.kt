@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.SnapshotLoadSkippedException
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.snapshot.ReadConsistency
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
@@ -56,5 +57,38 @@ class SkippingSnapshotsLoadAllTest {
         SkippingSnapshots(store, activity).loadAll(refs).assert().isEqualTo(mapOf(refs[0] to snapshot))
         repeat(StoreActivity.LOADS_TO_SKIP - 1) { activity.loadFailed() }
         activity.loadsSkipped.assert().isFalse()
+    }
+
+    @Test
+    fun `consistency overloads should be gated and forward ReadConsistency to the store`(): Unit = runBlocking {
+        val seen = ArrayList<ReadConsistency>()
+        val store = InMemorySnapshotStore()
+        val snapshot = SnapshotRecord(refs[0], 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+        store.save(snapshot)
+        val recording = object : SnapshotStore by store {
+            override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? {
+                seen += consistency
+                return store.load(ref)
+            }
+
+            override suspend fun loadAll(
+                refs: Collection<AggregateRef>,
+                consistency: ReadConsistency,
+            ): Map<AggregateRef, SnapshotRecord> {
+                seen += consistency
+                return store.loadAll(refs)
+            }
+        }
+        val activity = StoreActivity(StoreActivity.STORE, "urda")
+        val gate = SkippingSnapshots(recording, activity)
+        gate.load(refs[0], ReadConsistency.BOUNDED_STALE).assert().isEqualTo(snapshot)
+        gate.loadAll(refs, ReadConsistency.BOUNDED_STALE).assert().isEqualTo(mapOf(refs[0] to snapshot))
+        seen.assert().containsExactly(ReadConsistency.BOUNDED_STALE, ReadConsistency.BOUNDED_STALE)
+        repeat(StoreActivity.LOADS_TO_SKIP) { activity.loadFailed() }
+        runCatching { gate.load(refs[0], ReadConsistency.BOUNDED_STALE) }.exceptionOrNull().assert()
+            .isInstanceOf(SnapshotLoadSkippedException::class.java)
+        runCatching { gate.loadAll(refs, ReadConsistency.BOUNDED_STALE) }.exceptionOrNull().assert()
+            .isInstanceOf(SnapshotLoadSkippedException::class.java)
+        seen.assert().hasSize(2)
     }
 }

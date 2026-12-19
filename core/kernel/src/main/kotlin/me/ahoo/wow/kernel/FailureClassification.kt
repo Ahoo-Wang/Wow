@@ -105,11 +105,16 @@ class FailureClassification(
         ): FailureClassification = FailureClassification(application + modules + own + BuiltInFailures, reasons)
 
         /**
-         * The wait [failure] asks for before a retry, the server's `Retry-After` ([WowProblemException.retryAfter]),
-         * from it or the first of its causes that gives one; null when none does.
+         * The wait [failure] asks for before a retry, the server's `Retry-After` ([WowProblemException.retryAfter] or
+         * [StorageBusyException.retryAfter]), from it or the first of its causes that gives one; null when none does.
          */
-        fun retryAfterOf(failure: Throwable): Duration? =
-            causes(failure).firstNotNullOfOrNull { (it as? WowProblemException)?.retryAfter }
+        fun retryAfterOf(failure: Throwable): Duration? = causes(failure).firstNotNullOfOrNull {
+            when (it) {
+                is WowProblemException -> it.retryAfter
+                is StorageBusyException -> it.retryAfter
+                else -> null
+            }
+        }
 
         private fun causes(failure: Throwable): Sequence<Throwable> {
             val seen = HashSet<Throwable>()

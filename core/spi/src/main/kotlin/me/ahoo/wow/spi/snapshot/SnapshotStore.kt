@@ -74,6 +74,12 @@ interface SnapshotStore {
     suspend fun load(ref: AggregateRef): SnapshotRecord?
 
     /**
+     * The snapshot of [ref] read under [consistency], or null when there is none. Backends that support replica reads
+     * may serve [ReadConsistency.BOUNDED_STALE] without a leader round trip; by default this delegates to [load].
+     */
+    suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? = load(ref)
+
+    /**
      * The snapshots of [refs], by ref: each exactly as [load] would read it, a ref with no snapshot absent from the
      * result, a ref given more than once read once. The snapshot subscription reads the snapshots of the entries it holds
      * no view of with one call, so a backend may read them together to share the round trips (MongoDB's one `find` a
@@ -87,6 +93,15 @@ interface SnapshotStore {
         }
         return found
     }
+
+    /**
+     * The snapshots of [refs] read under [consistency], by ref, each as [load] under [consistency] would read it.
+     * By default this delegates to [loadAll].
+     */
+    suspend fun loadAll(
+        refs: Collection<AggregateRef>,
+        consistency: ReadConsistency,
+    ): Map<AggregateRef, SnapshotRecord> = loadAll(refs)
 
     /**
      * The store's snapshot rebuild control plane: an optional capability, null by default, for a store
