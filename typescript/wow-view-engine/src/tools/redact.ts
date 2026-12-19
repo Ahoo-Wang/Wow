@@ -326,7 +326,6 @@ function redactInside(
   if (raw !== null && typeof raw === 'object' && !(raw instanceof Date)) {
     const out: Record<string, ToolJsonValue> = {};
     for (const [key, entry] of Object.entries(raw)) {
-      if (entry === undefined) continue;
       const full = path === '' ? key : `${path}.${key}`;
       setOwnKey(out, key, redactAt(entry, full, key, fieldsByName, depth));
     }

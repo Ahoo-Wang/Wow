@@ -314,3 +314,26 @@ describe('a record view’s element fields and summaries are masked', () => {
     expect(text).not.toContain('777001');
   });
 });
+
+describe('the record redactor’s bounds', () => {
+  it('masks inside an array of arrays and keeps an absent value as null', () => {
+    const out = redactObjectFields(
+      { grid: [[{ password: 'pw-9', ok: 1 }]], gone: undefined },
+      new Map(),
+    );
+    expect(out).toEqual({
+      grid: [[{ password: REDACTED_VALUE, ok: 1 }]],
+      gone: null,
+    });
+  });
+
+  it('stops at its depth bound, still masking a secret found before it', () => {
+    let deep: Record<string, unknown> = { leaf: 'x' };
+    for (let i = 0; i < 40; i += 1) deep = { next: deep };
+    const out = JSON.stringify(
+      redactObjectFields({ secret: 'pw-0', deep }, new Map()),
+    );
+    expect(out).toContain('[depth_limit]');
+    expect(out).not.toContain('pw-0');
+  });
+});
