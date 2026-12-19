@@ -30,8 +30,8 @@ import org.junit.jupiter.params.provider.MethodSource
 class AliasedDeclarationsTest {
     /**
      * A case: the module's [source] (after the shared imports), the processor's [errors] and [warnings] it expects
-     * (each a fragment of one report, as many reports as fragments), and fragments the generated code [generates] or
-     * [omits].
+     * (each a fragment of one report, as many reports as fragments), warnings it does not give ([unwarned]), and
+     * fragments the generated code [generates] or [omits].
      */
     class Row(
         val name: String,
@@ -40,6 +40,7 @@ class AliasedDeclarationsTest {
         val warnings: List<String> = emptyList(),
         val generates: List<String> = emptyList(),
         val omits: List<String> = emptyList(),
+        val unwarned: List<String> = emptyList(),
     ) {
         override fun toString(): String = name
     }
@@ -58,6 +59,9 @@ class AliasedDeclarationsTest {
         val warnings = reports(result, "w: [ksp] ")
         row.warnings.forEach { warning ->
             warnings.assert().withFailMessage { result.messages }.anyMatch { warning in it }
+        }
+        row.unwarned.forEach { warning ->
+            warnings.assert().withFailMessage { result.messages }.noneMatch { warning in it }
         }
         val exit = if (row.errors.isEmpty()) KotlinCompilation.ExitCode.OK else KotlinCompilation.ExitCode.COMPILATION_ERROR
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(exit)
@@ -162,6 +166,19 @@ class AliasedDeclarationsTest {
                         "    fun onCommand(command: RenameCart): CartOpened = CartOpened(command.id)",
                 ),
                 warnings = listOf("command RenameCart has a String property id (declared by sample.shop.RenameCart)"),
+            ),
+            Row(
+                "#9842 an unmarked id typed through an alias of Int is no 9.x id, as an Int id is not",
+                cart(
+                    types = """
+                        typealias Serial = Int
+                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                        data class CountCart(val id: Serial)
+                    """.trimIndent(),
+                    decide = "fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)\n" +
+                        "    fun onCommand(command: CountCart): CartOpened = CartOpened(command.id.toString())",
+                ),
+                unwarned = listOf("command CountCart has"),
             ),
             Row(
                 "#9842 a state constructor taking the id through an alias of String",
@@ -329,6 +346,44 @@ class AliasedDeclarationsTest {
                 "a root built from its state through an alias",
                 cart(root = "class Cart(private val state: Snapshot)", more = "typealias Snapshot = CartState"),
                 generates = listOf("sample.shop.Cart(state)"),
+            ),
+            Row(
+                "an alias of a type that does not resolve is reported by Kotlin, and read as no class",
+                cart(
+                    types = """
+                        typealias Lost = Missing
+                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                        data class CountCart(val id: Lost)
+                    """.trimIndent(),
+                    decide = "fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)\n" +
+                        "    fun onCommand(command: CountCart): Lost = TODO()",
+                    root = "class Cart(private val state: Lost)",
+                    state = "class CartState(val id: Lost) { fun onSourcing(event: CartOpened) = Unit }",
+                ),
+                errors = listOf(
+                    "Unresolved reference 'Missing'",
+                    "the state Cart needs a constructor ()",
+                    "produces sample.shop.CartOpened, which is not an event of the aggregate",
+                ),
+            ),
+            Row(
+                "a root's copy constructor, through an alias of the root, is no state constructor",
+                cart(
+                    root = "class Cart(private val state: CartState)",
+                    decide = "constructor(other: Same) : this(other.state)\n" +
+                        "    fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)",
+                    more = "typealias Same = Cart",
+                ),
+                generates = listOf("sample.shop.Cart(state)"),
+            ),
+            Row(
+                "a root constructor taking a type parameter names no class, and is refused as before",
+                cart(root = "class Cart<T>(private val state: T)"),
+                errors = listOf(
+                    "the state Cart has type parameters",
+                    "the state Cart needs a constructor ()",
+                    "produces sample.shop.CartOpened, which is not an event of the aggregate",
+                ),
             ),
             Row(
                 "an after hook returning a decision through an alias of a publisher of one",

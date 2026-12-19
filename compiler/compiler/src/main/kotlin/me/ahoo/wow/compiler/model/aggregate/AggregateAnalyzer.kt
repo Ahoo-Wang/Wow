@@ -343,7 +343,7 @@ internal class AggregateAnalyzer(
         if (parameters.first().hasAnnotation(DependencyName::class.java.name)) {
             problems += "$name's command parameter is annotated @DependencyName: only a dependency parameter takes one"
         }
-        val returnType = function.returnType?.resolveExpanded()
+        val returnType = function.returnType!!.resolveExpanded()
         val open = EventYield.openEvent(returnType)
         open?.let { problems += EventYield.openProblem(name, it) }
         val returned = if (open == null) EventYield.of(returnType) else null
