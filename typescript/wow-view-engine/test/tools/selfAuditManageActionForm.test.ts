@@ -457,7 +457,9 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
     );
     expect(missGlobal.ok).toBe(false);
     if (!missGlobal.ok) {
-      expect(missGlobal.hint).toContain('exportAll (Export All)');
+      // Ids only: a title is the application's text.
+      expect(missGlobal.hint).toContain('exportAll');
+      expect(missGlobal.hint).not.toContain('Export All');
       expect(missGlobal.details?.availableActions).toEqual(['exportAll']);
     }
 
@@ -480,8 +482,9 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
     );
     expect(missRow.ok).toBe(false);
     if (!missRow.ok) {
-      expect(missRow.hint).toContain('archive (Archive Order)');
-      expect(missRow.hint).toContain('refund (Refund Order)');
+      expect(missRow.hint).toContain('archive');
+      expect(missRow.hint).not.toContain('Archive Order');
+      expect(missRow.hint).toContain('refund');
     }
 
     // Disabled declared action surfaces exact disabledReason

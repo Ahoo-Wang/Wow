@@ -20,6 +20,7 @@ import {
   filterTypeOf,
   type AnalysisViewConfig,
   type DataViewConfig,
+  type RecordViewConfig,
   type TextResolver,
 } from '../model/index.js';
 import { stageValue } from '../analysis/funnel.js';
@@ -32,6 +33,7 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
+import { laneNameOf } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
 import {
   isSensitiveFieldDefinition,
@@ -207,8 +209,11 @@ function summarizeLoadedPanel(
 
   const lanes = view.lanes
     ? view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
-        id: lane.id,
-        label: lane.label || lane.id,
+        ...laneNameOf(
+          lane,
+          (childSnap.applied as RecordViewConfig).kanban?.lane,
+          fieldsByName,
+        ),
         count: lane.total,
       }))
     : undefined;

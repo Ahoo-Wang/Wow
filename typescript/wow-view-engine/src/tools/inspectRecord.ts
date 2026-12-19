@@ -100,6 +100,25 @@ function collectRecordWarnings(params: {
   return warnings;
 }
 
+/**
+ * A kanban lane's id and label as a tool shows them: masked where the
+ * lane field is sensitive, since the lanes' rows come in lane order and
+ * would show each record's masked value.
+ */
+export function laneNameOf(
+  lane: { readonly id: string; readonly label?: string },
+  laneField: string | undefined,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+): { readonly id: string; readonly label: string } {
+  if (
+    laneField !== undefined &&
+    isSensitiveFieldDefinition(fieldsByName.get(laneField), laneField)
+  ) {
+    return { id: REDACTED_VALUE, label: REDACTED_VALUE };
+  }
+  return { id: lane.id, label: lane.label || lane.id };
+}
+
 /** A record result's summaries as a tool shows them, masked as its cells are. */
 function summariesOf(
   resultRecord: { readonly summaries?: SummaryRow | null } | null,
@@ -197,8 +216,7 @@ export function buildRecordInspect(options: {
       ? {
           laneField: draft.kanban?.lane ?? '',
           lanes: view.lanes.map(lane => ({
-            id: lane.id,
-            label: lane.label || lane.id,
+            ...laneNameOf(lane, draft.kanban?.lane, fieldsByName),
             count: lane.total,
             loaded: lane.rows.length,
             hasMore: lane.next !== null,

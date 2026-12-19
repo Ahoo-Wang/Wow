@@ -36,6 +36,7 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/tools/index.js';
+import { laneNameOf } from '../../src/tools/inspectRecord.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 import { stableFingerprint } from '../../src/tool-registry/security.js';
@@ -335,5 +336,34 @@ describe('the record redactor’s bounds', () => {
     );
     expect(out).toContain('[depth_limit]');
     expect(out).not.toContain('pw-0');
+  });
+});
+
+describe('a kanban over a sensitive lane field names no lane', () => {
+  it.each([
+    ['sensitive', 'status', true],
+    ['plain', 'warehouse', false],
+  ])('a %s lane field', (_n, laneField, masked) => {
+    const fields = new Map<string, FieldDefinition>([
+      [
+        'status',
+        {
+          name: 'status',
+          label: 'Status',
+          kind: 'string',
+          sensitivity: { level: 'pii', comparable: false },
+        } as FieldDefinition,
+      ],
+    ]);
+    const shown = laneNameOf(
+      { id: 'VIP', label: 'Very important' },
+      laneField,
+      fields,
+    );
+    expect(shown).toEqual(
+      masked
+        ? { id: REDACTED_VALUE, label: REDACTED_VALUE }
+        : { id: 'VIP', label: 'Very important' },
+    );
   });
 });

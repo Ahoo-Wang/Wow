@@ -438,3 +438,25 @@ describe('form_submit masks what the submission answered by the form’s own sen
     });
   });
 });
+
+describe('form_submit masks a field’s own declared paths in what it answered', () => {
+  it('masks connection.dsn declared on the connection field', async () => {
+    const s = setup({
+      fields: [
+        field('customer', 'Customer'),
+        field('connection', 'Connection', { sensitivePaths: ['dsn'] }),
+      ],
+    });
+    s.submit.mockResolvedValue({
+      ok: true,
+      data: { connection: { dsn: 'pg://u:p@h/db', name: 'main' } },
+    } as never);
+    await s.tool.confirmation!({}, ctx({ callId: 'c1' }));
+    const out = (await s.tool.execute(
+      {},
+      ctx({ callId: 'c1', confirmedAt: s.tick() }),
+    )) as ToolJsonObject;
+    expect(out).toMatchObject({ ok: true });
+    expect(JSON.stringify(out)).not.toContain('pg://');
+  });
+});

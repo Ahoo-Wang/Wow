@@ -221,11 +221,8 @@ function evaluateDeclaredActionPlan(params: {
       rowByKey,
       resolver,
     );
-    const atPlaceFormatted = atPlaceItems.map(entry =>
-      entry.title && entry.title !== entry.id
-        ? `${entry.id} (${entry.title})`
-        : entry.id,
-    );
+    // Ids only: a title is the application's text, and stays in details.
+    const atPlaceFormatted = atPlaceItems.map(entry => entry.id);
     const altPlaces = (['global', 'row', 'bulk', 'detail'] as const).filter(
       p =>
         p !== place &&
