@@ -298,10 +298,10 @@ export function createViewRunActionTool(
   const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({
     now,
   });
-  // For a host that passes no callId: the snapshot key each call's arguments
-  // were last shown under, so a discard finds it even when the screen moved
+  // For a host that passes no callId: every snapshot key a call's arguments
+  // were shown under, so a discard finds them even when the screen moved
   // since the prompt and its plan is another (or none).
-  const shownByArgs = new Map<string, string>();
+  const shownByArgs = new Map<string, Set<string>>();
 
   return {
     name: 'view_run_action',
@@ -331,8 +331,10 @@ export function createViewRunActionTool(
       const { plan } = outcome;
       const key = snapshotKey(ctx, plan);
       if (snapshotKeyOf(ctx) === undefined) {
-        shownByArgs.delete(stableFingerprint(args));
-        shownByArgs.set(stableFingerprint(args), key);
+        const argsKey = stableFingerprint(args);
+        const keys = shownByArgs.get(argsKey) ?? new Set<string>();
+        shownByArgs.delete(argsKey);
+        shownByArgs.set(argsKey, keys.add(key));
         // Bounded like the snapshots: the oldest arguments go first.
         if (shownByArgs.size > MAX_SHOWN_BY_ARGS) {
           shownByArgs.delete(shownByArgs.keys().next().value!);
@@ -363,11 +365,10 @@ export function createViewRunActionTool(
         snapshots.delete(callKey);
         return;
       }
-      const shown = shownByArgs.get(stableFingerprint(args));
-      if (shown !== undefined) {
+      for (const shown of shownByArgs.get(stableFingerprint(args)) ?? []) {
         snapshots.delete(shown);
-        shownByArgs.delete(stableFingerprint(args));
       }
+      shownByArgs.delete(stableFingerprint(args));
       const outcome = buildActionPlan(deps, args, new Date(now()));
       if (outcome.ok) snapshots.delete(snapshotKey(ctx, outcome.plan));
     },

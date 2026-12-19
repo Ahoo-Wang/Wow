@@ -119,6 +119,7 @@ async function setup(
   return {
     tool,
     registry,
+    runtime,
     /** The prompt for `args`, under `callId` (`null`: a host passing none). */
     async ask(args: ToolJsonObject, callId: string | null = 'c1') {
       return (await tool.confirmation!(
@@ -815,5 +816,34 @@ describe("view_run_action, the reader's second round", () => {
     for (const part of [prompt.title, prompt.note, prompt.allowLabel]) {
       expect(part).not.toContain('\u200b');
     }
+  });
+});
+
+describe("view_run_action, the reader's third round", () => {
+  it('forgets every prompt shown with no callId for the same arguments', async () => {
+    const run = vi.fn();
+    const t = await setup(
+      actions([
+        {
+          id: 'approve',
+          label: 'Approve',
+          on: ['bulk'],
+          run: row => {
+            run(row.key);
+            return Promise.resolve();
+          },
+        },
+      ]),
+      ['approve'],
+    );
+    const args = { actionId: 'approve', place: 'bulk' };
+    t.runtime.select(['o1', 'o2']);
+    await t.ask(args, null);
+    t.runtime.select(['o2']);
+    await t.ask(args, null);
+    await t.discard(args, null);
+    t.runtime.select(['o1', 'o2']);
+    expect((await t.run(args, null)).code).toBe('stale_confirmation');
+    expect(run).not.toHaveBeenCalled();
   });
 });
