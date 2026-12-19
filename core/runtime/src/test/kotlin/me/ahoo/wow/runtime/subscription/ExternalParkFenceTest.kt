@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -47,7 +48,13 @@ class ExternalParkFenceTest {
     private val read = CompletableDeferred<Unit>()
     private val release = CompletableDeferred<Unit>()
 
+    /** Run once by the next read of a parked entry, after it read the entry and before it answers. */
+    private var afterRead: (suspend () -> Unit)? = null
+
     private val ledger = object : FailureLedger by inner {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            inner.parked(subscription, ref).also { afterRead?.also { afterRead = null }?.invoke() }
+
         override suspend fun due(
             subscription: SubscriptionId,
             partitions: Collection<Int>,
@@ -100,6 +107,20 @@ class ExternalParkFenceTest {
         appender.append("x")
         eventually { 3 in handled.versionsOf("x") }
         inner.parked(ID, cart("x")).assert().isNull()
+    }
+
+    @Test
+    fun `#9781 a skip between a peer's notice's read and its park leaves the aggregate unparked`(): Unit = runBlocking {
+        repeat(2) { appender.append("x") }
+        runtime.start(setOf(0))
+        eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
+        // A peer's notice reads x's entry; the operator's skip resolves it before the notice parks it here.
+        afterRead = { runtime.skip(NAME, cart("x")).assert().isTrue() }
+        runtime.parkedExternally(ID, 0, cart("x"))
+        inner.parked(ID, cart("x")).assert().isNull()
+
+        appender.append("x")
+        eventually { 3 in handled.versionsOf("x") }
     }
 
     private companion object {
