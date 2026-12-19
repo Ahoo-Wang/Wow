@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
@@ -69,16 +70,8 @@ internal class ParkWrites(
         fromPosition: Long? = source.sourcePosition(sourced),
     ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
-        val kind = if (failure is HandlingRejectedException) {
-            null
-        } else {
-            classification.classify(
-                failure,
-                handlerRetry
-            )
-        }
-        val unrecoverable = kind == FailureClass.UNRECOVERABLE ||
-            (failure is HandlingRejectedException && rejectionsUnrecoverable)
+        val kind = classOf(failure)
+        val unrecoverable = isUnrecoverable(failure, kind)
         val entry = ParkedAggregate(
             subscription,
             stream.ref,
@@ -174,7 +167,8 @@ internal class ParkWrites(
                 "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion."
             }
         }
-        return ParkedAggregate(
+        val unrecoverable = isUnrecoverable(failure, classOf(failure))
+        val entry = ParkedAggregate(
             subscription,
             stream.ref,
             partition,
@@ -183,8 +177,35 @@ internal class ParkWrites(
             clock.millis(),
             fromPosition,
             fromIncarnation = source.incarnation,
-        ).let { standing(it, from, parking) }
+        )
+        val standing = standing(entry, from, parking)
+        if (!unrecoverable || standing !== entry) {
+            return standing
+        }
+        // A repark keeps the entry's recoverability ([FailureLedger.repark]); a failure no retry changes is marked as a
+        // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's failure time:
+        // a parking another writer made since is left as it is.
+        val marked = retryForever(readRetry, { "mark ${entry.ref} unrecoverable for $subscription" }) {
+            ledger.amend(
+                subscription,
+                entry.ref,
+                ParkedAmendment.MarkRecoverable.of(Recoverable.UNRECOVERABLE, entry.failedAt),
+            )
+        }
+        return marked ?: entry
     }
+
+    /**
+     * Whether [failure], classified [kind], is one no automatic retry changes: classified unrecoverable, or a
+     * [HandlingRejectedException] on a subscription whose rejections are unrecoverable (#7456). A park and a repark
+     * mark it alike (#9784).
+     */
+    private fun isUnrecoverable(failure: Throwable, kind: FailureClass?): Boolean =
+        kind == FailureClass.UNRECOVERABLE || (failure is HandlingRejectedException && rejectionsUnrecoverable)
+
+    /** How [failure] is classified; a rejection is a business outcome, not classified. */
+    private fun classOf(failure: Throwable): FailureClass? =
+        if (failure is HandlingRejectedException) null else classification.classify(failure, handlerRetry)
 
     /**
      * Moves [parked]'s position in the ledger to [next] after an earlier entry in the retry ended unrecorded, so a
