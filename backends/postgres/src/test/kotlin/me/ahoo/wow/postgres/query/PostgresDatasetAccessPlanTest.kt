@@ -289,6 +289,7 @@ class PostgresDatasetAccessPlanTest {
             listOf(PostgresDatasetAccessPlan.effectiveTable(dataset, table), planned).forEach { effective ->
                 val masked = effective.column("vip_level")
                 masked.nullability.assert().isEqualTo(NULLABLE)
+                effective.column("order_id").assert().isEqualTo(table.column("order_id"))
                 with(PostgresDatasetSchemaAdapter) { masked.capabilities() }.assert()
                     .contains(QueryCapability.PRESENCE)
                     .doesNotContain(QueryCapability.CURSOR_SORT)
