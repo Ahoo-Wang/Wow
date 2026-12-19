@@ -128,6 +128,10 @@ class ParsedStringDirectionsTest {
             routed(text("com.example.Day") + ("enum" to days), true),
             routed(text("java.time.DayOfWeek") + ("enum" to days), true),
         ).assert().isEmpty()
+        breaking(
+            routed(text("java.time.DayOfWeek") + ("enum" to days), false),
+            routed(text("com.example.Day") + ("enum" to days), false),
+        ).assert().isEmpty()
         breaking(routed(text(), true), routed(text("java.time.OffsetDateTime", "date-time"), true)).assert()
             .noneSatisfy { it.assert().contains("read as") }
         breaking(routed(text("java.time.OffsetDateTime", "date-time"), false), routed(text(), false)).assert()
