@@ -26,8 +26,8 @@ const MANUAL_HINT =
 /**
  * Whether the policy lets a tool write work of `scope`: a system view needs
  * `allowPublishSystem`, a shared one `allowSaveShared`, a personal one
- * `allowSavePersonal`. An audience not known is held to the strictest gate
- * of the two a stored view can have outside the system.
+ * `allowSavePersonal`. An audience not known (a view that cannot be read
+ * any more) is held to the gate of a call that names none: one of the two.
  */
 function audienceRefusal(
   scope: string | undefined,
@@ -52,14 +52,15 @@ function audienceRefusal(
         ? undefined
         : refused('allowSaveShared');
     default:
-      return policy.allowSaveShared === true &&
+      // A view that cannot be read any more, or a write to no view: held to
+      // the gate a call that names no audience has.
+      return policy.allowSaveShared === true ||
         policy.allowSavePersonal !== false
         ? undefined
-        : refused(
-            policy.allowSaveShared === true
-              ? 'allowSavePersonal'
-              : 'allowSaveShared',
-          );
+        : {
+            reason: `${what} is disabled: view management writes are disabled by policy.`,
+            hint: MANUAL_HINT,
+          };
   }
 }
 
@@ -109,7 +110,8 @@ function resendRefusal(
         )
       );
     case 'preferences':
-      return audienceRefusal('personal', policy, 'Setting a default view');
+      // As set_default itself: a preference, of no view's audience.
+      return audienceRefusal(undefined, policy, 'Setting a default view');
     case 'rename':
     case 'save':
       return audienceRefusal(

@@ -39,12 +39,15 @@ function isDanger(effect: ManageEffect): boolean {
       return true;
     case 'resolve_conflict':
       // Every outcome but a retry drops or replaces something; a retry of a
-      // delete deletes, and one to a shared view writes over it.
+      // delete deletes, and one to or into shared work writes over it.
       return (
         effect.resolution !== 'retry' ||
         effect.write?.action === 'delete' ||
         isCommon(effect.view?.scope) ||
-        isCommon(effect.write?.scope)
+        isCommon(effect.write?.scope) ||
+        isCommon(effect.write?.audience) ||
+        // A write to a view that cannot be read any more: its audience is not known.
+        (effect.write?.viewId != null && effect.view === undefined)
       );
     case 'save':
       return effect.runtime?.savedId != null && isCommon(effect.runtime.scope);

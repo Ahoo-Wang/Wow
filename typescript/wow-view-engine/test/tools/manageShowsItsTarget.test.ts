@@ -186,7 +186,7 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
     ['definitionId', { definitionId: 'orders' }, { definitionId: 'dash' }],
   ] as const)(
     'runs only what it showed: a %s other than the one shown is refused as stale',
-    async (key, shown, sent) => {
+    async (_key, shown, sent) => {
       const f = await fixture();
       const action =
         'title' in shown
@@ -204,7 +204,11 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
             ? { dashboardId: f.mine.id }
             : {}),
       });
-      const base = { action, instanceId: f.team.id };
+      // set_default clears the default: no view of either definition is named.
+      const base: Record<string, string> =
+        action === 'set_default'
+          ? { action }
+          : { action, instanceId: f.team.id };
       await f.manage.confirmation!(
         { ...base, ...ids(shown) },
         ctx({ callId: 'c' }),
@@ -219,11 +223,7 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
         { ...base, ...ids(sent) },
         ctx({ callId: 'c', confirmedAt: f.tick() }),
       )) as ToolJsonObject;
-      // A default set to a view of another definition is refused as such
-      // before it is compared with the prompt.
-      expect(out.code).toBe(
-        key === 'definitionId' ? 'forbidden' : 'stale_confirmation',
-      );
+      expect(out.code).toBe('stale_confirmation');
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     },
   );

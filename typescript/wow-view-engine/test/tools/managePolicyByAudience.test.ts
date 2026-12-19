@@ -106,6 +106,17 @@ describe('view_manage refuses a write by the audience of what it writes', () => 
         'Renaming a personal view is disabled by viewManagePolicy.allowSavePersonal.',
     },
     {
+      name: 'rename of a stored system view, with system views disabled',
+      policy: PERSONAL_ONLY,
+      args: async (f: Fixture) => ({
+        action: 'rename',
+        instanceId: (await f.engine.publishAsSystem(f.mine.id)).id,
+        title: 'Renamed',
+      }),
+      reason:
+        'Renaming a system view is disabled by viewManagePolicy.allowPublishSystem.',
+    },
+    {
       name: 'add_to_dashboard to a shared board, with shared work disabled',
       policy: PERSONAL_ONLY,
       args: async (f: Fixture) => ({
@@ -236,6 +247,20 @@ describe('view_manage refuses a resolve_conflict by what the pending write sends
       reason:
         'Creating a shared view is disabled by viewManagePolicy.allowSaveShared.',
     },
+    {
+      name: 'retry of a pending move of a personal view to the team, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      lose: async (f: Fixture) => {
+        f.store.loseNextChangeAudience = true;
+        await expect(
+          f.engine.changeAudience(f.mine.id, 'shared'),
+        ).rejects.toThrow();
+        return { instanceId: f.mine.id };
+      },
+      resolution: 'retry',
+      reason:
+        'Moving a view to shared audience is disabled by viewManagePolicy.allowSaveShared.',
+    },
   ])('$name', async ({ policy, lose, resolution, reason }) => {
     const f = await fixture();
     const target = await lose(f);
@@ -253,6 +278,50 @@ describe('view_manage refuses a resolve_conflict by what the pending write sends
       message: reason,
     });
     expect(f.engine.pendingWrites().size).toBe(pending);
+  });
+
+  it('a retry of a pending default is held to the gate set_default has', async () => {
+    const f = await fixture();
+    f.leaveScreen();
+    f.store.loseNextPreferences = true;
+    await expect(f.engine.setDefault('orders', f.mine.id)).rejects.toThrow();
+    expect(f.engine.pendingWrites().size).toBe(1);
+    const args = { action: 'resolve_conflict', conflictResolution: 'retry' };
+    const sharedOnly = {
+      enabled: true,
+      allowSavePersonal: false,
+      allowSaveShared: true,
+    };
+    expect((await gates(f, sharedOnly, args)).precheck).toEqual({
+      allowed: true,
+    });
+  });
+
+  it('a retry of a pending delete of a view gone from the store meanwhile is not held to a gate the call does not touch', async () => {
+    const f = await fixture();
+    // A view this engine never opened or listed: once gone, it cannot be read.
+    const {
+      id: _id,
+      revision: _revision,
+      ...input
+    } = await f.store.get(f.mine.id);
+    const other = await f.store.create(
+      { ...input, title: 'Written elsewhere' },
+      { requestId: 'elsewhere-create' },
+    );
+    f.store.loseNextDelete = true;
+    await expect(f.engine.delete(other.id)).rejects.toThrow();
+    await f.store.delete(other.id, other.revision, {
+      requestId: 'elsewhere-delete',
+    });
+    await expect(f.engine.instance(other.id)).rejects.toThrow();
+    const { precheck, prompt } = await gates(f, PERSONAL_ONLY, {
+      action: 'resolve_conflict',
+      instanceId: other.id,
+      conflictResolution: 'retry',
+    });
+    expect(precheck).toEqual({ allowed: true });
+    expect(prompt.risk).toBe('destructive');
   });
 
   it('a reload or an abandon, which sends nothing, is not held to the write', async () => {
@@ -339,6 +408,23 @@ describe('view_manage marks a write over work other people see destructive', () 
       ctx({ callId: 'c' }),
     );
     expect(prompt.risk).toBe(risk);
+  });
+
+  it('a retry of a pending move of a personal view to the team is destructive', async () => {
+    const f = await fixture();
+    f.store.loseNextChangeAudience = true;
+    await expect(
+      f.engine.changeAudience(f.mine.id, 'shared'),
+    ).rejects.toThrow();
+    const prompt = await f.manage.confirmation!(
+      {
+        action: 'resolve_conflict',
+        instanceId: f.mine.id,
+        conflictResolution: 'retry',
+      },
+      ctx({ callId: 'c' }),
+    );
+    expect(prompt.risk).toBe('destructive');
   });
 
   it('a retry of a pending rename of a shared view is destructive', async () => {
