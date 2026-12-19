@@ -18,7 +18,11 @@ import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import java.nio.charset.StandardCharsets
+import java.util.Arrays
+import java.util.TreeSet
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
 
 /**
  * The 9.x `PrepareKey` [mapping] whose keys instances of [aggregate] own; [exclusionOf] gives the entry excluding an
@@ -216,18 +220,11 @@ internal class ReservationImporter(
         val phaseStats = PhaseStats()
         var handledInRun = 0L
         var checkpoint = checkpoints.load().reservationsOf(name)?.takeUnless { options.restart } ?: ReservationCheckpoint()
-        val recorded = HashSet<ImportedKey>()
+        // The interrupted page was walked with a page size of a run of this walk: the largest recorded, or this one's.
+        val pages = max(checkpoint.pageSize ?: options.pageSize, options.pageSize)
+        val recorded = RecentKeys.ofPages(pages)
         if (!options.dryRun && !checkpoint.completed) {
-            if (checkpoint.after == null) {
-                // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
-                // that moved to another owner after it released them.
-                timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, checkpoint) } }
-                checkpoint = checkpoint.copy(released = converge(name, reservationPlan, recorded))
-            } else {
-                // A resumed run walks the interrupted page again; skip re-recording keys already written before the
-                // failure (#9415).
-                imported.forEach(name) { recorded += it }
-            }
+            checkpoint = started(name, reservationPlan, checkpoint, recorded, pages, phaseStats)
         }
         val batch = if (options.dryRun) null else (batchOps?.invoke() ?: FallbackReservationBatchOps(store(), options.concurrency))
         while (!checkpoint.completed) {
@@ -262,7 +259,7 @@ internal class ReservationImporter(
         reservationPlan: ReservationPlan,
         page: List<NineXPreparedKey>,
         batch: ReservationBatchOps?,
-        recorded: MutableSet<ImportedKey>,
+        recorded: RecentKeys,
         phaseStats: PhaseStats,
     ): List<KeyOutcome> {
         val now = clock()
@@ -314,7 +311,7 @@ internal class ReservationImporter(
         reservationPlan: ReservationPlan,
         found: List<FoundKey>,
         batch: ReservationBatchOps,
-        recorded: MutableSet<ImportedKey>,
+        recorded: RecentKeys,
         phaseStats: PhaseStats,
         outcomes: Array<KeyOutcome?>,
     ) {
@@ -357,17 +354,68 @@ internal class ReservationImporter(
     }
 
     /**
+     * [checkpoint] once its walk can go: a walk from the first key records its page size and converges first; a
+     * resumed one puts in [recorded] the keys its interrupted page recorded, of at most [pages] keys, and saves [pages]
+     * as the walk's page size, the largest any of its runs took, before it records a key.
+     */
+    private suspend fun started(
+        name: String,
+        reservationPlan: ReservationPlan,
+        checkpoint: ReservationCheckpoint,
+        recorded: RecentKeys,
+        pages: Int,
+        phaseStats: PhaseStats,
+    ): ReservationCheckpoint {
+        val after = checkpoint.after
+        if (after == null) {
+            // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
+            // that moved to another owner after it released them.
+            val starting = checkpoint.copy(pageSize = options.pageSize)
+            timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, starting) } }
+            return starting.copy(released = converge(name, reservationPlan))
+        }
+        // A resumed run walks the interrupted page again; skip re-recording keys already written before the failure
+        // (#9415): the recorded keys after the checkpoint nearest it in key order, those of the interrupted page among
+        // them, whatever order the record reads in (#9851).
+        nearestAfter(name, after, 2 * pages).forEach { recorded.add(it) }
+        if (checkpoint.pageSize == pages) return checkpoint
+        // The largest page any run of this walk took, saved before this one records a key: a resume of it finds them.
+        val resumed = checkpoint.copy(pageSize = pages)
+        timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, resumed) } }
+        return resumed
+    }
+
+    /**
+     * The at most [count] recorded keys of [name] after [after] in the walk's key order, MongoDB's order of strings,
+     * smallest first: those a resumed walk reaches first, read with memory that follows [count], not the record. Twice
+     * the largest page holds the interrupted pages' records while 9.x is unchanged between runs (at most two records of
+     * a walked key, a kept one and one for a moved owner); keys 9.x removes or adds inside that range meanwhile can push
+     * the farthest out, which are then recorded again: an extra record, never a lost one.
+     */
+    private suspend fun nearestAfter(name: String, after: String, count: Int): List<ImportedKey> {
+        val nearest = TreeSet(KEY_ORDER)
+        imported.forEach(name) { record ->
+            if (WALK_ORDER.compare(record.key, after) > 0) {
+                nearest += record
+                if (nearest.size > count) nearest.pollLast()
+            }
+        }
+        return nearest.toList()
+    }
+
+    /**
      * Releases each key the import confirmed that V10 still holds for the recorded owner and 9.x no longer confirms
-     * to that owner, and forgets the recorded keys V10 no longer holds for theirs; returns how many it released.
+     * to that owner, and forgets the recorded keys V10 no longer holds for theirs; returns how many it released. A
+     * record repeated within a few pages of itself, as a resumed run repeats it, is kept once ([RecentKeys]); the keys
+     * kept are not collected: the walk that follows finds them already held and records none of them again (#9851).
      */
     private suspend fun converge(
         name: String,
         reservationPlan: ReservationPlan,
-        kept: MutableSet<ImportedKey>,
     ): Long {
         val reservations = store()
         var released = 0L
-        val seen = HashSet<ImportedKey>()
+        val seen = RecentKeys.ofPages(options.pageSize)
         imported.retain(name) { record ->
             stopIfAsked(running) {
                 "converging PrepareKey $name before key ${record.key}, " +
@@ -378,7 +426,7 @@ internal class ReservationImporter(
             } else {
                 when (reservationPlan.standing(record, reservations, this.reservations, source)) {
                     Standing.GONE -> false
-                    Standing.CURRENT -> true.also { kept += record }
+                    Standing.CURRENT -> true
                     Standing.STALE -> {
                         reservations.release(record.scope(), record.key, record.owner(), ReservationStore.ANY_VERSION)
                         report(
@@ -516,6 +564,23 @@ internal data class ReservationComparisonResult(
     }
 }
 
+/** Keys in the order the walk reads them: MongoDB's order of strings, by their UTF-8 bytes, unsigned. */
+private val WALK_ORDER: Comparator<String> = Comparator { left, right ->
+    Arrays.compareUnsigned(left.toByteArray(StandardCharsets.UTF_8), right.toByteArray(StandardCharsets.UTF_8))
+}
+
+/** Recorded keys by [WALK_ORDER], then by the rest of what they record: the records of one key for two owners are two. */
+private val KEY_ORDER: Comparator<ImportedKey> = Comparator<ImportedKey> { left, right ->
+    WALK_ORDER.compare(left.key, right.key)
+}.thenBy { it.key }
+    .thenBy { it.name }
+    .thenBy { it.context }
+    .thenBy { it.aggregate }
+    .thenBy { it.tenantId }
+    .thenBy { it.namespace }
+    .thenBy { it.ownerTenantId }
+    .thenBy { it.ownerId }
+
 /** Compares the 9.x `PrepareKey`s with the V10 reservations, every key on every run. */
 internal class ReservationComparison(
     private val source: NineXEventSource,
@@ -552,7 +617,8 @@ internal class ReservationComparison(
             }
         } while (page.isNotEmpty())
         var stale = 0L
-        val seen = HashSet<ImportedKey>()
+        // A record repeated within a few pages of itself is counted once, as converge keeps it once (#9851).
+        val seen = RecentKeys.ofPages(pageSize)
         val reservations = store()
         imported.forEach(name) { record ->
             stopIfAsked(running) {
