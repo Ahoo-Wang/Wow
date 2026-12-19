@@ -272,12 +272,9 @@ function unescapeDestination(raw: string): string {
  * Every destination a markdown note may link to or load from, as written:
  * each inline link's or image's (`](…)`), each reference definition's
  * (`]: …`), each autolink's (`<scheme:…>`, `<name@host>` as `mailto:`), and
- * each `href` or `src` attribute of raw HTML. The scan looks for every `](`
- * and `]:` wherever it stands — inside a block quote, a list item or a
- * label with an escaped bracket — so it finds more than the parser does,
- * never fewer.
+ * each `href` or `src` attribute of raw HTML.
  */
-export function markdownDestinations(content: string): string[] {
+function writtenDestinations(content: string): string[] {
   const found: string[] = [];
   for (const marker of ['](', ']:']) {
     let at = content.indexOf(marker);
@@ -297,25 +294,53 @@ export function markdownDestinations(content: string): string[] {
 }
 
 /**
- * The first destination in a markdown note the rule refuses, with why, or
- * `null`. An empty destination (`[a]()`) links nowhere and passes; one that
- * holds a character reference is refused, since the parser would decode it
- * into a URL other than the one written.
+ * What a markdown panel's renderer reads out of a note: every link's and
+ * image's destination, decoded as the parser decodes it (escapes and
+ * character references undone, before it percent-encodes) — or, when this
+ * reading cannot decode one exactly as the renderer does, the text it could
+ * not read.
+ */
+export type MarkdownLinks =
+  | { readonly ok: true; readonly urls: readonly string[] }
+  | { readonly ok: false; readonly unreadable: string };
+
+/**
+ * The links and images a markdown note draws (`MarkdownLinks`). Every check
+ * of a note's URLs reads them here, and only here, so that what is checked
+ * is what the panel renders.
+ */
+export function markdownLinks(content: string): MarkdownLinks {
+  const urls: string[] = [];
+  for (const written of writtenDestinations(content)) {
+    if (written === '') continue;
+    if (CHARACTER_REFERENCE.test(written)) {
+      return { ok: false, unreadable: written };
+    }
+    urls.push(unescapeDestination(written));
+  }
+  return { ok: true, urls };
+}
+
+/**
+ * The first link or image in a markdown note the rule refuses, with why, or
+ * `null`. A note whose links cannot be read as the panel renders them is
+ * refused as a whole.
  */
 export function markdownUrlProblem(
   content: string,
   rule: ContentUrlRule,
 ): { readonly url: string; readonly reason: string } | null {
-  for (const written of markdownDestinations(content)) {
-    if (written === '') continue;
-    if (CHARACTER_REFERENCE.test(written)) {
-      return {
-        url: written,
-        reason: 'it holds a character reference; write the characters',
-      };
-    }
-    const reason = contentUrlProblem(unescapeDestination(written), rule);
-    if (reason !== null) return { url: written, reason };
+  const links = markdownLinks(content);
+  if (!links.ok) {
+    return {
+      url: links.unreadable,
+      reason:
+        'it cannot be read as the panel draws it; write the URL plainly, without character references',
+    };
+  }
+  for (const url of links.urls) {
+    const reason = contentUrlProblem(url, rule);
+    if (reason !== null) return { url, reason };
   }
   return null;
 }
