@@ -131,6 +131,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.sink.SinkProvider` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.sink.StreamSinks` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.sink.SinkConfig` | class | `wow-spi` |
+| `me.ahoo.wow.spi.snapshot.ReadConsistency` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotFill` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotRebuildStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotTable` | class | `wow-spi` |
