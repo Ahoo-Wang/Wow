@@ -59,11 +59,28 @@ export function urlPlaceholders(template: string): string[] {
 }
 
 /**
+ * Whether a path, resolved from the application's root, starts with `//`:
+ * `.` or `..` a value wrote (`encodeURIComponent` keeps them) can make
+ * `/.//host` of it, which a router that keeps a path as it is reads as a
+ * host.
+ */
+function resolvesToHost(url: string): boolean {
+  const value = url.trim();
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return false;
+  try {
+    return new URL(value, 'https://app.invalid/').pathname.startsWith('//');
+  } catch {
+    return true;
+  }
+}
+
+/**
  * A URL template with each `{{name}}` replaced by its value, encoded as one
  * component — a value never adds a path, a query or a scheme — and a name
  * with no value replaced by nothing. `null` when what comes out is not a
  * URL a board may open (`isSafeContentUrl`): only http, https, mailto and a
- * path inside the application.
+ * path inside the application, which dot segments never resolve to one
+ * starting with `//`.
  */
 export function fillUrl(
   template: string,
@@ -72,7 +89,7 @@ export function fillUrl(
   const url = template.replace(URL_PLACEHOLDER, (_match, name: string) =>
     encodeURIComponent(values[name] ?? ''),
   );
-  return isSafeContentUrl(url) ? url : null;
+  return isSafeContentUrl(url) && !resolvesToHost(url) ? url : null;
 }
 
 /** One dimension of a panel's view, as a press reads it: a field bucketed so. */

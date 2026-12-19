@@ -325,14 +325,6 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       'https:/{{region}}/evil.example',
       // A dot segment that resolves to a path starting with "//".
       '/.//evil.example/{{region}}',
-      // A value of "." or ".." makes the path start with "//".
-      '/{{region}}//evil.example',
-      '/x/{{region}}/..//evil.example',
-      // Fields filled apart: "." in one and nothing in the other.
-      '/{{region}}/{{nofield}}/evil.example',
-      '/{{a}}/{{b}}/evil.example',
-      // More fields than every fill of them is judged for.
-      '/{{a}}/{{b}}/{{c}}/{{d}}/{{e}}/{{f}}/{{g}}',
       // A value in the port is no URL at all.
       `${ALLOWED}:{{port}}/x`,
     ]) {
@@ -348,6 +340,13 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       '{{region}}',
       '/{{region}}/evil.example',
       '/r/{{a}}/{{b}}',
+      // What "." or ".." in a value does to the path, fillUrl judges at
+      // the press (test/dashboardClick.test.ts).
+      '/{{region}}//evil.example',
+      '/{{a}}/{{b}}/evil.example',
+      '/{{year}}/{{month}}/{{day}}',
+      '/{{region}}/{{city}}/orders',
+      '/r?a={{a}}&b={{b}}&c={{c}}&d={{d}}&e={{e}}&f={{f}}&g={{g}}',
     ]) {
       expect(await update({ click: { kind: 'url', url } })).toMatchObject({
         ok: true,
