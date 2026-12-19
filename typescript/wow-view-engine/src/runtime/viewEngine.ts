@@ -201,6 +201,10 @@ export class ViewEngine {
       prune: () => this.runtimes.prune(),
       holders: id => this.runtimes.holders(id),
       listed: id => this.summaries.get(id),
+      declared: id => {
+        const definition = this.definitions.get(id);
+        return definition ? systemInstances(definition) : [];
+      },
       maxDashboardPanels: this.limits.maxDashboardPanels,
       ledger: this.ledger,
     });
@@ -397,6 +401,21 @@ export class ViewEngine {
     options: ReadOptions = {},
   ): Promise<ViewPreferences> {
     return this.preferenceCache.read(definitionId, options);
+  }
+
+  /**
+   * The saved view `id` as a rename, a delete, a change of audience or an
+   * add to a board reads it: an open view's baseline, else what the last
+   * list read, else the store's answer — and a code-declared view as its
+   * definition declares it. It opens nothing and runs no query. A read that
+   * fails rejects with the store's error, and an id neither a definition
+   * declares nor the store holds is `NOT_FOUND`.
+   */
+  instance(
+    id: string,
+    options: ReadOptions = {},
+  ): Promise<ViewInstanceSummary> {
+    return this.writes.read(id, options);
   }
 
   /** Opens a saved view, or a code-declared one without touching the store. */

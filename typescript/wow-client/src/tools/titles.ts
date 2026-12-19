@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { visibleText } from './confirmationContent.js';
+import { visibleText } from '../dsl/toolContract.js';
 import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,

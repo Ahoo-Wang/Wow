@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 193 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 194 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -208,5 +208,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 193 — with its kind and the
 | `pagination` | function | Creates a Pagination object with the provided parameters. | — |
 | `projection` | function | Creates a `Projection` whose literal `include` paths stay narrow, so query factories and query clients narrow the returned records (`Projected`). | — |
 | `singleQuery` | function | Builds the body of a `single` query. | — |
+| `visibleText` | function | `text` as a confirmation prompt shows it: each character it would draw as nothing or out of its order spelled as its `\uXXXX` escape, so what the user reads is every character that is sent. | — |
 
 :::

@@ -18,12 +18,18 @@ import {
   type ViewAudience,
   type ViewDefinition,
   parseSystemInstanceId,
+  toSummary,
+  ViewStoreError,
   type ViewInstance,
   type ViewInstanceSummary,
   type ViewScope,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
-import type { InstancePermissions, ViewStore } from '../store/ViewStore.js';
+import type {
+  InstancePermissions,
+  ReadOptions,
+  ViewStore,
+} from '../store/ViewStore.js';
 import { requireReadable, requireTitle } from './commandChecks.js';
 import type { PermissionGuard } from './permissions.js';
 import type { ManagedViewRuntime } from './viewRuntimeTypes.js';
@@ -41,6 +47,8 @@ export interface InstanceWritesHost {
   holders(id: string): ManagedViewRuntime[];
   /** The instance as the last list read it. */
   listed(id: string): ViewInstanceSummary | undefined;
+  /** The views a definition declares in code; none for one not registered. */
+  declared(definitionId: string): ViewInstance[];
   maxDashboardPanels: number;
   ledger: WriteLedger;
 }
@@ -146,6 +154,43 @@ export class InstanceWrites {
   }
 
   /**
+   * The instance `id` as a write by id reads it (`ViewEngine.instance`): an
+   * open view's baseline, else the last list, else the store; a
+   * code-declared one as its definition declares it.
+   */
+  async read(
+    id: string,
+    options: ReadOptions = {},
+  ): Promise<ViewInstanceSummary> {
+    const declared = parseSystemInstanceId(id);
+    if (declared) {
+      const view = this.host
+        .declared(declared.definitionId)
+        .find(found => found.id === id);
+      if (!view) throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
+      return toSummary(view);
+    }
+    const { summary } = await this.found(id, options);
+    return 'config' in summary ? toSummary(summary) : { ...summary };
+  }
+
+  private async found(
+    id: string,
+    options: ReadOptions,
+  ): Promise<{
+    summary: ViewInstance | ViewInstanceSummary;
+    runtime: ManagedViewRuntime | undefined;
+  }> {
+    this.host.prune();
+    const [runtime] = this.host.holders(id);
+    const known = runtime?.getSnapshot().saved ?? this.host.listed(id);
+    return {
+      summary: known ?? (await this.host.store.get(id, options)),
+      runtime,
+    };
+  }
+
+  /**
    * What a command needs about an instance it was given only the id of: the
    * revision to write against, the definition whose list it belongs to, and
    * the open view it came through, from an open view, the last list, or the
@@ -165,10 +210,7 @@ export class InstanceWrites {
       throw new ViewCommandError(
         issue('view.system.read-only', [], { action }),
       );
-    this.host.prune();
-    const [runtime] = this.host.holders(id);
-    const known = runtime?.getSnapshot().saved ?? this.host.listed(id);
-    const summary = known ?? (await this.host.store.get(id));
+    const { summary, runtime } = await this.found(id, {});
     this.host.guard.requireInstance(summary, action);
     return {
       revision: summary.revision,

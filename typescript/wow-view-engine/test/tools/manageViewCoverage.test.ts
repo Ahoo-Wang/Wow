@@ -115,16 +115,15 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       reason: 'No ViewEngine is registered.',
     });
 
-    // Confirmation with non-string action and no active surface still returns a safe prompt
+    // A confirmation that cannot resolve what the call does says why
     const promptNoSurface = await manageNoEngine.confirmation?.(
       { action: 123 as unknown as string },
       callCtx(),
     );
-    expect(promptNoSurface?.title).toBe('Confirm view ');
-    expect(promptNoSurface?.lines).toContainEqual({
-      label: 'View',
-      value: 'View',
-    });
+    expect(promptNoSurface?.title).toBe('View action unavailable');
+    expect(promptNoSurface?.lines).toEqual([
+      { value: 'No ViewEngine is registered.' },
+    ]);
 
     const engine = createFixtureEngine();
     const registry = createViewToolRegistry();
@@ -173,7 +172,7 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       ),
     ).toEqual({ allowed: true });
 
-    // Confirmation with boardId alias (and without active surface) shows Dashboard and instanceId fallback
+    // add_to_dashboard reads the board and the view: ids that name no saved view are not shown as if they did
     const boardPrompt = await manage.confirmation?.(
       {
         action: 'add_to_dashboard',
@@ -182,16 +181,10 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       },
       callCtx(),
     );
-    expect(boardPrompt?.lines).toContainEqual({
-      label: 'View',
-      value: 'view-42',
-    });
-    expect(boardPrompt?.lines).toContainEqual({
-      label: 'Dashboard',
-      value: 'board-99',
-    });
+    expect(boardPrompt?.title).toBe('View action unavailable');
+    expect(boardPrompt?.lines[0]?.value).toContain('"board-99"');
 
-    // Empty boardId does not add a Dashboard line
+    // Empty boardId: the prompt says what is missing
     const emptyBoardPrompt = await manage.confirmation?.(
       {
         action: 'add_to_dashboard',
@@ -199,13 +192,9 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       },
       callCtx(),
     );
-    expect(
-      emptyBoardPrompt?.lines.some(line => line.label === 'Dashboard'),
-    ).toBe(false);
-    expect(emptyBoardPrompt?.lines).toContainEqual({
-      label: 'View',
-      value: 'View',
-    });
+    expect(emptyBoardPrompt?.lines).toEqual([
+      { value: 'add_to_dashboard requires dashboardId and instanceId.' },
+    ]);
   });
 
   it('enforces scope policies and create permissions across save, change_audience, and save_as', async () => {
@@ -440,8 +429,10 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       },
       now,
     });
+    const source = await engine.open('system:orders:all');
+    const v1 = await engine.saveAs(source, { title: 'V1', scope: 'personal' });
 
-    // 1. No active surface, no callId -> fallback key `${action}:default`, executes set_default with null instanceId
+    // 1. No active surface, no callId -> key bound to the effect, executes set_default with null instanceId
     await manage.confirmation?.(
       { action: 'set_default', definitionId: 'orders' },
       callCtx(),
@@ -457,16 +448,16 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       defaultInstanceId: null,
     });
 
-    // 2. Fallback key using instanceId when no active surface and no callId, and engine throws Error
+    // 2. Key bound to the effect when no active surface and no callId, and engine throws Error
     vi.spyOn(engine, 'rename').mockRejectedValueOnce(
       new Error('rename failed in store'),
     );
     await manage.confirmation?.(
-      { action: 'rename', instanceId: 'v-1', title: 'New Name' },
+      { action: 'rename', instanceId: v1.id, title: 'New Name' },
       callCtx(),
     );
     const errRes = (await manage.execute(
-      { action: 'rename', instanceId: 'v-1', title: 'New Name' },
+      { action: 'rename', instanceId: v1.id, title: 'New Name' },
       callCtx({ confirmedAt: now() }),
     )) as ToolJsonObject;
     expect(errRes).toMatchObject({
@@ -479,11 +470,11 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
     // 3. Engine throws non-Error value -> String(error)
     vi.spyOn(engine, 'rename').mockRejectedValueOnce('raw-failure');
     await manage.confirmation?.(
-      { action: 'rename', instanceId: 'v-2', title: 'New Name 2' },
+      { action: 'rename', instanceId: v1.id, title: 'New Name 2' },
       callCtx({ callId: 'c-non-err' }),
     );
     const nonErrRes = (await manage.execute(
-      { action: 'rename', instanceId: 'v-2', title: 'New Name 2' },
+      { action: 'rename', instanceId: v1.id, title: 'New Name 2' },
       callCtx({ callId: 'c-non-err', confirmedAt: now() }),
     )) as ToolJsonObject;
     expect(nonErrRes).toMatchObject({
@@ -503,8 +494,8 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       .spyOn(registry, 'getHostContext')
       .mockImplementation(() => {
         hostCalls += 1;
-        // Calls 1 & 2 happen in checkPolicyAndPermissions and captureState; call 3 is the execute lookup
-        return hostCalls <= 2 ? { engine } : {};
+        // Call 1 is the policy check; call 2 resolves what the call does
+        return hostCalls <= 1 ? { engine } : {};
       });
     const vanished = (await manage.execute(
       { action: 'set_default', definitionId: 'orders' },
@@ -950,9 +941,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     await expect(engine.rename(saved.id, 'Retry Title')).rejects.toThrow();
     expect(engine.pendingWrites().size).toBe(1);
 
+    const pendingId = () => [...engine.pendingWrites().keys()][0];
     const badRes = await executeManageAction(
       'resolve_conflict',
-      {},
+      { writeId: pendingId() },
       undefined,
       engine,
       signal,
@@ -963,7 +955,7 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
 
     const retryRes = await executeManageAction(
       'resolve_conflict',
-      { conflictResolution: 'retry' },
+      { conflictResolution: 'retry', writeId: pendingId() },
       undefined,
       engine,
       signal,
@@ -982,7 +974,7 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
 
     const abandonRes = await executeManageAction(
       'resolve_conflict',
-      { conflictResolution: 'abandon' },
+      { conflictResolution: 'abandon', writeId: pendingId() },
       undefined,
       engine,
       signal,
@@ -1001,7 +993,7 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
 
     const reloadRes = await executeManageAction(
       'resolve_conflict',
-      { conflictResolution: 'reload' },
+      { conflictResolution: 'reload', writeId: pendingId() },
       undefined,
       engine,
       signal,
@@ -1026,7 +1018,7 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
 
     const overwriteRes = await executeManageAction(
       'resolve_conflict',
-      { conflictResolution: 'overwrite' },
+      { conflictResolution: 'overwrite', writeId: pendingId() },
       undefined,
       engine,
       signal,

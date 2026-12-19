@@ -128,6 +128,29 @@ export interface ToolConfirmationLine {
 }
 
 /**
+ * Characters a prompt would draw as nothing or out of their order: controls,
+ * zero-width and bidirectional format characters, line and paragraph
+ * separators, the byte order mark.
+ */
+const HIDDEN =
+  // eslint-disable-next-line no-control-regex -- control characters are among what it finds
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/**
+ * `text` as a confirmation prompt shows it: each character it would draw as
+ * nothing or out of its order spelled as its `\uXXXX` escape, so what the
+ * user reads is every character that is sent. A write tool, of this package
+ * or another, passes through it every value a {@link ToolConfirmationLine}
+ * or a prompt's note shows that a model or a stored record wrote.
+ */
+export function visibleText(text: string): string {
+  return text.replace(
+    HIDDEN,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/**
  * Structured confirmation prompt presented to the user before running a write tool.
  */
 export interface ToolConfirmationPrompt {
