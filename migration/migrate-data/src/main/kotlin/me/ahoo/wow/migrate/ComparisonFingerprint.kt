@@ -48,7 +48,7 @@ internal object ComparisonFingerprint {
         tool: Path? = tool(),
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.text("source ${stores.source}")
+        digest.text("source ${stores.source.toSortedMap()}")
         digest.text("target ${stores.target}")
         digest.text("sample $sample")
         digest.text("zone ${zone.id}")

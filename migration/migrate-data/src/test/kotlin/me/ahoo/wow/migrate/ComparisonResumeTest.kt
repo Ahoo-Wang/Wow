@@ -183,7 +183,7 @@ class ComparisonResumeTest {
             fingerprint = ComparisonFingerprint.of(
                 config,
                 CompareOptions.ALL,
-                StoreIdentities("source", "target"),
+                StoreIdentities(mapOf("order_event_stream" to "source"), "target"),
                 ZoneId.of("UTC"),
                 tool = null,
             ),

@@ -289,7 +289,13 @@ class MongoNineXEventSourceTest {
     @Test
     fun `the identity is the store's under any address, and another for a copy that did not keep its UUIDs (#9850)`() {
         val identity = source.identity(listOf(order, cart))
-        identity.assert().hasSize(64).isEqualTo(source.identity(listOf(order, cart)))
+        // Each mapped collection's UUID as 32 hex digits, by its name.
+        identity.keys.assert().containsExactly(
+            "cart${MongoNineXEventSource.SUFFIX}",
+            "order${MongoNineXEventSource.SUFFIX}"
+        )
+        identity.values.forEach { it.assert().matches("[0-9a-f]{32}") }
+        identity.assert().isEqualTo(source.identity(listOf(order, cart)))
         // The same server under another address.
         val address = WowContainers.mongoUrl.let {
             if ("localhost" in it) it.replace("localhost", "127.0.0.1") else it.replace("127.0.0.1", "localhost")

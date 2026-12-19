@@ -19,8 +19,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -257,51 +255,57 @@ internal data class ImportCheckpoints(
 }
 
 /**
- * The stores a migration's checkpoints were made against (#9850): the 9.x [source], a hash of the MongoDB UUIDs of the
- * mapped aggregates' event stream collections ([NineXEventSource.identity]) and of the compensation's executions when
- * the configuration names them ([NineXCompensationSource.identity]), which a copy restored without them does not keep; and the
- * V10 [target], a random id written once into the target's checkpoint table ([CheckpointTable.identity]). Neither
- * depends on an address, so the same stores reached under another host name are the same.
+ * The stores a migration's checkpoints were made against (#9850): the 9.x [source], the MongoDB UUID of each of its
+ * collections the checkpoints were made from (the mapped aggregates' event stream collections, and the compensation's
+ * executions when the configuration names them), by collection name, which a copy restored without them does not keep;
+ * and the V10 [target], a random id written once into the target's checkpoint table ([CheckpointTable.identity]).
+ * Neither depends on an address, so the same stores reached under another host name are the same.
  */
-internal data class StoreIdentities(val source: String, val target: String) {
+internal data class StoreIdentities(val source: Map<String, String>, val target: String) {
     companion object {
-        /** One source identity of the event store's, [events], and the compensation's, [compensation]. */
-        fun combined(events: String, compensation: String): String {
-            val text = "$events\ncompensation=$compensation"
-            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            return HexFormat.of().formatHex(digest)
-        }
+        /** The identities of the collections [found] (null for one that does not exist) and of [target]. */
+        fun of(found: Map<String, String?>, target: String): StoreIdentities =
+            StoreIdentities(found.mapNotNull { (name, uuid) -> uuid?.let { name to it } }.toMap().toSortedMap(), target)
     }
 }
 
 /**
- * The checkpoints [inner] keeps, held to the stores of this run, [stores] (#9850): a run against other stores than
- * those they were made against would resume from progress that is not that store's (an import completed against
- * another target imports nothing and reports done). [admit] settles them once, before the run reads them:
+ * The checkpoints [inner] keeps, held to the stores of this run (#9850): the 9.x collections it [found], each with
+ * its UUID or null when it does not exist, and the V10 [target]. A run against other stores than those they were made
+ * against would resume from progress that is not that store's (an import completed against another target imports
+ * nothing and reports done). The checkpoints are another store's when their target differs, or when a collection they
+ * recorded that this run reads has another UUID or is gone; a collection this run reads that they do not record (a
+ * mapped aggregate's first stream, a compensation section or an aggregate added to the map) is recorded, and a recorded
+ * one this run does not read (an aggregate taken out of the map) is kept as recorded. [admit] settles them once, before
+ * the run reads them:
  *
  * - checkpoints that name no stores (an earlier version's, or none yet) are adopted, [report]ed when they hold
  *   progress, and record this run's;
- * - checkpoints made against other stores are refused, naming `--restart` and a new checkpoint, unless the run is a
- *   [restart]: then they start over, every entry dropped, recording this run's stores; and when the target differs,
- *   the [keys] the reservation import recorded are forgotten too, confirmed in another target than this run's (those
- *   of the same target, against another source, stay: the walk from the first brings them to this source).
+ * - checkpoints made against other stores are refused, naming the collections that differ, `--restart` and a new
+ *   checkpoint, unless the run is a [restart]: then they start over, every entry dropped, recording this run's stores;
+ *   and when the target differs, the [keys] the reservation import recorded are forgotten too, confirmed in another
+ *   target than this run's (those of the same target, against another source, stay: the walk from the first brings
+ *   them to this source).
  *
  * Every later read and write is refused too once the checkpoints name other stores: another run started them over
  * against its own meanwhile.
  */
 internal class StoreCheckedCheckpoints(
     private val inner: CheckpointRepository,
-    private val stores: StoreIdentities,
+    private val found: Map<String, String?>,
+    private val target: String,
     private val where: String,
     private val restart: Boolean,
     private val report: (String) -> Unit,
     private val keys: ImportedKeys? = null,
 ) : CheckpointRepository {
+    private val stores = StoreIdentities.of(found, target)
+
     suspend fun admit(): StoreCheckedCheckpoints = apply {
         // Forgotten before the checkpoints name this run's stores: a run stopped between the two finds them still
         // naming the other target, and forgets them again.
         val recorded = inner.load().stores
-        if (restart && recorded != null && recorded.target != stores.target) {
+        if (restart && recorded != null && recorded.target != target) {
             keys?.clear()
         }
         var adopted = false
@@ -309,25 +313,24 @@ internal class StoreCheckedCheckpoints(
         inner.update { stored ->
             adopted = false
             restartedFrom = null
-            when (stored.stores) {
-                stores -> stored
-                null -> stored.copy(stores = stores).also { adopted = stored != ImportCheckpoints.EMPTY }
-                else -> if (restart) {
-                    restartedFrom = stored.stores
+            val made = stored.stores
+            when {
+                made == null -> stored.copy(stores = stores).also { adopted = stored != ImportCheckpoints.EMPTY }
+                differences(made).isEmpty() -> stored.copy(stores = recording(made))
+                restart -> {
+                    restartedFrom = made
                     ImportCheckpoints.EMPTY.copy(stores = stores)
-                } else {
-                    throw refusal(stored.stores)
                 }
+                else -> throw refusal(made)
             }
         }
-        val restarted = restartedFrom != null
         if (adopted) {
             report(
                 "WARNING $where name no stores (an earlier version of the tool wrote them): they are taken as made " +
                     "against this run's 9.x source and V10 target, and record them from now on.",
             )
         }
-        if (restarted) {
+        if (restartedFrom != null) {
             report(
                 "$where were made against other stores: --restart starts them over against this run's, every " +
                     "command's progress dropped.",
@@ -342,28 +345,41 @@ internal class StoreCheckedCheckpoints(
     }
 
     override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
-        inner.update { stored -> change(checked(stored)).copy(stores = stores) }
+        inner.update { stored -> change(checked(stored)).copy(stores = stored.stores?.let(::recording) ?: stores) }
 
     private fun checked(checkpoints: ImportCheckpoints): ImportCheckpoints {
         val recorded = checkpoints.stores
-        if (recorded != null && recorded != stores) throw refusal(recorded)
+        if (recorded != null && differences(recorded).isNotEmpty()) throw refusal(recorded)
         return checkpoints
     }
 
-    private fun refusal(recorded: StoreIdentities): MigrationException {
-        val changed = listOfNotNull(
-            "the 9.x source (its mapped event collections or the compensation's)"
-                .takeIf { recorded.source != stores.source },
-            "the V10 target".takeIf { recorded.target != stores.target },
-        ).joinToString(" and ")
-        return MigrationException(
-            "$where were made against other stores than this run's: $changed differ (another database, a copy " +
-                "restored without its collections' UUIDs, or a mapped collection created or dropped since). " +
-                "Resuming from them would skip what this run's stores lack. Run the command with --restart (tail: " +
-                "import --restart) to start them over against this run's stores, every command's progress dropped, " +
-                "or name a new checkpoint.",
+    /** [recorded] with the collections this run found that it does not record yet, and none of its own changed. */
+    private fun recording(recorded: StoreIdentities): StoreIdentities =
+        recorded.copy(source = (stores.source + recorded.source).toSortedMap())
+
+    /** What of this run's stores differs from [recorded], each said as a message names it; none when they are its. */
+    private fun differences(recorded: StoreIdentities): List<String> {
+        val collections = recorded.source.mapNotNull { (name, uuid) ->
+            when {
+                name !in found -> null
+                found[name] == null -> "$name is gone"
+                found[name] != uuid -> "$name has another UUID"
+                else -> null
+            }
+        }
+        return listOfNotNull(
+            "the 9.x source (${collections.joinToString()})".takeIf { collections.isNotEmpty() },
+            "the V10 target".takeIf { recorded.target != target },
         )
     }
+
+    private fun refusal(recorded: StoreIdentities): MigrationException = MigrationException(
+        "$where were made against other stores than this run's: ${differences(recorded).joinToString(" and ")} " +
+            "differ (another database, a copy restored without its collections' UUIDs, or a recorded collection " +
+            "dropped and created again). Resuming from them would skip what this run's stores lack. Run the command " +
+            "with --restart (tail: import --restart) to start them over against this run's stores, every command's " +
+            "progress dropped, or name a new checkpoint.",
+    )
 }
 
 /**

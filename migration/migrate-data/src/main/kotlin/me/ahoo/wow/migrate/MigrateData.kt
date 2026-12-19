@@ -225,8 +225,7 @@ internal class MigrateData(
                 )
                 return repository
             }
-            val stores = StoreIdentities(source, target)
-            return StoreCheckedCheckpoints(repository, stores, where, restart, out::println, keys).admit()
+            return StoreCheckedCheckpoints(repository, source, target, where, restart, out::println, keys).admit()
         }
     }
 

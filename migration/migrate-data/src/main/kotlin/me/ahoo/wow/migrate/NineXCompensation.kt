@@ -158,8 +158,8 @@ internal data class NineXCompensationInventory(val unresolved: List<NineXFailure
 internal interface NineXCompensationSource {
     fun inventory(): NineXCompensationInventory
 
-    /** The store's identity, as [NineXEventSource.identity] (#9850): its executions' collection. */
-    fun identity(): String
+    /** The store's identity, as [NineXEventSource.identity] (#9850): its executions' collection's UUID, by its name. */
+    fun identity(): Map<String, String?>
 
     /** At most [limit] unresolved executions after the id [after] (from the first when null), in id order. */
     fun unresolved(after: String?, limit: Int): List<NineXExecutionFailed>
@@ -177,7 +177,7 @@ internal class MongoNineXCompensationSource(database: MongoDatabase) : NineXComp
     private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     private val collection get() = database.getCollection(COLLECTION)
 
-    override fun identity(): String =
+    override fun identity(): Map<String, String?> =
         MongoIdentities.of(database, setOf(COLLECTION), "the MongoDB database ${database.name}")
 
     override fun inventory(): NineXCompensationInventory {

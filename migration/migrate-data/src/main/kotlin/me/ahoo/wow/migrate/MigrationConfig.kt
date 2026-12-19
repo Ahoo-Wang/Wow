@@ -468,12 +468,14 @@ internal interface MigrationConnections : Closeable {
      * table, whichever keeps the checkpoints (#9850).
      */
     suspend fun storeIdentities(aggregates: Collection<NineXAggregate>): StoreIdentities =
-        StoreIdentities(sourceIdentity(aggregates), targetIdentity())
+        StoreIdentities.of(sourceIdentity(aggregates), targetIdentity())
 
-    /** The 9.x source's part of [storeIdentities]: the mapped event collections', and the compensation's. */
-    suspend fun sourceIdentity(aggregates: Collection<NineXAggregate>): String = blocking {
-        val events = source.identity(aggregates)
-        compensation?.let { StoreIdentities.combined(events, it.identity()) } ?: events
+    /**
+     * The 9.x source's part of [storeIdentities]: the UUID of each mapped event collection, and of the compensation's,
+     * by collection name, null for one that does not exist.
+     */
+    suspend fun sourceIdentity(aggregates: Collection<NineXAggregate>): Map<String, String?> = blocking {
+        source.identity(aggregates) + compensation?.identity().orEmpty()
     }
 
     /** The V10 target's part of [storeIdentities], read from or recorded in its checkpoint table. */

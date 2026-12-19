@@ -18,31 +18,24 @@ import com.mongodb.client.model.Filters
 import org.bson.Document
 import org.bson.types.Binary
 import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 
 /**
- * The identity of a 9.x MongoDB store by some of its collections (#9850): a SHA-256 of the name and the UUID of each
- * of [of]'s collections that exists, in name order. MongoDB gives a collection its UUID when it creates it, and a copy
- * keeps it only when restored with `--preserveUUID`, so the same database under any address is the same, and a copy
- * that did not keep them another. A UUID is hashed as its 16 bytes, however the client decodes it (a `UUID` with
+ * The identity of a 9.x MongoDB store by some of its collections (#9850): the UUID of each of [of]'s collections, as
+ * lowercase hex, by name, null for one that does not exist. MongoDB gives a collection its UUID when it creates it, and
+ * a copy keeps it only when restored with `--preserveUUID`, so the same database under any address is the same, and a
+ * copy that did not keep them another. A UUID is read as its 16 bytes, however the client decodes it (a `UUID` with
  * `uuidRepresentation=standard`, a `Binary` without). A collection without one (MongoDB before 3.6) refuses the run:
  * an identity the tool cannot read cannot tell one store from another, and running unchecked is what it guards against.
  */
 internal object MongoIdentities {
-    fun of(database: MongoDatabase, names: Set<String>, store: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val unidentified = ArrayList<String>()
-        database.listCollections()
+    fun of(database: MongoDatabase, names: Set<String>, store: String): Map<String, String?> {
+        val found = database.listCollections()
             .filter(Filters.and(Filters.`in`("name", names), Filters.eq("type", "collection")))
             .into(ArrayList())
-            .map { it.getString("name") to bytesOf(it.get("info", Document::class.java)?.get("uuid")) }
-            .sortedBy { it.first }
-            .forEach { (name, uuid) ->
-                if (uuid == null) unidentified += name
-                digest.update("$name=${uuid?.let(HexFormat.of()::formatHex)}\n".toByteArray(Charsets.UTF_8))
-            }
+            .associate { it.getString("name") to bytesOf(it.get("info", Document::class.java)?.get("uuid")) }
+        val unidentified = found.filterValues { it == null }.keys.sorted()
         if (unidentified.isNotEmpty()) {
             throw MigrationException(
                 "The 9.x collections ${unidentified.joinToString()} of $store carry no UUID (MongoDB gives every " +
@@ -50,7 +43,7 @@ internal object MongoIdentities {
                     "does not run against it.",
             )
         }
-        return HexFormat.of().formatHex(digest.digest())
+        return names.sorted().associateWith { name -> found[name]?.let(HexFormat.of()::formatHex) }
     }
 
     private fun bytesOf(value: Any?): ByteArray? = when (value) {

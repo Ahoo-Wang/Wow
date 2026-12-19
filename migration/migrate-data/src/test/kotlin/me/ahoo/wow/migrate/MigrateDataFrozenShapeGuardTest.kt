@@ -305,7 +305,13 @@ class MigrateDataFrozenShapeGuardTest {
         ),
         coverage = linkedMapOf("shop.order" to CoverageCheckpoint(checkedTo = 1_760_950_500_000L)),
         // #9850: the stores the checkpoints were made against.
-        stores = StoreIdentities(source = "9f2c-source-collections-hash", target = "7d1e-target-id"),
+        stores = StoreIdentities(
+            source = mapOf(
+                "execution_failed" to "5b7e0c1a9d2f4e3b8a6c1d0e9f8a7b6c",
+                "order_event_stream" to "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+            ),
+            target = "7d1e-target-id",
+        ),
     )
 
     private fun sampleAggregateCheckpoint(): AggregateCheckpoint = AggregateCheckpoint(

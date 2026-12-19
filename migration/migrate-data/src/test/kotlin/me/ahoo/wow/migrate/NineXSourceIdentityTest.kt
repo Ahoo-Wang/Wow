@@ -68,6 +68,14 @@ class NineXSourceIdentityTest {
         ).identity(aggregates).assert().isEqualTo(identity)
     }
 
+    @Test
+    fun `each mapped collection is named with its UUID, one not created yet with none`() {
+        val order = UUID.randomUUID()
+        sourceOf(collection("order_event_stream", order)).identity(aggregates).assert().isEqualTo(
+            mapOf("cart_event_stream" to null, "order_event_stream" to order.toString().replace("-", "")),
+        )
+    }
+
     private fun bytesOf(uuid: UUID): ByteArray =
         ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
 

@@ -25,10 +25,19 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         streams += stream
     }
 
-    /** The store's identity: another stands for another store, or a copy restored without its collections' UUIDs. */
-    var identity: String = "nine-x-source"
+    /**
+     * The UUID of each event stream collection by its name, `uuid-<name>` unless set here; another stands for another
+     * store, or a copy restored without its collections' UUIDs. One in [absent] does not exist.
+     */
+    val uuids: MutableMap<String, String> = mutableMapOf()
 
-    override fun identity(aggregates: Collection<NineXAggregate>): String = identity
+    /** The collections that do not exist, by name. */
+    val absent: MutableSet<String> = mutableSetOf()
+
+    override fun identity(aggregates: Collection<NineXAggregate>): Map<String, String?> =
+        aggregates.map { "${it.name}_event_stream" }.associateWith { name ->
+            if (name in absent) null else uuids[name] ?: "uuid-$name"
+        }
 
     override fun inventory(): List<NineXInventory> = streams.groupBy { it.aggregate }.map { (aggregate, held) ->
         NineXInventory(

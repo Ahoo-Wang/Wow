@@ -14,6 +14,8 @@
 package me.ahoo.wow.migrate
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,6 +31,24 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
 
     private fun stored(): ImportCheckpoints = ImportCheckpoints.read(Files.readString(file), "the test's checkpoints")
 
+    /** The checkpoints as an earlier version of the tool wrote them: without `stores`. */
+    private fun withoutStores() {
+        val tree = WowJson.mapper.readTree(Files.readString(file)) as tools.jackson.databind.node.ObjectNode
+        tree.remove("stores")
+        Files.writeString(file, WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree))
+    }
+
+    /** The example's map without the aggregate mapped from [from]. */
+    private fun mapWithout(from: String): String {
+        val map = WowJson.mapper.readTree(NineXExample.MAP_TEXT) as tools.jackson.databind.node.ObjectNode
+        val aggregates = map.get("aggregates") as tools.jackson.databind.node.ArrayNode
+        aggregates.remove(aggregates.indexOfFirst { it.get("from").asString() == from })
+        // Another V10 store takes it, as a map that names it not yet says.
+        (map.get("excluded") as? tools.jackson.databind.node.ArrayNode ?: map.putArray("excluded"))
+            .addObject().put("aggregate", from).put("reason", "Not migrated yet")
+        return WowJson.mapper.writeValueAsString(map)
+    }
+
     /** What the run prints from here on: a step's own lines, apart from an earlier run's. */
     private fun printedSince(start: Int): String = printed.substring(start)
 
@@ -37,7 +57,8 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         val config = config().toString()
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         val first = stored().stores!!
-        first.assert().isEqualTo(StoreIdentities(source.identity, checkpointTable.recordedIdentity!!))
+        first.source.assert().containsEntry(ORDER_EVENTS, "uuid-$ORDER_EVENTS")
+        first.target.assert().isEqualTo(checkpointTable.recordedIdentity)
         // Another target: its checkpoint table records an id of its own.
         checkpointTable.recordedIdentity = null
         var start = printed.length
@@ -63,7 +84,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         val config = config().toString()
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         val before = stored()
-        source.identity = "a copy restored without --preserveUUID"
+        source.uuids[ORDER_EVENTS] = "a copy restored without --preserveUUID"
         val commands = listOf(
             listOf("tail", "--once"),
             listOf("compare"),
@@ -76,7 +97,9 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
             run(command.first(), "--config", config, *command.drop(1).toTypedArray())
                 .assert().describedAs(command.joinToString(" ")).isEqualTo(MigrateData.FAILED)
             printedSince(start).assert().describedAs(command.joinToString(" "))
-                .contains("were made against other stores than this run's: the 9.x source (its mapped event")
+                .contains(
+                    "were made against other stores than this run's: the 9.x source ($ORDER_EVENTS has another UUID) differ"
+                )
                 .doesNotContain("the V10 target")
         }
         stored().assert().isEqualTo(before)
@@ -104,7 +127,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         val config = config().toString()
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         // As an earlier version of the tool wrote them.
-        Files.writeString(file, Files.readString(file).replace(Regex(""",\s*"stores"\s*:\s*\{[^}]*}"""), ""))
+        withoutStores()
         stored().stores.assert().isNull()
         val start = printed.length
         run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
@@ -112,7 +135,8 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
             "WARNING The checkpoints in $file name no stores (an earlier version of the tool wrote them): they are " +
                 "taken as made against this run's 9.x source and V10 target, and record them from now on.",
         )
-        stored().stores.assert().isEqualTo(StoreIdentities(source.identity, checkpointTable.recordedIdentity!!))
+        stored().stores!!.source.assert().containsEntry(ORDER_EVENTS, "uuid-$ORDER_EVENTS")
+        stored().stores!!.target.assert().isEqualTo(checkpointTable.recordedIdentity)
         stored().of(order)!!.completed.assert().isTrue()
         // Once recorded, a run against them warns no more.
         val again = printed.length
@@ -124,7 +148,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
     fun `checkpoints kept in the target are held to the stores too`() {
         val config = config(checkpoint = "target:example").toString()
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
-        source.identity = "another 9.x database"
+        source.uuids[ORDER_EVENTS] = "another 9.x database"
         val start = printed.length
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         printedSince(start).assert()
@@ -135,10 +159,10 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
     fun `a run started over against other stores meanwhile should stop at its next read`(): Unit =
         kotlinx.coroutines.runBlocking {
             val inner = InMemoryCheckpointRepository()
-            val mine = StoreIdentities("source", "target")
-            val checked = StoreCheckedCheckpoints(inner, mine, "The checkpoints", restart = false, report = {}).admit()
+            val mine = StoreIdentities(mapOf(ORDER_EVENTS to "source"), "target")
+            val checked = StoreCheckedCheckpoints(inner, mine.source, mine.target, "The checkpoints", false, {}).admit()
             checked.load().stores.assert().isEqualTo(mine)
-            inner.save(ImportCheckpoints.EMPTY.copy(stores = StoreIdentities("source", "another target")))
+            inner.save(ImportCheckpoints.EMPTY.copy(stores = mine.copy(target = "another target")))
             org.junit.jupiter.api.assertThrows<MigrationException> { checked.load() }
             org.junit.jupiter.api.assertThrows<MigrationException> { checked.update { it } }
                 .message.assert().contains("the V10 target differ")
@@ -157,16 +181,16 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
                 ownerTenantId = "t1",
                 ownerId = "ord-1",
             )
-            val made = StoreIdentities("source", "target")
+            val made = StoreIdentities(mapOf(ORDER_EVENTS to "source"), "target")
             suspend fun restarted(stores: StoreIdentities): List<ImportedKey> {
                 val keys = InMemoryImportedKeys().also { it.add(listOf(key)) }
                 val inner = InMemoryCheckpointRepository(ImportCheckpoints.EMPTY.copy(stores = made))
-                StoreCheckedCheckpoints(inner, stores, "The checkpoints", restart = true, report = {}, keys = keys)
+                StoreCheckedCheckpoints(inner, stores.source, stores.target, "The checkpoints", true, {}, keys)
                     .admit().load().stores.assert().isEqualTo(stores)
                 return keys.all
             }
             restarted(made.copy(target = "another target")).assert().isEmpty()
-            restarted(made.copy(source = "another source")).assert().containsExactly(key)
+            restarted(made.copy(source = mapOf(ORDER_EVENTS to "another source"))).assert().containsExactly(key)
             restarted(made).assert().containsExactly(key)
         }
 
@@ -179,7 +203,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         val with = connections.storeIdentities(aggregates)
         with.source.assert().isNotEqualTo(without.source)
         with.target.assert().isEqualTo(without.target)
-        compensation.identity = "another compensation database"
+        compensation.uuid = "another compensation database"
         connections.storeIdentities(aggregates).source.assert().isNotEqualTo(with.source)
     }
 
@@ -194,7 +218,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         // A checkpoint an earlier version wrote, its target's table not created: the resume goes on as on main.
         checkpointTable.identityRefusal = null
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
-        Files.writeString(file, Files.readString(file).replace(Regex(""",\s*"stores"\s*:\s*\{[^}]*}"""), ""))
+        withoutStores()
         checkpointTable.identityRefusal = refusal
         val start = printed.length
         run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
@@ -204,5 +228,51 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         )
         stored().stores.assert().isNull()
         stored().of(order)!!.tailedAt.assert().isNotNull()
+    }
+
+    @Test
+    fun `the source growing should go on and be recorded, a recorded collection changed or gone be refused`() {
+        val config = config().toString()
+        // A mapped aggregate's first stream: its collection does not exist yet when the import starts.
+        source.absent += CART_EVENTS
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.keys.assert().contains(ORDER_EVENTS).doesNotContain(CART_EVENTS)
+        source.absent -= CART_EVENTS
+        run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.assert().containsEntry(CART_EVENTS, "uuid-$CART_EVENTS")
+        // A compensation section added to the configuration: its collection is recorded too.
+        nineXCompensation = InMemoryNineXCompensationSource()
+        run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.assert().containsEntry("execution_failed", "uuid-execution_failed")
+        val grown = stored().stores
+        // A recorded collection with another UUID, or gone, is another store.
+        source.uuids[CART_EVENTS] = "dropped and created again"
+        var start = printed.length
+        run("tail", "--config", config, "--once").assert().isEqualTo(MigrateData.FAILED)
+        printedSince(start).assert().contains("the 9.x source ($CART_EVENTS has another UUID) differ")
+        source.uuids -= CART_EVENTS
+        source.absent += ORDER_EVENTS
+        start = printed.length
+        run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
+        printedSince(start).assert().contains("the 9.x source ($ORDER_EVENTS is gone) differ")
+        stored().stores.assert().isEqualTo(grown)
+    }
+
+    @Test
+    fun `an aggregate added to the map should go on and be recorded, one taken out keep its record`() {
+        run("import", "--config", config(map = mapWithout("example-service.cart")).toString())
+            .assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.keys.assert().doesNotContain(CART_EVENTS)
+        run("import", "--config", config().toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.assert().containsEntry(CART_EVENTS, "uuid-$CART_EVENTS")
+        // Out of the map again, its collection is not read, and its record stays.
+        run("import", "--config", config(map = mapWithout("example-service.cart")).toString())
+            .assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.assert().containsEntry(CART_EVENTS, "uuid-$CART_EVENTS")
+    }
+
+    private companion object {
+        const val ORDER_EVENTS = "order_event_stream"
+        const val CART_EVENTS = "cart_event_stream"
     }
 }
