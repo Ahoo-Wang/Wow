@@ -106,6 +106,7 @@ function buildActionConfirmationPrompt(
     moveToLane: plan.moveToLane,
     ...(plan.lane !== undefined ? { lane: plan.lane } : {}),
     ...(plan.choice !== undefined ? { choice: plan.choice } : {}),
+    ...(plan.question !== undefined ? { question: plan.question } : {}),
     hasForm: plan.hasForm,
     tone: plan.tone,
   });

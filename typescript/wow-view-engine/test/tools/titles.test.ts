@@ -529,7 +529,7 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       { label: '操作', value: '审批通过 (approve)' },
       { label: '视图', value: 'orders' },
       { label: '位置', value: '批量' },
-      { label: '记录', value: '共 6 条（o1, o2, o3, o4, o5 等）' },
+      { label: '记录', value: '6 条（o1, o2, o3, o4, o5, o6）' },
     ]);
 
     // Kanban move action (<= 5 rows + Target Lane)

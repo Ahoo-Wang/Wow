@@ -373,6 +373,8 @@ export function buildViewActionConfirmationPrompt(
       readonly value: string | number;
       readonly label: string;
     };
+    /** The question the declared action asks before it runs. */
+    readonly question?: { readonly title: string; readonly body?: string };
     readonly hasForm: boolean;
     readonly tone: 'default' | 'danger';
   },
@@ -381,28 +383,32 @@ export function buildViewActionConfirmationPrompt(
   const lines: ToolConfirmationLine[] = [
     {
       label: isZh ? '操作' : 'Action',
-      value: `${input.label} (${input.actionId})`,
+      value: `${visibleText(input.label)} (${visibleText(input.actionId)})`,
     },
-    { label: isZh ? '视图' : 'View', value: input.definitionId },
+    { label: isZh ? '视图' : 'View', value: visibleText(input.definitionId) },
     {
       label: isZh ? '位置' : 'Placement',
       value: isZh ? ZH_CN_ACTION_PLACES[input.place] : input.place,
     },
   ];
   if (input.rowKeys.length > 0) {
-    const preview = input.rowKeys
-      .slice(0, 5)
-      .map(key => String(key))
-      .join(', ');
+    // Every key, never a preview: the run is on each of them, and their
+    // count is held to the policy's maxBulkCount.
+    const keys = input.rowKeys.map(key => visibleText(String(key))).join(', ');
     lines.push({
       label: isZh ? '记录' : 'Rows',
       value: isZh
-        ? input.rowKeys.length > 5
-          ? `共 ${input.rowKeys.length} 条（${preview} 等）`
-          : `${input.rowKeys.length} 条（${preview}）`
-        : input.rowKeys.length > 5
-          ? `${input.rowKeys.length} rows (${preview}, …)`
-          : `${input.rowKeys.length} (${preview})`,
+        ? `${input.rowKeys.length} 条（${keys}）`
+        : `${input.rowKeys.length} (${keys})`,
+    });
+  }
+  if (input.question !== undefined) {
+    lines.push({
+      label: isZh ? '操作的确认' : 'It asks',
+      value:
+        input.question.body === undefined
+          ? visibleText(input.question.title)
+          : `${visibleText(input.question.title)} ${visibleText(input.question.body)}`,
     });
   }
   if (input.choice !== undefined) {

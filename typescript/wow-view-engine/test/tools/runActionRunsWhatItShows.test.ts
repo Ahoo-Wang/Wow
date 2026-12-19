@@ -40,6 +40,13 @@ import { ordersDefinition } from '../fixtures.js';
 const ROWS = [
   { id: 'o1', warehouse: 'CN', status: 'NEW', stage: 1, amount: 100 },
   { id: 'o2', warehouse: 'US', status: 'NEW', stage: 1, amount: 200 },
+  ...['o3', 'o4', 'o5', 'o6', 'o\u200b7'].map(id => ({
+    id,
+    warehouse: 'CN',
+    status: 'NEW',
+    stage: 1,
+    amount: 300,
+  })),
 ];
 
 /** Orders whose status and stage are fields of options: a kanban's lanes. */
@@ -379,5 +386,52 @@ describe('view_run_action runs only on records loaded on screen, each once', () 
     await t.ask(args);
     expect((await t.run(args)).code).toBe('not_found');
     expect(runAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('view_run_action shows everything the run depends on', () => {
+  it('lists every record, each key with its hidden characters spelled out', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'approve',
+          label: 'Approve',
+          on: ['bulk'],
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['approve'],
+    );
+    const keys = ['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o\u200b7'];
+    const text = promptText(
+      await t.ask({ actionId: 'approve', place: 'bulk', rowKeys: keys }),
+    );
+    for (const key of ['o1', 'o2', 'o3', 'o4', 'o5', 'o6']) {
+      expect(text).toContain(key);
+    }
+    expect(text).not.toContain('o\u200b7');
+    // Spelled `\\u200b` in the prompt, which JSON writes with its backslash doubled.
+    expect(text).toContain('o\\\\u200b7');
+  });
+
+  it('shows the question the action asks before it runs', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'ship',
+          label: 'Ship',
+          on: ['row'],
+          confirm: {
+            title: 'Ship this order?',
+            body: 'It leaves the warehouse today.',
+          },
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['ship'],
+    );
+    const text = promptText(await t.ask({ actionId: 'ship', rowKeys: ['o1'] }));
+    expect(text).toContain('Ship this order?');
+    expect(text).toContain('It leaves the warehouse today.');
   });
 });

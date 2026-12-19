@@ -600,9 +600,11 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
       },
       callCtx({ callId: 'c-prov-1' }),
     )) as ToolConfirmationPrompt;
-    expect(
-      prompt6.lines.some(l => l.label === 'Rows' && l.value.includes('…')),
-    ).toBe(true);
+    // Every key, never a preview.
+    expect(prompt6.lines).toContainEqual({
+      label: 'Rows',
+      value: '6 (r1, r2, r3, r4, r5, r6)',
+    });
 
     clock += 10;
     const openedFormRes = (await runTool.execute(

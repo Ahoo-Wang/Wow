@@ -33,6 +33,7 @@ import type {
   WorkbenchActionPlace,
 } from './types.js';
 import {
+  askedBy,
   chooseLane,
   chooseOption,
   parsePlace,
@@ -74,6 +75,8 @@ export interface ResolvedActionPlan {
   readonly choice?: ChosenOption;
   /** A kanban move's lane: the option of its field it moves to. */
   readonly lane?: ChosenLane;
+  /** The question the declared action asks before it runs, said. */
+  readonly question?: { readonly title: string; readonly body?: string };
   /** What the action runs with, and `available` is asked with. */
   readonly input: ActionInput;
   readonly declaredAction?: RecordAction;
@@ -340,6 +343,7 @@ function evaluateDeclaredActionPlan(params: {
       ...(moveToLane !== undefined ? { moveToLane } : {}),
       ...(chosen !== undefined ? { choice: chosen } : {}),
       ...(lane !== undefined ? { lane } : {}),
+      ...askedBy(declaredAction, input, resolver),
       input,
       declaredAction,
       rowByKey,

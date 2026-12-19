@@ -14,7 +14,12 @@
 import type { WowToolErrorCode } from '@ahoo-wang/wow-client/dsl';
 import type { FieldOption, RecordKey, TextResolver } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
-import { choiceOf, type RecordAction } from '../runtime/actions.js';
+import {
+  choiceOf,
+  confirmOf,
+  type ActionInput,
+  type RecordAction,
+} from '../runtime/actions.js';
 import type { WorkbenchActionPlace } from './types.js';
 import { formatBoundedList, formatUnknownArg, resolveText } from './text.js';
 
@@ -179,4 +184,18 @@ export function rowKeysProblem(
     message: `Row(s) ${formatBoundedList(unloaded.map(key => `"${String(key)}"`))} are not currently loaded on screen.`,
     hint: 'Filter or paginate the view via view_query so the target rows are loaded on screen, then retry.',
   };
+}
+
+/** The question `action` asks with `input`, in words, as a plan's field. */
+export function askedBy(
+  action: RecordAction,
+  input: ActionInput,
+  resolver: TextResolver,
+): { question?: { title: string; body?: string } } {
+  const asked = confirmOf(action, input);
+  if (!asked) return {};
+  const title = resolveText(asked.title, resolver);
+  return asked.body === undefined
+    ? { question: { title } }
+    : { question: { title, body: resolveText(asked.body, resolver) } };
 }
