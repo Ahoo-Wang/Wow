@@ -291,6 +291,12 @@ class PartitionOwnership internal constructor(
     /** The routes as last read from the lease store. */
     val routes: RouteTable get() = peerRoutes.routes
 
+    /** The assignment [nextOwner] reads, once per member set. */
+    private val assignments = HrwAssignments(partitions)
+
+    /** The assignment [assignedOwner] reads, once per member set. */
+    private val namedAssignments = HrwAssignments(partitions)
+
     /**
      * Reads the owners into [routes], beside the members the membership read last; a change of the members wakes the
      * reconciler. Once the node stepped out ([stepOut]), the membership reads no members for it, so it reads them here.
@@ -520,18 +526,42 @@ class PartitionOwnership internal constructor(
 
     /**
      * Where a command for [partition] goes when this node does not accept it: the next owner while this node hands
-     * it off (HRW among the other members), otherwise the owner of its live lease. Null when that is unknown or
-     * stale, or would be this node: the command then runs locally.
+     * it off ([nextOwner]), otherwise the owner of its live lease. Null when that is unknown or stale, or would be
+     * this node: the command then runs locally.
      */
     fun forwardTarget(partition: Int): Member? {
         val routes = routes
         val owner = if (gates[partition]?.starting == false) {
-            val others = routes.members.filter { it.node != node }
-            Hrw.owner(partition, others.map { it.node }, partitions)?.let { next -> others.first { it.node == next } }
+            nextOwner(partition, routes)
         } else {
             routes.owners[partition]
         }
         return owner?.takeIf { it.node != node }
+    }
+
+    /**
+     * The owner of [partition], which this node holds and does not accept, under the members [routes] name: the
+     * assignment of them all, this node among them while its record lists the group, as its reconcile counts it (a
+     * member joined, and took the partition), and left out once it does not (it leaves, steps out, or is fenced). The
+     * assignment is a bounded-load one: the other members' alone would name another owner for some partitions (#9762).
+     * Should it name this node, the gate is closed for another reason than a hand-off, and the live lease's owner is
+     * the one.
+     */
+    private fun nextOwner(partition: Int, routes: RouteTable): Member? {
+        val nodes = routes.members.mapTo(HashSet()) { it.node }
+        if (membership.lists(group)) nodes += node else nodes -= node
+        val next = assignments.ownerOf(partition, nodes) ?: return null
+        return if (next == node) routes.owners[partition] else routes.members.firstOrNull { it.node == next }
+    }
+
+    /**
+     * The member HRW assigns [partition] to among the members [routes] name, as they are named; null when none is, or
+     * when it is this node.
+     */
+    internal fun assignedOwner(partition: Int): Member? {
+        val members = routes.members
+        val owner = namedAssignments.ownerOf(partition, members.mapTo(HashSet()) { it.node }) ?: return null
+        return members.firstOrNull { it.node == owner && it.node != node }
     }
 
     /** Compares the partitions held with the HRW target once, handing off and acquiring what differs. */
