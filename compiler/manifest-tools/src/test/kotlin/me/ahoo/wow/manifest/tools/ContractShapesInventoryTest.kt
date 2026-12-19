@@ -56,6 +56,7 @@ class ContractShapesInventoryTest {
         Shape.ENUM to listOf(CsEnum::class.java),
         Shape.CONTAINER to listOf(
             CsContainer::class.java,
+            CsPrimitiveArrays::class.java,
             CsIndexedList::class.java,
             CsIterableAndStrings::class.java,
             CsTags::class.java,

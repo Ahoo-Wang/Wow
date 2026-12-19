@@ -265,6 +265,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             checkMapKey = checkMapKey,
         )
         return when {
+            // One element written alone is no array: no schema of one describes it.
+            !type.isMapLikeType && lookups.unwrapsSingle(serializer, property) ->
+                Node.Unknown(type, serializer.javaClass.name, "an array written unwrapped when it holds one element")
             type.isMapLikeType -> Node.Map(
                 type,
                 keyOf(type.keyType),
