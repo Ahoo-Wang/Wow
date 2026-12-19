@@ -224,14 +224,24 @@ internal class ProcessorHandling(
 
     /**
      * [commit] as a node hands it to one handler: its state decoded from its JSON on the handler's first read
-     * (`SubscriptionBindings.stateEventOf`), so each handler reads a copy of its own, without what the JSON does not
-     * keep (`@JsonIgnore`, a computed field). The model of a given aggregate decodes it, as a node's view is decoded;
-     * a state no given model is of is decoded as its class.
+     * (`SubscriptionBindings.stateEventOf`), and its events decoded from their JSON (#9863), so each handler reads a
+     * copy of its own, without what the JSON does not keep (`@JsonIgnore`, a computed field, a number's own class in a
+     * map). The model of a given aggregate decodes them, as a node decodes the log's records; a state or an event no
+     * given model is of is decoded as its class.
      */
     private fun ownCopy(commit: StateEvent<*>): StateEvent<*> {
         val state = commit.state ?: return commit
         val model = models().firstOrNull { it.type == commit.ref.type && it.stateType.isInstance(state) }
         val text = codec.stateText(state)
+        val events = commit.events.map { event ->
+            // An event the spec gives that its aggregate's model does not declare is decoded as its class.
+            val declaring = model?.takeIf { runCatching { it.eventType(event.javaClass) }.isSuccess }
+            if (declaring != null) {
+                codec.decode(declaring, codec.encode(declaring, event))
+            } else {
+                WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(event), event.javaClass)
+            }
+        }
         return StateEvent.deferred(
             commit.ref,
             commit.version,
@@ -239,7 +249,7 @@ internal class ProcessorHandling(
             commit.requestId,
             commit.commandType,
             commit.commitTime,
-            commit.events,
+            events,
             commit.scope,
             commit.causation,
             commit.headers,

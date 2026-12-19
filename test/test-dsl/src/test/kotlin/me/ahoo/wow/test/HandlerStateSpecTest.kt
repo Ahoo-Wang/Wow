@@ -36,6 +36,12 @@ class HandlerStateSpecTest {
     data class Paid(val amount: Int)
     data class CreateShipment(val orderId: String)
 
+    /** An event with what its JSON does not keep: a note set in memory only. */
+    class Noted(val total: Int) {
+        @get:JsonIgnore
+        var note: String = ""
+    }
+
     class Order(val id: String) {
         var total = 0
         var paid = 0
@@ -52,6 +58,7 @@ class HandlerStateSpecTest {
             unshipped = it.total
         }
         evolve<Paid> { paid += it.amount }
+        evolve<Noted> { }
     }
 
     private val shipment = AggregateType("logistics", "shipment")
@@ -75,6 +82,25 @@ class HandlerStateSpecTest {
             val codec = EventCodec()
             codec.decodeState(orderModel, codec.stateText(order.state)).unshipped.assert().isEqualTo(0)
             whenEvent(Paid(1)) { expectNoCommand() }
+        }
+    }
+
+    @Test
+    fun `a handler should read the events decoded from their JSON, without what the JSON does not keep (#9863)`() {
+        // As a node hands each handler the events decoded from the log's records.
+        val noting = ProcessorBinding.saga(
+            "NotingSaga",
+            "onOrder",
+            Order::class.java,
+            derives = listOf(CreateShipment::class.java),
+        ) { event: StateEvent<Order>, _ ->
+            val target = shipment.ref(event.ref.tenantId, "shipment-1")
+            event.events.filterIsInstance<Noted>().filter { it.note.isNotEmpty() }
+                .map { CommandRequest.to(target, CreateShipment(it.note)) }
+        }
+        sagaSpec(listOf(noting)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(Noted(1).apply { note = "kept in memory" }) { expectNoCommand() }
         }
     }
 
