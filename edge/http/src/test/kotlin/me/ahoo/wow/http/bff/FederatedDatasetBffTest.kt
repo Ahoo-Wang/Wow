@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.internal.withRefusingPort
@@ -28,11 +30,13 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
 import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyAndAwait
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
+import tools.jackson.databind.JsonNode
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -560,5 +564,102 @@ class FederatedDatasetBffTest {
                 .blockFirst()
             firstEvent.assert().isNotNull()
         }
+    }
+
+    /** An upstream whose directory answers [status]: a problem (or plain text unless [problem]), or [datasets]. */
+    private fun directory(
+        status: Int,
+        problem: Boolean = true,
+        authenticate: String? = null,
+        datasets: String = "[]",
+    ) = coRouter {
+        GET("/wow/dataset") {
+            if (status == 200) {
+                ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
+                    .bodyValueAndAwait("""{"datasets":$datasets}""")
+            } else {
+                val body = if (problem) """{"status":$status,"title":"Refused","code":"up.$status"}""" else "no"
+                ServerResponse.status(status)
+                    .contentType(if (problem) MediaType.APPLICATION_PROBLEM_JSON else MediaType.TEXT_PLAIN)
+                    .headers { headers -> authenticate?.let { headers.set(HttpHeaders.WWW_AUTHENTICATE, it) } }
+                    .bodyValueAndAwait(body)
+            }
+        }
+    }
+
+    /** The BFF's directory over [routes], one upstream each: its status, headers and body as JSON. */
+    private fun listed(vararg routes: RouterFunction<ServerResponse>): Triple<Int, HttpHeaders, JsonNode> {
+        val servers = routes.map { InternalServer(it) }
+        try {
+            val upstreams = servers.withIndex().associate { (i, server) ->
+                "u$i" to URI.create("http://${server.address}")
+            }
+            val options = FederatedDatasetBffOptions(upstreams)
+            val result = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
+                .get().uri("/wow/dataset").header("Authorization", "Bearer expired").exchange()
+                .expectBody(String::class.java).returnResult()
+            val body = WowJson.mapper.readTree(result.responseBody.orEmpty())
+            return Triple(result.status.value(), result.responseHeaders, body)
+        } finally {
+            servers.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun `a directory every upstream refused should answer the refusal, never an empty 200 (#9800)`() {
+        // Every upstream 401: the first one's problem relayed, with its WWW-Authenticate; no ETag.
+        listed(directory(401, authenticate = "Bearer realm=\"wow\""), directory(401, problem = false))
+            .let { (status, headers, body) ->
+                status.assert().isEqualTo(401)
+                headers.contentType.toString().assert().startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                headers.getFirst(HttpHeaders.WWW_AUTHENTICATE).assert().isEqualTo("Bearer realm=\"wow\"")
+                headers.eTag.assert().isNull()
+                body["code"].stringValue().assert().isEqualTo("up.401")
+            }
+        // Every upstream 401 with no problem: the BFF's own.
+        listed(directory(401, problem = false)).let { (status, _, body) ->
+            status.assert().isEqualTo(401)
+            body["code"].stringValue().assert().isEqualTo(FrameworkCodes.AUTH_UNAUTHENTICATED)
+        }
+        // 401 and 403 mixed: 403, with no WWW-Authenticate.
+        val mixed = listed(directory(401, authenticate = "Bearer"), directory(403, problem = false))
+        mixed.let { (status, headers, body) ->
+            status.assert().isEqualTo(403)
+            headers.getFirst(HttpHeaders.WWW_AUTHENTICATE).assert().isNull()
+            headers.eTag.assert().isNull()
+            body["code"].stringValue().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
+        // A 5xx among refusals says nothing of the caller: still the refusal.
+        listed(directory(500), directory(401)).let { (status, _, body) ->
+            status.assert().isEqualTo(401)
+            body["code"].stringValue().assert().isEqualTo("up.401")
+        }
+        // One success among refusals: its datasets, as on main.
+        val entry = """{"name":"shop.orders","context":"shop","dataset":"orders","path":"/wow/dataset/shop/orders"}"""
+        listed(directory(401), directory(200, datasets = "[$entry]"), directory(403)).let { (status, headers, body) ->
+            status.assert().isEqualTo(200)
+            headers.eTag.assert().isNotNull()
+            body["datasets"][0]["name"].stringValue().assert().isEqualTo("shop.orders")
+        }
+    }
+
+    @Test
+    fun `a WowClient fetcher's refusal should answer the refusal too, and its other problems degrade (#9800)`() {
+        fun fetcherFailing(vararg statuses: Int): DatasetDirectoryFetcher {
+            val byUpstream = statuses.withIndex().associate { (i, status) -> "u$i" to status }
+            return DatasetDirectoryFetcher { upstream, _, _, _ ->
+                val status = byUpstream.getValue(upstream)
+                throw WowProblemException("up.$status", status, RetryAdvice.NONE, null, "Refused.")
+            }
+        }
+        fun answered(fetcher: DatasetDirectoryFetcher, count: Int): Int {
+            val upstreams = (0 until count).associate { "u$it" to URI.create("http://127.0.0.1:1") }
+            return WebTestClient.bindToRouterFunction(
+                federatedDatasetBffRoutes(FederatedDatasetBffOptions(upstreams), fetcher),
+            ).build().get().uri("/wow/dataset").exchange().returnResult(String::class.java).status.value()
+        }
+        answered(fetcherFailing(401, 401), 2).assert().isEqualTo(401)
+        answered(fetcherFailing(401, 403), 2).assert().isEqualTo(403)
+        answered(fetcherFailing(503), 1).assert().isEqualTo(200)
     }
 }
