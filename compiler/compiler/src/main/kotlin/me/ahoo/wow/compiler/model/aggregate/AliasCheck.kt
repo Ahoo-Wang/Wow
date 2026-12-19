@@ -20,7 +20,9 @@ import me.ahoo.wow.manifest.CommandRoutes
  * Checks `@Alias` values. A value without a dot is a former name within the aggregate, one with
  * dots the full name `context.aggregate.Name`; a value with exactly one dot is neither, so it is an error, and so are
  * a blank value, a value listed twice, a value equal to the type's current name, and a former name that another type
- * of the module has as its name or former name.
+ * of the module has as its name or former name. It also refuses two types of one kind of one aggregate with one
+ * current name (two events, or two commands decided or two mounted), which the kernel refuses when it builds the
+ * model (#9846).
  *
  * The context of the module's types is known only when the KSP option `wow.context` or a single `@BoundedContext`
  * names it; without it, a full name is compared only with other full names.

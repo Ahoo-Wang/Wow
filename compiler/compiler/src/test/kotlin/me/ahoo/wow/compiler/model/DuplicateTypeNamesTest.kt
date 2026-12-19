@@ -24,7 +24,8 @@ import org.junit.jupiter.params.provider.MethodSource
 /**
  * Two event types, or two command types (mounted ones included), of one aggregate with one name are refused at build
  * time (#9846): the kernel refuses them when the host builds the model, so on `main` the build passed and the service
- * failed at start.
+ * failed at start. What the kernel accepts builds: a command and an event of one name, names that differ in case, and
+ * one name in two aggregates.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class DuplicateTypeNamesTest {
@@ -187,6 +188,53 @@ class DuplicateTypeNamesTest {
                     ),
                 ),
                 listOf("mounted command OpenCart has the name of a command of the aggregate"),
+            ),
+            Row(
+                "a command and an event of one name build: the kernel keeps their names apart",
+                listOf(
+                    cart(
+                        types = "@Name(\"rename\") data class RenameCart(@AggregateId val id: String)\n" +
+                            "@Name(\"rename\") data class CartRenamed(val id: String)",
+                        decide = "fun onCommand(command: RenameCart): CartRenamed = CartRenamed(command.id)",
+                        state = "fun onSourcing(event: CartRenamed) = Unit",
+                    ),
+                ),
+                emptyList(),
+            ),
+            Row(
+                "two event names that differ in case build: the kernel compares names as they are",
+                listOf(
+                    cart(
+                        types = "@Name(\"added\") data class ItemAdded(val sku: String)\n" +
+                            "@Name(\"Added\") data class LineAdded(val sku: String)",
+                        decide = "",
+                        state = "fun onSourcing(event: ItemAdded) = Unit\n    fun onSourcing(event: LineAdded) = Unit",
+                    ),
+                ),
+                emptyList(),
+            ),
+            Row(
+                "one event name in two aggregates builds: the kernel compares names within an aggregate",
+                listOf(
+                    cart(types = "", decide = "", state = ""),
+                    SourceFile.kotlin(
+                        "Order.kt",
+                        IMPORTS + """
+                            |@CreateAggregate data class OpenOrder(@AggregateId val id: String)
+                            |@Name("CartOpened") data class OrderOpened(val id: String)
+                            |
+                            |@AggregateRoot
+                            |class Order(private val state: OrderState) {
+                            |    fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.id)
+                            |}
+                            |
+                            |class OrderState {
+                            |    fun onSourcing(event: OrderOpened) = Unit
+                            |}
+                        """.trimMargin(),
+                    ),
+                ),
+                emptyList(),
             ),
         )
     }
