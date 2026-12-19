@@ -305,7 +305,7 @@ class UnheldEventMembersTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("refused")
-    fun `an event member that Wow's JSON neither writes nor reads should fail the generation`(
+    fun `an event member that Wow's JSON does not write and read back should fail the generation`(
         name: String,
         event: Any,
         valueOf: (Any) -> Any?,
@@ -316,12 +316,12 @@ class UnheldEventMembersTest {
         val found = UnheldEventMembers.problems("e", event.javaClass, WrittenModels())
         found.map { it.toString() }.assert().describedAs("$name: exact refused members").containsExactly(site)
         refusal!!.message.assert().isEqualTo(
-            "Events whose classes hold a value given at construction or assigned after it that Wow's JSON neither " +
-                "writes nor reads: shop.vault event Opened (${event.javaClass.name}): $site. " +
+            "Events whose classes hold a value given at construction or assigned after it that Wow's JSON does not " +
+                "write and read back: shop.vault event Opened (${event.javaClass.name}): $site. " +
                 "The committing node evolves from the decided event object, while every replay reads the event " +
                 "back from the log, where such a member is not, so the same command can decide one way on the " +
-                "committing node and another after a replay. Have Wow's JSON write it (remove what ignores it), " +
-                "or derive it as a computed getter.",
+                "committing node and another after a replay. Have Wow's JSON write it and read it back (remove what " +
+                "ignores it or marks it read-only), or derive it as a computed getter.",
         )
         valueOf(roundTrip(event)).assert().describedAs("$name: decoded event loses decided value")
             .isNotEqualTo(valueOf(event))

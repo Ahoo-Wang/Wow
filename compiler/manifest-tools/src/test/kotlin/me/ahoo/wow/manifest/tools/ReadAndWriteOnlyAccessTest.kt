@@ -201,8 +201,9 @@ class ReadAndWriteOnlyAccessTest {
             WowJson.mapper.valueToTree<JsonNode>(read).get("pin").asString().assert().describedAs(type.name)
                 .isEqualTo("fixed")
 
-            // A READ_ONLY var is one Wow's JSON does not read back, in no snapshot of a state: held on an event (#9181).
-            val schema = propertySchema(type, "pin", event = type != AccessReadOnlyParam::class.java)
+            // A READ_ONLY var is one Wow's JSON does not read back, in no snapshot of a state nor in an event a replay
+            // reads (#9181, #9839): held on a command, whose body is written from its object.
+            val schema = propertySchema(type, "pin", command = type != AccessReadOnlyParam::class.java)
             schema["readOnly"].assert().describedAs(type.name).isEqualTo(true)
             schema.containsKey("writeOnly").assert().describedAs(type.name).isFalse()
         }

@@ -166,10 +166,7 @@ internal object UnheldStateMembers {
             val names = internalNamesOf(member, members, definitionNames)
             val wireNames = wireNamesOf(member, names, writes, reads)
             val held = names.any { it in written } && names.any { it in read }
-            val unpairedAnyGetter = unpairedAnyGetterName != null && (
-                unpairedAnyGetterName == member.name || unpairedAnyGetterName in names ||
-                    unpairedAnyGetterName == "get${member.name.replaceFirstChar(Char::uppercase)}"
-                )
+            val unpairedAnyGetter = unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true
             val holderWhy = holderUnheldWhy(owner, wireNames, names.any { it in written })
             when {
                 held -> partialHoldWhy(
@@ -256,7 +253,7 @@ internal object UnheldStateMembers {
                 isWritten,
                 explicitlyIgnored,
                 member.transientField,
-                isReadOnlyMarked(reading, writes, reads, names, member),
+                isReadOnlyMarked(reading, writes, reads, names, member.accessors),
                 unreached = isUnreached(reading, writes, reads, member, definitionNames),
             )
         }
@@ -321,21 +318,6 @@ internal object UnheldStateMembers {
             .introspectClassAnnotations(reading.constructType(valueType))
         reading.annotationIntrospector.isIgnorableType(reading.config, annotated)
     } == true
-
-    private fun isReadOnlyMarked(
-        reading: DeserializationContext,
-        writes: BeanDescription,
-        reads: BeanDescription,
-        names: Set<String>,
-        member: Assignable,
-    ): Boolean {
-        val introspector = reading.annotationIntrospector
-        val definitions = (writes.findProperties() + reads.findProperties())
-            .filter { it.internalName in names || membersOf(it).any { m -> m.member in member.accessors } }
-        return definitions.flatMap(::membersOf).any { annotated ->
-            attempt { introspector.findPropertyAccess(reading.config, annotated) } == JsonProperty.Access.READ_ONLY
-        }
-    }
 
     /**
      * Checks whether a held or bridged member loses values omitted by `@JsonInclude` (value or content) or

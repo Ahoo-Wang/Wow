@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
+import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
@@ -34,6 +36,7 @@ import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.std.StdConvertingSerializer
+import java.lang.reflect.Member
 import java.lang.reflect.Method
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.full.memberProperties
@@ -249,6 +252,33 @@ internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {
 internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember> =
     listOfNotNull(attempt { definition.field }, attempt { definition.getter }, attempt { definition.setter }) +
         definition.constructorParameters.asSequence().toList()
+
+/**
+ * Whether a property Jackson makes of a member, known by its internal [names] or owning one of its [accessors], is
+ * marked `@JsonProperty(access = READ_ONLY)` on any of its field, getter, setter or creator's parameter: written and
+ * never read back, as the reader of [writes] and [reads] takes the mark.
+ */
+internal fun isReadOnlyMarked(
+    reading: DeserializationContext,
+    writes: BeanDescription,
+    reads: BeanDescription,
+    names: Set<String>,
+    accessors: List<Member>,
+): Boolean {
+    val introspector = reading.annotationIntrospector
+    val definitions = (writes.findProperties() + reads.findProperties())
+        .filter { it.internalName in names || membersOf(it).any { m -> m.member in accessors } }
+    return definitions.flatMap(::membersOf).any { annotated ->
+        attempt { introspector.findPropertyAccess(reading.config, annotated) } == JsonProperty.Access.READ_ONLY
+    }
+}
+
+/**
+ * Whether [anyGetter], the name the writer gives a class's any-getter, is that of a member [named] with the internal
+ * [names] of the properties Jackson makes of it: its own name, one of those, or its getter's.
+ */
+internal fun isAnyGetterOf(anyGetter: String, named: String, names: Set<String>): Boolean =
+    anyGetter == named || anyGetter in names || anyGetter == "get${named.replaceFirstChar(Char::uppercase)}"
 
 /** Whether `@Sensitive` stands on [member], on an annotation class it carries, or on its value's class [type]. */
 internal fun isSensitive(member: AnnotatedMember?, type: JavaType): Boolean {
