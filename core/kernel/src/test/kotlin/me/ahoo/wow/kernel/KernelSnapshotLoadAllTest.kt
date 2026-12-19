@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent.StoreFellBack.Reason.FAILED
 import me.ahoo.wow.spi.observation.ObservedEvent.StoreFellBack.Reason.SKIPPED
 import me.ahoo.wow.spi.observation.ObservedEvent.StoreFellBack.Reason.TIMED_OUT
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.snapshot.ReadConsistency
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
@@ -88,5 +89,44 @@ class KernelSnapshotLoadAllTest {
         store.save(snapshot)
         tolerant(store).loadAll(refs).assert().isEqualTo(mapOf(refs[0] to snapshot))
         fallbacks.assert().isEmpty()
+    }
+
+    @Test
+    fun `consistency overloads should enforce timeout and forward ReadConsistency`() = runTest {
+        val seen = ArrayList<ReadConsistency>()
+        val backing = InMemorySnapshotStore()
+        val snapshot = SnapshotRecord(refs[0], 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+        backing.save(snapshot)
+        val recording = object : SnapshotStore by backing {
+            override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? {
+                seen += consistency
+                return backing.load(ref)
+            }
+
+            override suspend fun loadAll(
+                refs: Collection<AggregateRef>,
+                consistency: ReadConsistency,
+            ): Map<AggregateRef, SnapshotRecord> {
+                seen += consistency
+                return backing.loadAll(refs)
+            }
+        }
+        tolerant(recording).load(refs[0], ReadConsistency.BOUNDED_STALE).assert().isEqualTo(snapshot)
+        tolerant(recording).loadAll(refs, ReadConsistency.BOUNDED_STALE).assert().isEqualTo(mapOf(refs[0] to snapshot))
+        seen.assert().containsExactly(ReadConsistency.BOUNDED_STALE, ReadConsistency.BOUNDED_STALE)
+
+        val hanging = object : SnapshotStore by InMemorySnapshotStore() {
+            override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? =
+                awaitCancellation()
+
+            override suspend fun loadAll(
+                refs: Collection<AggregateRef>,
+                consistency: ReadConsistency,
+            ): Map<AggregateRef, SnapshotRecord> = awaitCancellation()
+        }
+        tolerant(hanging).load(refs[0], ReadConsistency.BOUNDED_STALE).assert().isNull()
+        tolerant(hanging).loadAll(refs, ReadConsistency.BOUNDED_STALE).assert().isEmpty()
+        currentTime.assert().isEqualTo(4_000L)
+        fallbacks.map { it.reason }.assert().containsExactly(TIMED_OUT, TIMED_OUT, TIMED_OUT)
     }
 }

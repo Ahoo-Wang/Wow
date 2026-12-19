@@ -51,8 +51,9 @@ import me.ahoo.wow.api.annotation.WowSpi
 @WowSpi
 interface EventLog {
     /**
-     * The number of partitions, fixed for the context's lifetime: a power of two that divides [Partitioner.SLOTS],
-     * so that 10.x can split partitions online by doubling it.
+     * The current number of partitions: a power of two that divides [Partitioner.SLOTS]. A log starts with this count
+     * and may grow it through online splits in 10.x ([PartitionLineage]); callers must not assume the count stays
+     * immutable for the context's entire lifetime.
      */
     val partitions: Int
 

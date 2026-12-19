@@ -35,6 +35,7 @@ import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.cartType
 import me.ahoo.wow.spi.RepeatedWarnings
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -52,6 +53,9 @@ import org.springframework.web.server.ServerWebInputException
 import reactor.netty.channel.AbortedException
 import java.util.concurrent.CompletionException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -240,6 +244,27 @@ class FailureProblemsTest {
         down.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
         down.detail.assert().isEqualTo("The storage is unavailable.")
         down.detail.assert().doesNotContain("wow_orders_v1")
+        val hintedBusy = problems.problemOf(
+            IllegalStateException("Wrapped.", StorageBusyException("overloaded", retryAfter = 3.seconds)),
+        )
+        hintedBusy.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        hintedBusy.retryAfter.assert().isEqualTo(3.seconds)
+        hintedBusy.retryAfterHeader.assert().isEqualTo(3L)
+        problems.problemOf(StorageBusyException("overloaded", retryAfter = 50.milliseconds))
+            .retryAfterHeader.assert().isEqualTo(1L)
+        Problem.ofFailure(StorageBusyException("overloaded", retryAfter = 4.seconds)).retryAfterHeader.assert()
+            .isEqualTo(4L)
+        Problem.ofFailure(StorageBusyException("overloaded", retryAfter = 50.milliseconds)).retryAfterHeader.assert()
+            .isEqualTo(1L)
+        val zeroHintBusy = problems.problemOf(StorageBusyException("overloaded", retryAfter = Duration.ZERO))
+        zeroHintBusy.retryAfter.assert().isEqualTo(down.retryAfter)
+        val subMsHintBusy = problems.problemOf(StorageBusyException("overloaded", retryAfter = 500.microseconds))
+        subMsHintBusy.retryAfter.assert().isEqualTo(down.retryAfter)
+        Problem.ofFailure(StorageBusyException("overloaded", retryAfter = Duration.ZERO))
+            .retryAfterHeader.assert().isEqualTo(down.retryAfterHeader)
+        val unhintedBusy = problems.problemOf(StorageBusyException("overloaded"))
+        unhintedBusy.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        unhintedBusy.retryAfter.assert().isEqualTo(down.retryAfter)
         problems.problemOf(DataBufferLimitException("Too large.")).status.assert().isEqualTo(413)
         asked.assert().isEmpty()
     }

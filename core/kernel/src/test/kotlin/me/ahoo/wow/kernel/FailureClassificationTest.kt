@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test
 import java.net.ConnectException
 import java.sql.SQLException
 import java.sql.SQLTransientConnectionException
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -54,6 +55,11 @@ class FailureClassificationTest {
         classification.classify(IllegalStateException("wrapped", StorageUnavailableException("down")), null).assert()
             .isEqualTo(FailureClass.SYSTEMIC)
         classification.classify(StorageBusyException("busy"), null).assert().isEqualTo(FailureClass.BACKPRESSURE)
+        FailureClassification.retryAfterOf(StorageBusyException("busy")).assert().isNull()
+        val hintedBusy = StorageBusyException("busy", retryAfter = 50.milliseconds)
+        FailureClassification.retryAfterOf(hintedBusy).assert().isEqualTo(50.milliseconds)
+        FailureClassification.retryAfterOf(IllegalStateException("wrapped", hintedBusy)).assert()
+            .isEqualTo(50.milliseconds)
         val busy = WowProblemException(FrameworkCodes.COMMAND_BUSY, 429, RetryAdvice.SAME_REQUEST, 1.seconds, "busy")
         classification.classify(busy, null).assert().isEqualTo(FailureClass.BACKPRESSURE)
         FailureClassification.retryAfterOf(IllegalStateException("x", busy)).assert().isEqualTo(1.seconds)

@@ -22,6 +22,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.problemBytesResponse
 import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import org.springframework.core.io.buffer.DataBufferLimitException
@@ -31,6 +32,7 @@ import org.springframework.http.HttpStatusCode
 import org.springframework.web.reactive.function.server.ServerResponse
 import kotlin.math.ceil
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -231,12 +233,16 @@ class Problem @InternalWowApi constructor(
          */
         fun ofFailure(failure: Throwable): Problem {
             if (causesOf(failure).any { it is StorageUnavailableException }) {
+                val retryAfter = causesOf(failure)
+                    .firstNotNullOfOrNull { (it as? StorageBusyException)?.retryAfter }
+                    ?.takeIf { it >= 1.milliseconds }
                 // The code's title, the same for every occurrence (RFC 9457), never the status's reason phrase.
                 return Problem(
                     HttpStatus.SERVICE_UNAVAILABLE.value(),
                     FrameworkErrors.TITLES.getValue(FrameworkCodes.STORAGE_UNAVAILABLE),
                     STORAGE_UNAVAILABLE,
                     FrameworkCodes.STORAGE_UNAVAILABLE,
+                    retryAfter = retryAfter,
                 )
             }
             return tooLargeProblem(failure)
