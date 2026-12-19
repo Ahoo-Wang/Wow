@@ -1126,8 +1126,17 @@ class UnheldStateMembersTest {
                 UnheldStateMembers.Found("s", ShadowedByIgnoredVar::class.java, "data", Why.IGNORED),
                 UnheldStateMembers.Found("s", ShadowedPrivateBase::class.java, "data", Why.UNSEEN),
             )
+        // The base's private var, which no property of Jackson's reaches, in a state the probe cannot build (#9838).
         UnheldStateMembers.problems("s", StaticShadowedByIgnoredVal::class.java, WrittenModels())
-            .assert().isEmpty()
+            .assert().containsExactly(
+                UnheldStateMembers.Found(
+                    "s",
+                    ShadowedPrivateBase::class.java,
+                    "data",
+                    Why.UNPROBED,
+                    Int::class.javaPrimitiveType,
+                ),
+            )
 
         UnheldStateMembers.problems("s", ConflictingAccessState::class.java, WrittenModels())
             .associate { it.name to it.why }

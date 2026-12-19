@@ -19,16 +19,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.type.TypeBindings
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
-import java.math.BigDecimal
-import java.math.BigInteger
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZonedDateTime
 import java.util.ArrayDeque
-import java.util.Date
 import java.util.EnumMap
 import java.util.EnumSet
 import java.util.LinkedList
@@ -37,7 +28,6 @@ import java.util.Optional
 import java.util.PriorityQueue
 import java.util.TreeMap
 import java.util.TreeSet
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentSkipListMap
 import java.util.concurrent.LinkedBlockingDeque
@@ -52,9 +42,7 @@ import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
-import kotlin.time.Duration.Companion.seconds
 import java.lang.reflect.Array as JvmArray
-import kotlin.time.Duration as KotlinDuration
 
 /**
  * Verifies whether an assignable state member survives a real [StateJson.mapper] snapshot round trip (#9213).
@@ -62,19 +50,21 @@ import kotlin.time.Duration as KotlinDuration
  * Rather than guessing from Jackson descriptions whether a creator parameter, a setter of another name, an inherited
  * accessor pair, a Java getter/setter over an aliased field, or an `@JsonAnySetter` restores a private or renamed
  * member, this probe constructs an instance of the member's class where possible, assigns a distinct value to the
- * member, writes the instance with [StateJson.mapper] and reads it back:
+ * member (a scalar of each class Wow's JSON writes, [ProbeScalars]; a value of a concrete subtype for an abstract or a
+ * sealed type), writes the instance with [StateJson.mapper] and reads it back ([roundTrips]):
  *
- * - `true` means the snapshot actually held the mutated value (zero false refusal).
- * - `false` means the instance round-tripped cleanly and the snapshot lost the mutated value.
- * - `null` means the class could not be instantiated, sampled distinctly, or round-tripped cleanly (indeterminate:
- *   the caller falls back only to provably-safe static checks).
+ * - `true` means the snapshot gave back the value the mutated instance held (zero false refusal).
+ * - `false` means the snapshot was the unchanged instance's, or read back what that one did: the mutation was lost.
+ * - `null` means the build could not decide (indeterminate: the caller falls back to static evidence only).
+ *
+ * The probe runs the domain's code inside the build: the constructors, `init` blocks, property initialisers, getters
+ * and setters of each state and of the values it holds, with the probe's sample values. A state whose initialiser
+ * reads a clock, a registry or a system property is run so, and a setter's side effects take place in the build.
  */
 internal object StateSnapshotProbe {
     private const val MAX_DEPTH = 4
     private const val MAX_CAUSE_DEPTH = 16
-    private const val SHIFT = 7
     private const val PROBE_KEY = "__wow_probe__"
-    private const val PROBE_TEXT = "-wow-probe"
 
     /** An assignable member slot on [ownerType]: how to read/write it and its full resolved Kotlin/Java type. */
     class Slot(
@@ -89,10 +79,15 @@ internal object StateSnapshotProbe {
 
     /**
      * Tests whether [slot] survives a real [StateJson.mapper] snapshot round trip on a freshly constructed instance of
-     * [Slot.ownerType]. Returns `true` if held, `false` if lost (including when reading back throws
-     * [UninitializedPropertyAccessException] on an uninitialized `lateinit var`), or `null` if indeterminate.
+     * [Slot.ownerType]: it assigns the member a value other than the one it holds and compares what a snapshot of the
+     * instance reads back with what the instance then holds (a setter may store another value than it is given), and
+     * with a snapshot of the instance as built. Returns `true` if the snapshot gives the held value back; `false` if the
+     * snapshot is the unchanged instance's, or reads back what that one does (including an uninitialized `lateinit
+     * var`); `null` where the build cannot decide: no instance, no other value, a write or a round trip that fails, a
+     * write that changes nothing, or a value read back that is neither (a creator that stores another value than it
+     * reads, a member its class sets from a clock).
      */
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("ReturnCount")
     fun roundTrips(slot: Slot): Boolean? {
         val instance = instantiate(slot.ownerType) ?: return null
         val current = attempt { slot.read(instance) }
@@ -102,17 +97,48 @@ internal object StateSnapshotProbe {
             slot.nullable && current != null -> null
             else -> return null
         }
-        val back = attempt {
+        val unchanged = snapshotOf(slot.ownerType, instance) ?: return null
+        val changed = attempt {
             slot.write(instance, mutated)
-            val json = StateJson.mapper.writerFor(slot.ownerType).writeValueAsString(instance)
-            StateJson.mapper.readerFor(slot.ownerType).readValue<Any>(json)
+            snapshotOf(slot.ownerType, instance)
         } ?: return null
-        return try {
-            valuesEqual(slot.read(back), mutated)
-        } catch (error: Exception) {
-            if (isUninitializedProperty(error)) false else null
+        return attempt { verdictOf(slot, instance, current, unchanged, changed) }
+    }
+
+    /**
+     * Whether [changed], the snapshot of [instance] once [slot] was assigned another value than [current], holds that
+     * value: `true` if it reads back what [instance] holds, `false` if it is [unchanged] or reads back what [unchanged]
+     * does, `null` if the assignment changed nothing or it reads back neither.
+     */
+    private fun verdictOf(slot: Slot, instance: Any, current: Any?, unchanged: Snapshot, changed: Snapshot): Boolean? {
+        val held = slot.read(instance)
+        if (valuesEqual(held, current)) return null
+        val read = readOrUnset(slot, changed.back)
+        return when {
+            valuesEqual(read, held) -> true
+            changed.json == unchanged.json || valuesEqual(read, readOrUnset(slot, unchanged.back)) -> false
+            else -> null
         }
     }
+
+    /** A snapshot of an instance: the [json] Wow's JSON writes of it, and what it reads [back]. */
+    private class Snapshot(val json: String, val back: Any)
+
+    private fun snapshotOf(ownerType: JavaType, instance: Any): Snapshot? = attempt {
+        val json = StateJson.mapper.writerFor(ownerType).writeValueAsString(instance)
+        Snapshot(json, StateJson.mapper.readerFor(ownerType).readValue<Any>(json))
+    }
+
+    /** [slot]'s value in [target], or [Unset] for an uninitialized `lateinit var`. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun readOrUnset(slot: Slot, target: Any): Any? = try {
+        slot.read(target)
+    } catch (error: Exception) {
+        if (isUninitializedProperty(error)) Unset else throw error
+    }
+
+    /** The value of an uninitialized `lateinit var`, which no value equals. */
+    private object Unset
 
     /**
      * Whether [error] or any cause in its chain is [UninitializedPropertyAccessException] (`kotlin-reflect`'s
@@ -184,7 +210,7 @@ internal object StateSnapshotProbe {
             is KClass<*> -> {
                 val raw = classifier.java
                 val resolved = resolveKClassType(classifier, type, bindings, boxed = false)
-                distinctScalar(raw, current)
+                ProbeScalars.distinct(raw, current)
                     ?: distinctKotlinContainer(resolved, type, current, depth, bindings)
                     ?: distinctCustom(raw, current, depth, resolved.bindings)
             }
@@ -199,9 +225,9 @@ internal object StateSnapshotProbe {
         bindings: TypeBindings,
         allowEmptyFallback: Boolean,
     ): Any? {
-        if (elemType == null) return distinctScalar(Any::class.java, currentElem)
+        if (elemType == null) return ProbeScalars.distinct(Any::class.java, currentElem)
         return distinctForKType(elemType, currentElem, depth, bindings)
-            ?: if (allowEmptyFallback) null else distinctScalar(Any::class.java, currentElem)
+            ?: if (allowEmptyFallback) null else ProbeScalars.distinct(Any::class.java, currentElem)
     }
 
     private fun distinctKotlinContainer(
@@ -249,10 +275,10 @@ internal object StateSnapshotProbe {
         val key = args.getOrNull(0)?.let { mapKeyForKType(it, depth + 1, bindings) } ?: PROBE_KEY
         val valType = args.getOrNull(1)
         val value = if (valType == null) {
-            distinctScalar(Any::class.java, currentVal)
+            ProbeScalars.distinct(Any::class.java, currentVal)
         } else {
             distinctForKType(valType, currentVal, depth + 1, bindings)
-                ?: if (nonEmpty) null else distinctScalar(Any::class.java, currentVal)
+                ?: if (nonEmpty) null else ProbeScalars.distinct(Any::class.java, currentVal)
         }
         return distinctMapResult(resolved, key, value, current, nonEmpty)
     }
@@ -269,7 +295,7 @@ internal object StateSnapshotProbe {
     private fun distinctForJavaType(type: JavaType, current: Any?, depth: Int): Any? {
         if (depth > MAX_DEPTH) return null
         val raw = type.rawClass
-        return distinctScalar(raw, current)
+        return ProbeScalars.distinct(raw, current)
             ?: distinctJavaContainer(type, current, depth)
             ?: distinctCustom(raw, current, depth, type.bindings)
     }
@@ -412,7 +438,7 @@ internal object StateSnapshotProbe {
     }
 
     private fun elementArg(type: JavaType?, current: Any?, depth: Int, allowEmptyFallback: Boolean): Any? {
-        val fallback = distinctScalar(Any::class.java, current)
+        val fallback = ProbeScalars.distinct(Any::class.java, current)
         if (type == null || type.rawClass == Any::class.java) return fallback
         return distinctForJavaType(type, current, depth) ?: if (allowEmptyFallback) null else fallback
     }
@@ -423,61 +449,24 @@ internal object StateSnapshotProbe {
         return distinctForJavaType(type, null, depth) ?: PROBE_KEY
     }
 
-    private val SCALAR_GENERATORS: Map<Class<*>, (Any?) -> Any> = mapOf(
-        String::class.java to { current -> "${current ?: ""}$PROBE_TEXT" },
-        Any::class.java to { current -> if (current == PROBE_TEXT) "$PROBE_TEXT-2" else PROBE_TEXT },
-        Boolean::class.javaPrimitiveType!! to { current -> !((current as? Boolean) ?: false) },
-        Boolean::class.javaObjectType to { current -> !((current as? Boolean) ?: false) },
-        Int::class.javaPrimitiveType!! to { current -> ((current as? Int) ?: 0) + SHIFT },
-        Int::class.javaObjectType to { current -> ((current as? Int) ?: 0) + SHIFT },
-        Long::class.javaPrimitiveType!! to { current -> ((current as? Long) ?: 0L) + SHIFT },
-        Long::class.javaObjectType to { current -> ((current as? Long) ?: 0L) + SHIFT },
-        Double::class.javaPrimitiveType!! to { current -> ((current as? Double) ?: 0.0) + SHIFT },
-        Double::class.javaObjectType to { current -> ((current as? Double) ?: 0.0) + SHIFT },
-        Float::class.javaPrimitiveType!! to { current -> ((current as? Float) ?: 0.0f) + SHIFT },
-        Float::class.javaObjectType to { current -> ((current as? Float) ?: 0.0f) + SHIFT },
-        Short::class.javaPrimitiveType!! to { current -> (((current as? Short)?.toInt() ?: 0) + SHIFT).toShort() },
-        Short::class.javaObjectType to { current -> (((current as? Short)?.toInt() ?: 0) + SHIFT).toShort() },
-        Byte::class.javaPrimitiveType!! to { current -> (((current as? Byte)?.toInt() ?: 0) + SHIFT).toByte() },
-        Byte::class.javaObjectType to { current -> (((current as? Byte)?.toInt() ?: 0) + SHIFT).toByte() },
-        Char::class.javaPrimitiveType!! to { current -> if (current == 'a') 'b' else 'a' },
-        Char::class.javaObjectType to { current -> if (current == 'a') 'b' else 'a' },
-        BigDecimal::class.java to { current -> ((current as? BigDecimal) ?: BigDecimal.ZERO).add(BigDecimal.ONE) },
-        BigInteger::class.java to { current -> ((current as? BigInteger) ?: BigInteger.ZERO).add(BigInteger.ONE) },
-        UUID::class.java to { current -> if (current == UUID(0L, 1L)) UUID(0L, 2L) else UUID(0L, 1L) },
-        Instant::class.java to { current ->
-            val first = Instant.ofEpochSecond(1)
-            if (current == first) Instant.ofEpochSecond(2) else first
-        },
-        LocalDate::class.java to { current ->
-            val first = LocalDate.ofEpochDay(1)
-            if (current == first) LocalDate.ofEpochDay(2) else first
-        },
-        LocalDateTime::class.java to { current ->
-            val first = LocalDateTime.of(2025, 1, 2, 3, 4)
-            if (current == first) LocalDateTime.of(2025, 1, 3, 3, 4) else first
-        },
-        OffsetDateTime::class.java to { current ->
-            val first = OffsetDateTime.parse("2025-01-02T03:04:05Z")
-            if (current == first) OffsetDateTime.parse("2025-01-03T03:04:05Z") else first
-        },
-        ZonedDateTime::class.java to { current ->
-            val first = ZonedDateTime.parse("2025-01-02T03:04:05Z")
-            if (current == first) ZonedDateTime.parse("2025-01-03T03:04:05Z") else first
-        },
-        Date::class.java to { current ->
-            val first = Date(1000L)
-            if (current == first) Date(2000L) else first
-        },
-        Duration::class.java to { current -> ((current as? Duration) ?: Duration.ZERO).plusSeconds(1) },
-        KotlinDuration::class.java to { current -> ((current as? KotlinDuration) ?: KotlinDuration.ZERO) + 1.seconds },
-    )
-
-    private fun distinctScalar(raw: Class<*>, current: Any?): Any? = SCALAR_GENERATORS[raw]?.invoke(current)
+    /**
+     * A value of abstract [raw] other than [current], of one of the concrete classes Wow's JSON writes a value of [raw]
+     * as ([WrittenHierarchies.leavesOf]: its `@JsonSubTypes`, a mix-in's, a sealed type's): an object's instance, or
+     * one built as a value of its class is.
+     */
+    private fun distinctSubtype(raw: Class<*>, current: Any?, depth: Int): Any? {
+        val mapper = StateJson.mapper
+        val hierarchies = WrittenHierarchies(mapper._serializationContext(), mapper._deserializationContext())
+        return attempt { hierarchies.leavesOf(raw, null) }.orEmpty().asSequence().mapNotNull { leaf ->
+            attempt { leaf.kotlin.objectInstance }
+                ?: distinctCustom(leaf, current, depth + 1, TypeBindings.emptyBindings())
+                ?: instantiate(StateJson.mapper.constructType(leaf), depth + 1)
+        }.firstOrNull { !valuesEqual(it, current) }
+    }
 
     private fun distinctCustom(raw: Class<*>, current: Any?, depth: Int, bindings: TypeBindings): Any? {
         if (raw.isEnum) return raw.enumConstants?.firstOrNull { it != current }
-        if (raw.isInterface || Modifier.isAbstract(raw.modifiers)) return null
+        if (raw.isInterface || Modifier.isAbstract(raw.modifiers)) return distinctSubtype(raw, current, depth)
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null
         val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
         if (ctor.parameters.isEmpty()) return null

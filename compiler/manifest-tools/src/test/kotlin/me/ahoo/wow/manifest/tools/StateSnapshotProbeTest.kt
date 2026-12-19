@@ -725,7 +725,8 @@ class StateSnapshotProbeTest {
                 "readOnly" to Why.UNREAD,
             ),
         )
-        ("unseen" in found).assert().isFalse()
+        // No property of Jackson's reaches it: a snapshot loses it, though the probe cannot build the state (#9838).
+        found["unseen"].assert().isEqualTo(Why.UNPROBED)
 
         UnheldStateMembers.problems("s", StaticAllowGettersState::class.java, WrittenModels())
             .assert().isEmpty()

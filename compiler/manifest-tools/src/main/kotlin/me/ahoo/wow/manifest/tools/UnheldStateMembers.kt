@@ -45,9 +45,11 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * `@JsonIgnore` on its field or one of its accessors (as Jackson's introspection reads it, a bundle or a mix-in
  * included), its name in the class's `@JsonIgnoreProperties`, or a `@JvmField @Transient` field; and when the model,
  * at the object's position, does not both write and read back any property Jackson makes of it (every definition its
- * field, getter or setter belongs to). A member Wow's JSON leaves out for a reason it does not declare itself (one
- * Jackson does not see, one written and not read back) is taken: inferring it refused shapes whose snapshot
- * round-trips, #9213. A member read and not written is [UnwrittenReads]'.
+ * field, getter or setter belongs to), as a snapshot round trip of an instance ([StateSnapshotProbe]) shows. Where
+ * the build cannot decide by one (no instance of the class, or no value of the member's type, to probe), a member Wow's
+ * JSON leaves out for a reason it does not declare itself is refused only when no property definition of Jackson's
+ * reaches its field, getter or setter, none writes it under its name and nothing reads it back (#9838): inferring
+ * more refused shapes whose snapshot round-trips, #9213. A member read and not written is [UnwrittenReads]'.
  *
  * Not refused, since the build cannot tell which member they set: the members of an object whose class, at any level,
  * has a property Wow's JSON writes and reads back through a setter or a creator's parameter of no field of its own,
@@ -66,13 +68,27 @@ internal object UnheldStateMembers {
                 "transient getter, or unpaired @JsonAnyGetter)",
         ),
         UNSEEN("not seen by Jackson (for example a private var or field with no setter/creator reading it back)"),
+        UNPROBED(
+            "not seen by Jackson: no property of its class reaches it, nor any setter, creator or any-setter of the " +
+                "class, and the build could not decide by a snapshot round trip (no instance of the class, or no " +
+                "value of its type, to probe)",
+        ),
         PARTIAL_INCLUDE("omitted for some values by @JsonInclude, whose snapshot reads back its construction value"),
         NULLS_HANDLING("skips or replaces null via @JsonSetter(nulls), whose snapshot reads back another value"),
     }
 
-    /** A member [name] of [type] in the state [label] that a snapshot does not hold, and [why]. */
-    data class Found(val label: String, val type: Class<*>, val name: String, val why: Why) {
-        override fun toString(): String = "${type.name}#$name (${why.text})"
+    /**
+     * A member [name] of [type] in the state [label] that a snapshot does not hold, and [why]; for one the build could
+     * not probe, its [valueType], whose values or whose owner's the probe could not make.
+     */
+    data class Found(
+        val label: String,
+        val type: Class<*>,
+        val name: String,
+        val why: Why,
+        val valueType: Class<*>? = null,
+    ) {
+        override fun toString(): String = "${type.name}#$name${valueType?.let { ": ${it.name}" }.orEmpty()} (${why.text})"
     }
 
     /** The members of the states of [fragment], of the classes [types] holds by schema key, no snapshot holds. */
@@ -96,7 +112,9 @@ internal object UnheldStateMembers {
         val reading = StateJson.mapper._deserializationContext()
         return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
             .flatMap { owner -> unheld(writing, reading, owner) }
-            .map { (type, name, why) -> Found(label, type, name, why) }
+            .map { (member, why) ->
+                Found(label, member.declaring, member.name, why, member.valueType.takeIf { why == Why.UNPROBED })
+            }
             .distinct()
     }
 
@@ -121,7 +139,7 @@ internal object UnheldStateMembers {
         writing: SerializationContext,
         reading: DeserializationContext,
         owner: Node.Object,
-    ): List<Triple<Class<*>, String, Why>> {
+    ): List<Pair<Assignable, Why>> {
         val type = owner.type
         val writes = writing.introspectBeanDescription(type)
         val reads = reading.introspectBeanDescription(type)
@@ -157,11 +175,11 @@ internal object UnheldStateMembers {
                     member,
                     heldProperties.filter { it.internalName in names },
                     bridged = false,
-                )?.let { Triple(member.declaring, member.name, it) }
-                unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
+                )?.let { member to it }
+                unpairedAnyGetter -> member to Why.UNREAD
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
-                holderWhy != null -> Triple(member.declaring, member.name, holderWhy)
+                holderWhy != null -> member to holderWhy
                 else -> classifyUnheld(
                     reading,
                     writes,
@@ -219,7 +237,7 @@ internal object UnheldStateMembers {
         marked: Set<Member>,
         accessMarked: Set<Member>,
         heldProperties: List<Node.Property>,
-    ): Triple<Class<*>, String, Why>? {
+    ): Pair<Assignable, Why>? {
         val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
             definitionNames.any { it in reads.ignoredPropertyNames } ||
             names.any { it in classIgnoredNames }
@@ -238,9 +256,10 @@ internal object UnheldStateMembers {
                 explicitlyIgnored,
                 member.transientField,
                 isReadOnlyMarked(reading, writes, reads, names, member),
+                unreached = definitionNames.isEmpty(),
             )
         }
-        return why?.let { Triple(member.declaring, member.name, it) }
+        return why?.let { member to it }
     }
 
     private fun whyRoundTripLost(
@@ -267,6 +286,7 @@ internal object UnheldStateMembers {
         explicitlyIgnored: Boolean,
         transientField: Boolean,
         readOnlyMarked: Boolean,
+        unreached: Boolean,
     ): Why? = when {
         hasBridge -> null
         ignoredType -> Why.IGNORED_TYPE
@@ -274,6 +294,9 @@ internal object UnheldStateMembers {
         isWritten && readOnlyMarked -> Why.UNREAD
         !isWritten && explicitlyIgnored -> Why.IGNORED
         transientField -> Why.TRANSIENT
+        // Nothing Jackson writes or reads reaches it, whatever value the class holds: lost, probed or not. One written
+        // under its name may be read back into its field (WowJson), which only a round trip shows.
+        !isWritten && unreached -> Why.UNPROBED
         else -> null
     }
 
