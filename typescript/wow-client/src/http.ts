@@ -535,6 +535,32 @@ function basePathOf(basePath: string | undefined): string {
   return basePath === undefined ? '' : basePath.replace(/\/+$/, '');
 }
 
+/** The URL of `path` with `query` under `basePath`, before the fetcher's own base URL. */
+function targetOf(
+  basePath: string | undefined,
+  path: string,
+  query: Call['query'],
+): string {
+  return `${basePathOf(basePath)}${path}${queryString(query)}`;
+}
+
+/**
+ * The URL a call of `client` to `path` with `query` is sent to, before the
+ * fetcher's own base URL (internal): what a confirmation shows of a request
+ * it is about to send.
+ *
+ * @param client - The client's options
+ * @param path - The route's path, its variables filled
+ * @param query - Its query parameters
+ */
+export function requestTarget(
+  client: WowClientOptions,
+  path: string,
+  query?: Call['query'],
+): string {
+  return targetOf(resolveClientOptions(client).basePath, path, query);
+}
+
 /**
  * Validates `call`'s options and headers and builds its URL, headers and body
  * without invoking the fetcher (internal). Any error thrown here happened
@@ -569,7 +595,7 @@ export function prepareCall(
   if (call.body !== undefined || call.method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
-  const url = `${basePathOf(resolved.basePath)}${call.path}${queryString(call.query)}`;
+  const url = targetOf(resolved.basePath, call.path, call.query);
   const body =
     call.body === undefined
       ? undefined

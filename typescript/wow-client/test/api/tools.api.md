@@ -677,6 +677,7 @@ export interface WowCommandPolicy {
     readonly canExecute?: (ctx: WowCommandExecutionContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
     readonly defaultWait?: WaitPlan;
     readonly enabled: boolean;
+    readonly maxConfirmationBodyBytes?: number;
     readonly preferFormOpener?: CommandFormOpener;
 }
 
@@ -712,6 +713,7 @@ export interface WowRoutePolicy {
     readonly allowedRoutes: readonly string[];
     readonly allowWriteMethods?: boolean;
     readonly enabled: boolean;
+    readonly maxConfirmationBodyBytes?: number;
 }
 
 // @public
@@ -744,6 +746,7 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly confirm?: 'user';
     readonly confirmation?: (args: Args, ctx: ToolCallContext) => ToolConfirmationPrompt | Promise<ToolConfirmationPrompt>;
     readonly description: string;
+    readonly discardConfirmation?: (args: Args, ctx: ToolCallContext) => void | Promise<void>;
     readonly domain: WowToolDomain;
     readonly execute: (args: Args, ctx: ToolCallContext) => Promise<ToolJsonValue> | ToolJsonValue;
     readonly name: string;
@@ -759,7 +762,7 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
 type WowToolDomain = 'catalog' | 'view' | 'form' | 'wow';
 
 // @public
-type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
+type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'body_too_large' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
 
 // @public
 export interface WowToolErrorOutput {

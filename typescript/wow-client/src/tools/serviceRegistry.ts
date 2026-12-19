@@ -58,6 +58,7 @@ import type {
   WowServiceEndpoint,
   WowToolErrorOutput,
 } from './types.js';
+import { ownValue, setOwnKey } from './ownKeys.js';
 
 const LIFECYCLE_COMMAND_SET: ReadonlySet<string> = new Set(
   Object.values(LifecycleCommands),
@@ -93,6 +94,61 @@ export interface ResolvedManifestRoute {
   readonly context: ContextManifest;
   readonly route: ServiceRouteManifest;
   readonly key: string;
+}
+
+/**
+ * A query model as the service lists it: its context and name as its
+ * Manifest or dataset list spells them and, for a dataset, its entry there.
+ * Only a model the service lists, or one named while nothing can be checked
+ * (no Manifest injected and its fetch turned off), becomes one.
+ */
+export interface ListedModel {
+  readonly kind: WowCatalogModelKind;
+  readonly context: string;
+  readonly name: string;
+  /** The dataset's entry in the service's dataset list. */
+  readonly entry?: DatasetEntry;
+  /** Why the names were not held to a list: its read failed. */
+  readonly unchecked?: UncheckedLookup;
+}
+
+/** A Manifest or dataset list read that failed, so a model's names went unchecked. */
+export interface UncheckedLookup {
+  readonly source: 'manifest' | 'dataset list';
+  /** The failed read's tool error code. */
+  readonly code: string;
+  /** Its HTTP status, when it has one. */
+  readonly status?: number;
+}
+
+/**
+ * The statuses of a Manifest or dataset list read that say the list is not
+ * there or not for this caller, which a later read would answer alike.
+ */
+const LASTING_LOOKUP_REFUSALS: ReadonlySet<number> = new Set([
+  401, 403, 404, 501,
+]);
+
+/** `answer` with the warning of a model whose names went unchecked, if they did. */
+export function withUncheckedWarning(
+  answer: ToolJsonObject,
+  model: Pick<ListedModel, 'unchecked'>,
+): ToolJsonObject {
+  if (model.unchecked === undefined) return answer;
+  const warnings = Array.isArray(answer.warnings) ? answer.warnings : [];
+  return {
+    ...answer,
+    warnings: [...warnings, uncheckedWarning(model.unchecked)],
+  };
+}
+
+/** The warning a read whose model's names went unchecked carries. */
+function uncheckedWarning(unchecked: UncheckedLookup): string {
+  const answer =
+    unchecked.status === undefined
+      ? unchecked.code
+      : `${unchecked.code} (HTTP ${unchecked.status})`;
+  return `The model's names were not checked against the service's ${unchecked.source}: reading it failed with ${answer}. They were sent as given, and the service decided.`;
 }
 
 interface DescriptorCacheEntry {
@@ -560,7 +616,7 @@ export function resolveManifestSchema(
         };
         for (const [k, v] of Object.entries(obj)) {
           if (k === '$ref') continue;
-          rest[k] = resolveManifestSchema(v, defs, seen, depth + 1);
+          setOwnKey(rest, k, resolveManifestSchema(v, defs, seen, depth + 1));
         }
         return rest;
       }
@@ -569,7 +625,7 @@ export function resolveManifestSchema(
     const out: Record<string, ToolJsonValue> = {};
     for (const [key, val] of Object.entries(obj)) {
       if (val === undefined) continue;
-      out[key] = resolveManifestSchema(val, defs, seen, depth + 1);
+      setOwnKey(out, key, resolveManifestSchema(val, defs, seen, depth + 1));
     }
     return out;
   }
@@ -586,11 +642,34 @@ function resolveRefString(
   if (!ref.startsWith(prefix)) return ref;
   const key = ref.slice(prefix.length);
   if (seen.has(key)) return { $ref: ref };
-  const target = defs[key];
+  const target = ownValue(defs, key);
   if (!target) return { $ref: ref };
   const nextSeen = new Set(seen);
   nextSeen.add(key);
   return resolveManifestSchema(target, defs, nextSeen, depth + 1);
+}
+
+/** The aggregate `context` / `name` as `manifest` lists it, if it does. */
+function listedAggregate(
+  manifest: Manifest,
+  context: string,
+  name: string,
+): { readonly context: string; readonly name: string } | undefined {
+  const ctx = manifest.contexts.find(item => item.name === context);
+  const agg = ctx?.aggregates.find(item => item.name === name);
+  return ctx === undefined || agg === undefined
+    ? undefined
+    : { context: ctx.name, name: agg.name };
+}
+
+/** The key of a model's cached descriptor, one per model whatever its names hold. */
+function descriptorKey(
+  serviceName: string,
+  kind: WowCatalogModelKind,
+  context: string,
+  name: string,
+): string {
+  return JSON.stringify([serviceName, kind, context, name]);
 }
 
 /**
@@ -601,21 +680,40 @@ export class ServiceRegistry {
   private readonly manifests = new Map<string, Manifest>();
   private readonly descriptors = new Map<string, DescriptorCacheEntry>();
   private readonly datasetLists = new Map<string, DatasetListCacheEntry>();
+  /** The host's services by name: a name finds only a service the host configured. */
+  private readonly services: ReadonlyMap<string, WowServiceEndpoint>;
+  /** The services whose Manifest the host injected, which is never read again. */
+  private readonly injected = new Set<string>();
+  /** The services whose Manifest read was refused for good, and why. */
+  private readonly unreadManifests = new Map<string, UncheckedLookup>();
+  /** The services whose dataset list read was refused for good, and why. */
+  private readonly unreadDatasetLists = new Map<string, UncheckedLookup>();
 
   constructor(
-    private readonly services: Readonly<Record<string, WowServiceEndpoint>>,
+    services: Readonly<Record<string, WowServiceEndpoint>>,
     private readonly defaultService?: string,
   ) {
-    for (const [name, endpoint] of Object.entries(services)) {
+    this.services = new Map(Object.entries(services));
+    for (const [name, endpoint] of this.services) {
       if (endpoint.manifest !== undefined) {
         this.manifests.set(name, endpoint.manifest);
+        this.injected.add(name);
       }
     }
   }
 
   /** All configured logical service names. */
   get serviceNames(): readonly string[] {
-    return Object.keys(this.services);
+    return [...this.services.keys()];
+  }
+
+  /** The endpoint of the configured service `serviceName`. */
+  endpointOf(serviceName: string): WowServiceEndpoint {
+    const endpoint = this.services.get(serviceName);
+    if (endpoint === undefined) {
+      throw new Error(`No service "${serviceName}" is configured.`);
+    }
+    return endpoint;
   }
 
   /** Resolves the target service name and endpoint, or returns a structured error. */
@@ -628,8 +726,8 @@ export class ServiceRegistry {
     | { readonly ok: false; readonly error: WowToolErrorOutput } {
     const names = this.serviceNames;
     if (service !== undefined) {
-      const endpoint = this.services[service];
-      if (!endpoint) {
+      const endpoint = this.services.get(service);
+      if (endpoint === undefined) {
         return {
           ok: false,
           error: toolError(
@@ -653,7 +751,7 @@ export class ServiceRegistry {
     }
     if (names.length === 1) {
       const only = names[0];
-      return { ok: true, name: only, endpoint: this.services[only] };
+      return { ok: true, name: only, endpoint: this.endpointOf(only) };
     }
     return {
       ok: false,
@@ -702,7 +800,7 @@ export class ServiceRegistry {
    * static Manifest was injected.
    */
   canFetchManifest(serviceName: string): boolean {
-    const endpoint = this.services[serviceName];
+    const endpoint = this.services.get(serviceName);
     return endpoint !== undefined && endpoint.allowManifestFetch !== false;
   }
 
@@ -717,7 +815,7 @@ export class ServiceRegistry {
   ): Promise<Manifest | undefined> {
     const cached = this.manifests.get(serviceName);
     if (cached !== undefined) return cached;
-    const endpoint = this.services[serviceName];
+    const endpoint = this.endpointOf(serviceName);
     if (endpoint.allowManifestFetch === false) {
       return undefined;
     }
@@ -747,8 +845,9 @@ export class ServiceRegistry {
     serviceName: string,
     options?: { readonly tag?: string; readonly signal?: AbortSignal },
   ): Promise<readonly DatasetEntry[]> {
-    const endpoint = this.services[serviceName];
-    const client = new DatasetClient(this.clientOptionsOf(endpoint));
+    const client = new DatasetClient(
+      this.clientOptionsOf(this.endpointOf(serviceName)),
+    );
     if (options?.tag !== undefined) {
       const result = await client.list({
         tag: options.tag,
@@ -770,39 +869,217 @@ export class ServiceRegistry {
     return tagged.list.datasets;
   }
 
-  /** Creates a query model client for `kind`/`context`/`name`, using authoritative dataset paths when cached. */
-  queryClientOf(
+  /**
+   * The model `kind` / `context` / `name` as the service lists it: an
+   * aggregate held to the service's Manifest (injected, cached, or fetched
+   * when its fetch is allowed), a dataset to its dataset list. A cached
+   * Manifest the service fetched, or a cached dataset list, is read again
+   * once before a name it does not hold is refused: nothing is sent for a
+   * model a list that was read does not hold.
+   *
+   * Where there is no list to hold the names to, they are taken as given,
+   * each sent as one encoded path segment of this service's routes, and the
+   * service decides: an aggregate when the host injected no Manifest and
+   * turned its fetch off, or when the Manifest cannot be read; a dataset
+   * when its list cannot be read. A model taken so after a failed read says
+   * so ({@link ListedModel.unchecked}). A read answered 401, 403, 404 or 501
+   * (not there, or not for this caller) is not tried again for the
+   * registry's life; a failure that may pass (the network, a timeout, another
+   * 5xx) is tried again on the next call. A cancelled read rejects.
+   *
+   * @throws an error {@link formatClientError} reports as `not_found` when a
+   *   list that was read does not hold the model
+   */
+  async findModel(
     serviceName: string,
     kind: WowCatalogModelKind,
     context: string,
     name: string,
-  ): QueryModelClient<Record<string, unknown>> {
+    signal?: AbortSignal,
+  ): Promise<ListedModel> {
     const normalizedName = normalizeModelName(context, name);
-    const clientOpts = this.clientOptionsOf(this.services[serviceName]);
-    if (kind === 'snapshot') {
+    const given = { kind, context, name: normalizedName };
+    if (kind === 'dataset') {
+      const found = await this.findDataset(
+        serviceName,
+        context,
+        normalizedName,
+        signal,
+      );
+      return 'unchecked' in found
+        ? { ...given, unchecked: found.unchecked }
+        : {
+            kind,
+            context: found.entry.context,
+            name: found.entry.dataset,
+            entry: found.entry,
+          };
+    }
+    const cached = this.manifests.get(serviceName);
+    let manifest = cached;
+    if (manifest === undefined && this.canFetchManifest(serviceName)) {
+      const read = await this.readList(
+        this.unreadManifests,
+        serviceName,
+        'manifest',
+        () => this.getManifest(serviceName, signal),
+        signal,
+      );
+      if ('unchecked' in read) return { ...given, unchecked: read.unchecked };
+      manifest = read.list;
+    }
+    if (manifest === undefined) return given;
+    let listed = listedAggregate(manifest, context, normalizedName);
+    if (
+      listed === undefined &&
+      cached !== undefined &&
+      !this.injected.has(serviceName) &&
+      this.canFetchManifest(serviceName)
+    ) {
+      const again = await this.readList(
+        new Map(),
+        serviceName,
+        'manifest',
+        () => this.fetchManifestAgain(serviceName, signal),
+        signal,
+      );
+      if ('list' in again) {
+        manifest = again.list;
+        listed = listedAggregate(manifest, context, normalizedName);
+      }
+    }
+    if (listed === undefined) {
+      throw buildMissingModelError(
+        serviceName,
+        kind,
+        context,
+        normalizedName,
+        manifest.contexts.flatMap(item =>
+          item.aggregates.map(entry => ({
+            context: item.name,
+            name: entry.name,
+          })),
+        ),
+      );
+    }
+    return { kind, ...listed };
+  }
+
+  /**
+   * Reads a service's Manifest or dataset list with `read`, or says why it
+   * cannot be had: a refusal remembered in `unread`, or this read's failure,
+   * remembered there when it says the list is not there or not for this
+   * caller. A cancelled read rejects.
+   */
+  private async readList<T>(
+    unread: Map<string, UncheckedLookup>,
+    serviceName: string,
+    source: UncheckedLookup['source'],
+    read: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<{ readonly list: T } | { readonly unchecked: UncheckedLookup }> {
+    const remembered = unread.get(serviceName);
+    if (remembered !== undefined) return { unchecked: remembered };
+    try {
+      return { list: await read() };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const status = httpStatusOf(error);
+      const unchecked: UncheckedLookup = {
+        source,
+        code: formatClientError(error).code,
+        ...(status === undefined ? {} : { status }),
+      };
+      if (status !== undefined && LASTING_LOOKUP_REFUSALS.has(status)) {
+        unread.set(serviceName, unchecked);
+      }
+      return { unchecked };
+    }
+  }
+
+  /** Reads the Manifest of `serviceName` again, a fetched one gone stale. */
+  private async fetchManifestAgain(
+    serviceName: string,
+    signal?: AbortSignal,
+  ): Promise<Manifest> {
+    const manifest = await fetchManifest(
+      this.clientOptionsOf(this.endpointOf(serviceName)),
+      { signal },
+    );
+    this.manifests.set(serviceName, manifest);
+    return manifest;
+  }
+
+  private async findDataset(
+    serviceName: string,
+    context: string,
+    dataset: string,
+    signal?: AbortSignal,
+  ): Promise<
+    { readonly entry: DatasetEntry } | { readonly unchecked: UncheckedLookup }
+  > {
+    const named = (entry: DatasetEntry): boolean =>
+      entry.context === context && entry.dataset === dataset;
+    const cachedList = this.datasetLists.get(serviceName)?.datasets;
+    const cached = cachedList?.find(named);
+    if (cached !== undefined) return { entry: cached };
+    const read = await this.readList(
+      cachedList === undefined ? this.unreadDatasetLists : new Map(),
+      serviceName,
+      'dataset list',
+      () => this.listDatasets(serviceName, { signal }),
+      signal,
+    );
+    let datasets: readonly DatasetEntry[];
+    if ('list' in read) datasets = read.list;
+    else if (cachedList !== undefined) datasets = cachedList;
+    else return read;
+    const found = datasets.find(named);
+    if (found === undefined) {
+      throw buildMissingModelError(
+        serviceName,
+        'dataset',
+        context,
+        dataset,
+        datasets.map(entry => ({
+          context: entry.context,
+          name: entry.dataset,
+        })),
+      );
+    }
+    return { entry: found };
+  }
+
+  /** Creates a query model client for a model the service lists, a dataset's on its listed path. */
+  queryClientOf(
+    serviceName: string,
+    model: ListedModel,
+  ): QueryModelClient<Record<string, unknown>> {
+    const clientOpts = this.clientOptionsOf(this.endpointOf(serviceName));
+    const type = { context: model.context, name: model.name };
+    if (model.kind === 'snapshot') {
       return new SnapshotQueryClient(
-        { context, name: normalizedName },
+        type,
         clientOpts,
       ) as unknown as QueryModelClient<Record<string, unknown>>;
     }
-    if (kind === 'events') {
+    if (model.kind === 'events') {
       return new EventQueryClient(
-        { context, name: normalizedName },
+        type,
         clientOpts,
       ) as unknown as QueryModelClient<Record<string, unknown>>;
     }
     const datasets = new DatasetClient(clientOpts);
-    const entry = this.datasetLists
-      .get(serviceName)
-      ?.datasets.find(
-        d => d.context === context && d.dataset === normalizedName,
-      );
-    return entry
-      ? datasets.fromEntry(entry)
-      : datasets.dataset(context, normalizedName);
+    return model.entry === undefined
+      ? datasets.dataset(model.context, model.name)
+      : datasets.fromEntry(model.entry);
   }
 
-  /** Fetches and caches a {@link QueryModelDescriptor} via `ETag` / `If-None-Match`. */
+  /**
+   * Fetches and caches the {@link QueryModelDescriptor} of the model
+   * `kind` / `context` / `name`, found first as the service lists it
+   * ({@link findModel}), via `ETag` / `If-None-Match`.
+   */
   async getDescriptor(
     serviceName: string,
     kind: WowCatalogModelKind,
@@ -810,56 +1087,30 @@ export class ServiceRegistry {
     name: string,
     signal?: AbortSignal,
   ): Promise<QueryModelDescriptor> {
-    const normalizedName = normalizeModelName(context, name);
-    if (kind === 'snapshot' || kind === 'events') {
-      const manifest = this.manifests.get(serviceName);
-      if (manifest !== undefined) {
-        const ctx = manifest.contexts.find(item => item.name === context);
-        const agg = ctx?.aggregates.find(item => item.name === normalizedName);
-        if (!agg) {
-          throw buildMissingModelError(
-            serviceName,
-            kind,
-            context,
-            normalizedName,
-            manifest.contexts.flatMap(item =>
-              item.aggregates.map(entry => ({
-                context: item.name,
-                name: entry.name,
-              })),
-            ),
-          );
-        }
-      }
-    } else {
-      const cachedDatasets = this.datasetLists.get(serviceName);
-      if (cachedDatasets !== undefined) {
-        const found = cachedDatasets.datasets.find(
-          entry =>
-            entry.context === context && entry.dataset === normalizedName,
-        );
-        if (!found) {
-          throw buildMissingModelError(
-            serviceName,
-            'dataset',
-            context,
-            normalizedName,
-            cachedDatasets.datasets.map(entry => ({
-              context: entry.context,
-              name: entry.dataset,
-            })),
-          );
-        }
-      }
-    }
-    const cacheKey = `${serviceName}:${kind}:${context}:${normalizedName}`;
-    const cached = this.descriptors.get(cacheKey);
-    const client = this.queryClientOf(
+    const model = await this.findModel(
       serviceName,
       kind,
       context,
-      normalizedName,
+      name,
+      signal,
     );
+    return this.describe(serviceName, model, signal);
+  }
+
+  /** Fetches and caches the {@link QueryModelDescriptor} of a model the service lists. */
+  async describe(
+    serviceName: string,
+    model: ListedModel,
+    signal?: AbortSignal,
+  ): Promise<QueryModelDescriptor> {
+    const cacheKey = descriptorKey(
+      serviceName,
+      model.kind,
+      model.context,
+      model.name,
+    );
+    const cached = this.descriptors.get(cacheKey);
+    const client = this.queryClientOf(serviceName, model);
     const result = await client.describe(cached?.version, { signal });
     if (result.notModified) {
       if (cached !== undefined) return cached.descriptor;
@@ -883,7 +1134,7 @@ export class ServiceRegistry {
   ): QueryModelDescriptor | undefined {
     const normalizedName = normalizeModelName(context, name);
     return this.descriptors.get(
-      `${serviceName}:${kind}:${context}:${normalizedName}`,
+      descriptorKey(serviceName, kind, context, normalizedName),
     )?.descriptor;
   }
 

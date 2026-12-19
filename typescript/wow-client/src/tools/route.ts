@@ -20,7 +20,7 @@ import type {
   WowTool,
 } from '../dsl/toolContract.js';
 import { newRequestId } from '../http.js';
-import type { Manifest } from '../manifestTypes.js';
+import type { Manifest, RouteParameterManifest } from '../manifestTypes.js';
 import { ServiceRoutes } from '../routes.js';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
@@ -30,6 +30,11 @@ import {
 } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
+import {
+  confirmationBodyBound,
+  routeSent,
+  shownRequest,
+} from './confirmationContent.js';
 import { redactToolValue } from './redact.js';
 import {
   formatClientError,
@@ -51,6 +56,7 @@ import {
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
+import { ownValue, setOwnKey } from './ownKeys.js';
 
 interface RouteConfirmationSnapshot {
   readonly service: string;
@@ -58,6 +64,8 @@ interface RouteConfirmationSnapshot {
   readonly route: string;
   readonly method: string;
   readonly payloadFingerprint: string;
+  /** What the prompt showed of the request: its target and body. */
+  readonly shown: string;
   readonly shownAt: number;
 }
 
@@ -149,9 +157,26 @@ function parseScalarRecord(
         message: `"${label}.${k}" must be a string, number, or boolean.`,
       };
     }
-    out[k] = v;
+    setOwnKey(out, k, v);
   }
   return { ok: true, record: out };
+}
+
+/**
+ * The keys of `record` that the route declares no `where` parameter for,
+ * spelled `<label>.<key>`.
+ */
+function undeclaredKeys(
+  record: Record<string, string | number | boolean> | undefined,
+  declared: readonly RouteParameterManifest[],
+  where: 'path' | 'query',
+  label: string,
+): string[] {
+  return Object.keys(record ?? {})
+    .filter(
+      key => !declared.some(param => param.in === where && param.name === key),
+    )
+    .map(key => `${label}.${key}`);
 }
 
 function normalizeRouteName(context: string, route: string): string {
@@ -200,6 +225,7 @@ export function createWowServiceRouteTool(
   const maxBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const now = options?.now ?? Date.now;
   const locale: ToolLocale = options?.locale ?? 'en';
+  const maxBodyBytes = confirmationBodyBound(policy.maxConfirmationBodyBytes);
   const snapshots = new ConfirmationSnapshotStore<RouteConfirmationSnapshot>({
     ttlMs: options?.confirmationTtlMs,
     now,
@@ -218,6 +244,7 @@ export function createWowServiceRouteTool(
         readonly query?: Record<string, string | number | boolean>;
         readonly body?: ToolJsonObject;
         readonly payloadFingerprint: string;
+        readonly sent: Extract<ReturnType<typeof routeSent>, { ok: true }>;
       }
     | {
         readonly ok: false;
@@ -361,9 +388,30 @@ export function createWowServiceRouteTool(
       );
     }
 
-    for (const param of found.route.parameters ?? []) {
+    const declared = found.route.parameters ?? [];
+    if (declared.length > 0) {
+      const undeclared = [
+        ...undeclaredKeys(pathParsed.record, declared, 'path', 'pathParams'),
+        ...undeclaredKeys(queryParsed.record, declared, 'query', 'query'),
+      ];
+      if (undeclared.length > 0) {
+        return failRoute(
+          'validation_failed',
+          `Route "${routeKey}" declares no parameter ${undeclared.join(', ')}.`,
+          `Pass only the parameters the route declares: ${declared
+            .map(param => `${param.name} (${param.in})`)
+            .join(', ')}.`,
+          { undeclared },
+        );
+      }
+    }
+
+    for (const param of declared) {
       if (param.in === 'path' && param.required) {
-        if (pathParsed.record?.[param.name] === undefined) {
+        if (
+          pathParsed.record === undefined ||
+          ownValue(pathParsed.record, param.name) === undefined
+        ) {
           return failRoute(
             'validation_failed',
             `Missing required path parameter "${param.name}" for route "${routeKey}".`,
@@ -372,7 +420,10 @@ export function createWowServiceRouteTool(
         }
       }
       if (param.in === 'query' && param.required) {
-        if (queryParsed.record?.[param.name] === undefined) {
+        if (
+          queryParsed.record === undefined ||
+          ownValue(queryParsed.record, param.name) === undefined
+        ) {
           return failRoute(
             'validation_failed',
             `Missing required query parameter "${param.name}" for route "${routeKey}".`,
@@ -380,6 +431,23 @@ export function createWowServiceRouteTool(
           );
         }
       }
+    }
+
+    const sent = routeSent({
+      context: found.context.name,
+      name: found.route.name,
+      route: found.route.route,
+      pathParams: pathParsed.record,
+      query: queryParsed.record,
+      body,
+      client: registry.clientOptionsOf(
+        serviceResolved.endpoint,
+        serviceResolved.endpoint.routesBasePath,
+      ),
+      maxBodyBytes,
+    });
+    if (!sent.ok) {
+      return failRoute(sent.code, sent.message, ROUTES_DISCOVER_HINT);
     }
 
     const payloadFingerprint = stableFingerprint(
@@ -399,6 +467,7 @@ export function createWowServiceRouteTool(
       query: queryParsed.record,
       body,
       payloadFingerprint,
+      sent,
     };
   };
 
@@ -449,6 +518,7 @@ export function createWowServiceRouteTool(
           route: checked.resolved.route.name,
           method,
           payloadFingerprint: checked.payloadFingerprint,
+          shown: shownRequest(checked.sent),
           shownAt: now(),
         },
         ctx.signal,
@@ -458,21 +528,33 @@ export function createWowServiceRouteTool(
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? args.summary.trim()
           : undefined;
-      const bodyPreview =
-        checked.body === undefined
-          ? undefined
-          : truncateTextToBudget(
-              JSON.stringify(redactToolValue(checked.body)),
-              512,
-            );
       return buildRouteConfirmationPrompt(locale, {
         service: checked.service,
         routeKey: checked.resolved.key,
         method,
-        path: checked.resolved.route.route.path,
+        target: checked.sent.target,
         summary,
-        bodyPreview,
+        body: checked.sent.body,
       });
+    },
+
+    async discardConfirmation(args, ctx): Promise<void> {
+      if (ctx.callId !== undefined && ctx.callId !== '') {
+        snapshots.delete(snapshotKeyOf(ctx));
+        return;
+      }
+      const checked = await validateAndResolve(args, ctx.signal);
+      if (checked.ok) {
+        snapshots.delete(
+          routeSnapshotKey(
+            ctx,
+            checked.service,
+            checked.resolved.context.name,
+            checked.resolved.route.name,
+            checked.payloadFingerprint,
+          ),
+        );
+      }
     },
 
     async execute(args, ctx): Promise<ToolJsonValue> {
@@ -532,7 +614,8 @@ export function createWowServiceRouteTool(
           snapshot.context === checked.resolved.context.name &&
           snapshot.route === checked.resolved.route.name &&
           snapshot.method === checked.resolved.route.route.method &&
-          snapshot.payloadFingerprint === checked.payloadFingerprint;
+          snapshot.payloadFingerprint === checked.payloadFingerprint &&
+          snapshot.shown === shownRequest(checked.sent);
         if (!matchesSnapshot) {
           return toToolJsonValue(
             toolError(

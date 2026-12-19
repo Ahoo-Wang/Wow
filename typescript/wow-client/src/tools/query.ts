@@ -70,16 +70,19 @@ import {
 import {
   formatClientError,
   isAccessAllowed,
+  type ListedModel,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
   toolError,
+  withUncheckedWarning,
 } from './serviceRegistry.js';
 import type {
   WowCatalogAccessSubject,
   WowQueryLimits,
   WowQueryMode,
 } from './types.js';
+import { setOwnKey } from './ownKeys.js';
 
 const DEFAULT_PAGE_SIZE = 20;
 const DEFAULT_MAX_PAGE_SIZE = 100;
@@ -462,23 +465,20 @@ function fitSinglePayload(
 async function loadConfidentialPaths(
   registry: ServiceRegistry,
   serviceName: string,
-  kind: 'snapshot' | 'events',
-  context: string,
-  name: string,
+  model: ListedModel,
   signal: AbortSignal,
 ): Promise<ReadonlySet<string> | undefined> {
-  const cached = registry.peekDescriptor(serviceName, kind, context, name);
+  const cached = registry.peekDescriptor(
+    serviceName,
+    model.kind,
+    model.context,
+    model.name,
+  );
   if (cached !== undefined) {
     return confidentialPathsOf(cached);
   }
   try {
-    const descriptor = await registry.getDescriptor(
-      serviceName,
-      kind,
-      context,
-      name,
-      signal,
-    );
+    const descriptor = await registry.describe(serviceName, model, signal);
     return confidentialPathsOf(descriptor);
   } catch (error) {
     if (signal.aborted) throw error;
@@ -524,7 +524,7 @@ function stripCommitState(commit: ToolJsonValue): ToolJsonValue {
   const rest: Record<string, ToolJsonValue> = {};
   for (const [key, entry] of Object.entries(commit)) {
     if (key !== 'state') {
-      rest[key] = entry;
+      setOwnKey(rest, key, entry);
     }
   }
   return rest;
@@ -614,6 +614,7 @@ export function createWowQueryTool(
       }
       const clientOpts = registry.clientOptionsOf(serviceResolved.endpoint);
       let activeDescriptor: QueryModelDescriptor | undefined;
+      let listed: Pick<ListedModel, 'unchecked'> = {};
 
       try {
         // State and trace modes talk directly to StateClient / OwnStateClient.
@@ -644,12 +645,19 @@ export function createWowQueryTool(
             );
           }
           const stateOptsRaw = stateOptsChecked.options;
-          const confidential = await loadConfidentialPaths(
-            registry,
+          const model = await registry.findModel(
             serviceName,
             'snapshot',
             target.context,
             target.name,
+            ctx.signal,
+          );
+          listed = model;
+          const type = { context: model.context, name: model.name };
+          const confidential = await loadConfidentialPaths(
+            registry,
+            serviceName,
+            model,
             ctx.signal,
           );
 
@@ -664,20 +672,20 @@ export function createWowQueryTool(
                 }),
               );
             }
-            const client = new OwnStateClient(
-              { context: target.context, name: target.name },
-              clientOpts,
-            );
+            const client = new OwnStateClient(type, clientOpts);
             const snapshot = await client.findOwn(readOpts.options);
             const redacted =
               snapshot === undefined
                 ? null
                 : redactToolValue(toToolJsonValue(snapshot), confidential);
-            return fitSinglePayload(
-              { service: serviceName, target, mode: queryMode },
-              redacted,
-              maxBytes,
-              containsRedactedMarker(redacted, REDACTED_VALUE),
+            return withUncheckedWarning(
+              fitSinglePayload(
+                { service: serviceName, target, mode: queryMode },
+                redacted,
+                maxBytes,
+                containsRedactedMarker(redacted, REDACTED_VALUE),
+              ),
+              model,
             );
           }
 
@@ -700,10 +708,7 @@ export function createWowQueryTool(
               ),
             );
           }
-          const client = new StateClient(
-            { context: target.context, name: target.name },
-            clientOpts,
-          );
+          const client = new StateClient(type, clientOpts);
 
           if (queryMode === 'state') {
             const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
@@ -721,20 +726,21 @@ export function createWowQueryTool(
               snapshot === undefined
                 ? null
                 : redactToolValue(toToolJsonValue(snapshot), confidential);
-            return fitSinglePayload(
-              { service: serviceName, target, mode: queryMode },
-              redacted,
-              maxBytes,
-              containsRedactedMarker(redacted, REDACTED_VALUE),
+            return withUncheckedWarning(
+              fitSinglePayload(
+                { service: serviceName, target, mode: queryMode },
+                redacted,
+                maxBytes,
+                containsRedactedMarker(redacted, REDACTED_VALUE),
+              ),
+              model,
             );
           }
 
           const eventConfidential = await loadConfidentialPaths(
             registry,
             serviceName,
-            'events',
-            target.context,
-            target.name,
+            { ...model, kind: 'events' },
             ctx.signal,
           );
           const traceConfidential = buildTraceConfidentialPaths(
@@ -794,7 +800,7 @@ export function createWowQueryTool(
             },
             maxBytes,
           );
-          return payload;
+          return withUncheckedWarning(payload, model);
         }
 
         // Model query modes: single, list, paged, count, cursor, events.
@@ -813,11 +819,17 @@ export function createWowQueryTool(
           );
         }
 
-        const descriptor = await registry.getDescriptor(
+        const model = await registry.findModel(
           serviceName,
           effectiveKind,
           target.context,
           target.name,
+          ctx.signal,
+        );
+        listed = model;
+        const descriptor = await registry.describe(
+          serviceName,
+          model,
           ctx.signal,
         );
         activeDescriptor = descriptor;
@@ -969,12 +981,7 @@ export function createWowQueryTool(
         }
         const paginationRaw = paginationChecked.pagination;
         const client = registry
-          .queryClientOf(
-            serviceName,
-            effectiveKind,
-            target.context,
-            target.name,
-          )
+          .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);
         const requestOptions = { signal: ctx.signal };
 
@@ -989,14 +996,17 @@ export function createWowQueryTool(
             },
             requestOptions,
           );
-          return {
-            ok: true,
-            service: serviceName,
-            target,
-            mode: queryMode,
-            data: toToolJsonValue(countRes),
-            outputTruncated: false,
-          };
+          return withUncheckedWarning(
+            {
+              ok: true,
+              service: serviceName,
+              target,
+              mode: queryMode,
+              data: toToolJsonValue(countRes),
+              outputTruncated: false,
+            },
+            model,
+          );
         }
 
         if (queryMode === 'single') {
@@ -1012,11 +1022,14 @@ export function createWowQueryTool(
             record === undefined
               ? null
               : redactToolValue(toToolJsonValue(record), confidential);
-          return fitSinglePayload(
-            { service: serviceName, target, mode: queryMode },
-            redacted,
-            maxBytes,
-            containsRedactedMarker(redacted, REDACTED_VALUE),
+          return withUncheckedWarning(
+            fitSinglePayload(
+              { service: serviceName, target, mode: queryMode },
+              redacted,
+              maxBytes,
+              containsRedactedMarker(redacted, REDACTED_VALUE),
+            ),
+            model,
           );
         }
 
@@ -1093,7 +1106,7 @@ export function createWowQueryTool(
             },
             maxBytes,
           );
-          return payload;
+          return withUncheckedWarning(payload, model);
         }
 
         if (queryMode === 'cursor') {
@@ -1160,7 +1173,7 @@ export function createWowQueryTool(
             },
             maxBytes,
           );
-          return payload;
+          return withUncheckedWarning(payload, model);
         }
 
         // mode === 'list' or mode === 'events'
@@ -1208,12 +1221,15 @@ export function createWowQueryTool(
           },
           maxBytes,
         );
-        return payload;
+        return withUncheckedWarning(payload, model);
       } catch (error) {
-        return toToolJsonValue(
-          enrichClientError(formatClientError(error, ctx.signal), {
-            descriptor: activeDescriptor,
-          }),
+        return withUncheckedWarning(
+          toToolJsonValue(
+            enrichClientError(formatClientError(error, ctx.signal), {
+              descriptor: activeDescriptor,
+            }),
+          ) as ToolJsonObject,
+          listed,
         );
       }
     },

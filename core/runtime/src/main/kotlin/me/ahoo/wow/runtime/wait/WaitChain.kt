@@ -29,6 +29,9 @@ internal sealed interface CheckedPlan
  * names its context, a null one being the type's context.
  */
 internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan {
+    /** Whether this chain waits for COMMITTED alone, so no subscription ever signals it. */
+    val isCommittedOnly: Boolean get() = hops.size == 1 && hops[0].stage == Stage.COMMITTED
+
     /** A plan that is not a chain the runtime can follow, and why. */
     class Invalid(val reason: String) : CheckedPlan
 
@@ -70,6 +73,7 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             unknownContexts: UnknownContexts = UnknownContexts.REFUSE,
         ): CheckedPlan {
             val context = type.context
+            committedOnlyOrNull(plan, context, maxHops)?.let { return it }
             val snapshots = directory.covers(SystemSubscriptions.SNAPSHOT, type)
             if (plan.isDefault && !snapshots) {
                 return WaitChain(listOf(Hop.committed(context)))
@@ -102,6 +106,22 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
                 }
             }
             return WaitChain(hops)
+        }
+
+        private fun committedOnlyOrNull(plan: WaitPlan, context: String, maxHops: Int): WaitChain? {
+            if (plan.hops.size != 1 || maxHops < 1) {
+                return null
+            }
+            val single = plan.hops[0]
+            if (single.stage != Stage.COMMITTED) {
+                return null
+            }
+            val hop = when (single.context) {
+                null -> Hop.committed(context)
+                context -> single
+                else -> return null
+            }
+            return WaitChain(listOf(hop))
         }
 
         /**

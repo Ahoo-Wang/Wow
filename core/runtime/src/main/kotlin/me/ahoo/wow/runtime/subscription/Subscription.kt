@@ -225,8 +225,18 @@ class Subscription private constructor(
             filter.copy(events = emptySet()).matches(stream)
         } else {
             !RetiredOnly.isRetiredOnly(stream) &&
-                (takesEventless || stream.events.any { it.name !in Schedules.EVENTS }) && filter.matches(stream)
+                filter.matches(stream) &&
+                (takesEventless || hasNonScheduleEvent(stream.events))
         }
+
+    private fun hasNonScheduleEvent(events: List<me.ahoo.wow.spi.log.EventRecord>): Boolean {
+        for (i in 0 until events.size) {
+            if (events[i].name !in Schedules.EVENTS) {
+                return true
+            }
+        }
+        return false
+    }
 
     override fun toString(): String = "Subscription($name)"
 
@@ -467,10 +477,27 @@ data class SubscriptionFilter(
 
     fun matches(stream: EventStreamRecord): Boolean {
         val type = stream.ref.type
-        return type.context == context &&
-            (aggregates.isEmpty() || type.name in aggregates) &&
-            (ids.isEmpty() || stream.ref.id in ids) &&
-            (events.isEmpty() || stream.events.any { it.name in events || known.isNotEmpty() && it.name !in known })
+        if (type.context != context) {
+            return false
+        }
+        if (aggregates.isNotEmpty() && type.name !in aggregates) {
+            return false
+        }
+        if (ids.isNotEmpty() && stream.ref.id !in ids) {
+            return false
+        }
+        if (events.isEmpty()) {
+            return true
+        }
+        val list = stream.events
+        val checkUnknown = known.isNotEmpty()
+        for (i in 0 until list.size) {
+            val name = list[i].name
+            if (name in events || checkUnknown && name !in known) {
+                return true
+            }
+        }
+        return false
     }
 
     /**

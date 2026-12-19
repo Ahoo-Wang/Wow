@@ -225,13 +225,13 @@ function planOf(request: CommandRequest): WaitPlan | undefined {
 }
 
 /**
- * The route of `request` among `routes`, by `id` (the request's
+ * (internal) The route of `request` among `routes`, by `id` (the request's
  * `aggregateId`, none for a command whose body names its aggregate): its
  * method and path, the id in it.
  * An empty id is refused before anything is sent: it would leave the path's
  * segment empty (`/<context>/<aggregate>//…`), a route no service has.
  */
-function routeOf(
+export function routeOf(
   request: CommandRequest,
   routes: readonly RouteManifest[],
   id: string | undefined,
@@ -267,14 +267,14 @@ function routeOf(
 }
 
 /**
- * The body `request` sends, `{}` when it has none. Of a command whose body
+ * (internal) The body `request` sends, `{}` when it has none. Of a command whose body
  * names its aggregate in `idProperty`, the route has no id: the request's
  * `aggregateId`, when it names one, is the body's too, written into a body
  * that names none.
  *
  * @throws TypeError when the body names another aggregate than the request
  */
-function bodyOf(
+export function bodyOf(
   request: CommandRequest,
   idProperty: string | undefined,
 ): object {

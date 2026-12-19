@@ -164,6 +164,7 @@ export type WowToolErrorCode =
   | 'rejected'
   | 'conflict'
   | 'stale_confirmation'
+  | 'body_too_large'
   | 'confirmation_required'
   | 'blocked_dirty'
   | 'unsupported'
@@ -202,6 +203,16 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     args: Args,
     ctx: ToolCallContext,
   ) => ToolConfirmationPrompt | Promise<ToolConfirmationPrompt>;
+  /**
+   * Forgets what {@link confirmation} captured for this call once its prompt
+   * was not approved (declined, expired or aborted), so that an `execute` of
+   * the same call afterwards is refused. A runner calls it on each of those
+   * ends; a tool whose confirmation captures nothing leaves it out.
+   */
+  readonly discardConfirmation?: (
+    args: Args,
+    ctx: ToolCallContext,
+  ) => void | Promise<void>;
   /** Optional execution timeout hint in milliseconds. */
   readonly timeoutMs?: number;
   /** Executes the tool and returns a JSON-serializable payload. */

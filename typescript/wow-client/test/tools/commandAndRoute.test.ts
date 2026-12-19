@@ -296,9 +296,12 @@ describe('wow_command_execute', () => {
 
     const prompt = await cmd.confirmation!(args, { callId: 'call-1', signal });
     expect(prompt.title).toContain('CreateCustomer');
-    expect(prompt.lines.some(l => l.value.includes(REDACTED_VALUE))).toBe(true);
-    expect(prompt.lines.some(l => l.value.includes('secret-key-123'))).toBe(
+    // The confirmation shows the whole body the command sends, as written.
+    expect(prompt.lines.some(l => l.value.includes(REDACTED_VALUE))).toBe(
       false,
+    );
+    expect(prompt.lines.some(l => l.value.includes('secret-key-123'))).toBe(
+      true,
     );
 
     // Mutating payload after confirmation fails Anti-TOCTOU
@@ -979,7 +982,7 @@ describe('wow_service_route', () => {
       callId: 'r-post',
       signal,
     });
-    expect(postPrompt.lines.some(l => l.value.includes(REDACTED_VALUE))).toBe(
+    expect(postPrompt.lines.some(l => l.value.includes('top-secret'))).toBe(
       true,
     );
     clock += 10;

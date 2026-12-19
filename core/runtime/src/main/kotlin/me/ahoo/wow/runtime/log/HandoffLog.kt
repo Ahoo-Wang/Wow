@@ -486,6 +486,9 @@ class HandoffLog(
 
         /** Delivers the run of entries handed over that continues from the cursor. */
         private suspend fun FlowCollector<LogEntry>.deliverRun() {
+            if (pending.isEmpty()) {
+                return
+            }
             while (true) {
                 val next = pending.remove(cursor + 1) ?: return
                 deliver(next)
@@ -505,7 +508,14 @@ class HandoffLog(
                 }
                 if (pending.isEmpty()) {
                     when (val next = nextOrWake()) {
-                        is LogEntry -> hold(next)
+                        is LogEntry -> {
+                            if (next.position.sequence == cursor + 1) {
+                                deliver(next)
+                                handedOver.incrementAndGet()
+                            } else {
+                                hold(next)
+                            }
+                        }
                         is Reason -> return next
                         // The scheduled probe's interval passed: the loop's next turn takes it.
                         else -> Unit
@@ -523,10 +533,14 @@ class HandoffLog(
          * a read of the store.
          */
         @OptIn(ExperimentalCoroutinesApi::class) // onTimeout: the scheduled probes' interval.
-        private suspend fun nextOrWake(): Any? = select {
-            listener.entries.onReceive { it }
-            wakes.onReceive { it }
-            if (scheduling) onTimeout(options.probeInterval) { null }
+        private suspend fun nextOrWake(): Any? {
+            listener.entries.tryReceive().getOrNull()?.let { return it }
+            wakes.tryReceive().getOrNull()?.let { return it }
+            return select {
+                listener.entries.onReceive { it }
+                wakes.onReceive { it }
+                if (scheduling) onTimeout(options.probeInterval) { null }
+            }
         }
 
         /**
@@ -557,9 +571,14 @@ class HandoffLog(
                             return@withTimeoutOrNull false
                         }
                     } else {
-                        select {
-                            listener.entries.onReceive { hold(it) }
-                            listener.nudges.onReceive {}
+                        val ready = listener.entries.tryReceive().getOrNull()
+                        if (ready != null) {
+                            hold(ready)
+                        } else {
+                            select {
+                                listener.entries.onReceive { hold(it) }
+                                listener.nudges.onReceive {}
+                            }
                         }
                     }
                 }
