@@ -19,6 +19,7 @@ import {
   type ViewDefinition,
   parseSystemInstanceId,
   toSummary,
+  ViewStoreError,
   type ViewInstance,
   type ViewInstanceSummary,
   type ViewScope,
@@ -46,6 +47,8 @@ export interface InstanceWritesHost {
   holders(id: string): ManagedViewRuntime[];
   /** The instance as the last list read it. */
   listed(id: string): ViewInstanceSummary | undefined;
+  /** The views a definition declares in code; none for one not registered. */
+  declared(definitionId: string): ViewInstance[];
   maxDashboardPanels: number;
   ledger: WriteLedger;
 }
@@ -151,13 +154,22 @@ export class InstanceWrites {
   }
 
   /**
-   * The instance `id` as a write to it reads it (`ViewEngine.instance`): an
-   * open view's baseline, else the last list, else the store.
+   * The instance `id` as a write by id reads it (`ViewEngine.instance`): an
+   * open view's baseline, else the last list, else the store; a
+   * code-declared one as its definition declares it.
    */
   async read(
     id: string,
     options: ReadOptions = {},
   ): Promise<ViewInstanceSummary> {
+    const declared = parseSystemInstanceId(id);
+    if (declared) {
+      const view = this.host
+        .declared(declared.definitionId)
+        .find(found => found.id === id);
+      if (!view) throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
+      return toSummary(view);
+    }
     const { summary } = await this.found(id, options);
     return 'config' in summary ? toSummary(summary) : { ...summary };
   }

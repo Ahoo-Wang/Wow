@@ -12,9 +12,10 @@
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import { isViewPanel } from '../dashboard/index.js';
 import {
   isNamedError,
-  type TextResolver,
+  isSystemInstanceId,
   type ViewAudience,
   type ViewInstanceSummary,
   type ViewScope,
@@ -24,17 +25,21 @@ import type {
   DashboardSurfaceBinding,
   SurfaceRegistrationEntry,
 } from './types.js';
-import { validateAudienceArg } from './manageViewExec.js';
-import { stableFingerprint } from './snapshots.js';
-import { resolveText } from './text.js';
 import {
-  manageViewWords,
-  type ManageViewPromptFacts,
-  type ToolLocale,
-} from './titles.js';
+  audienceOf,
+  idArg,
+  INSTANCE_HINT,
+  refusal,
+  stringArg,
+  titleOf,
+  type ManageRefusal,
+  type Resolved,
+} from './manageViewArgs.js';
+import { stableFingerprint } from './snapshots.js';
+import { shownWrite, type ShownWrite } from './manageViewWrite.js';
 
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
-interface ShownView {
+export interface ShownView {
   readonly id: string;
   readonly title: string;
   readonly scope: ViewScope;
@@ -70,42 +75,12 @@ export interface ManageEffect {
   readonly board?: ShownView;
   readonly panel?: { readonly id: string; readonly title: string };
   readonly definition?: { readonly id: string; readonly title: string };
-  readonly write?: {
-    readonly id: string;
-    readonly action: string;
-    readonly kind: string;
-    readonly viewId: string | null;
-  };
+  readonly write?: ShownWrite;
   readonly resolution?: string;
 }
 
-/** Why a `view_manage` call cannot be carried out, as its error says it. */
-export interface ManageRefusal {
-  readonly ok: false;
-  readonly code: string;
-  readonly message: string;
-  readonly hint: string;
-}
-
-type Resolved<T> = { readonly ok: true; readonly value: T } | ManageRefusal;
-
 const SURFACE_HINT =
   'Mount/focus a view surface or pass a valid targetId from view_inspect.';
-const INSTANCE_HINT =
-  'Call view_inspect(include: ["views"]) to list saved view IDs, then pass instanceId.';
-
-function refusal(code: string, message: string, hint: string): ManageRefusal {
-  return { ok: false, code, message, hint };
-}
-
-function stringArg(args: ToolJsonObject, key: string): string | undefined {
-  const value = args[key];
-  return typeof value === 'string' && value !== '' ? value : undefined;
-}
-
-function titleArg(args: ToolJsonObject): string {
-  return typeof args.title === 'string' ? args.title.trim() : '';
-}
 
 function shown(
   summary: Pick<
@@ -127,9 +102,23 @@ async function readView(
   engine: ViewEngine,
   id: string,
   signal: AbortSignal,
+  current = false,
 ): Promise<Resolved<ShownView>> {
   try {
-    return { ok: true, value: shown(await engine.instance(id, { signal })) };
+    const view = shown(await engine.instance(id, { signal }));
+    // A write that reads the store itself (a publish, a copy) acts on what
+    // the store holds now: shown from an older read, it is refused.
+    if (current && !isSystemInstanceId(id)) {
+      const stored = await engine.store.get(id, { signal });
+      if (stored.revision !== view.revision) {
+        return refusal(
+          'conflict',
+          `Saved view "${id}" changed in the store since it was read here.`,
+          'Call view_inspect(include: ["views"]) to read it again, then retry.',
+        );
+      }
+    }
+    return { ok: true, value: view };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const missing = isNamedError(error, 'ViewStoreError')
@@ -157,28 +146,6 @@ function surfaceRuntime(entry: SurfaceRegistrationEntry) {
   };
 }
 
-function audienceOf(args: ToolJsonObject): Resolved<ViewAudience> {
-  const checked = validateAudienceArg(args.audience);
-  return checked.ok
-    ? { ok: true, value: checked.audience }
-    : refusal(
-        'invalid_arguments',
-        checked.reason,
-        'Pass audience "personal" or "shared".',
-      );
-}
-
-function requireTitle(args: ToolJsonObject, action: string): Resolved<string> {
-  const title = titleArg(args);
-  return title !== ''
-    ? { ok: true, value: title }
-    : refusal(
-        'invalid_arguments',
-        `${action} requires a non-empty title.`,
-        `Pass a non-empty title (e.g. view_manage(action: "${action}", title: "My View")).`,
-      );
-}
-
 /** The saved view an id-addressed action acts on: `instanceId`, else the surface's saved view. */
 async function addressedView(
   engine: ViewEngine,
@@ -186,10 +153,11 @@ async function addressedView(
   args: ToolJsonObject,
   action: string,
   signal: AbortSignal,
+  current = false,
 ): Promise<Resolved<ShownView>> {
-  const id =
-    stringArg(args, 'instanceId') ??
-    entry?.binding.runtime.getSnapshot().saved?.id;
+  const given = idArg(args, 'instanceId');
+  if (!given.ok) return given;
+  const id = given.value ?? entry?.binding.runtime.getSnapshot().saved?.id;
   if (id === undefined) {
     return refusal(
       'invalid_arguments',
@@ -197,7 +165,7 @@ async function addressedView(
       INSTANCE_HINT,
     );
   }
-  return readView(engine, id, signal);
+  return readView(engine, id, signal, current);
 }
 
 function panelOf(
@@ -217,13 +185,35 @@ function panelOf(
   return { ok: true, value: { id: panel.id, title: panel.title ?? '' } };
 }
 
+/** The saved view a board panel shows, as a copy of the panel copies it (`copyPanelView`). */
+function panelView(
+  binding: DashboardSurfaceBinding,
+  panelId: string,
+): Resolved<ShownView> {
+  const panel = binding.runtime
+    .getSnapshot()
+    .draft.panels.find(found => found.id === panelId);
+  const saved = binding.runtime.panelRuntime(panelId)?.getSnapshot().saved;
+  return isViewPanel(panel) &&
+    panel.owned === undefined &&
+    saved?.id === panel.instanceId
+    ? { ok: true, value: shown(saved) }
+    : refusal(
+        'refused',
+        `Panel "${panelId}" does not show a saved view to copy.`,
+        'Copy a panel that shows a saved view, or save a panel the board owns with action: "save_owned_view".',
+      );
+}
+
 /** The pending write a `resolve_conflict` call settles: the one of the view it targets. */
 function targetedWrite(
   engine: ViewEngine,
   entry: SurfaceRegistrationEntry | null,
   args: ToolJsonObject,
-): Resolved<NonNullable<ManageEffect['write']>> {
-  const instanceId = stringArg(args, 'instanceId');
+): Resolved<ShownWrite> {
+  const given = idArg(args, 'instanceId');
+  if (!given.ok) return given;
+  const instanceId = given.value;
   const runtimeWrite = entry?.binding.runtime.getSnapshot().write ?? null;
   const candidates = [...engine.pendingWrites().entries()].filter(
     ([id, state]) =>
@@ -247,15 +237,7 @@ function targetedWrite(
         );
   }
   const [id, state] = candidates[0];
-  return {
-    ok: true,
-    value: {
-      id,
-      action: state.payload.action,
-      kind: state.kind,
-      viewId: 'id' in state.payload ? state.payload.id : null,
-    },
-  };
+  return { ok: true, value: shownWrite(id, state) };
 }
 
 const RESOLUTIONS = new Set(['reload', 'overwrite', 'retry', 'abandon']);
@@ -271,6 +253,53 @@ function needSurface(
         `${action} requires an active view surface.`,
         SURFACE_HINT,
       );
+}
+
+type EffectParts = Omit<ManageEffect, 'action' | 'targetId'>;
+
+/** What `duplicate` does: a copy of a saved view, or of what a board panel shows. */
+async function duplicateEffect(
+  engine: ViewEngine,
+  entry: SurfaceRegistrationEntry | null,
+  args: ToolJsonObject,
+  signal: AbortSignal,
+): Promise<Resolved<EffectParts>> {
+  const action = 'duplicate';
+  const ok = (value: EffectParts) => ({ ok: true as const, value });
+  const audience = audienceOf(args);
+  if (!audience.ok) return audience;
+  const title = titleOf(args, action, false);
+  if (!title.ok) return title;
+  const panelId = stringArg(args, 'panelId');
+  if (entry?.binding.kind === 'dashboard' && panelId !== undefined) {
+    const panel = panelOf(entry.binding, panelId);
+    if (!panel.ok) return panel;
+    const view = panelView(entry.binding, panelId);
+    if (!view.ok) return view;
+    return ok({
+      runtime: surfaceRuntime(entry),
+      panel: panel.value,
+      view: view.value,
+      newTitle: title.value || `${view.value.title} (Copy)`,
+      audience: audience.value,
+    });
+  }
+  const given = idArg(args, 'instanceId');
+  if (!given.ok) return given;
+  if (given.value === undefined) {
+    return refusal(
+      'invalid_arguments',
+      'duplicate requires instanceId (or dashboard panelId).',
+      'Pass instanceId of a saved view (from view_inspect(include: ["views"])), or pass panelId when targeting a dashboard.',
+    );
+  }
+  const view = await readView(engine, given.value, signal, true);
+  if (!view.ok) return view;
+  return ok({
+    view: view.value,
+    newTitle: title.value || `${view.value.title} (Copy)`,
+    audience: audience.value,
+  });
 }
 
 /**
@@ -305,7 +334,7 @@ export async function resolveManageEffect(
     case 'save_as': {
       const surface = needSurface(entry, action);
       if (!surface.ok) return surface;
-      const title = requireTitle(args, action);
+      const title = titleOf(args, action, true);
       if (!title.ok) return title;
       const audience = audienceOf(args);
       if (!audience.ok) return audience;
@@ -318,40 +347,13 @@ export async function resolveManageEffect(
     case 'rename': {
       const view = await addressedView(engine, entry, args, action, signal);
       if (!view.ok) return view;
-      const title = requireTitle(args, action);
+      const title = titleOf(args, action, true);
       if (!title.ok) return title;
       return done({ view: view.value, newTitle: title.value });
     }
     case 'duplicate': {
-      const audience = audienceOf(args);
-      if (!audience.ok) return audience;
-      const panelId = stringArg(args, 'panelId');
-      if (entry?.binding.kind === 'dashboard' && panelId !== undefined) {
-        const panel = panelOf(entry.binding, panelId);
-        if (!panel.ok) return panel;
-        return done({
-          runtime: surfaceRuntime(entry),
-          panel: panel.value,
-          newTitle: titleArg(args),
-          audience: audience.value,
-        });
-      }
-      const id = stringArg(args, 'instanceId');
-      if (id === undefined) {
-        return refusal(
-          'invalid_arguments',
-          'duplicate requires instanceId (or dashboard panelId).',
-          'Pass instanceId of a saved view (from view_inspect(include: ["views"])), or pass panelId when targeting a dashboard.',
-        );
-      }
-      const view = await readView(engine, id, signal);
-      if (!view.ok) return view;
-      const title = titleArg(args);
-      return done({
-        view: view.value,
-        newTitle: title !== '' ? title : `${view.value.title} (Copy)`,
-        audience: audience.value,
-      });
+      const more = await duplicateEffect(engine, entry, args, signal);
+      return more.ok ? done(more.value) : more;
     }
     case 'change_audience': {
       const audience = audienceOf(args);
@@ -363,13 +365,20 @@ export async function resolveManageEffect(
     case 'publish_as_system':
     case 'delete': {
       const view =
-        action === 'delete' && stringArg(args, 'instanceId') === undefined
+        action === 'delete' && args.instanceId === undefined
           ? refusal(
               'invalid_arguments',
               'delete requires instanceId.',
               INSTANCE_HINT,
             )
-          : await addressedView(engine, entry, args, action, signal);
+          : await addressedView(
+              engine,
+              entry,
+              args,
+              action,
+              signal,
+              action === 'publish_as_system',
+            );
       if (!view.ok) return view;
       return done({ view: view.value });
     }
@@ -389,7 +398,9 @@ export async function resolveManageEffect(
           'Pass definitionId (discoverable via catalog_discover or view_inspect) or target an active view surface.',
         );
       }
-      const id = stringArg(args, 'instanceId');
+      const given = idArg(args, 'instanceId');
+      if (!given.ok) return given;
+      const id = given.value;
       const view = id === undefined ? null : await readView(engine, id, signal);
       if (view !== null && !view.ok) return view;
       return done({
@@ -400,9 +411,9 @@ export async function resolveManageEffect(
     case 'add_to_dashboard': {
       const boardId =
         stringArg(args, 'dashboardId') ?? stringArg(args, 'boardId');
-      const id =
-        stringArg(args, 'instanceId') ??
-        entry?.binding.runtime.getSnapshot().saved?.id;
+      const given = idArg(args, 'instanceId');
+      if (!given.ok) return given;
+      const id = given.value ?? entry?.binding.runtime.getSnapshot().saved?.id;
       if (boardId === undefined || id === undefined) {
         return refusal(
           'invalid_arguments',
@@ -425,8 +436,9 @@ export async function resolveManageEffect(
         );
       }
       const panelId = stringArg(args, 'panelId');
-      const title = titleArg(args);
-      if (panelId === undefined || title === '') {
+      const title = titleOf(args, action, false);
+      if (!title.ok) return title;
+      if (panelId === undefined || title.value === '') {
         return refusal(
           'invalid_arguments',
           'save_owned_view requires panelId and title.',
@@ -440,7 +452,7 @@ export async function resolveManageEffect(
       return done({
         runtime: surfaceRuntime(entry),
         panel: panel.value,
-        newTitle: title,
+        newTitle: title.value,
         audience: audience.value,
       });
     }
@@ -458,7 +470,16 @@ export async function resolveManageEffect(
       }
       const write = targetedWrite(engine, entry, args);
       if (!write.ok) return write;
-      return done({ write: write.value, resolution });
+      // The view the write is to, as it is stored now, when it still is.
+      const view =
+        write.value.viewId === null
+          ? null
+          : await readView(engine, write.value.viewId, signal);
+      return done({
+        write: write.value,
+        ...(view?.ok === true ? { view: view.value } : {}),
+        resolution,
+      });
     }
     default:
       return refusal(
@@ -482,70 +503,4 @@ export function boundArguments(effect: ManageEffect): ToolJsonObject {
   if (effect.resolution !== undefined)
     out.conflictResolution = effect.resolution;
   return out;
-}
-
-/** Whether the effect is one a prompt marks destructive. */
-function isDanger(effect: ManageEffect): boolean {
-  switch (effect.action) {
-    case 'delete':
-    case 'publish_as_system':
-    case 'change_audience':
-      return true;
-    case 'resolve_conflict':
-      return effect.resolution !== 'retry';
-    default:
-      return effect.audience === 'shared';
-  }
-}
-
-/** The facts a confirmation shows of `effect`, in the user's words. */
-export function promptFacts(
-  effect: ManageEffect,
-  resolver: TextResolver,
-  locale: ToolLocale,
-): ManageViewPromptFacts {
-  const words = manageViewWords(locale);
-  const say = (text: string) => resolveText(text, resolver);
-  const named = (view: { readonly title: string; readonly id: string }) =>
-    `${say(view.title)} (${view.id})`;
-  const runtime = effect.runtime;
-  const view =
-    effect.view !== undefined && effect.view !== null
-      ? named(effect.view)
-      : runtime
-        ? `${say(runtime.title)} (${runtime.savedId ?? words.unsaved})`
-        : undefined;
-  const scope = effect.view?.scope ?? effect.runtime?.scope;
-  return {
-    action: effect.action,
-    ...(effect.action === 'set_default'
-      ? {
-          defaultView:
-            effect.view === null || effect.view === undefined
-              ? words.cleared
-              : named(effect.view),
-        }
-      : view !== undefined
-        ? { view }
-        : {}),
-    ...(scope !== undefined && effect.action !== 'set_default'
-      ? { audience: words.audience(scope) }
-      : {}),
-    ...(effect.definition ? { definition: named(effect.definition) } : {}),
-    ...(effect.panel ? { panel: named(effect.panel) } : {}),
-    ...(effect.newTitle !== undefined ? { newTitle: effect.newTitle } : {}),
-    ...(effect.audience !== undefined
-      ? { newAudience: words.audience(effect.audience) }
-      : {}),
-    ...(effect.board ? { dashboard: named(effect.board) } : {}),
-    ...(effect.write
-      ? {
-          pendingWrite: `${effect.write.action} (${effect.write.kind})${effect.write.viewId === null ? '' : ` — ${effect.write.viewId}`}`,
-        }
-      : {}),
-    ...(effect.resolution !== undefined
-      ? { resolution: effect.resolution }
-      : {}),
-    danger: isDanger(effect),
-  };
 }

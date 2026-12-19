@@ -12,9 +12,7 @@
  */
 
 import {
-  parseSystemInstanceId,
   toSummary,
-  ViewStoreError,
   type Issue,
   type RuntimeLimits,
   type TextResolver,
@@ -203,6 +201,10 @@ export class ViewEngine {
       prune: () => this.runtimes.prune(),
       holders: id => this.runtimes.holders(id),
       listed: id => this.summaries.get(id),
+      declared: id => {
+        const definition = this.definitions.get(id);
+        return definition ? systemInstances(definition) : [];
+      },
       maxDashboardPanels: this.limits.maxDashboardPanels,
       ledger: this.ledger,
     });
@@ -402,25 +404,18 @@ export class ViewEngine {
   }
 
   /**
-   * The saved view `id` as a write to it reads it: an open view's baseline,
-   * else what the last list read, else the store's answer — and a
-   * code-declared view as its definition declares it. It opens nothing and
-   * runs no query. A read that fails rejects with the store's error, and an
-   * id neither a definition declares nor the store holds is `NOT_FOUND`.
+   * The saved view `id` as a rename, a delete, a change of audience or an
+   * add to a board reads it: an open view's baseline, else what the last
+   * list read, else the store's answer — and a code-declared view as its
+   * definition declares it. It opens nothing and runs no query. A read that
+   * fails rejects with the store's error, and an id neither a definition
+   * declares nor the store holds is `NOT_FOUND`.
    */
-  async instance(
+  instance(
     id: string,
     options: ReadOptions = {},
   ): Promise<ViewInstanceSummary> {
-    const declared = parseSystemInstanceId(id);
-    if (!declared) return this.writes.read(id, options);
-    const definition = this.definitions.get(declared.definitionId);
-    const view =
-      definition === undefined
-        ? undefined
-        : systemInstances(definition).find(found => found.id === id);
-    if (!view) throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
-    return toSummary(view);
+    return this.writes.read(id, options);
   }
 
   /** Opens a saved view, or a code-declared one without touching the store. */

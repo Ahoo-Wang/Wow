@@ -39,11 +39,8 @@ import {
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
-import {
-  boundArguments,
-  promptFacts,
-  resolveManageEffect,
-} from './manageViewConfirm.js';
+import { boundArguments, resolveManageEffect } from './manageViewConfirm.js';
+import { promptFacts } from './manageViewFacts.js';
 import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
 import {
   buildManageViewConfirmationPrompt,

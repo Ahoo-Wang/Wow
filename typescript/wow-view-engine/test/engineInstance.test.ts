@@ -12,7 +12,7 @@
  */
 
 /**
- * `ViewEngine.instance(id)`: a saved view as a write to it reads it — an
+ * `ViewEngine.instance(id)`: a saved view as a write by id reads it — an
  * open view's baseline, else the last list, else the store — and a
  * code-declared one as its definition declares it; a read that fails is an
  * error, never an empty answer.
@@ -55,6 +55,19 @@ describe('ViewEngine.instance reads one saved view the way a write to it does', 
       revision: view.revision,
     });
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it('answers an open view from its baseline even where the last list read the store newer', async () => {
+    const store = new MemoryViewStore();
+    const engine = engineOver(store);
+    const view = await saved(engine, 'Before');
+    await engine.open(view.id);
+    await store.rename(view.id, 'After', view.revision, { requestId: 'r' });
+    await engine.list('orders');
+    expect(await engine.instance(view.id)).toMatchObject({
+      title: 'Before',
+      revision: view.revision,
+    });
   });
 
   it('answers a view the last list read without asking the store', async () => {

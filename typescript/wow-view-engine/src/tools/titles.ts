@@ -153,10 +153,14 @@ export interface ManageViewPromptFacts {
   /** The audience the action gives a view. */
   readonly newAudience?: string;
   readonly dashboard?: string;
+  /** The audience of that dashboard. */
+  readonly dashboardAudience?: string;
   readonly panel?: string;
   /** What `set_default` makes the default view, or that it clears it. */
   readonly defaultView?: string;
   readonly pendingWrite?: string;
+  /** What the store holds now, as a pending write's conflict reported it. */
+  readonly stored?: string;
   readonly resolution?: string;
   readonly danger: boolean;
 }
@@ -170,9 +174,11 @@ const MANAGE_LABELS = {
     newTitle: 'New title',
     newAudience: 'New audience',
     dashboard: 'Dashboard',
+    dashboardAudience: 'Dashboard audience',
     panel: 'Panel',
     defaultView: 'Default view',
     pendingWrite: 'Pending write',
+    stored: 'Stored now',
     resolution: 'Resolution',
   },
   'zh-CN': {
@@ -183,9 +189,11 @@ const MANAGE_LABELS = {
     newTitle: '新标题',
     newAudience: '新的可见范围',
     dashboard: '仪表盘',
+    dashboardAudience: '仪表盘的可见范围',
     panel: '面板',
     defaultView: '默认视图',
     pendingWrite: '待定的写入',
+    stored: '存储中的当前版本',
     resolution: '处理方式',
   },
 } as const;
@@ -233,9 +241,11 @@ export function buildManageViewConfirmationPrompt(
     'newTitle',
     'newAudience',
     'dashboard',
+    'dashboardAudience',
     'panel',
     'defaultView',
     'pendingWrite',
+    'stored',
     'resolution',
   ] as const;
   for (const key of keys) {
