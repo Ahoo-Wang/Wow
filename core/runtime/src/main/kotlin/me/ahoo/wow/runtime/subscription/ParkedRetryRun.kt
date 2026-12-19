@@ -54,61 +54,93 @@ internal class ParkedRetryRun(
      */
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of retry; the aggregate stays parked.
     internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: Lane<LaneItem>): Long? {
-        var parked = item.parked
+        val pass = Pass(ref, item, lane)
         try {
-            parked = currentEntry(ref, item) ?: return null
-            val startOrdinal = source.ordinalOf(parked)
+            pass.parked = currentEntry(ref, item) ?: return null
+            pass.startOrdinal = source.ordinalOf(pass.parked)
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
-            val walk = RetryWalk(parked, source, gaps != null, item.acceptGaps, subscription.name)
-            // After an unrecorded entry (nothing written to the log), wait for the stored checkpoint to pass it and
-            // move the parked position past it before running the next entry, so a crash before or after resolve cannot
-            // replay it behind a later commit (#7816, #8967).
-            var unrecorded: SourcedEntry? = null
+            val walk = RetryWalk(pass.parked, source, gaps != null, item.acceptGaps, subscription.name)
             val stopped = try {
-                walk.run(source.retryEntries(parked)) { entry ->
-                    if (!subscription.takes(entry.stream) || passesOver(entry)) {
-                        return@run null
+                var stoppedAt = walk.run(source.retryEntries(pass.parked), pass::step)
+                // Reads on past the entries of the aggregate held while it ran until it holds none past them (#9782).
+                while (stoppedAt == null && readsOn(ref, item, walk.retried)) {
+                    val through = walk.retried?.ordinal
+                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step)
+                    if (stoppedAt == null && walk.retried?.ordinal == through) {
+                        return heldUnread(ref, item, pass.parked)
                     }
-                    val pending = unrecorded
-                    if (pending != null) {
-                        awaitUnrecorded(ref, lane, startOrdinal, pending)
-                        if (!item.replay) {
-                            parked = writes.advance(parked, entry)
-                        }
-                        unrecorded = null
-                    }
-                    val handled = handling.handle(entry, lane, replayed = true)
-                    if (handled.getOrNull()?.unrecorded == true) {
-                        unrecorded = entry
-                    }
-                    handled.exceptionOrNull()
                 }
+                stoppedAt
             } catch (gone: UnrecoverableException) {
                 if (item.replay) {
                     notReplayed(ref, item, gone)
                     return null
                 }
-                restoreParked(ref, item, writes.unrecoverable(parked, gone))
+                restoreParked(ref, item, writes.unrecoverable(pass.parked, gone))
                 item.result.complete(RetryOutcome.PARKED)
                 return null
             }
             val retried = walk.retried
             if (stopped != null) {
-                parked = finishStopped(ref, item, parked, stopped, retried)
+                pass.parked = finishStopped(ref, item, pass.parked, stopped, retried)
                 return null
             }
-            return finishResolved(ref, item, lane, parked, retried, unrecorded)
+            return finishResolved(ref, item, lane, pass.parked, retried, pass.unrecorded)
         } catch (cancelled: CancellationException) {
-            restoreParked(ref, item, parked)
+            restoreParked(ref, item, pass.parked)
             // The lane was cancelled by a stop: the retry answers as stopped here, the aggregate still parked, so its
             // caller leaves the request for the partition's next owner (#9783).
             item.result.complete(RetryOutcome.NOT_HERE)
             throw cancelled
         } catch (failure: Exception) {
-            restoreParked(ref, item, parked)
+            restoreParked(ref, item, pass.parked)
             item.result.completeExceptionally(failure)
             return null
         }
+    }
+
+    /** One retry's walk over its aggregate's entries in [lane]: where it is parked from, and where it has come to. */
+    private inner class Pass(val ref: AggregateRef, val item: LaneItem.Retry, val lane: Lane<LaneItem>) {
+        /** The parking it runs from, moved past an unrecorded entry as it goes. */
+        var parked: ParkedAggregate = item.parked
+
+        /** The ordinal of the parking it started from. */
+        var startOrdinal: Long = 0
+
+        /** The last entry it handled, when that entry ended unrecorded (nothing written to the log). */
+        var unrecorded: SourcedEntry? = null
+
+        /** The last entry it read. */
+        private var last: SourcedEntry? = null
+
+        /**
+         * Handles [entry], or passes over one the subscription does not take. After an unrecorded entry, waits for the
+         * stored checkpoint to pass it and moves the parked position past it before running the next entry, so a crash
+         * before or after resolve cannot replay it behind a later commit (#7816, #8967).
+         */
+        suspend fun step(entry: SourcedEntry): Throwable? {
+            last = entry
+            if (!subscription.takes(entry.stream) || passesOver(entry)) {
+                return null
+            }
+            unrecorded?.let { pending ->
+                awaitUnrecorded(ref, lane, startOrdinal, pending)
+                if (!item.replay) {
+                    parked = writes.advance(parked, entry)
+                }
+                unrecorded = null
+            }
+            val handled = handling.handle(entry, lane, replayed = true)
+            if (handled.getOrNull()?.unrecorded == true) {
+                unrecorded = entry
+            }
+            return handled.exceptionOrNull()
+        }
+
+        /** Where it reads on from (#9782): the last entry it read, which the walk passes over as a copy. */
+        fun readOnFrom(): ParkedAggregate = last?.let {
+            parked.copyWith(fromVersion = it.stream.version, fromPosition = source.sourcePosition(it))
+        } ?: parked
     }
 
     /**
@@ -250,6 +282,24 @@ internal class ParkedRetryRun(
     /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when re-homed. */
     private fun ParkedAggregate.inPartitionOf(parked: ParkedAggregate): ParkedAggregate =
         if (partition == parked.partition) this else parked
+
+    /** Whether the retry of [item], having handled through [retried], reads on to entries it held ([ParkStates.readsOn]). */
+    private fun readsOn(ref: AggregateRef, item: LaneItem.Retry, retried: RetryWalk.Retried?): Boolean =
+        synchronized(lock) { parking.readsOn(ref, item.result, retried?.ordinal) }
+
+    /**
+     * A read on found nothing past what the retry handled, though it held an entry past it: the aggregate stays parked
+     * by [parked], which still parks what was held, and the next retry reads it from there.
+     */
+    private fun heldUnread(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate): Long? {
+        logger.warn {
+            "Subscription ${subscription.name} keeps $ref parked: its retry read nothing past the entries it handled, " +
+                "though it held a later one."
+        }
+        restoreParked(ref, item, parked)
+        item.result.complete(RetryOutcome.PARKED)
+        return null
+    }
 
     private fun restoreParked(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate) = synchronized(lock) {
         parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked)

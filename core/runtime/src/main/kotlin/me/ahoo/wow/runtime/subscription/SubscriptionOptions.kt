@@ -290,10 +290,9 @@ private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
  * 25 minutes, during which its entry holds the watermark (the partition stops taking entries once `maxInFlight` wait
  * behind it). A parked aggregate's retry, automatic or an operator's, costs up to the same again for each entry it
  * replays, every entry of the aggregate from its parked version on (the backlog its parking held back), and stops at
- * the first that fails: while it runs, each new entry of that aggregate queues behind it and holds its window slot
- * ([ParkStates]), so the watermark stops at the first of them until the retry ends, and the partition stops once
- * `maxInFlight` entries wait behind it (#9782). A subscription whose handlers are known to be quick sets a shorter one
- * (`@Retry(timeout)`).
+ * the first that fails; it holds no window slot meanwhile: the aggregate's new entries are held as a parked one's are
+ * and read on to by the retry ([ParkStates], #9782), so the partition goes on. A subscription whose handlers are known
+ * to be quick sets a shorter one (`@Retry(timeout)`).
  */
 internal val DEFAULT_HANDLER_TIMEOUT: Duration = 5.minutes
 
