@@ -404,9 +404,10 @@ class KernelBatchObservationTest {
     fun `a batch that fails before it decides should fail the first command's execution, as execute fails it`():
         Unit = runBlocking {
         log.unreadable = IOException("unreadable")
-        assertThrows<IOException> {
-            kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
-        }
+        // The first command runs alone, as execute runs it, when its state does not load (#9791); the other again.
+        val outcomes = kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
+        (outcomes.first() as BatchOutcome.Failed).failure.assert().isInstanceOf(IOException::class.java)
+        outcomes.drop(1).assert().containsExactly(BatchOutcome.Again)
         observer.ended.assert().containsExactly("execute command-1 failed IOException")
     }
 

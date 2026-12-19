@@ -127,9 +127,7 @@ internal class Batching(
             // after it in this batch evolves that state further.
             if (member.attempt.readsAfterAppend) break
         }
-        if (members.streams.isEmpty() && caching) {
-            putBackUnchanged(members, queued.first().command.ref, state)
-        }
+        putBackUnchanged(members, queued.first().command.ref, state, caching)
     }
 
     /**
@@ -173,12 +171,12 @@ internal class Batching(
         requests.pure && command.schedule == null && command.decidedAt == null
 
     /**
-     * Caches [state] of [ref] again, as it was taken, when no member of [members] evolved it (C4: only under the
-     * lease), unless it is the initial state of an aggregate not yet created; the first command then runs alone. A
-     * first command that failed deciding may have evolved it part way: it is dropped.
+     * Caches [state] of [ref] again, as it was taken from the cache ([caching]), when [members] decided nothing and no
+     * member evolved it (C4: only under the lease), unless it is the initial state of an aggregate not yet created; the
+     * first command then runs alone. A first command that failed deciding may have evolved it part way: it is dropped.
      */
-    private fun putBackUnchanged(members: BatchMembers, ref: AggregateRef, state: CachedState?) {
-        if (members.tainted) return
+    private fun putBackUnchanged(members: BatchMembers, ref: AggregateRef, state: CachedState?, caching: Boolean) {
+        if (members.streams.isNotEmpty() || !caching || members.tainted) return
         state?.takeIf { it.version > 0 }?.let { states.put(ref, it) }
     }
 
