@@ -67,6 +67,76 @@ class CompilerReportsTest {
     }
 
     @Test
+    fun `#9849 two states whose generated files share a name are reported, not thrown`() {
+        val source = cart(
+            """
+            @CreateAggregate data class OpenShop(@AggregateId val id: String)
+            data class ShopOpened(val id: String)
+
+            @AggregateRoot
+            class ShopCart(private val state: Shop.CartState) {
+                fun onCommand(command: OpenShop): ShopOpened = ShopOpened(command.id)
+            }
+
+            class Shop {
+                class CartState {
+                    fun onSourcing(event: ShopOpened) = Unit
+                }
+            }
+
+            @CreateAggregate data class OpenTill(@AggregateId val id: String)
+            data class TillOpened(val id: String)
+
+            @AggregateRoot
+            class Till(private val state: ShopCartState) {
+                fun onCommand(command: OpenTill): TillOpened = TillOpened(command.id)
+            }
+
+            class ShopCartState {
+                fun onSourcing(event: TillOpened) = Unit
+            }
+            """,
+        )
+        val (_, result) = compileModel("generate", modelOptions(), source)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains(
+                "generated file name ShopCartStateAccess is shared by the states sample.Shop.CartState and " +
+                    "sample.ShopCartState",
+            )
+            .doesNotContain("FileAlreadyExistsException")
+    }
+
+    @Test
+    fun `#9849 two processors whose generated files share a name are reported, not thrown`() {
+        val source = cart(
+            """
+            class Shop {
+                @Projection
+                class Totals {
+                    @OnEvent
+                    fun onEvent(event: CartOpened) = Unit
+                }
+            }
+
+            @Projection
+            class ShopTotals {
+                @OnEvent
+                fun onEvent(event: CartOpened) = Unit
+            }
+            """,
+        )
+        val (_, result) = compileModel("generate", modelOptions(), source)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains(
+                "generated file name ShopTotalsSubscriptions is shared by the processors sample.Shop.Totals and " +
+                    "sample.ShopTotals",
+            )
+            .doesNotContain("FileAlreadyExistsException")
+    }
+
+    @Test
     fun `a handler of an event type that does not resolve is named and waits, not told it names none, since #10016`() {
         val source = cart(
             """

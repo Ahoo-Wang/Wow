@@ -21,6 +21,7 @@ import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.processing.SymbolProcessor
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
@@ -158,6 +159,14 @@ internal class ModelSymbolProcessor(
     private val reportedUpgrades = mutableSetOf<UpgradeFunction>()
     private val subscriptions = mutableListOf<SubscriptionBinding>()
 
+    /**
+     * The classes each generated file of a state (`<State>Access`, `<State>Properties`) or of a processor
+     * (`<Processor>Subscriptions`) is written for, by its package and name, across rounds: a nested class's name joins
+     * its enclosing classes' (`Shop.CartState` and `ShopCartState` both write `ShopCartStateAccess`), and a second file
+     * of one name would fail the code generator with an exception (#9849).
+     */
+    private val generatedFiles = mutableMapOf<String, MutableSet<String>>()
+
     /** The module's `@ServiceRoute` functions without problems. */
     private val routes = mutableListOf<ServiceRouteBinding>()
 
@@ -272,6 +281,10 @@ internal class ModelSymbolProcessor(
         // Former names two types claim are found across the module, the aggregates of earlier rounds included.
         val all = bindings + analyzed.map { it.second }
         val duplicates = AliasCheck.duplicates(all, contexts.context())
+        val stateFiles = analyzed.associate { (root, _) ->
+            val state = RootStateResolver.stateOf(root)
+            root to generatedFile(state.packageName.asString(), AccessSource.className(state), state)
+        }
         val modelNameDuplicates = all.groupBy { it.packageName to it.rootSimpleName }
             .values.filter { it.size > 1 }
             .flatMap { same ->
@@ -285,6 +298,7 @@ internal class ModelSymbolProcessor(
             val binding = analyzedBinding.copy(
                 problems = analyzedBinding.problems + duplicates[analyzedBinding.root].orEmpty() +
                     listOfNotNull(modelNameDuplicates[analyzedBinding.root]) +
+                    listOfNotNull(sharedFileProblem(stateFiles.getValue(root), "states")) +
                     reactorProblems(publishers),
             )
             bindings += binding
@@ -470,14 +484,23 @@ internal class ModelSymbolProcessor(
         }
         val moduleEvents = ModuleEvents(events, bindings.flatMap { it.genericEvents }.toSet())
         val sagaTargets = SagaTargets.of(contexts.context(), bindings, peerTargets)
-        processors.filter { it.isValid() }.forEach { processor ->
+        val valid = processors.filter { it.isValid() }
+        val processorFiles = valid.associateWith { processor ->
+            val names = generateSequence<KSDeclaration>(processor) { it.parentDeclaration }
+                .map { it.simpleName.asString() }.toList().asReversed()
+            generatedFile(processor.packageName.asString(), names.joinToString("") + "Subscriptions", processor)
+        }
+        valid.forEach { processor ->
             unbound.bindProcessor(processor)
             sources += declarationFiles(processor)
             packages += processor.packageName.asString()
             val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, moduleEvents, sagaTargets)
             val publishers = resolved.handlers.filter { it.reactor }.map { it.function } +
                 (resolved.rejections + resolved.commits).filter { it.reactor }.map { it.function }
-            val binding = resolved.copy(problems = resolved.problems + reactorProblems(publishers))
+            val binding = resolved.copy(
+                problems = resolved.problems + reactorProblems(publishers) +
+                    listOfNotNull(sharedFileProblem(processorFiles.getValue(processor), "processors")),
+            )
             subscriptions += binding
             if (mode == Mode.GENERATE) {
                 binding.warnings.forEach { logger.warn("${binding.processor}: $it", processor) }
@@ -489,6 +512,20 @@ internal class ModelSymbolProcessor(
             }
         }
         return invalid to invalid
+    }
+
+    /** The generated file [name] of [packageName], recorded as written for [owner] ([generatedFiles]). */
+    private fun generatedFile(packageName: String, name: String, owner: KSClassDeclaration): Pair<String, Set<String>> {
+        val owners = generatedFiles.getOrPut("$packageName.$name") { sortedSetOf() }
+        owners += owner.qualifiedName!!.asString()
+        return name to owners
+    }
+
+    /** That the generated file of [file], a name and the classes it is written for, is written for more than one. */
+    private fun sharedFileProblem(file: Pair<String, Set<String>>, kind: String): String? {
+        val (name, owners) = file
+        return "generated file name $name is shared by the $kind ${owners.joinToString(" and ")}: rename one"
+            .takeIf { owners.size > 1 }
     }
 
     @OptIn(KspExperimental::class)
