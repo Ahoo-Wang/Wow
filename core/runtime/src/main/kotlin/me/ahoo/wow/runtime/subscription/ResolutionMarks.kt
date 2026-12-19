@@ -28,6 +28,10 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * from the read is dropped, under the same monitor, when its aggregate was resolved after the read's mark
  * ([resolvedSince]). The marks are dropped once no read is open, so they never outgrow the reads in flight.
  *
+ * Only this runtime's own workers' resolutions are marked: one by another node, or by a writer of the ledger alone,
+ * is not fenced here. Its park is held by the ledger entry it no longer has, and the due scan replays it
+ * ([SubscriptionWorker.replayResolvedElsewhere]).
+ *
  * Thread-safe; its lock is taken under a worker's monitor and takes nothing else.
  */
 internal class ResolutionMarks {
