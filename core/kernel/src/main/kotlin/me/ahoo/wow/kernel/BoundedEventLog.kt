@@ -41,10 +41,10 @@ import kotlin.time.TimeSource
  * ([read], [readEntries], [readTail], [findByRequestId], [positionOf]) (#8923, #9790). A read that gives no answer
  * within [timeout] is cancelled and throws [StorageUnavailableException], so a slow or hung store answers as
  * unavailable within the caller's wait instead of hanging the lane, even where the caller runs it non-cancellable (the
- * version slot that settles an unknown append). For a stream read, only time spent waiting on the upstream log counts
- * toward [timeout]; downstream evolution and reflection work in the collector is excluded. Caller cancellation still
- * propagates unchanged. Writes (`append`, `appendAll`, `voidRequest`, `claimCreation`) and infinite subscription
- * [tail]s are delegated untouched.
+ * version slot that settles an unknown append), so long as the store's read ends when it is cancelled. For a stream
+ * read, only time spent waiting on the upstream log counts toward [timeout]; downstream evolution and reflection work
+ * in the collector is excluded. Caller cancellation still propagates unchanged. Writes (`append`, `appendAll`,
+ * `voidRequest`, `claimCreation`) and infinite subscription [tail]s are delegated untouched.
  */
 internal class BoundedEventLog(
     private val log: EventLog,
