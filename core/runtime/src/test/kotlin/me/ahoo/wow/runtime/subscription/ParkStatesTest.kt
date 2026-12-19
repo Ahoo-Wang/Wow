@@ -289,8 +289,22 @@ class ParkStatesTest {
         val parking = parking(x to 3L)
         val result = CompletableDeferred<RetryOutcome>()
         parking.retrying(x, result, fromOrdinal = 3L)
-        // Admission sees holds == false so newly admitted entries queue behind the retry.
-        parking.holds(x, 3).assert().isFalse()
+        // Queued, it holds nothing; running from a ledger entry, it holds its new entries from the parked ordinal, and
+        // reads on past the last (#9782).
+        parking.holds(x, 4).assert().isFalse()
+        parking.holding(x, CompletableDeferred(), 3L)
+        parking.holds(x, 4).assert().isFalse()
+        parking.holding(x, result, 3L)
+        parking.holds(x, 2).assert().isFalse()
+        parking.holds(x, 4).assert().isTrue()
+        parking.readsOn(x, CompletableDeferred(), handled = 3).assert().isFalse()
+        parking.holds(x, 5).assert().isTrue()
+        parking.readsOn(x, result, handled = 3).assert().isTrue()
+        parking.readsOn(x, result, handled = null).assert().isTrue()
+        // Once it has read on to them, it holds no more: newly admitted entries queue behind the retry.
+        parking.readsOn(x, result, handled = 5).assert().isFalse()
+        parking.holds(x, 6).assert().isFalse()
+        parking.readsOn(x, result, handled = 5).assert().isFalse()
         // Already-popped live items in the lane at or above the parked ordinal stay held back (#8231).
         parking.holdsInLane(x, 2).assert().isFalse()
         parking.holdsInLane(x, 3).assert().isTrue()
