@@ -30,6 +30,22 @@ import {
   localizeViewEngineTools,
   resolveViewEngineToolLocale,
 } from './titles.js';
+import { DATA_IS_DATA } from './text.js';
+
+/** The tools whose results carry records, labels or the application's text. */
+const RETURNS_DATA: ReadonlySet<string> = new Set([
+  'view_inspect',
+  'view_query',
+  'view_explore',
+  'field_lookup_values',
+  'catalog_discover',
+  'dashboard_control',
+  'form_inspect',
+  'form_prefill',
+  'form_submit',
+  'view_run_action',
+  'view_manage',
+]);
 
 /**
  * Builds the headless, framework-neutral `wow-view-engine` toolset for the
@@ -164,7 +180,15 @@ export function createViewEngineTools(
     );
   }
 
-  return localizeViewEngineTools(tools, locale, options.toolTitles);
+  return localizeViewEngineTools(
+    tools.map(tool =>
+      RETURNS_DATA.has(tool.name)
+        ? { ...tool, description: tool.description + DATA_IS_DATA }
+        : tool,
+    ),
+    locale,
+    options.toolTitles,
+  );
 }
 
 /**

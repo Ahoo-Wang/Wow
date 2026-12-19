@@ -499,7 +499,8 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
       expect(disabledDecl.details?.disabledReason).toBe(
         'Already paid orders cannot be archived.',
       );
-      expect(disabledDecl.hint).toContain(
+      // The application's reason stays in its fields, never in the hint.
+      expect(disabledDecl.hint).not.toContain(
         'Already paid orders cannot be archived.',
       );
     }
@@ -516,7 +517,7 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
       expect(disabledProv.details?.disabledReason).toBe(
         'Refund window expired.',
       );
-      expect(disabledProv.hint).toContain('Refund window expired.');
+      expect(disabledProv.hint).not.toContain('Refund window expired.');
     }
   });
 

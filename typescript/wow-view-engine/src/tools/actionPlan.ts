@@ -295,7 +295,7 @@ function evaluateDeclaredActionPlan(params: {
         code: 'disabled',
         message: disabledReason,
         details: { disabledReason },
-        hint: `Action is disabled (${disabledReason}). Inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
+        hint: 'Action is disabled. Inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.',
       };
     }
   } else {
@@ -486,7 +486,7 @@ export function buildActionPlan(
         code: 'disabled',
         message: disabledReason,
         details: { disabledReason },
-        hint: `Action is disabled (${disabledReason}). Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
+        hint: 'Action is disabled. Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.',
       };
     }
     const hostInput = hostPressInput(
