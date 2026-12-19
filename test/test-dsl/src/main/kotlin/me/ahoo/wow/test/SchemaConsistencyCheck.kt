@@ -136,7 +136,19 @@ internal class SchemaConsistencyCheck(
         return problems
     }
 
-    private data class SensitiveLeaf(val sourcePath: String, val value: String)
+    private data class SensitiveLeaf(val sourcePath: String, val value: String) {
+        /**
+         * Whether [text] holds this value: as the whole of it, or inside it when the value is long enough to tell it
+         * apart (#9865): a short value, a gender's `F` or a four-digit PIN, is found inside unrelated text that holds
+         * no copy of it.
+         */
+        fun foundIn(text: String): Boolean = text == value || value.length >= MIN_CONTAINED && value in text
+
+        companion object {
+            /** The shortest sensitive value searched for inside longer text, not only as a whole. */
+            const val MIN_CONTAINED = 8
+        }
+    }
 
     private fun collectSensitives(root: Any): List<SensitiveLeaf> {
         val leaves = mutableListOf<SensitiveLeaf>()
@@ -311,7 +323,7 @@ internal class SchemaConsistencyCheck(
             node.isString -> {
                 val text = node.asString()
                 for (leaf in sensitives) {
-                    if (leaf.value in text) {
+                    if (leaf.foundIn(text)) {
                         problems += "$path: sensitive value from ${leaf.sourcePath} leaked into redacted JSON"
                     }
                 }
@@ -320,7 +332,7 @@ internal class SchemaConsistencyCheck(
                 node.properties().forEach { (key, child) ->
                     val childPath = "$path.$key"
                     for (leaf in sensitives) {
-                        if (leaf.value in key) {
+                        if (leaf.foundIn(key)) {
                             problems += "$childPath: sensitive value from ${leaf.sourcePath} leaked as object key"
                         }
                     }
