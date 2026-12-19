@@ -89,7 +89,9 @@ internal class Batching(
     /**
      * The batch [queued] starts, into [members]: the stream of each command it takes, decided in order on the state the
      * ones before it left. Empty when the first command cannot start one: its state, if loaded, is cached again
-     * unchanged. When it throws, [members] holds the members decided, which [abandon] compensates.
+     * unchanged; or when its state's load fails but for want of the store, so that it runs alone, whose load failure is
+     * answered after a lookup of its request, as [Kernel.execute] answers it (#9791). When it throws, [members] holds
+     * the members decided, which [abandon] compensates.
      */
     internal suspend fun <S : Any> membersOf(
         model: AggregateModel<S>,
@@ -110,7 +112,7 @@ internal class Batching(
             val requests = checks.of(model, decider, command, commandType, lease)
             val reach = requests.reach
             if (!joins(requests, command)) break
-            val current = state ?: source.load(model, requests).also {
+            val current = state ?: (loadedFirst(model, requests) ?: break).also {
                 state = it
                 caching = requests.caching
             }
@@ -125,9 +127,26 @@ internal class Batching(
             // after it in this batch evolves that state further.
             if (member.attempt.readsAfterAppend) break
         }
-        if (members.streams.isEmpty() && caching) {
-            putBackUnchanged(members, queued.first().command.ref, state)
-        }
+        putBackUnchanged(members, queued.first().command.ref, state, caching)
+    }
+
+    /**
+     * The first command's state, loaded for [requests]; null when the load fails, but for want of the store
+     * ([StorageUnavailableException], thrown as [Kernel.execute] throws it), a cancellation or a fatal error.
+     */
+    private suspend fun <S : Any> loadedFirst(model: AggregateModel<S>, requests: RequestCheck): CachedState? = try {
+        source.load(model, requests)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unavailable: StorageUnavailableException) {
+        throw unavailable
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Answered by the command alone, after its request's lookup.
+        failure: Throwable,
+    ) {
+        if (isFatal(failure)) throw failure
+        logger.debug(failure) { "A batch of ${model.type} starts nothing: its first command's state does not load." }
+        null
     }
 
     /**
@@ -152,12 +171,12 @@ internal class Batching(
         requests.pure && command.schedule == null && command.decidedAt == null
 
     /**
-     * Caches [state] of [ref] again, as it was taken, when no member of [members] evolved it (C4: only under the
-     * lease), unless it is the initial state of an aggregate not yet created; the first command then runs alone. A
-     * first command that failed deciding may have evolved it part way: it is dropped.
+     * Caches [state] of [ref] again, as it was taken from the cache ([caching]), when [members] decided nothing and no
+     * member evolved it (C4: only under the lease), unless it is the initial state of an aggregate not yet created; the
+     * first command then runs alone. A first command that failed deciding may have evolved it part way: it is dropped.
      */
-    private fun putBackUnchanged(members: BatchMembers, ref: AggregateRef, state: CachedState?) {
-        if (members.tainted) return
+    private fun putBackUnchanged(members: BatchMembers, ref: AggregateRef, state: CachedState?, caching: Boolean) {
+        if (members.streams.isNotEmpty() || !caching || members.tainted) return
         state?.takeIf { it.version > 0 }?.let { states.put(ref, it) }
     }
 

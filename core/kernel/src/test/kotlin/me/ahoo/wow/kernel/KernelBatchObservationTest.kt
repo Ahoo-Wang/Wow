@@ -17,6 +17,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
@@ -27,6 +28,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -111,7 +113,7 @@ class KernelBatchObservationTest {
     private class ScriptedLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
         var commits: Int? = null
         var failure: Throwable? = null
-        var unreadable: Exception? = null
+        var unreadable: Throwable? = null
 
         /** What each append answers, writing nothing, when set: [AppendOutcome.Unwritable] with it. */
         var unwritable: Throwable? = null
@@ -404,10 +406,27 @@ class KernelBatchObservationTest {
     fun `a batch that fails before it decides should fail the first command's execution, as execute fails it`():
         Unit = runBlocking {
         log.unreadable = IOException("unreadable")
-        assertThrows<IOException> {
-            kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
-        }
+        // The first command runs alone, as execute runs it, when its state does not load (#9791); the other again.
+        val outcomes = kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
+        (outcomes.first() as BatchOutcome.Failed).failure.assert().isInstanceOf(IOException::class.java)
+        outcomes.drop(1).assert().containsExactly(BatchOutcome.Again)
         observer.ended.assert().containsExactly("execute command-1 failed IOException")
+    }
+
+    @Test
+    fun `a batch whose load fails for want of the store, a cancellation or a fatal error throws it, as before`():
+        Unit = runBlocking {
+        for (failure in listOf(
+            StorageUnavailableException("down"),
+            CancellationException("store"),
+            OutOfMemoryError()
+        )) {
+            log.unreadable = failure
+            val thrown = runCatching {
+                kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
+            }.exceptionOrNull()
+            thrown.assert().isSameAs(failure)
+        }
     }
 
     @Test

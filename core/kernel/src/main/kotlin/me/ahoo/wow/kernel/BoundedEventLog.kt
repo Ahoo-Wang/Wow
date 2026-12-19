@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import kotlin.time.Duration
@@ -37,24 +38,31 @@ import kotlin.time.TimeSource
 
 /**
  * [log] with a per-operation [timeout] bound on the point and stream reads used in the command and `/state` paths
- * ([read], [readTail], [findByRequestId], [positionOf]) (#8923). A read that gives no answer within [timeout] is
- * cancelled and throws [StorageUnavailableException], so a slow or hung store answers as unavailable within the
- * caller's wait instead of hanging the lane. For [read], only time spent waiting on the upstream log counts toward
- * [timeout]; downstream evolution and reflection work in the collector is excluded. Caller cancellation still
- * propagates unchanged. Writes (`append`, `appendAll`, `voidRequest`, `claimCreation`) and infinite subscription
- * [tail]s are delegated untouched.
+ * ([read], [readEntries], [readTail], [findByRequestId], [positionOf]) (#8923, #9790). A read that gives no answer
+ * within [timeout] is cancelled and throws [StorageUnavailableException], so a slow or hung store answers as
+ * unavailable within the caller's wait instead of hanging the lane, even where the caller runs it non-cancellable (the
+ * version slot that settles an unknown append), so long as the store's read ends when it is cancelled. For a stream
+ * read, only time spent waiting on the upstream log counts toward [timeout]; downstream evolution and reflection work
+ * in the collector is excluded. Caller cancellation still propagates unchanged. Writes (`append`, `appendAll`,
+ * `voidRequest`, `claimCreation`) and infinite subscription [tail]s are delegated untouched.
  */
 internal class BoundedEventLog(
     private val log: EventLog,
     private val timeout: Duration,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : EventLog by log {
-    override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
-        val action = "reading streams of $ref"
+    override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+        boundedFlow("reading streams of $ref") { log.read(ref, fromVersion, toVersion) }
+
+    override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+        boundedFlow("reading the entries of $ref") { log.readEntries(ref, fromVersion, toVersion) }
+
+    /** [upstream]'s items, each waited for within what is left of [timeout] ([read]). */
+    private fun <T : Any> boundedFlow(action: String, upstream: () -> Flow<T>): Flow<T> = flow {
         val outcome: Outcome<Unit> = coroutineScope {
             val pull = Channel<Unit>(Channel.RENDEZVOUS)
             val items = Channel<Any>(Channel.RENDEZVOUS)
-            val producer = launchReader(ref, fromVersion, toVersion, pull, items)
+            val producer = launchReader(upstream, pull, items)
             var producerDone = false
             try {
                 val drained = drain(action, pull, items)
@@ -71,7 +79,7 @@ internal class BoundedEventLog(
         outcome.unwrap()
     }
 
-    private suspend fun FlowCollector<EventStreamRecord>.drain(
+    private suspend fun <T : Any> FlowCollector<T>.drain(
         action: String,
         pull: Channel<Unit>,
         items: Channel<Any>,
@@ -91,8 +99,9 @@ internal class BoundedEventLog(
             }
             when (val item = result.getOrThrow()) {
                 is Failure -> return Drained(Outcome.Thrown(item.cause), producerDone = true)
-                is EventStreamRecord -> try {
-                    emit(item)
+                else -> try {
+                    @Suppress("UNCHECKED_CAST") // The channel carries only [Failure] and the upstream's items.
+                    emit(item as T)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (
@@ -106,16 +115,14 @@ internal class BoundedEventLog(
         }
     }
 
-    private fun CoroutineScope.launchReader(
-        ref: AggregateRef,
-        fromVersion: Int,
-        toVersion: Int,
+    private fun <T : Any> CoroutineScope.launchReader(
+        upstream: () -> Flow<T>,
         pull: Channel<Unit>,
         items: Channel<Any>,
     ) = launch {
         try {
             pull.receive()
-            log.read(ref, fromVersion, toVersion).collect { record ->
+            upstream().collect { record ->
                 items.send(record)
                 pull.receive()
             }
