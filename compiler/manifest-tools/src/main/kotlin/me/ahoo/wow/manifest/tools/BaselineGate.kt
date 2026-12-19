@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.ManifestTools.ALLOW_BREAKING
 import me.ahoo.wow.manifest.tools.ManifestTools.DISCARD_HISTORY
 import java.io.File
@@ -137,7 +138,8 @@ internal object BaselineGate {
         val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
         val (result, malformedReason) = if (revisionChanged) {
-            null to null
+            // Another generator's schemas are not compared, what goes by name is (#9835).
+            compareForRecord(existing?.byName(), recordedBase.byName(), peers, baseline, manifest, anew)
         } else {
             compareForRecord(existing, recordedBase, peers, baseline, manifest, anew)
         }
@@ -206,6 +208,18 @@ internal object BaselineGate {
             null to unreadable.reason
         }
     }
+
+    /**
+     * This baseline with no schema to compare: each `$defs` entry the empty schema, and no removed-field tombstone or
+     * stored command, which hold schemas. Across a change of the schema generator's revision the two sides' schemas
+     * are two generators', so only what goes by name is compared: contexts and aggregates, events, their aliases and
+     * revisions, commands, scheduled commands and subscriptions (#9835).
+     */
+    private fun Baseline.byName(): Baseline = copy(
+        manifest = manifest.copyWith(defs = manifest.defs.mapValues { emptyMap<String, Any?>() }),
+        eventTombstones = emptyMap(),
+        storedCommands = emptyMap(),
+    )
 
     private fun compareForRecord(
         existing: Baseline?,
@@ -308,8 +322,8 @@ internal object BaselineGate {
     private fun revisionChangedNote(existing: Baseline?, recorded: Baseline, baseline: String): String? {
         if (existing == null || existing.generatorRevision == recorded.generatorRevision) return null
         return "Schema generator revision changed from ${existing.generatorRevision} to " +
-            "${recorded.generatorRevision}: recorded $baseline without comparing against the earlier generator " +
-            "revision; review the diff."
+            "${recorded.generatorRevision}: recorded $baseline comparing only what goes by name with the earlier " +
+            "generator revision's, not the schemas; review the diff."
     }
 
     private fun compareForGate(
