@@ -210,10 +210,16 @@ class LogGroupRouterTest {
         runBlocking {
             val store = CancellationException("The driver was interrupted.")
             val router = LogGroupRouter(default, mapOf(invoices to failing(store)))
-            val streams = listOf(Append.of(stream(orders.ref("t", "o-4"))), Append.of(stream(invoices.ref("t", "i-4"))))
+            val streams = listOf(
+                Append.of(stream(orders.ref("t", "o-4"))),
+                Append.of(stream(invoices.ref("t", "i-4"), version = 1)),
+                Append.of(stream(invoices.ref("t", "i-4"), version = 2)),
+            )
             val outcomes = router.appendAll(streams)
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            // Each stream the cancelled group's log was called with, never the conflict behind the first.
             (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(store)
+            (outcomes[2] as AppendOutcome.Unknown).cause.assert().isSameAs(store)
         }
 
     @Test

@@ -14,9 +14,9 @@
 package me.ahoo.wow.runtime.log
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.AggregateTail
@@ -40,9 +40,11 @@ import me.ahoo.wow.spi.log.notAppendedAfter
  *
  * Every group has the context's partitions; an append of streams of several groups appends each group's streams to
  * its own log, and the outcomes come back in the order of the streams. A group's log that throws once another group's
- * share may have committed does not throw the call: each aggregate's first untried stream in that group and in any
- * later untried group is [AppendOutcome.Unknown], and any later stream of the same aggregate is the
- * [AppendOutcome.Conflict] behind it ([notAppendedAfter], [EventLog.appendAll]).
+ * share may have committed does not throw the call: every stream of that group, which the log was called with, is
+ * [AppendOutcome.Unknown] (#9776); in each later group, never called, each aggregate's first stream is
+ * [AppendOutcome.Unknown] and any later stream of the same aggregate the [AppendOutcome.Conflict] behind it
+ * ([notAppendedAfter], [EventLog.appendAll]). A [CancellationException] from a group's log is the store's, and so that
+ * group's failure, unless nothing was written yet or the caller's own context is cancelled.
  */
 internal class LogGroupRouter(
     private val default: EventLog,
@@ -115,8 +117,9 @@ internal class LogGroupRouter(
         share.map { AppendOutcome.Unknown(failure) }
 
     /**
-     * Untried outcomes for [share], a group's whose log was never called, after [failure]: each aggregate's first untried stream is [AppendOutcome.Unknown],
-     * and any later stream of the same aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
+     * Untried outcomes for [share], a group's whose log was never called, after [failure]: each aggregate's first
+     * untried stream is [AppendOutcome.Unknown], and any later stream of the same aggregate is the
+     * [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
      */
     private fun untriedOutcomes(share: List<Append>, failure: Exception): List<AppendOutcome> {
         val failed = HashMap<AggregateRef, AppendOutcome.Conflict>()
