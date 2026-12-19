@@ -258,6 +258,23 @@ export function redactSensitiveValues(
 const FNV1A_OFFSET_BASIS = 0x811c9dc5;
 const FNV1A_PRIME = 0x01000193;
 
+/**
+ * Sets `key` on `target` as an ordinary own property, `__proto__` too: an
+ * assignment would set the object's prototype instead and drop the entry.
+ */
+export function setOwnKey(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function canonicalize(value: unknown, ancestors: Set<object>): unknown {
   if (typeof value === 'bigint') return value.toString();
   if (value === null || typeof value !== 'object') return value;
@@ -274,7 +291,8 @@ function canonicalize(value: unknown, ancestors: Set<object>): unknown {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(record).sort()) {
       const entry = record[key];
-      if (entry !== undefined) out[key] = canonicalize(entry, ancestors);
+      if (entry !== undefined)
+        setOwnKey(out, key, canonicalize(entry, ancestors));
     }
     return out;
   } finally {

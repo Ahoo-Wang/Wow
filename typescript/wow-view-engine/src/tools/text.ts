@@ -20,6 +20,7 @@ import {
   type TextWords,
 } from '../model/index.js';
 import type { ViewEngine } from '../runtime/index.js';
+import { setOwnKey } from '../tool-registry/security.js';
 
 /** Builds a combined text resolver reading explicit words first, then engine starting words. */
 export function buildTextResolver(
@@ -81,7 +82,7 @@ export function toToolJson(value: unknown, depth = 0): ToolJsonValue {
       value as Record<string, unknown>,
     )) {
       if (entry === undefined) continue;
-      out[key] = toToolJson(entry, depth + 1);
+      setOwnKey(out, key, toToolJson(entry, depth + 1));
     }
     return out;
   }
@@ -108,7 +109,7 @@ export function resolveJsonText(
   if (value !== null && typeof value === 'object') {
     const out: Record<string, ToolJsonValue> = {};
     for (const [key, entry] of Object.entries(value))
-      out[key] = resolveJsonText(entry, resolver);
+      setOwnKey(out, key, resolveJsonText(entry, resolver));
     return out;
   }
   return value;
