@@ -180,7 +180,13 @@ class ComparisonResumeTest {
         // The fingerprint the CLI gives the comparison, of the map file as it is.
         fun options(restart: Boolean = false) = CompareOptions(
             pageSize = 1,
-            fingerprint = ComparisonFingerprint.of(config, CompareOptions.ALL, ZoneId.of("UTC"), tool = null),
+            fingerprint = ComparisonFingerprint.of(
+                config,
+                CompareOptions.ALL,
+                StoreIdentities("source", "target"),
+                ZoneId.of("UTC"),
+                tool = null,
+            ),
             restart = restart,
         )
 

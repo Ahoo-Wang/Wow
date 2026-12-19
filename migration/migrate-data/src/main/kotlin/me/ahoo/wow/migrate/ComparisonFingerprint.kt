@@ -32,14 +32,24 @@ import kotlin.io.path.isRegularFile
  * - the sample, which picks the instances compared;
  * - the time zone, in which a state that turns a date into an instant with the system's zone rebuilds;
  * - the tool's own code ([tool]): the directory of the jar it runs from, its dependencies, or the directory of its
- *   classes.
+ *   classes;
+ * - the identities of the 9.x source and the V10 target ([StoreIdentities], #9850), so a result recorded against one
+ *   pair of stores never stands for another.
  *
  * A directory counts by the relative path and the content of each file under it, so the same files elsewhere give the
  * same fingerprint.
  */
 internal object ComparisonFingerprint {
-    fun of(config: MigrationConfig, sample: Int, zone: ZoneId = ZoneId.systemDefault(), tool: Path? = tool()): String {
+    fun of(
+        config: MigrationConfig,
+        sample: Int,
+        stores: StoreIdentities,
+        zone: ZoneId = ZoneId.systemDefault(),
+        tool: Path? = tool(),
+    ): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        digest.text("source ${stores.source}")
+        digest.text("target ${stores.target}")
         digest.text("sample $sample")
         digest.text("zone ${zone.id}")
         (listOf(config.map) + config.manifests + config.classpath).forEach { digest.path(Path.of(it)) }

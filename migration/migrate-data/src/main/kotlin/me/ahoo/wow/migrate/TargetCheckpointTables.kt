@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.bson.Document
 import org.bson.types.ObjectId
 import java.sql.Connection
+import java.util.UUID
 import javax.sql.DataSource
 
 /**
@@ -144,6 +145,26 @@ internal class PostgresCheckpointTable(
         }
     }
 
+    /**
+     * The target's identity: a row of its own under [CheckpointTable.IDENTITY], version 0, whose `checkpoints` hold
+     * only `{"target": "<id>"}`; inserted unless there is one, then read.
+     */
+    override fun identity(): String = dataSource.connection.use { connection ->
+        connection.prepareStatement(INSERT_IDENTITY).use { insert ->
+            insert.setString(1, WowJson.mapper.writeValueAsString(mapOf(TARGET to UUID.randomUUID().toString())))
+            insert.setLong(2, clock())
+            insert.setString(3, CheckpointTable.IDENTITY)
+            insert.executeUpdate()
+        }
+        connection.prepareStatement(IDENTITY).use { select ->
+            select.setString(1, CheckpointTable.IDENTITY)
+            select.executeQuery().use { row ->
+                check(row.next()) { "The target's identity in $CHECKPOINTS was not recorded." }
+                row.getString(TARGET)
+            }
+        }
+    }
+
     /** Runs [write] in one transaction with [admit] of the fences, read `FOR SHARE`: none when nothing is written. */
     private fun fenced(name: String, admit: (Map<String, Long>) -> Unit, write: (Connection) -> Unit) {
         transaction { connection ->
@@ -209,6 +230,10 @@ internal class PostgresCheckpointTable(
         private const val KEYS = "SELECT sequence, imported_key FROM $KEYS_TABLE " +
             "WHERE checkpoint = ? AND prepare_key = ? AND sequence > ? ORDER BY sequence LIMIT ?"
         private const val REMOVE_KEYS = "DELETE FROM $KEYS_TABLE WHERE checkpoint = ? AND sequence = ANY(?)"
+        private const val TARGET = "target"
+        private const val INSERT_IDENTITY = "INSERT INTO $CHECKPOINTS (version, checkpoints, fences, updated_at, name) " +
+            "VALUES (0, ?::jsonb, '{}'::jsonb, ?, ?) ON CONFLICT (name) DO NOTHING"
+        private const val IDENTITY = "SELECT checkpoints->>'$TARGET' AS $TARGET FROM $CHECKPOINTS WHERE name = ?"
     }
 }
 
@@ -344,6 +369,25 @@ internal class MongoCheckpointTable(
     }
 
     /**
+     * The target's identity: a document of its own, `_id` [CheckpointTable.IDENTITY], holding only `target`, the id,
+     * and when it was recorded; inserted unless there is one, then read.
+     */
+    override fun identity(): String {
+        try {
+            checkpoints.insertOne(
+                Document(ID, CheckpointTable.IDENTITY)
+                    .append(TARGET, UUID.randomUUID().toString())
+                    .append(UPDATED_AT, clock()),
+            )
+        } catch (duplicate: MongoWriteException) {
+            if (duplicate.error.category != ErrorCategory.DUPLICATE_KEY) throw duplicate
+        }
+        return checkNotNull(checkpoints.find(Filters.eq(ID, CheckpointTable.IDENTITY)).first()?.getString(TARGET)) {
+            "The target's identity in $CHECKPOINTS was not recorded."
+        }
+    }
+
+    /**
      * Runs [write] in a transaction with [admit] of the fences, which also writes the checkpoints' document (when
      * there is one): a concurrent write of it then conflicts, and the transaction runs again, reading the new fences.
      */
@@ -380,6 +424,7 @@ internal class MongoCheckpointTable(
         private const val CHECKPOINT = "checkpoint"
         private const val PREPARE_KEY = "prepare_key"
         private const val IMPORTED_KEY = "imported_key"
+        private const val TARGET = "target"
         private val KEYS_INDEX_DEF = MongoIndexDefinition(
             Indexes.ascending(CHECKPOINT, PREPARE_KEY, ID),
             IndexOptions().name(KEYS_INDEX),

@@ -573,6 +573,8 @@ class CheckpointLocksTest {
 
                 override fun removeKeys(name: String, positions: List<String>, admit: (Map<String, Long>) -> Unit) =
                     throw IllegalStateException("table removeKeys refused")
+
+                override fun identity(): String = throw IllegalStateException("table identity refused")
             }
             val lock = held(CheckpointRole.IMPORT to 1)
             val repo = TargetCheckpointRepository(refusedTable, "order-service", lock)

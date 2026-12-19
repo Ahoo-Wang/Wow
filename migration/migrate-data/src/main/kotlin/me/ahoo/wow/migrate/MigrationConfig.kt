@@ -458,9 +458,18 @@ internal interface MigrationConnections : Closeable {
     /** The 9.x store the rollback export writes to: the source store. */
     val nineXTarget: NineXEventTarget get() = throw MigrationException("This run has no 9.x store to export to.")
 
-    /** Where the target keeps the checkpoints named `target:<name>`, its schema created. */
+    /** Where the target keeps the checkpoints named `target:<name>`, and its identity; its schema created. */
     suspend fun checkpointTable(): CheckpointTable =
         throw MigrationException("This run's target keeps no checkpoints: give \"checkpoint\" a file.")
+
+    /**
+     * The identities of the 9.x source and the V10 target ([StoreIdentities]) that the checkpoints record: the target's
+     * read from, or recorded once in, its checkpoint table, whichever keeps the checkpoints (#9850).
+     */
+    suspend fun storeIdentities(): StoreIdentities {
+        val table = checkpointTable()
+        return blocking { StoreIdentities(source.identity(), table.identity()) }
+    }
 
     /** The target's lease store, where the runs of a checkpoint kept in the target take their roles; its schema created. */
     suspend fun leaseStore(): LeaseStore =

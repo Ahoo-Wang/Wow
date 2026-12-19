@@ -36,10 +36,14 @@ import me.ahoo.wow.migrate.NineXMongoFields.VERSION
 import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.bson.types.Binary
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Arrays
+import java.util.HexFormat
 import java.util.TreeMap
 import java.util.TreeSet
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -64,6 +68,40 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
 
     override fun inventory(): List<NineXInventory> =
         database.listCollectionNames().filter { it.endsWith(SUFFIX) }.sorted().flatMap(inventories::inventoryOf)
+
+    /**
+     * A SHA-256 of the name and the UUID of each event stream collection, in name order: MongoDB gives a collection
+     * its UUID when it creates it, and a copy keeps it only when restored with `--preserveUUID`. A collection without
+     * one (MongoDB before 3.6) refuses the run: an identity it cannot read cannot tell this store from another, and
+     * running unchecked is what an identity guards against.
+     */
+    override fun identity(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val unidentified = ArrayList<String>()
+        database.listCollections()
+            .filter(Filters.and(Filters.regex("name", "$SUFFIX\$"), Filters.eq("type", "collection")))
+            .into(ArrayList())
+            .map { it.getString("name") to uuidOf(it.get("info", Document::class.java)?.get("uuid")) }
+            .sortedBy { it.first }
+            .forEach { (name, uuid) ->
+                if (uuid == null) unidentified += name
+                digest.update("$name=$uuid\n".toByteArray(Charsets.UTF_8))
+            }
+        if (unidentified.isNotEmpty()) {
+            throw MigrationException(
+                "The 9.x collections ${unidentified.joinToString()} of $store carry no UUID (MongoDB gives every " +
+                    "collection one since 3.6), so the checkpoints cannot tell this store from another: the tool " +
+                    "does not run against it.",
+            )
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
+    private fun uuidOf(value: Any?): String? = when (value) {
+        is UUID -> value.toString()
+        is Binary -> HexFormat.of().formatHex(value.data)
+        else -> null
+    }
 
     /** The version-1 streams of [walk]'s scan: their ids alone, a whole id at a time, but for tenants beyond [limit]. */
     override fun aggregateIds(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId> {

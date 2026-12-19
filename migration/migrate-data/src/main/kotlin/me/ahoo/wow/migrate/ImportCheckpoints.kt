@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.spi.json.WowJson
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -186,9 +187,11 @@ internal data class ExportCheckpoint(
  * The checkpoints of a migration, by 9.x aggregate (`contextName.aggregateName`), in format [format]: the import's
  * ([aggregates]), the state comparison's ([compared]), the snapshot writing's ([snapshots]) and the import check's
  * ([coverage]); and the reservation import's by 9.x `PrepareKey` name ([reservations]); and the compensation import's
- * ([compensation]); and the rollback export's by V10 context ([exports]). It is read strictly ([read]): a property
- * this version does not know, a newer version's, refuses the run rather than being dropped when the file is written
- * again, and so do checkpoints that name no [format]. A migration starts from [EMPTY].
+ * ([compensation]); and the rollback export's by V10 context ([exports]). [stores] names the 9.x source and the V10
+ * target they were made against ([StoreIdentities]), null in checkpoints an earlier version wrote, which a run adopts
+ * ([StoreCheckedCheckpoints]). It is read strictly ([read]): a property this version does not know, a newer version's,
+ * refuses the run rather than being dropped when the file is written again, and so do checkpoints that name no
+ * [format]. A migration starts from [EMPTY].
  */
 internal data class ImportCheckpoints(
     val format: Int,
@@ -199,6 +202,9 @@ internal data class ImportCheckpoints(
     val compensation: CompensationCheckpoint? = null,
     val exports: Map<String, ExportCheckpoint> = emptyMap(),
     val coverage: Map<String, CoverageCheckpoint> = emptyMap(),
+    // Left out while unknown, so the checkpoints change shape only once they name the stores.
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val stores: StoreIdentities? = null,
 ) {
     init {
         require(format == FORMAT) { "Checkpoint format $format is not supported; this tool reads format $FORMAT." }
@@ -245,6 +251,91 @@ internal data class ImportCheckpoints(
         /** The checkpoints [text] holds, [what] they are, read strictly ([MigrationJson.stored]). */
         fun read(text: String, what: String): ImportCheckpoints =
             MigrationJson.stored(text, ImportCheckpoints::class.java, what)
+    }
+}
+
+/**
+ * The stores a migration's checkpoints were made against (#9850): the 9.x [source], a hash of the MongoDB UUIDs of its
+ * event stream collections ([NineXEventSource.identity]), which a copy restored without them does not keep; and the
+ * V10 [target], a random id written once into the target's checkpoint table ([CheckpointTable.identity]). Neither
+ * depends on an address, so the same stores reached under another host name are the same.
+ */
+internal data class StoreIdentities(val source: String, val target: String)
+
+/**
+ * The checkpoints [inner] keeps, held to the stores of this run, [stores] (#9850): a run against other stores than
+ * those they were made against would resume from progress that is not that store's (an import completed against
+ * another target imports nothing and reports done). [admit] settles them once, before the run reads them:
+ *
+ * - checkpoints that name no stores (an earlier version's, or none yet) are adopted, [report]ed when they hold
+ *   progress, and record this run's;
+ * - checkpoints made against other stores are refused, naming `--restart` and a new checkpoint, unless the run is a
+ *   [restart]: then they start over, every entry dropped, recording this run's stores.
+ *
+ * Every later read and write is refused too once the checkpoints name other stores: another run started them over
+ * against its own meanwhile.
+ */
+internal class StoreCheckedCheckpoints(
+    private val inner: CheckpointRepository,
+    private val stores: StoreIdentities,
+    private val where: String,
+    private val restart: Boolean,
+    private val report: (String) -> Unit,
+) : CheckpointRepository {
+    suspend fun admit(): StoreCheckedCheckpoints = apply {
+        var adopted = false
+        var restarted = false
+        inner.update { stored ->
+            adopted = false
+            restarted = false
+            when (stored.stores) {
+                stores -> stored
+                null -> stored.copy(stores = stores).also { adopted = stored != ImportCheckpoints.EMPTY }
+                else -> if (restart) {
+                    restarted = true
+                    ImportCheckpoints.EMPTY.copy(stores = stores)
+                } else {
+                    throw refusal(stored.stores)
+                }
+            }
+        }
+        if (adopted) {
+            report(
+                "WARNING $where name no stores (an earlier version of the tool wrote them): they are taken as made " +
+                    "against this run's 9.x source and V10 target, and record them from now on.",
+            )
+        }
+        if (restarted) {
+            report("$where were made against other stores: --restart starts them over against this run's.")
+        }
+    }
+
+    override suspend fun load(): ImportCheckpoints = checked(inner.load())
+
+    override suspend fun save(checkpoints: ImportCheckpoints) {
+        update { checkpoints }
+    }
+
+    override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
+        inner.update { stored -> change(checked(stored)).copy(stores = stores) }
+
+    private fun checked(checkpoints: ImportCheckpoints): ImportCheckpoints {
+        val recorded = checkpoints.stores
+        if (recorded != null && recorded != stores) throw refusal(recorded)
+        return checkpoints
+    }
+
+    private fun refusal(recorded: StoreIdentities): MigrationException {
+        val changed = listOfNotNull(
+            "the 9.x source".takeIf { recorded.source != stores.source },
+            "the V10 target".takeIf { recorded.target != stores.target },
+        ).joinToString(" and ")
+        return MigrationException(
+            "$where were made against other stores than this run's: $changed differ (another database, or a copy " +
+                "restored without its collections' UUIDs, or event collections created or dropped since). Resuming " +
+                "from them would skip what this run's stores lack. Run with --restart to start them over against " +
+                "this run's stores, or name a new checkpoint.",
+        )
     }
 }
 

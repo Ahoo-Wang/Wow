@@ -139,7 +139,10 @@ internal class MigrateData(
                 val plan = MigrationPlan(map, manifestOf(config, map), config.tenants)
                 val line = (listOf(command) + options.filter { it.startsWith("--") && it != CONFIG }).joinToString(" ")
                 connect(config, plan.aggregates.values.map { it.target }.distinct()).use { connections ->
-                    runBlocking { run(command, plan, config, Checkpoints(config, connections, line), options, sample) }
+                    runBlocking {
+                        val checkpoints = Checkpoints(config, connections, line, RESTART in options)
+                        run(command, plan, config, checkpoints, options, sample)
+                    }
                 }
             }
         }
@@ -161,12 +164,14 @@ internal class MigrateData(
     /**
      * Where a run of the command line [line] keeps its progress: the checkpoint file or the target
      * ([MigrationConfig.checkpoint]), and the keys its reservation import confirmed beside them. [holding] runs a
-     * command that writes them holding its roles ([CheckpointRole]), so no other run of its roles writes them at once.
+     * command that writes them holding its roles ([CheckpointRole]), so no other run of its roles writes them at once,
+     * and held to the run's stores ([StoreCheckedCheckpoints]), started over against them when it is a [restart].
      */
     private inner class Checkpoints(
         val config: MigrationConfig,
         val connections: MigrationConnections,
         private val line: String,
+        private val restart: Boolean,
     ) {
         suspend fun <T> holding(
             roles: Set<CheckpointRole>,
@@ -179,7 +184,7 @@ internal class MigrateData(
                 val file = Path.of(config.checkpoint)
                 return FileCheckpointLocks(file, holder).holding(roles) {
                     block(
-                        FileCheckpointRepository(file),
+                        checked(roles, FileCheckpointRepository(file), "The checkpoints in $file"),
                         FileImportedKeys(Path.of("${config.checkpoint}$IMPORTED_KEYS"))
                     )
                 }
@@ -187,8 +192,22 @@ internal class MigrateData(
             val table = connections.checkpointTable()
             return TargetCheckpointLeases(connections.leaseStore(), name, holder, report = out::println)
                 .holding(roles) { lock ->
-                    block(TargetCheckpointRepository(table, name, lock), TargetImportedKeys(table, name, lock))
+                    block(
+                        checked(roles, TargetCheckpointRepository(table, name, lock), "The checkpoints target:$name"),
+                        TargetImportedKeys(table, name, lock),
+                    )
                 }
+        }
+
+        /** [repository] held to the run's stores; as it is for a run that holds no role, a dry run, which writes none. */
+        private suspend fun checked(
+            roles: Set<CheckpointRole>,
+            repository: CheckpointRepository,
+            where: String,
+        ): CheckpointRepository = if (roles.isEmpty()) {
+            repository
+        } else {
+            StoreCheckedCheckpoints(repository, connections.storeIdentities(), where, restart, out::println).admit()
         }
     }
 

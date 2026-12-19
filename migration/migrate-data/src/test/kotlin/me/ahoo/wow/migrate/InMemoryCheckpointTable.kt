@@ -27,6 +27,18 @@ internal class InMemoryCheckpointTable : CheckpointTable {
     /** Runs before each [load], as another run might write between two steps of one. */
     var beforeLoad: () -> Unit = {}
 
+    /** The target's identity, recorded by the first [identity]; null until then, as a new target's. */
+    var recordedIdentity: String? = null
+
+    /** How many times [identity] recorded one. */
+    var identitiesRecorded: Int = 0
+
+    @Synchronized
+    override fun identity(): String = recordedIdentity ?: java.util.UUID.randomUUID().toString().also {
+        recordedIdentity = it
+        identitiesRecorded++
+    }
+
     override fun load(name: String): StoredCheckpoints? {
         beforeLoad()
         return synchronized(this) { checkpoints[name] }
