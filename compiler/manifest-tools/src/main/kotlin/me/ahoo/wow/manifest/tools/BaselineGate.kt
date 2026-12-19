@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.ManifestTools.ALLOW_BREAKING
 import me.ahoo.wow.manifest.tools.ManifestTools.DISCARD_HISTORY
 import java.io.File
@@ -137,12 +136,9 @@ internal object BaselineGate {
         val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
         val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
-        val (result, malformedReason) = if (revisionChanged) {
-            // Another generator's schemas are not compared, what goes by name is (#9835).
-            compareForRecord(existing?.byName(), recordedBase.byName(), peers, baseline, manifest, anew)
-        } else {
-            compareForRecord(existing, recordedBase, peers, baseline, manifest, anew)
-        }
+        // Across a revision change another generator's schemas are not compared, what goes by name is (#9835).
+        val (result, malformedReason) =
+            compareForRecord(existing, recordedBase, peers, baseline, manifest, anew, schemas = !revisionChanged)
         val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         val unreadable = result?.unreadable.orEmpty()
@@ -209,18 +205,6 @@ internal object BaselineGate {
         }
     }
 
-    /**
-     * This baseline with no `$defs` schema to compare: each entry the empty schema; the removed-field tombstones go,
-     * which hold schemas alone; each stored command keeps its entry, which says by name that timers store the command,
-     * without the fields it compares. Across a change of the schema generator's revision the two sides' schemas are two
-     * generators', so what goes by name is compared, and what a `$defs` schema holds is not (#9835).
-     */
-    private fun Baseline.byName(): Baseline = copy(
-        manifest = manifest.copyWith(defs = manifest.defs.mapValues { emptyMap<String, Any?>() }),
-        eventTombstones = emptyMap(),
-        storedCommands = storedCommands.mapValues { StoredCommand() },
-    )
-
     private fun compareForRecord(
         existing: Baseline?,
         recorded: Baseline,
@@ -228,6 +212,7 @@ internal object BaselineGate {
         baseline: File,
         manifest: File,
         anew: Boolean,
+        schemas: Boolean,
     ): Pair<CompatibilityReport?, String?> {
         if (existing == null) return null to null
         return try {
@@ -237,8 +222,11 @@ internal object BaselineGate {
                 peers,
                 baseline.name,
                 manifest.name,
-                existing.eventTombstones,
-                existing.storedCommands,
+                // A tombstone's removed fields are schemas alone; a stored command's entry says by name that timers
+                // store the command, its fields are schemas (#9835).
+                existing.eventTombstones.takeIf { schemas }.orEmpty(),
+                if (schemas) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
+                schemas,
             ) to null
         } catch (malformed: MalformedSchemaException) {
             if (malformed.source != baseline.name) throw malformed

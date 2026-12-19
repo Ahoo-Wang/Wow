@@ -33,6 +33,10 @@ class ParsedStringDirectionsTest {
     private companion object {
         const val ADD = "shop.AddItem"
         const val STATE = "shop.CartState"
+        const val EVENT = "shop.ItemAdded"
+        const val ZONE = "java.time.ZoneId"
+        const val OFFSET = "java.time.ZoneOffset"
+        const val LOCAL = "java.time.LocalDateTime"
     }
 
     private fun text(type: String? = null, format: String? = null): Map<String, Any?> =
@@ -55,6 +59,12 @@ class ParsedStringDirectionsTest {
         defs = BASELINE.defs +
             (ADD to (schema("productId" to value, required = listOf("productId")) + (CLASS_KEYWORD to ADD))) +
             (STATE to (schema("at" to value, required = listOf("at")) + (CLASS_KEYWORD to STATE))),
+    )
+
+    /** [BASELINE] whose `ItemAdded` event's `productId` is [value]. */
+    private fun evented(value: Map<String, Any?>): Manifest = BASELINE.copyWith(
+        defs = BASELINE.defs +
+            (EVENT to (schema("productId" to value, required = listOf("productId")) + (CLASS_KEYWORD to EVENT))),
     )
 
     private fun breaking(before: Manifest, after: Manifest): List<String> =
@@ -87,5 +97,40 @@ class ParsedStringDirectionsTest {
         breaking(routed(text("java.time.LocalDateTime"), true), routed(text(), true)).assert().isEmpty()
         breaking(routed(text(), false), routed(text("java.time.LocalDateTime"), false)).assert().isEmpty()
         breaking(routed(text("java.util.Locale"), true), routed(text("java.util.Locale"), true)).assert().isEmpty()
+    }
+
+    @Test
+    fun `an event's readers, a nullable field and a character are held too`() {
+        breaking(evented(text(LOCAL)), evented(text())).assert().anySatisfy {
+            it.assert().contains("events[ItemAdded]", "written from a string, where its readers read $LOCAL")
+        }
+        val nullable = { type: String? -> text(type) + ("type" to listOf("string", "null")) }
+        breaking(routed(nullable(LOCAL), false), routed(nullable(null), false)).assert()
+            .anySatisfy { it.assert().contains("where its readers read $LOCAL") }
+        breaking(routed(text(), true), routed(text("java.lang.Character"), true)).assert()
+            .anySatisfy { it.assert().contains("read as java.lang.Character, where a string was sent") }
+    }
+
+    @Test
+    fun `a class that reads what the other writes is no break, the other way it is`() {
+        breaking(routed(text(OFFSET), true), routed(text(ZONE), true)).assert().isEmpty()
+        breaking(routed(text(ZONE), true), routed(text(OFFSET), true)).assert()
+            .anySatisfy { it.assert().contains("read as $OFFSET, where $ZONE was sent") }
+        breaking(routed(text(ZONE), false), routed(text(OFFSET), false)).assert().isEmpty()
+        breaking(routed(text(OFFSET), false), routed(text(ZONE), false)).assert()
+            .anySatisfy { it.assert().contains("written from $ZONE, where its readers read $OFFSET") }
+    }
+
+    @Test
+    fun `an enumeration's constants decide, not its class, and a format is the format rule's`() {
+        val days = listOf("MONDAY", "TUESDAY")
+        breaking(
+            routed(text("com.example.Day") + ("enum" to days), true),
+            routed(text("java.time.DayOfWeek") + ("enum" to days), true),
+        ).assert().isEmpty()
+        breaking(routed(text(), true), routed(text("java.time.OffsetDateTime", "date-time"), true)).assert()
+            .noneSatisfy { it.assert().contains("read as") }
+        breaking(routed(text("java.time.OffsetDateTime", "date-time"), false), routed(text(), false)).assert()
+            .noneSatisfy { it.assert().contains("written from") }
     }
 }
