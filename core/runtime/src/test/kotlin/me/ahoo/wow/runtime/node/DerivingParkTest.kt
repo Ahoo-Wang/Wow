@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.node
 
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -61,6 +62,7 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -82,6 +84,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -335,6 +338,35 @@ class DerivingParkTest {
             }
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 4)).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.failedAt.assert().isEqualTo(before.failedAt + 6)
+        }
+
+    @Test
+    fun `#9781 DerivingPark parks nothing in the worker when its parking is resolved before its read`(): Unit =
+        runBlocking {
+            val memory = InMemoryBackends(partitions = 4)
+            val ledger = RacingLedger(memory.backends(SALES).ledger)
+            val node = startedSalesNode { context -> memory.backends(context).copyWith(ledger = ledger) }
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.hours)),
+                RuntimeFailures.DEFAULT,
+                TestClock(),
+                ParkedNotifier.NONE,
+            )
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+            val rejected = rejected()
+            val ref = rejected.executionId.ref
+            val runtime = node.context(SALES).logGroups.first { ref.type in it.types }.subscriptions
+            eventually { runtime.runsPartitionOf(subId.name, ref) }
+
+            // An operator resolves the parking the park placed before the park reads it back.
+            ledger.beforeRead = { ledger.inner.resolveAnywhere(subId, ref) }
+            parker.park(rejected, UnhandledReceiptRejectionException(SALES, rejected), AT).assert().isTrue()
+            ledger.inner.parked(subId, ref).assert().isNull()
+
+            // On main the worker parked the aggregate in memory by the entry the park wrote, holding its later entries
+            // back by nothing the ledger held; here nothing holds it.
+            withTimeout(10.seconds) { runtime.retry(subId.name, ref) }.assert().isEqualTo(RetryOutcome.NOT_PARKED)
         }
 
     @Test
