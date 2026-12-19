@@ -33,14 +33,23 @@ import org.junit.jupiter.params.provider.MethodSource
 @OptIn(ExperimentalCompilerApi::class)
 class ReachableDeclarationsTest {
     /** A case: the module's [sources], and a fragment of the build's error; none for one that builds. */
-    class Row(val name: String, val sources: List<SourceFile>, val problem: String?) {
+    class Row(
+        val name: String,
+        val sources: List<SourceFile>,
+        val problem: String?,
+        val library: List<SourceFile> = emptyList(),
+    ) {
         override fun toString(): String = name
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     fun `what the generated code and Jackson build is reachable`(row: Row) {
-        val (_, result) = compileModel("generate", modelOptions(), *row.sources.toTypedArray())
+        val (_, result) = if (row.library.isEmpty()) {
+            compileModel("generate", modelOptions(), *row.sources.toTypedArray())
+        } else {
+            compileModelAgainst("generate", modelOptions(), listOf(compileLibrary(*row.library.toTypedArray())), *row.sources.toTypedArray())
+        }
         if (row.problem == null) {
             result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
             return
@@ -56,6 +65,7 @@ class ReachableDeclarationsTest {
 import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.CreateAggregate
+import me.ahoo.wow.api.annotation.MountedCommand
 import me.ahoo.wow.api.annotation.OnEvent
 import me.ahoo.wow.api.annotation.Projection
 """
@@ -88,6 +98,35 @@ import me.ahoo.wow.api.annotation.Projection
             ),
             SourceFile.java("other/CartState.java", "package other;\n\n" + state.trimIndent()),
         )
+
+        private fun java(path: String, body: String) = SourceFile.java(path, body.trimIndent())
+
+        /** A root in `sample` deciding `OpenCart` of [commands] into `CartOpened` of [events], each a nested name. */
+        private fun rootOf(commands: String, events: String) = kotlin(
+            """
+            @AggregateRoot
+            class Cart {
+                fun onCommand(command: $commands.OpenCart): $events.CartOpened = $events.CartOpened(command.id)
+                fun onSourcing(event: $events.CartOpened) = Unit
+            }
+            """,
+        )
+
+        private const val ROOT_OF_MARKS = """
+            @AggregateRoot
+            class Cart {
+                fun onCommand(command: Marks.OpenCart): CartOpened = CartOpened(command.id)
+                fun onSourcing(event: CartOpened) = Unit
+            }
+        """
+
+        private const val ROOT_OF_BATCH = """
+            @AggregateRoot
+            class Cart {
+                fun onCommand(command: Orders.Batch.OpenCart): CartOpened = CartOpened(command.id())
+                fun onSourcing(event: CartOpened) = Unit
+            }
+        """
 
         private const val INNER_PAYLOAD = "is an inner class: Jackson builds it from its JSON"
 
@@ -333,6 +372,248 @@ import me.ahoo.wow.api.annotation.Projection
                     ),
                 ),
                 null,
+            ),
+            Row(
+                "Java static nested classes of a library build: a command and an event read from the class path",
+                listOf(rootOf("lib.Commands", "lib.Events")),
+                null,
+                library = listOf(
+                    java(
+                        "lib/Commands.java",
+                        """
+                        package lib;
+
+                        import me.ahoo.wow.api.annotation.AggregateId;
+                        import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                        public class Commands {
+                            @CreateAggregate
+                            public static final class OpenCart {
+                                @AggregateId public final String id;
+                                public OpenCart(String id) { this.id = id; }
+                            }
+                        }
+                        """,
+                    ),
+                    java(
+                        "lib/Events.java",
+                        """
+                        package lib;
+
+                        public class Events {
+                            public static final class CartOpened {
+                                public final String id;
+                                public CartOpened(String id) { this.id = id; }
+                            }
+                        }
+                        """,
+                    ),
+                ),
+            ),
+            Row(
+                "#9847 a Java nested command of a library that is not static",
+                listOf(rootOf("lib.Commands", "sample")),
+                "OpenCart $INNER_PAYLOAD",
+                library = listOf(
+                    java(
+                        "lib/Commands.java",
+                        """
+                        package lib;
+
+                        import me.ahoo.wow.api.annotation.AggregateId;
+                        import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                        public class Commands {
+                            @CreateAggregate
+                            public final class OpenCart {
+                                @AggregateId public final String id;
+                                public OpenCart(String id) { this.id = id; }
+                            }
+                        }
+                        """,
+                    ),
+                    java(
+                        "sample/CartOpened.java",
+                        """
+                        package sample;
+
+                        public final class CartOpened {
+                            public final String id;
+                            public CartOpened(String id) { this.id = id; }
+                        }
+                        """,
+                    ),
+                ),
+            ),
+            Row(
+                "a Java class nested in an annotation type builds: it is static",
+                listOf(
+                    kotlin(EVENT + "\n" + ROOT_OF_MARKS),
+                    java(
+                        "sample/Marks.java",
+                        """
+                        package sample;
+
+                        import me.ahoo.wow.api.annotation.AggregateId;
+                        import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                        public @interface Marks {
+                            @CreateAggregate
+                            final class OpenCart {
+                                @AggregateId public final String id;
+                                public OpenCart(String id) { this.id = id; }
+                            }
+                        }
+                        """,
+                    ),
+                ),
+                null,
+            ),
+            Row(
+                "a Java record nested in an inner class builds: it is static",
+                listOf(
+                    kotlin(EVENT + "\n" + ROOT_OF_BATCH),
+                    java(
+                        "sample/Orders.java",
+                        """
+                        package sample;
+
+                        import me.ahoo.wow.api.annotation.AggregateId;
+                        import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                        public class Orders {
+                            public class Batch {
+                                @CreateAggregate
+                                public record OpenCart(@AggregateId String id) { }
+                            }
+                        }
+                        """,
+                    ),
+                ),
+                null,
+            ),
+            Row(
+                "#9847 a Kotlin inner mounted command",
+                listOf(
+                    kotlin(
+                        """
+                        $COMMAND
+                        $EVENT
+                        $ROOT
+
+                        class Mounts {
+                            @MountedCommand(aggregate = "cart")
+                            inner class MarkCart(val id: String)
+                        }
+                        """,
+                    ),
+                ),
+                "mounted command MarkCart is an inner class: Jackson builds it from its JSON",
+            ),
+            Row(
+                "#9847 a Kotlin inner event of a sealed type",
+                listOf(
+                    kotlin(
+                        """
+                        $COMMAND
+
+                        sealed interface CartEvent
+                        class Events {
+                            inner class CartOpened(val id: String) : CartEvent
+                        }
+
+                        @AggregateRoot
+                        class Cart {
+                            fun onCommand(command: OpenCart): CartEvent = Events().CartOpened(command.id)
+                            fun onSourcing(event: CartEvent) = Unit
+                        }
+                        """,
+                    ),
+                ),
+                "CartOpened $INNER_PAYLOAD",
+            ),
+            Row(
+                "a public Java state of another package builds: its implicit constructor is public",
+                rootOfJavaState(
+                    """
+                    public class CartState {
+                        public void onSourcing(sample.CartOpened event) { }
+                    }
+                    """,
+                ),
+                null,
+            ),
+            Row(
+                "a processor's default handler of a Java interface of another package builds: it is public",
+                listOf(
+                    kotlin(
+                        """
+                        $COMMAND
+                        $EVENT
+                        $ROOT
+
+                        @Projection
+                        class Totals : base.Counting
+                        """,
+                    ),
+                    java(
+                        "base/Counting.java",
+                        """
+                        package base;
+
+                        import me.ahoo.wow.api.annotation.OnEvent;
+
+                        public interface Counting {
+                            @OnEvent
+                            default void onEvent(sample.CartOpened event) { }
+                        }
+                        """,
+                    ),
+                ),
+                null,
+            ),
+            Row(
+                "#9847 a package-private Java state of another package",
+                rootOfJavaState(
+                    """
+                    class CartState {
+                        public CartState() { }
+                        public void onSourcing(sample.CartOpened event) { }
+                    }
+                    """,
+                ),
+                "state CartState is package-private in package other: the generated model constructs it",
+            ),
+            Row(
+                "#9847 a Java state declared in a package-private class of another package",
+                listOf(
+                    kotlin(
+                        """
+                        $COMMAND
+                        $EVENT
+
+                        @AggregateRoot
+                        class Cart(private val state: other.Scope.CartState) {
+                            fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)
+                        }
+                        """,
+                    ),
+                    java(
+                        "other/Scope.java",
+                        """
+                        package other;
+
+                        class Scope {
+                            public static class CartState {
+                                public CartState() { }
+                                public void onSourcing(sample.CartOpened event) { }
+                            }
+                        }
+                        """,
+                    ),
+                ),
+                "state CartState is declared in Scope, package-private in package other: the generated model " +
+                    "constructs it",
             ),
             Row(
                 "#9847 a Java state of another package with a package-private constructor",

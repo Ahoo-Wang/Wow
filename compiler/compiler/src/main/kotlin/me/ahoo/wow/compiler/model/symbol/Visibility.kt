@@ -105,23 +105,22 @@ private fun KSDeclaration.javaPackageVisibility(generatedPackage: String): Pair<
 }
 
 /**
- * Why this class cannot be built without an instance of a class around it: it is an inner class (a Kotlin `inner
- * class`, a Java nested class that is not `static`), or is declared in one (`"is an inner class"`, `"is declared in
- * inner Outer"`); null when no class of its nesting chain is inner. Neither the generated code nor Jackson has such
- * an instance.
+ * Why this class cannot be built without an instance of the class around it: it is an inner class, a Kotlin `inner
+ * class` or a Java nested class that is not `static` (`"is an inner class"`); null otherwise. Neither the generated
+ * code nor Jackson has such an instance. A class nested in an inner class is not inner itself unless it is declared so:
+ * Java allows a static class or a record there.
  */
-internal fun KSDeclaration.innerReason(): String? {
-    val inner = generateSequence(this) { it.parentDeclaration }.firstOrNull { it.isInner() } ?: return null
-    return if (inner == this) "is an inner class" else "is declared in inner ${inner.simpleName.asString()}"
-}
+internal fun KSDeclaration.innerReason(): String? = "is an inner class".takeIf { isInner() }
 
 /**
  * Whether this is an inner class. KSP marks a Kotlin one `inner`, not a Java one: a Java class nested in a class is
- * inner unless it is `static` or a record. One nested in an interface is static.
+ * inner unless it is `static` or a record, and one nested in an interface is static. KSP gives a Java class read from
+ * the class path no `static`, so only a source one is judged by it; one read from the class path is inner only when
+ * KSP marks it so.
  */
 private fun KSDeclaration.isInner(): Boolean {
     if (Modifier.INNER in modifiers) return true
-    if (this !is KSClassDeclaration || origin != Origin.JAVA && origin != Origin.JAVA_LIB) return false
+    if (this !is KSClassDeclaration || origin != Origin.JAVA) return false
     val outer = parentDeclaration as? KSClassDeclaration ?: return false
     return classKind == ClassKind.CLASS && Modifier.JAVA_STATIC !in modifiers && outer.classKind != ClassKind.INTERFACE &&
         !JavaRecords.isRecord(this)
