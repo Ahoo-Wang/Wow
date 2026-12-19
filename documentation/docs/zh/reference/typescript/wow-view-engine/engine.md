@@ -124,6 +124,7 @@ export interface RuntimeEnvironment {
 | 成员 | 作用 |
 |---|---|
 | `list(definitionId)` | 代码里声明的系统视图在前，然后是存储里的。保留命名空间里的 id 被丢弃并报告：只有定义能声明系统视图。存储失败时 `failed` 说明原因，声明的系统视图仍在 `items` 里 |
+| `instance(id, options?)` | 按改名、删除、修改可见范围、放进仪表盘读到的样子给出一个保存视图的摘要：先取打开着的视图的基线，再取上次列表读到的，最后问存储；代码声明的视图按定义的声明给出。它不打开视图、不跑查询；读取失败时以存储的错误拒绝，谁都没有的 id 是 `NOT_FOUND`。`view_manage` 在确认里展示的视图就是这样读到的 |
 | `open(instanceId, options?)` | 打开一个保存的视图，或不碰存储地打开代码声明的视图。`options.scopeFilter` 与配置一起准入，从第一次查询起生效 |
 | `create(definitionId, input)` | 一个未保存的视图，带着完整配置（`defaultRecordConfig` 等生成）立刻执行。它不写存储，不同于存储的 `create`：首次 `save` 才创建存储里的视图，那时才问权限 |
 | `save(runtime)`、`saveAs(runtime, input)` | 首次保存即创建，之后覆盖，都要求草稿没有错误。`saveAs` 的 `scope: 'system'` 是存储型系统视图，需要 `editSystem` |
@@ -146,6 +147,7 @@ export declare class ViewEngine {
   delete(id: string): Promise<void>;
   dispose(): void;
   readonly environment: RuntimeEnvironment;
+  instance(id: string, options?: ReadOptions): Promise<ViewInstanceSummary>;
   readonly kinds: FieldKindRegistry;
   readonly limits: RuntimeLimits;
   list(definitionId: string, options?: ReadOptions): Promise<ViewListing>;

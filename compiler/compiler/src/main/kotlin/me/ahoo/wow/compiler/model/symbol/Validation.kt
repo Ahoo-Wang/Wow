@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.compiler.model.symbol
 
-import com.google.devtools.ksp.symbol.KSNode
+import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.validate
 
 /**
  * Whether every type this symbol names resolves, as KSP validates it for a processor that has not opted in to its new
  * features (backing fields and context parameters), as the model processor has not
- * ([me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider] says why).
+ * ([me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider] says why), and as the types its type aliases name: KSP
+ * takes a reference through an alias for resolved, the alias resolving, though the type it names may be one a later
+ * round generates. Such a symbol waits for that round as the same symbol written without the alias does.
  */
-internal fun KSNode.isValid(): Boolean = validate(enableNewFeatures = false)
+internal fun KSAnnotated.isValid(): Boolean = validate(enableNewFeatures = false) && unresolvedTypes().isEmpty()

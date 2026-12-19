@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSType
@@ -21,6 +20,7 @@ import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.KSTypeParameter
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.compiler.model.symbol.aliased
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.iteratedElement
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -127,13 +127,13 @@ internal object EventYield {
      * Whether this class reaches Kotlin's `Iterable` among its supertypes (#6837): `Iterable` itself is one of the
      * [CONTAINERS], and KSP shows a Java `Iterable` as Kotlin's.
      */
-    private fun KSClassDeclaration.isIterable(): Boolean = getAllSuperTypes().any {
+    private fun KSClassDeclaration.isIterable(): Boolean = allSuperTypesExpanded().any {
         it.declaration.sourceName() == ITERABLE
     }
 
     /** Whether this class is `Decision` or any concrete/sealed subtype of it (`Decision.Events`, `Decision.Rejected`). */
     private fun KSClassDeclaration.isDecision(): Boolean =
-        sourceName() == DECISION || getAllSuperTypes().any { it.declaration.sourceName() == DECISION }
+        sourceName() == DECISION || allSuperTypesExpanded().any { it.declaration.sourceName() == DECISION }
 
     private const val ITERABLE = "kotlin.collections.Iterable"
 

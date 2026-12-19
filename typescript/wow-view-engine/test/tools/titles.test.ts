@@ -230,6 +230,14 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     });
     const registry = createViewToolRegistry();
     registry.setHostContext({ engine });
+    const runtime = await engine.open('system:orders:all');
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders-s',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: runtime as Extract<typeof runtime, { kind: 'record' }>,
+    });
     const tools = createAllViewEngineTools({ registry, locale: 'zh-CN' });
     const manageTool = tools.find(t => t.name === 'view_manage')!;
 
@@ -247,20 +255,30 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     expect(promptSaveAs.tone).toBe('danger');
     expect(promptSaveAs.lines).toEqual([
       { label: '操作', value: '另存为' },
-      { label: '视图', value: '华东订单视图' },
-      { label: '可见范围', value: '共享' },
-      { label: '仪表盘', value: 'board-1' },
+      { label: '视图', value: 'All orders (system:orders:all)' },
+      { label: '可见范围', value: '系统' },
+      { label: '新标题', value: '华东订单视图' },
+      { label: '新的可见范围', value: '共享' },
     ]);
 
-    // Empty action + no viewTitle fallback
-    const emptyPrompt = await manageTool.confirmation!(
-      {},
+    const clearDefault = await manageTool.confirmation!(
+      { action: 'set_default', definitionId: 'orders' },
       callCtx({ callId: 'm2' }),
     );
-    expect(emptyPrompt.title).toBe('确认视图操作');
+    expect(clearDefault.lines).toEqual([
+      { label: '操作', value: '设为默认' },
+      { label: '视图定义', value: 'Orders (orders)' },
+      { label: '默认视图', value: '无（清除默认视图）' },
+    ]);
+
+    // A call that cannot be carried out says why, in zh-CN.
+    const emptyPrompt = await manageTool.confirmation!(
+      {},
+      callCtx({ callId: 'm3' }),
+    );
+    expect(emptyPrompt.title).toBe('视图操作无法执行');
     expect(emptyPrompt.lines).toEqual([
-      { label: '操作', value: '' },
-      { label: '视图', value: '视图' },
+      { value: 'Unsupported view_manage action "".' },
     ]);
 
     // Unknown action & unknown audience fallback in zh-CN
@@ -272,7 +290,6 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     expect(fallbackPrompt.title).toBe('确认视图操作：custom_op');
     expect(fallbackPrompt.lines).toEqual([
       { label: '操作', value: 'custom_op' },
-      { label: '视图', value: '视图' },
       { label: '可见范围', value: 'custom_scope' },
     ]);
   });

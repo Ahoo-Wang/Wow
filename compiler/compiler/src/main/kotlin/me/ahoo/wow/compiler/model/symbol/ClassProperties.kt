@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.symbol
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
@@ -26,6 +25,6 @@ import com.google.devtools.ksp.symbol.KSPropertyDeclaration
  * declares it, the class's own first.
  */
 internal fun KSClassDeclaration.hierarchyProperties(): Sequence<KSPropertyDeclaration> =
-    getAllProperties() + getAllSuperTypes()
+    getAllProperties() + allSuperTypesExpanded()
         .mapNotNull { it.declaration as? KSClassDeclaration }
         .flatMap { it.getDeclaredProperties() }

@@ -462,8 +462,12 @@ src/
     lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters
     lookupOptions.ts          — Shared remote OptionSource pagination, data-field lookup, and registered `DataViewDefinition` lookup helpers delegated by `field_lookup_values`
     lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, definition lookup, and form option search
-    manageView.ts             — Fail-closed `view_manage` tool with static user confirmation, permission checks, and anti-TOCTOU snapshots
+    manageView.ts             — Fail-closed `view_manage` tool: policy checks, a confirmation that names the saved view acted on as it is stored, and an execute held to the effect it showed
+    manageViewArgs.ts         — How `view_manage` reads its arguments: ids given empty refused, titles without the engine's text marks, audiences, and the refusal it answers
+    manageViewConfirm.ts      — What a `view_manage` call does, resolved before it is confirmed: the saved views it reads through `ViewEngine.instance` (and the store, for a write that reads it), the arguments that change its effect, the pending write of the view it targets; the arguments `execute` runs with
     manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
+    manageViewFacts.ts        — The facts a `view_manage` confirmation shows of a resolved effect, and whether it is destructive
+    manageViewWrite.ts        — A pending write as `resolve_conflict` shows it: what a retry or an overwrite sends, and what the store holds now
     normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
     normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion

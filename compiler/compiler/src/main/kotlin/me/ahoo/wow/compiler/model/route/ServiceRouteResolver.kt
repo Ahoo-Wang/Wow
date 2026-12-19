@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.route
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -27,6 +26,7 @@ import me.ahoo.wow.api.annotation.ServiceRoute
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.Descriptions
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.classOf
@@ -375,7 +375,7 @@ internal object ServiceRouteResolver {
         /** Whether [declaration] is Jackson 3's `JsonNode` or any of its subclasses (`ArrayNode`, `StringNode`, …). */
         private fun isJsonNode(declaration: KSClassDeclaration): Boolean =
             declaration.qualifiedName?.asString() == JSON_NODE ||
-                declaration.getAllSuperTypes().any { it.declaration.qualifiedName?.asString() == JSON_NODE }
+                declaration.allSuperTypesExpanded().any { it.declaration.qualifiedName?.asString() == JSON_NODE }
 
         private fun refuse(type: KSType, what: String): Map<String, Any?>? {
             problems += "service route $where: its $what is a ${type.render()}; it is a class of its own, a Jackson " +

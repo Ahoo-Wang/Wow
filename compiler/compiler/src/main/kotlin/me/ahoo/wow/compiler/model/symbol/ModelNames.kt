@@ -117,7 +117,7 @@ internal fun blocking(function: KSFunctionDeclaration, reactor: Boolean, warning
 
 /** The Reactor publisher type [function] returns, or null when it returns none. */
 internal fun reactorReturn(function: KSFunctionDeclaration): String? =
-    function.returnType?.resolveExpanded()?.declaration?.qualifiedName?.asString()
+    function.declaredReturn()?.declaration?.qualifiedName?.asString()
         ?.takeIf { it in ModelNames.REACTOR_TYPES }
 
 /**

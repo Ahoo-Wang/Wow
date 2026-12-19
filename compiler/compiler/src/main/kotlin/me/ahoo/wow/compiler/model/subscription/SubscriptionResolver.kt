@@ -42,6 +42,7 @@ import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.handlerName
@@ -54,6 +55,7 @@ import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.suppresses
 import me.ahoo.wow.compiler.model.symbol.unreachableReason
@@ -277,7 +279,7 @@ internal object SubscriptionResolver {
     private fun blockingPublishers(functions: List<KSFunctionDeclaration>, reactorTypes: Set<String>): List<String> =
         mutableListOf<String>().also { warnings ->
             functions.distinct().forEach {
-                blocking(it, it.returnType?.resolve()?.qualifiedName() in reactorTypes, warnings)
+                blocking(it, it.declaredReturn()?.qualifiedName() in reactorTypes, warnings)
             }
         }
 
@@ -541,7 +543,7 @@ internal object SubscriptionResolver {
         className: String,
         problems: MutableList<String>,
     ): List<Dependency> = ProcessorConstructors.of(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
-        val type = parameter.type.resolve()
+        val type = parameter.type.resolveExpanded()
         val dependencyName = parameter.dependencyName(problems)
         if (dependencyName != null && dependencyName.isBlank()) {
             // A constructor's parameter always has a name.
@@ -578,11 +580,11 @@ internal object SubscriptionResolver {
             problems += "$where is protected: the generated subscription calls it from outside the class, so it is " +
                 "public or internal"
         }
-        val parameters = function.parameters.map { it.type.resolve() }
+        val parameters = function.parameters.map { it.type.resolveExpanded() }
         problems += parameterProblems(where, parameters, kind)
         val first = parameters.firstOrNull()
         val context = parameters.getOrNull(1)
-        val returned = function.returnType?.resolve()
+        val returned = function.declaredReturn()
         val reactor = returned?.qualifiedName() in reactorTypes
         if (kind != null && returned != null) {
             returnProblem(kind, returned, reactor)?.let { problems += "$where $it" }

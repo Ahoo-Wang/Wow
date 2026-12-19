@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
@@ -27,6 +26,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.DECIDE_SCOPE
 import me.ahoo.wow.compiler.model.symbol.ModelNames.FRAMEWORK_PACKAGES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_COMMANDS
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
@@ -189,7 +189,7 @@ internal object AfterHookResolver {
             val element = arguments.single().type ?: return false
             return element.resolve().decides()
         }
-        return name == DECISION || declaration.getAllSuperTypes().any { it.declaration.sourceName() == DECISION }
+        return name == DECISION || declaration.allSuperTypesExpanded().any { it.declaration.sourceName() == DECISION }
     }
 
     private const val DECISION = "me.ahoo.wow.api.decide.Decision"

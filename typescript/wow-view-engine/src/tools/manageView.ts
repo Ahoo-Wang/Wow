@@ -12,6 +12,7 @@
  */
 
 import type {
+  ToolCallContext,
   ToolConfirmDecision,
   ToolConfirmationPrompt,
   ToolJsonObject,
@@ -38,14 +39,12 @@ import {
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
-import {
-  ABORTED_HINT,
-  buildTextResolver,
-  resolveText,
-  toolError,
-} from './text.js';
+import { boundArguments, resolveManageEffect } from './manageViewConfirm.js';
+import { promptFacts } from './manageViewFacts.js';
+import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
 import {
   buildManageViewConfirmationPrompt,
+  buildManageViewUnavailablePrompt,
   type ToolLocale,
 } from './titles.js';
 
@@ -114,15 +113,6 @@ export interface ManageViewDeps {
   readonly locale?: ToolLocale;
 }
 
-interface ManageSnapshot {
-  readonly action: string;
-  readonly targetId: string | null;
-  readonly instanceId: string | null;
-  readonly revision: string | null;
-  readonly draftFingerprint: string;
-  readonly shownAt: number;
-}
-
 function findEngineAndSurface(
   registry: ViewToolRegistry,
   targetId: string | undefined,
@@ -132,14 +122,6 @@ function findEngineAndSurface(
   const engine: ViewEngine | undefined =
     entry?.binding.engine ?? registry.getHostContext().engine;
   return { entry, engine };
-}
-
-function resolveDashboardId(args: ToolJsonObject): string {
-  if (typeof args.dashboardId === 'string' && args.dashboardId !== '')
-    return args.dashboardId;
-  if (typeof args.boardId === 'string' && args.boardId !== '')
-    return args.boardId;
-  return '';
 }
 
 function checkPolicyAndPermissions(
@@ -329,27 +311,48 @@ function checkPolicyAndPermissions(
   };
 }
 
+interface ShownManage {
+  readonly fingerprint: string;
+  readonly shownAt: number;
+}
+
+/**
+ * The key a confirmation's snapshot is kept under: the call's, or, for a
+ * host that passes no `callId`, the effect itself, so an execute finds the
+ * snapshot only of the effect it would run.
+ */
+function snapshotKey(ctx: ToolCallContext, fingerprint: string): string {
+  return snapshotKeyOf(ctx) ?? `effect#${fingerprint}`;
+}
+
 /** Creates the fail-closed P2 `view_manage` tool with static user confirmation and anti-TOCTOU verification. */
 export function createViewManageTool(deps: ManageViewDeps): WowTool {
-  const snapshots = new ConfirmationSnapshotStore<ManageSnapshot>({
+  const snapshots = new ConfirmationSnapshotStore<ShownManage>({
     now: deps.now,
   });
+  const locale = deps.locale ?? 'en';
 
-  const captureState = (args: ToolJsonObject): ManageSnapshot => {
-    const targetId =
-      typeof args.targetId === 'string' ? args.targetId : undefined;
-    const { entry } = findEngineAndSurface(deps.registry, targetId);
-    const snap = entry?.binding.runtime.getSnapshot();
+  const resolve = async (args: ToolJsonObject, signal: AbortSignal) => {
+    const { entry, engine } = findEngineAndSurface(
+      deps.registry,
+      typeof args.targetId === 'string' ? args.targetId : undefined,
+    );
+    if (!engine) {
+      return {
+        ok: false as const,
+        code: 'not_found',
+        message: 'No ViewEngine is registered.',
+        hint: 'Register a ViewEngine in host context or mount a view surface before calling view_manage.',
+      };
+    }
+    const resolved = await resolveManageEffect(engine, entry, args, signal);
+    if (!resolved.ok) return resolved;
     return {
-      action: typeof args.action === 'string' ? args.action : '',
-      targetId: entry?.targetId ?? null,
-      instanceId:
-        (typeof args.instanceId === 'string' ? args.instanceId : null) ??
-        snap?.saved?.id ??
-        null,
-      revision: snap?.saved?.revision ?? null,
-      draftFingerprint: snap ? stableFingerprint(snap.draft) : 'none',
-      shownAt: (deps.now ?? Date.now)(),
+      ok: true as const,
+      effect: resolved.effect,
+      fingerprint: stableFingerprint(resolved.effect),
+      entry,
+      engine,
     };
   };
 
@@ -357,49 +360,44 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     name: 'view_manage',
     title: 'Manage Saved Views & Dashboards',
     description:
-      'Persist view and dashboard changes (save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict). Always requires user confirmation.',
+      'Persist view and dashboard changes (save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict). Always requires user confirmation; the confirmation names the saved view acted on as it is stored, and the call runs only as confirmed.',
     domain: 'view',
     safety: 'write',
     risk: 'confirm',
     confirm: 'user',
     parameters: VIEW_MANAGE_SCHEMA,
     precheck: args => checkPolicyAndPermissions(deps, args),
-    confirmation: (args, ctx): ToolConfirmationPrompt => {
-      const action = typeof args.action === 'string' ? args.action : '';
-      const state = captureState(args);
-      const key =
-        snapshotKeyOf(ctx) ??
-        `${action}:${state.targetId ?? state.instanceId ?? 'default'}`;
-      snapshots.set(key, state, ctx.signal);
-
-      const { entry, engine } = findEngineAndSurface(
-        deps.registry,
-        typeof args.targetId === 'string' ? args.targetId : undefined,
+    confirmation: async (args, ctx): Promise<ToolConfirmationPrompt> => {
+      const resolved = await resolve(args, ctx.signal);
+      if (!resolved.ok) {
+        return buildManageViewUnavailablePrompt(locale, resolved.message);
+      }
+      snapshots.set(
+        snapshotKey(ctx, resolved.fingerprint),
+        {
+          fingerprint: resolved.fingerprint,
+          shownAt: (deps.now ?? Date.now)(),
+        },
+        ctx.signal,
       );
       const resolver = buildTextResolver(
-        entry?.binding.textWords ?? deps.textWords,
+        resolved.entry?.binding.textWords ?? deps.textWords,
         deps.registry.getHostContext().textWords,
-        engine,
+        resolved.engine,
       );
-      const titleText =
-        typeof args.title === 'string'
-          ? args.title
-          : entry
-            ? resolveText(entry.binding.runtime.getSnapshot().title, resolver)
-            : (state.instanceId ?? undefined);
-      const dashId = resolveDashboardId(args);
-      const danger =
-        action === 'delete' ||
-        action === 'publish_as_system' ||
-        args.audience === 'shared';
-
-      return buildManageViewConfirmationPrompt(deps.locale ?? 'en', {
-        action,
-        viewTitle: titleText,
-        audience: typeof args.audience === 'string' ? args.audience : undefined,
-        dashboardId: dashId,
-        danger,
-      });
+      return buildManageViewConfirmationPrompt(
+        locale,
+        promptFacts(resolved.effect, resolver, locale),
+      );
+    },
+    discardConfirmation: async (args, ctx) => {
+      const callKey = snapshotKeyOf(ctx);
+      if (callKey !== undefined) {
+        snapshots.delete(callKey);
+        return;
+      }
+      const resolved = await resolve(args, ctx.signal);
+      if (resolved.ok) snapshots.delete(snapshotKey(ctx, resolved.fingerprint));
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
@@ -433,48 +431,35 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         });
       }
 
-      const action = typeof args.action === 'string' ? args.action : '';
-      const current = captureState(args);
-      const key =
-        snapshotKeyOf(ctx) ??
-        `${action}:${current.targetId ?? current.instanceId ?? 'default'}`;
-      const frozen = snapshots.take(key);
+      const resolved = await resolve(args, ctx.signal);
+      if (!resolved.ok) {
+        return toolError(resolved.code, resolved.message, {
+          hint: resolved.hint,
+        });
+      }
+      const frozen = snapshots.take(snapshotKey(ctx, resolved.fingerprint));
       if (
         !frozen ||
         ctx.confirmedAt < frozen.shownAt ||
-        frozen.action !== current.action ||
-        frozen.targetId !== current.targetId ||
-        frozen.instanceId !== current.instanceId ||
-        frozen.revision !== current.revision ||
-        frozen.draftFingerprint !== current.draftFingerprint
+        frozen.fingerprint !== resolved.fingerprint
       ) {
         return toolError(
           'stale_confirmation',
           !frozen
             ? 'Confirmation snapshot is missing or expired. Please confirm again before persisting view changes.'
-            : 'View state changed after the confirmation prompt was shown; please re-inspect and confirm again.',
+            : 'The view or the call changed after the confirmation prompt was shown; please re-inspect and confirm again.',
           {
             hint: 'Call view_inspect to inspect the latest view state and request fresh user confirmation before retrying.',
           },
         );
       }
 
-      const { entry, engine } = findEngineAndSurface(
-        deps.registry,
-        typeof args.targetId === 'string' ? args.targetId : undefined,
-      );
-      if (!engine) {
-        return toolError('not_found', 'No ViewEngine is registered.', {
-          hint: 'Register a ViewEngine in host context or mount a view surface before calling view_manage.',
-        });
-      }
-
       try {
         return await executeManageAction(
-          action,
-          args,
-          entry ?? undefined,
-          engine,
+          resolved.effect.action,
+          boundArguments(resolved.effect),
+          resolved.entry ?? undefined,
+          resolved.engine,
           ctx.signal,
         );
       } catch (error) {

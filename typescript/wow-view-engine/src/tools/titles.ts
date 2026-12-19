@@ -11,11 +11,13 @@
  * limitations under the License.
  */
 
-import type {
-  ToolConfirmationLine,
-  ToolConfirmationPrompt,
-  WowTool,
+import {
+  visibleText,
+  type ToolConfirmationLine,
+  type ToolConfirmationPrompt,
+  type WowTool,
 } from '@ahoo-wang/wow-client/dsl';
+import type { ViewScope } from '../model/index.js';
 import type { FormMode, WorkbenchActionPlace } from './types.js';
 
 /** Supported built-in localization locales for view-engine tools. */
@@ -50,11 +52,6 @@ const ZH_CN_MANAGE_ACTIONS: Readonly<Record<string, string>> = {
   save_owned_view: '保存面板视图',
   delete: '删除',
   resolve_conflict: '解决冲突',
-};
-
-const ZH_CN_AUDIENCES: Readonly<Record<string, string>> = {
-  personal: '个人',
-  shared: '共享',
 };
 
 const ZH_CN_FORM_MODES: Readonly<Record<FormMode, string>> = {
@@ -141,51 +138,144 @@ export function localizeViewEngineTools(
   });
 }
 
-/** Builds the localized confirmation prompt for `view_manage`. */
+/**
+ * What a `view_manage` confirmation shows, each fact already written as the
+ * user reads it (a view as its title and id); a fact left out has no line.
+ */
+export interface ManageViewPromptFacts {
+  readonly action: string;
+  /** The saved view the action acts on. */
+  readonly view?: string;
+  /** The audience that view has now. */
+  readonly audience?: string;
+  readonly definition?: string;
+  readonly newTitle?: string;
+  /** The audience the action gives a view. */
+  readonly newAudience?: string;
+  readonly dashboard?: string;
+  /** The audience of that dashboard. */
+  readonly dashboardAudience?: string;
+  readonly panel?: string;
+  /** What `set_default` makes the default view, or that it clears it. */
+  readonly defaultView?: string;
+  readonly pendingWrite?: string;
+  /** What the store holds now, as a pending write's conflict reported it. */
+  readonly stored?: string;
+  readonly resolution?: string;
+  readonly danger: boolean;
+}
+
+const MANAGE_LABELS = {
+  en: {
+    action: 'Action',
+    view: 'View',
+    audience: 'Audience',
+    definition: 'Definition',
+    newTitle: 'New title',
+    newAudience: 'New audience',
+    dashboard: 'Dashboard',
+    dashboardAudience: 'Dashboard audience',
+    panel: 'Panel',
+    defaultView: 'Default view',
+    pendingWrite: 'Pending write',
+    stored: 'Stored now',
+    resolution: 'Resolution',
+  },
+  'zh-CN': {
+    action: '操作',
+    view: '视图',
+    audience: '可见范围',
+    definition: '视图定义',
+    newTitle: '新标题',
+    newAudience: '新的可见范围',
+    dashboard: '仪表盘',
+    dashboardAudience: '仪表盘的可见范围',
+    panel: '面板',
+    defaultView: '默认视图',
+    pendingWrite: '待定的写入',
+    stored: '存储中的当前版本',
+    resolution: '处理方式',
+  },
+} as const;
+
+const ZH_CN_SCOPES: Readonly<Record<ViewScope, string>> = {
+  personal: '个人',
+  shared: '共享',
+  system: '系统',
+};
+
+/** Words of the `view_manage` prompt that are not a fact's own text. */
+export function manageViewWords(locale: ToolLocale): {
+  readonly unsaved: string;
+  readonly cleared: string;
+  audience(scope: ViewScope): string;
+} {
+  const isZh = locale === 'zh-CN';
+  return {
+    unsaved: isZh ? '尚未保存' : 'not saved yet',
+    cleared: isZh ? '无（清除默认视图）' : 'none (the default is cleared)',
+    audience: scope => (isZh ? ZH_CN_SCOPES[scope] : scope),
+  };
+}
+
+/**
+ * Builds the localized confirmation prompt for `view_manage`: one line per
+ * fact, every value with its hidden characters spelled out (`visibleText`).
+ */
 export function buildManageViewConfirmationPrompt(
   locale: ToolLocale,
-  input: {
-    readonly action: string;
-    readonly viewTitle?: string;
-    readonly audience?: string;
-    readonly dashboardId?: string;
-    readonly danger: boolean;
-  },
+  facts: ManageViewPromptFacts,
 ): ToolConfirmationPrompt {
   const isZh = locale === 'zh-CN';
-  const viewValue = input.viewTitle ?? (isZh ? '视图' : 'View');
+  const labels = MANAGE_LABELS[isZh ? 'zh-CN' : 'en'];
   const actionLabel = isZh
-    ? (ZH_CN_MANAGE_ACTIONS[input.action] ?? input.action)
-    : input.action;
+    ? (ZH_CN_MANAGE_ACTIONS[facts.action] ?? facts.action)
+    : facts.action;
   const lines: ToolConfirmationLine[] = [
-    { label: isZh ? '操作' : 'Action', value: actionLabel },
-    { label: isZh ? '视图' : 'View', value: viewValue },
+    { label: labels.action, value: visibleText(actionLabel) },
   ];
-  if (input.audience !== undefined) {
-    lines.push({
-      label: isZh ? '可见范围' : 'Audience',
-      value: isZh
-        ? (ZH_CN_AUDIENCES[input.audience] ?? input.audience)
-        : input.audience,
-    });
+  const keys = [
+    'view',
+    'audience',
+    'definition',
+    'newTitle',
+    'newAudience',
+    'dashboard',
+    'dashboardAudience',
+    'panel',
+    'defaultView',
+    'pendingWrite',
+    'stored',
+    'resolution',
+  ] as const;
+  for (const key of keys) {
+    const value = facts[key];
+    if (value !== undefined)
+      lines.push({ label: labels[key], value: visibleText(value) });
   }
-  if (input.dashboardId) {
-    lines.push({
-      label: isZh ? '仪表盘' : 'Dashboard',
-      value: input.dashboardId,
-    });
-  }
-
   return {
     title: isZh
       ? actionLabel !== ''
-        ? `确认视图操作：${actionLabel}`
+        ? `确认视图操作：${visibleText(actionLabel)}`
         : '确认视图操作'
-      : `Confirm view ${input.action}`,
+      : `Confirm view ${visibleText(facts.action)}`,
     lines,
     ...(isZh ? { allowLabel: '确认' } : {}),
-    tone: input.danger ? 'danger' : 'default',
-    risk: input.danger ? 'destructive' : 'confirm',
+    tone: facts.danger ? 'danger' : 'default',
+    risk: facts.danger ? 'destructive' : 'confirm',
+  };
+}
+
+/** Builds the prompt of a `view_manage` call that cannot be carried out, saying why. */
+export function buildManageViewUnavailablePrompt(
+  locale: ToolLocale,
+  reason: string,
+): ToolConfirmationPrompt {
+  return {
+    title: locale === 'zh-CN' ? '视图操作无法执行' : 'View action unavailable',
+    lines: [{ value: visibleText(reason) }],
+    tone: 'danger',
+    risk: 'destructive',
   };
 }
 
