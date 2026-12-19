@@ -260,6 +260,46 @@ class PostgresDatasetAccessPlanTest {
     }
 
     @Test
+    fun `a masked column is known to hold NULL, over a table and over a view alike`() {
+        val dataset = wideDataset(
+            QueryDatasetAccessSource.of(
+                "c",
+                customerType,
+                DatasetAccessSourceRole.LEFT,
+                DatasetJoinAccessMode.MASK_COLUMNS,
+                true,
+                "__access_c_",
+                "__access_c__raw",
+                setOf("vip_level"),
+            ),
+        )
+        val view = PostgresDatasetTable(
+            wideTable.schema,
+            wideTable.name,
+            wideTable.columns.values.map { it.copy(nullability = UNPROVEN) },
+        )
+        listOf(wideTable, view).forEach { table ->
+            val schema = schemaOf(dataset, table)
+            val admitted = admitList(
+                dataset,
+                schema,
+                DatasetAccess.sourceRestriction("c", EqualFilter(QueryField("region"), "east")),
+            )
+            val planned = PostgresDatasetAccessPlan.of(dataset, admitted, table, SqlParameters()).effectiveTable
+            listOf(PostgresDatasetAccessPlan.effectiveTable(dataset, table), planned).forEach { effective ->
+                val masked = effective.column("vip_level")
+                masked.nullability.assert().isEqualTo(NULLABLE)
+                with(PostgresDatasetSchemaAdapter) { masked.capabilities() }.assert()
+                    .contains(QueryCapability.PRESENCE)
+                    .doesNotContain(QueryCapability.CURSOR_SORT)
+            }
+            checkNotNull(schema.field(QueryField("vip_level"))).capabilities.assert()
+                .contains(QueryCapability.PRESENCE)
+                .doesNotContain(QueryCapability.CURSOR_SORT)
+        }
+    }
+
+    @Test
     fun `an access source's raw column is tested for NULL unless the catalog proves it NOT NULL`() {
         val dataset = wideDataset(
             QueryDatasetAccessSource.of(

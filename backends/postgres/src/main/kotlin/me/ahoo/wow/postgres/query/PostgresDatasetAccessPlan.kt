@@ -285,8 +285,9 @@ internal class PostgresDatasetAccessPlan(
         }
 
         private fun maskedTable(table: PostgresDatasetTable, maskedFields: Set<String>): PostgresDatasetTable {
+            // A masked column is one the plan fills with NULL: known to hold NULL, whatever the catalog proves.
             val adjusted = table.columns.values.map { col ->
-                if (col.name in maskedFields && !col.array && !col.mayHoldNull) {
+                if (col.name in maskedFields && !col.array && col.nullability != PostgresDatasetNullability.NULLABLE) {
                     col.copy(nullability = PostgresDatasetNullability.NULLABLE)
                 } else {
                     col
