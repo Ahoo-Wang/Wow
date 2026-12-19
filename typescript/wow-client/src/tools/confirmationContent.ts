@@ -49,6 +49,38 @@ export function confirmationBodyBound(configured: number | undefined): number {
 }
 
 /**
+ * Characters a prompt would draw as nothing or out of their order: controls,
+ * zero-width and bidirectional format characters, line and paragraph
+ * separators, the byte order mark.
+ */
+const HIDDEN =
+  // eslint-disable-next-line no-control-regex -- control characters are among what it finds
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/**
+ * `text` as a prompt shows it: each character it would draw as nothing or
+ * out of its order spelled as its `\uXXXX` escape, so what the user reads is
+ * every character that is sent.
+ */
+export function visibleText(text: string): string {
+  return text.replace(
+    HIDDEN,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/** What a prompt showed of a request, to hold an execute of it to. */
+export function shownRequest(
+  sent:
+    | { readonly endpoint: string; readonly payload?: string }
+    | { readonly target: string; readonly body?: string },
+): string {
+  return 'endpoint' in sent
+    ? JSON.stringify([sent.endpoint, sent.payload ?? null])
+    : JSON.stringify([sent.target, sent.body ?? null]);
+}
+
+/**
  * A body as a confirmation shows it: whole, its keys in one stable order,
  * nothing hidden, since all of it is sent; or, past `maxBytes`, the refusal
  * that keeps it from being sent.
@@ -63,7 +95,7 @@ export function confirmationBodyText(
       readonly code: 'body_too_large';
       readonly message: string;
     } {
-  const text = stableFingerprint(body);
+  const text = visibleText(stableFingerprint(body));
   const bytes = utf8ByteLength(text);
   if (bytes > maxBytes) {
     return {

@@ -24,7 +24,11 @@ import { newRequestId } from '../http.js';
 import type { Manifest } from '../manifestTypes.js';
 import { WaitPlan } from '../wait.js';
 import { toToolJsonValue } from './budget.js';
-import { commandSent, confirmationBodyBound } from './confirmationContent.js';
+import {
+  commandSent,
+  confirmationBodyBound,
+  shownRequest,
+} from './confirmationContent.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
   containsRedactedMarker,
@@ -68,6 +72,8 @@ interface CommandConfirmationSnapshot {
   readonly preferForm: boolean;
   readonly bodyFingerprint: string;
   readonly resolvedMode: CommandResolvedMode;
+  /** What the prompt showed of the request: its endpoint and body. */
+  readonly shown: string;
   readonly shownAt: number;
 }
 
@@ -776,6 +782,7 @@ export function createWowCommandTool(
           preferForm: checked.preferForm,
           bodyFingerprint,
           resolvedMode,
+          shown: shownRequest(checked.sent),
           shownAt: now(),
         },
         ctx.signal,
@@ -919,7 +926,8 @@ export function createWowCommandTool(
           snapshot.expectedVersion === checked.expectedVersion &&
           snapshot.waitName === checked.waitName &&
           snapshot.preferForm === checked.preferForm &&
-          snapshot.bodyFingerprint === bodyFingerprint;
+          snapshot.bodyFingerprint === bodyFingerprint &&
+          snapshot.shown === shownRequest(checked.sent);
         if (!matchesSnapshot) {
           return toToolJsonValue(
             toolError(

@@ -30,7 +30,11 @@ import {
 } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
-import { confirmationBodyBound, routeSent } from './confirmationContent.js';
+import {
+  confirmationBodyBound,
+  routeSent,
+  shownRequest,
+} from './confirmationContent.js';
 import { redactToolValue } from './redact.js';
 import {
   formatClientError,
@@ -60,6 +64,8 @@ interface RouteConfirmationSnapshot {
   readonly route: string;
   readonly method: string;
   readonly payloadFingerprint: string;
+  /** What the prompt showed of the request: its target and body. */
+  readonly shown: string;
   readonly shownAt: number;
 }
 
@@ -512,6 +518,7 @@ export function createWowServiceRouteTool(
           route: checked.resolved.route.name,
           method,
           payloadFingerprint: checked.payloadFingerprint,
+          shown: shownRequest(checked.sent),
           shownAt: now(),
         },
         ctx.signal,
@@ -607,7 +614,8 @@ export function createWowServiceRouteTool(
           snapshot.context === checked.resolved.context.name &&
           snapshot.route === checked.resolved.route.name &&
           snapshot.method === checked.resolved.route.route.method &&
-          snapshot.payloadFingerprint === checked.payloadFingerprint;
+          snapshot.payloadFingerprint === checked.payloadFingerprint &&
+          snapshot.shown === shownRequest(checked.sent);
         if (!matchesSnapshot) {
           return toToolJsonValue(
             toolError(

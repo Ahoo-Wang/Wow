@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { visibleText } from './confirmationContent.js';
 import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,
@@ -83,6 +84,9 @@ export function buildCommandUnavailablePrompt(
   };
 }
 
+/** The longest summary a prompt shows, as the tools' parameters declare it. */
+const SUMMARY_MAX_LENGTH = 200;
+
 /** The localized line of the summary the assistant wrote, labelled as its own. */
 function summaryLine(
   isZh: boolean,
@@ -95,7 +99,11 @@ function summaryLine(
           label: isZh
             ? '摘要（由助手撰写）'
             : 'Summary (written by the assistant)',
-          value: summary,
+          value: visibleText(
+            summary.length > SUMMARY_MAX_LENGTH
+              ? `${summary.slice(0, SUMMARY_MAX_LENGTH)}…`
+              : summary,
+          ),
         },
       ];
 }
@@ -137,7 +145,7 @@ export function buildCommandConfirmationPrompt(
       : [
           {
             label: isZh ? '聚合 ID' : 'Aggregate ID',
-            value: input.aggregateId,
+            value: visibleText(input.aggregateId),
           },
         ]),
     ...(input.expectedVersion === undefined

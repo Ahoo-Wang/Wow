@@ -26,7 +26,12 @@ import {
   createWowClientTools,
   runWowToolWithApproval,
 } from '../../src/tools.js';
-import { testFetcher } from '../fixtures/fetchStub.js';
+import {
+  BASE_URL,
+  jsonResponse,
+  stubFetch,
+  testFetcher,
+} from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
 import { result, serve, signal, toolsOf, type Tools } from './toolServer.js';
 
@@ -435,5 +440,81 @@ describe('a body larger than a confirmation shows whole is never sent', () => {
         String(maxConfirmationBodyBytes),
       ).toThrow(RangeError);
     }
+  });
+});
+
+describe('an execute is held to what its prompt showed', () => {
+  it('refuses a command whose route changed after its prompt, though its arguments did not', async () => {
+    const renamed = structuredClone(TEST_MANIFEST) as unknown as {
+      contexts: {
+        aggregates: {
+          name: string;
+          commands: { name: string; routes: { path: string }[] }[];
+        }[];
+      }[];
+    };
+    const customer = renamed.contexts[0]!.aggregates[0]!;
+    customer.commands.find(c => c.name === 'UpdateCustomer')!.routes[0]!.path =
+      '/crm/customer/{id}/rename';
+    renamed.contexts[0]!.aggregates.push({ ...customer, name: 'invoice' });
+    let manifest: unknown = TEST_MANIFEST;
+    const { requests } = stubFetch(request =>
+      request.url === `${BASE_URL}/wow/manifest`
+        ? jsonResponse(manifest)
+        : jsonResponse({ list: [], limited: false }),
+    );
+    const tools = toolsOf({ crm: { fetcher: testFetcher() } });
+    const args = {
+      command: 'crm.customer.UpdateCustomer',
+      aggregateId: 'c-1',
+      body: { name: 'Ann' },
+      preferForm: false,
+    };
+    const ctx = { signal, callId: 'm1' };
+    const prompt = await tools.command.confirmation!(args, ctx);
+    expect(lineOf(prompt, 'Endpoint')).toBe('POST /crm/customer/c-1/update');
+    manifest = renamed;
+    await tools.query.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'invoice' },
+        mode: 'list',
+      },
+      { signal },
+    );
+    requests.length = 0;
+    const answer = await tools.command.execute(args, {
+      ...ctx,
+      confirmedAt: Date.now() + 1,
+    });
+    expect(result(answer)).toMatchObject({ code: 'stale_confirmation' });
+    expect(requests.filter(request => request.method === 'POST')).toEqual([]);
+  });
+
+  it('shows every character the model wrote, and the summary within its length', async () => {
+    serve();
+    const tools = toolsOf({
+      crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+    });
+    const command = await tools.command.confirmation!(
+      {
+        command: 'crm.customer.UpdateCustomer',
+        aggregateId: 'c-1\u200b',
+        body: { name: 'a\u202eb\u2066' },
+        summary: `Rename\nAggregate ID: c-9 ${'s'.repeat(300)}`,
+        preferForm: false,
+      },
+      { signal, callId: 'v1' },
+    );
+    expect(lineOf(command, 'Aggregate ID')).toBe('c-1\\u200b');
+    expect(lineOf(command, 'Payload')).toBe('{"name":"a\\u202eb\\u2066"}');
+    const summary = lineOf(command, 'Summary (written by the assistant)')!;
+    expect(summary).not.toContain('\n');
+    expect(summary).toContain('Rename\\u000aAggregate ID');
+    expect(summary.length).toBeLessThanOrEqual(206);
+    const route = await tools.route.confirmation!(
+      { context: 'crm', route: 'syncWebhook', body: { target: 'x\u200fy' } },
+      { signal, callId: 'v2' },
+    );
+    expect(lineOf(route, 'Body')).toBe('{"target":"x\\u200fy"}');
   });
 });
