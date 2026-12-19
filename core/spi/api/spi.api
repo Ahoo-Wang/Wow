@@ -1550,6 +1550,7 @@ public final class me/ahoo/wow/spi/sink/SinkConfig$Companion {
 
 public abstract interface class me/ahoo/wow/spi/sink/SinkProvider {
 	public abstract fun available (Lme/ahoo/wow/spi/sink/SinkConfig;)Z
+	public fun getAggregateOptions ()Ljava/util/List;
 	public fun getOptions ()Ljava/util/List;
 	public fun getRequirement ()Ljava/lang/String;
 	public abstract fun getType ()Ljava/lang/String;

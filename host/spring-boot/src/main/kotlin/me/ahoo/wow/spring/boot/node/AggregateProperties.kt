@@ -53,7 +53,8 @@ class AggregateProperties {
      * Per-sink settings of the type, keyed by Sink provider type (for example `clickhouse`):
      * `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, forwarded to that Sink provider as
      * `aggregates.<context>.<aggregate>.<key>` (for example `sinks.clickhouse.history.enabled` and
-     * `sinks.clickhouse.history.ttl`).
+     * `sinks.clickhouse.history.ttl`). A type no Sink of the node has, or a key its Sink does not read, refuses the
+     * node's start.
      */
     var sinks: MutableMap<String, MutableMap<String, String>> = LinkedHashMap()
 

@@ -28,6 +28,7 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
@@ -77,6 +78,7 @@ class SinkAutoConfiguration {
         backends: ObjectProvider<HostBackends>,
     ): ProvidedSinks {
         val wow = properties.ifAvailable
+        checkAggregateSinks(providers.sinks, wow?.aggregates.orEmpty())
         val resources = BeanStoreResources(beanFactory, PROVIDED_SINKS)
         val configs = providers.sinkConfigs(environment, resources) { type ->
             mapOf(DDL to (wow?.ddl ?: Ddl.AUTO).name.lowercase()) + aggregateOptions(type, wow?.aggregates.orEmpty())
@@ -163,6 +165,39 @@ class SinkAutoConfiguration {
                     }
                 }
             }
+
+        /**
+         * Refuses the startup for a per-aggregate Sink setting nothing reads (#9806): under
+         * `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, a type no Sink provider of the node has, or a
+         * key its provider does not declare ([SinkProvider.aggregateOptions]). It would otherwise be dropped, as a
+         * misspelt `history.enabled=false` that leaves the history written.
+         */
+        fun checkAggregateSinks(providers: Map<String, SinkProvider>, aggregates: Map<String, AggregateProperties>) {
+            aggregates.forEach { (aggregate, properties) ->
+                properties.sinks.forEach { (type, settings) ->
+                    val prefix = "wow.aggregates.[$aggregate].sinks.$type"
+                    val provider = providers[type]
+                    configCheck(
+                        provider != null,
+                        prefix,
+                        settings.keys.sorted(),
+                        "Name one of the node's Sinks (${providers.keys.sorted().joinToString().ifEmpty { "none" }}), " +
+                            "or add the module of that Sink.",
+                    ) { "No Sink of this node is of the type $type, so nothing reads $prefix." }
+                    val declared = provider.aggregateOptions.map { it.key }
+                    settings.keys.sorted().forEach { key ->
+                        configCheck(
+                            key in declared,
+                            "$prefix.$key",
+                            settings[key],
+                            "Fix its spelling: the Sink $type reads ${
+                                declared.sorted().joinToString().ifEmpty { "no setting" }
+                            } of an aggregate type.",
+                        ) { "The Sink $type reads no setting $key of an aggregate type." }
+                    }
+                }
+            }
+        }
 
         /** The option of a Sink's DDL, `wow.ddl` unless `wow.<type>.ddl` sets its own. */
         private const val DDL = "ddl"
