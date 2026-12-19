@@ -14,7 +14,10 @@
 package me.ahoo.wow.runtime.log
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -163,7 +166,7 @@ class LogGroupRouterTest {
         }
 
     @Test
-    fun `an aggregate's later untried stream in a failing or skipped group is a conflict behind its first (#8112)`():
+    fun `a failing group's streams are each unknown, a skipped group's later stream the conflict behind its first`():
         Unit = runBlocking {
         val lost = IllegalStateException("The pool timed out.")
         val third = InMemoryEventLog(PARTITIONS)
@@ -175,14 +178,16 @@ class LogGroupRouterTest {
         val streams = listOf(stream(orders.ref("t", "o-1")), i1, i2, r1, r2)
         val outcomes = router.appendAll(streams.map { Append.of(it) })
         outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        // The failing group's log was called: each of its streams may have committed (#9776).
         (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
-        outcomes[2].assert().isEqualTo(notAppendedAfter(i1, outcomes[1]))
+        (outcomes[2] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
+        // The skipped group's log was never called: its later stream is the conflict behind its first (#8112).
         (outcomes[3] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
         outcomes[4].assert().isEqualTo(notAppendedAfter(r1, outcomes[3]))
     }
 
     @Test
-    fun `a group's log that fails while no other share may have committed is thrown, as is a cancellation`(): Unit =
+    fun `a group's log that fails while no other share may have committed is thrown, a cancellation too`(): Unit =
         runBlocking {
             val lost = IllegalStateException("The pool timed out.")
             val router = LogGroupRouter(default, mapOf(invoices to failing(lost)))
@@ -196,9 +201,39 @@ class LogGroupRouterTest {
             )
             assertThrows<IllegalStateException> { runBlocking { router.appendAll(conflicted) } }.assert().isSameAs(lost)
             val cancelling = LogGroupRouter(default, mapOf(invoices to failing(CancellationException("cancelled"))))
-            val streams = listOf(Append.of(stream(orders.ref("t", "o-3"))), Append.of(stream(invoices.ref("t", "i-3"))))
+            val streams = listOf(Append.of(stream(invoices.ref("t", "i-3"))), Append.of(stream(orders.ref("t", "o-3"))))
             assertThrows<CancellationException> { runBlocking { cancelling.appendAll(streams) } }
         }
+
+    @Test
+    fun `a store's cancellation once another share may have committed is that group's unknown (#9776)`(): Unit =
+        runBlocking {
+            val store = CancellationException("The driver was interrupted.")
+            val router = LogGroupRouter(default, mapOf(invoices to failing(store)))
+            val streams = listOf(Append.of(stream(orders.ref("t", "o-4"))), Append.of(stream(invoices.ref("t", "i-4"))))
+            val outcomes = router.appendAll(streams)
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(store)
+        }
+
+    @Test
+    fun `the caller's own cancellation is thrown, whatever another share committed`(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val hanging = object : EventLog by InMemoryEventLog(PARTITIONS) {
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val router = LogGroupRouter(default, mapOf(invoices to hanging))
+        val streams = listOf(Append.of(stream(orders.ref("t", "o-5"))), Append.of(stream(invoices.ref("t", "i-5"))))
+        var result: Result<List<AppendOutcome>>? = null
+        val call = launch { result = runCatching { router.appendAll(streams) } }
+        entered.await()
+        call.cancel()
+        call.join()
+        result!!.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+    }
 
     @Test
     fun `a group's share the store cannot take is answered by its log, and the shares after it go on`(): Unit =

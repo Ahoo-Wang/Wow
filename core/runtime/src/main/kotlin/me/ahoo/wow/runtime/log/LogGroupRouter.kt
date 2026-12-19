@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.log
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -85,14 +87,18 @@ internal class LogGroupRouter(
             val share = stopped?.let { failure -> untriedOutcomes(group, failure) } ?: try {
                 log.appendAll(group)
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                // The caller's own only when its context is cancelled: a store's, once a share may have committed, is
+                // that group's failure, and the call answers every part (#5814, #9776).
+                if (!written || !currentCoroutineContext().isActive) throw cancelled
+                stopped = cancelled
+                thrownOutcomes(group, cancelled)
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Whatever a group's log threw, what the others committed stands.
                 failure: Exception,
             ) {
                 if (!written) throw failure
                 stopped = failure
-                untriedOutcomes(group, failure)
+                thrownOutcomes(group, failure)
             }
             written = written || share.any { it is AppendOutcome.Committed || it is AppendOutcome.Unknown }
             share.forEachIndexed { at, outcome -> outcomes[indices[at]] = outcome }
@@ -101,7 +107,15 @@ internal class LogGroupRouter(
     }
 
     /**
-     * Untried outcomes for [share] after [failure]: each aggregate's first untried stream is [AppendOutcome.Unknown],
+     * The outcomes of [share], whose log was called and threw [failure]: any of its streams may have committed, so each
+     * is [AppendOutcome.Unknown] (#9776), never the conflict behind another, which only a stream no write may have
+     * carried is ([notAppendedAfter]).
+     */
+    private fun thrownOutcomes(share: List<Append>, failure: Exception): List<AppendOutcome> =
+        share.map { AppendOutcome.Unknown(failure) }
+
+    /**
+     * Untried outcomes for [share], a group's whose log was never called, after [failure]: each aggregate's first untried stream is [AppendOutcome.Unknown],
      * and any later stream of the same aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
      */
     private fun untriedOutcomes(share: List<Append>, failure: Exception): List<AppendOutcome> {
