@@ -454,15 +454,16 @@ describe('dashboard_control', () => {
         )) as ToolJsonObject
       ).ok,
     ).toBe(true);
+    // The board holds unsaved panels: opening one elsewhere leaves them.
     expect(
       (
         (await control.execute(
           { targetId: 'wb-dash', action: 'open_panel', panelId: p1 },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
-    expect(openPanelSpy).toHaveBeenCalledWith(p1);
+      ).code,
+    ).toBe('blocked_dirty');
+    expect(openPanelSpy).not.toHaveBeenCalled();
 
     // Embedded dashboard rejects draft editing even when analyst profile allows draft edits
     const embedEdit = (await control.execute(
@@ -586,8 +587,8 @@ describe('dashboard_control', () => {
           { targetId: 'wb-dash', action: 'revert' },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
+      ).code,
+    ).toBe('blocked_dirty');
 
     engine.dispose();
   });

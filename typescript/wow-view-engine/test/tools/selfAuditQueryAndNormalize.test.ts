@@ -725,7 +725,7 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
     expect(emptyNav.code).toBe('invalid_arguments');
     expect(String(emptyNav.hint)).toContain('definitionId');
 
-    // 3. switchView dirty hint uses real presetId param (no stale action="switch_view")
+    // 3. switchView dirty hint asks the user and names no tool call that discards
     const dirtyNav = (await explore.execute(
       {
         targetId: 'rec-exp',
@@ -735,7 +735,8 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
       callCtx(),
     )) as ToolJsonObject;
     expect(dirtyNav.code).toBe('blocked_dirty');
-    expect(String(dirtyNav.hint)).toContain('presetId: "v-2"');
+    expect(String(dirtyNav.hint)).toContain('save or discard');
+    expect(String(dirtyNav.hint)).not.toContain('forceDiscardDirty');
     expect(String(dirtyNav.hint)).not.toContain('switch_view');
 
     // 4. export_csv invalid scope, empty selected warning, and dashboard missing panelId lists availablePanels

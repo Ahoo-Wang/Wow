@@ -38,6 +38,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const VIEW_EXPLORE_ACTIONS = [
@@ -66,7 +67,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
       type: 'string',
       enum: [...VIEW_EXPLORE_ACTIONS],
       description:
-        'Explore action: drill_records/drill_to_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard/to_board, or export_csv (downloaded: true confirms the host export handler delivered the file; downloaded: false means preview-only and no browser download occurred).',
+        'Explore action: drill_records/drill_to_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard/to_board, or export_csv (a preview of the CSV only: it never hands a file to the user; view_export does, after asking).',
     },
     targetId: { type: 'string' },
     panelId: {
@@ -138,7 +139,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
     export: {
       type: 'object',
       description:
-        'Options for action="export_csv". Result always includes downloaded: true confirms the host export handler delivered the file, while false means preview-only (no browser download occurred).',
+        'Options for action="export_csv", a preview: it never hands a file to the user (downloaded is always false); view_export does, after asking.',
       additionalProperties: false,
       properties: {
         scope: { type: 'string', enum: ['all', 'selected'] },
@@ -203,6 +204,8 @@ async function handleNavigationAction(
         },
       );
     }
+    const left = leaveRefusal(deps.registry, `Navigating to "${nav.path}"`);
+    if (left) return left;
     hostCtx.router.go(nav.path);
     return toToolJsonObject({ ok: true, action, navigatedTo: nav.path });
   }
@@ -218,6 +221,8 @@ async function handleNavigationAction(
       scopeFilter: null,
       filter: null,
     };
+    const left = leaveRefusal(deps.registry, 'Opening another view');
+    if (left) return left;
     entry.binding.explore.navigate(target);
     return toToolJsonObject({
       ok: true,
@@ -238,6 +243,8 @@ async function handleNavigationAction(
       ...(typeof nav.tabId === 'string' ? { tab: nav.tabId } : {}),
       filters: { values: {} },
     };
+    const left = leaveRefusal(deps.registry, 'Opening a dashboard');
+    if (left) return left;
     entry.binding.explore.navigate(target);
     return toToolJsonObject({
       ok: true,
@@ -260,7 +267,7 @@ async function handleNavigationAction(
           {
             hint:
               switched.blockedBy === 'dirty'
-                ? `Save changes with view_manage(action: "save") first, or call view_query({ presetId: "${nav.instanceId}", forceDiscardDirty: true }) to discard unsaved edits.`
+                ? UNSAVED_WORK_HINT
                 : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.',
           },
         );
@@ -274,15 +281,15 @@ async function handleNavigationAction(
   );
 }
 
-/** Creates the `view_explore` read-only tool for drilling, splitting, cross-dataset drill, ad-hoc charts, navigation, and CSV export. */
+/** Creates the `view_explore` read-only tool for drilling, splitting, cross-dataset drill, ad-hoc charts, navigation, and a CSV export preview. */
 export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
   const maxBytes = deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
 
   return {
     name: 'view_explore',
-    title: 'Explore, Drill & Export Views',
+    title: 'Explore & Drill Views',
     description:
-      'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or export CSV with formula neutralization (export_csv returns downloaded: true when the host export handler delivered the file, or downloaded: false for preview-only when no browser download occurred).',
+      'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or preview a CSV export with formula neutralization (export_csv never hands a file to the user; view_export does, after the user approves it).',
     domain: 'view',
     safety: 'read',
     risk: 'safe',
@@ -344,7 +351,11 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             : undefined,
           adHoc,
           ctx.signal,
-          { resolveLabels, resolver },
+          {
+            resolveLabels,
+            resolver,
+            beforeLeave: what => leaveRefusal(deps.registry, what),
+          },
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,
@@ -393,6 +404,8 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             },
           );
         }
+        const left = leaveRefusal(deps.registry, 'Returning to the dashboard');
+        if (left) return left;
         entry.binding.explore.toDashboard();
         return toToolJsonObject({ ok: true, action: 'to_dashboard' });
       }
@@ -405,7 +418,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           exportArg,
           resolver,
           ctx.signal,
-          deps.onExportCsv,
+          deps.onExportCsv !== undefined,
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,
@@ -449,6 +462,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         args,
         resolver,
         maxBytes,
+        what => leaveRefusal(deps.registry, what),
       );
     },
   };

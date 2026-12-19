@@ -49,6 +49,7 @@ import {
   useActionFieldOptions,
   type PendingFieldOptions,
 } from './actionFieldOptions.js';
+import { useInputWriters } from './readerInput.js';
 import { SYSTEM_CLOCK, useAskedAt, useRulesClock } from './rulesClock.js';
 
 /** What of a record table the actions read and act on. */
@@ -171,6 +172,8 @@ export interface PendingAction {
    * name. Absent when no field on the form uses `optionsFor`.
    */
   fieldOptions?: Readonly<Record<string, PendingFieldOptions>>;
+  /** The fields the reader changed through `setInput`, not `fillInput`. */
+  edited?: readonly string[];
 }
 
 /**
@@ -210,7 +213,10 @@ export interface RecordActionsController extends Pick<
     input?: ActionInput,
   ): void;
   pending: PendingAction | null;
+  /** The reader's own entry into a field: the field counts as `edited`. */
   setInput(name: string, value: unknown): void;
+  /** Fills a field the reader has not edited (an assistant's prefill). */
+  fillInput?(name: string, value: unknown): void;
   /** Re-runs `optionsFor` for a form field whose dynamic options failed to load. */
   retryOptions?(name: string): void;
   /** Picks only the records that take it — 「只选能做的」. */
@@ -231,6 +237,8 @@ interface Pressed {
   rows: readonly RecordRow[];
   /** What the source refused of the input this form was sent with. */
   returned?: Returned;
+  /** The fields the reader changed through `setInput`, first changed first. */
+  edited?: readonly string[];
 }
 
 /** A form handed back: the source's refusal of the input it was sent. */
@@ -402,7 +410,7 @@ function buildPendingAction(
   now: Date,
   fieldOptions: Readonly<Record<string, PendingFieldOptions>> | undefined,
 ): PendingAction {
-  const { action, place, keys, input, returned } = pressed;
+  const { action, place, keys, input, returned, edited } = pressed;
   const split = splitFor(action, keys, rowOf, { now, input });
   const choice = choiceOf(action);
   const names = namesOf(keys);
@@ -423,6 +431,7 @@ function buildPendingAction(
     value: valueOf(action, input, fieldOptions),
     ...(names ? { names } : {}),
     ...(fieldOptions ? { fieldOptions } : {}),
+    ...(edited ? { edited } : {}),
     ...(returned
       ? {
           returned: {
@@ -600,13 +609,7 @@ export function useKeyedRecordActions({
     rowOf,
   );
 
-  const setInput = useCallback(
-    (name: string, value: unknown) =>
-      setPressed(last =>
-        last ? { ...last, input: { ...last.input, [name]: value } } : last,
-      ),
-    [],
-  );
+  const { setInput, fillInput } = useInputWriters(setPressed);
 
   const onlyAble = useCallback(() => {
     if (!pending || !pressed) return;
@@ -641,6 +644,7 @@ export function useKeyedRecordActions({
     start,
     pending,
     setInput,
+    fillInput,
     retryOptions,
     onlyAble,
     confirm,

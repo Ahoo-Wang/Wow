@@ -52,6 +52,8 @@ export interface LeaveGuard {
   saveAndLeave?(): void;
   /** A `saveAndLeave` is on its way: the answers wait for it. */
   saving?: boolean;
+  /** Whether leaving now would lose work: what `request` asks about. */
+  blocking?: boolean;
 }
 
 /** Options of `useLeaveGuard`. */
@@ -169,6 +171,7 @@ export function useLeaveGuard(
 
   return {
     asking: held !== null,
+    blocking,
     request,
     cancel,
     confirm() {

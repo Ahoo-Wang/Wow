@@ -33,6 +33,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { isSurfaceDirty, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError, waitForRuntimeQuery } from './wait.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
@@ -44,14 +45,10 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'string',
       description: 'Switch to a saved or system preset view ID.',
     },
-    forceDiscardDirty: {
-      type: 'boolean',
-      description:
-        'When switching views via presetId, discard unsaved draft changes if true (defaults to false).',
-    },
     reset: {
       type: 'boolean',
-      description: 'Revert view draft to its saved baseline.',
+      description:
+        'Revert view draft to its saved baseline; refused while the draft has unsaved changes.',
     },
     refresh: {
       type: 'boolean',
@@ -275,9 +272,7 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
             },
           );
         }
-        const switched = await binding.switchView(args.presetId, {
-          forceDiscardDirty: args.forceDiscardDirty === true,
-        });
+        const switched = await binding.switchView(args.presetId);
         if (!switched.ok) {
           const code =
             switched.blockedBy === 'dirty'
@@ -291,7 +286,7 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
               : [];
           const switchHint =
             switched.blockedBy === 'dirty'
-              ? 'Pass forceDiscardDirty: true to switch views and discard unsaved draft changes.'
+              ? UNSAVED_WORK_HINT
               : switched.blockedBy === 'not_found'
                 ? availableViewIds.length > 0
                   ? `Choose presetId from availableViewIds (${formatBoundedList(availableViewIds)}) or call view_inspect(include: ["views"]).`
@@ -317,6 +312,13 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
       }
 
       if (args.reset === true) {
+        if (isSurfaceDirty(entry)) {
+          return toolError(
+            'blocked_dirty',
+            'Resetting the view would discard its unsaved changes.',
+            { targetId: binding.targetId, hint: UNSAVED_WORK_HINT },
+          );
+        }
         await waitForRuntimeQuery<DataViewConfig>(
           binding.runtime,
           () => binding.runtime.revert(),

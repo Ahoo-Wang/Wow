@@ -87,21 +87,17 @@ function makeRefs(
 ): {
   refs: PendingActionHandleRefs;
   controllerBox: { current: RecordActionsController | null };
-  dirtySet: Set<string>;
   waiterBox: { current: PendingSubmitWaiter | null };
 } {
   const controllerBox = { current: controller };
-  const dirtySet = new Set<string>();
   const waiterBox: { current: PendingSubmitWaiter | null } = { current: null };
   return {
     refs: {
       controllerRef: controllerBox,
-      dirtyRef: { current: dirtySet },
       waiterRef: waiterBox,
       sessionIdRef: { current: sessionId },
     },
     controllerBox,
-    dirtySet,
     waiterBox,
   };
 }
@@ -374,7 +370,7 @@ describe('createPendingActionHandle edge paths', () => {
     expect(await handle.validate?.()).toEqual([]);
   });
 
-  it('skips unchanged prefill values, propagates returned form errors, and marks modified fields dirty', async () => {
+  it('skips unchanged prefill values, propagates returned form errors, and keeps its own writes out of the dirty set', async () => {
     const pending = makePending({
       input: { status: 'NEW', note: 'keep' },
       returned: { reason: 'Retry after editing' },
@@ -400,11 +396,35 @@ describe('createPendingActionHandle edge paths', () => {
         message: 'Unknown action form field "bogus".',
       },
     ]);
-    expect(res.dirtyFields).toEqual(['note']);
+    expect(res.dirtyFields).toEqual([]);
     expect(res.formErrors).toEqual(['Retry after editing']);
     expect(controller.setInput).toHaveBeenCalledTimes(1);
     expect(controller.setInput).toHaveBeenCalledWith('note', 'updated');
   });
+
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'takes an inherited name %s for no field of the form',
+    async name => {
+      const controller = makeController(makePending());
+      const { refs } = makeRefs(controller);
+      const handle = createPendingActionHandle('action:update:row', refs);
+      const values = JSON.parse(`{"${name}": "x"}`) as Record<string, string>;
+      const res = await handle.prefill({ values });
+      expect(res.applied).toEqual([]);
+      expect(res.rejected).toEqual([
+        {
+          path: name,
+          reason: 'unknown_path',
+          message: `Unknown action form field "${name}".`,
+        },
+      ]);
+      expect(controller.setInput).not.toHaveBeenCalled();
+      expect(await handle.searchOptions?.(name, '')).toEqual({
+        items: [],
+        nextCursor: null,
+      });
+    },
+  );
 
   it('searches boolean, value-matched, empty-option, and paginated option lists with valid and invalid cursors', async () => {
     const pending = makePending({

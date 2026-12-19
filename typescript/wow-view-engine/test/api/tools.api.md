@@ -1943,7 +1943,6 @@ export interface FormOptionSearchResult {
 
 // @public
 export interface FormPrefillOptions {
-    // (undocumented)
     readonly overwriteDirty?: boolean;
     // (undocumented)
     readonly signal?: AbortSignal;
@@ -3341,6 +3340,7 @@ export interface SurfaceBindingBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
+    readonly unsavedWork?: () => boolean;
 }
 
 // @public

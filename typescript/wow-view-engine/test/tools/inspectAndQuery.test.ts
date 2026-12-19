@@ -333,12 +333,12 @@ describe('view_inspect and view_query', () => {
     expect(switchBlocked.ok).toBe(false);
     expect(switchBlocked.code).toBe('blocked_dirty');
 
-    // Reset + refresh
+    // A reset over unsaved changes is refused
     const resetRes = (await query.execute(
       { reset: true },
       callCtx(),
     )) as ToolJsonObject;
-    expect(resetRes.ok).toBe(true);
+    expect(resetRes.code).toBe('blocked_dirty');
 
     engine.dispose();
   });
