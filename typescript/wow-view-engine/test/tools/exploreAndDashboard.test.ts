@@ -586,8 +586,8 @@ describe('dashboard_control', () => {
           { targetId: 'wb-dash', action: 'revert' },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
+      ).code,
+    ).toBe('blocked_dirty');
 
     engine.dispose();
   });

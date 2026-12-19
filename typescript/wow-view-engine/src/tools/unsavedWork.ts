@@ -32,6 +32,15 @@ export function isSurfaceDirty(entry: SurfaceRegistrationEntry): boolean {
   }
 }
 
+/** Refuses a change that would discard a surface's unsaved draft. */
+export function discardRefusal(what: string, targetId: string): ToolJsonObject {
+  return toolError(
+    'blocked_dirty',
+    `${what} would discard its unsaved changes.`,
+    { targetId, hint: UNSAVED_WORK_HINT },
+  );
+}
+
 /**
  * The registered surfaces and open forms holding unsaved work: a surface
  * whose draft differs from its saved view, a form with a field the user

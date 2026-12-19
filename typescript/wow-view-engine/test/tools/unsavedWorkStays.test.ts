@@ -26,6 +26,7 @@ import {
   type WowTool,
 } from '@ahoo-wang/wow-client/dsl';
 import {
+  emptyDashboardConfig,
   MemoryViewStore,
   ViewEngine,
   type AnalysisViewConfig,
@@ -187,7 +188,10 @@ async function exploreSetup() {
   const go = vi.fn();
   const navigate = vi.fn();
   const registry = createViewToolRegistry();
-  registry.setHostContext({ engine, router: { go } });
+  registry.setHostContext({
+    engine,
+    router: { location: { pathname: '/', search: '', state: null }, go },
+  });
   registry.registerSurface({
     kind: 'analysis',
     targetId: 'ana',
@@ -328,8 +332,76 @@ function dirtyForm(): FormToolHandle {
       fieldErrors: {},
       formErrors: [],
     }),
+    validate: () => Promise.resolve([]),
     prefill: () => {
       throw new Error('not prefilled here');
     },
   };
 }
+
+async function dashboardSurface() {
+  const engine = new ViewEngine({
+    resources: [
+      {
+        definition: {
+          id: 'board',
+          title: 'Board',
+          kind: 'dashboard',
+          views: [
+            { id: 'main', title: 'Main', config: emptyDashboardConfig() },
+          ],
+        },
+      },
+    ],
+    store: new MemoryViewStore(),
+  });
+  const runtime = await engine.open('system:board:main');
+  if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
+  const registry = createViewToolRegistry();
+  registry.registerSurface({
+    kind: 'dashboard',
+    targetId: 'board',
+    surfaceRole: 'workbench',
+    engine,
+    runtime,
+    editable: true,
+  });
+  const control = createViewEngineTools({
+    registry,
+    profile: 'full',
+    allowDashboardDraftEdit: true,
+  }).find(t => t.name === 'dashboard_control')!;
+  const run = async (args: ToolJsonObject) =>
+    (await control.execute(
+      { targetId: 'board', ...args },
+      ctx(),
+    )) as ToolJsonObject;
+  return { runtime, run };
+}
+
+describe('dashboard_control keeps the user’s unsaved dashboard', () => {
+  it('refuses a revert while the dashboard has unsaved changes', async () => {
+    const { runtime, run } = await dashboardSurface();
+    runtime.setBuilding(true);
+    const added = await run({
+      action: 'manage_tab',
+      tabSpec: { op: 'add', title: 'Details' },
+    });
+    expect(added.ok).toBe(true);
+    expect(runtime.getSnapshot().dirty).toBe(true);
+    const before = JSON.stringify(runtime.getSnapshot().draft);
+
+    const out = await run({ action: 'revert' });
+    expect(out.code).toBe('blocked_dirty');
+    expect(out.hint).toBe(UNSAVED_WORK_HINT);
+    expect(runtime.getSnapshot().dirty).toBe(true);
+    expect(JSON.stringify(runtime.getSnapshot().draft)).toBe(before);
+  });
+
+  it('still answers a revert of a dashboard with nothing unsaved', async () => {
+    const { run } = await dashboardSurface();
+    const out = await run({ action: 'revert' });
+    expect(out.ok).toBe(true);
+    expect(out.dirty).toBe(false);
+  });
+});
