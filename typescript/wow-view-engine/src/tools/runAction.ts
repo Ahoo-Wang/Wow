@@ -108,7 +108,8 @@ function buildActionConfirmationPrompt(
     ...(plan.choice !== undefined ? { choice: plan.choice } : {}),
     ...(plan.question !== undefined ? { question: plan.question } : {}),
     hasForm: plan.hasForm,
-    tone: plan.tone,
+    // Drawn as the screen draws it: in the question's tone, where it has one.
+    tone: plan.question?.tone ?? plan.tone,
   });
 }
 

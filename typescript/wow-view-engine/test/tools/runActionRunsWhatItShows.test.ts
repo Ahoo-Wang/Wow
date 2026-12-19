@@ -445,6 +445,23 @@ describe('view_run_action shows everything the run depends on', () => {
     expect(text).toContain('Ship this order?');
     expect(text).toContain('It leaves the warehouse today.');
   });
+
+  it('draws the prompt in the tone of the question the action asks', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'archive',
+          label: 'Archive',
+          on: ['row'],
+          confirm: { title: 'Archive this order?', tone: 'danger' },
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['archive'],
+    );
+    const prompt = await t.ask({ actionId: 'archive', rowKeys: ['o1'] });
+    expect(prompt).toMatchObject({ tone: 'danger', risk: 'destructive' });
+  });
 });
 
 describe('view_run_action runs only what a confirmation showed, with or without a callId', () => {

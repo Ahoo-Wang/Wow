@@ -76,7 +76,11 @@ export interface ResolvedActionPlan {
   /** A kanban move's lane: the option of its field it moves to. */
   readonly lane?: ChosenLane;
   /** The question the declared action asks before it runs, said. */
-  readonly question?: { readonly title: string; readonly body?: string };
+  readonly question?: {
+    readonly title: string;
+    readonly body?: string;
+    readonly tone?: 'default' | 'danger';
+  };
   /** What the action runs with, and `available` is asked with. */
   readonly input: ActionInput;
   readonly declaredAction?: RecordAction;

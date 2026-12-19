@@ -290,11 +290,18 @@ export function askedBy(
   action: RecordAction,
   input: ActionInput,
   resolver: TextResolver,
-): { question?: { title: string; body?: string } } {
+): {
+  question?: { title: string; body?: string; tone?: 'default' | 'danger' };
+} {
   const asked = confirmOf(action, input);
   if (!asked) return {};
-  const title = resolveText(asked.title, resolver);
-  return asked.body === undefined
-    ? { question: { title } }
-    : { question: { title, body: resolveText(asked.body, resolver) } };
+  return {
+    question: {
+      title: resolveText(asked.title, resolver),
+      ...(asked.body === undefined
+        ? {}
+        : { body: resolveText(asked.body, resolver) }),
+      ...(asked.tone === undefined ? {} : { tone: asked.tone }),
+    },
+  };
 }
