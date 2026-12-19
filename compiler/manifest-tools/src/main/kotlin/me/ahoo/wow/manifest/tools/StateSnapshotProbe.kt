@@ -19,7 +19,9 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.type.TypeBindings
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.net.URL
 import java.util.ArrayDeque
+import java.util.Calendar
 import java.util.EnumMap
 import java.util.EnumSet
 import java.util.LinkedList
@@ -97,7 +99,8 @@ internal object StateSnapshotProbe {
             slot.nullable && current != null -> null
             else -> return null
         }
-        val unchanged = snapshotOf(slot.ownerType, instance) ?: return null
+        // None where the instance as built has no snapshot: then the value read back is held to the one assigned alone.
+        val unchanged = snapshotOf(slot.ownerType, instance)
         val changed = attempt {
             slot.write(instance, mutated)
             snapshotOf(slot.ownerType, instance)
@@ -107,16 +110,18 @@ internal object StateSnapshotProbe {
 
     /**
      * Whether [changed], the snapshot of [instance] once [slot] was assigned another value than [current], holds that
-     * value: `true` if it reads back what [instance] holds, `false` if it is [unchanged] or reads back what [unchanged]
-     * does, `null` if the assignment changed nothing or it reads back neither.
+     * value: `false` if it is [unchanged] itself; `true` if it reads back what [instance] holds; `false` if it reads back
+     * what [unchanged] does, or anything else where the instance as built has no snapshot ([unchanged] none); `null` if
+     * the assignment changed nothing or it reads back neither.
      */
-    private fun verdictOf(slot: Slot, instance: Any, current: Any?, unchanged: Snapshot, changed: Snapshot): Boolean? {
+    private fun verdictOf(slot: Slot, instance: Any, current: Any?, unchanged: Snapshot?, changed: Snapshot): Boolean? {
         val held = slot.read(instance)
         if (valuesEqual(held, current)) return null
+        if (changed.json == unchanged?.json) return false
         val read = readOrUnset(slot, changed.back)
         return when {
             valuesEqual(read, held) -> true
-            changed.json == unchanged.json || valuesEqual(read, readOrUnset(slot, unchanged.back)) -> false
+            unchanged == null || valuesEqual(read, readOrUnset(slot, unchanged.back)) -> false
             else -> null
         }
     }
@@ -565,8 +570,15 @@ internal object StateSnapshotProbe {
         actual is AtomicReference<*> && expected is AtomicReference<*> -> valuesEqual(actual.get(), expected.get())
         actual is Optional<*> && expected is Optional<*> -> optionalEquals(actual, expected)
         actual.javaClass.isArray && expected.javaClass.isArray -> arrayEquals(actual, expected)
-        else -> containerEquals(actual, expected)
+        else -> writtenEquals(actual, expected) ?: containerEquals(actual, expected)
             ?: if (usesIdentityEquals(actual, expected)) jsonEqual(actual, expected) else Objects.equals(actual, expected)
+    }
+
+    /** By what Wow's JSON writes of them: a URL's text, not its host's address; a calendar's instant. */
+    private fun writtenEquals(actual: Any, expected: Any): Boolean? = when {
+        actual is URL && expected is URL -> actual.toExternalForm() == expected.toExternalForm()
+        actual is Calendar && expected is Calendar -> actual.timeInMillis == expected.timeInMillis
+        else -> null
     }
 
     private fun optionalEquals(actual: Optional<*>, expected: Optional<*>): Boolean =

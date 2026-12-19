@@ -115,7 +115,8 @@ internal object UnheldStateMembers {
             .map { (member, why) ->
                 Found(label, member.declaring, member.name, why, member.valueType.takeIf { why == Why.UNPROBED })
             }
-            .distinct()
+            // One member once, whatever its type at each position its owner is held at.
+            .distinctBy { listOf(it.type, it.name, it.why) }
     }
 
     /** The failure of [problems]: each state's members, the cause and the two ways out. */
@@ -256,7 +257,7 @@ internal object UnheldStateMembers {
                 explicitlyIgnored,
                 member.transientField,
                 isReadOnlyMarked(reading, writes, reads, names, member),
-                unreached = definitionNames.isEmpty(),
+                unreached = isUnreached(reading, writes, reads, member, definitionNames),
             )
         }
         return why?.let { member to it }
@@ -299,6 +300,21 @@ internal object UnheldStateMembers {
         !isWritten && unreached -> Why.UNPROBED
         else -> null
     }
+
+    /**
+     * Whether nothing of Jackson's reaches [member]: no property definition owns its field, getter or setter
+     * ([definitionNames]), none goes by its name (Jackson joins a field to accessors of its name, a superclass's
+     * included), and its class is not read through a builder, which may set any member.
+     */
+    private fun isUnreached(
+        reading: DeserializationContext,
+        writes: BeanDescription,
+        reads: BeanDescription,
+        member: Assignable,
+        definitionNames: Set<String>,
+    ): Boolean = definitionNames.isEmpty() &&
+        (writes.findProperties() + reads.findProperties()).none { it.internalName == member.name } &&
+        attempt { reading.annotationIntrospector.findPOJOBuilder(reading.config, reads.classInfo) } == null
 
     private fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
         val annotated = reading.config.classIntrospectorInstance()

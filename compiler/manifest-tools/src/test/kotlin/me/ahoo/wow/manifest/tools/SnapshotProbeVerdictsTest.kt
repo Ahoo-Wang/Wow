@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
@@ -75,6 +77,22 @@ class PvCodedHolder(val id: String = "") {
     fun coded(): PvCoded? = coded
 }
 
+/** A note whose setter stores "x" for an empty one, left out of a snapshot when empty, in a state the probe builds. */
+class PvNote(val zone: java.time.ZoneOffset) {
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    var note: String = "x"
+        set(value) {
+            field = value.ifEmpty { "x" }
+        }
+}
+
+/** A value written and not read back, beside a getter that fails while it is null, as the instance is built. */
+@JsonIgnoreProperties(value = ["x"], allowGetters = true)
+class PvTwice {
+    var x: Int? = null
+    val twice: Int get() = requireNotNull(x) * 2
+}
+
 /**
  * The snapshot probe's verdicts at its edges: what it cannot decide (a write that changes nothing, a state whose
  * snapshot cannot be written, a value read back that fails, a sealed type none of whose subtypes it can build), and a
@@ -92,8 +110,50 @@ class SnapshotProbeVerdictsTest {
     }
 
     @Test
-    fun `a value read back that fails other than as an unset lateinit decides nothing`() {
-        StateSnapshotProbe.roundTrips(slotOf(PvUnsetLevel::class.java, "level")).assert().isNull()
+    fun `a snapshot identical to the unchanged instance's decides the member lost, before what it reads back`() {
+        // The level is not written: the snapshot is the same whatever it holds, though its getter fails read back.
+        StateSnapshotProbe.roundTrips(slotOf(PvUnsetLevel::class.java, "level")).assert().isEqualTo(false)
+    }
+
+    @Test
+    fun `a state whose snapshot holds a member through its superclass's accessors of its name is accepted`() {
+        val state = JavaHiddenCountState(UpCode("ABC")).apply { count = 5 }
+        snapshotOf(state).count.assert().isEqualTo(5)
+
+        UnheldStateMembers.problems("s", JavaHiddenCountState::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a state read through its builder, which sets a field of another name, is accepted`() {
+        val state = JavaBuiltSecretState.Builder().withSecret(UpCode("ABC")).build().apply { rekey(UpCode("XYZ")) }
+        snapshotOf(state).secret.value.assert().isEqualTo("XYZ")
+
+        UnheldStateMembers.problems("s", JavaBuiltSecretState::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a member whose setter stores another value than it is given is held to what it stores`() {
+        val state = PvNote(java.time.ZoneOffset.UTC).apply { note = "" }
+        snapshotOf(state).note.assert().isEqualTo(state.note)
+
+        UnheldStateMembers.problems("s", PvNote::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a member read back as nothing, in a state whose built instance has no snapshot, is lost`() {
+        val state = PvTwice().apply { x = 3 }
+        snapshotOf(state).x.assert().isNull()
+
+        UnheldStateMembers.problems("s", PvTwice::class.java, WrittenModels()).map { it.name to it.why.name }
+            .assert().containsExactly("x" to "UNREAD")
+    }
+
+    @Test
+    fun `a calendar is equal to one of its instant, whatever its week's first day`() {
+        val first = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = 1000L }
+        val other = (first.clone() as java.util.Calendar).apply { firstDayOfWeek = java.util.Calendar.MONDAY + 1 }
+
+        StateSnapshotProbe.valuesEqual(other, first).assert().isTrue()
     }
 
     @Test
@@ -110,6 +170,9 @@ class SnapshotProbeVerdictsTest {
     fun `a sealed type none of whose subtypes the probe builds decides nothing`() {
         StateSnapshotProbe.roundTrips(slotOf(PvCodedHolder::class.java, "coded")).assert().isNull()
     }
+
+    private inline fun <reified T : Any> snapshotOf(state: T): T =
+        StateJson.mapper.readValue(StateJson.mapper.writeValueAsString(state), T::class.java)
 
     private fun slotOf(owner: Class<*>, name: String): StateSnapshotProbe.Slot {
         val property = owner.kotlin.declaredMemberProperties.filterIsInstance<KMutableProperty1<*, *>>()
