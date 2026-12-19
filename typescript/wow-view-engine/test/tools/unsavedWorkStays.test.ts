@@ -18,22 +18,32 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  ToolCallContext,
-  ToolJsonObject,
-  WowTool,
+import {
+  AggregationGroupType,
+  AggregationMetricType,
+  type ToolCallContext,
+  type ToolJsonObject,
+  type WowTool,
 } from '@ahoo-wang/wow-client/dsl';
-import { MemoryViewStore, ViewEngine } from '../../src/index.js';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  type AnalysisViewConfig,
+  type DataViewDefinition,
+} from '../../src/index.js';
 import type { RecordViewRuntime } from '../../src/runtime/index.js';
 import { memorySource } from '../../src/testing/index.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
+  type FormToolHandle,
   type ViewToolRegistry,
   type WorkbenchSwitchResult,
 } from '../../src/tools/index.js';
+import { createViewExploreTool } from '../../src/tools/exploreView.js';
 import { UNSAVED_WORK_HINT } from '../../src/tools/unsavedWork.js';
-import { ordersDefinition } from '../fixtures.js';
+import { waitForRuntimeQuery } from '../../src/tools/wait.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function ctx(): ToolCallContext {
   return { signal: new AbortController().signal };
@@ -136,3 +146,190 @@ describe('view_query keeps the user’s unsaved draft', () => {
     );
   });
 });
+
+async function exploreSetup() {
+  const byWh: AnalysisViewConfig = {
+    ...analysisConfig(),
+    groups: [
+      { field: 'warehouse', type: AggregationGroupType.TERMS, alias: 'wh' },
+    ],
+    metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+  };
+  const shipments: DataViewDefinition = {
+    ...ordersDefinition(),
+    id: 'shipments',
+    title: 'Shipments',
+    views: [{ id: 'all', title: 'All Shipments', config: recordConfig() }],
+  };
+  const engine = new ViewEngine({
+    resources: [
+      {
+        definition: ordersDefinition({
+          views: [
+            { id: 'all', title: 'All', config: recordConfig() },
+            { id: 'byWh', title: 'By Warehouse', config: byWh },
+          ],
+        }),
+        source: memorySource([
+          { id: '1', warehouse: 'CN', status: 'PAID', amount: 100 },
+        ]),
+      },
+      { definition: shipments, source: memorySource([]) },
+    ],
+    store: new MemoryViewStore(),
+  });
+  const analysis = await engine.open('system:orders:byWh');
+  if (analysis.kind !== 'analysis') throw new Error('expected analysis');
+  await waitForRuntimeQuery(analysis, () => analysis.apply(), {
+    signal: new AbortController().signal,
+  });
+  const records = (await engine.open('system:orders:all')) as RecordViewRuntime;
+  const go = vi.fn();
+  const navigate = vi.fn();
+  const registry = createViewToolRegistry();
+  registry.setHostContext({ engine, router: { go } });
+  registry.registerSurface({
+    kind: 'analysis',
+    targetId: 'ana',
+    surfaceRole: 'workbench',
+    engine,
+    runtime: analysis,
+    explore: { canBack: false, canReturnToDashboard: false, navigate },
+  });
+  registry.registerSurface({
+    kind: 'record',
+    targetId: 'rec',
+    surfaceRole: 'embed',
+    engine,
+    runtime: records,
+  });
+  const explore = createViewExploreTool({ registry });
+  const run = async (args: ToolJsonObject) =>
+    (await explore.execute(args, ctx())) as ToolJsonObject;
+  return { registry, records, go, navigate, run };
+}
+
+const LEAVING: readonly [string, ToolJsonObject, 'go' | 'navigate'][] = [
+  ['a path', { action: 'navigate', navigation: { path: '/orders' } }, 'go'],
+  [
+    'another view',
+    {
+      action: 'open_view',
+      navigation: {
+        definitionId: 'shipments',
+        instanceId: 'system:shipments:all',
+      },
+    },
+    'navigate',
+  ],
+  [
+    'a dashboard',
+    {
+      action: 'navigate',
+      navigation: { definitionId: 'board', dashboardId: 'main' },
+    },
+    'navigate',
+  ],
+  [
+    'an ad-hoc view of another dataset',
+    {
+      action: 'open_ad_hoc',
+      targetDefinitionId: 'shipments',
+      adHoc: {
+        kind: 'record',
+        config: recordConfig() as unknown as ToolJsonObject,
+      },
+    },
+    'navigate',
+  ],
+  [
+    'records drilled into another dataset',
+    {
+      action: 'cross_dataset_drill',
+      targetDefinitionId: 'shipments',
+      row: { wh: 'CN' },
+    },
+    'navigate',
+  ],
+];
+
+describe('view_explore leaves no unsaved work behind', () => {
+  it.each(LEAVING)(
+    'refuses to open %s while a view on the page has unsaved changes',
+    async (_n, args, via) => {
+      const s = await exploreSetup();
+      s.records.edit({ pageSize: 7 });
+      const out = await s.run({ targetId: 'ana', ...args });
+      expect(out.code).toBe('blocked_dirty');
+      expect(out.hint).toBe(UNSAVED_WORK_HINT);
+      expect(out.dirtyTargetIds).toEqual(['rec']);
+      expect(s[via]).not.toHaveBeenCalled();
+      expect(s.records.getSnapshot().draft.pageSize).toBe(7);
+    },
+  );
+
+  it.each(LEAVING)(
+    'refuses to open %s while a form on the page has a field the user edited',
+    async (_n, args, via) => {
+      const s = await exploreSetup();
+      s.registry.registerForm(dirtyForm());
+      const out = await s.run({ targetId: 'ana', ...args });
+      expect(out.code).toBe('blocked_dirty');
+      expect(out.dirtyFormIds).toEqual(['refund']);
+      expect(s[via]).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(LEAVING)(
+    'opens %s when nothing on the page is unsaved',
+    async (_n, args, via) => {
+      const s = await exploreSetup();
+      const out = await s.run({ targetId: 'ana', ...args });
+      expect(out.ok).toBe(true);
+      expect(s[via]).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('asks the user, naming no argument, when the workbench refuses a switch over unsaved changes', async () => {
+    const { registry, edit } = await recordSurface();
+    edit();
+    const explore = createViewExploreTool({ registry });
+    const out = (await explore.execute(
+      {
+        targetId: 'orders',
+        action: 'open_view',
+        navigation: { instanceId: 'system:orders:by-status' },
+      },
+      ctx(),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('blocked_dirty');
+    expect(out.hint).toBe(UNSAVED_WORK_HINT);
+  });
+});
+
+function dirtyForm(): FormToolHandle {
+  return {
+    formId: 'refund',
+    isOpen: () => true,
+    snapshot: () => ({
+      formId: 'refund',
+      sessionId: 's1',
+      title: 'Refund',
+      mode: 'action',
+      risk: 'confirm',
+      readOnly: false,
+      submitting: false,
+      dirty: true,
+      dirtyFields: ['amount'],
+      valid: true,
+      submitBlockedReason: null,
+      fields: [],
+      values: { amount: 120 },
+      fieldErrors: {},
+      formErrors: [],
+    }),
+    prefill: () => {
+      throw new Error('not prefilled here');
+    },
+  };
+}

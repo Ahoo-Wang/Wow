@@ -38,6 +38,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const VIEW_EXPLORE_ACTIONS = [
@@ -203,6 +204,8 @@ async function handleNavigationAction(
         },
       );
     }
+    const left = leaveRefusal(deps.registry, `Navigating to "${nav.path}"`);
+    if (left) return left;
     hostCtx.router.go(nav.path);
     return toToolJsonObject({ ok: true, action, navigatedTo: nav.path });
   }
@@ -218,6 +221,8 @@ async function handleNavigationAction(
       scopeFilter: null,
       filter: null,
     };
+    const left = leaveRefusal(deps.registry, 'Opening another view');
+    if (left) return left;
     entry.binding.explore.navigate(target);
     return toToolJsonObject({
       ok: true,
@@ -238,6 +243,8 @@ async function handleNavigationAction(
       ...(typeof nav.tabId === 'string' ? { tab: nav.tabId } : {}),
       filters: { values: {} },
     };
+    const left = leaveRefusal(deps.registry, 'Opening a dashboard');
+    if (left) return left;
     entry.binding.explore.navigate(target);
     return toToolJsonObject({
       ok: true,
@@ -260,7 +267,7 @@ async function handleNavigationAction(
           {
             hint:
               switched.blockedBy === 'dirty'
-                ? `Save changes with view_manage(action: "save") first, or call view_query({ presetId: "${nav.instanceId}", forceDiscardDirty: true }) to discard unsaved edits.`
+                ? UNSAVED_WORK_HINT
                 : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.',
           },
         );
@@ -344,7 +351,11 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             : undefined,
           adHoc,
           ctx.signal,
-          { resolveLabels, resolver },
+          {
+            resolveLabels,
+            resolver,
+            beforeLeave: what => leaveRefusal(deps.registry, what),
+          },
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,
@@ -449,6 +460,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         args,
         resolver,
         maxBytes,
+        what => leaveRefusal(deps.registry, what),
       );
     },
   };

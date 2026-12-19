@@ -774,13 +774,14 @@ describe('wow-view-engine tools LLM self-correcting errors and structured warnin
     expect(Array.isArray(missingSplit.availableSplitFields)).toBe(true);
     expect(String(missingSplit.hint)).toContain('available groupable fields');
 
-    // 5. navigate blocked_dirty carries save / forceDiscardDirty hint
+    // 5. navigate blocked_dirty asks the user to save or discard
     const dirtyNav = (await explore.execute(
       { action: 'open_view', navigation: { instanceId: 'v-2' } },
       callCtx(),
     )) as ToolJsonObject;
     expect(dirtyNav.code).toBe('blocked_dirty');
-    expect(String(dirtyNav.hint)).toContain('forceDiscardDirty');
+    expect(String(dirtyNav.hint)).toContain('save or discard');
+    expect(String(dirtyNav.hint)).not.toContain('forceDiscardDirty');
 
     // 6. Direct handleAnalysisDrillAction unsupported action hint
     const surface = registry.resolveSurface('an-1');
@@ -792,6 +793,7 @@ describe('wow-view-engine tools LLM self-correcting errors and structured warnin
       { row: { wh: 'CN', st: 'NEW' } },
       () => undefined,
       24_576,
+      () => undefined,
     );
     expect(badExplore.code).toBe('invalid_arguments');
     expect(String(badExplore.hint)).toContain('drill_records');
