@@ -272,7 +272,9 @@ class HostDatasetCatalogSubscriberTest {
             HostDatasetCatalogOptions(endpoint = "http://catalog", precedence = DatasetPrecedence.REJECT_CONFLICT),
             client = fakeClient,
         )
-        assertThrows<IllegalStateException> { reject.sync() }.message.assert().contains("reject-conflict")
+        // The refusal is the sync's outcome: listed, not thrown.
+        reject.sync().assert().isEqualTo(0)
+        reject.synced.assert().isTrue()
         rejectDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
         reject.refused.keys.assert().containsExactly(AggregateType("shop", "orders"))
     }
@@ -356,6 +358,91 @@ class HostDatasetCatalogSubscriberTest {
         )
 
     @Test
+    fun `a first feed holding a conflict under reject-conflict syncs, saves its snapshot, lists the refusal (#9804)`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val feed = CatalogDatasetPublications.Feed(
+            channel = "stable",
+            cursor = 10L,
+            datasets = listOf(simpleDescriptor("orders"), simpleDescriptor("items")),
+        )
+        val fetched = AtomicInteger(0)
+        val lkg = tempDir.resolve("catalog-lkg.json")
+        val datasets = QueryDatasets(listOf(fileDataset("orders")))
+        val subscriber = HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(
+                endpoint = "http://catalog",
+                precedence = DatasetPrecedence.REJECT_CONFLICT,
+                lkgPath = lkg,
+            ),
+            client = CatalogFeedClient { since, _ ->
+                fetched.incrementAndGet()
+                CatalogDatasetPublications.Feed(
+                    channel = feed.channel,
+                    cursor = feed.cursor,
+                    incremental = since != null,
+                    datasets = if (since == null) feed.datasets else emptyList(),
+                ).let { CatalogFeedResult.Updated(it, "\"e1\"") }
+            },
+        )
+        subscriber.initialSync()
+        subscriber.synced.assert().isTrue()
+        datasets[AggregateType("shop", "items")].assert().isNotNull()
+        datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
+        subscriber.refused.keys.assert().containsExactly(AggregateType("shop", "orders"))
+        java.nio.file.Files.exists(lkg).assert().isTrue()
+        HealthAutoConfiguration.datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
+        // The next poll is incremental: the full feed is not fetched again at every poll.
+        subscriber.sync()
+        fetched.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `under catalog-first a retired or vanished publication gives the file's dataset back (#9805)`(): Unit =
+        runBlocking {
+            val published = CatalogDatasetPublications.Feed(
+                channel = "stable",
+                cursor = 10L,
+                datasets = listOf(simpleDescriptor("orders")),
+            )
+            val feeds = ArrayDeque(
+                listOf(
+                    published,
+                    CatalogDatasetPublications.Feed(
+                        channel = "stable",
+                        cursor = 11L,
+                        incremental = true,
+                        datasets = listOf(simpleDescriptor("orders", status = "RETIRED")),
+                    ),
+                    published,
+                    CatalogDatasetPublications.Feed(channel = "stable", cursor = 12L, datasets = emptyList()),
+                ),
+            )
+            val datasets = QueryDatasets(listOf(fileDataset("orders", "From File")))
+            val name = AggregateType("shop", "orders")
+            val subscriber = HostDatasetCatalogSubscriber(
+                datasets,
+                HostDatasetCatalogOptions(
+                    endpoint = "http://catalog",
+                    precedence = DatasetPrecedence.CATALOG_FIRST,
+                    reconcileInterval = Duration.ZERO,
+                ),
+                client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feeds.removeFirst(), null) },
+            )
+            subscriber.sync()
+            datasets[name]!!.title.assert().isNotEqualTo("From File")
+            // Retired: the file's dataset again, not a 404.
+            subscriber.sync()
+            datasets[name]!!.title.assert().isEqualTo("From File")
+            // Published again, then gone from a full feed: the file's dataset again.
+            subscriber.sync()
+            datasets[name]!!.title.assert().isNotEqualTo("From File")
+            subscriber.sync()
+            datasets[name]!!.title.assert().isEqualTo("From File")
+        }
+
+    @Test
     fun `health indicator should report UP with and without refused conflicts`(): Unit = runBlocking {
         val okFeed = CatalogDatasetPublications.Feed(
             channel = "stable",
@@ -386,7 +473,7 @@ class HostDatasetCatalogSubscriberTest {
             },
         )
         conflictSub.initialSync()
-        assertThrows<IllegalStateException> { conflictSub.sync() }
+        conflictSub.sync().assert().isEqualTo(0)
         val upWithRefused = HealthAutoConfiguration.datasetCatalogHealth(conflictSub)
         upWithRefused.status.assert().isEqualTo(Status.UP)
         (upWithRefused.details["refused"] as Map<*, *>).keys.assert().containsExactly("shop.orders")
