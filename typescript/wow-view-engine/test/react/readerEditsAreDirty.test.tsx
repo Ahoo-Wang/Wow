@@ -27,15 +27,26 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ToolCallContext,
   ToolJsonObject,
 } from '@ahoo-wang/wow-client/dsl';
-import { actions, type RecordAction } from '../../src/index.js';
-import { ToolRegistryContext } from '../../src/react/index.js';
+import {
+  ActionInputError,
+  actions,
+  type RecordAction,
+} from '../../src/index.js';
+import {
+  ToolRegistryContext,
+  useRecordActions,
+  useRegisterPendingActionForm,
+  type RecordActionsController,
+} from '../../src/react/index.js';
 import {
   createViewToolRegistry,
+  type FormPrefillResult,
   type FormToolHandle,
 } from '../../src/tools/index.js';
 import { createFormPrefillTool } from '../../src/tools/prefillForm.js';
@@ -171,4 +182,223 @@ describe('an action dialog’s dirty set is the reader’s edits', () => {
     expect(form().snapshot().dirty).toBe(false);
     expect(form().snapshot().dirtyFields).toEqual([]);
   });
+});
+
+interface HookHarness {
+  ctrl: () => RecordActionsController;
+  form: () => FormToolHandle;
+  fill: (values: ToolJsonObject) => Promise<ToolJsonObject>;
+}
+
+function hookHarness(
+  declared: readonly RecordAction[],
+  selection: readonly string[] = [],
+): HookHarness {
+  const registry = createViewToolRegistry();
+  const prefill = createFormPrefillTool({ registry });
+  const rows = [
+    { key: 'o1', data: { id: 'o1', status: 'NEW' } },
+    { key: 'o2', data: { id: 'o2', status: 'SHIPPED' } },
+  ];
+  let ctrl!: RecordActionsController;
+  function Harness() {
+    const c = useRecordActions({
+      actions: actions([...declared]),
+      table: {
+        rows,
+        selection,
+        selectedRows: rows.filter(row => selection.includes(row.key)),
+        select: () => {},
+        refresh: () => {},
+      },
+    });
+    ctrl = c;
+    useRegisterPendingActionForm(c);
+    return null;
+  }
+  render(
+    <StrictMode>
+      <ToolRegistryContext.Provider value={registry}>
+        <Harness />
+      </ToolRegistryContext.Provider>
+    </StrictMode>,
+  );
+  return {
+    ctrl: () => ctrl,
+    form: () => {
+      const resolved = registry.resolveForm();
+      if (resolved.status !== 'ok') throw new Error('no open action form');
+      return resolved.entry.handle;
+    },
+    fill: async values => {
+      let out: ToolJsonObject | undefined;
+      await act(async () => {
+        out = (await prefill.execute({ values }, ctx())) as ToolJsonObject;
+      });
+      return out!;
+    },
+  };
+}
+
+const refundForm = {
+  amount: { label: 'Amount', input: 'number' as const },
+  reason: { label: 'Reason' },
+};
+
+describe('the dialog’s edits are counted where the reader makes them', () => {
+  it('never counts the tool’s write as the reader’s, even when looked at before it renders', async () => {
+    const h = hookHarness([
+      { id: 'refund', label: 'Refund', form: refundForm, run: vi.fn() },
+    ]);
+    act(() =>
+      h.ctrl().start('refund', 'row', { key: 'o1', data: { id: 'o1' } }),
+    );
+    const tool = createFormPrefillTool({
+      registry: (() => {
+        const r = createViewToolRegistry();
+        r.registerForm(h.form());
+        return r;
+      })(),
+    });
+    let first: ToolJsonObject | undefined;
+    let second: ToolJsonObject | undefined;
+    await act(async () => {
+      first = (await tool.execute(
+        { values: { reason: 'damaged' } },
+        ctx(),
+      )) as ToolJsonObject;
+      expect(h.form().snapshot().dirtyFields).toEqual([]);
+      second = (await tool.execute(
+        { values: { reason: 'late' } },
+        ctx(),
+      )) as ToolJsonObject;
+    });
+    expect(first!.applied).toEqual([{ path: 'reason', value: 'damaged' }]);
+    expect(second!.skipped).toEqual([]);
+    expect(h.form().snapshot().values.reason).toBe('late');
+    expect(h.form().snapshot().dirtyFields).toEqual([]);
+  });
+
+  it('keeps the reader’s edits when only the eligible records are kept', async () => {
+    const h = hookHarness(
+      [
+        {
+          id: 'refund',
+          label: 'Refund',
+          form: refundForm,
+          available: row => (row.data.status === 'NEW' ? true : 'Shipped.'),
+          run: vi.fn(),
+        },
+      ],
+      ['o1', 'o2'],
+    );
+    act(() => h.ctrl().start('refund', 'bulk'));
+    act(() => h.ctrl().setInput('amount', 120));
+    act(() => h.ctrl().onlyAble());
+    expect(h.ctrl().pending?.keys).toEqual(['o1']);
+    expect(h.form().snapshot().dirtyFields).toEqual(['amount']);
+    const out = await h.fill({ amount: 100 });
+    expect(out.skipped).toEqual([{ path: 'amount', reason: 'user_dirty' }]);
+    expect(h.ctrl().pending?.input.amount).toBe(120);
+  });
+
+  it('keeps the reader’s edits when the source hands the form back', async () => {
+    const run = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ActionInputError('Too much.', { amount: 'Over the limit.' }),
+      )
+      .mockResolvedValue(undefined);
+    const h = hookHarness([
+      { id: 'refund', label: 'Refund', form: refundForm, run },
+    ]);
+    act(() =>
+      h.ctrl().start('refund', 'row', { key: 'o1', data: { id: 'o1' } }),
+    );
+    act(() => {
+      h.ctrl().setInput('amount', 900);
+      h.ctrl().setInput('reason', 'damaged');
+    });
+    act(() => h.ctrl().confirm());
+    await waitFor(() => expect(h.ctrl().pending?.returned).toBeDefined());
+    expect(h.form().snapshot().dirtyFields).toEqual(['amount', 'reason']);
+    const out = await h.fill({ reason: 'late' });
+    expect(out.skipped).toEqual([{ path: 'reason', reason: 'user_dirty' }]);
+    expect(h.ctrl().pending?.input.reason).toBe('damaged');
+  });
+
+  it('does not count a value the option list cleared as the reader’s edit', async () => {
+    const h = hookHarness([
+      {
+        id: 'tag',
+        label: 'Tag',
+        form: {
+          kind: {
+            label: 'Kind',
+            optionsFor: () =>
+              Promise.resolve([
+                { value: 'a', label: 'A' },
+                { value: 'b', label: 'B' },
+              ]),
+          },
+        },
+        run: vi.fn(),
+      },
+    ]);
+    act(() =>
+      h
+        .ctrl()
+        .start(
+          'tag',
+          'row',
+          { key: 'o1', data: { id: 'o1' } },
+          { kind: 'gone' },
+        ),
+    );
+    await waitFor(() =>
+      expect(h.ctrl().pending?.fieldOptions?.kind?.status).toBe('ready'),
+    );
+    expect(h.ctrl().pending?.input.kind).toBeUndefined();
+    expect(h.form().snapshot().dirtyFields).toEqual([]);
+    const out = await h.fill({ kind: 'a' });
+    expect(out.applied).toEqual([{ path: 'kind', value: 'a' }]);
+  });
+
+  it('keeps the reader’s entry over a tool fill applied in the same moment', () => {
+    const h = hookHarness([
+      { id: 'refund', label: 'Refund', form: refundForm, run: vi.fn() },
+    ]);
+    act(() =>
+      h.ctrl().start('refund', 'row', { key: 'o1', data: { id: 'o1' } }),
+    );
+    act(() => {
+      h.ctrl().setInput('amount', 120);
+      h.ctrl().fillInput?.('amount', 100);
+    });
+    expect(h.ctrl().pending?.input.amount).toBe(120);
+    expect(h.ctrl().pending?.edited).toEqual(['amount']);
+  });
+
+  it.each([
+    ['without options', undefined],
+    ['with overwriteDirty false', { overwriteDirty: false }],
+    ['with overwriteDirty true', { overwriteDirty: true }],
+  ])(
+    'a direct prefill of the handle %s never changes a field the reader edited',
+    async (_n, options) => {
+      const h = hookHarness([
+        { id: 'refund', label: 'Refund', form: refundForm, run: vi.fn() },
+      ]);
+      act(() =>
+        h.ctrl().start('refund', 'row', { key: 'o1', data: { id: 'o1' } }),
+      );
+      act(() => h.ctrl().setInput('amount', 120));
+      let out: FormPrefillResult | undefined;
+      await act(async () => {
+        out = await h.form().prefill({ values: { amount: 100 } }, options);
+      });
+      expect(out!.skipped).toEqual([{ path: 'amount', reason: 'user_dirty' }]);
+      expect(h.ctrl().pending?.input.amount).toBe(120);
+    },
+  );
 });

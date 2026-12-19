@@ -87,22 +87,17 @@ function makeRefs(
 ): {
   refs: PendingActionHandleRefs;
   controllerBox: { current: RecordActionsController | null };
-  dirtySet: Set<string>;
   waiterBox: { current: PendingSubmitWaiter | null };
 } {
   const controllerBox = { current: controller };
-  const dirtySet = new Set<string>();
   const waiterBox: { current: PendingSubmitWaiter | null } = { current: null };
   return {
     refs: {
       controllerRef: controllerBox,
-      dirtyRef: { current: dirtySet },
-      seenRef: { current: new Map() },
       waiterRef: waiterBox,
       sessionIdRef: { current: sessionId },
     },
     controllerBox,
-    dirtySet,
     waiterBox,
   };
 }

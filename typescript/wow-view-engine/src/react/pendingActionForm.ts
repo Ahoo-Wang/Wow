@@ -25,7 +25,6 @@ import type {
   FormSubmitResult,
   FormToolHandle,
 } from '../tools/types.js';
-import { stableFingerprint } from '../tools/snapshots.js';
 import type {
   PendingAction,
   RecordActionsController,
@@ -41,15 +40,6 @@ export interface PendingSubmitWaiter {
 
 export interface PendingActionHandleRefs {
   readonly controllerRef: { readonly current: RecordActionsController | null };
-  /** The fields the reader edited in the dialog: never the tool's own writes. */
-  readonly dirtyRef: { readonly current: Set<string> };
-  /**
-   * The value each field held when this session last saw it: at the dialog's
-   * opening, at each look, and as the tool's own prefill wrote it. A field
-   * whose value moves away from it without the tool writing it is the
-   * reader's edit.
-   */
-  readonly seenRef: { readonly current: Map<string, unknown> };
   readonly waiterRef: { current: PendingSubmitWaiter | null };
   readonly sessionIdRef: { readonly current: string };
 }
@@ -171,48 +161,6 @@ function ownField(form: object, path: string): boolean {
   return Object.prototype.hasOwnProperty.call(form, path);
 }
 
-function sameInput(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (
-    left === null ||
-    right === null ||
-    typeof left !== 'object' ||
-    typeof right !== 'object'
-  ) {
-    return false;
-  }
-  try {
-    return stableFingerprint(left) === stableFingerprint(right);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Records as the reader's edit every field of the open dialog whose value
- * moved since this session last saw it. The first look at a field only
- * records its value. A field once edited stays edited for the session.
- */
-export function noteReaderEdits(
-  pending: PendingAction | null | undefined,
-  dirtySet: Set<string>,
-  seen: Map<string, unknown>,
-): void {
-  const form = pending?.action.form;
-  if (!pending || !form) return;
-  for (const path of Object.keys(form)) {
-    const value = pending.input[path];
-    if (!seen.has(path)) {
-      seen.set(path, value);
-      continue;
-    }
-    if (!sameInput(seen.get(path), value)) {
-      dirtySet.add(path);
-      seen.set(path, value);
-    }
-  }
-}
-
 function validatePendingAction(
   current: RecordActionsController | null,
 ): readonly { readonly path: string | null; readonly message: string }[] {
@@ -248,14 +196,16 @@ function validatePendingAction(
   return issues;
 }
 
+/** The fields the reader edited in the dialog; a tool's fill is not one. */
+function editedOf(pending: PendingAction | null | undefined): string[] {
+  return [...(pending?.edited ?? [])];
+}
+
 function prefillPendingAction(
   current: RecordActionsController | null,
-  dirtySet: Set<string>,
-  seen: Map<string, unknown>,
   patch: FormPrefillPatch,
 ): FormPrefillResult {
   const activePending = current?.pending;
-  noteReaderEdits(activePending, dirtySet, seen);
   if (!current || !activePending || !activePending.action.form) {
     return {
       applied: [],
@@ -266,7 +216,7 @@ function prefillPendingAction(
         message: 'Action form is closed.',
       })),
       valid: false,
-      dirtyFields: [...dirtySet],
+      dirtyFields: editedOf(activePending),
       fieldErrors: {},
       formErrors: ['Action form is closed.'],
     };
@@ -275,6 +225,7 @@ function prefillPendingAction(
   const applied: { path: string; value: ToolJsonValue }[] = [];
   const skipped: { path: string; reason: 'user_dirty' | 'unchanged' }[] = [];
   const rejected: FormPrefillResult['rejected'][number][] = [];
+  const edited = editedOf(activePending);
 
   for (const [path, value] of Object.entries(patch.values)) {
     if (!ownField(activePending.action.form, path)) {
@@ -285,12 +236,17 @@ function prefillPendingAction(
       });
       continue;
     }
+    // Never a field the reader edited, whatever the caller asks.
+    if (edited.includes(path)) {
+      skipped.push({ path, reason: 'user_dirty' });
+      continue;
+    }
     if (Object.is(activePending.input[path], value)) {
       skipped.push({ path, reason: 'unchanged' });
       continue;
     }
-    current.setInput(path, value);
-    seen.set(path, value);
+    // A fill never lands on a field the reader edits before it applies.
+    (current.fillInput ?? current.setInput)(path, value);
     applied.push({ path, value });
   }
 
@@ -301,7 +257,7 @@ function prefillPendingAction(
     valid:
       activePending.missing.length === 0 &&
       Object.keys(activePending.invalid).length === 0,
-    dirtyFields: [...dirtySet],
+    dirtyFields: edited,
     fieldErrors: activePending.invalid,
     formErrors: activePending.returned?.reason
       ? [activePending.returned.reason]
@@ -378,28 +334,17 @@ export function createPendingActionHandle(
           formErrors: [],
         };
       }
-      noteReaderEdits(
-        activePending,
-        refs.dirtyRef.current,
-        refs.seenRef.current,
-      );
       return buildPendingFormSnapshot(
         formId,
         refs.sessionIdRef.current,
         current,
         activePending,
-        [...refs.dirtyRef.current],
+        editedOf(activePending),
       );
     },
     validate: () =>
       Promise.resolve(validatePendingAction(refs.controllerRef.current)),
-    prefill: patch =>
-      prefillPendingAction(
-        refs.controllerRef.current,
-        refs.dirtyRef.current,
-        refs.seenRef.current,
-        patch,
-      ),
+    prefill: patch => prefillPendingAction(refs.controllerRef.current, patch),
     searchOptions: (path, query, searchOpts) =>
       Promise.resolve(
         searchPendingOptions(

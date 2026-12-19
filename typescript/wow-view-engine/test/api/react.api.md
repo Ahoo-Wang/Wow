@@ -2394,7 +2394,6 @@ interface FormOptionSearchResult {
 
 // @public
 interface FormPrefillOptions {
-    // (undocumented)
     readonly overwriteDirty?: boolean;
     // (undocumented)
     readonly signal?: AbortSignal;
@@ -3169,6 +3168,7 @@ export interface PendingAction {
     // (undocumented)
     action: RecordAction;
     confirm: ActionConfirm | null;
+    edited?: readonly string[];
     fieldOptions?: Readonly<Record<string, PendingFieldOptions>>;
     form: boolean;
     // (undocumented)
@@ -3376,6 +3376,7 @@ export interface RecordActionsController extends Pick<ActionRunner, 'running' | 
     // (undocumented)
     cancel(): void;
     confirm(): void;
+    fillInput?(name: string, value: unknown): void;
     forRow(row: RecordRow, place: 'row' | 'detail'): readonly RowActionView[];
     forSelection(): readonly BulkActionView[];
     now: Date;
@@ -3384,7 +3385,6 @@ export interface RecordActionsController extends Pick<ActionRunner, 'running' | 
     pending: PendingAction | null;
     retryOptions?(name: string): void;
     runCommand(selection: BulkSelection, command: BulkRun): void;
-    // (undocumented)
     setInput(name: string, value: unknown): void;
     start(id: string, place: ActionPlace, row?: RecordRow, input?: ActionInput): void;
 }
