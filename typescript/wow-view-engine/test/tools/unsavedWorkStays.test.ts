@@ -46,6 +46,12 @@ import { UNSAVED_WORK_HINT } from '../../src/tools/unsavedWork.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
+function bindingOf(registry: ViewToolRegistry, targetId: string) {
+  const resolved = registry.resolveSurface(targetId);
+  if (resolved.status !== 'ok') throw new Error(`no surface ${targetId}`);
+  return resolved.entry.binding;
+}
+
 function ctx(): ToolCallContext {
   return { signal: new AbortController().signal };
 }
@@ -203,7 +209,7 @@ async function exploreSetup() {
   registry.registerSurface({
     kind: 'record',
     targetId: 'rec',
-    surfaceRole: 'embed',
+    surfaceRole: 'modal',
     engine,
     runtime: records,
   });
@@ -376,7 +382,7 @@ async function dashboardSurface() {
       { targetId: 'board', ...args },
       ctx(),
     )) as ToolJsonObject;
-  return { runtime, run };
+  return { runtime, run, registry };
 }
 
 describe('dashboard_control keeps the user’s unsaved dashboard', () => {
@@ -403,5 +409,108 @@ describe('dashboard_control keeps the user’s unsaved dashboard', () => {
     const out = await run({ action: 'revert' });
     expect(out.ok).toBe(true);
     expect(out.dirty).toBe(false);
+  });
+});
+
+describe('what counts as the user’s unsaved work', () => {
+  it('lets the model leave a view whose own leave rule says nothing would be lost', async () => {
+    const s = await exploreSetup();
+    s.records.edit({ pageSize: 7 });
+    s.registry.updateSurface({
+      ...bindingOf(s.registry, 'rec'),
+      unsavedWork: () => false,
+    } as never);
+    const out = await s.run({
+      targetId: 'ana',
+      action: 'navigate',
+      navigation: { path: '/orders' },
+    });
+    expect(out.ok).toBe(true);
+    expect(s.go).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a view its own leave rule says would lose work, though its draft matches', async () => {
+    const s = await exploreSetup();
+    s.registry.updateSurface({
+      ...bindingOf(s.registry, 'rec'),
+      unsavedWork: () => true,
+    } as never);
+    const out = await s.run({
+      targetId: 'ana',
+      action: 'navigate',
+      navigation: { path: '/orders' },
+    });
+    expect(out.code).toBe('blocked_dirty');
+    expect(s.go).not.toHaveBeenCalled();
+  });
+
+  it('never counts an embedded view, which has no save, and still resets it', async () => {
+    const { runtime, run, edit, registry } = await recordSurface();
+    registry.updateSurface({
+      ...bindingOf(registry, 'orders'),
+      surfaceRole: 'embed',
+    } as never);
+    edit();
+    const reset = await run('view_query', { targetId: 'orders', reset: true });
+    expect(reset.ok).toBe(true);
+    expect(runtime.getSnapshot().dirty).toBe(false);
+  });
+
+  it('counts a surface whose leave rule cannot be read', async () => {
+    const s = await exploreSetup();
+    s.registry.updateSurface({
+      ...bindingOf(s.registry, 'rec'),
+      unsavedWork: () => {
+        throw new Error('gone');
+      },
+    } as never);
+    const out = await s.run({
+      targetId: 'ana',
+      action: 'navigate',
+      navigation: { path: '/orders' },
+    });
+    expect(out.code).toBe('blocked_dirty');
+  });
+
+  it('refuses to return to the dashboard while a form on the page has a field the user edited', async () => {
+    const s = await exploreSetup();
+    const toDashboard = vi.fn();
+    s.registry.updateSurface({
+      ...bindingOf(s.registry, 'ana'),
+      explore: {
+        canBack: false,
+        canReturnToDashboard: true,
+        toDashboard,
+        navigate: s.navigate,
+      },
+    } as never);
+    s.registry.registerForm(dirtyForm());
+    const out = await s.run({ targetId: 'ana', action: 'to_dashboard' });
+    expect(out.code).toBe('blocked_dirty');
+    expect(out.dirtyFormIds).toEqual(['refund']);
+    expect(toDashboard).not.toHaveBeenCalled();
+  });
+});
+
+describe('dashboard_control leaves no unsaved work behind', () => {
+  it('refuses to open a panel in a workbench while the dashboard has unsaved changes', async () => {
+    const { runtime, run, registry } = await dashboardSurface();
+    runtime.setBuilding(true);
+    const panelId = runtime.addPanel({
+      kind: 'view',
+      instanceId: 'system:board:main',
+      title: 'P',
+    })!;
+    runtime.setBuilding(false);
+    const open = vi.fn(() => Promise.resolve(true));
+    registry.updateSurface({
+      ...bindingOf(registry, 'board'),
+      openPanelInWorkbench: open,
+    } as never);
+    expect(runtime.getSnapshot().dirty).toBe(true);
+    const out = await run({ action: 'open_panel', panelId });
+    expect(out.code).toBe('blocked_dirty');
+    expect(out.hint).toBe(UNSAVED_WORK_HINT);
+    expect(open).not.toHaveBeenCalled();
   });
 });

@@ -612,6 +612,8 @@ function useDataWorkbenchToolRegistration({
       engine,
       ...(wording ? { textWords: wording } : {}),
       listViews: () => workbench.list.items,
+      unsavedWork: () =>
+        workbench.leave.blocking ?? runtime.getSnapshot().dirty,
       switchView,
       explore: {
         canBack: workbench.held !== null,

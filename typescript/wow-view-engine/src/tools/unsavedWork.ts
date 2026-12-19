@@ -23,10 +23,19 @@ import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 export const UNSAVED_WORK_HINT =
   'The user has unsaved changes here. Ask the user to save or discard them in the interface, then try again.';
 
-/** Whether a registered surface holds a draft that differs from its saved view. */
+/**
+ * Whether leaving a registered surface would lose the user's work: by the
+ * surface's own leave rule where it gives one, else a draft that differs
+ * from its saved view. An embedded surface has no save and holds none. A
+ * surface that cannot be read counts as holding some.
+ */
 export function isSurfaceDirty(entry: SurfaceRegistrationEntry): boolean {
+  const { binding } = entry;
+  if (binding.surfaceRole === 'embed') return false;
   try {
-    return entry.binding.runtime.getSnapshot().dirty;
+    return binding.unsavedWork
+      ? binding.unsavedWork()
+      : binding.runtime.getSnapshot().dirty;
   } catch {
     return true;
   }

@@ -3340,6 +3340,7 @@ export interface SurfaceBindingBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
+    readonly unsavedWork?: () => boolean;
 }
 
 // @public

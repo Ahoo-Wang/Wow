@@ -376,6 +376,28 @@ describe('DataWorkbench and RecordParts tool registration bindings', () => {
       expect(getRecordBinding().explore?.canBack).toBe(false);
     });
 
+    // The binding reports the workbench's own leave rule.
+    expect(getRecordBinding().unsavedWork?.()).toBe(false);
+    act(() => {
+      getRecordBinding().runtime.edit({
+        filter: {
+          op: FilterOperator.AND,
+          children: [
+            { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+          ],
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(getRecordBinding().unsavedWork?.()).toBe(true);
+    });
+    act(() => {
+      getRecordBinding().runtime.revert();
+    });
+    await waitFor(() => {
+      expect(getRecordBinding().unsavedWork?.()).toBe(false);
+    });
+
     // switchView: not_found, dirty blocked, dirty forced
     expect(await getRecordBinding().switchView?.('missing-view')).toEqual({
       ok: false,

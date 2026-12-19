@@ -404,6 +404,8 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             },
           );
         }
+        const left = leaveRefusal(deps.registry, 'Returning to the dashboard');
+        if (left) return left;
         entry.binding.explore.toDashboard();
         return toToolJsonObject({ ok: true, action: 'to_dashboard' });
       }

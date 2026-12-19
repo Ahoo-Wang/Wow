@@ -219,6 +219,13 @@ export interface SurfaceBindingBase {
   readonly surfaceRole: SurfaceRole;
   /** Optional human-readable title overriding the runtime title. */
   readonly title?: string;
+  /**
+   * Whether leaving this surface now would lose the user's work, by the
+   * surface's own leave rule (a workbench's leave guard). Absent, a draft
+   * that differs from its saved view counts. An `'embed'` surface never
+   * holds such work: it has no save.
+   */
+  readonly unsavedWork?: () => boolean;
   /** Owning view engine instance. */
   readonly engine: ViewEngine;
   /** Optional localized text words resolving marked keys. */

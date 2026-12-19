@@ -21,7 +21,7 @@ import type {
 import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
 import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
 import { handleDraftEdit } from './controlDashboardDraft.js';
-import { discardRefusal, isSurfaceDirty } from './unsavedWork.js';
+import { discardRefusal, isSurfaceDirty, leaveRefusal } from './unsavedWork.js';
 import {
   buildDashboardControlSchema,
   DASHBOARD_EDIT_ACTIONS,
@@ -349,6 +349,14 @@ async function handleReadAction(
         },
       );
     }
+    // Only a panel that can be opened leaves the board.
+    const known = runtime
+      .getSnapshot()
+      .draft.panels.some(panel => panel.id === panelId);
+    const left = known
+      ? leaveRefusal(deps.registry, 'Opening the panel in a workbench')
+      : undefined;
+    if (left) return left;
     if (await binding.openPanelInWorkbench(panelId)) {
       return toToolJsonObject({ ok: true, action, panelId });
     }

@@ -2753,6 +2753,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | {
 // @public
 export interface LeaveGuard {
     asking: boolean;
+    blocking?: boolean;
     cancel(): void;
     confirm(): void;
     request(next: () => void): void;
@@ -4271,6 +4272,7 @@ interface SurfaceBindingBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
+    readonly unsavedWork?: () => boolean;
 }
 
 // @public
