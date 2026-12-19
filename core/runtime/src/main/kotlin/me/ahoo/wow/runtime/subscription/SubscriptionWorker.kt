@@ -319,59 +319,70 @@ internal class SubscriptionWorker(
 
     /** Takes [entry] if there is room, without waiting; false when the in-flight bound is reached. */
     fun tryAccept(entry: SourcedEntry): Boolean {
-        if (entry.position.sequence <= cursor) {
-            return true
-        }
+        if (entry.position.sequence <= cursor) return true
+        val takes = subscription.takes(entry.stream)
+        val waitsHere = hops.waitsHere(entry)
+        if (!takes && gaps == null && admitOrSkip(entry, false, waitsHere, true)) return true
         requireLeaderEpoch(entry)
-        if (!permits.tryAcquire()) {
-            return false
-        }
-        admit(entry)
+        if (!permits.tryAcquire()) return false
+        admitOrSkip(entry, takes, waitsHere, false)
         return true
     }
 
     /** Takes [entry], waiting for room. */
     suspend fun accept(entry: SourcedEntry) {
-        if (entry.position.sequence <= cursor) {
-            return
-        }
+        if (entry.position.sequence <= cursor) return
+        val takes = subscription.takes(entry.stream)
+        val waitsHere = hops.waitsHere(entry)
+        if (!takes && gaps == null && admitOrSkip(entry, false, waitsHere, true)) return
         requireLeaderEpoch(entry)
         permits.acquire()
-        admit(entry)
+        admitOrSkip(entry, takes, waitsHere, false)
     }
 
-    private fun admit(entry: SourcedEntry) {
+    @Suppress("CyclomaticComplexMethod")
+    private fun admitOrSkip(entry: SourcedEntry, takes: Boolean, waitsHere: Boolean, fastSkipOnly: Boolean): Boolean {
         var dispatchAction: Any? = null
         var signalParked = false
         var shouldSignal = false
         synchronized(this) {
-            entry.leaderEpoch?.let { requireLeaderEpochLocked(entry, it) }
-            val stream = entry.stream
+            if (fastSkipOnly && (entry.position.sequence <= cursor || pending.isNotEmpty())) {
+                return entry.position.sequence <= cursor
+            }
+            val epoch = entry.leaderEpoch
+            if (epoch != null) {
+                requireLeaderEpochLocked(entry, epoch)
+                cursorLeaderEpoch = epoch
+            }
             cursor = entry.position.sequence
-            if (entry.leaderEpoch != null) {
-                cursorLeaderEpoch = entry.leaderEpoch
-            }
-            val slot = LaneSlot(entry.position.sequence, entry.leaderEpoch)
-            pending.addLast(slot)
-            outstanding.set(pending.size)
-            // A gap parks its aggregate, whatever the subscription takes of the entry: an earlier version may be one it does.
-            val gap = gapOf(entry)
-            val passed = !subscription.takes(stream) || skippedOnAdmit(entry) || passesOverLive(entry)
-            if (gap == null && passed) {
-                complete(slot)
-                val parked = parkedAt(entry)
-                if (hops.waitsHere(entry) || hops.toldOfHeld && parked) {
-                    signalParked = parked
-                    shouldSignal = true
-                }
+            val passed = if (fastSkipOnly) {
+                val before = watermark
+                watermark = cursor
+                if (epoch != null) watermarkLeaderEpoch = epoch
+                if (watermark > before) parking.advanceWatermark(watermark)
+                holds.moved()
+                true
             } else {
-                dispatchAction = enqueueLocked(stream.ref, LaneItem.Live(entry, slot, gap), first = false)
+                val slot = LaneSlot(cursor, epoch)
+                pending.addLast(slot)
+                outstanding.set(pending.size)
+                val gap = gapOf(entry)
+                val skipped = gap == null && (!takes || skippedOnAdmit(entry) || passesOverLive(entry))
+                if (skipped) {
+                    complete(slot)
+                } else {
+                    dispatchAction = enqueueLocked(entry.stream.ref, LaneItem.Live(entry, slot, gap), false)
+                }
+                skipped
+            }
+            if (passed && (waitsHere || hops.toldOfHeld)) {
+                signalParked = parkedAt(entry)
+                shouldSignal = waitsHere || signalParked
             }
         }
-        if (shouldSignal) {
-            lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), signalParked) }
-        }
+        if (shouldSignal) lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), signalParked) }
         queued.dispatch(dispatchAction)
+        return true
     }
 
     /** Called under the monitor: the version missing before [entry], which its aggregate parks at; null for none. */
@@ -907,19 +918,6 @@ internal class SubscriptionWorker(
         return item.result to enqueueLocked(held.ref, item, first = true)
     }
 
-    private fun toldReplayed(held: ParkStates.Held) {
-        val entry = held.entry
-        val gone = "Subscription ${subscription.name} in partition $partition has no ledger entry of ${held.ref} any " +
-            "more, parked from version ${entry.fromVersion}: resolved elsewhere."
-        logger.warn {
-            if (entry.skipOnly) {
-                "$gone It is not replayed, since it can only be skipped: the entries it held back are not handled."
-            } else {
-                "$gone It is replayed from there, as a retry, with the entries it held back."
-            }
-        }
-    }
-
     /**
      * Resolves [ref]'s ledger entry without handling what was skipped: its entries taken once it answers are handled.
      *
@@ -983,5 +981,18 @@ internal class LeaderEpochRegressionException(
     "Subscription $subscription of group ${group.display} partition $partition received sequence $sequence at leader " +
         "epoch $epoch, below expected epoch $expected: the topic was recreated or truncated across a leader change.",
 )
+
+private fun SubscriptionWorker.toldReplayed(held: ParkStates.Held) {
+    val entry = held.entry
+    val gone = "Subscription ${subscription.name} in partition $partition has no ledger entry of ${held.ref} any " +
+        "more, parked from version ${entry.fromVersion}: resolved elsewhere."
+    logger.warn {
+        if (entry.skipOnly) {
+            "$gone It is not replayed, since it can only be skipped: the entries it held back are not handled."
+        } else {
+            "$gone It is replayed from there, as a retry, with the entries it held back."
+        }
+    }
+}
 
 private val logger = KotlinLogging.logger {}

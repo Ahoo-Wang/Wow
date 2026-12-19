@@ -19,6 +19,7 @@ import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSValueParameter
 import me.ahoo.wow.compiler.model.symbol.ModelNames.STRING
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 
 /** The constructor the generated model builds an aggregate's initial state with, and its arguments. */
 internal object StateConstructors {
@@ -42,7 +43,7 @@ internal object StateConstructors {
 
     /** The arguments a state constructor of [parameters] is called with, or null when it is none of the forms. */
     private fun argumentsOf(parameters: List<KSValueParameter>): List<String>? {
-        val strings = parameters.all { it.type.resolve().declaration.qualifiedName?.asString() == STRING }
+        val strings = parameters.all { it.type.resolveExpanded().declaration.qualifiedName?.asString() == STRING }
         return when {
             parameters.all { it.hasDefault } -> emptyList()
             parameters.any { it.hasDefault } -> null

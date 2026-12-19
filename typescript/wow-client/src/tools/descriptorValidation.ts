@@ -34,6 +34,7 @@ import {
   formatBoundedList,
   suggestClosestNames,
 } from './errorHints.js';
+import { setOwnKey } from './ownKeys.js';
 
 const VALID_FILTER_OPS: ReadonlySet<string> = new Set(
   Object.values(FilterOperator),
@@ -864,7 +865,11 @@ function analyzeFilterExpression(
         issues.push(
           `Operator "${op}" is not supported on field "${fieldName}". Allowed operators: ${formatAllowedOperators(fieldDesc.filter.operators)}.`,
         );
-        allowedOperators[fieldName] = fieldDesc.filter.operators.slice(0, 20);
+        setOwnKey(
+          allowedOperators,
+          fieldName,
+          fieldDesc.filter.operators.slice(0, 20),
+        );
         hints.push(
           `Use an allowed operator for "${fieldName}": ${formatAllowedOperators(fieldDesc.filter.operators)}.`,
         );

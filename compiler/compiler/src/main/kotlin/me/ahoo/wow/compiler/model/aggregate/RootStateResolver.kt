@@ -26,6 +26,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.unreachableReason
 
 /** Which class is an aggregate root's state, the handlers declared on the wrong one of the two, and their type parameters. */
@@ -46,7 +47,7 @@ internal object RootStateResolver {
         }
         val constructors = root.getConstructors().toList()
         fun KSValueParameter.stateClass(): KSClassDeclaration? =
-            (type.resolve().declaration as? KSClassDeclaration)?.takeIf { it != root && it.hasSourcingFunctions() }
+            (type.resolveExpanded().declaration as? KSClassDeclaration)?.takeIf { it != root && it.hasSourcingFunctions() }
         val stateConstructors = constructors.filter { it.parameters.size == 1 }
             .mapNotNull { ctor -> ctor.parameters.single().stateClass()?.let { ctor to it } }
         val states = stateConstructors.map { it.second }.distinct()

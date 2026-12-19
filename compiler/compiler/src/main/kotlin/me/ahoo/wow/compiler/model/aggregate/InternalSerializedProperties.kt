@@ -23,7 +23,6 @@ import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyAccessor
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
-import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
 import com.google.devtools.ksp.symbol.Visibility
@@ -31,10 +30,10 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.JacksonLeafTypes
 import me.ahoo.wow.compiler.model.symbol.ModelNames
 import me.ahoo.wow.compiler.model.symbol.QueryBeans
-import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.declarations
+import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.explicitJsonPropertyName
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isOf
@@ -162,7 +161,7 @@ internal object InternalSerializedProperties {
         problems: MutableList<String>,
     ) {
         if (type.isError) return
-        val unwrapped = (type.declaration as? KSTypeAlias)?.let { type.aliased(it) } ?: type
+        val unwrapped = type.expandAliases()
         if (QueryBeans.ignoredType(unwrapped)) return
         val declaration = unwrapped.declaration as? KSClassDeclaration
         if (declaration != null && declaration.origin == Origin.KOTLIN && !declaration.isUnwalked()) {

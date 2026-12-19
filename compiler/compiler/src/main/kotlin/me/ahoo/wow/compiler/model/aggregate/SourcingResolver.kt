@@ -33,10 +33,10 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
-import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 
 /** The sourcing functions of an aggregate's state, and the events its handlers produce. */
 internal object SourcingResolver {
@@ -99,7 +99,7 @@ internal object SourcingResolver {
      */
     fun genericEvents(functions: List<KSFunctionDeclaration>): Map<KSClassDeclaration, String> {
         val refused = functions.flatMap { function ->
-            val type = function.parameters.firstOrNull()?.type?.resolve() ?: return@flatMap emptyList()
+            val type = function.parameters.firstOrNull()?.type?.resolveExpanded() ?: return@flatMap emptyList()
             val event = type.declaration as? KSClassDeclaration ?: return@flatMap emptyList()
             concreteClasses(event).filter(GenericPayloads::isGeneric).map { generic ->
                 val site = "sourcing function ${function.simpleName.asString()}"
@@ -199,7 +199,7 @@ internal object SourcingResolver {
         if (function.annotatedIn(BLOCKING) != null) {
             problems += "sourcing function $name is annotated @Blocking: evolving does no I/O"
         }
-        val eventType = function.parameters.first().type.resolve()
+        val eventType = function.parameters.first().type.resolveExpanded()
         val event = eventType.declaration as? KSClassDeclaration
         val returnsState = returnsState(function, name, state, problems)
         if (event == null || event.qualifiedName?.asString() in ANY_TYPES) {
@@ -250,7 +250,7 @@ internal object SourcingResolver {
         state: KSClassDeclaration,
         problems: MutableList<String>,
     ): Boolean {
-        val returnType = function.returnType!!.resolve().expandAliases()
+        val returnType = function.returnType!!.resolveExpanded()
         if (returnType.declaration.qualifiedName?.asString() != state.qualifiedName?.asString()) {
             return false
         }
@@ -276,13 +276,13 @@ internal object SourcingResolver {
         if (function.parameters.size !in 1..2) {
             return "sourcing function $name must take its event, and may take its commit ($EVENT_STREAM) second"
         }
-        val unresolved = function.parameters.map { it.type.resolve() }.firstOrNull { it.isError }
+        val unresolved = function.parameters.map { it.type.resolveExpanded() }.firstOrNull { it.isError }
         if (unresolved != null) {
             return "sourcing function $name takes ${unresolved.render()}, which does not resolve: a sourcing " +
                 "function takes (event[, commit: EventStream]), the event's own class and, to read when it was " +
                 "committed and by whom, its $EVENT_STREAM; 9.x's DomainEvent<E> is (event: E, commit: EventStream)"
         }
-        val commit = function.parameters.getOrNull(1)?.type?.resolve()
+        val commit = function.parameters.getOrNull(1)?.type?.resolveExpanded()
         if (commit == null || isCommit(commit)) {
             return null
         }

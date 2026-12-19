@@ -117,7 +117,8 @@ internal fun blocking(function: KSFunctionDeclaration, reactor: Boolean, warning
 
 /** The Reactor publisher type [function] returns, or null when it returns none. */
 internal fun reactorReturn(function: KSFunctionDeclaration): String? =
-    function.returnType?.resolve()?.declaration?.qualifiedName?.asString()?.takeIf { it in ModelNames.REACTOR_TYPES }
+    function.returnType?.resolveExpanded()?.declaration?.qualifiedName?.asString()
+        ?.takeIf { it in ModelNames.REACTOR_TYPES }
 
 /**
  * The Kotlin expression of this type's full Java type, built without reflection by the kernel's `Types`: null for a

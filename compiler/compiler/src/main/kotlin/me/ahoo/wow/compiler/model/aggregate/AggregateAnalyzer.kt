@@ -62,6 +62,7 @@ import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.reactorReturn
 import me.ahoo.wow.compiler.model.symbol.render
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.suppresses
 import me.ahoo.wow.compiler.model.symbol.toName
@@ -265,7 +266,7 @@ internal class AggregateAnalyzer(
         qualifiedName?.asString().orEmpty().let { name -> FRAMEWORK_PACKAGES.any { name.startsWith(it) } }
 
     private fun firstParameterClass(function: KSFunctionDeclaration, unwrapCommand: Boolean): KSClassDeclaration? {
-        val type = function.parameters.firstOrNull()?.type?.resolve() ?: return null
+        val type = function.parameters.firstOrNull()?.type?.resolveExpanded() ?: return null
         val unwrapped = if (unwrapCommand && type.declaration.qualifiedName?.asString() == COMMAND) {
             type.arguments.firstOrNull()?.type?.resolve() ?: return null
         } else {
@@ -331,7 +332,7 @@ internal class AggregateAnalyzer(
             problems += "$name takes no command"
             return null
         }
-        val declared = parameters.first().type.resolve()
+        val declared = parameters.first().type.resolveExpanded()
         // `Command<X>` asks for the admitted command, not only its body X: the generated code passes the scope's.
         val admitted = declared.declaration.qualifiedName?.asString() == COMMAND
         val commandType = CommandTypeResolver.commandTypeOf(name, declared, admitted, problems) ?: return null
@@ -342,7 +343,7 @@ internal class AggregateAnalyzer(
         if (parameters.first().hasAnnotation(DependencyName::class.java.name)) {
             problems += "$name's command parameter is annotated @DependencyName: only a dependency parameter takes one"
         }
-        val returnType = function.returnType?.resolve()
+        val returnType = function.returnType?.resolveExpanded()
         val open = EventYield.openEvent(returnType)
         open?.let { problems += EventYield.openProblem(name, it) }
         val returned = if (open == null) EventYield.of(returnType) else null
@@ -420,7 +421,7 @@ internal class AggregateAnalyzer(
         dependencies: MutableMap<String, Dependency>,
         problems: MutableList<String>,
     ): String? {
-        val type = parameter.type.resolve()
+        val type = parameter.type.resolveExpanded()
         val rendered = type.render()
         val dependencyName = parameter.dependencyName(problems)
         val where = "$function's parameter ${parameter.name?.asString()}"
@@ -455,8 +456,9 @@ internal class AggregateAnalyzer(
             return null
         }
         return dependencies.getOrPut(if (dependencyName == null) rendered else "$rendered@$dependencyName") {
-            val simple = type.declaration.simpleName.asString().withFirst(Char::lowercaseChar) +
-                dependencyName?.let(::identifierSuffix).orEmpty()
+            // Named as written, an alias's own name included: the generated factory's parameters are called by name.
+            val written = parameter.type.resolve().declaration.simpleName.asString()
+            val simple = written.withFirst(Char::lowercaseChar) + dependencyName?.let(::identifierSuffix).orEmpty()
             // Neither another parameter's name nor one the generated factory binds itself (ModelSource): the name it
             // has always taken when that is free (its class's, else suffixed with the count), else the next free one.
             val taken = dependencies.values.mapTo(HashSet()) { it.name } + FACTORY_NAMES

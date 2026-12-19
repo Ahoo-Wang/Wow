@@ -166,8 +166,9 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     expect(formPrompt.lines.map(l => l.label)).toEqual([
       '服务',
       '命令',
-      '摘要',
+      '聚合',
       '参数内容',
+      '摘要（由助手撰写）',
     ]);
     expect(formPrompt.tone).toBe('default');
     expect(formPrompt.risk).toBe('confirm');
@@ -188,8 +189,10 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     expect(execPrompt.lines.map(l => l.label)).toEqual([
       '服务',
       '命令',
+      '聚合',
       '聚合 ID',
       '期望版本',
+      '接口地址',
       '参数内容',
       '等待策略',
     ]);
@@ -254,8 +257,8 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       '服务',
       '路由',
       '接口地址',
-      '摘要',
       '请求体',
+      '摘要（由助手撰写）',
     ]);
     expect(postPrompt.tone).toBe('default');
     expect(postPrompt.risk).toBe('confirm');

@@ -75,17 +75,20 @@ import {
 } from './redact.js';
 import {
   formatClientError,
+  type ListedModel,
   isAccessAllowed,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
   toolError,
+  withUncheckedWarning,
 } from './serviceRegistry.js';
 import type {
   WowCatalogAccessSubject,
   WowModelTarget,
   WowVisualSuggestion,
 } from './types.js';
+import { ownValue } from './ownKeys.js';
 
 const DEFAULT_AGGREGATE_LIMIT = 50;
 const HARD_AGGREGATE_LIMIT = 500;
@@ -636,7 +639,7 @@ function convertFilterNode(
   if (PRESENCE_FILTER_OPS.has(expr.op)) {
     return [{ field, operator: expr.op, value: null }];
   }
-  const calendarPreset = CALENDAR_OP_TO_PRESET[expr.op];
+  const calendarPreset = ownValue(CALENDAR_OP_TO_PRESET, expr.op);
   if (calendarPreset !== undefined) {
     return [
       {
@@ -1017,12 +1020,19 @@ export function createWowAggregateTool(
       }
 
       let activeDescriptor: QueryModelDescriptor | undefined;
+      let listed: Pick<ListedModel, 'unchecked'> = {};
       try {
-        const descriptor = await registry.getDescriptor(
+        const model = await registry.findModel(
           serviceName,
           target.kind,
           target.context,
           target.name,
+          ctx.signal,
+        );
+        listed = model;
+        const descriptor = await registry.describe(
+          serviceName,
+          model,
           ctx.signal,
         );
         activeDescriptor = descriptor;
@@ -1275,7 +1285,7 @@ export function createWowAggregateTool(
         }
 
         const client = registry
-          .queryClientOf(serviceName, target.kind, target.context, target.name)
+          .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);
         const result = await client.aggregate(admitted, { signal: ctx.signal });
         const effectiveConfidential = buildEffectiveConfidentialPaths(
@@ -1340,12 +1350,15 @@ export function createWowAggregateTool(
           },
           maxBytes,
         );
-        return payload;
+        return withUncheckedWarning(payload, model);
       } catch (error) {
-        return toToolJsonValue(
-          enrichClientError(formatClientError(error, ctx.signal), {
-            descriptor: activeDescriptor,
-          }),
+        return withUncheckedWarning(
+          toToolJsonValue(
+            enrichClientError(formatClientError(error, ctx.signal), {
+              descriptor: activeDescriptor,
+            }),
+          ) as ToolJsonObject,
+          listed,
         );
       }
     },
