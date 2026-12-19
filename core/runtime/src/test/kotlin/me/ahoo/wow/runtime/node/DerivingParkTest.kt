@@ -569,7 +569,7 @@ class DerivingParkTest {
         // Simulate another peer holding the partition by registering it in leases and refreshing routes.
         val ref = ORDER.ref(TENANT, "o-remote")
         val partition = Partitioner.partitionOf(ref, 2)
-        // Stop local partition so runtime.parkedExternally returns false and DerivingPark pushes to owner.
+        // Stop local partition so runtime.parkedStanding finds no worker here and DerivingPark pushes to owner.
         node.context(SALES).subscriptions.stopPartition(partition)
         val hanging = object : ClusterChannel {
             override suspend fun forward(address: String, request: ForwardCommand): ForwardReply =

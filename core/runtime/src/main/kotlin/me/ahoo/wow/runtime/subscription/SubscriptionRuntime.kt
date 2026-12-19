@@ -495,20 +495,8 @@ class SubscriptionRuntime internal constructor(
     suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
 
     /**
-     * Tells the worker running [entry]'s subscription and partition here, if any, that [entry] is parked in the ledger
-     * (#7456), so later live entries of [entry]'s aggregate are held back until it is retried or skipped.
-     *
-     * @return true when this node runs that worker, false when another node holds the partition.
-     */
-    internal fun parkedExternally(entry: ParkedAggregate): Boolean {
-        val worker = running?.workers?.get(entry.subscription.name to entry.partition) ?: return false
-        worker.parkedExternally(entry)
-        return true
-    }
-
-    /**
      * Reads [ref]'s standing entry under [subscription] from the ledger, after a writer parked it, and tells the worker
-     * running its partition here, if any, to hold [ref]'s later live entries back: [parkedExternally] fenced by the read
+     * running its partition here, if any, to hold [ref]'s later live entries back (#7456), fenced by the read
      * (#9781), so a parking this node's worker resolved since, or before the read found nothing, is never parked in its
      * memory again.
      *

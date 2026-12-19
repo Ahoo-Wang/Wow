@@ -766,12 +766,12 @@ internal class SubscriptionWorker(
 
     /**
      * Records an [entry] already parked in the ledger by another path (a cross-context rejection receipt, #7456), so
-     * later live entries of [entry]'s aggregate are held back until it is retried or skipped. An [entry] a ledger read
-     * gave, under [mark] ([ResolutionMarks.begin]), is dropped when this worker resolved its aggregate since the read:
-     * the ledger no longer holds the parking the read found, and holding the aggregate back by it would complete its
-     * later entries unhandled (#9781).
+     * later live entries of [entry]'s aggregate are held back until it is retried or skipped. [entry], which a ledger
+     * read under [mark] gave ([ResolutionMarks.begin]), is dropped when this worker resolved that parking, or a later
+     * one, since the read: the ledger no longer holds the parking the read found, and holding the aggregate back by it
+     * would complete its later entries unhandled (#9781).
      */
-    internal fun parkedExternally(entry: ParkedAggregate, mark: Long? = null) {
+    internal fun parkedExternally(entry: ParkedAggregate, mark: Long) {
         if (source.ofAnotherIncarnation(entry)) {
             return
         }

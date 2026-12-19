@@ -34,7 +34,6 @@ class ResolutionMarksTest {
                 marks.resolvedSince(parking("x"), first).assert().isTrue()
                 marks.resolvedSince(parking("x"), second).assert().isFalse()
                 marks.resolvedSince(parking("y"), first).assert().isFalse()
-                marks.resolvedSince(parking("x"), null).assert().isFalse()
             }
         }
     }

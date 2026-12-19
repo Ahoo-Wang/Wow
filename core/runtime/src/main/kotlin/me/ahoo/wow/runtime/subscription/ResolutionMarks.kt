@@ -20,7 +20,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 /**
  * Which parkings the workers of one [SubscriptionRuntime] resolved while a ledger read was open whose entries may park
  * an aggregate in a worker's memory ([SubscriptionWorker.parkedExternally]): the due scan's ([ParkedRetries.scan]),
- * a peer's notice's ([SubscriptionRuntime.parkedExternally]) and an adoption's ([FormerMembers]).
+ * a peer's notice's ([SubscriptionRuntime.parkedExternally]), an adoption's ([FormerMembers]) and the deriving park's
+ * ([SubscriptionRuntime.parkedStanding]).
  *
  * Such a read says nothing of what a worker resolved after it: an operator's skip or retry may resolve the entry
  * between the read and the park, which would then hold the aggregate's later entries back by a parking the ledger no
@@ -73,12 +74,12 @@ internal class ResolutionMarks {
     /**
      * Whether [entry], read under [mark], is a parking [entry]'s subscription's worker resolved after the read began: a
      * resolution recorded since [mark] of that parking or a later one. A parking that failed after the one resolved
-     * was written after it, and is not fenced. False for no [mark], a park no ledger read of this runtime gave.
+     * was written after it, and is not fenced.
      */
     @Synchronized
-    fun resolvedSince(entry: ParkedAggregate, mark: Long?): Boolean {
+    fun resolvedSince(entry: ParkedAggregate, mark: Long): Boolean {
         val resolved = marks[entry.subscription to entry.ref] ?: return false
-        return mark != null && resolved.sequence > mark && (resolved.failedAt ?: Long.MAX_VALUE) >= entry.failedAt
+        return resolved.sequence > mark && (resolved.failedAt ?: Long.MAX_VALUE) >= entry.failedAt
     }
 
     /** Runs [read] with a mark taken before it ([begin]), ending it after. */
