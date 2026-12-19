@@ -1775,6 +1775,7 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly confirm?: 'user';
     readonly confirmation?: (args: Args, ctx: ToolCallContext) => ToolConfirmationPrompt | Promise<ToolConfirmationPrompt>;
     readonly description: string;
+    readonly discardConfirmation?: (args: Args, ctx: ToolCallContext) => void | Promise<void>;
     readonly domain: WowToolDomain;
     readonly execute: (args: Args, ctx: ToolCallContext) => Promise<ToolJsonValue> | ToolJsonValue;
     readonly name: string;
@@ -1790,7 +1791,7 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
 export type WowToolDomain = 'catalog' | 'view' | 'form' | 'wow';
 
 // @public
-export type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
+export type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'body_too_large' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
 
 // (No @packageDocumentation comment for this package)
 

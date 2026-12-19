@@ -265,7 +265,7 @@ describe('a confirmation shows what is sent', () => {
         { signal, callId: 'r1' },
       ),
     ]) {
-      expect(prompt.lines.at(-1)?.label).toBe(
+      expect(prompt.lines[prompt.lines.length - 1]?.label).toBe(
         'Summary (written by the assistant)',
       );
       expect(lineOf(prompt, 'Summary')).toBeUndefined();
