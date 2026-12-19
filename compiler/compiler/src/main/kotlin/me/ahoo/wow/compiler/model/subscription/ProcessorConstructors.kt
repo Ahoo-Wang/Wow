@@ -18,6 +18,7 @@ import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
+import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 
 /** The constructor the generated subscriptions build a processor with. */
@@ -50,7 +51,8 @@ internal object ProcessorConstructors {
                 it.type.resolve().renderInFull()
             }
         }
+        val others = if (processor.origin == Origin.JAVA) "private or package-private" else "private or internal"
         return "processor $className has the constructors $listed, and its source does not say which the generated " +
-            "subscriptions call: leave one public, the others private, internal or package-private"
+            "subscriptions call: leave one public, the others $others"
     }
 }

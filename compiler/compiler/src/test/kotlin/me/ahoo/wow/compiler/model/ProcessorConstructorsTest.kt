@@ -154,6 +154,21 @@ class ProcessorConstructorsTest {
                 problem = TWO_PUBLIC,
             ),
             Row(
+                "#9848 a Java processor of two package-private constructors and no public one is refused",
+                """
+                Totals() { this(Clock.systemUTC()); }
+                Totals(Clock clock) { }
+                """,
+                java = true,
+                problem = TWO_PUBLIC,
+            ),
+            Row(
+                "a Java processor's one private constructor is refused, as before",
+                "private Totals(Clock clock) { }",
+                java = true,
+                problem = "processor Totals's constructor is private: the generated subscriptions construct it",
+            ),
+            Row(
                 "a Java processor's one constructor, as before",
                 "public Totals(Clock clock) { }",
                 java = true,
