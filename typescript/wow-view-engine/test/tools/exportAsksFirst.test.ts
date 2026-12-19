@@ -1,0 +1,254 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Data leaves the application as a file only after the user approved a
+ * prompt showing what is exported: `view_export` asks and hands over exactly
+ * the file it showed; `view_explore`'s `export_csv` only previews.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+  FilterOperator,
+  type ToolCallContext,
+  type ToolConfirmationPrompt,
+  type ToolJsonObject,
+  type WowTool,
+} from '@ahoo-wang/wow-client/dsl';
+import { MemoryViewStore, ViewEngine } from '../../src/index.js';
+import type { RecordViewRuntime } from '../../src/runtime/index.js';
+import { memorySource } from '../../src/testing/index.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+  type ExportCsvHandler,
+} from '../../src/tools/index.js';
+import { exportFilename } from '../../src/tools/exportFile.js';
+import { ordersDefinition } from '../fixtures.js';
+
+function ctx(callId?: string, turnId = 't1'): ToolCallContext {
+  return {
+    signal: new AbortController().signal,
+    turnId,
+    ...(callId ? { callId } : {}),
+  };
+}
+
+const ROWS = [
+  { id: 'o1', warehouse: 'CN', status: 'PAID', amount: 10 },
+  { id: 'o2', warehouse: 'US', status: 'NEW', amount: 20 },
+  { id: 'o3', warehouse: 'CN', status: 'PAID', amount: 30 },
+];
+
+async function setup(
+  options: {
+    onExportCsv?: ExportCsvHandler;
+    profile?: 'readonly' | 'analyst' | 'operator' | 'full';
+    title?: string;
+  } = {},
+) {
+  const engine = new ViewEngine({
+    resources: [{ definition: ordersDefinition(), source: memorySource(ROWS) }],
+    store: new MemoryViewStore(),
+  });
+  const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
+  runtime.edit({
+    filter: {
+      op: FilterOperator.AND,
+      children: [
+        { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+      ],
+    },
+  });
+  runtime.apply();
+  await vi.waitFor(() =>
+    expect(runtime.getSnapshot().result?.data.kind).toBe('record'),
+  );
+  const registry = createViewToolRegistry();
+  registry.registerSurface({
+    kind: 'record',
+    targetId: 'orders',
+    surfaceRole: 'workbench',
+    engine,
+    runtime,
+    ...(options.title !== undefined ? { title: options.title } : {}),
+  });
+  const onExportCsv = vi.fn<ExportCsvHandler>(
+    options.onExportCsv ?? (() => true),
+  );
+  const tools = createViewEngineTools({
+    registry,
+    profile: options.profile ?? 'operator',
+    onExportCsv,
+  });
+  const find = (name: string): WowTool | undefined =>
+    tools.find(t => t.name === name);
+  return { engine, runtime, onExportCsv, tools, find };
+}
+
+function line(prompt: ToolConfirmationPrompt, label: string): string {
+  const found = prompt.lines.find(item => item.label?.startsWith(label));
+  if (!found) throw new Error(`no line ${label}`);
+  return found.value;
+}
+
+describe('view_explore’s export_csv never hands a file over', () => {
+  it.each([
+    [{}],
+    [{ export: { scope: 'all' } }],
+    [{ export: { scope: 'selected' } }],
+  ])('previews %j without calling the host’s export handler', async extra => {
+    const { find, onExportCsv } = await setup();
+    const out = (await find('view_explore')!.execute(
+      { targetId: 'orders', action: 'export_csv', ...extra },
+      ctx('c1'),
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(true);
+    expect(out.downloaded).toBe(false);
+    expect(String(out.note)).toContain('view_export');
+    expect(onExportCsv).not.toHaveBeenCalled();
+  });
+});
+
+describe('view_export asks first and hands over what it showed', () => {
+  it('is offered only when the host gives an export handler, and not to a read-only profile', async () => {
+    const registry = createViewToolRegistry();
+    const names = (opts: Parameters<typeof createViewEngineTools>[0]) =>
+      createViewEngineTools(opts).map(t => t.name);
+    expect(names({ registry })).not.toContain('view_export');
+    expect(
+      names({ registry, profile: 'readonly', onExportCsv: () => true }),
+    ).not.toContain('view_export');
+    expect(names({ registry, onExportCsv: () => true })).toContain(
+      'view_export',
+    );
+    const { find } = await setup();
+    const tool = find('view_export')!;
+    expect(tool.confirm).toBe('user');
+    expect(tool.safety).toBe('write');
+    expect(tool.risk).toBe('destructive');
+  });
+
+  it('shows the view, its filters, the rows, every column and the file name', async () => {
+    const { find } = await setup();
+    const prompt = await find('view_export')!.confirmation!(
+      { targetId: 'orders', filename: 'paid' },
+      ctx('c1'),
+    );
+    expect(prompt.risk).toBe('destructive');
+    expect(line(prompt, 'View')).toBe('Orders');
+    expect(line(prompt, 'Filters')).toContain('Status');
+    expect(line(prompt, 'Filters')).toContain('PAID');
+    expect(line(prompt, 'Rows')).toBe('2');
+    expect(line(prompt, 'Columns')).toContain('Order');
+    expect(line(prompt, 'File')).toBe('paid.csv');
+  });
+
+  it('spells out hidden characters a view title would carry into the prompt', async () => {
+    const { find } = await setup({ title: 'Orders\u202e\u200bfdp.exe' });
+    const prompt = await find('view_export')!.confirmation!(
+      { targetId: 'orders' },
+      ctx('c1'),
+    );
+    expect(line(prompt, 'View')).toBe('Orders\\u202e\\u200bfdp.exe');
+  });
+
+  it.each([
+    ['../../etc/pass\u202ewd.csv', 'orders', 'etcpasswd.csv'],
+    ['  q1 orders  ', 'orders', 'q1 orders.csv'],
+    ['C:\\temp\\a:b*?.CSV', 'orders', 'Ctempab.csv'],
+    ['...', 'orders', 'orders.csv'],
+    ['\u0000\u0007', 'orders', 'orders.csv'],
+    [undefined, 'orders', 'orders.csv'],
+    ['x'.repeat(200), 'orders', `${'x'.repeat(116)}.csv`],
+  ])('names the file %j as %s → %s', (asked, definitionId, expected) => {
+    expect(exportFilename(asked, definitionId)).toBe(expected);
+  });
+
+  it('hands over the rows it showed, even when the view changes before the approval runs', async () => {
+    const { find, runtime, onExportCsv } = await setup();
+    const tool = find('view_export')!;
+    const prompt = await tool.confirmation!({ targetId: 'orders' }, ctx('c1'));
+    expect(line(prompt, 'Rows')).toBe('2');
+    vi.spyOn(runtime, 'exportRows').mockResolvedValue({
+      rows: ROWS,
+      capped: false,
+    });
+    const out = (await tool.execute(
+      { targetId: 'orders' },
+      ctx('c1'),
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(true);
+    expect(out.downloaded).toBe(true);
+    expect(onExportCsv).toHaveBeenCalledTimes(1);
+    expect(onExportCsv.mock.calls[0][0].rowCount).toBe(2);
+  });
+
+  it.each([
+    ['never shown', async () => undefined],
+    [
+      'declined',
+      async (tool: WowTool) => {
+        await tool.confirmation!({ targetId: 'orders' }, ctx('c1'));
+        await tool.discardConfirmation!({ targetId: 'orders' }, ctx('c1'));
+      },
+    ],
+    [
+      'shown for another call',
+      async (tool: WowTool) => {
+        await tool.confirmation!({ targetId: 'orders' }, ctx('c0'));
+      },
+    ],
+  ])('hands nothing over for an export %s', async (_n, before) => {
+    const { find, onExportCsv } = await setup();
+    const tool = find('view_export')!;
+    await before(tool);
+    const out = (await tool.execute(
+      { targetId: 'orders' },
+      ctx('c1'),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('stale_confirmation');
+    expect(onExportCsv).not.toHaveBeenCalled();
+  });
+
+  it('without a call id runs only the arguments it showed, in the turn it showed them', async () => {
+    const { find, onExportCsv } = await setup();
+    const tool = find('view_export')!;
+    await tool.confirmation!({ targetId: 'orders', filename: 'a' }, ctx());
+    const other = (await tool.execute(
+      { targetId: 'orders', filename: 'b' },
+      ctx(),
+    )) as ToolJsonObject;
+    expect(other.code).toBe('stale_confirmation');
+    const later = (await tool.execute(
+      { targetId: 'orders', filename: 'a' },
+      ctx(undefined, 't2'),
+    )) as ToolJsonObject;
+    expect(later.code).toBe('stale_confirmation');
+    const same = (await tool.execute(
+      { targetId: 'orders', filename: 'a' },
+      ctx(),
+    )) as ToolJsonObject;
+    expect(same.downloaded).toBe(true);
+    expect(onExportCsv.mock.calls[0][0].filename).toBe('a.csv');
+  });
+
+  it.each([[{ targetId: 'nowhere' }], [{ targetId: 'orders', scope: 'some' }]])(
+    'refuses %j before asking',
+    async args => {
+      const { find } = await setup();
+      const decision = await find('view_export')!.precheck!(args);
+      expect(decision).toEqual(expect.objectContaining({ allowed: false }));
+    },
+  );
+});

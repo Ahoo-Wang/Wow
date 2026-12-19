@@ -601,7 +601,10 @@ export interface ExportCsvPayload {
   readonly truncated: boolean;
 }
 
-/** Host callback invoked by `view_explore(action: "export_csv")` to deliver a generated CSV file. */
+/**
+ * Host callback `view_export` hands a generated CSV file to, once the user
+ * approved the prompt showing what it exports.
+ */
 export type ExportCsvHandler = (
   payload: ExportCsvPayload,
 ) => void | boolean | Promise<void | boolean>;
@@ -641,13 +644,12 @@ export interface CreateViewEngineToolsOptions {
    */
   readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
   /**
-   * Optional host callback invoked by `view_explore(action: "export_csv")` to
-   * deliver the generated CSV (for example triggering a browser download).
-   *
-   * Returning `void`, `undefined`, or `true` confirms delivery (`downloaded: true`).
-   * Returning `false` declines delivery (`downloaded: false`, preview-only).
-   * When omitted, `export_csv` returns `downloaded: false` with a preview-only
-   * note and warning.
+   * Optional host callback a CSV export is handed to. Set, the tools gain
+   * `view_export` (every profile but `'readonly'`): it shows the user the
+   * view, its filters, the row count and limit, the columns and the file
+   * name, and hands over exactly that file once approved. Returning
+   * `false` declines delivery. `view_explore(action: "export_csv")` only
+   * previews and never calls it.
    */
   readonly onExportCsv?: ExportCsvHandler;
   /**

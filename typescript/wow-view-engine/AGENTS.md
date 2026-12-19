@@ -449,8 +449,10 @@ src/
     controlDashboardSchema.ts — Action lists and JSON parameter schema builder delegated by `controlDashboard`
     exploreAdHoc.ts           — Ad-hoc record and analysis view validation, workbench navigation, and headless execution with optional label resolution for `view_explore`
     exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
-    exploreExport.ts          — Formula-neutralized CSV export helper delegated by `view_explore`
-    exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and CSV export
+    exploreExport.ts          — Builds the formula-neutralized, redacted CSV of a view or dashboard panel; `view_explore`'s `export_csv` preview of it
+    exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and a CSV export preview (never a file)
+    exportFile.ts             — A built export: its sanitised file name, the view and filters it shows, the payload handed to `onExportCsv` and what became of it
+    exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
     inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
