@@ -19,6 +19,7 @@ import {
   offeredAt,
   refusalsByReason,
   splitFor,
+  type RecordAction,
   type RecordActions,
 } from '../runtime/actions.js';
 import type {
@@ -27,6 +28,24 @@ import type {
 } from './types.js';
 import type { RecordInspectOutput } from './inspectTypes.js';
 import { resolveText } from './text.js';
+
+/** A choice action's field and options, as `view_run_action` takes them. */
+function choiceSummary(
+  action: RecordAction,
+  resolver: TextResolver,
+): Pick<WorkbenchActionDescriptor, 'choice'> {
+  const choice = action.moves === undefined ? choiceOf(action) : null;
+  if (!choice) return {};
+  return {
+    choice: {
+      field: choice.name,
+      options: choice.options.map(option => ({
+        value: option.value,
+        label: resolveText(option.label, resolver),
+      })),
+    },
+  };
+}
 
 function summarizeDeclaredRowActions(
   actions: RecordActions | undefined,
@@ -51,6 +70,7 @@ function summarizeDeclaredRowActions(
         asksFirst: asksFirst(action, 'row', {}),
         hasForm,
         ...(action.moves ? { movesField: action.moves } : {}),
+        ...choiceSummary(action, resolver),
       },
     ];
   });
@@ -86,6 +106,7 @@ function summarizeDeclaredBulkActions(
           : null,
       asksFirst: true,
       hasForm,
+      ...choiceSummary(action, resolver),
       bulkSummary: {
         selectedCount: selectedKeys.length,
         ableCount: split.able.length,

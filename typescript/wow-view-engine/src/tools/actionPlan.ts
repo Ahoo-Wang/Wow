@@ -20,7 +20,6 @@ import type { RecordRow } from '../record/index.js';
 import {
   actionState,
   choiceOf,
-  moveInput,
   offeredAt,
   splitFor,
   type ActionInput,
@@ -33,6 +32,16 @@ import type {
   WorkbenchActionDescriptor,
   WorkbenchActionPlace,
 } from './types.js';
+import {
+  askedBy,
+  hostPressInput,
+  pressInput,
+  parsePlace,
+  parseRowKeys,
+  rowKeysProblem,
+  type ChosenLane,
+  type ChosenOption,
+} from './actionInput.js';
 import {
   buildTextResolver,
   formatBoundedList,
@@ -62,6 +71,18 @@ export interface ResolvedActionPlan {
   readonly hasForm: boolean;
   readonly resolvedRowKeys: readonly RecordKey[];
   readonly moveToLane?: string;
+  /** A choice action's option: its field, its own value and its label. */
+  readonly choice?: ChosenOption;
+  /** A kanban move's lane: the option of its field it moves to. */
+  readonly lane?: ChosenLane;
+  /** The question the declared action asks before it runs, said. */
+  readonly question?: {
+    readonly title: string;
+    readonly body?: string;
+    readonly tone?: 'default' | 'danger';
+  };
+  /** What the action runs with, and `available` is asked with. */
+  readonly input: ActionInput;
   readonly declaredAction?: RecordAction;
   readonly rowByKey: ReadonlyMap<RecordKey, RecordRow>;
 }
@@ -112,20 +133,6 @@ function collectLoadedRows(
     });
   }
   return map;
-}
-
-function parseRowKeys(raw: unknown): RecordKey[] | undefined {
-  return Array.isArray(raw)
-    ? raw.filter(
-        (e): e is RecordKey => typeof e === 'string' || typeof e === 'number',
-      )
-    : undefined;
-}
-
-function parsePlace(raw: unknown): WorkbenchActionPlace | undefined {
-  return raw === 'global' || raw === 'bulk' || raw === 'row' || raw === 'detail'
-    ? raw
-    : undefined;
 }
 
 function findProviderDescriptor(
@@ -186,6 +193,7 @@ function evaluateDeclaredActionPlan(params: {
   readonly place: WorkbenchActionPlace;
   readonly resolvedRowKeys: readonly RecordKey[];
   readonly moveToLane?: string;
+  readonly choice: unknown;
   readonly rowByKey: ReadonlyMap<RecordKey, RecordRow>;
   readonly resolver: TextResolver;
   readonly nowDate: Date;
@@ -260,41 +268,22 @@ function evaluateDeclaredActionPlan(params: {
       hint: 'Destructive actions are disabled by actionPolicy.allowDanger; do not retry and ask the user to perform it manually.',
     };
   }
-  if (declaredAction.moves !== undefined && moveToLane === undefined) {
-    const laneField = binding.runtime.definition.fields.find(
-      f => f.name === declaredAction.moves,
-    );
-    const laneOptions = laneField?.options?.map(opt => String(opt.value)) ?? [];
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      message: `Kanban move action "${actionId}" requires moveToLane for field "${declaredAction.moves}".`,
-      hint:
-        laneOptions.length > 0
-          ? `Pass moveToLane as one of: ${formatBoundedList(laneOptions)}.`
-          : `Pass moveToLane with the target lane value for field "${declaredAction.moves}".`,
-    };
-  }
-
-  const input: ActionInput =
-    declaredAction.moves !== undefined && moveToLane !== undefined
-      ? moveInput(declaredAction, moveToLane)
-      : {};
+  const pressed = pressInput(
+    declaredAction,
+    { choice: params.choice, moveToLane },
+    binding.runtime.definition.fields,
+    resolver,
+  );
+  if (!pressed.ok) return pressed;
+  const { input, chosen, lane } = pressed;
   const hasForm =
     declaredAction.form !== undefined &&
     choiceOf(declaredAction) === null &&
     declaredAction.moves === undefined;
 
   if (resolvedRowKeys.length === 1) {
-    const row = rowByKey.get(resolvedRowKeys[0]);
-    if (!row) {
-      return {
-        ok: false,
-        code: 'not_found',
-        message: `Row "${String(resolvedRowKeys[0])}" is not currently loaded on screen.`,
-        hint: 'Filter or paginate the view via view_query so the target row is loaded on screen, then retry.',
-      };
-    }
+    // Loaded: `rowKeysProblem` held every key to the screen.
+    const row = rowByKey.get(resolvedRowKeys[0])!;
     const state = actionState(declaredAction, row, { now: nowDate, input });
     if (!state.available) {
       const disabledReason =
@@ -343,6 +332,10 @@ function evaluateDeclaredActionPlan(params: {
       hasForm,
       resolvedRowKeys,
       ...(moveToLane !== undefined ? { moveToLane } : {}),
+      ...(chosen !== undefined ? { choice: chosen } : {}),
+      ...(lane !== undefined ? { lane } : {}),
+      ...askedBy(declaredAction, input, resolver),
+      input,
       declaredAction,
       rowByKey,
     },
@@ -460,6 +453,9 @@ export function buildActionPlan(
     };
   }
 
+  const rowProblem = rowKeysProblem(resolvedRowKeys, rowByKey);
+  if (rowProblem) return rowProblem;
+
   const resolver: TextResolver = buildTextResolver(
     binding.textWords ?? deps.textWords,
     deps.registry.getHostContext().textWords,
@@ -493,6 +489,14 @@ export function buildActionPlan(
         hint: `Action is disabled (${disabledReason}). Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
       };
     }
+    const hostInput = hostPressInput(
+      providerDesc.movesField,
+      actionId,
+      { choice: args.choice ?? undefined, moveToLane },
+      binding.runtime.definition.fields,
+      resolver,
+    );
+    if (!hostInput.ok) return hostInput;
     return {
       ok: true,
       plan: {
@@ -507,6 +511,8 @@ export function buildActionPlan(
         hasForm: providerDesc.hasForm,
         resolvedRowKeys,
         ...(moveToLane !== undefined ? { moveToLane } : {}),
+        ...(hostInput.lane !== undefined ? { lane: hostInput.lane } : {}),
+        input: {},
         rowByKey,
       },
     };
@@ -521,6 +527,7 @@ export function buildActionPlan(
     place,
     resolvedRowKeys,
     ...(moveToLane !== undefined ? { moveToLane } : {}),
+    choice: args.choice ?? undefined,
     rowByKey,
     resolver,
     nowDate,

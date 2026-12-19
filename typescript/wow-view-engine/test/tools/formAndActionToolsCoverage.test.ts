@@ -27,6 +27,7 @@ import {
 } from '../../src/tools/index.js';
 import { createFormSubmitTool } from '../../src/tools/submitForm.js';
 import { createViewRunActionTool } from '../../src/tools/runAction.js';
+import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import type {
   FormPrefillPatch,
   FormSnapshot,
@@ -472,7 +473,20 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
   });
 
   it('covers runAction precheck allowed, disabled policy, >5 rows preview, moveToLane/opened_form/completed with actionProvider, missing runner, mid-loop abort, Error/string throws, and partial failure', async () => {
-    const def = ordersDefinition();
+    // A host move runs to a lane of its field: status's options are its lanes.
+    const def = ordersDefinition({
+      fields: ordersDefinition().fields.map(field =>
+        field.name === 'status'
+          ? {
+              ...field,
+              options: [
+                { value: 'NEW', label: 'New' },
+                { value: 'PAID', label: 'Paid' },
+              ],
+            }
+          : field,
+      ),
+    });
     const rows = Array.from({ length: 7 }, (_, i) => ({
       id: `r${i + 1}`,
       warehouse: 'WH-1',
@@ -484,7 +498,10 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
       store: new MemoryViewStore(),
     });
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
-    await rt.apply();
+    // The rows an action runs on are the rows loaded on screen.
+    await waitForRuntimeQuery(rt, () => rt.apply(), {
+      signal: new AbortController().signal,
+    });
 
     const registry = createViewToolRegistry();
     let clock = 2000;
@@ -596,9 +613,11 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
       },
       callCtx({ callId: 'c-prov-1' }),
     )) as ToolConfirmationPrompt;
-    expect(
-      prompt6.lines.some(l => l.label === 'Rows' && l.value.includes('…')),
-    ).toBe(true);
+    // Every key, never a preview.
+    expect(prompt6.lines).toContainEqual({
+      label: 'Rows',
+      value: '6 (r1, r2, r3, r4, r5, r6)',
+    });
 
     clock += 10;
     const openedFormRes = (await runTool.execute(

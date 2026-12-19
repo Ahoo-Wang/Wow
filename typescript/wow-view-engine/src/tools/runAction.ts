@@ -22,7 +22,6 @@ import type {
 import type { RecordKey } from '../model/index.js';
 import {
   ActionRefusedError,
-  moveInput,
   runOne,
   type ActionInput,
 } from '../runtime/actions.js';
@@ -74,6 +73,11 @@ const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
       type: 'string',
       description: 'Target lane value when invoking a kanban move action.',
     },
+    choice: {
+      type: ['string', 'number'],
+      description:
+        'For an action that is a choice (its form is one field of options): the value of the option to run it with.',
+    },
   },
 };
 
@@ -85,6 +89,7 @@ interface PendingActionSnapshot {
   readonly place: WorkbenchActionPlace;
   readonly resolvedRowKeys: readonly RecordKey[];
   readonly moveToLane?: string;
+  readonly choice?: string | number;
   readonly shownAt: number;
 }
 
@@ -99,8 +104,16 @@ function buildActionConfirmationPrompt(
     place: plan.place,
     rowKeys: plan.resolvedRowKeys,
     moveToLane: plan.moveToLane,
+    ...(plan.lane !== undefined ? { lane: plan.lane } : {}),
+    ...(plan.choice !== undefined ? { choice: plan.choice } : {}),
+    ...(plan.question !== undefined ? { question: plan.question } : {}),
     hasForm: plan.hasForm,
-    tone: plan.tone,
+    // Drawn in the question's tone where it has one, never lighter than the
+    // action's own: a danger action asks as one whatever its question says.
+    tone:
+      plan.tone === 'danger' || plan.question?.tone === 'danger'
+        ? 'danger'
+        : 'default',
   });
 }
 
@@ -199,10 +212,7 @@ async function runResolvedActionPlan(
     deps.registry.getHostContext().textWords,
     plan.binding.engine,
   );
-  const input: ActionInput =
-    declared.moves !== undefined && plan.moveToLane !== undefined
-      ? moveInput(declared, plan.moveToLane)
-      : {};
+  const input: ActionInput = plan.input;
 
   const succeededKeys: RecordKey[] = [];
   const failed: { key: RecordKey; reason: string }[] = [];
@@ -256,6 +266,29 @@ async function runResolvedActionPlan(
   });
 }
 
+/** How many callId-less prompts' arguments a discard can still find. */
+const MAX_SHOWN_BY_ARGS = 256;
+
+/**
+ * The key a confirmation's snapshot is kept under: the call's, or, for a
+ * host that passes no `callId`, everything the prompt showed, so an execute
+ * finds only the snapshot of the run it would make.
+ */
+function snapshotKey(ctx: ToolCallContext, plan: ResolvedActionPlan): string {
+  return (
+    snapshotKeyOf(ctx) ??
+    `effect#${stableFingerprint({
+      targetId: plan.targetId,
+      runtimeId: plan.runtimeId,
+      actionId: plan.actionId,
+      place: plan.place,
+      rowKeys: plan.resolvedRowKeys,
+      moveToLane: plan.moveToLane ?? null,
+      choice: plan.choice?.value ?? null,
+    })}`
+  );
+}
+
 /** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
 export function createViewRunActionTool(
   deps: RunActionDeps & { readonly locale?: ToolLocale },
@@ -265,6 +298,10 @@ export function createViewRunActionTool(
   const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({
     now,
   });
+  // For a host that passes no callId: every snapshot key a call's arguments
+  // were shown under, so a discard finds them even when the screen moved
+  // since the prompt and its plan is another (or none).
+  const shownByArgs = new Map<string, Set<string>>();
 
   return {
     name: 'view_run_action',
@@ -292,15 +329,19 @@ export function createViewRunActionTool(
         );
       }
       const { plan } = outcome;
-      const snapshotKey =
-        snapshotKeyOf(ctx) ??
-        stableFingerprint({
-          targetId: plan.targetId,
-          actionId: plan.actionId,
-          place: plan.place,
-        });
+      const key = snapshotKey(ctx, plan);
+      if (snapshotKeyOf(ctx) === undefined) {
+        const argsKey = stableFingerprint(args);
+        const keys = shownByArgs.get(argsKey) ?? new Set<string>();
+        shownByArgs.delete(argsKey);
+        shownByArgs.set(argsKey, keys.add(key));
+        // Bounded like the snapshots: the oldest arguments go first.
+        if (shownByArgs.size > MAX_SHOWN_BY_ARGS) {
+          shownByArgs.delete(shownByArgs.keys().next().value!);
+        }
+      }
       snapshots.set(
-        snapshotKey,
+        key,
         {
           targetId: plan.targetId,
           runtimeId: plan.runtimeId,
@@ -311,11 +352,25 @@ export function createViewRunActionTool(
           ...(plan.moveToLane !== undefined
             ? { moveToLane: plan.moveToLane }
             : {}),
+          ...(plan.choice !== undefined ? { choice: plan.choice.value } : {}),
           shownAt: now(),
         },
         ctx.signal,
       );
       return buildActionConfirmationPrompt(plan, locale);
+    },
+    discardConfirmation: (args, ctx) => {
+      const callKey = snapshotKeyOf(ctx);
+      if (callKey !== undefined) {
+        snapshots.delete(callKey);
+        return;
+      }
+      for (const shown of shownByArgs.get(stableFingerprint(args)) ?? []) {
+        snapshots.delete(shown);
+      }
+      shownByArgs.delete(stableFingerprint(args));
+      const outcome = buildActionPlan(deps, args, new Date(now()));
+      if (outcome.ok) snapshots.delete(snapshotKey(ctx, outcome.plan));
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
@@ -355,15 +410,7 @@ export function createViewRunActionTool(
       }
       const { plan } = outcome;
 
-      const fallbackKey = stableFingerprint({
-        targetId: plan.targetId,
-        actionId: plan.actionId,
-        place: plan.place,
-      });
-      const callKey = snapshotKeyOf(ctx);
-      const frozen =
-        (callKey ? snapshots.take(callKey) : undefined) ??
-        snapshots.take(fallbackKey);
+      const frozen = snapshots.take(snapshotKey(ctx, plan));
 
       if (
         !frozen ||
@@ -373,6 +420,7 @@ export function createViewRunActionTool(
         frozen.actionId !== plan.actionId ||
         frozen.place !== plan.place ||
         frozen.moveToLane !== plan.moveToLane ||
+        frozen.choice !== plan.choice?.value ||
         stableFingerprint(frozen.resolvedRowKeys) !==
           stableFingerprint(plan.resolvedRowKeys)
       ) {

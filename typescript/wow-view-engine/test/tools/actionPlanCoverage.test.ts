@@ -232,8 +232,8 @@ describe('buildActionPlan coverage', () => {
       deps,
       {
         actionId: 'batchShip',
+        // batchShip declares no movesField: it takes no moveToLane.
         rowKeys: ['r1', 303, null],
-        moveToLane: 'PAID',
       },
       NOW,
     );
@@ -241,7 +241,6 @@ describe('buildActionPlan coverage', () => {
     if (bulkFromExplicit.ok) {
       expect(bulkFromExplicit.plan.place).toBe('bulk');
       expect(bulkFromExplicit.plan.resolvedRowKeys).toEqual(['r1', 303]);
-      expect(bulkFromExplicit.plan.moveToLane).toBe('PAID');
       // Detail record not in table rows was merged into rowByKey
       expect(bulkFromExplicit.plan.rowByKey.has('detail-only-99')).toBe(true);
     }
@@ -271,7 +270,7 @@ describe('buildActionPlan coverage', () => {
       hint: expect.any(String),
     });
 
-    // 4. Provider listRowActions when rowKey is NOT loaded -> findProviderDescriptor returns undefined -> declared lookup -> not_found
+    // 4. A rowKey that is NOT loaded -> refused before any action is looked up
     const rowNotLoaded = buildActionPlan(
       deps,
       { actionId: 'inspectOne', place: 'row', rowKeys: ['missing-key'] },
@@ -280,7 +279,7 @@ describe('buildActionPlan coverage', () => {
     expect(rowNotLoaded).toMatchObject({
       ok: false,
       code: 'not_found',
-      message: 'Action "inspectOne" was not found at place "row".',
+      message: 'Row(s) "missing-key" are not currently loaded on screen.',
       hint: expect.any(String),
     });
 

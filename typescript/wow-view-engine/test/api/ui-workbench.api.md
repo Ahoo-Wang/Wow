@@ -8591,6 +8591,13 @@ interface WorkbenchActionDescriptor {
     readonly asksFirst: boolean;
     readonly available: boolean;
     readonly bulkSummary?: WorkbenchBulkActionSummary;
+    readonly choice?: {
+        readonly field: string;
+        readonly options: readonly {
+            readonly value: string | number;
+            readonly label: string;
+        }[];
+    };
     readonly disabledReason: string | null;
     readonly hasForm: boolean;
     readonly id: string;

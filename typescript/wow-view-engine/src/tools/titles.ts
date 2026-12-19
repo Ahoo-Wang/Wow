@@ -365,6 +365,16 @@ export function buildViewActionConfirmationPrompt(
     readonly place: WorkbenchActionPlace;
     readonly rowKeys: readonly (string | number)[];
     readonly moveToLane?: string;
+    /** A declared move's lane: its label and its option's value. */
+    readonly lane?: { readonly value: string | number; readonly label: string };
+    /** A choice action's option. */
+    readonly choice?: {
+      readonly fieldLabel: string;
+      readonly value: string | number;
+      readonly label: string;
+    };
+    /** The question the declared action asks before it runs. */
+    readonly question?: { readonly title: string; readonly body?: string };
     readonly hasForm: boolean;
     readonly tone: 'default' | 'danger';
   },
@@ -373,34 +383,47 @@ export function buildViewActionConfirmationPrompt(
   const lines: ToolConfirmationLine[] = [
     {
       label: isZh ? '操作' : 'Action',
-      value: `${input.label} (${input.actionId})`,
+      value: `${visibleText(input.label)} (${visibleText(input.actionId)})`,
     },
-    { label: isZh ? '视图' : 'View', value: input.definitionId },
+    { label: isZh ? '视图' : 'View', value: visibleText(input.definitionId) },
     {
       label: isZh ? '位置' : 'Placement',
       value: isZh ? ZH_CN_ACTION_PLACES[input.place] : input.place,
     },
   ];
   if (input.rowKeys.length > 0) {
-    const preview = input.rowKeys
-      .slice(0, 5)
-      .map(key => String(key))
-      .join(', ');
+    // Every key, never a preview: the run is on each of them, and their
+    // count is held to the policy's maxBulkCount.
+    const keys = input.rowKeys.map(key => visibleText(String(key))).join(', ');
     lines.push({
       label: isZh ? '记录' : 'Rows',
       value: isZh
-        ? input.rowKeys.length > 5
-          ? `共 ${input.rowKeys.length} 条（${preview} 等）`
-          : `${input.rowKeys.length} 条（${preview}）`
-        : input.rowKeys.length > 5
-          ? `${input.rowKeys.length} rows (${preview}, …)`
-          : `${input.rowKeys.length} (${preview})`,
+        ? `${input.rowKeys.length} 条（${keys}）`
+        : `${input.rowKeys.length} (${keys})`,
+    });
+  }
+  if (input.question !== undefined) {
+    lines.push({
+      label: isZh ? '操作的确认' : 'It asks',
+      value:
+        input.question.body === undefined
+          ? visibleText(input.question.title)
+          : `${visibleText(input.question.title)} ${visibleText(input.question.body)}`,
+    });
+  }
+  if (input.choice !== undefined) {
+    lines.push({
+      label: visibleText(input.choice.fieldLabel),
+      value: `${visibleText(input.choice.label)} (${visibleText(String(input.choice.value))})`,
     });
   }
   if (input.moveToLane !== undefined) {
     lines.push({
       label: isZh ? '目标分栏' : 'Target Lane',
-      value: input.moveToLane,
+      value:
+        input.lane !== undefined
+          ? `${visibleText(input.lane.label)} (${visibleText(String(input.lane.value))})`
+          : visibleText(input.moveToLane),
     });
   }
   if (input.hasForm) {
@@ -411,18 +434,20 @@ export function buildViewActionConfirmationPrompt(
         : 'Opens the action form for input; does not submit automatically.',
     });
   }
+  const label = visibleText(input.label);
+  const view = visibleText(input.definitionId);
   return {
-    title: isZh ? `执行操作：${input.label}` : `Run ${input.label}`,
+    title: isZh ? `执行操作：${label}` : `Run ${label}`,
     lines,
     note: isZh
       ? input.rowKeys.length > 0
-        ? `对 ${input.rowKeys.length} 条记录执行「${input.label}」。`
-        : `在「${input.definitionId}」上执行「${input.label}」。`
+        ? `对 ${input.rowKeys.length} 条记录执行「${label}」。`
+        : `在「${view}」上执行「${label}」。`
       : input.rowKeys.length > 0
-        ? `Run "${input.label}" on ${input.rowKeys.length} record(s).`
-        : `Run "${input.label}" on ${input.definitionId}.`,
+        ? `Run "${label}" on ${input.rowKeys.length} record(s).`
+        : `Run "${label}" on ${view}.`,
     tone: input.tone,
     risk: input.tone === 'danger' ? 'destructive' : 'confirm',
-    allowLabel: input.hasForm ? (isZh ? '打开表单' : 'Open Form') : input.label,
+    allowLabel: input.hasForm ? (isZh ? '打开表单' : 'Open Form') : label,
   };
 }
