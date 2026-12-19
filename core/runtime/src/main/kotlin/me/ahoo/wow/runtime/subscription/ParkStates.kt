@@ -24,7 +24,10 @@ import java.util.PriorityQueue
  *
  * - **parked** from an ordinal ([EntrySource.ordinalOf]): its entries from there on are skipped until the parking is
  *   resolved;
- * - **retrying**: a retry handles the parked entries in the aggregate's lane, and its new entries queue behind it;
+ * - **retrying**: a retry handles the parked entries in the aggregate's lane, and its new entries queue behind it,
+ *   each holding its window slot: the watermark stops at the first of them until the retry ends, so a slow retry stalls
+ *   the partition once `maxInFlight` entries wait behind it, as a slow live entry does ([DEFAULT_HANDLER_TIMEOUT],
+ *   #9782);
  * - **skipping**: a skip resolves the ledger entry; the entries the parking skips stay skipped meanwhile, and a retry
  *   asked for meanwhile starts nothing, so what the skip discards is never handled.
  *
