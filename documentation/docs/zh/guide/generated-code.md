@@ -28,7 +28,7 @@ build/generated/ksp/main/
 
 ## 处理器处理函数 {#processor-handlers}
 
-每个 `@Saga`、`@Projection` 或 `@Reactor` 类得到 `<processor>Handlers(services…)`，以命名参数接收构造函数的服务；以及 `<processor>Handlers(dependencies)`，从宿主的 `Dependencies` 中查找这些服务：`OrderProcessSaga` 得到 `orderProcessSagaHandlers`。两者都构建一次处理器，为每个处理函数返回一个绑定，名为 `<processor>.<function>`，并附上 Saga 的 `@OnRejected` 和 `@OnCommitted` 处理函数。处理器测试把假实现作为服务传入（`orderSummaryProjectionHandlers(summaries = …)`，[测试领域代码](./testing)）；缺少依赖时，错误会指出正在构建的处理器或模型。
+每个 `@Saga`、`@Projection` 或 `@Reactor` 类得到 `<processor>Handlers(services…)`，以命名参数接收构造函数的服务；以及 `<processor>Handlers(dependencies)`，从宿主的 `Dependencies` 中查找这些服务：`OrderProcessSaga` 得到 `orderProcessSagaHandlers`。两者都构建一次处理器，为每个处理函数返回一个绑定，名为 `<processor>.<function>`，并附上 Saga 的 `@OnRejected` 和 `@OnCommitted` 处理函数。处理器用其源码确定的构造函数构建：Kotlin 主构造函数；否则是唯一的 public 构造函数；否则是唯一的非 private 构造函数；有两个 public 构造函数且没有主构造函数的处理器会让构建失败。该构造函数的每个参数都是宿主提供的服务，带默认值的参数也是如此：默认值只服务于自行构造处理器的代码，例如测试。处理器测试把假实现作为服务传入（`orderSummaryProjectionHandlers(summaries = …)`，[测试领域代码](./testing)）；缺少依赖时，错误会指出正在构建的处理器或模型。
 
 ## 查询字段 {#query-fields}
 
