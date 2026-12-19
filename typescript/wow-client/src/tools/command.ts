@@ -23,7 +23,8 @@ import type {
 import { newRequestId } from '../http.js';
 import type { Manifest } from '../manifestTypes.js';
 import { WaitPlan } from '../wait.js';
-import { toToolJsonValue, truncateTextToBudget } from './budget.js';
+import { toToolJsonValue } from './budget.js';
+import { commandSent, confirmationBodyBound } from './confirmationContent.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
   containsRedactedMarker,
@@ -330,6 +331,7 @@ export function createWowCommandTool(
 ): WowTool {
   const now = options?.now ?? Date.now;
   const locale: ToolLocale = options?.locale ?? 'en';
+  const maxBodyBytes = confirmationBodyBound(policy.maxConfirmationBodyBytes);
   const snapshots = new ConfirmationSnapshotStore<CommandConfirmationSnapshot>({
     ttlMs: options?.confirmationTtlMs,
     now,
@@ -369,6 +371,7 @@ export function createWowCommandTool(
         readonly waitName: WaitOptionName;
         readonly preferForm: boolean;
         readonly body: ToolJsonObject;
+        readonly sent: Extract<ReturnType<typeof commandSent>, { ok: true }>;
       }
     | {
         readonly ok: false;
@@ -667,6 +670,18 @@ export function createWowCommandTool(
       };
     }
 
+    const sent = commandSent({
+      fullName: found.fullName,
+      command: found.command,
+      aggregateId,
+      body,
+      client: registry.clientOptionsOf(serviceResolved.endpoint),
+      maxBodyBytes,
+    });
+    if (!sent.ok) {
+      return { ok: false, code: sent.code, message: sent.message };
+    }
+
     return {
       ok: true,
       service: serviceResolved.name,
@@ -682,6 +697,7 @@ export function createWowCommandTool(
       waitName,
       preferForm,
       body,
+      sent,
     };
   };
 
@@ -769,21 +785,44 @@ export function createWowCommandTool(
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? args.summary.trim()
           : undefined;
-      const redactedPreview = truncateTextToBudget(
-        JSON.stringify(redactToolValue(checked.body)),
-        512,
-      );
+      const { resolved, sent } = checked;
+      const openForm = resolvedMode === 'open_form';
       return buildCommandConfirmationPrompt(locale, {
         service: checked.service,
-        command: checked.resolved.fullName,
-        aggregateId: checked.aggregateId,
+        command: resolved.fullName,
+        target:
+          resolved.aggregate === undefined
+            ? resolved.context.name
+            : `${resolved.context.name}.${resolved.aggregate.name}`,
+        targetIsContext: resolved.aggregate === undefined,
+        aggregateId: sent.aggregateId,
         expectedVersion: checked.expectedVersion,
+        ...(openForm ? {} : { endpoint: sent.endpoint }),
         summary,
-        payloadPreview: redactedPreview,
+        payload: openForm ? stableFingerprint(checked.body) : sent.payload,
         waitName: checked.waitName,
-        openForm: resolvedMode === 'open_form',
-        destructive: checked.resolved.destructive,
+        openForm,
+        destructive: resolved.destructive,
       });
+    },
+
+    async discardConfirmation(args, ctx): Promise<void> {
+      if (ctx.callId !== undefined && ctx.callId !== '') {
+        snapshots.delete(snapshotKeyOf(ctx));
+        return;
+      }
+      const checked = await validateAndResolve(args, ctx.signal);
+      if (checked.ok) {
+        snapshots.delete(
+          commandSnapshotKey(
+            ctx,
+            checked.service,
+            checked.resolved.fullName,
+            checked.aggregateId,
+            stableFingerprint(checked.body),
+          ),
+        );
+      }
     },
 
     async execute(args, ctx): Promise<ToolJsonValue> {

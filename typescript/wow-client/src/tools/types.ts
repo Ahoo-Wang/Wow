@@ -103,6 +103,12 @@ export interface WowCommandPolicy {
   readonly defaultWait?: WaitPlan;
   /** Optional host command form opener used when `preferForm` is not `false`. */
   readonly preferFormOpener?: CommandFormOpener;
+  /**
+   * The largest command body, in UTF-8 bytes of its JSON, that the
+   * confirmation shows whole; a larger one is refused (`body_too_large`) and
+   * never sent. Defaults to 16 KiB.
+   */
+  readonly maxConfirmationBodyBytes?: number;
   /** Optional host-side policy precheck run before presenting confirmation. */
   readonly canExecute?: (
     ctx: WowCommandExecutionContext,
@@ -119,6 +125,12 @@ export interface WowRoutePolicy {
   readonly allowedRoutes: readonly string[];
   /** Whether non-`GET` routes are permitted; defaults to `false`. */
   readonly allowWriteMethods?: boolean;
+  /**
+   * The largest request body, in UTF-8 bytes of its JSON, that the
+   * confirmation shows whole; a larger one is refused (`body_too_large`) and
+   * never sent. Defaults to 16 KiB.
+   */
+  readonly maxConfirmationBodyBytes?: number;
 }
 
 /**

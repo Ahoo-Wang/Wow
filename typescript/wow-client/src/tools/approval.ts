@@ -161,6 +161,23 @@ function abortedResult(
   };
 }
 
+/**
+ * Lets `tool` forget the confirmation it captured for a call whose prompt was
+ * not approved. A failure to forget is not the call's outcome, so it is not
+ * thrown: the call is refused either way.
+ */
+async function discardConfirmation<Args extends ToolJsonObject>(
+  tool: WowTool<Args>,
+  args: Args,
+  ctx: ToolCallContext,
+): Promise<void> {
+  try {
+    await tool.discardConfirmation?.(args, ctx);
+  } catch {
+    // The snapshot then lapses at its time to live.
+  }
+}
+
 function extractThrownErrorCode(error: unknown, aborted: boolean): string {
   if (aborted) return 'aborted';
   if (error !== null && typeof error === 'object' && 'code' in error) {
@@ -331,6 +348,7 @@ export async function runWowToolWithApproval<
       prompt = await tool.confirmation(args, ctx);
       currentRisk = resolveToolRisk(tool, prompt);
       if (ctx.signal.aborted) {
+        await discardConfirmation(tool, args, ctx);
         return finishRefused(abortedResult(currentRisk, prompt), 'aborted');
       }
     }
@@ -355,6 +373,7 @@ export async function runWowToolWithApproval<
     }
 
     if (policy.requestApproval === undefined) {
+      await discardConfirmation(tool, args, ctx);
       return finishRefused(
         {
           status: 'refused',
@@ -378,6 +397,9 @@ export async function runWowToolWithApproval<
         ctx,
       }),
     );
+    if (userDecision.outcome !== 'confirmed' || ctx.signal.aborted) {
+      await discardConfirmation(tool, args, ctx);
+    }
     if (ctx.signal.aborted) {
       return finishRefused(abortedResult(currentRisk, prompt), 'aborted');
     }
