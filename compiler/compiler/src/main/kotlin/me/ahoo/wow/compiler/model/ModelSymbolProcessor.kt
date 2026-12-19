@@ -598,9 +598,8 @@ internal class ModelSymbolProcessor(
      * reports them, so that one build names every problem rather than the next build the rest (#9849).
      */
     override fun onError() {
-        if (contexts.unread.isEmpty() && waiting.isEmpty() && !reportUnclaimed() && mode == Mode.GENERATE) {
-            unbound.report(logger)
-        }
+        if (contexts.unread.isNotEmpty() || waiting.isNotEmpty() || reportUnclaimed()) return
+        if (mode == Mode.GENERATE) unbound.report(logger)
     }
 
     /**
