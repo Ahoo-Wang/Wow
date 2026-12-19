@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -31,6 +32,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
@@ -54,6 +56,8 @@ import java.time.Clock
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Runs commands and waits for their chains.
@@ -180,8 +184,19 @@ class WaitCoordinator(
      * for that.
      */
     suspend fun execute(model: AggregateModel<*>, command: Command<*>): CommandResult = withContext(executionContext) {
+        val relay = topicRouter?.takeIf { it.routes(command.ref.type) }?.relayOf(model)
+        val function = commandFunction(model, command)
+        if (relay == null) {
+            val checked = checkPlan(command)
+            if (checked is WaitChain && checked.isCommittedOnly) {
+                return@withContext runCommittedOnly(model, command, function, checked)
+            }
+            var last: CommandResult? = null
+            runChecked(model, command, function, null, null, checked) { last = it }
+            return@withContext checkNotNull(last) { "The wait of ${command.id} ended without a result." }
+        }
         var last: CommandResult? = null
-        run(model, command, null) { last = it }
+        run(model, command, function, relay, null) { last = it }
         checkNotNull(last) { "The wait of ${command.id} ended without a result." }
     }
 
@@ -248,10 +263,10 @@ class WaitCoordinator(
     }
 
     /** Why [command]'s wait plan cannot be followed by this coordinator; null when it can. */
-    internal fun validatePlan(command: Command<*>): String? {
-        val checked = WaitChain.of(command.wait, command.ref.type, directory, options.maxHops, options.unknownContexts)
-        return (checked as? WaitChain.Invalid)?.reason
-    }
+    internal fun validatePlan(command: Command<*>): String? = (checkPlan(command) as? WaitChain.Invalid)?.reason
+
+    private fun checkPlan(command: Command<*>): CheckedPlan =
+        WaitChain.of(command.wait, command.ref.type, directory, options.maxHops, options.unknownContexts)
 
     /** [emit], counting a timeout the wait ends with. */
     private suspend fun observed(command: Command<*>, result: CommandResult, emit: suspend (CommandResult) -> Unit) {
@@ -277,7 +292,6 @@ class WaitCoordinator(
      * command topic, or a peer's), else executed on [model]'s aggregate, routed by [router]. [streamed] is an event
      * stream's, null for any other caller, whose wait runs as before #6817.
      */
-    @Suppress("LongMethod") // One wait from admission to its end, the command topic's branch included.
     private suspend fun run(
         model: AggregateModel<*>?,
         command: Command<*>,
@@ -286,9 +300,29 @@ class WaitCoordinator(
         streamed: StreamedWait?,
         results: suspend (CommandResult) -> Unit,
     ) {
+        val checked = checkPlan(command)
+        if (isDirectCommitted(relay, streamed, checked)) {
+            results(runCommittedOnly(checkNotNull(model), command, function, checked as WaitChain))
+            return
+        }
+        runChecked(model, command, function, relay, streamed, checked, results)
+    }
+
+    private fun isDirectCommitted(relay: CommandRelay?, streamed: StreamedWait?, checked: CheckedPlan): Boolean =
+        relay == null && streamed == null && checked is WaitChain && checked.isCommittedOnly
+
+    @Suppress("LongMethod") // One wait from admission to its end, the command topic's branch included.
+    private suspend fun runChecked(
+        model: AggregateModel<*>?,
+        command: Command<*>,
+        function: FunctionInfo,
+        relay: CommandRelay?,
+        streamed: StreamedWait?,
+        checked: CheckedPlan,
+        results: suspend (CommandResult) -> Unit,
+    ) {
         val emit: suspend (CommandResult) -> Unit = { observed(command, it, results) }
         val context = command.ref.type.context
-        val checked = WaitChain.of(command.wait, command.ref.type, directory, options.maxHops, options.unknownContexts)
         val chain = when (checked) {
             is WaitChain.Invalid -> {
                 observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_INVALID))
@@ -592,8 +626,193 @@ class WaitCoordinator(
     /** Signals [result] to the node that waits on [wait], best effort ([InheritedWaits.signal]). */
     suspend fun signal(wait: WaitContext, result: CommandResult) = inherited.signal(wait, result)
 
+    /**
+     * Fast path for a local non-streamed wait whose only hop is COMMITTED: no subscription ever signals it, so it
+     * reserves a slot in [registry] without a map entry, channel, [Grace], UUID generation, or `select {}` block,
+     * while preserving exact [WaitOptions.maxRegistered], deadline, withdrawal, detached-execution, and observation
+     * semantics.
+     */
+    private suspend fun runCommittedOnly(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        function: FunctionInfo,
+        chain: WaitChain,
+    ): CommandResult {
+        val context = command.ref.type.context
+        if (!registry.tryReserve(options.maxRegistered)) {
+            observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.BUSY))
+            return reachedResult(command, function, Hop.accepted(context), clock.millis()).failed(
+                ResultCodes.BUSY,
+                "The node holds the ${options.maxRegistered} waits it allows at once; the command was not run. " +
+                    "Retry it later.",
+            )
+        }
+        val settlement = try {
+            val timeout = minOf(command.wait.timeout, options.maxTimeout)
+            val deadline = clock.millis() + timeout.inWholeMilliseconds
+            val wait = WaitContext(COMMITTED_WAIT_ID, origin, chain.hops, deadline)
+            settleCommittedOnly(model, command, wait, deadline)
+        } finally {
+            registry.releaseReservation()
+        }
+        if (settlement == null || withdrawn(settlement)) {
+            val hop = Hop.accepted(context)
+            observer.observed(ObservedEvent.WaitTimedOut(command.ref.type, hop.stage))
+            return reachedResult(command, function, hop, clock.millis()).failed(ResultCodes.WAIT_TIMEOUT, timedOut(hop))
+        }
+        return settlement.committed
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Whatever the execution throws is the waiter's, or logged once it has gone.
+    private suspend fun settleCommittedOnly(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        wait: WaitContext,
+        deadline: Long,
+    ): Settlement? {
+        val state = CommittedState()
+        val expiry = deadlines.schedule((deadline - clock.millis()).coerceAtLeast(0)) {
+            state.complete(COMMITTED_TIMED_OUT)
+        }
+        try {
+            val job = executions.launch(currentCoroutineContext().traceContext) {
+                val settlement = try {
+                    if (wait.deadline <= clock.millis()) {
+                        notStarted(model, command)
+                    } else {
+                        router.route(model, command, wait) { executeHere(model, command, wait) }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    if (!state.complete(CommittedFailure(failure))) {
+                        logLateCommittedFailure(command, failure)
+                    }
+                    return@launch
+                } catch (failure: Throwable) {
+                    if (!state.complete(CommittedFailure(failure))) {
+                        throw failure
+                    }
+                    return@launch
+                }
+                if (!state.complete(settlement)) {
+                    logLateCommittedSettlement(command, settlement)
+                }
+            }
+            job.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    state.complete(CommittedFailure(cause))
+                }
+            }
+            return suspendCancellableCoroutine { cont ->
+                state.await(cont) { late -> handleLateCommitted(command, late) }
+            }
+        } finally {
+            expiry.cancel(false)
+        }
+    }
+
+    internal fun handleLateCommitted(command: Command<*>, late: Any) {
+        when (late) {
+            is Settlement -> logLateCommittedSettlement(command, late)
+            is CommittedFailure -> when (val cause = late.cause) {
+                is CancellationException -> Unit
+                is Exception -> logLateCommittedFailure(command, cause)
+                else -> throw cause
+            }
+        }
+    }
+
+    private fun logLateCommittedFailure(command: Command<*>, failure: Exception) {
+        logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after its waiter had gone." }
+    }
+
+    private fun logLateCommittedSettlement(command: Command<*>, settlement: Settlement) {
+        val committed = settlement.committed
+        logger.info {
+            "Command ${command.id} on ${command.ref} settled ${committed.status} after its waiter had gone: " +
+                (committed.error?.toString() ?: "version ${committed.version}")
+        }
+    }
+
+    internal class CommittedFailure(val cause: Throwable)
+
+    /**
+     * Single-use rendezvous between a `COMMITTED`-only execution, its deadline timer, and its waiting continuation.
+     * Guarded by its own uncontended monitor so cancellation, completion, and timeout transitions are atomic.
+     */
+    internal class CommittedState {
+        private var cont: CancellableContinuation<Settlement?>? = null
+        private var result: Any? = null
+        private var closed = false
+
+        fun await(cont: CancellableContinuation<Settlement?>, onLate: (Any) -> Unit) {
+            val immediate = synchronized(this) {
+                if (!cont.isActive) {
+                    closed = true
+                    return@synchronized result.also { result = null }
+                }
+                val existing = result
+                if (existing != null) {
+                    closed = true
+                    result = null
+                    return@synchronized existing
+                }
+                this.cont = cont
+                null
+            }
+            if (immediate == null) {
+                cont.invokeOnCancellation {
+                    synchronized(this) {
+                        if (this.cont === cont) {
+                            this.cont = null
+                            closed = true
+                        }
+                    }
+                }
+                return
+            }
+            if (!cont.isActive) {
+                onLate(immediate)
+                return
+            }
+            resume(cont, immediate)
+        }
+
+        fun complete(outcome: Any): Boolean {
+            val waiter = synchronized(this) {
+                if (closed || result != null) return false
+                val waiting = cont
+                if (waiting == null) {
+                    result = outcome
+                    return true
+                }
+                cont = null
+                closed = true
+                waiting
+            }
+            if (!waiter.isActive) {
+                return false
+            }
+            resume(waiter, outcome)
+            return outcome === COMMITTED_TIMED_OUT ||
+                outcome is CommittedFailure && outcome.cause is CancellationException ||
+                !waiter.isCancelled
+        }
+
+        private fun resume(cont: CancellableContinuation<Settlement?>, outcome: Any) {
+            when (outcome) {
+                COMMITTED_TIMED_OUT -> cont.resume(null)
+                is CommittedFailure -> cont.resumeWithException(outcome.cause)
+                is Settlement -> cont.resume(outcome)
+            }
+        }
+    }
+
     private companion object {
         val logger = KotlinLogging.logger {}
+        const val COMMITTED_WAIT_ID = "committed"
+        val COMMITTED_TIMED_OUT = Any()
     }
 }
 

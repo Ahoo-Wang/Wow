@@ -205,4 +205,13 @@ class WaitChainTest {
             Hop.committed(),
         ).assert().contains("at most 4 hops")
     }
+
+    @Test
+    fun `explicit COMMITTED hop matches its own context and rejects another context or zero maxHops`() {
+        val own = check(Hop.committed("shop")) as WaitChain
+        own.isCommittedOnly.assert().isTrue()
+        own.hops.assert().containsExactly(Hop.committed("shop"))
+        reason(Hop.committed("payment")).assert().contains("is not of the command's context shop")
+        (WaitChain.of(WaitPlan.COMMITTED, ORDER, directory, 0) is WaitChain.Invalid).assert().isTrue()
+    }
 }

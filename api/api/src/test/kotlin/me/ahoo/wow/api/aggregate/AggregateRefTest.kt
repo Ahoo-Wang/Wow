@@ -49,4 +49,41 @@ class AggregateRefTest {
         account.ref("default", "account-000001").hashCode()
             .assert().isEqualTo(account.ref("default", "account-000001").hashCode())
     }
+
+    @Test
+    fun `AggregateType and AggregateRef equals honor identity, hash mismatches, and hash collisions`() {
+        // "Aa" and "BB" share the exact Java String hashCode (2112).
+        val t1 = AggregateType("Aa", "Aa")
+        val t1Copy = AggregateType("Aa", "Aa")
+        val tDiffNameSameHash = AggregateType("Aa", "BB")
+        val tDiffCtxSameHash = AggregateType("BB", "Aa")
+        val tDiffHash = AggregateType("shop", "cart")
+
+        (t1 == t1).assert().isTrue()
+        (t1 == t1Copy).assert().isTrue()
+        t1.equals("not-a-type").assert().isFalse()
+        (t1 == tDiffHash).assert().isFalse()
+        t1.hashCode().assert().isEqualTo(tDiffNameSameHash.hashCode())
+        (t1 == tDiffNameSameHash).assert().isFalse()
+        t1.hashCode().assert().isEqualTo(tDiffCtxSameHash.hashCode())
+        (t1 == tDiffCtxSameHash).assert().isFalse()
+
+        val r1 = t1.ref("Aa", "Aa")
+        val r1Copy = t1Copy.ref("Aa", "Aa")
+        val rDiffIdSameHash = t1.ref("Aa", "BB")
+        val rDiffTenantSameHash = t1.ref("BB", "Aa")
+        val rDiffTypeSameHash = tDiffNameSameHash.ref("Aa", "Aa")
+        val rDiffHash = tDiffHash.ref("t", "other")
+
+        (r1 == r1).assert().isTrue()
+        (r1 == r1Copy).assert().isTrue()
+        r1.equals("not-a-ref").assert().isFalse()
+        (r1 == rDiffHash).assert().isFalse()
+        r1.hashCode().assert().isEqualTo(rDiffIdSameHash.hashCode())
+        (r1 == rDiffIdSameHash).assert().isFalse()
+        r1.hashCode().assert().isEqualTo(rDiffTenantSameHash.hashCode())
+        (r1 == rDiffTenantSameHash).assert().isFalse()
+        r1.hashCode().assert().isEqualTo(rDiffTypeSameHash.hashCode())
+        (r1 == rDiffTypeSameHash).assert().isFalse()
+    }
 }
