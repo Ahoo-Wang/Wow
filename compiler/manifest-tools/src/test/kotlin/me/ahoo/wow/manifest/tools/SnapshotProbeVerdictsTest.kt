@@ -44,6 +44,19 @@ class PvUnsetLevel(val id: String = "") {
     fun level(): Int = level
 }
 
+/** A level whose getter fails until it is set, beside a count its setter writes, which a snapshot carries. */
+class PvShownLevel(val id: String = "") {
+    var shown: Int = 0
+    private var level: Int = 0
+        get() = if (field == 0) error("read before it is set") else field
+        set(value) {
+            field = value
+            shown = value
+        }
+
+    fun level(): Int = level
+}
+
 sealed class PvShape {
     class Dot : PvShape()
 }
@@ -146,6 +159,20 @@ class SnapshotProbeVerdictsTest {
 
         UnheldStateMembers.problems("s", PvTwice::class.java, WrittenModels()).map { it.name to it.why.name }
             .assert().containsExactly("x" to "UNREAD")
+    }
+
+    @Test
+    fun `a snapshot that changed, whose value read back fails other than as an unset lateinit, decides nothing`() {
+        StateSnapshotProbe.roundTrips(slotOf(PvShownLevel::class.java, "level")).assert().isNull()
+    }
+
+    @Test
+    fun `a URL or a calendar is equal to no value of another class`() {
+        val url = java.net.URI.create("https://example.com/a").toURL()
+        val calendar = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC"))
+
+        StateSnapshotProbe.valuesEqual(url, "https://example.com/a").assert().isFalse()
+        StateSnapshotProbe.valuesEqual(calendar, calendar.timeInMillis).assert().isFalse()
     }
 
     @Test

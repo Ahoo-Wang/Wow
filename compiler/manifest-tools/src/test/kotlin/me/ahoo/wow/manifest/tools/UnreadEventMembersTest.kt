@@ -83,6 +83,14 @@ class UnreadEventMembersTest {
     }
 
     @Test
+    fun `an any-getter is a member's by the member's name, a property's of it, or its getter's`() {
+        isAnyGetterOf("tags", "tags", emptySet()).assert().isTrue()
+        isAnyGetterOf("labels", "tags", setOf("labels")).assert().isTrue()
+        isAnyGetterOf("getTags", "tags", emptySet()).assert().isTrue()
+        isAnyGetterOf("other", "tags", setOf("labels")).assert().isFalse()
+    }
+
+    @Test
     fun `the refusal names the member and the way out`() {
         val failure = assertThrows<IllegalStateException> { complete(EvPriceChanged::class.java) }
 
