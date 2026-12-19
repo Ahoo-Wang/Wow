@@ -412,7 +412,7 @@ A run whose stores differ from those the checkpoints name is refused, writing no
 
 Any copy that keeps the collections' UUIDs and the `@target` record, such as a file-system snapshot of either store, is the same store to the checkpoints: give each environment its own checkpoint.
 
-Checkpoints an earlier version wrote name no stores: the first run adopts them as made against its own stores, prints a `WARNING`, and records them. An earlier version of the tool then refuses the checkpoints, since it reads them strictly.
+Checkpoints an earlier version wrote name no stores: the first run adopts them as made against its own stores, prints a `WARNING`, and records them. Where the target's checkpoint collection does not exist and the tool may not create it (`target.ddl` `validate` or `none`, the checkpoints in a file), such a resume goes on unchecked with a `WARNING` naming the collection, and records nothing until it exists; a new run there is refused, naming it. An earlier version of the tool then refuses the checkpoints, since it reads them strictly.
 
 ### One run of each kind at a time
 
