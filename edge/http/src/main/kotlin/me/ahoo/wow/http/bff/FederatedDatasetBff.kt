@@ -32,6 +32,7 @@ import kotlinx.coroutines.reactor.asFlux
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.http.EntityTags
@@ -54,6 +55,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.web.reactive.function.client.WebClientResponseException
 import org.springframework.web.reactive.function.server.RequestPredicate
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -231,9 +233,15 @@ private class FederatedDatasetBffHandler(
                 }
             }.awaitAll()
         }
-        val merged = mergeFirstWin(perUpstream)
-        val payload = HttpJson.write(mapOf("datasets" to merged))
-        tagged(request, payload)
+        val refusals = perUpstream.mapNotNull { (_, listing) -> listing as? Listing.Refused }
+        if (refusals.isNotEmpty() && perUpstream.none { (_, listing) -> listing is Listing.Listed }) {
+            refusal(refusals)
+        } else {
+            val listed = perUpstream.map { (name, listing) -> name to (listing as? Listing.Listed)?.entries }
+            val merged = mergeFirstWin(listed)
+            val payload = HttpJson.write(mapOf("datasets" to merged))
+            tagged(request, payload)
+        }
     } catch (problem: ProblemException) {
         problem.problem.respond()
     }
@@ -384,17 +392,79 @@ private class FederatedDatasetBffHandler(
         return URI.create(target)
     }
 
+    /**
+     * One upstream's directory: [block]'s entries, or the caller [Listing.Refused] by it (401 or 403), or
+     * [Listing.Degraded] by any other failure (#9800): a refusal is the caller's, which every upstream may share, and
+     * only a transport failure or an upstream's own error says nothing of the caller.
+     */
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runCatchingUpstream(
         upstream: String,
         block: suspend () -> List<BffDatasetEntry>,
-    ): List<BffDatasetEntry>? = try {
-        block()
+    ): Listing = try {
+        Listing.Listed(block())
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        logger.warn(failure) { "Dataset BFF degraded: upstream '$upstream' failed during directory listing." }
-        null
+        refusalOf(failure) ?: Listing.Degraded.also {
+            logger.warn(failure) { "Dataset BFF degraded: upstream '$upstream' failed during directory listing." }
+        }
+    }
+
+    /**
+     * The refusal [failure] is, a 401 or 403 of the upstream, with its body when it is a problem (`application/problem+json`,
+     * read within the client's bound on a body), and its `WWW-Authenticate`; null for any other failure.
+     */
+    private fun refusalOf(failure: Exception): Listing.Refused? = when {
+        failure is WebClientResponseException && failure.statusCode.value() in REFUSALS -> Listing.Refused(
+            status = failure.statusCode.value(),
+            problem = failure.responseBodyAsByteArray.takeIf {
+                failure.headers.contentType?.isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON) == true
+            },
+            authenticate = failure.headers.getFirst(HttpHeaders.WWW_AUTHENTICATE),
+        )
+
+        failure is WowProblemException && failure.status in REFUSALS ->
+            Listing.Refused(status = failure.status, problem = null, authenticate = null)
+
+        else -> null
+    }
+
+    /**
+     * The answer of a directory every upstream that answered refused (#9800): 403 when one forbade the caller, else 401;
+     * the first such upstream's problem relayed when it sent one, else the BFF's own; for 401 its `WWW-Authenticate`.
+     * It carries no `ETag`, so nothing answers a later call from it.
+     */
+    private suspend fun refusal(refusals: List<Listing.Refused>): ServerResponse {
+        val status = if (refusals.any { it.status == HttpStatus.FORBIDDEN.value() }) {
+            HttpStatus.FORBIDDEN.value()
+        } else {
+            HttpStatus.UNAUTHORIZED.value()
+        }
+        val first = refusals.first { it.status == status }
+        // The BFF's own problem answers at the status its code has here, as every problem of this host does.
+        val own = first.problem?.let { null } ?: if (status == HttpStatus.FORBIDDEN.value()) {
+            statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, "Every dataset upstream forbade the caller.")
+        } else {
+            statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "No dataset upstream authenticated the caller.")
+        }
+        val body = first.problem ?: checkNotNull(own).body()
+        return ServerResponse.status(own?.status ?: status)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .headers { headers ->
+                first.authenticate?.takeIf { status == HttpStatus.UNAUTHORIZED.value() }
+                    ?.let { headers.set(HttpHeaders.WWW_AUTHENTICATE, it) }
+            }
+            .bodyValueAndAwait(body)
+    }
+
+    /** What one upstream's directory call came to. */
+    private sealed interface Listing {
+        class Listed(val entries: List<BffDatasetEntry>) : Listing
+
+        class Refused(val status: Int, val problem: ByteArray?, val authenticate: String?) : Listing
+
+        data object Degraded : Listing
     }
 
     private fun hasBody(method: HttpMethod): Boolean =
@@ -521,6 +591,9 @@ private const val HEX_RADIX = 16
 private const val HEX_SHIFT = 4
 private const val PERCENT_ESCAPE_LENGTH = 3
 private const val MAX_CAUSE_DEPTH = 16
+
+/** The statuses of an upstream that refused the caller: the caller's, not the upstream's failure (#9800). */
+private val REFUSALS = setOf(401, 403)
 private const val STREAM_BUFFER_CHUNKS = 16
 private val HOP_BY_HOP_REQUEST = setOf(
     "host",
