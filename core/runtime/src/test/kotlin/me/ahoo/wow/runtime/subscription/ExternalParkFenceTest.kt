@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -141,14 +142,16 @@ class ExternalParkFenceTest {
         eventually { 3 in handled.versionsOf("x") }
     }
 
-    @Test
-    fun `#9781 a parking written after a skip resolved the one before stays parked though the skip ends during its read`():
-        Unit = runBlocking {
+    /**
+     * x parked; an operator's skip resolves the parking in the ledger, and before it ends in its worker a new failure
+     * parks x anew as [anew] makes it of the one resolved (scheduled, so the scan leaves it), which its writer reads back
+     * under a mark; the skip ends while that read is open. The new parking holds x's later entries back.
+     */
+    private suspend fun CoroutineScope.parkedAfterSkip(anew: (ParkedAggregate) -> ParkedAggregate) {
         repeat(2) { appender.append("x") }
         runtime.start(setOf(0))
         eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
         val first = inner.parked(ID, cart("x"))!!
-        // The skip has resolved x's parking in the ledger, and not yet ended in its worker.
         val resolved = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Unit>()
         afterResolve = {
@@ -157,9 +160,7 @@ class ExternalParkFenceTest {
         }
         val skip = async { runtime.skip(NAME, cart("x")) }
         resolved.await()
-        // A new failure parks x anew (scheduled, so the scan leaves it), and its writer reads it back under a mark;
-        // the skip ends while that read is open.
-        inner.park(first.copyWith(failedAt = first.failedAt + 1, nextAttemptAt = Long.MAX_VALUE)).assert().isTrue()
+        inner.park(anew(first).copyWith(nextAttemptAt = Long.MAX_VALUE)).assert().isTrue()
         afterRead = {
             gate.complete(Unit)
             skip.await().assert().isTrue()
@@ -173,6 +174,20 @@ class ExternalParkFenceTest {
         delay(200)
         handled.versionsOf("x").assert().doesNotContain(3)
     }
+
+    @Test
+    fun `#9781 a parking written after a skip resolved the one before stays parked though the skip ends during its read`():
+        Unit = runBlocking { parkedAfterSkip { it.copyWith(failedAt = it.failedAt + 1) } }
+
+    @Test
+    fun `#9781 a later parking by a node whose clock is behind stays parked though the skip ends during its read`():
+        Unit = runBlocking {
+        parkedAfterSkip { it.copyWith(failedAt = it.failedAt - 1, fromVersion = it.fromVersion + 1) }
+    }
+
+    @Test
+    fun `#9781 a later parking in the same millisecond stays parked though the skip ends during its read`(): Unit =
+        runBlocking { parkedAfterSkip { it.copyWith(fromVersion = it.fromVersion + 1) } }
 
     @Test
     fun `#9781 a skip between the deriving park's read and its park leaves the aggregate unparked`(): Unit = runBlocking {

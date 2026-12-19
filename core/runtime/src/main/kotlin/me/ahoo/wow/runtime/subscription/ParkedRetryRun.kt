@@ -134,7 +134,7 @@ internal class ParkedRetryRun(
             return null
         }
         val signaled = synchronized(lock) {
-            parking.resolved(ref, parked.failedAt)
+            parking.resolved(ref, parked)
             retried?.let {
                 parking.retried(ref, it.ordinal, it.sequence)
                 rememberRetried(ref, it.ordinal)

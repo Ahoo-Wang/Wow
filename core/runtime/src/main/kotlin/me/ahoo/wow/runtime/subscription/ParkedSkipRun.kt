@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 
 /**
  * The skips of parked aggregates in their lanes for a [SubscriptionWorker] of [subscription] in [partition]
@@ -39,18 +40,17 @@ internal class ParkedSkipRun(
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of skip; the aggregate stays parked.
     internal suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
         var resolved = false
-        var resolvedAt: Long? = null
+        var removed: ParkedAggregate? = null
         val outcome = try {
-            val removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
+            removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
             // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked.
             resolved = removed != null || ledger.parked(subscription.id, ref) == null
-            resolvedAt = removed?.failedAt
             Result.success(removed != null)
         } catch (failure: Exception) {
             Result.failure(failure)
         } finally {
             // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
-            synchronized(lock) { parking.skipped(ref, resolved, resolvedAt) }
+            synchronized(lock) { parking.skipped(ref, resolved, removed) }
         }
         val cancelled = outcome.exceptionOrNull() as? CancellationException
         when {

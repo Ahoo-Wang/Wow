@@ -46,10 +46,10 @@ internal class ParkStates(
     ordinalOf: (ParkedAggregate) -> Long,
     watermark: Long = 0L,
     /**
-     * Told of each aggregate whose parking is resolved here, with that parking's failure time when this worker resolved
-     * it in the ledger (null when unknown), under the worker's monitor ([ResolutionMarks]).
+     * Told of each aggregate whose parking is resolved here, with that parking as this worker resolved it in the ledger
+     * (null when unknown), under the worker's monitor ([ResolutionMarks]).
      */
-    private val resolvedHere: (AggregateRef, Long?) -> Unit = { _, _ -> },
+    private val resolvedHere: (AggregateRef, ParkedAggregate?) -> Unit = { _, _ -> },
 ) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
@@ -293,13 +293,10 @@ internal class ParkStates(
         }
     }
 
-    /**
-     * [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it, the parking of [failedAt] when
-     * known.
-     */
-    fun resolved(ref: AggregateRef, failedAt: Long? = null) {
+    /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it, [parking] when known. */
+    fun resolved(ref: AggregateRef, parking: ParkedAggregate? = null) {
         states.remove(ref)
-        resolvedHere(ref, failedAt)
+        resolvedHere(ref, parking)
     }
 
     /**
@@ -318,11 +315,11 @@ internal class ParkStates(
      * Ends the skip of [ref] ([skipping]): the aggregate is no longer parked when its ledger entry was [resolved], and
      * is parked as it was when the ledger write failed. Only one skip of it runs at a time, so the skip is this one.
      */
-    fun skipped(ref: AggregateRef, resolved: Boolean, failedAt: Long? = null) {
+    fun skipped(ref: AggregateRef, resolved: Boolean, parking: ParkedAggregate? = null) {
         val parked = (states[ref] as? State.Skipping ?: return).parked
         if (resolved || parked == null) {
             states.remove(ref)
-            resolvedHere(ref, failedAt)
+            resolvedHere(ref, parking)
         } else {
             states[ref] = parked
         }
