@@ -36,6 +36,8 @@ import kotlin.reflect.KClass
  * lists, its `properties` and its `required` alike, through the parts it holds of its own (an unwrapped member of an
  * unwrapped type, whose names Jackson reads with both prefixes). The Jackson module's provider, which this one is
  * asked ahead of, renames the properties only, so a prefixed member's type required names Jackson never writes (#7405).
+ * The parts of fields follow the class file's order, then those of methods their property names, never the order
+ * reflection lists methods in (#9841).
  *
  * The class's own definition is created past that provider ([general]'s, the providers up to it skipped), as the
  * provider creates it, so it is not asked for the class again.
@@ -58,7 +60,11 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
         type ?: return null
         checkNoCyclicBundles(type.erasedType)
         val resolved = context.typeContext.resolveWithMembers(type)
-        val unwrapped = (resolved.memberFields.asList() + resolved.memberMethods.asList()).mapNotNull { member ->
+        // Fields in the class file's order; methods by property name, then by name: the JVM lists a class's methods in
+        // the order their names were first loaded, by any class, which would change the Manifest with what the build
+        // loaded before (#9841).
+        val methods = resolved.memberMethods.sortedWith(compareBy({ propertyOf(it) }, { it.name }))
+        val unwrapped = (resolved.memberFields.asList() + methods).mapNotNull { member ->
             unwrappedOf(member)?.let { member to it }
         }
         if (unwrapped.isEmpty()) {

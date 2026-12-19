@@ -67,6 +67,28 @@ data class PrefixClash(val a: String, val xa: String)
 /** A state that writes them with that prefix: `xa` of `a`, `xxa` of `xa`. */
 data class ClashingPrefix(val sku: String, @get:JsonUnwrapped(prefix = "x") val clash: PrefixClash)
 
+data class UoAlphaPart(val alphaField: String)
+
+data class UoZuluPart(val zuluField: String)
+
+/** A state that declares its unwrapped members zulu first. */
+data class UoZuluFirst(@get:JsonUnwrapped val uoZulu: UoZuluPart, @get:JsonUnwrapped val uoAlpha: UoAlphaPart)
+
+/** The same members, alpha first: the JVM lists both classes' getters in the order of the first one loaded. */
+data class UoAlphaFirst(@get:JsonUnwrapped val uoAlpha: UoAlphaPart, @get:JsonUnwrapped val uoZulu: UoZuluPart)
+
+/** Marked on its fields, zulu first: a field keeps its place in the class file. */
+data class UoFieldsZuluFirst(@field:JsonUnwrapped val uoZulu: UoZuluPart, @field:JsonUnwrapped val uoAlpha: UoAlphaPart)
+
+/** Declared mike (getter), zulu (field), alpha (getter): the field's part first, then the getters' by name. */
+data class UoMixed(
+    @get:JsonUnwrapped val uoMike: UoMikePart,
+    @field:JsonUnwrapped val uoZulu: UoZuluPart,
+    @get:JsonUnwrapped val uoAlpha: UoAlphaPart,
+)
+
+data class UoMikePart(val mikeField: String)
+
 /**
  * An unwrapped member's type lists its properties in an `allOf` part, named as Jackson writes them: with the member's
  * prefix and suffix, its `required` names as well as its `properties` (#7405), at every depth.
@@ -167,5 +189,29 @@ class UnwrappedMembersTest {
         written.assert().containsExactlyInAnyOrder("sku", "xa", "xxa")
         declared(schema).assert().containsExactlyInAnyOrderElementsOf(written)
         required(schema).assert().containsExactlyInAnyOrderElementsOf(written)
+    }
+
+    @Test
+    fun `lists unwrapped fields' parts as declared and getters' by property name, whatever the JVM's order (#9841)`() {
+        // UoZuluFirst is loaded first: its constant pool fixes the order of the getters' names for both, zulu first.
+        val orders = listOf(
+            UoZuluFirst::class.java,
+            UoAlphaFirst::class.java,
+            UoFieldsZuluFirst::class.java,
+            UoMixed::class.java,
+        ).associate { type ->
+            type.simpleName to (schemaOf(type)["allOf"] as List<*>).map { declared(it as Map<*, *>) }
+                .filter { it.isNotEmpty() }
+        }
+        val alpha = setOf("alphaField")
+        val zulu = setOf("zuluField")
+        orders.assert().isEqualTo(
+            mapOf(
+                "UoZuluFirst" to listOf(alpha, zulu),
+                "UoAlphaFirst" to listOf(alpha, zulu),
+                "UoFieldsZuluFirst" to listOf(zulu, alpha),
+                "UoMixed" to listOf(zulu, alpha, setOf("mikeField")),
+            ),
+        )
     }
 }
