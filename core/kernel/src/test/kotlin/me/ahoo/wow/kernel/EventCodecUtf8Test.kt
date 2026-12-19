@@ -118,6 +118,11 @@ class EventCodecUtf8Test {
             access = null,
         )
         codec.accessAfter(model, unstampedStream, stateText).assert().isEqualTo(mapOf("tag" to "ops"))
+        // Cached decodeTree and stateSchemaFingerprint remain consistent across repeated calls.
+        val tree = codec.stateTree(NoteAdded("cached", BigDecimal("3.25")))
+        codec.decodeTree(tree, NoteAdded::class.java).assert().isEqualTo(NoteAdded("cached", BigDecimal("3.25")))
+        codec.decodeTree(tree, NoteAdded::class.java).assert().isEqualTo(NoteAdded("cached", BigDecimal("3.25")))
+        codec.stateSchemaFingerprint(model).assert().isEqualTo(codec.stateSchemaFingerprint(model))
     }
 
     @Test

@@ -14,6 +14,7 @@
 package me.ahoo.wow.http.command
 
 import io.netty.buffer.ByteBuf
+import io.netty.buffer.ByteBufOutputStream
 import io.netty.buffer.Unpooled
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpResponseStatus
@@ -142,7 +143,7 @@ class FastCommandHandler(
 
     private val postRoutes: Map<String, Map<String, AggregateBucket>>
     private val deleteRoutes: Map<String, Map<String, AggregateBucket>>
-    private val knownWowIndex: Map<String, Int>
+    private val knownWowIndex: Map<CharSequence, Int>
 
     private val effectiveDirectCaller: ((NettyHttpHeaders) -> Caller?)? = when {
         directCaller != null -> directCaller
@@ -489,13 +490,14 @@ class FastCommandHandler(
             return problemResponse(statuses.problemOf(result, ifMatch))
         }
         val status = if (result.hop.stage == Stage.ACCEPTED) HttpResponseStatus.ACCEPTED else HttpResponseStatus.OK
-        return PreparedResponse(status, APPLICATION_JSON, HttpJson.write(result), retryAfterSeconds = null)
+        return PreparedResponse(status, APPLICATION_JSON, bytes = null, result = result, retryAfterSeconds = null)
     }
 
     private fun problemResponse(problem: Problem): PreparedResponse = PreparedResponse(
         status = HttpResponseStatus.valueOf(problem.status),
         contentType = APPLICATION_PROBLEM_JSON,
         bytes = problem.body(),
+        result = null,
         retryAfterSeconds = problem.retryAfterHeader,
     )
 
@@ -503,15 +505,43 @@ class FastCommandHandler(
         sendPrepared(response, problemResponse(problem))
 
     private fun sendPrepared(response: HttpServerResponse, prepared: PreparedResponse): Mono<Void> {
+        val result = prepared.result ?: return sendBuffer(response, prepared, Unpooled.wrappedBuffer(checkNotNull(prepared.bytes)))
+        return Mono.defer { sendResult(response, prepared, result) }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Unserializable result payloads degrade to a Problem response.
+    private fun sendResult(
+        response: HttpServerResponse,
+        prepared: PreparedResponse,
+        result: CommandResult,
+    ): Mono<Void> {
+        val buf = response.alloc()?.buffer(INITIAL_RESPONSE_CAPACITY) ?: Unpooled.buffer(INITIAL_RESPONSE_CAPACITY)
+        try {
+            HttpJson.writeCommandResult(result, ByteBufOutputStream(buf))
+        } catch (failure: Exception) {
+            if (buf.refCnt() > 0) buf.release()
+            return sendProblem(response, problems.problemOf(failure))
+        } catch (error: Throwable) {
+            if (buf.refCnt() > 0) buf.release()
+            throw error
+        }
+        return sendBuffer(response, prepared, buf)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Release pooled buffer if sendObject throws synchronously.
+    private fun sendBuffer(response: HttpServerResponse, prepared: PreparedResponse, buf: ByteBuf): Mono<Void> = try {
         response.status(prepared.status)
         val headers = response.responseHeaders()
         headers.set(HttpHeaderNames.CONTENT_TYPE, prepared.contentType)
-        headers.setInt(HttpHeaderNames.CONTENT_LENGTH, prepared.bytes.size)
+        headers.setInt(HttpHeaderNames.CONTENT_LENGTH, buf.readableBytes())
         if (prepared.retryAfterSeconds != null) {
             headers.set(HttpHeaderNames.RETRY_AFTER, prepared.retryAfterSeconds.toString())
         }
         applySecurityHeaders(headers)
-        return response.sendObject(Unpooled.wrappedBuffer(prepared.bytes)).then()
+        response.sendObject(buf).then()
+    } catch (error: Throwable) {
+        if (buf.refCnt() > 0) buf.release()
+        throw error
     }
 
     private fun rematch(request: HttpServerRequest): RouteMatch? {
@@ -571,7 +601,7 @@ class FastCommandHandler(
     }
 
     private fun checkWowHeader(headers: NettyHttpHeaders, name: CharSequence, seenMask: Long): Long {
-        val idx = knownWowIndex[name.toString()] ?: return REJECTED_MASK
+        val idx = knownWowIndex[name] ?: return REJECTED_MASK
         if (idx < 0) return seenMask
         if (idx < Long.SIZE_BITS - 1) {
             val bit = 1L shl idx
@@ -587,7 +617,8 @@ class FastCommandHandler(
     private class PreparedResponse(
         val status: HttpResponseStatus,
         val contentType: AsciiString,
-        val bytes: ByteArray,
+        val bytes: ByteArray?,
+        val result: CommandResult?,
         val retryAfterSeconds: Long?,
     ) : ExecutionOutcome
 
@@ -633,6 +664,7 @@ class FastCommandHandler(
         private const val SCOPE_HEADER_INDEX = -1
         private const val REJECTED_MASK = -1L
         private const val INITIAL_MULTI_CHUNK_CAPACITY = 256
+        private const val INITIAL_RESPONSE_CAPACITY = 256
         private const val TRACESTATE = "tracestate"
         private const val BAGGAGE = "baggage"
 
@@ -708,9 +740,9 @@ class FastCommandHandler(
             return value != 0L
         }
 
-        private fun buildKnownWowIndex(options: WowHttpOptions): Map<String, Int> {
+        private fun buildKnownWowIndex(options: WowHttpOptions): Map<CharSequence, Int> {
             val known = PublicRequests.knownHeaders(options.requestFacts + options.requestIdHeaders)
-            val map = TreeMap<String, Int>(String.CASE_INSENSITIVE_ORDER)
+            val map = TreeMap<CharSequence, Int>(CHAR_SEQUENCE_CASE_INSENSITIVE)
             var nextBit = 0
             for (header in known) {
                 if (!header.startsWith(PublicRequests.PREFIX, ignoreCase = true)) continue
@@ -722,6 +754,15 @@ class FastCommandHandler(
                 }
             }
             return map
+        }
+
+        private val CHAR_SEQUENCE_CASE_INSENSITIVE = Comparator<CharSequence> { a, b ->
+            val min = minOf(a.length, b.length)
+            for (i in 0 until min) {
+                val diff = a[i].lowercaseChar().code - b[i].lowercaseChar().code
+                if (diff != 0) return@Comparator diff
+            }
+            a.length - b.length
         }
 
         private fun isDisallowedUriChar(ch: Char): Boolean = when (ch) {
@@ -969,11 +1010,11 @@ class FastCommandHandler(
                     onFailure(DataBufferLimitException("Exceeded limit on max bytes to buffer : $maxInMemorySize"))
                     return
                 }
-                val chunk = ByteArray(readable)
-                buf.getBytes(buf.readerIndex(), chunk)
                 val first = single
                 val existingStream = stream
                 if (first == null && existingStream == null) {
+                    val chunk = ByteArray(readable)
+                    buf.getBytes(buf.readerIndex(), chunk)
                     single = chunk
                 } else {
                     val out = existingStream ?: ByteArrayOutputStream(
@@ -983,7 +1024,7 @@ class FastCommandHandler(
                         single = null
                         stream = it
                     }
-                    out.write(chunk)
+                    buf.getBytes(buf.readerIndex(), out, readable)
                 }
             }
 
