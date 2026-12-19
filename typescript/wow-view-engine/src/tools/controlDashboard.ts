@@ -19,6 +19,7 @@ import type {
   TextWords,
 } from '../model/index.js';
 import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
+import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
 import { handleDraftEdit } from './controlDashboardDraft.js';
 import {
   buildDashboardControlSchema,
@@ -44,6 +45,8 @@ export interface ControlDashboardDeps {
   readonly allowDraftEdit: boolean;
   readonly allowSaveAsPersonal?: boolean;
   readonly textWords?: TextWords;
+  /** Where a URL the model writes into a panel may lead; in-app only when absent. */
+  readonly contentUrls?: ContentUrlRule;
 }
 
 function draftEditForbiddenError(
@@ -409,7 +412,12 @@ export function createDashboardControlTool(
           binding.engine,
         );
         return resolveJsonText(
-          handleDraftEdit(binding, action, args),
+          handleDraftEdit(
+            binding,
+            action,
+            args,
+            deps.contentUrls ?? IN_APP_ONLY,
+          ),
           resolver,
         );
       }

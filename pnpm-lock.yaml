@@ -186,6 +186,9 @@ catalogs:
     lucide-react:
       specifier: ^1.91.0
       version: 1.91.0
+    mdast-util-from-markdown:
+      specifier: 2.1.0
+      version: 2.1.0
     medium-zoom:
       specifier: ^1.1.2
       version: 1.1.2
@@ -1291,6 +1294,9 @@ importers:
       echarts:
         specifier: 'catalog:'
         version: 6.1.0
+      mdast-util-from-markdown:
+        specifier: 'catalog:'
+        version: 2.1.0
       react-day-picker:
         specifier: 'catalog:'
         version: 10.0.2(@types/react@19.3.3)(react@19.3.1)

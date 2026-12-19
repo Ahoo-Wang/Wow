@@ -628,6 +628,15 @@ export interface CreateViewEngineToolsOptions {
    * note and warning.
    */
   readonly onExportCsv?: ExportCsvHandler;
+  /**
+   * Origins (`https://host[:port]`) an absolute URL the model writes into a
+   * dashboard panel may lead to: an image's `src` or `href`, a link's
+   * `href`, a page click's `url`, a link or image inside markdown. Left out
+   * or empty, the model may write only paths inside the application and
+   * `#fragments`. An entry that is not an http or https origin (a path, a
+   * query, credentials, another scheme) throws when the tools are created.
+   */
+  readonly allowedContentOrigins?: readonly string[];
 }
 
 /** Options configuring {@link createViewToolRegistry}. */

@@ -164,6 +164,22 @@ describe('a page destination’s URL', () => {
       'https://example.com/a',
     );
   });
+
+  it('opens nothing whose dot segments a value makes resolve to a path starting with "//"', () => {
+    // A router that keeps a path as it is would read "//host" as a host.
+    expect(fillUrl('/{{a}}//evil.example', { a: '.' })).toBeNull();
+    expect(fillUrl('/x/{{a}}/..//evil.example', { a: '..' })).toBeNull();
+    expect(fillUrl('/{{a}}/{{b}}/evil.example', { a: '.' })).toBeNull();
+    // A relative fill goes to a new tab, which resolves it against the page:
+    // it stays on this origin, and the router never takes it.
+    expect(fillUrl('{{a}}//orders', { a: '..' })).toBe('..//orders');
+    expect(fillUrl('{{a}}/..//orders', { a: 'x' })).toBe('x/..//orders');
+    // Values that keep the path inside the application.
+    expect(fillUrl('/{{y}}/{{m}}/{{d}}', { y: '2026', m: '12', d: '19' })).toBe(
+      '/2026/12/19',
+    );
+    expect(fillUrl('/{{a}}/{{b}}/x', { a: '.', b: 'b' })).toBe('/./b/x');
+  });
 });
 
 describe('the filters a press can set', () => {

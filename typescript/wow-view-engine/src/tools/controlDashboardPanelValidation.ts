@@ -23,100 +23,80 @@ import {
   type PanelLayout,
 } from '../model/index.js';
 import type { NewContentPanel, NewPanel } from '../dashboard/index.js';
+import {
+  allowedUrlsText,
+  clickUrlProblem,
+  contentUrlProblem,
+  markdownUrlProblem,
+  type ContentUrlRule,
+} from './contentUrls.js';
 import { isRecordObject } from './text.js';
-
-const MARKDOWN_LINK_RE = /\]\(\s*(?:<([^>]+)>|([^)\s]+))/g;
-const MARKDOWN_REF_DEF_RE = /^\s*\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/gm;
-const MARKDOWN_AUTOLINK_RE = /<([a-zA-Z][a-zA-Z0-9+.-]*:[^>]+)>/g;
-const HTML_URL_ATTR_RE =
-  /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 
 const IMAGE_FITS: ReadonlySet<string> = new Set(['contain', 'cover']);
 const CONTENT_KEYS = ['content', 'src', 'alt', 'fit', 'href', 'items'] as const;
 
+function urlRefused(
+  where: string,
+  url: string,
+  reason: string,
+  rule: ContentUrlRule,
+): string {
+  return `${where} "${url}" was refused: ${reason}. ${allowedUrlsText(rule)}`;
+}
+
 /**
- * Validates that a dashboard content-panel URL uses only `http:`, `https:`,
- * a relative path, or a hash fragment — rejecting `javascript:`, `vbscript:`,
- * `data:text/html`, `data:image/svg+xml`, and all other non-HTTP schemes.
+ * Checks every URL a `panelSpec` writes — an image's `src` and `href`, each
+ * link's `href`, a page click's `url`, and, for a panel of `kind`
+ * `markdown`, each destination inside its `content` — against the tools'
+ * URL rule (`contentUrls.ts`); the first one refused, with why, or `null`.
  */
-export function isSafePanelUrl(raw: string): boolean {
-  // Strip ASCII control characters & trim whitespace so obfuscations like
-  // "java\tscript:..." or " javascript:..." cannot bypass scheme checks.
-  // eslint-disable-next-line no-control-regex
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  if (cleaned === '') return false;
-  if (cleaned.startsWith('#')) return true;
-  if (/^[/\\]{2}/.test(cleaned) || cleaned.startsWith('\\')) return false;
-  if (
-    cleaned.startsWith('/') ||
-    cleaned.startsWith('./') ||
-    cleaned.startsWith('../')
-  ) {
-    return true;
-  }
-  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
-  if (schemeMatch) {
-    const scheme = schemeMatch[1].toLowerCase();
-    return scheme === 'http' || scheme === 'https';
-  }
-  // Reject colon before first path/query/hash delimiter (malformed scheme).
-  const firstDelimiter = cleaned.search(/[/?#]/);
-  const head =
-    firstDelimiter === -1 ? cleaned : cleaned.slice(0, firstDelimiter);
-  return !head.includes(':');
-}
-
-function findUnsafeMarkdownUrl(content: string): string | null {
-  for (const regex of [
-    MARKDOWN_LINK_RE,
-    MARKDOWN_REF_DEF_RE,
-    MARKDOWN_AUTOLINK_RE,
-    HTML_URL_ATTR_RE,
-  ]) {
-    regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(content)) !== null) {
-      const candidate = match[1] ?? match[2] ?? match[3] ?? '';
-      if (!isSafePanelUrl(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
-}
-
-/** Validates all URL-bearing fields inside a dashboard `panelSpec`. */
 export function validatePanelSpecUrls(
   spec: Readonly<Record<string, unknown>>,
+  rule: ContentUrlRule,
+  kind: unknown,
 ): string | null {
-  if (typeof spec.src === 'string' && !isSafePanelUrl(spec.src)) {
-    return `Unsafe panel image src URL rejected: "${spec.src}". Only http:, https:, relative, or hash URLs are allowed.`;
-  }
-  if (typeof spec.href === 'string' && !isSafePanelUrl(spec.href)) {
-    return `Unsafe panel href URL rejected: "${spec.href}". Only http:, https:, relative, or hash URLs are allowed.`;
-  }
+  const single: [string, unknown][] = [
+    ['panelSpec.src', spec.src],
+    ['panelSpec.href', spec.href],
+  ];
   if (Array.isArray(spec.items)) {
-    for (const item of spec.items) {
-      if (
-        isRecordObject(item) &&
-        typeof item.href === 'string' &&
-        !isSafePanelUrl(item.href)
-      ) {
-        return `Unsafe link panel item href URL rejected: "${item.href}". Only http:, https:, relative, or hash URLs are allowed.`;
+    spec.items.forEach((item, i) => {
+      if (isRecordObject(item)) {
+        single.push([`panelSpec.items[${i}].href`, item.href]);
       }
+    });
+  }
+  for (const [where, url] of single) {
+    if (typeof url !== 'string') continue;
+    const reason = contentUrlProblem(url, rule);
+    if (reason !== null) return urlRefused(where, url, reason, rule);
+  }
+  if (isRecordObject(spec.click) && typeof spec.click.url === 'string') {
+    const reason = clickUrlProblem(spec.click.url, rule);
+    if (reason !== null) {
+      return urlRefused('panelSpec.click.url', spec.click.url, reason, rule);
     }
   }
+  // A note over the length a panel holds is refused by its kind's check,
+  // and never parsed here.
+  // Only a markdown panel draws links from its `content`; a heading draws
+  // it as text.
   if (
-    isRecordObject(spec.click) &&
-    typeof spec.click.url === 'string' &&
-    !isSafePanelUrl(spec.click.url)
+    kind === 'markdown' &&
+    typeof spec.content === 'string' &&
+    spec.content.length <= MAX_MARKDOWN_LENGTH
   ) {
-    return `Unsafe panel click url rejected: "${spec.click.url}". Only http:, https:, relative, or hash URLs are allowed.`;
-  }
-  if (typeof spec.content === 'string') {
-    const bad = findUnsafeMarkdownUrl(spec.content);
+    const bad = markdownUrlProblem(spec.content, rule);
+    if (bad !== null && bad.url === '') {
+      return `panelSpec.content was refused: ${bad.reason}.`;
+    }
     if (bad !== null) {
-      return `Unsafe URL in markdown content rejected: "${bad}". Only http:, https:, relative, or hash URLs are allowed.`;
+      return urlRefused(
+        'A link or image in panelSpec.content',
+        bad.url,
+        bad.reason,
+        rule,
+      );
     }
   }
   return null;
@@ -157,10 +137,10 @@ function validateLinksItems(
       );
     if (typeof entry.label !== 'string' || entry.label.trim() === '')
       return invalid(`panelSpec.items[${i}].label must be a non-empty string.`);
-    if (typeof entry.href !== 'string' || !isSafePanelUrl(entry.href))
-      return invalid(
-        `panelSpec.items[${i}].href must be a safe non-empty URL string.`,
-      );
+    // Where it leads is checked by `validatePanelSpecUrls`, which every
+    // caller runs first.
+    if (typeof entry.href !== 'string' || entry.href.trim() === '')
+      return invalid(`panelSpec.items[${i}].href must be a non-empty string.`);
     if (
       entry.description !== undefined &&
       typeof entry.description !== 'string'

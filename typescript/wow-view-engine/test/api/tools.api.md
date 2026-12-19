@@ -782,6 +782,7 @@ export function createViewEngineTools(options: CreateViewEngineToolsOptions): re
 export interface CreateViewEngineToolsOptions {
     readonly actionPolicy?: ViewActionPolicy;
     readonly allowDashboardDraftEdit?: boolean;
+    readonly allowedContentOrigins?: readonly string[];
     readonly catalogProvider?: WowCatalogProvider;
     readonly locale?: 'zh-CN' | 'en';
     readonly maxOutputBytes?: number;

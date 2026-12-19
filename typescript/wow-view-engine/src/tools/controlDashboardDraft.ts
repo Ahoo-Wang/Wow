@@ -20,9 +20,9 @@ import {
   type PanelLayout,
   type PanelPresentation,
 } from '../model/index.js';
+import type { ContentUrlRule } from './contentUrls.js';
 import {
   buildContentPatch,
-  isSafePanelUrl,
   validateLayout,
   validateNewPanel,
   validatePanelSpecUrls,
@@ -30,14 +30,13 @@ import {
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
 
-export { isSafePanelUrl };
-
 const FILTER_TYPE_SET: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
 
 function handlePanelDraftEdit(
   binding: DashboardSurfaceBinding,
   action: string,
   args: ToolJsonObject,
+  urls: ContentUrlRule,
 ): ToolJsonObject | null {
   const runtime = binding.runtime;
   const draft = runtime.getSnapshot().draft;
@@ -50,7 +49,7 @@ function handlePanelDraftEdit(
         'action="add_panel" requires panelSpec.',
       );
     }
-    const urlError = validatePanelSpecUrls(spec);
+    const urlError = validatePanelSpecUrls(spec, urls, spec.kind);
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
@@ -96,7 +95,7 @@ function handlePanelDraftEdit(
         `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
       );
     }
-    const urlError = validatePanelSpecUrls(spec);
+    const urlError = validatePanelSpecUrls(spec, urls, existing.kind);
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
@@ -464,11 +463,15 @@ function handleFilterDraftEdit(
   });
 }
 
-/** Handles in-memory draft editing commands for `dashboard_control`. */
+/**
+ * Handles in-memory draft editing commands for `dashboard_control`; every
+ * URL a panel is given is held to `urls`.
+ */
 export function handleDraftEdit(
   binding: DashboardSurfaceBinding,
   action: string,
   args: ToolJsonObject,
+  urls: ContentUrlRule,
 ): ToolJsonObject {
   const runtime = binding.runtime;
   if (action === 'enter_edit' || action === 'exit_edit') {
@@ -517,7 +520,7 @@ export function handleDraftEdit(
   if (action === 'manage_tab') return handleTabDraftEdit(binding, args);
   if (action === 'manage_filter') return handleFilterDraftEdit(binding, args);
   return (
-    handlePanelDraftEdit(binding, action, args) ??
+    handlePanelDraftEdit(binding, action, args, urls) ??
     toolError('invalid_arguments', `Unsupported edit action "${action}".`)
   );
 }

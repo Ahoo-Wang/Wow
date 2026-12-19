@@ -81,7 +81,7 @@ export function buildDashboardControlSchema(
             panelSpec: {
               type: 'object',
               description:
-                'Panel payload. For add_panel, kind is required: "view" (requires instanceId or owned), "heading"/"markdown" (requires content), "image" (requires safe src; optional alt, fit, href), or "links" (requires items: [{ label, href, description? }]). For update_panel, provide one or more updatable fields.',
+                'Panel payload. For add_panel, kind is required: "view" (requires instanceId or owned), "heading"/"markdown" (requires content), "image" (requires src; optional alt, fit, href), or "links" (requires items: [{ label, href, description? }]). For update_panel, provide one or more updatable fields. Every URL (src, href, items[].href, click.url, and each link or image inside markdown content) must be a path inside this application or a #fragment; an absolute http(s) URL is accepted only on an origin the host allows, and the refusal names those origins.',
               properties: {
                 kind: {
                   type: 'string',
