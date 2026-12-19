@@ -325,6 +325,32 @@ class RouteCallsTest {
     }
 
     @Test
+    fun `a caller that may name its target is admitted, its commands, tenant and scope in the target (#9864)`(): Unit =
+        runBlocking {
+            val elsewhere = TargetScope.of("other", Scope(ownerId = "bob"))
+            val shared = TargetScope.of(scope = Scope("(shared)"))
+            val admitted = listOf(
+                routeCall(
+                    caller = ops,
+                    target = elsewhere,
+                    commands = answeringCommandClient { it.committed(ref = stock.ref("other", "sku")) },
+                ),
+                routeCall(
+                    caller = mary,
+                    target = shared,
+                    reserved = ReservedTargets.of(shared),
+                    commands = answeringCommandClient { it.committed(ref = stock.ref("t1", "sku")) },
+                ),
+            )
+            admitted.zip(listOf(elsewhere, shared)).forEach { (call, target) ->
+                call.tenantId.assert().isEqualTo(target.tenantId ?: call.caller.tenantId)
+                call.scope.assert().isEqualTo(target.scope)
+                call.commands.wait(CommandRequest.of(Reserve("sku"), "sku")).status.assert()
+                    .isEqualTo(CommandResult.Status.SUCCEEDED)
+            }
+        }
+
+    @Test
     fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =
         runBlocking {
             val commands = answeringCommandClient { it.committed() }
