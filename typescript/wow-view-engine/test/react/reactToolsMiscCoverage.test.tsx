@@ -210,8 +210,7 @@ describe('DashboardWorkbench tool registration bindings', () => {
     expect(blocked).toEqual({
       ok: false,
       blockedBy: 'dirty',
-      message:
-        'Current dashboard has unsaved changes; pass forceDiscardDirty: true to discard them.',
+      message: 'Current dashboard has unsaved changes.',
     });
 
     // switchView while dirty with forceDiscardDirty: true -> reverts and switches
@@ -394,8 +393,7 @@ describe('DataWorkbench and RecordParts tool registration bindings', () => {
     ).toEqual({
       ok: false,
       blockedBy: 'dirty',
-      message:
-        'Current view has unsaved changes; pass forceDiscardDirty: true to discard them.',
+      message: 'Current view has unsaved changes.',
     });
 
     // Force-discard switch to analysis view

@@ -534,8 +534,7 @@ function useDashboardWorkbenchToolRegistration({
         return Promise.resolve({
           ok: false,
           blockedBy: 'dirty',
-          message:
-            'Current dashboard has unsaved changes; pass forceDiscardDirty: true to discard them.',
+          message: 'Current dashboard has unsaved changes.',
         });
       }
       if (dirty && options?.forceDiscardDirty === true) {

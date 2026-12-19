@@ -593,8 +593,7 @@ function useDataWorkbenchToolRegistration({
         return Promise.resolve({
           ok: false,
           blockedBy: 'dirty',
-          message:
-            'Current view has unsaved changes; pass forceDiscardDirty: true to discard them.',
+          message: 'Current view has unsaved changes.',
         });
       }
       if (dirty && options?.forceDiscardDirty === true) {

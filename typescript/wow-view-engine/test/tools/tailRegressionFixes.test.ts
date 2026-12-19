@@ -47,6 +47,7 @@ import {
   type FormSnapshot,
   type FormToolHandle,
 } from '../../src/tools/index.js';
+import { UNSAVED_WORK_HINT } from '../../src/tools/unsavedWork.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
@@ -395,8 +396,8 @@ describe('#9667 #1: isBlankDuration rejects non-empty malformed objects and emit
   });
 });
 
-describe('#9667 #2: view_query forwards forceDiscardDirty and emits query/scope warnings', () => {
-  it('exposes forceDiscardDirty in schema, adds dirty hint, forwards option, and surfaces queryStatus/refusedScopeFilter warnings', async () => {
+describe('#9667 #2: view_query never discards unsaved changes and emits query/scope warnings', () => {
+  it('offers no discard argument, asks the user, never forwards a discard option, and surfaces queryStatus/refusedScopeFilter warnings', async () => {
     const def = makeRichDefinition();
     const failOnApply = { shouldFail: false };
     const baseSource = memorySource([
@@ -452,28 +453,22 @@ describe('#9667 #2: view_query forwards forceDiscardDirty and emits query/scope 
     const tools = createViewEngineTools({ registry });
     const viewQuery = tools.find(t => t.name === 'view_query')!;
 
-    // Schema exposes forceDiscardDirty
+    // The schema offers no argument that discards unsaved changes
     const schema = viewQuery.parameters as ToolSchemaObject;
     const schemaProps = schema.properties as Record<string, ToolSchemaObject>;
-    expect(schemaProps.forceDiscardDirty).toMatchObject({
-      type: 'boolean',
-    });
+    expect(schemaProps.forceDiscardDirty).toBeUndefined();
 
-    // Default forceDiscardDirty: false -> blocked_dirty with explicit 1-step hint
+    // Blocked while dirty, with a hint to ask the user
     const blocked = (await viewQuery.execute(
       { targetId: 'rec-qv-force', presetId: 'system:orders:by-status' },
       callCtx(),
     )) as ToolJsonObject;
     expect(blocked.ok).toBe(false);
     expect(blocked.code).toBe('blocked_dirty');
-    expect(blocked.hint).toBe(
-      'Pass forceDiscardDirty: true to switch views and discard unsaved draft changes.',
-    );
-    expect(switchView).toHaveBeenCalledWith('system:orders:by-status', {
-      forceDiscardDirty: false,
-    });
+    expect(blocked.hint).toBe(UNSAVED_WORK_HINT);
+    expect(switchView).toHaveBeenCalledWith('system:orders:by-status');
 
-    // Explicit forceDiscardDirty: true -> succeeds
+    // forceDiscardDirty: true is not passed on: still blocked
     const forced = (await viewQuery.execute(
       {
         targetId: 'rec-qv-force',
@@ -482,11 +477,8 @@ describe('#9667 #2: view_query forwards forceDiscardDirty and emits query/scope 
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(forced.ok).toBe(true);
-    expect(forced.switchedTo).toBe('system:orders:by-status');
-    expect(switchView).toHaveBeenLastCalledWith('system:orders:by-status', {
-      forceDiscardDirty: true,
-    });
+    expect(forced.code).toBe('blocked_dirty');
+    expect(switchView).toHaveBeenLastCalledWith('system:orders:by-status');
 
     // Trigger refusedScopeFilter + query error -> warnings emitted
     rt.setScopeFilter({
