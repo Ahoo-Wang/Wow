@@ -59,8 +59,9 @@ import kotlin.system.exitProcess
  * - `tail` follows what 9.x commits after the full import until it is stopped (or after one pass with `--once`), the
  *   increment until cut-over. It reads the 9.x store by commit time, which needs an index 9.x did not create: without
  *   it the tail refuses to start and prints the command that creates it, unless `source.createCommitTimeIndex` lets
- *   it create the index itself. That index and the rollback `export`, which writes streams back, are the tool's only
- *   writes to a 9.x store.
+ *   it create the index itself. It first checks the map's targets against the Manifests ([MappingCheck.mapProblems])
+ *   and refuses to start on a problem, writing nothing. That index and the rollback `export`, which writes streams
+ *   back, are the tool's only writes to a 9.x store.
  * - `compare` compares each 9.x snapshot with the V10 state rebuilt from the imported log at its version
  *   ([StateComparison]), resuming from its checkpoint; once that has completed, it compares again only the instances
  *   changed on either side since and those that differed, unless what the result depends on changed, which it says;
@@ -573,7 +574,8 @@ internal class MigrateData(
                         the final pass after 9.x stops: the tail from its checkpoint, then the reservations and
                         compensation walked again; --overwrite-compensation overrides the guard that refuses to
                         overwrite V10 failure ledger marks once V10 is enabled or operators amended entries
-              tail      [--once]  follows what 9.x commits after the import, until stopped
+              tail      [--once]  follows what 9.x commits after the import, until stopped; first checks
+                                  the map's targets against the Manifests
               compare   [--sample <percent>] [--restart]  compares each 9.x snapshot with the V10 state rebuilt
                         from the log at its version, once done those changed since, and checks the log holds every
                         stream 9.x committed since the import; exits with 4 when one differs or is missing,

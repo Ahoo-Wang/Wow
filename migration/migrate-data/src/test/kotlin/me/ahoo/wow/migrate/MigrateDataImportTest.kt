@@ -316,7 +316,7 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
     }
 
     @Test
-    fun `tail refuses a map whose event the Manifest does not hold, and writes nothing (#9852)`(): Unit = runBlocking {
+    fun `tail refuses a map whose event the Manifest does not hold, and writes nothing of it (#9852)`(): Unit = runBlocking {
         run("import", "--config", config().toString()).assert().isEqualTo(MigrateData.OK)
         val last = NineXExample.stream("order-stream-v4.json")
         source.add(
@@ -328,10 +328,12 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
                 createTime = System.currentTimeMillis(),
             ),
         )
-        val typo = NineXExample.MAP_TEXT.replace("\"to\": \"OrderReceived\"", "\"to\": \"OrderRecieved\"")
+        // The late stream holds order_shipped: the map's target of it is mistyped.
+        last.events.map { it.name }.assert().contains("order_shipped")
+        val typo = NineXExample.MAP_TEXT.replace("\"to\": \"OrderShipped\"", "\"to\": \"OrderShiped\"")
         val mistyped = config(typo)
         run("tail", "--config", mistyped.toString(), "--once").assert().isEqualTo(MigrateData.FAILED)
-        printed.assert().contains("PROBLEM ").contains("OrderRecieved").contains("The tail wrote nothing.")
+        printed.assert().contains("PROBLEM ").contains("OrderShiped").contains("The tail wrote nothing.")
             .doesNotContain("Tail stopped.")
         val ref = NineXExample.orderModel.type.ref(last.aggregateId.tenantId, last.aggregateId.id)
         log.read(ref).toList().map { it.version }.assert().doesNotContain(5)

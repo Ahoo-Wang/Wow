@@ -414,9 +414,11 @@ internal class MappingCheck(private val plan: MigrationPlan) {
     }
 
     /**
-     * The problems of the map against the Manifests alone, which read nothing of the 9.x store: two aggregates mapped
-     * to one, and each mapping's V10 commands and events ([targetProblems]). The tail checks them before it writes
-     * (#9852); [check] reports them first.
+     * The problems of the map's targets against the Manifests, which read nothing of the 9.x store: two aggregates
+     * mapped to one, each mapping's V10 aggregate, commands and events ([targetProblems]). The tail checks them before
+     * it writes (#9852); [check] reports them first. A tag attribute and a compensation subscription are checked with
+     * the store, by [check]: the conversion refuses an undeclared attribute stream by stream, and the tail writes no
+     * compensation.
      */
     fun mapProblems(): List<String> =
         plan.aggregates.values.groupBy { it.target }.filterValues { it.size > 1 }.map { (target, plans) ->
