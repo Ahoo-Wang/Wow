@@ -46,6 +46,7 @@ function leads(url: string, rule: ContentUrlRule): boolean {
   try {
     resolved = new URL(url, BASE);
   } catch {
+    // A browser follows no href it cannot parse.
     return true;
   }
   if (resolved.origin === new URL(BASE).origin) {
@@ -86,6 +87,24 @@ const CORPUS = [
   '`[x](https://evil.example/)`',
   'values[0]: c:\\temp',
   '[a](/s?a=1&amp;b=2)',
+  '> [a](\r> https://evil.example/)',
+  '> [a](\r\n> https://evil.example/)',
+  '> [a](\nhttps://evil.example/)',
+  '>\t[a](\n>\thttps://evil.example/)',
+  '[![a](https://evil.example/x.png)](/ok)',
+  '> [x]:\n> https://evil.example/\n\n[x]',
+  `<${ALLOWED}\u0085@evil.example/>`,
+  // The renderer percent-encodes a backslash, which a URL parser reads as "/".
+  `[a](${ALLOWED}\\\\@evil.example/)`,
+  `![a](${ALLOWED}\\x@evil.example/p.png)`,
+  `<${ALLOWED}\\x@evil.example/>`,
+  `[a](<${ALLOWED}\\\\@evil.example>)`,
+  `[a][r]\n\n[r]: ${ALLOWED}\\\\@evil.example/`,
+  '<https://ok.example/&#64;x>',
+  '<div>\n[a](https://evil.example/)\n</div>',
+  '    [a](https://evil.example/)',
+  'Raw <a href="https://evil.example">html</a> and <img src="https://evil.example/p.png">',
+  '<script>location="https://evil.example"</script>',
 ];
 
 describe('markdown the tools accept renders only links the rule allows', () => {

@@ -194,6 +194,22 @@ const REFUSED_PANELS: [string, PanelSpec, readonly string[] | undefined][] = [
     undefined,
   ],
   ['a link starting with a backslash', links('\\evil'), undefined],
+  // The renderer writes a backslash as %5C, which moves the host into userinfo.
+  [
+    'a markdown link with an escaped backslash before "@"',
+    markdown(`[a](${ALLOWED}\\\\@evil.example/)`),
+    [ALLOWED],
+  ],
+  [
+    'a markdown image with a backslash before "@"',
+    markdown(`![a](${ALLOWED}\\x@evil.example/p.png)`),
+    [ALLOWED],
+  ],
+  [
+    'an autolink with a backslash before "@"',
+    markdown(`<${ALLOWED}\\x@evil.example/>`),
+    [ALLOWED],
+  ],
 ];
 
 const ACCEPTED_PANELS: [string, PanelSpec, readonly string[] | undefined][] = [

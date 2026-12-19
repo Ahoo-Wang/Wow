@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import { isSafeContentUrl } from '../dashboard/index.js';
 import { URL_PLACEHOLDER } from '../dashboard/placeholders.js';
 
@@ -202,143 +203,47 @@ export function inAppPathProblem(path: string): string | null {
 
 // --- markdown ---------------------------------------------------------------
 
-const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
-
-// A character reference a CommonMark parser decodes inside a destination:
-// `&colon;`, `&#58;`, `&#x3A;`. A URL hidden in one is refused, not decoded.
-const CHARACTER_REFERENCE =
-  /&(?:[A-Za-z][A-Za-z0-9]{0,31}|#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6});/;
-
-const AUTOLINK = /<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>/g;
-const EMAIL_AUTOLINK =
-  /<([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/g;
-const HTML_URL_ATTRIBUTE =
-  /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
-
-/**
- * The destination starting at `start` (just after `](` or `]:`), as a
- * CommonMark parser reads it: after any white space, either `<…>` up to the
- * first unescaped `>`, or a run up to white space or a control character in
- * which parentheses balance, a backslash escaping the punctuation after it.
- * Every white space is skipped where the parser allows one line ending: a
- * superset of the links it finds, which is the side to err on.
- */
-function destinationAt(text: string, start: number): string {
-  let i = start;
-  while (i < text.length && /\s/.test(text[i])) i += 1;
-  if (text[i] === '<') {
-    let j = i + 1;
-    while (j < text.length && text[j] !== '>' && text[j] !== '\n') {
-      j += text[j] === '\\' ? 2 : 1;
-    }
-    if (text[j] === '>') return text.slice(i + 1, j);
-  }
-  let depth = 0;
-  let j = i;
-  while (j < text.length && !CONTROL_OR_SPACE.test(text[j])) {
-    const char = text[j];
-    if (char === '\\' && j + 1 < text.length) {
-      j += 2;
-      continue;
-    }
-    if (char === '(') depth += 1;
-    if (char === ')') {
-      if (depth === 0) break;
-      depth -= 1;
-    }
-    j += 1;
-  }
-  return text.slice(i, j);
-}
-
-function unescapeDestination(raw: string): string {
-  let out = '';
-  for (let i = 0; i < raw.length; i += 1) {
-    if (
-      raw[i] === '\\' &&
-      i + 1 < raw.length &&
-      ASCII_PUNCTUATION.test(raw[i + 1])
-    ) {
-      out += raw[i + 1];
-      i += 1;
-    } else {
-      out += raw[i];
-    }
-  }
-  return out;
+/** What a link check reads of the parser's tree: a node's `url`, its children. */
+interface MarkdownNode {
+  readonly type: string;
+  readonly url?: string;
+  readonly children?: readonly MarkdownNode[];
 }
 
 /**
- * Every destination a markdown note may link to or load from, as written:
- * each inline link's or image's (`](…)`), each reference definition's
- * (`]: …`), each autolink's (`<scheme:…>`, `<name@host>` as `mailto:`), and
- * each `href` or `src` attribute of raw HTML.
+ * Every link and image destination a markdown note draws, read with the
+ * parser the panel renders it with (`react-markdown` parses CommonMark
+ * through `mdast-util-from-markdown`, with no extension): each link's,
+ * image's and reference definition's `url`, decoded as the parser decodes it
+ * (escapes and character references undone, before it percent-encodes), in
+ * the order they stand. An empty destination links nowhere and is left out;
+ * raw HTML is not drawn and holds none. Every check of a note's URLs reads
+ * them here, so what is checked is what the panel renders.
  */
-function writtenDestinations(content: string): string[] {
-  const found: string[] = [];
-  for (const marker of ['](', ']:']) {
-    let at = content.indexOf(marker);
-    while (at !== -1) {
-      found.push(destinationAt(content, at + marker.length));
-      at = content.indexOf(marker, at + 1);
-    }
-  }
-  for (const match of content.matchAll(AUTOLINK)) found.push(match[1]);
-  for (const match of content.matchAll(EMAIL_AUTOLINK)) {
-    found.push(`mailto:${match[1]}`);
-  }
-  for (const match of content.matchAll(HTML_URL_ATTRIBUTE)) {
-    found.push(match[1] ?? match[2] ?? match[3] ?? '');
-  }
-  return found;
-}
-
-/**
- * What a markdown panel's renderer reads out of a note: every link's and
- * image's destination, decoded as the parser decodes it (escapes and
- * character references undone, before it percent-encodes) — or, when this
- * reading cannot decode one exactly as the renderer does, the text it could
- * not read.
- */
-export type MarkdownLinks =
-  | { readonly ok: true; readonly urls: readonly string[] }
-  | { readonly ok: false; readonly unreadable: string };
-
-/**
- * The links and images a markdown note draws (`MarkdownLinks`). Every check
- * of a note's URLs reads them here, and only here, so that what is checked
- * is what the panel renders.
- */
-export function markdownLinks(content: string): MarkdownLinks {
+export function markdownLinks(content: string): string[] {
   const urls: string[] = [];
-  for (const written of writtenDestinations(content)) {
-    if (written === '') continue;
-    if (CHARACTER_REFERENCE.test(written)) {
-      return { ok: false, unreadable: written };
-    }
-    urls.push(unescapeDestination(written));
-  }
-  return { ok: true, urls };
+  const visit = (node: MarkdownNode): void => {
+    if (typeof node.url === 'string' && node.url !== '') urls.push(node.url);
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(fromMarkdown(content));
+  return urls;
 }
 
 /**
  * The first link or image in a markdown note the rule refuses, with why, or
- * `null`. A note whose links cannot be read as the panel renders them is
- * refused as a whole.
+ * `null`.
  */
 export function markdownUrlProblem(
   content: string,
   rule: ContentUrlRule,
 ): { readonly url: string; readonly reason: string } | null {
-  const links = markdownLinks(content);
-  if (!links.ok) {
-    return {
-      url: links.unreadable,
-      reason:
-        'it cannot be read as the panel draws it; write the URL plainly, without character references',
-    };
-  }
-  for (const url of links.urls) {
+  for (const url of markdownLinks(content)) {
+    // The renderer writes a backslash as `%5C`, where a URL parser reads `/`:
+    // what is judged would not be what is drawn.
+    if (url.includes('\\')) {
+      return { url, reason: 'it holds a backslash; write "/" or %5C' };
+    }
     const reason = contentUrlProblem(url, rule);
     if (reason !== null) return { url, reason };
   }

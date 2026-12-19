@@ -316,6 +316,9 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
   culori: ['analysis', 'ui'],
   dayjs: ['filter', 'record', 'analysis', 'runtime', 'ui', 'testing'],
   dequal: ['runtime'],
+  // The panel renderer's own CommonMark parser, so a tool checks the links
+  // a markdown panel draws.
+  'mdast-util-from-markdown': ['tools'],
   // MongoDB's query semantics, which the in-memory source answers with.
   mingo: ['testing'],
   // The adapter is a hook: React, and the router it adapts, there alone.

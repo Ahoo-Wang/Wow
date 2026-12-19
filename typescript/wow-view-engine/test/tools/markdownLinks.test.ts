@@ -79,8 +79,73 @@ const ROWS: [string, string, string[]][] = [
     `![a](${OK}\u0085@evil.example/p.png)`,
     [`${OK}\u0085@evil.example/p.png`],
   ],
+  // Line endings, lazy continuation and tabs inside containers.
+  [
+    'a quote continued after a CR',
+    '> [a](\r> https://evil.example/)',
+    ['https://evil.example/'],
+  ],
+  [
+    'a quote continued after a CRLF',
+    '> [a](\r\n> https://evil.example/)',
+    ['https://evil.example/'],
+  ],
+  [
+    'a lazy continuation line',
+    '> [a](\nhttps://evil.example/)',
+    ['https://evil.example/'],
+  ],
+  [
+    'a tab after each ">"',
+    '>\t[a](\n>\thttps://evil.example/)',
+    ['https://evil.example/'],
+  ],
+  [
+    'an image inside a link',
+    '[![a](https://evil.example/x.png)](/ok)',
+    ['/ok', 'https://evil.example/x.png'],
+  ],
+  [
+    'a definition in a quote used outside it',
+    '> [x]:\n> https://evil.example/\n\n[x]',
+    ['https://evil.example/'],
+  ],
+  // A definition is read whether or not a reference uses it.
+  [
+    'an unused definition',
+    '[r]: https://evil.example',
+    ['https://evil.example'],
+  ],
+  [
+    'an email autolink',
+    '<someone@evil.example>',
+    ['mailto:someone@evil.example'],
+  ],
+  [
+    'a C1 character in an autolink',
+    `<${OK}\u0085@evil.example/>`,
+    [`${OK}\u0085@evil.example/`],
+  ],
+  // An autolink keeps a character reference as written.
+  [
+    'a reference inside an autolink',
+    '<https://ok.example/&#64;x>',
+    ['https://ok.example/&#64;x'],
+  ],
+  ['a NUL, which the parser replaces', '[a](/x\u0000y)', ['/x\ufffdy']],
+  [
+    'an escaped backslash',
+    `[a](${OK}\\\\@evil.example/)`,
+    [`${OK}\\@evil.example/`],
+  ],
   // Text that is no link draws none.
   ['a link inside a code span', '`[x](https://evil.example/)`', []],
+  [
+    'a link inside an HTML block',
+    '<div>\n[a](https://evil.example/)\n</div>',
+    [],
+  ],
+  ['a link in an indented code block', '    [a](https://evil.example/)', []],
   ['a "]:" in prose', 'values[0]: c:\\temp', []],
   ['raw HTML, which is not drawn', '<a href="https://evil.example">x</a>', []],
   // Character references and escapes decoded as the parser decodes them.
@@ -100,6 +165,6 @@ const ROWS: [string, string, string[]][] = [
 
 describe('markdownLinks reads a note’s links as the renderer does', () => {
   it.each(ROWS)('%s', (_name, content, urls) => {
-    expect(markdownLinks(content)).toEqual({ ok: true, urls });
+    expect(markdownLinks(content)).toEqual(urls);
   });
 });

@@ -176,14 +176,17 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
         ).code,
       ).toBe('invalid_arguments');
 
-      // Markdown panel link/image/html
+      // Markdown panel link (a space written %20, so it stays a link)
       expect(
         (
           (await dashCtrl.execute(
             {
               targetId: 'dash-xss',
               action: 'add_panel',
-              panelSpec: { kind: 'markdown', content: `[Click](${badUrl})` },
+              panelSpec: {
+                kind: 'markdown',
+                content: `[Click](${badUrl.replace(/ /g, '%20')})`,
+              },
             },
             callCtx(),
           )) as ToolJsonObject
@@ -191,7 +194,21 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
       ).toBe('invalid_arguments');
     }
 
-    // Also block inline HTML href/src and reference link defs in markdown
+    // Raw HTML in markdown is never drawn as an element, so its href is no
+    // link; a reference definition's destination is checked like any link.
+    expect(
+      (await dashCtrl.execute(
+        {
+          targetId: 'dash-xss',
+          action: 'add_panel',
+          panelSpec: {
+            kind: 'markdown',
+            content: '<a href="javascript:alert(1)">x</a>',
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject,
+    ).toMatchObject({ ok: true });
     expect(
       (
         (await dashCtrl.execute(
@@ -200,7 +217,7 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
             action: 'add_panel',
             panelSpec: {
               kind: 'markdown',
-              content: '<a href="javascript:alert(1)">x</a>',
+              content: '[x][r]\n\n[r]: javascript:alert(1)',
             },
           },
           callCtx(),

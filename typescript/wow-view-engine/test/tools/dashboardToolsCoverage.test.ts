@@ -189,7 +189,7 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     });
     const dashCtrl = tools.find(t => t.name === 'dashboard_control')!;
 
-    // Markdown single-quoted and unquoted HTML href attributes -> rejected
+    // Markdown single-quoted and unquoted HTML href attributes -> not links
     const singleQuotedHtml = (await dashCtrl.execute(
       {
         action: 'add_panel',
@@ -200,8 +200,8 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(singleQuotedHtml.ok).toBe(false);
-    expect(singleQuotedHtml.code).toBe('invalid_arguments');
+    // Raw HTML is never drawn as an element: its href is no link.
+    expect(singleQuotedHtml.ok).toBe(true);
 
     const unquotedHtml = (await dashCtrl.execute(
       {
@@ -213,8 +213,7 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(unquotedHtml.ok).toBe(false);
-    expect(unquotedHtml.code).toBe('invalid_arguments');
+    expect(unquotedHtml.ok).toBe(true);
 
     // manage_tab add with non-string title -> runtime.addTab('', 'Overview') returns null -> refused
     const emptyTitleTab = (await dashCtrl.execute(
