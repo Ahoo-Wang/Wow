@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.source
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.CodeGenerator
 import com.google.devtools.ksp.processing.Dependencies
@@ -36,6 +35,8 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.QueryBeans
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 import me.ahoo.wow.compiler.model.symbol.aliased
+import me.ahoo.wow.compiler.model.symbol.allSuperTypeDeclarations
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.annotationSites
 import me.ahoo.wow.compiler.model.symbol.beanSetter
 import me.ahoo.wow.compiler.model.symbol.declarations
@@ -227,7 +228,7 @@ internal object QueryPropertiesSource {
         languageVersion: KotlinVersion,
     ) {
         // Its own properties and its supertypes', each of a file of its own.
-        (sequenceOf(owner) + owner.getAllSuperTypes().map { it.declaration })
+        (sequenceOf(owner) + owner.allSuperTypeDeclarations())
             .mapNotNull { it.containingFile }.forEach(origins::add)
         val written = Written(
             owner,
@@ -424,8 +425,9 @@ internal object QueryPropertiesSource {
             return aliased(it).nestedClass(owner, wireName, leaves, problems, origins)
         }
         val type = declaration as? KSClassDeclaration ?: return null
-        // A public property's type is never local: Kotlin approximates a local type to a supertype that has a name.
-        val qualified = type.qualifiedName!!.asString()
+        // A public property's type is never local: Kotlin approximates a local type to a supertype that has a name. A
+        // type that does not resolve, written through an alias, has none, and names no nested class.
+        val qualified = type.qualifiedName?.asString() ?: return null
         val element = elementOf(type, qualified)
             ?: return type.takeIf { QueryBeans.isBean(it, qualified, leaves, origins) }
         // An application's collection an annotation writes otherwise, or one the module names, is a leaf.
@@ -453,7 +455,7 @@ internal object QueryPropertiesSource {
             return arguments.singleOrNull()?.type?.resolve()
         }
         val collection = qualified in COLLECTIONS ||
-            type.getAllSuperTypes().any { it.declaration.qualifiedName!!.asString() in COLLECTIONS }
+            type.allSuperTypesExpanded().any { it.declaration.qualifiedName?.asString() in COLLECTIONS }
         if (!collection) return null
         return iteratedElement(type)
     }

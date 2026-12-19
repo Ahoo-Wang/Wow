@@ -13,13 +13,13 @@
 
 package me.ahoo.wow.compiler.model.subscription
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.Sends
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
@@ -170,7 +170,7 @@ internal object SendsResolver {
     private fun commandClass(declaration: KSClassDeclaration): CommandClass = CommandClass(
         declaration.binaryName(),
         declaration.sourceName()!!,
-        declaration.getAllSuperTypes().mapTo(LinkedHashSet()) { it.declaration.binaryName() },
+        declaration.allSuperTypesExpanded().mapTo(LinkedHashSet()) { it.declaration.binaryName() },
     )
 
     private fun KSType.qualifiedName(): String? = declaration.qualifiedName?.asString()
