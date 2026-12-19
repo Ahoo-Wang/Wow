@@ -401,6 +401,17 @@ Both tables are recorded in `wow_format` at format 1, as the stores' are. The to
 
 **Read strictly.** A section, property or line this version of the tool does not know refuses the run, naming it: a newer version wrote it, so resume with that version. The tool never rewrites what a newer one wrote without it. The checkpoints name their format, `"format": 1`, and checkpoints without it are refused, in a file as in the target. The reserved keys' file starts with its format mark, `{"format":1}`, and a file without it is refused.
 
+### The stores they were made against
+
+The checkpoints record the 9.x source and the V10 target they were made against (`"stores": {"source": …, "target": …}`), so a run never resumes from progress another store holds: an import completed against a staging target would otherwise import nothing into production and report `Import done.`.
+
+- **The source** is a SHA-256 of the name and the MongoDB UUID of each `*_event_stream` collection of the 9.x database. MongoDB gives a collection its UUID when it creates it, so the same database under another host name or address is the same source, and a copy restored without `--preserveUUID` is another. An event collection created or dropped since changes it too. A collection without a UUID (MongoDB before 3.6) refuses the run, naming it: an identity the tool cannot read cannot tell one store from another.
+- **The target** is a random id the first run records in the target's checkpoint table, `wow_migrate_checkpoint`, as a row (or document) of its own named `@target`, a name no checkpoint can take; every later run reads it back and never rewrites it. It is recorded whether the checkpoints are kept in a file or in the target, and a target restored from a backup keeps it.
+
+A run whose stores differ from those the checkpoints name is refused, writing nothing, and names which differ. Run the command with `--restart` to start the checkpoints over against this run's stores (every entry is dropped, the other commands' included), or name a new checkpoint. A run that finds the checkpoints started over against other stores while it runs stops at its next read. The comparison's fingerprint covers both identities, so a comparison recorded against one pair of stores never stands for another.
+
+Checkpoints an earlier version wrote name no stores: the first run adopts them as made against its own stores, prints a `WARNING`, and records them. An earlier version of the tool then refuses the checkpoints, since it reads them strictly.
+
 ### One run of each kind at a time
 
 A run that writes the checkpoints holds the role of its command until it ends:
