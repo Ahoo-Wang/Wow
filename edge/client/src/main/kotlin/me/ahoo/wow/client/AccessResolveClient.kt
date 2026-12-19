@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -336,34 +339,77 @@ class AccessResolveClient(
             .POST(HttpRequest.BodyPublishers.ofByteArray(ClientJson.write(payload)))
         headers.forEach { (name, value) -> builder.header(name, value) }
 
-        val response = try {
-            httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray()).await()
-        } catch (ex: IOException) {
-            if (resolved.viaService && target.service != null) {
-                endpoints.unreachableService(target.service, Port.INTERNAL)
-            } else {
-                endpoints.unreachable(target.context, Port.INTERNAL)
+        val (status, body) = exchange(builder.build(), uri, resolved, target)
+        if (status != HTTP_OK) {
+            val code = parseProblemCode(body) ?: when (status) {
+                HTTP_UNAUTHORIZED -> FrameworkCodes.AUTH_UNAUTHENTICATED
+                HTTP_FORBIDDEN -> FrameworkCodes.AUTH_FORBIDDEN
+                else -> FrameworkCodes.PEER_UNAVAILABLE
             }
+            throw AccessResolveException(
+                status = status,
+                code = code,
+                message = "Upstream $uri refused access resolve with HTTP $status ($code).",
+            )
+        }
+        return batch to parseResults(body, uri)
+    }
+
+    /**
+     * The status and body of [request] to [uri]: the whole exchange, its body included, within the request's timeout,
+     * since the JDK's own ends with the head (#6807) and a body stalled after it would hold the query that waits on
+     * this decision (#9831); the body read up to the transport's bound, as every other peer answer is. Each failure
+     * fails closed as `wow.peer.unavailable`, and one that leaves the endpoint unanswered marks it [unreachable].
+     */
+    @Suppress("ThrowsCount") // Each way the exchange fails closed is its own refusal.
+    private suspend fun exchange(
+        request: HttpRequest,
+        uri: URI,
+        resolved: ResolvedEndpoint,
+        target: BatchKey,
+    ): Pair<Int, ByteArray> {
+        val answered = try {
+            // On real time, whatever dispatcher the caller runs on: the exchange is the network's.
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(requestTimeout) {
+                    val response = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher()).await()
+                    response.statusCode() to response.body().bytes(DEFAULT_MAX_RESPONSE_BYTES)
+                }
+            }
+        } catch (ex: IOException) {
+            unreachable(resolved, target)
             throw AccessResolveException(
                 status = null,
                 code = FrameworkCodes.PEER_UNAVAILABLE,
                 message = "Failed to call $uri: ${ex.message}",
                 cause = ex,
             )
-        }
-        if (response.statusCode() != HTTP_OK) {
-            val code = parseProblemCode(response.body()) ?: when (response.statusCode()) {
-                HTTP_UNAUTHORIZED -> FrameworkCodes.AUTH_UNAUTHENTICATED
-                HTTP_FORBIDDEN -> FrameworkCodes.AUTH_FORBIDDEN
-                else -> FrameworkCodes.PEER_UNAVAILABLE
-            }
+        } catch (ex: ResponseTooLargeException) {
             throw AccessResolveException(
-                status = response.statusCode(),
-                code = code,
-                message = "Upstream $uri refused access resolve with HTTP ${response.statusCode()} ($code).",
+                status = null,
+                code = FrameworkCodes.PEER_UNAVAILABLE,
+                message = "Upstream $uri answered access resolve with too large a body: ${ex.message}",
+                cause = ex,
             )
         }
-        return batch to parseResults(response.body(), uri)
+        if (answered == null) {
+            unreachable(resolved, target)
+            throw AccessResolveException(
+                status = null,
+                code = FrameworkCodes.PEER_UNAVAILABLE,
+                message = "Upstream $uri did not answer access resolve within $requestTimeout.",
+            )
+        }
+        return answered
+    }
+
+    /** Marks the endpoint [resolved] for [target] unreachable, so the next call tries another. */
+    private fun unreachable(resolved: ResolvedEndpoint, target: BatchKey) {
+        if (resolved.viaService && target.service != null) {
+            endpoints.unreachableService(target.service, Port.INTERNAL)
+        } else {
+            endpoints.unreachable(target.context, Port.INTERNAL)
+        }
     }
 
     private suspend fun resolveEndpoint(target: BatchKey): ResolvedEndpoint {
