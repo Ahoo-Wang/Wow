@@ -16,6 +16,7 @@ package me.ahoo.wow.kernel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -34,8 +35,10 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -47,6 +50,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -75,7 +79,31 @@ class KernelLogReadTimeoutTest {
         var hangFindByRef = false
         var hangFindByType = false
         var hangPositionOf = false
+        var hangReadEntries = false
+
+        /** Every append answers unknown, as a store does that timed out on it. */
+        var unknownAppends = false
         var cancelled = 0
+
+        override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+            if (unknownAppends) {
+                AppendOutcome.Unknown(IOException("append timed out"))
+            } else {
+                delegate.append(stream, transport)
+            }
+
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+            if (!hangReadEntries) {
+                delegate.readEntries(ref, fromVersion, toVersion)
+            } else {
+                flow {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled++
+                    }
+                }
+            }
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
             if (!hangRead) {
@@ -174,6 +202,23 @@ class KernelLogReadTimeoutTest {
         currentTime.assert().isEqualTo(1_000L)
         log.cancelled.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `the version-slot read of an unknown append hanging past logReadTimeout leaves it unknown at the deadline`() =
+        runTest {
+            val log = HungLog(backing).apply {
+                unknownAppends = true
+                hangReadEntries = true
+            }
+            // The slot read runs non-cancellable: unbounded, it would hang the test, so the test bounds its own wait.
+            val executing = backgroundScope.async {
+                kernel(log).execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+            }
+            val unknown = withTimeout(5.seconds) { executing.await() } as CommandOutcome.Unknown
+            unknown.cause.suppressed.single().message.assert().contains("1s", "reading the entries")
+            currentTime.assert().isEqualTo(1_000L)
+            log.cancelled.assert().isEqualTo(1)
+        }
 
     @Test
     fun `a tail read hanging past logReadTimeout fails as unavailable at the deadline`() = runTest {
