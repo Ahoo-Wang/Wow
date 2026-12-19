@@ -475,6 +475,9 @@ export async function resolveManageEffect(
         write.value.viewId === null
           ? null
           : await readView(engine, write.value.viewId, signal);
+      // A view gone from the store is shown as gone; one that could not be
+      // read now is not guessed at: its audience decides the gate.
+      if (view !== null && !view.ok && view.code !== 'not_found') return view;
       return done({
         write: write.value,
         ...(view?.ok === true ? { view: view.value } : {}),

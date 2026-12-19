@@ -41,6 +41,7 @@ import {
 } from './snapshots.js';
 import { boundArguments, resolveManageEffect } from './manageViewConfirm.js';
 import { promptFacts } from './manageViewFacts.js';
+import { effectRefusal } from './manageViewPolicy.js';
 import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
 import {
   buildManageViewConfirmationPrompt,
@@ -366,11 +367,26 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     risk: 'confirm',
     confirm: 'user',
     parameters: VIEW_MANAGE_SCHEMA,
-    precheck: args => checkPolicyAndPermissions(deps, args),
+    precheck: async (args, ctx) => {
+      const decision = checkPolicyAndPermissions(deps, args);
+      if (typeof decision === 'object' && !decision.allowed) return decision;
+      // What the call writes is read before the user is asked: the policy
+      // holds the audience of the work it changes, not only its arguments.
+      const signal = ctx?.signal ?? new AbortController().signal;
+      const resolved = await resolve(args, signal);
+      const refused = resolved.ok
+        ? effectRefusal(resolved.effect, deps.policy)
+        : undefined;
+      return refused ? { allowed: false, reason: refused.reason } : decision;
+    },
     confirmation: async (args, ctx): Promise<ToolConfirmationPrompt> => {
       const resolved = await resolve(args, ctx.signal);
       if (!resolved.ok) {
         return buildManageViewUnavailablePrompt(locale, resolved.message);
+      }
+      const refused = effectRefusal(resolved.effect, deps.policy);
+      if (refused) {
+        return buildManageViewUnavailablePrompt(locale, refused.reason);
       }
       snapshots.set(
         snapshotKey(ctx, resolved.fingerprint),
@@ -438,6 +454,13 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         });
       }
       const frozen = snapshots.take(snapshotKey(ctx, resolved.fingerprint));
+      const refused = effectRefusal(resolved.effect, deps.policy);
+      if (refused) {
+        return toolError('forbidden', refused.reason, {
+          allowedAudiences: allowedAudiencesOf(deps.policy),
+          hint: refused.hint,
+        });
+      }
       if (
         !frozen ||
         ctx.confirmedAt < frozen.shownAt ||

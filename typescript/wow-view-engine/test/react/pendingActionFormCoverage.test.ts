@@ -107,6 +107,21 @@ function makeRefs(
 }
 
 describe('buildPendingFormSnapshot', () => {
+  it('names every record the action is sent to, not the selection it was pressed on', () => {
+    const pending = makePending({
+      keys: ['o1', 'o2', 'o3'],
+      able: ['o1', 3],
+    });
+    const snap = buildPendingFormSnapshot(
+      'action:update:bulk',
+      'sess-1',
+      makeController(pending),
+      pending,
+      [],
+    );
+    expect(snap.targetIds).toEqual(['o1', '3']);
+  });
+
   it('handles danger tone, multi-key bulk actions, missing/invalid precedence, dynamic option states, and form-level returned errors', () => {
     const pending = makePending({
       action: {

@@ -18,9 +18,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type {
-  ToolConfirmationPrompt,
-  ToolJsonObject,
+import {
+  visibleText,
+  type ToolConfirmationPrompt,
+  type ToolJsonObject,
 } from '../../src/dsl/toolContract.js';
 import {
   createWowClientTools,
@@ -516,5 +517,41 @@ describe('an execute is held to what its prompt showed', () => {
       { signal, callId: 'v2' },
     );
     expect(lineOf(route, 'Body')).toBe('{"target":"x\\u200fy"}');
+  });
+});
+
+describe('visibleText spells out every character a prompt would draw as nothing', () => {
+  const ROWS: readonly (readonly [string, string, string])[] = [
+    ['the Arabic letter mark', 'a\u061cb', 'a\\u061cb'],
+    ['the soft hyphen', 'a\u00adb', 'a\\u00adb'],
+    ['a variation selector of the first plane', 'a\ufe0fb', 'a\\ufe0fb'],
+    ['a variation selector supplement', 'a\u{e0100}b', 'a\\u{e0100}b'],
+    ['the last variation selector supplement', 'a\u{e01ef}b', 'a\\u{e01ef}b'],
+    ['a tag character', 'a\u{e0041}b', 'a\\u{e0041}b'],
+    ['the cancel tag', 'a\u{e007f}b', 'a\\u{e007f}b'],
+    ['the first variation selector', 'a\ufe00b', 'a\\ufe00b'],
+    ['a Mongolian variation selector', 'a\u180bb', 'a\\u180bb'],
+    ['the combining grapheme joiner', 'a\u034fb', 'a\\u034fb'],
+    ['a Hangul filler', 'a\u3164b', 'a\\u3164b'],
+    ['an interlinear annotation mark', 'a\ufff9b', 'a\\ufff9b'],
+    ['a deprecated format character', 'a\u206ab', 'a\\u206ab'],
+    ['the first tag-block code point', 'a\u{e0000}b', 'a\\u{e0000}b'],
+    ['the language tag', 'a\u{e0001}b', 'a\\u{e0001}b'],
+    ['a reserved code point of the tag block', 'a\u{e0fff}b', 'a\\u{e0fff}b'],
+    ['a musical format character', 'a\u{1d173}b', 'a\\u{1d173}b'],
+    ['a shorthand format control', 'a\u{1bca0}b', 'a\\u{1bca0}b'],
+    ['a high surrogate without its pair', 'a\ud83db', 'a\\ud83db'],
+    ['a low surrogate without its pair', 'a\ude00b', 'a\\ude00b'],
+    ['a zero-width space, as before', 'a\u200bb', 'a\\u200bb'],
+    ['a line separator, as before', 'a\u2028b', 'a\\u2028b'],
+    ['a newline, as before', 'a\nb', 'a\\u000ab'],
+  ];
+
+  it.each(ROWS)('%s', (_what, text, shown) => {
+    expect(visibleText(text)).toBe(shown);
+  });
+
+  it('leaves a visible character past the first plane whole', () => {
+    expect(visibleText('a\u{1f600}b')).toBe('a\u{1f600}b');
   });
 });

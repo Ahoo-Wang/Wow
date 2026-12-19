@@ -367,7 +367,9 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     );
     expect(defaultPrompt.title).toBe('提交表单：创建订单');
     expect(defaultPrompt.allowLabel).toBe('确认提交');
-    expect(defaultPrompt.note).toBe('确认提交「创建订单」（新建）。');
+    expect(defaultPrompt.note).toBe(
+      '确认提交「创建订单」（新建），发送以上每一个值。',
+    );
     expect(defaultPrompt.tone).toBe('danger');
     expect(defaultPrompt.lines.map(l => l.label)).toEqual([
       '表单',
@@ -380,7 +382,13 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       { formId: 'f1', summary: '客户确认下单' },
       callCtx({ callId: 's3' }),
     );
-    expect(customNotePrompt.note).toBe('客户确认下单');
+    expect(customNotePrompt.note).toBe(
+      '确认提交「创建订单」（新建），发送以上每一个值。',
+    );
+    expect(customNotePrompt.lines[customNotePrompt.lines.length - 1]).toEqual({
+      label: '模型的说明',
+      value: '客户确认下单',
+    });
   });
 
   it('localizes view_run_action confirmation prompts in zh-CN (unavailable, global, bulk >5 rows, moveToLane, hasForm)', async () => {

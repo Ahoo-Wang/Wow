@@ -468,7 +468,8 @@ src/
     manageViewArgs.ts         — How `view_manage` reads its arguments: ids given empty refused, titles without the engine's text marks, audiences, and the refusal it answers
     manageViewConfirm.ts      — What a `view_manage` call does, resolved before it is confirmed: the saved views it reads through `ViewEngine.instance` (and the store, for a write that reads it), the arguments that change its effect, the pending write of the view it targets; the arguments `execute` runs with
     manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
-    manageViewFacts.ts        — The facts a `view_manage` confirmation shows of a resolved effect, and whether it is destructive
+    manageViewFacts.ts        — The facts a `view_manage` confirmation shows of a resolved effect, and whether it is destructive (it drops or moves work, or writes over a shared or system view or board)
+    manageViewPolicy.ts       — The policy held to what a resolved `view_manage` effect writes: the stored audience of the view it renames, deletes or moves, of the board it adds to, what a pending write sends again; a default set to another definition's view refused
     manageViewWrite.ts        — A pending write as `resolve_conflict` shows it: what a retry or an overwrite sends, and what the store holds now
     normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
@@ -482,7 +483,8 @@ src/
     resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
     runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
     snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
-    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and anti-TOCTOU session checks
+    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and an execute held to the very submission its confirmation showed
+    submitFormShown.ts        — What a `form_submit` confirmation shows and binds: every value the submission sends, whole, the model's note as a labelled line, a 16 KiB bound
     text.ts                   — Marked text key localization, sort direction normalization, JSON sanitization, and structured tool error builders
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts

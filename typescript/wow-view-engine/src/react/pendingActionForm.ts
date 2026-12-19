@@ -139,6 +139,7 @@ export function buildPendingFormSnapshot(
     ...(pending.keys.length === 1
       ? { aggregateId: String(pending.keys[0]) }
       : {}),
+    targetIds: pending.able.map(String),
     risk: pending.action.tone === 'danger' ? 'destructive' : 'confirm',
     readOnly: false,
     submitting: controller.running !== null,
