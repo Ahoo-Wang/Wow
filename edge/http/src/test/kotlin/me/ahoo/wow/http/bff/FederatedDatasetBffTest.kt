@@ -611,6 +611,60 @@ class FederatedDatasetBffTest {
         }
     }
 
+    @Test
+    fun `a relayed stream dropped unwritten releases every buffer read and stops an idle upstream (#9801)`() {
+        // Pooled-style buffers whose release is counted: the relay must release each it read, wherever it holds it.
+        val allocator = io.netty.buffer.UnpooledByteBufAllocator(false)
+        val factory = org.springframework.core.io.buffer.NettyDataBufferFactory(allocator)
+        val read = CopyOnWriteArrayList<org.springframework.core.io.buffer.NettyDataBuffer>()
+        val cancelled = CompletableDeferred<Unit>()
+        fun buffer() = factory.wrap(allocator.buffer(16).writeBytes("data: {}\n\n".toByteArray())).also { read += it }
+        val bodies = mapOf<String, reactor.core.publisher.Flux<org.springframework.core.io.buffer.DataBuffer>>(
+            // As fast as asked: anything read ahead of the response must be released when it is dropped.
+            "fast" to reactor.core.publisher.Flux.generate { sink -> sink.next(buffer() as org.springframework.core.io.buffer.DataBuffer) },
+            // One event, then idle, as an SSE stream between events: only the channel's close can stop it.
+            "idle" to reactor.core.publisher.Flux.concat(
+                reactor.core.publisher.Mono.fromCallable<org.springframework.core.io.buffer.DataBuffer> { buffer() },
+                reactor.core.publisher.Flux.never(),
+            ).doOnCancel { cancelled.complete(Unit) },
+        )
+        for ((case, body) in bodies) {
+            val webClient = org.springframework.web.reactive.function.client.WebClient.builder()
+                .exchangeFunction {
+                    reactor.core.publisher.Mono.just(
+                        org.springframework.web.reactive.function.client.ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
+                            .body(body)
+                            .build(),
+                    )
+                }
+                .build()
+            val options = FederatedDatasetBffOptions(mapOf("live" to URI.create("http://upstream.test")))
+            val exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/datasets/live/wow/dataset/shop/live/query")
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("""{"kind":"list"}"""),
+            )
+            val request = ServerRequest.create(exchange, HandlerStrategies.withDefaults().messageReaders())
+            val response = federatedDatasetBffRoutes(options, webClient = webClient).route(request)
+                .flatMap { it.handle(request) }
+                .block(java.time.Duration.ofSeconds(10))!!
+            // Let the read run ahead of the response before it is dropped.
+            Thread.sleep(200)
+            val dropped = MockServerWebExchange.from(MockServerHttpRequest.get("/"))
+            dropped.response.setComplete().block()
+            runCatching { response.writeTo(dropped, WRITE_CONTEXT).block(java.time.Duration.ofSeconds(10)) }
+            if (case == "idle") {
+                runBlocking { withTimeout(10.seconds) { cancelled.await() } }
+            }
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (read.any { it.nativeBuffer.refCnt() > 0 } && System.nanoTime() < deadline) Thread.sleep(10)
+            read.filter { it.nativeBuffer.refCnt() > 0 }.size.assert().describedAs(case).isZero()
+            read.clear()
+        }
+    }
+
     private companion object {
         val WRITE_CONTEXT = object : ServerResponse.Context {
             override fun messageWriters() = HandlerStrategies.withDefaults().messageWriters()

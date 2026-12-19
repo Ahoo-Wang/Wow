@@ -23,10 +23,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.asFlux
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
@@ -44,6 +44,7 @@ import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
+import org.reactivestreams.Subscription
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.HttpHeaders
@@ -61,6 +62,8 @@ import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
+import reactor.core.publisher.BaseSubscriber
+import reactor.core.publisher.Flux
 import reactor.netty.http.client.HttpClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
@@ -277,9 +280,7 @@ private class FederatedDatasetBffHandler(
                 spec.exchangeToFlux { response ->
                     head.complete(ProxyHead(response.statusCode(), response.headers().asHttpHeaders()))
                     response.bodyToFlux(DataBuffer::class.java)
-                }.asFlow().collect { buffer ->
-                    chunks.send(buffer)
-                }
+                }.sendEachTo(chunks)
                 chunks.close()
             } catch (cancelled: CancellationException) {
                 head.cancel(cancelled)
@@ -314,6 +315,41 @@ private class FederatedDatasetBffHandler(
                 .headers { target -> copyResponseHeaders(resolved.headers, target) }
                 .body(BodyInserters.fromDataBuffers(body.asFlux()))
                 .awaitSingle()
+        }
+    }
+
+    /**
+     * Sends each buffer this publishes into [chunks], one requested at a time, so the read holds no more than the buffer
+     * it hands over: however the read ends, a buffer it holds or that arrives after it is released (#9801). kotlinx's
+     * `asFlow` prefetches into a channel of its own, whose buffers a cancel drops unreleased.
+     */
+    private suspend fun Flux<DataBuffer>.sendEachTo(chunks: SendChannel<DataBuffer>) {
+        val next = Channel<DataBuffer>(capacity = 1, onUndeliveredElement = DataBufferUtils::release)
+        val subscriber = object : BaseSubscriber<DataBuffer>() {
+            override fun hookOnSubscribe(subscription: Subscription) = subscription.request(1)
+
+            override fun hookOnNext(value: DataBuffer) {
+                // A channel that takes nothing more (the read ended) does not release what it refused.
+                if (!next.trySend(value).isSuccess) DataBufferUtils.release(value)
+            }
+
+            override fun hookOnComplete() {
+                next.close()
+            }
+
+            override fun hookOnError(throwable: Throwable) {
+                next.close(throwable)
+            }
+        }
+        subscribe(subscriber)
+        try {
+            for (buffer in next) {
+                chunks.send(buffer)
+                subscriber.request(1)
+            }
+        } finally {
+            subscriber.cancel()
+            next.cancel()
         }
     }
 
