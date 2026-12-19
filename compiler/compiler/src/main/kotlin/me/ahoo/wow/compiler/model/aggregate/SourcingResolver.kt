@@ -33,6 +33,7 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.innerReason
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
@@ -137,6 +138,7 @@ internal object SourcingResolver {
                 .map { event ->
                     eventBinding(event, sealed.function, sealed.returnsState, sealed.commit, problems).also {
                         revisionProblem(event, it)?.let(problems::add)
+                        innerProblem(event, sealed.function)?.let(problems::add)
                     }
                 }
         }
@@ -240,6 +242,7 @@ internal object SourcingResolver {
         }
         return eventBinding(event, name, returnsState, commit, problems).also {
             revisionProblem(event, it)?.let(problems::add)
+            innerProblem(event, name)?.let(problems::add)
         }
     }
 
@@ -261,6 +264,15 @@ internal object SourcingResolver {
             return false
         }
         return true
+    }
+
+    /**
+     * That [event], taken by the sourcing function [function], is an inner class or is declared in one, which Jackson
+     * cannot read back from the log (#9847).
+     */
+    private fun innerProblem(event: KSClassDeclaration, function: String): String? = event.innerReason()?.let {
+        "sourcing function $function's event ${event.simpleName.asString()} $it: Jackson builds it from its JSON with no instance of the class around " +
+            "it, so it is a top-level or nested (static) class"
     }
 
     /** That [event], bound as [binding], has a revision below 1, which `EventType` refuses when the model is built. */

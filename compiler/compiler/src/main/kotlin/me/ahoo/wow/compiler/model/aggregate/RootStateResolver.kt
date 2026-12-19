@@ -25,6 +25,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
+import me.ahoo.wow.compiler.model.symbol.innerReason
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.unreachableReason
@@ -45,6 +46,7 @@ internal object RootStateResolver {
             problems += "aggregate root $rootName $reason: the generated model constructs it, " +
                 "so it is public or internal"
         }
+        root.innerReason()?.let { reason -> problems += innerProblem("aggregate root $rootName", reason) }
         val constructors = root.getConstructors().toList()
         fun KSValueParameter.stateClass(): KSClassDeclaration? =
             (type.resolveExpanded().declaration as? KSClassDeclaration)?.takeIf { it != root && it.hasSourcingFunctions() }
@@ -61,10 +63,7 @@ internal object RootStateResolver {
                 problems += "the root's constructor must take only its state"
             }
         } else {
-            state.unreachableReason()?.let { reason ->
-                problems += "state ${state.simpleName.asString()} $reason: the generated model constructs it, " +
-                    "so it is public or internal"
-            }
+            problems += stateClassProblems(root, state)
             val constructor = stateConstructors.first { it.second == state }.first
             if (constructor.isPrivate()) {
                 problems += "aggregate root $rootName's constructor is private: the generated model constructs it, " +
@@ -132,4 +131,20 @@ internal object RootStateResolver {
                 "so move it to $stateName"
         }
     }
+
+    /**
+     * What keeps the generated model, in [root]'s package, from constructing [state]: its visibility, from that
+     * package, or its being an inner class.
+     */
+    private fun stateClassProblems(root: KSClassDeclaration, state: KSClassDeclaration): List<String> = listOfNotNull(
+        state.unreachableReason(root.packageName.asString())?.let { reason ->
+            "state ${state.simpleName.asString()} $reason: the generated model constructs it, so it is public or internal"
+        },
+        state.innerReason()?.let { reason -> innerProblem("state ${state.simpleName.asString()}", reason) },
+    )
+
+    /** That [what], an inner class or one declared in one ([reason]), is constructed by the generated model. */
+    private fun innerProblem(what: String, reason: String): String =
+        "$what $reason: the generated model constructs it with no instance of the class around it, so it is a " +
+            "top-level or nested (static) class"
 }

@@ -26,6 +26,7 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.commandClassesOf
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.innerReason
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -57,6 +58,10 @@ internal object MountedCommandResolver {
         ).toMutableList()
         declaration.unreachableReason()?.let { reason ->
             problems += "mounted command $name $reason: the generated model names it, so it is public or internal"
+        }
+        declaration.innerReason()?.let { reason ->
+            problems += "mounted command $name $reason: Jackson builds it from its JSON with no instance of the class " +
+                "around it, so it is a top-level or nested (static) class"
         }
         val mounted = declaration.argumentsOf(MountedCommand::class, problems)
         val aggregate = mounted?.string(AGGREGATE).orEmpty()

@@ -16,9 +16,12 @@ package me.ahoo.wow.compiler.model.aggregate
 import com.google.devtools.ksp.getConstructors
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSValueParameter
 import me.ahoo.wow.compiler.model.symbol.ModelNames.STRING
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
+import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 
 /** The constructor the generated model builds an aggregate's initial state with, and its arguments. */
@@ -31,14 +34,40 @@ internal object StateConstructors {
      * `ref.id, ref.tenantId`, with no default: the id and the tenant id are passed by position, so a constructor of
      * two `String`s that defaults one is refused, which would take the tenant id in a parameter of another meaning.
      */
-    fun stateArguments(state: KSClassDeclaration, problems: MutableList<String>): List<String> {
+    fun stateArguments(
+        state: KSClassDeclaration,
+        generatedPackage: String,
+        problems: MutableList<String>,
+    ): List<String> {
         // The primary constructor when it is one of these forms, as before; else any other the generated model can call
-        // (#6838), by the forms' order: a secondary `()` beside a primary that takes the state's fields.
-        val reachable = state.getConstructors().filterNot { it.isPrivate() || it.isKotlinProtected() }.toList()
+        // (#6838), by the forms' order: a secondary `()` beside a primary that takes the state's fields. The model is
+        // generated in [generatedPackage], the root's, so a Java constructor visible in another package only is out of
+        // its reach (#9847).
+        val (reachable, otherPackage) = state.getConstructors().filterNot { it.isPrivate() || it.isKotlinProtected() }
+            .partition { it.javaPackageReason(generatedPackage) == null }
         val primary = state.primaryConstructor?.takeIf { it in reachable }
         return primary?.let { argumentsOf(it.parameters) }
             ?: reachable.mapNotNull { argumentsOf(it.parameters) }.minByOrNull { it.size }
+            ?: otherPackageProblem(state, otherPackage, generatedPackage, problems)
             ?: stateConstructorProblem(state, problems)
+    }
+
+    /**
+     * That the state's constructor of one of the forms is a Java constructor of another package than
+     * [generatedPackage], visible in its own package only; null when none of [otherPackage] has one of the forms.
+     */
+    private fun otherPackageProblem(
+        state: KSClassDeclaration,
+        otherPackage: List<KSFunctionDeclaration>,
+        generatedPackage: String,
+        problems: MutableList<String>,
+    ): List<String>? {
+        val constructor = otherPackage.firstOrNull { argumentsOf(it.parameters) != null } ?: return null
+        val name = state.simpleName.asString()
+        val parameters = constructor.parameters.joinToString { it.type.resolveExpanded().renderInFull() }
+        problems += "state $name's constructor $name($parameters) ${constructor.javaPackageReason(generatedPackage)}: " +
+            "the generated model, in package $generatedPackage, calls it, so it is public"
+        return emptyList()
     }
 
     /** The arguments a state constructor of [parameters] is called with, or null when it is none of the forms. */

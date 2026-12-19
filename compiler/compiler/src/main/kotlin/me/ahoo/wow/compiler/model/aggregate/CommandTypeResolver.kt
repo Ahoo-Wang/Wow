@@ -23,6 +23,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.FRAMEWORK_PACKAGES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_COMMANDS
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
+import me.ahoo.wow.compiler.model.symbol.innerReason
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 
@@ -68,6 +69,13 @@ internal object CommandTypeResolver {
         }
         if (GenericPayloads.isGeneric(command)) {
             problems += GenericPayloads.commandProblem(name, commandType.render())
+            return null
+        }
+        command.innerReason()?.let { reason ->
+            // Jackson reads every command of the aggregate from its JSON (#9847).
+            problems += "$name takes ${commandType.render()}, whose class ${command.simpleName.asString()} $reason: " +
+                "Jackson builds it from its JSON with no instance of the class around it, so it is a top-level or " +
+                "nested (static) class"
             return null
         }
         return commandType

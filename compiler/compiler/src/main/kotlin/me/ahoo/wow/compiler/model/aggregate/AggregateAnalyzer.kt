@@ -58,6 +58,7 @@ import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.reactorReturn
@@ -90,7 +91,7 @@ internal class AggregateAnalyzer(
         val rootArguments = root.argumentsOf(AggregateRoot::class, problems)
         val state = RootStateResolver.stateOf(root, problems)
         val rootIsState = state == root
-        val stateArguments = StateConstructors.stateArguments(state, problems)
+        val stateArguments = StateConstructors.stateArguments(state, root.packageName.asString(), problems)
 
         val dependencies = linkedMapOf<String, Dependency>()
         val handlers = handlersOf(root, rootArguments, state, dependencies, problems, warnings)
@@ -172,8 +173,11 @@ internal class AggregateAnalyzer(
         val ownership = AggregateRootArguments.ownership(rootArguments)
         // Its problem is the root's, which analyze reports.
         val idSource = AggregateRootArguments.idSource(rootArguments, ownership, mutableListOf())
-        fun KSClassDeclaration.kind(name: String, annotation: String) =
-            HandlerPairs.Kind(annotation, name, functionsNamedOrAnnotated(name, annotation, problems))
+        fun KSClassDeclaration.kind(name: String, annotation: String) = HandlerPairs.Kind(
+            annotation,
+            name,
+            functionsNamedOrAnnotated(name, annotation, root.packageName.asString(), problems),
+        )
         val kinds = listOf(
             root.kind(ON_COMMAND, ON_COMMAND_ANNOTATION),
             root.kind(AFTER_COMMAND, AFTER_COMMAND_ANNOTATION),
@@ -480,13 +484,15 @@ internal class AggregateAnalyzer(
 
     /**
      * The functions of this class named [conventionalName] or carrying [annotation] (or overriding one that does). Not
-     * only public: 9.x found package-private Java handlers too, and the generated model shares their package. A
-     * private one annotated is a problem, as on a subscription processor: the generated model cannot
-     * call it, and leaving it out would drop the handler silently.
+     * only public: 9.x found package-private Java handlers too, and the generated model, in [generatedPackage], shares
+     * their package. A private one annotated is a problem, as on a subscription processor: the generated model cannot
+     * call it, and leaving it out would drop the handler silently. So is a Java package-private or protected one of
+     * another package, a state's or a superclass's (#9847).
      */
     private fun KSClassDeclaration.functionsNamedOrAnnotated(
         conventionalName: String,
         annotation: String,
+        generatedPackage: String,
         problems: MutableList<String>,
     ): List<KSFunctionDeclaration> {
         val found = getAllFunctions()
@@ -502,7 +508,12 @@ internal class AggregateAnalyzer(
             problems += "${it.simpleName.asString()} is protected: the generated model calls it from outside the " +
                 "class, so it is public or internal"
         }
-        return found.filterNot { it.isPrivate() || it in protected }
+        val otherPackage = found.filter { it.javaPackageReason(generatedPackage) != null }
+        otherPackage.forEach {
+            problems += "${it.simpleName.asString()} ${it.javaPackageReason(generatedPackage)}: the generated model, in " +
+                "package $generatedPackage, calls it, so it is public"
+        }
+        return found.filterNot { it.isPrivate() || it in protected || it in otherPackage }
     }
 
     /**

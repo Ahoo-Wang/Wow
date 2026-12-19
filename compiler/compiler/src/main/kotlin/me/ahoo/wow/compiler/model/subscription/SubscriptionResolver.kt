@@ -46,10 +46,12 @@ import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.handlerName
+import me.ahoo.wow.compiler.model.symbol.innerReason
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
@@ -194,6 +196,15 @@ internal object SubscriptionResolver {
             .toList()
         val allHandlerFunctions = (functions + receiptFunctions.values.flatten() + jobFunctions).distinct()
         problems += processorHandlerProblems(processor, className, name, kind, functions, jobFunctions, receiptFunctions, allHandlerFunctions)
+        // The subscriptions are generated in the processor's package: a Java handler of another, a superclass's, that
+        // Java scopes to its package is out of their reach (#9847).
+        val generatedPackage = processor.packageName.asString()
+        allHandlerFunctions.forEach { function ->
+            function.javaPackageReason(generatedPackage)?.let { reason ->
+                problems += "handler $className.${function.simpleName.asString()} $reason: the generated " +
+                    "subscriptions, in package $generatedPackage, call it, so it is public"
+            }
+        }
         val jobs = ScheduleJobResolver.handlers(jobFunctions, className, name, kind?.name, reactorTypes, problems)
         val eventHandlers =
             resolveEventHandlers(className, name, kind, processorRetry, functions, allHandlerFunctions, reactorTypes, events, problems)
@@ -498,6 +509,12 @@ internal object SubscriptionResolver {
             }
             processor.unreachableReason()?.let { reason ->
                 add("processor $className $reason: the generated subscriptions construct it")
+            }
+            processor.innerReason()?.let { reason ->
+                add(
+                    "processor $className $reason: the generated subscriptions construct it with no instance of the " +
+                        "class around it, so it is a top-level or nested (static) class",
+                )
             }
             if (processor.typeParameters.isNotEmpty()) {
                 add("processor $className has type parameters: the generated subscriptions construct it")
