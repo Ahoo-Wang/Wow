@@ -24,7 +24,6 @@ import type { TextNumbers } from './exactJson.js';
 import {
   type Call,
   newRequestId,
-  pathSegment,
   type RequestOptions,
   send,
   withRequestId,
@@ -32,6 +31,7 @@ import {
   type WowClientOptions,
 } from './http.js';
 import { ManifestSource, type RoutingManifest } from './manifest.js';
+import { routeRequest } from './routeRequest.js';
 
 /** What a call of a service route sends, besides its route. */
 export interface ServiceRouteCall {
@@ -78,8 +78,6 @@ export interface ServiceRoutesOptions {
    */
   readonly textNumbers?: Readonly<Record<string, ServiceRouteNumbers>>;
 }
-
-const VARIABLE = /\{([A-Za-z][A-Za-z0-9]*)}/g;
 
 /**
  * Calls a service's routes by the names its Manifest gives them. The answer
@@ -132,30 +130,7 @@ export class ServiceRoutes {
           `The Manifest lists no service route ${name} of ${context}.`,
         );
       }
-      const path = route.path.replace(VARIABLE, (_, variable: string) => {
-        const value =
-          call.path !== undefined &&
-          Object.prototype.hasOwnProperty.call(call.path, variable)
-            ? call.path[variable]
-            : undefined;
-        if (value === undefined) {
-          throw new TypeError(
-            `The service route ${context}.${name} needs its path variable ${variable}.`,
-          );
-        }
-        return pathSegment(
-          String(value),
-          `The path variable ${variable} of ${context}.${name}`,
-        );
-      });
-      const query = call.query
-        ? Object.fromEntries(
-            Object.entries(call.query).map(([key, value]) => [
-              key,
-              value === undefined ? undefined : String(value),
-            ]),
-          )
-        : undefined;
+      const { path, query } = routeRequest(context, name, route, call);
       const numbers = this.numbers[`${context}.${name}`];
       const answer = await send(this.options, {
         method: route.method as Call['method'],

@@ -19,6 +19,8 @@
 import type { ToolJsonObject, WowTool } from '../../src/dsl/toolContract.js';
 import {
   createWowClientTools,
+  type WowCommandPolicy,
+  type WowRoutePolicy,
   type WowServiceEndpoint,
 } from '../../src/tools.js';
 import {
@@ -97,18 +99,27 @@ export function serve(
 
 export function toolsOf(
   services: Readonly<Record<string, WowServiceEndpoint>>,
+  policies: {
+    readonly command?: Partial<WowCommandPolicy>;
+    readonly route?: Partial<WowRoutePolicy>;
+  } = {},
 ) {
   const tools = createWowClientTools({
     services,
     includeCatalogTool: true,
     commandPolicy: {
       enabled: true,
-      allowedCommands: ['crm.customer.CreateCustomer'],
+      allowedCommands: [
+        'crm.customer.CreateCustomer',
+        'crm.customer.UpdateCustomer',
+      ],
+      ...policies.command,
     },
     routePolicy: {
       enabled: true,
       allowedRoutes: ['crm:summary', 'crm:syncWebhook', 'crm:probe'],
       allowWriteMethods: true,
+      ...policies.route,
     },
   });
   const named = (name: string): WowTool =>

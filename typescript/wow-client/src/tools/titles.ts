@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { visibleText } from './confirmationContent.js';
 import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,
@@ -83,16 +84,50 @@ export function buildCommandUnavailablePrompt(
   };
 }
 
-/** Builds the localized confirmation prompt for `wow_command_execute`. */
+/** The longest summary a prompt shows, as the tools' parameters declare it. */
+const SUMMARY_MAX_LENGTH = 200;
+
+/** The localized line of the summary the assistant wrote, labelled as its own. */
+function summaryLine(
+  isZh: boolean,
+  summary: string | undefined,
+): ToolConfirmationLine[] {
+  return summary === undefined
+    ? []
+    : [
+        {
+          label: isZh
+            ? '摘要（由助手撰写）'
+            : 'Summary (written by the assistant)',
+          value: visibleText(
+            summary.length > SUMMARY_MAX_LENGTH
+              ? `${summary.slice(0, SUMMARY_MAX_LENGTH)}…`
+              : summary,
+          ),
+        },
+      ];
+}
+
+/**
+ * Builds the localized confirmation prompt for `wow_command_execute`: the
+ * command, the aggregate it goes to, the endpoint and the whole body as they
+ * are sent, and the assistant's summary last, labelled as its own.
+ */
 export function buildCommandConfirmationPrompt(
   locale: ToolLocale,
   input: {
     readonly service: string;
     readonly command: string;
+    /** The aggregate type `context.aggregate`, or the context of a context's command. */
+    readonly target: string;
+    readonly targetIsContext: boolean;
     readonly aggregateId?: string;
     readonly expectedVersion?: number;
+    /** The method and URL path the command is sent to; absent for a form. */
+    readonly endpoint?: string;
     readonly summary?: string;
-    readonly payloadPreview: string;
+    /** The body, whole; absent when none is sent. */
+    readonly payload?: string;
     readonly waitName: string;
     readonly openForm: boolean;
     readonly destructive: boolean;
@@ -102,12 +137,15 @@ export function buildCommandConfirmationPrompt(
   const lines: ToolConfirmationLine[] = [
     { label: isZh ? '服务' : 'Service', value: input.service },
     { label: isZh ? '命令' : 'Command', value: input.command },
+    input.targetIsContext
+      ? { label: isZh ? '上下文' : 'Context', value: input.target }
+      : { label: isZh ? '聚合' : 'Aggregate', value: input.target },
     ...(input.aggregateId === undefined
       ? []
       : [
           {
             label: isZh ? '聚合 ID' : 'Aggregate ID',
-            value: input.aggregateId,
+            value: visibleText(input.aggregateId),
           },
         ]),
     ...(input.expectedVersion === undefined
@@ -118,10 +156,12 @@ export function buildCommandConfirmationPrompt(
             value: String(input.expectedVersion),
           },
         ]),
-    ...(input.summary === undefined
+    ...(input.endpoint === undefined
       ? []
-      : [{ label: isZh ? '摘要' : 'Summary', value: input.summary }]),
-    { label: isZh ? '参数内容' : 'Payload', value: input.payloadPreview },
+      : [{ label: isZh ? '接口地址' : 'Endpoint', value: input.endpoint }]),
+    ...(input.payload === undefined
+      ? []
+      : [{ label: isZh ? '参数内容' : 'Payload', value: input.payload }]),
   ];
 
   if (input.openForm) {
@@ -129,7 +169,7 @@ export function buildCommandConfirmationPrompt(
       title: isZh
         ? `打开命令表单：${input.command}`
         : `Open command form: ${input.command}`,
-      lines,
+      lines: [...lines, ...summaryLine(isZh, input.summary)],
       note: isZh
         ? '仅打开并预填命令表单供您核对，不会直接提交执行。'
         : 'This only opens and prefills the command form for your review; it will not submit the command directly.',
@@ -146,6 +186,7 @@ export function buildCommandConfirmationPrompt(
     lines: [
       ...lines,
       { label: isZh ? '等待策略' : 'Wait', value: input.waitName },
+      ...summaryLine(isZh, input.summary),
     ],
     allowLabel: isZh ? '确认执行' : 'Execute',
     tone: input.destructive ? 'danger' : 'default',
@@ -169,16 +210,22 @@ export function buildRouteUnavailablePrompt(
   };
 }
 
-/** Builds the localized confirmation prompt for `wow_service_route`. */
+/**
+ * Builds the localized confirmation prompt for `wow_service_route`: the
+ * endpoint as it is sent (path variables filled, query string), the whole
+ * body, and the assistant's summary last, labelled as its own.
+ */
 export function buildRouteConfirmationPrompt(
   locale: ToolLocale,
   input: {
     readonly service: string;
     readonly routeKey: string;
     readonly method: string;
-    readonly path: string;
+    /** The URL path and query the route is called at. */
+    readonly target: string;
     readonly summary?: string;
-    readonly bodyPreview?: string;
+    /** The body, whole; absent when none is sent. */
+    readonly body?: string;
   },
 ): ToolConfirmationPrompt {
   const isZh = locale === 'zh-CN';
@@ -187,14 +234,12 @@ export function buildRouteConfirmationPrompt(
     { label: isZh ? '路由' : 'Route', value: input.routeKey },
     {
       label: isZh ? '接口地址' : 'Endpoint',
-      value: `${input.method} ${input.path}`,
+      value: `${input.method} ${input.target}`,
     },
-    ...(input.summary === undefined
+    ...(input.body === undefined
       ? []
-      : [{ label: isZh ? '摘要' : 'Summary', value: input.summary }]),
-    ...(input.bodyPreview === undefined
-      ? []
-      : [{ label: isZh ? '请求体' : 'Body', value: input.bodyPreview }]),
+      : [{ label: isZh ? '请求体' : 'Body', value: input.body }]),
+    ...summaryLine(isZh, input.summary),
   ];
 
   return {

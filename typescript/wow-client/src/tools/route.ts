@@ -30,6 +30,11 @@ import {
 } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
+import {
+  confirmationBodyBound,
+  routeSent,
+  shownRequest,
+} from './confirmationContent.js';
 import { redactToolValue } from './redact.js';
 import {
   formatClientError,
@@ -59,6 +64,8 @@ interface RouteConfirmationSnapshot {
   readonly route: string;
   readonly method: string;
   readonly payloadFingerprint: string;
+  /** What the prompt showed of the request: its target and body. */
+  readonly shown: string;
   readonly shownAt: number;
 }
 
@@ -218,6 +225,7 @@ export function createWowServiceRouteTool(
   const maxBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const now = options?.now ?? Date.now;
   const locale: ToolLocale = options?.locale ?? 'en';
+  const maxBodyBytes = confirmationBodyBound(policy.maxConfirmationBodyBytes);
   const snapshots = new ConfirmationSnapshotStore<RouteConfirmationSnapshot>({
     ttlMs: options?.confirmationTtlMs,
     now,
@@ -236,6 +244,7 @@ export function createWowServiceRouteTool(
         readonly query?: Record<string, string | number | boolean>;
         readonly body?: ToolJsonObject;
         readonly payloadFingerprint: string;
+        readonly sent: Extract<ReturnType<typeof routeSent>, { ok: true }>;
       }
     | {
         readonly ok: false;
@@ -424,6 +433,23 @@ export function createWowServiceRouteTool(
       }
     }
 
+    const sent = routeSent({
+      context: found.context.name,
+      name: found.route.name,
+      route: found.route.route,
+      pathParams: pathParsed.record,
+      query: queryParsed.record,
+      body,
+      client: registry.clientOptionsOf(
+        serviceResolved.endpoint,
+        serviceResolved.endpoint.routesBasePath,
+      ),
+      maxBodyBytes,
+    });
+    if (!sent.ok) {
+      return failRoute(sent.code, sent.message, ROUTES_DISCOVER_HINT);
+    }
+
     const payloadFingerprint = stableFingerprint(
       toToolJsonValue({
         pathParams: pathParsed.record ?? null,
@@ -441,6 +467,7 @@ export function createWowServiceRouteTool(
       query: queryParsed.record,
       body,
       payloadFingerprint,
+      sent,
     };
   };
 
@@ -491,6 +518,7 @@ export function createWowServiceRouteTool(
           route: checked.resolved.route.name,
           method,
           payloadFingerprint: checked.payloadFingerprint,
+          shown: shownRequest(checked.sent),
           shownAt: now(),
         },
         ctx.signal,
@@ -500,21 +528,33 @@ export function createWowServiceRouteTool(
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? args.summary.trim()
           : undefined;
-      const bodyPreview =
-        checked.body === undefined
-          ? undefined
-          : truncateTextToBudget(
-              JSON.stringify(redactToolValue(checked.body)),
-              512,
-            );
       return buildRouteConfirmationPrompt(locale, {
         service: checked.service,
         routeKey: checked.resolved.key,
         method,
-        path: checked.resolved.route.route.path,
+        target: checked.sent.target,
         summary,
-        bodyPreview,
+        body: checked.sent.body,
       });
+    },
+
+    async discardConfirmation(args, ctx): Promise<void> {
+      if (ctx.callId !== undefined && ctx.callId !== '') {
+        snapshots.delete(snapshotKeyOf(ctx));
+        return;
+      }
+      const checked = await validateAndResolve(args, ctx.signal);
+      if (checked.ok) {
+        snapshots.delete(
+          routeSnapshotKey(
+            ctx,
+            checked.service,
+            checked.resolved.context.name,
+            checked.resolved.route.name,
+            checked.payloadFingerprint,
+          ),
+        );
+      }
     },
 
     async execute(args, ctx): Promise<ToolJsonValue> {
@@ -574,7 +614,8 @@ export function createWowServiceRouteTool(
           snapshot.context === checked.resolved.context.name &&
           snapshot.route === checked.resolved.route.name &&
           snapshot.method === checked.resolved.route.route.method &&
-          snapshot.payloadFingerprint === checked.payloadFingerprint;
+          snapshot.payloadFingerprint === checked.payloadFingerprint &&
+          snapshot.shown === shownRequest(checked.sent);
         if (!matchesSnapshot) {
           return toToolJsonValue(
             toolError(
