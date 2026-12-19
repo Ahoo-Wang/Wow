@@ -283,8 +283,8 @@ class GenericPayloadClassTest {
                     handlers = "@OnSourcing fun onText(event: TextEnvelope) = Unit",
                     types = "typealias TextEnvelope = Envelope<String>",
                 ),
-                error = "$STATE: sourcing function onText takes sample.shop.TextEnvelope: a sourcing function takes " +
-                    "the class of its event",
+                error = "$STATE: sourcing function onText takes sample.shop.Envelope<kotlin.String>, a class with " +
+                    "type parameters: $EVENT_REASON",
             ),
             refused(
                 "a command function taking an alias of a generic command",
@@ -293,8 +293,8 @@ class GenericPayloadClassTest {
                         "@OnCommand fun onWrap(cmd: TextWrap) = Packed(cmd.value)",
                     types = "data class Wrap<T>(val value: T)\ntypealias TextWrap = Wrap<String>",
                 ),
-                error = "$STATE: onWrap takes sample.shop.TextWrap: a command function names the class of its " +
-                    "command, as its first parameter X or me.ahoo.wow.api.decide.Command<X>",
+                error = "$STATE: onWrap takes sample.shop.Wrap<kotlin.String>, a class with type parameters: " +
+                    COMMAND_REASON,
             ),
             refused(
                 "a handler taking an alias of another context's generic event",

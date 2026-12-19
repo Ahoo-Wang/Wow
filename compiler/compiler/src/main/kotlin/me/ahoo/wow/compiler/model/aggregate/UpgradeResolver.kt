@@ -25,6 +25,7 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.unreachableDeclaration
 
@@ -76,8 +77,8 @@ internal object UpgradeResolver {
         val upgrade = function.argumentsOf(Upgrade::class, unread)
         val event = upgrade?.type(EVENT)?.declaration?.sourceName()
         val from = upgrade?.int(FROM) ?: 0
-        val parameter = function.parameters.singleOrNull()?.type?.resolve()
-        val returned = function.returnType?.resolve()
+        val parameter = function.parameters.singleOrNull()?.type?.resolveExpanded()
+        val returned = function.returnType?.resolveExpanded()
         val takesNode = function.extensionReceiver == null && parameter?.qualifiedName() in NODES
         val returnsNode = returned?.qualifiedName() in NODES && returned?.isMarkedNullable == false
         val problems = buildList {

@@ -32,6 +32,7 @@ import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.suppresses
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
 import me.ahoo.wow.compiler.model.symbol.wireNameIn
@@ -82,7 +83,7 @@ internal object AggregateIdResolver {
         val property = annotated.singleOrNull() ?: return null
         val propertyName = property.simpleName.asString()
         val where = "command $name's @AggregateId property $propertyName"
-        val type = property.type.resolve()
+        val type = property.type.resolveExpanded()
         val nullable = type.isMarkedNullable
         when {
             type.declaration.qualifiedName?.asString() !in STRINGS ->
@@ -194,7 +195,7 @@ internal object AggregateIdResolver {
             return null
         }
         val id = properties.firstOrNull {
-            it.simpleName.asString() == ID && it.type.resolve().declaration.qualifiedName?.asString() in STRINGS
+            it.simpleName.asString() == ID && it.type.resolveExpanded().declaration.qualifiedName?.asString() in STRINGS
         }
         val (clause, mark) = id?.let {
             unmarked(command, it, problems, languageVersion)

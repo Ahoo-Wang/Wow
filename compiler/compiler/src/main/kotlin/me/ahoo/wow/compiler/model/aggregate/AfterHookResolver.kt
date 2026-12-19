@@ -33,6 +33,7 @@ import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.classOf
 import me.ahoo.wow.compiler.model.symbol.reactorReturn
 import me.ahoo.wow.compiler.model.symbol.render
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
 /**
@@ -82,9 +83,9 @@ internal object AfterHookResolver {
             includeOf(name, accepting, declaredInclude, commandClasses, problems)
         }
         val reactor = reactorReturn(function) != null
-        val returnType = function.returnType?.resolve()
+        val returnType = function.returnType!!.resolveExpanded()
         // The kernel's eventsOf fails every command a hook returning a Decision runs after (#6837): refused here.
-        if (function.returnType!!.resolve().decides()) {
+        if (returnType.decides()) {
             problems += "after hook $name returns ${function.returnType!!.resolve().render()}: an after hook returns " +
                 "events, not a decision, and cannot reject; return the events (one, a List or a Flux of them), or " +
                 "nothing"
@@ -111,7 +112,7 @@ internal object AfterHookResolver {
      * decide scope. The body of `Command<*>` is null.
      */
     private fun commandParameter(function: KSFunctionDeclaration): CommandParameter? {
-        val first = function.parameters.firstOrNull()?.type?.resolve() ?: return null
+        val first = function.parameters.firstOrNull()?.type?.resolveExpanded() ?: return null
         if (first.render() == DECIDE_SCOPE) {
             return null
         }
