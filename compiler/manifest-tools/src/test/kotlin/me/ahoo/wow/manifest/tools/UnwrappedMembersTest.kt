@@ -80,7 +80,7 @@ data class UoAlphaFirst(@get:JsonUnwrapped val uoAlpha: UoAlphaPart, @get:JsonUn
 /** Marked on its fields, zulu first: a field keeps its place in the class file. */
 data class UoFieldsZuluFirst(@field:JsonUnwrapped val uoZulu: UoZuluPart, @field:JsonUnwrapped val uoAlpha: UoAlphaPart)
 
-/** A field marked zulu, then a getter marked alpha, and a getter marked mike: fields first, then getters by name. */
+/** Declared mike (getter), zulu (field), alpha (getter): the field's part first, then the getters' by name. */
 data class UoMixed(
     @get:JsonUnwrapped val uoMike: UoMikePart,
     @field:JsonUnwrapped val uoZulu: UoZuluPart,
