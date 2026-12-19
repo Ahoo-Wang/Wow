@@ -12,7 +12,7 @@
  */
 
 import type {
-  ToolConfirmationLine,
+  ToolCallContext,
   ToolConfirmationPrompt,
   ToolJsonValue,
   ToolSchemaObject,
@@ -27,29 +27,20 @@ import type {
 } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
 import { isSensitiveFormField, redactSensitiveValues } from './redact.js';
-import {
-  ConfirmationSnapshotStore,
-  computeStableFingerprint,
-  snapshotKeyOf,
-  stableFingerprint,
-} from './snapshots.js';
+import { ConfirmationSnapshotStore, snapshotKeyOf } from './snapshots.js';
+import { sentOf, shownSubmit } from './submitFormShown.js';
 import {
   ABORTED_HINT,
   formatBoundedList,
   toolError,
   toToolJson,
   toToolJsonObject,
-  truncateText,
 } from './text.js';
 import {
   buildFormSubmitConfirmationPrompt,
   buildFormUnavailableConfirmationPrompt,
-  formConfirmationLabels,
   type ToolLocale,
 } from './titles.js';
-
-const MAX_CONFIRM_LINES = 30;
-const MAX_CONFIRM_VALUE_CHARS = 200;
 
 const FORM_SUBMIT_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -62,7 +53,7 @@ const FORM_SUBMIT_SCHEMA: ToolSchemaObject = {
     summary: {
       type: 'string',
       description:
-        'Optional operator-facing summary note shown in the confirmation prompt.',
+        'Optional note for the user, shown as a labelled line of the confirmation prompt below every value the form sends.',
     },
   },
 };
@@ -78,8 +69,18 @@ export interface SubmitFormDeps {
 interface PendingSubmitSnapshot {
   readonly formId: string;
   readonly sessionId: string;
-  readonly fingerprint: string;
+  /** Canonical JSON of what the shown submission sends (`sentOf`). */
+  readonly sent: string;
   readonly shownAt: number;
+}
+
+/**
+ * The key a confirmation's snapshot is kept under: the call's, or, for a
+ * host that passes no `callId`, what the submission sends, so an execute
+ * finds only the snapshot of the very submission it would run.
+ */
+function snapshotKey(ctx: ToolCallContext, sent: string): string {
+  return snapshotKeyOf(ctx) ?? `submit#${sent}`;
 }
 
 type GateResult =
@@ -107,17 +108,6 @@ const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
   failed:
     'Submission failed; review the error message and form state via form_inspect before retrying.',
 };
-
-function computeFormFingerprint(snap: FormSnapshot): string {
-  if (snap.fingerprint) return snap.fingerprint;
-  return computeStableFingerprint({
-    formId: snap.formId,
-    commandName: snap.commandName ?? null,
-    aggregateId: snap.aggregateId ?? null,
-    values: snap.values,
-    dirtyFields: snap.dirtyFields,
-  });
-}
 
 function isFormWhitelisted(
   snap: FormSnapshot,
@@ -266,54 +256,65 @@ async function evaluateSubmitGates(
   return { ok: true, snapshot: afterValidate };
 }
 
-function formatFieldLineValue(value: unknown, displayValue?: string): string {
-  if (displayValue !== undefined && displayValue !== '') {
-    return truncateText(displayValue, MAX_CONFIRM_VALUE_CHARS);
-  }
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'string') {
-    return truncateText(value, MAX_CONFIRM_VALUE_CHARS);
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return String(value);
-  }
-  try {
-    return truncateText(JSON.stringify(value), MAX_CONFIRM_VALUE_CHARS);
-  } catch {
-    return '[unserializable]';
-  }
-}
-
-function buildConfirmationLines(
-  snap: FormSnapshot,
-  locale: ToolLocale,
-): ToolConfirmationLine[] {
-  const labels = formConfirmationLabels(locale);
-  const lines: ToolConfirmationLine[] = [
-    { label: labels.form, value: snap.title },
-  ];
-  if (snap.commandName) {
-    lines.push({ label: labels.command, value: snap.commandName });
-  }
-  if (snap.aggregateId) {
-    lines.push({ label: labels.targetId, value: snap.aggregateId });
-  }
-  const dirtySet = new Set(snap.dirtyFields);
-  for (const field of snap.fields) {
-    if (lines.length >= MAX_CONFIRM_LINES) break;
-    if (!field.visible || isSensitiveFormField(field)) continue;
-    const raw = snap.values[field.path];
-    if (raw === undefined && !dirtySet.has(field.path)) continue;
-    lines.push({
-      label: field.label,
-      value: formatFieldLineValue(raw, snap.displayValues?.[field.path]),
-    });
-  }
-  return lines;
-}
-
 function redactSensitiveJson(value: ToolJsonValue): ToolJsonValue {
   return redactSensitiveValues(value);
+}
+
+/** The model's note for the user, when the call passed one. */
+function summaryOf(
+  args: Readonly<Record<string, unknown>>,
+): string | undefined {
+  return typeof args.summary === 'string' ? args.summary : undefined;
+}
+
+/**
+ * The `form_submit` confirmation of the form `args` names: what it sends,
+ * shown whole, after `remember` keeps what it binds; or why it is not offered.
+ */
+function confirmSubmit(
+  deps: SubmitFormDeps,
+  locale: ToolLocale,
+  args: Readonly<Record<string, unknown>>,
+  ctx: ToolCallContext,
+  remember: (
+    key: string,
+    shown: Omit<PendingSubmitSnapshot, 'shownAt'>,
+  ) => void,
+): ToolConfirmationPrompt {
+  const formId = typeof args.formId === 'string' ? args.formId : undefined;
+  const resolved = deps.registry.resolveForm(formId);
+  if (resolved.status !== 'ok') {
+    return buildFormUnavailableConfirmationPrompt(locale, formId);
+  }
+  const snap = resolved.entry.handle.snapshot();
+  // A form with a secret is never submitted by tools, and its values
+  // are never shown in a prompt.
+  if (snap.fields.some(isSensitiveFormField)) {
+    return buildFormUnavailableConfirmationPrompt(
+      locale,
+      snap.formId,
+      `Form "${snap.formId}" contains sensitive or secret fields and cannot be submitted by tools.`,
+    );
+  }
+  const shown = shownSubmit(snap, locale, summaryOf(args));
+  if (!shown.ok) {
+    return buildFormUnavailableConfirmationPrompt(
+      locale,
+      snap.formId,
+      shown.message,
+    );
+  }
+  remember(snapshotKey(ctx, shown.shown.sent), {
+    formId: shown.shown.formId,
+    sessionId: shown.shown.sessionId,
+    sent: shown.shown.sent,
+  });
+  return buildFormSubmitConfirmationPrompt(locale, {
+    title: snap.title,
+    mode: snap.mode,
+    lines: shown.shown.lines,
+    destructive: snap.risk === 'destructive',
+  });
 }
 
 /** Creates the fail-closed `form_submit` write tool with static confirmation and anti-TOCTOU snapshot validation. */
@@ -359,39 +360,28 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       if (!gate.ok) {
         return { allowed: false, reason: gate.reason };
       }
-      return { allowed: true };
+      const shown = shownSubmit(gate.snapshot, locale, summaryOf(args));
+      return shown.ok
+        ? { allowed: true }
+        : { allowed: false, reason: shown.message };
     },
-    confirmation: (args, ctx): ToolConfirmationPrompt => {
+    confirmation: (args, ctx): ToolConfirmationPrompt =>
+      confirmSubmit(deps, locale, args, ctx, (key, shown) =>
+        snapshots.set(key, { ...shown, shownAt: now() }, ctx.signal),
+      ),
+    discardConfirmation: (args, ctx) => {
+      const callKey = snapshotKeyOf(ctx);
+      if (callKey !== undefined) {
+        snapshots.delete(callKey);
+        return;
+      }
       const formId = typeof args.formId === 'string' ? args.formId : undefined;
       const resolved = deps.registry.resolveForm(formId);
-      if (resolved.status !== 'ok') {
-        return buildFormUnavailableConfirmationPrompt(locale, formId);
+      if (resolved.status === 'ok') {
+        snapshots.delete(
+          snapshotKey(ctx, sentOf(resolved.entry.handle.snapshot())),
+        );
       }
-      const snap = resolved.entry.handle.snapshot();
-      const fingerprint = computeFormFingerprint(snap);
-      const snapshotKey =
-        snapshotKeyOf(ctx) ?? stableFingerprint({ formId: snap.formId });
-      snapshots.set(
-        snapshotKey,
-        {
-          formId: snap.formId,
-          sessionId: snap.sessionId,
-          fingerprint,
-          shownAt: now(),
-        },
-        ctx.signal,
-      );
-      const customNote =
-        typeof args.summary === 'string' && args.summary.trim() !== ''
-          ? truncateText(args.summary.trim(), MAX_CONFIRM_VALUE_CHARS)
-          : undefined;
-      return buildFormSubmitConfirmationPrompt(locale, {
-        title: snap.title,
-        mode: snap.mode,
-        lines: buildConfirmationLines(snap, locale),
-        customNote,
-        destructive: snap.risk === 'destructive',
-      });
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
@@ -421,12 +411,10 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       const explicitFormId =
         typeof args.formId === 'string' ? args.formId : undefined;
       const callKey = snapshotKeyOf(ctx);
-      let frozen = callKey ? snapshots.take(callKey) : undefined;
-      if (!frozen && explicitFormId) {
-        frozen = snapshots.take(stableFingerprint({ formId: explicitFormId }));
-      }
+      const byCall =
+        callKey === undefined ? undefined : snapshots.take(callKey);
 
-      const formId = explicitFormId ?? frozen?.formId;
+      const formId = explicitFormId ?? byCall?.formId;
       const resolved = deps.registry.resolveForm(formId);
       if (resolved.status !== 'ok') {
         const openIds = deps.registry.getSnapshot().forms.map(f => f.formId);
@@ -455,18 +443,25 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       }
 
       const currentSnap = gate.snapshot;
-      if (!frozen && !explicitFormId) {
-        frozen = snapshots.take(
-          stableFingerprint({ formId: currentSnap.formId }),
-        );
+      const shown = shownSubmit(currentSnap, locale, summaryOf(args));
+      if (!shown.ok) {
+        return toolError(shown.code, shown.message, {
+          hint: 'Ask the user to review and submit this form manually in the UI.',
+        });
       }
-      const currentFingerprint = computeFormFingerprint(currentSnap);
+      const currentSent = shown.shown.sent;
+      // A host that passes no callId finds only the snapshot of the very
+      // submission this execute would send.
+      const frozen =
+        callKey === undefined
+          ? snapshots.take(snapshotKey(ctx, currentSent))
+          : byCall;
       if (
         !frozen ||
         ctx.confirmedAt < frozen.shownAt ||
         frozen.formId !== currentSnap.formId ||
         frozen.sessionId !== currentSnap.sessionId ||
-        frozen.fingerprint !== currentFingerprint
+        frozen.sent !== currentSent
       ) {
         return toolError(
           'stale_confirmation',

@@ -482,7 +482,8 @@ src/
     resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
     runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
     snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
-    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and anti-TOCTOU session checks
+    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and an execute held to the very submission its confirmation showed
+    submitFormShown.ts        — What a `form_submit` confirmation shows and binds: every value the submission sends, whole, the model's note as a labelled line, a 16 KiB bound
     text.ts                   — Marked text key localization, sort direction normalization, JSON sanitization, and structured tool error builders
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts

@@ -769,22 +769,14 @@ describe('tools behavioral coverage for inspect, drill, manage, form_submit, and
       { formId: 'f-sub', summary: 'Confirm deletion' },
       callCtx({ callId: 'c-sub' }),
     );
+    // A secret-bearing form is not offered for confirmation: its values,
+    // the secret's among them, are never shown.
     expect(openPrompt.tone).toBe('danger');
-    expect(openPrompt.note).toBe('Confirm deletion');
-    expect(
-      openPrompt.lines.some(
-        l => l.label === 'Command' && l.value === 'DeleteOrder',
-      ),
-    ).toBe(true);
-    expect(
-      openPrompt.lines.some(l => l.label === 'Target ID' && l.value === 'o1'),
-    ).toBe(true);
-    expect(
-      openPrompt.lines.some(
-        l => l.label === 'Reason' && l.value === 'Duplicate Order',
-      ),
-    ).toBe(true);
-    expect(openPrompt.lines.some(l => l.label === 'Token')).toBe(false);
+    expect(openPrompt.title).toBe('Submit Form');
+    expect(openPrompt.lines.map(l => l.value).join('\n')).toContain(
+      'contains sensitive or secret fields',
+    );
+    expect(JSON.stringify(openPrompt)).not.toContain('shh');
 
     // Secret-bearing forms are fail-closed by default
     const subBlocked = (await submit.execute(

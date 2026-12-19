@@ -433,15 +433,16 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
       policy: { ...basePolicy, canSubmit: () => ({ allowed: true }) },
       now: () => clock,
     });
-    // Call confirmation WITHOUT callId -> uses fallbackKey stableFingerprint({ formId })
+    // Call confirmation WITHOUT callId -> keyed by what the submission sends.
+    // Every sent value is shown, as canonical JSON: no line cap.
     const prompt = (await allowedTool.confirmation!(
       { formId: 'f-1' },
       callCtx(),
     )) as ToolConfirmationPrompt;
-    expect(prompt.lines.length).toBe(30);
-    expect(prompt.lines.some(l => l.value === '—')).toBe(true);
+    expect(prompt.lines.length).toBe(3 + 3 + 32);
+    expect(prompt.lines.some(l => l.value === 'null')).toBe(true);
     expect(prompt.lines.some(l => l.value === '{"nested":1}')).toBe(true);
-    expect(prompt.lines.some(l => l.value === '[unserializable]')).toBe(true);
+    expect(prompt.lines.some(l => l.value === '"v31"')).toBe(true);
 
     clock += 10;
     const execOk = (await allowedTool.execute(
