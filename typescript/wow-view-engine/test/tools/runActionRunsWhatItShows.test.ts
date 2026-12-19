@@ -31,7 +31,10 @@ import {
 } from '../../src/index.js';
 import type { RecordViewRuntime } from '../../src/runtime/index.js';
 import { memorySource } from '../../src/testing/index.js';
-import { createViewToolRegistry } from '../../src/tools/index.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+} from '../../src/tools/index.js';
 import type { WorkbenchActionProvider } from '../../src/tools/types.js';
 import { createViewRunActionTool } from '../../src/tools/runAction.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
@@ -114,6 +117,7 @@ async function setup(
   });
   return {
     tool,
+    registry,
     /** The prompt for `args`, under `callId` (`null`: a host passing none). */
     async ask(args: ToolJsonObject, callId: string | null = 'c1') {
       return (await tool.confirmation!(
@@ -661,5 +665,27 @@ describe('view_run_action takes only the arguments the action runs with', () => 
     expect(promptText(await t.ask(good, 'c2'))).toContain('Done');
     expect(await t.run(good, 'c2')).toMatchObject({ ok: true });
     expect(runAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('view_inspect says how a choice action is run', () => {
+  it('lists the options of a choice action', async () => {
+    const t = await setup(choiceActions({ run: vi.fn() }), ['setPriority']);
+    const inspect = createViewEngineTools({ registry: t.registry }).find(
+      tool => tool.name === 'view_inspect',
+    )!;
+    const out = await inspect.execute(
+      { include: ['actions'], actionRowKeys: ['o1'] },
+      { signal: new AbortController().signal },
+    );
+    expect(JSON.stringify(out)).toContain(
+      JSON.stringify({
+        field: 'priority',
+        options: [
+          { value: 'LOW', label: 'Low' },
+          { value: 'HIGH', label: 'High' },
+        ],
+      }),
+    );
   });
 });

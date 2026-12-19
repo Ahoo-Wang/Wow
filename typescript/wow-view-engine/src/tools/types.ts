@@ -88,6 +88,18 @@ export interface WorkbenchActionDescriptor {
   readonly movesField?: string;
   /** Optional bulk availability breakdown when `place === 'bulk'`. */
   readonly bulkSummary?: WorkbenchBulkActionSummary;
+  /**
+   * For an action that is a choice (its form is one field of options): the
+   * field and the options it runs with, one of which `view_run_action`
+   * takes as `choice`.
+   */
+  readonly choice?: {
+    readonly field: string;
+    readonly options: readonly {
+      readonly value: string | number;
+      readonly label: string;
+    }[];
+  };
 }
 
 /** Input passed to {@link WorkbenchActionProvider.runAction}. */
