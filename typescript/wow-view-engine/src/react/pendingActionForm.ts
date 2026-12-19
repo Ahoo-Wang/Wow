@@ -25,6 +25,7 @@ import type {
   FormSubmitResult,
   FormToolHandle,
 } from '../tools/types.js';
+import { stableFingerprint } from '../tools/snapshots.js';
 import type {
   PendingAction,
   RecordActionsController,
@@ -40,7 +41,15 @@ export interface PendingSubmitWaiter {
 
 export interface PendingActionHandleRefs {
   readonly controllerRef: { readonly current: RecordActionsController | null };
+  /** The fields the reader edited in the dialog: never the tool's own writes. */
   readonly dirtyRef: { readonly current: Set<string> };
+  /**
+   * The value each field held when this session last saw it: at the dialog's
+   * opening, at each look, and as the tool's own prefill wrote it. A field
+   * whose value moves away from it without the tool writing it is the
+   * reader's edit.
+   */
+  readonly seenRef: { readonly current: Map<string, unknown> };
   readonly waiterRef: { current: PendingSubmitWaiter | null };
   readonly sessionIdRef: { readonly current: string };
 }
@@ -158,6 +167,52 @@ export function buildPendingFormSnapshot(
   };
 }
 
+function ownField(form: object, path: string): boolean {
+  return Object.prototype.hasOwnProperty.call(form, path);
+}
+
+function sameInput(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== 'object' ||
+    typeof right !== 'object'
+  ) {
+    return false;
+  }
+  try {
+    return stableFingerprint(left) === stableFingerprint(right);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Records as the reader's edit every field of the open dialog whose value
+ * moved since this session last saw it. The first look at a field only
+ * records its value. A field once edited stays edited for the session.
+ */
+export function noteReaderEdits(
+  pending: PendingAction | null | undefined,
+  dirtySet: Set<string>,
+  seen: Map<string, unknown>,
+): void {
+  const form = pending?.action.form;
+  if (!pending || !form) return;
+  for (const path of Object.keys(form)) {
+    const value = pending.input[path];
+    if (!seen.has(path)) {
+      seen.set(path, value);
+      continue;
+    }
+    if (!sameInput(seen.get(path), value)) {
+      dirtySet.add(path);
+      seen.set(path, value);
+    }
+  }
+}
+
 function validatePendingAction(
   current: RecordActionsController | null,
 ): readonly { readonly path: string | null; readonly message: string }[] {
@@ -196,9 +251,11 @@ function validatePendingAction(
 function prefillPendingAction(
   current: RecordActionsController | null,
   dirtySet: Set<string>,
+  seen: Map<string, unknown>,
   patch: FormPrefillPatch,
 ): FormPrefillResult {
   const activePending = current?.pending;
+  noteReaderEdits(activePending, dirtySet, seen);
   if (!current || !activePending || !activePending.action.form) {
     return {
       applied: [],
@@ -220,7 +277,7 @@ function prefillPendingAction(
   const rejected: FormPrefillResult['rejected'][number][] = [];
 
   for (const [path, value] of Object.entries(patch.values)) {
-    if (!(path in activePending.action.form)) {
+    if (!ownField(activePending.action.form, path)) {
       rejected.push({
         path,
         reason: 'unknown_path',
@@ -233,7 +290,7 @@ function prefillPendingAction(
       continue;
     }
     current.setInput(path, value);
-    dirtySet.add(path);
+    seen.set(path, value);
     applied.push({ path, value });
   }
 
@@ -262,7 +319,9 @@ function searchPendingOptions(
   readonly nextCursor: string | null;
 } {
   const activePending = current?.pending;
-  const field = activePending?.action.form?.[path];
+  const form = activePending?.action.form;
+  const field =
+    form !== undefined && ownField(form, path) ? form[path] : undefined;
   if (!activePending || !field) {
     return { items: [], nextCursor: null };
   }
@@ -319,6 +378,11 @@ export function createPendingActionHandle(
           formErrors: [],
         };
       }
+      noteReaderEdits(
+        activePending,
+        refs.dirtyRef.current,
+        refs.seenRef.current,
+      );
       return buildPendingFormSnapshot(
         formId,
         refs.sessionIdRef.current,
@@ -333,6 +397,7 @@ export function createPendingActionHandle(
       prefillPendingAction(
         refs.controllerRef.current,
         refs.dirtyRef.current,
+        refs.seenRef.current,
         patch,
       ),
     searchOptions: (path, query, searchOpts) =>
