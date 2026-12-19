@@ -1,0 +1,167 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ViewManagePolicy } from './types.js';
+import type { ManageEffect } from './manageViewConfirm.js';
+
+/** Why the policy refuses a resolved effect, and what the model should do instead. */
+export interface EffectRefusal {
+  readonly reason: string;
+  readonly hint: string;
+}
+
+const MANUAL_HINT =
+  'The policy does not let tools change this; do not retry, and ask the user to do it in the interface if they want it.';
+
+/**
+ * Whether the policy lets a tool write work of `scope`: a system view needs
+ * `allowPublishSystem`, a shared one `allowSaveShared`, a personal one
+ * `allowSavePersonal`. An audience not known is held to the strictest gate
+ * of the two a stored view can have outside the system.
+ */
+function audienceRefusal(
+  scope: string | undefined,
+  policy: ViewManagePolicy,
+  what: string,
+): EffectRefusal | undefined {
+  const refused = (flag: string) => ({
+    reason: `${what} is disabled by viewManagePolicy.${flag}.`,
+    hint: MANUAL_HINT,
+  });
+  switch (scope) {
+    case 'system':
+      return policy.allowPublishSystem === true
+        ? undefined
+        : refused('allowPublishSystem');
+    case 'personal':
+      return policy.allowSavePersonal !== false
+        ? undefined
+        : refused('allowSavePersonal');
+    case 'shared':
+      return policy.allowSaveShared === true
+        ? undefined
+        : refused('allowSaveShared');
+    default:
+      return policy.allowSaveShared === true &&
+        policy.allowSavePersonal !== false
+        ? undefined
+        : refused(
+            policy.allowSaveShared === true
+              ? 'allowSavePersonal'
+              : 'allowSaveShared',
+          );
+  }
+}
+
+/** The refusal of a `resolve_conflict` that sends its pending write again. */
+function resendRefusal(
+  effect: ManageEffect,
+  policy: ViewManagePolicy,
+): EffectRefusal | undefined {
+  const write = effect.write;
+  if (
+    write === undefined ||
+    (effect.resolution !== 'retry' && effect.resolution !== 'overwrite')
+  ) {
+    return undefined;
+  }
+  const viewScope = effect.view?.scope;
+  switch (write.action) {
+    case 'delete':
+      if (policy.allowDelete !== true) {
+        return {
+          reason: `Sending a pending delete again is disabled by viewManagePolicy.allowDelete.`,
+          hint: MANUAL_HINT,
+        };
+      }
+      return audienceRefusal(
+        viewScope,
+        policy,
+        `Deleting a ${viewScope ?? 'stored'} view`,
+      );
+    case 'create':
+      return audienceRefusal(
+        write.scope,
+        policy,
+        `Creating a ${write.scope ?? 'stored'} view`,
+      );
+    case 'changeAudience':
+      return (
+        audienceRefusal(
+          viewScope,
+          policy,
+          `Changing the audience of a ${viewScope ?? 'stored'} view`,
+        ) ??
+        audienceRefusal(
+          write.audience,
+          policy,
+          `Moving a view to ${write.audience ?? 'another'} audience`,
+        )
+      );
+    case 'preferences':
+      return audienceRefusal('personal', policy, 'Setting a default view');
+    case 'rename':
+    case 'save':
+      return audienceRefusal(
+        viewScope,
+        policy,
+        `Writing a ${viewScope ?? 'stored'} view`,
+      );
+  }
+}
+
+/**
+ * Why the policy refuses `effect` by what it writes: the stored audience of
+ * the view it renames, deletes or moves, of the board a view is added to,
+ * of what a pending write sends again; and a default set to a view of
+ * another definition, which the engine would never read. `undefined` when
+ * it is allowed; the arguments' own checks (`checkPolicyAndPermissions`)
+ * stay in front of it.
+ */
+export function effectRefusal(
+  effect: ManageEffect,
+  policy: ViewManagePolicy,
+): EffectRefusal | undefined {
+  const scope = effect.view?.scope;
+  switch (effect.action) {
+    case 'rename':
+      return audienceRefusal(scope, policy, `Renaming a ${scope} view`);
+    case 'delete':
+      return audienceRefusal(scope, policy, `Deleting a ${scope} view`);
+    case 'change_audience':
+      return audienceRefusal(
+        scope,
+        policy,
+        `Changing the audience of a ${scope} view`,
+      );
+    case 'add_to_dashboard':
+      return audienceRefusal(
+        effect.board?.scope,
+        policy,
+        `Adding a view to a ${effect.board?.scope} dashboard`,
+      );
+    case 'set_default':
+      return effect.view &&
+        effect.definition &&
+        effect.view.definitionId !== effect.definition.id
+        ? {
+            reason: `Saved view "${effect.view.id}" belongs to definition "${effect.view.definitionId}", not "${effect.definition.id}"; it cannot be its default.`,
+            hint: 'Pass a definitionId and an instanceId of a view of that definition (view_inspect(include: ["views"]) lists each view with its definition).',
+          }
+        : undefined;
+    case 'resolve_conflict':
+      return resendRefusal(effect, policy);
+    default:
+      return undefined;
+  }
+}

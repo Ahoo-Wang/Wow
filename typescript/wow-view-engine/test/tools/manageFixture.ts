@@ -29,10 +29,21 @@ import { createViewToolRegistry } from '../../src/tools/index.js';
 import { createViewManageTool } from '../../src/tools/manageView.js';
 import { analysisConfig, ordersDefinition } from '../fixtures.js';
 
-/** A store whose next rename or delete is lost on the way (`UNAVAILABLE`). */
+/** A store whose next create, rename or delete is lost on the way (`UNAVAILABLE`). */
 export class FlakyStore extends MemoryViewStore {
+  loseNextCreate = false;
   loseNextRename = false;
   loseNextDelete = false;
+
+  override create(
+    ...args: Parameters<MemoryViewStore['create']>
+  ): Promise<ViewInstance> {
+    if (this.loseNextCreate) {
+      this.loseNextCreate = false;
+      return Promise.reject(new ViewStoreError('UNAVAILABLE', 'lost'));
+    }
+    return super.create(...args);
+  }
 
   override delete(
     ...args: Parameters<MemoryViewStore['delete']>

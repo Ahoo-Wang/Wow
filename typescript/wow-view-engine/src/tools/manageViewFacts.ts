@@ -21,7 +21,16 @@ import {
   type ToolLocale,
 } from './titles.js';
 
-/** Whether the effect is one a prompt marks destructive. */
+/** Whether work of `scope` is other people's too: a shared or a system view. */
+function isCommon(scope: string | undefined): boolean {
+  return scope === 'shared' || scope === 'system';
+}
+
+/**
+ * Whether the effect is one a prompt marks destructive: it drops or moves
+ * work, or writes over work other people see (a save over, a rename or a
+ * delete of a shared view, an add to a shared board).
+ */
 function isDanger(effect: ManageEffect): boolean {
   switch (effect.action) {
     case 'delete':
@@ -30,8 +39,19 @@ function isDanger(effect: ManageEffect): boolean {
       return true;
     case 'resolve_conflict':
       // Every outcome but a retry drops or replaces something; a retry of a
-      // delete deletes.
-      return effect.resolution !== 'retry' || effect.write?.action === 'delete';
+      // delete deletes, and one to a shared view writes over it.
+      return (
+        effect.resolution !== 'retry' ||
+        effect.write?.action === 'delete' ||
+        isCommon(effect.view?.scope) ||
+        isCommon(effect.write?.scope)
+      );
+    case 'save':
+      return effect.runtime?.savedId != null && isCommon(effect.runtime.scope);
+    case 'rename':
+      return isCommon(effect.view?.scope);
+    case 'add_to_dashboard':
+      return isCommon(effect.board?.scope);
     default:
       return effect.audience === 'shared';
   }

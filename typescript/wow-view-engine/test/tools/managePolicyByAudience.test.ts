@@ -1,0 +1,358 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * `view_manage`'s policy holds the audience of the work a call writes — the
+ * saved view it renames, deletes or moves as the store holds it, the board
+ * a view is added to, what a pending write sends again — not only the
+ * audience its arguments name; a write over work other people see is marked
+ * destructive; and a default is never set to another definition's view.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import type { ViewManagePolicy } from '../../src/tools/index.js';
+import { createViewManageTool } from '../../src/tools/manageView.js';
+import { ctx, fixture, POLICY, type Fixture } from './manageFixture.js';
+
+/** The default audiences: personal work only, deleting allowed. */
+const PERSONAL_ONLY: ViewManagePolicy = {
+  enabled: true,
+  allowSavePersonal: true,
+  allowSaveShared: false,
+  allowDelete: true,
+};
+
+/** `args` run through every gate of a tool under `policy`: precheck, prompt, confirmed execute. */
+async function gates(
+  f: Fixture,
+  policy: ViewManagePolicy,
+  args: ToolJsonObject,
+) {
+  let clock = 100;
+  const tool = createViewManageTool({
+    registry: f.registry,
+    policy,
+    now: () => clock++,
+  });
+  const signal = new AbortController().signal;
+  const precheck = await tool.precheck!(args, { signal });
+  const prompt = await tool.confirmation!(args, ctx({ callId: 'c' }));
+  const out = (await tool.execute(
+    args,
+    ctx({ callId: 'c', confirmedAt: clock++ }),
+  )) as ToolJsonObject;
+  return { precheck, prompt, out };
+}
+
+async function sharedBoard(f: Fixture) {
+  const base = await f.engine.open('system:dash:main');
+  return f.engine.saveAs(base, { title: 'Team board', scope: 'shared' });
+}
+
+describe('view_manage refuses a write by the audience of what it writes', () => {
+  it.each([
+    {
+      name: 'rename of a shared view, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      args: (f: Fixture) => ({
+        action: 'rename',
+        instanceId: f.team.id,
+        title: 'Renamed',
+      }),
+      reason:
+        'Renaming a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
+    {
+      name: 'delete of a shared view, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      args: (f: Fixture) => ({ action: 'delete', instanceId: f.team.id }),
+      reason:
+        'Deleting a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
+    {
+      name: 'change_audience of a shared view to personal, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      args: (f: Fixture) => ({
+        action: 'change_audience',
+        instanceId: f.team.id,
+        audience: 'personal',
+      }),
+      reason:
+        'Changing the audience of a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
+    {
+      name: 'rename of a personal view, with personal work disabled',
+      policy: {
+        enabled: true,
+        allowSavePersonal: false,
+        allowSaveShared: true,
+      },
+      args: (f: Fixture) => ({
+        action: 'rename',
+        instanceId: f.mine.id,
+        title: 'Renamed',
+      }),
+      reason:
+        'Renaming a personal view is disabled by viewManagePolicy.allowSavePersonal.',
+    },
+    {
+      name: 'add_to_dashboard to a shared board, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      args: async (f: Fixture) => ({
+        action: 'add_to_dashboard',
+        dashboardId: (await sharedBoard(f)).id,
+        instanceId: f.mine.id,
+      }),
+      reason:
+        'Adding a view to a shared dashboard is disabled by viewManagePolicy.allowSaveShared.',
+    },
+    {
+      name: 'set_default to a view of another definition, every write allowed',
+      policy: POLICY,
+      args: (f: Fixture) => ({
+        action: 'set_default',
+        definitionId: 'orders',
+        instanceId: f.board.id,
+      }),
+      reason: 'belongs to definition "dash", not "orders"',
+    },
+  ])('$name', async ({ policy, args, reason }) => {
+    const f = await fixture();
+    const sent = await args(f);
+    const sentIds = sent as ToolJsonObject;
+    const ids = [sentIds.instanceId, sentIds.dashboardId].filter(
+      (id): id is string => typeof id === 'string',
+    );
+    const read = () => Promise.all(ids.map(id => f.store.get(id)));
+    const before = await read();
+    const { precheck, prompt, out } = await gates(f, policy, sent);
+
+    expect(precheck).toEqual({
+      allowed: false,
+      reason: expect.stringContaining(reason),
+    });
+    expect(prompt.lines.map(found => found.value).join(' ')).toContain(reason);
+    expect(out).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(String(out.message)).toContain(reason);
+    // Nothing was written.
+    expect(await read()).toEqual(before);
+    expect(
+      (await f.engine.preferences('orders')).defaultInstanceId ?? null,
+    ).toBeNull();
+  });
+
+  it.each([
+    [
+      'rename',
+      (f: Fixture) => ({
+        action: 'rename',
+        instanceId: f.mine.id,
+        title: 'Renamed',
+      }),
+    ],
+    ['delete', (f: Fixture) => ({ action: 'delete', instanceId: f.mine.id })],
+    [
+      'add_to_dashboard',
+      (f: Fixture) => ({
+        action: 'add_to_dashboard',
+        dashboardId: f.board.id,
+        instanceId: f.mine.id,
+      }),
+    ],
+    [
+      'set_default',
+      (f: Fixture) => ({
+        action: 'set_default',
+        definitionId: 'orders',
+        instanceId: f.mine.id,
+      }),
+    ],
+  ])(
+    '%s of personal work still runs with shared work disabled',
+    async (_name, args) => {
+      const f = await fixture();
+      const { precheck, out } = await gates(f, PERSONAL_ONLY, args(f));
+      expect(precheck).toEqual({ allowed: true });
+      expect(out.ok).not.toBe(false);
+    },
+  );
+});
+
+describe('view_manage refuses a resolve_conflict by what the pending write sends again', () => {
+  it.each([
+    {
+      name: 'retry of a pending delete, with deleting disabled',
+      policy: { ...POLICY, allowDelete: false },
+      lose: async (f: Fixture) => {
+        f.store.loseNextDelete = true;
+        await expect(f.engine.delete(f.mine.id)).rejects.toThrow();
+        return { instanceId: f.mine.id };
+      },
+      resolution: 'retry',
+      reason:
+        'Sending a pending delete again is disabled by viewManagePolicy.allowDelete.',
+    },
+    {
+      name: 'overwrite of a pending rename of a shared view, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      lose: async (f: Fixture) => {
+        f.store.loseNextRename = true;
+        await expect(f.engine.rename(f.team.id, 'Lost')).rejects.toThrow();
+        return { instanceId: f.team.id };
+      },
+      resolution: 'overwrite',
+      reason:
+        'Writing a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
+    {
+      name: 'retry of a pending create of a shared view, with shared work disabled',
+      policy: PERSONAL_ONLY,
+      lose: async (f: Fixture) => {
+        const base = await f.engine.open('system:orders:all');
+        f.registry.registerSurface({
+          kind: 'record',
+          targetId: 'P',
+          surfaceRole: 'workbench',
+          engine: f.engine,
+          runtime: base as Extract<typeof base, { kind: 'record' }>,
+        });
+        f.store.loseNextCreate = true;
+        await expect(
+          f.engine.saveAs(base, { title: 'Lost team view', scope: 'shared' }),
+        ).rejects.toThrow();
+        return { targetId: 'P' };
+      },
+      resolution: 'retry',
+      reason:
+        'Creating a shared view is disabled by viewManagePolicy.allowSaveShared.',
+    },
+  ])('$name', async ({ policy, lose, resolution, reason }) => {
+    const f = await fixture();
+    const target = await lose(f);
+    const pending = f.engine.pendingWrites().size;
+    expect(pending).toBe(1);
+    const { precheck, out } = await gates(f, policy, {
+      action: 'resolve_conflict',
+      ...target,
+      conflictResolution: resolution,
+    });
+    expect(precheck).toEqual({ allowed: false, reason });
+    expect(out).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      message: reason,
+    });
+    expect(f.engine.pendingWrites().size).toBe(pending);
+  });
+
+  it('a reload or an abandon, which sends nothing, is not held to the write', async () => {
+    const f = await fixture();
+    f.store.loseNextDelete = true;
+    await expect(f.engine.delete(f.mine.id)).rejects.toThrow();
+    const { precheck } = await gates(
+      f,
+      { ...POLICY, allowDelete: false },
+      {
+        action: 'resolve_conflict',
+        instanceId: f.mine.id,
+        conflictResolution: 'abandon',
+      },
+    );
+    expect(precheck).toEqual({ allowed: true });
+  });
+});
+
+describe('view_manage marks a write over work other people see destructive', () => {
+  it.each([
+    [
+      'a rename of a shared view',
+      'destructive',
+      (f: Fixture) => ({
+        action: 'rename',
+        instanceId: f.team.id,
+        title: 'Renamed',
+      }),
+    ],
+    [
+      'a rename of a personal view',
+      'confirm',
+      (f: Fixture) => ({
+        action: 'rename',
+        instanceId: f.mine.id,
+        title: 'Renamed',
+      }),
+    ],
+    [
+      'an add to a shared board',
+      'destructive',
+      async (f: Fixture) => ({
+        action: 'add_to_dashboard',
+        dashboardId: (await sharedBoard(f)).id,
+        instanceId: f.mine.id,
+      }),
+    ],
+    [
+      'an add to a personal board',
+      'confirm',
+      (f: Fixture) => ({
+        action: 'add_to_dashboard',
+        dashboardId: f.board.id,
+        instanceId: f.mine.id,
+      }),
+    ],
+  ])('%s is %s', async (_name, risk, args) => {
+    const f = await fixture();
+    const prompt = await f.manage.confirmation!(
+      await args(f),
+      ctx({ callId: 'c' }),
+    );
+    expect(prompt.risk).toBe(risk);
+  });
+
+  it.each([
+    ['shared', 'destructive'],
+    ['personal', 'confirm'],
+  ])('a save over a %s view on screen is %s', async (scope, risk) => {
+    const f = await fixture();
+    const shown = await f.engine.open(
+      scope === 'shared' ? f.team.id : f.mine.id,
+    );
+    f.registry.registerSurface({
+      kind: 'record',
+      targetId: 'S',
+      surfaceRole: 'workbench',
+      engine: f.engine,
+      runtime: shown as Extract<typeof shown, { kind: 'record' }>,
+    });
+    const prompt = await f.manage.confirmation!(
+      { action: 'save', targetId: 'S' },
+      ctx({ callId: 'c' }),
+    );
+    expect(prompt.risk).toBe(risk);
+  });
+
+  it('a retry of a pending rename of a shared view is destructive', async () => {
+    const f = await fixture();
+    f.store.loseNextRename = true;
+    await expect(f.engine.rename(f.team.id, 'Lost')).rejects.toThrow();
+    const prompt = await f.manage.confirmation!(
+      {
+        action: 'resolve_conflict',
+        instanceId: f.team.id,
+        conflictResolution: 'retry',
+      },
+      ctx({ callId: 'c' }),
+    );
+    expect(prompt.risk).toBe('destructive');
+  });
+});

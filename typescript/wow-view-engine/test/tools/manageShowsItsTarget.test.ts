@@ -50,7 +50,8 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
         View: `Team view (${f.team.id})`,
         'New title': 'Renamed',
       }),
-      risk: 'confirm',
+      // A rename of a shared view writes over work other people see.
+      risk: 'destructive',
     },
     {
       name: 'change_audience names the view it moves, and moving one out of the team is destructive',
@@ -130,7 +131,8 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
         title: 'Q3\u202e fdp.exe',
       }),
       lines: () => ({ 'New title': 'Q3\\u202e fdp.exe' }),
-      risk: 'confirm',
+      // A rename of a shared view writes over work other people see.
+      risk: 'destructive',
     },
     {
       name: 'zero-width, control and isolate characters are spelled out too',
@@ -140,7 +142,8 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
         title: 'a\u200bb\u0007c\u2066d',
       }),
       lines: () => ({ 'New title': 'a\\u200bb\\u0007c\\u2066d' }),
-      risk: 'confirm',
+      // A rename of a shared view writes over work other people see.
+      risk: 'destructive',
     },
     {
       name: 'save names the saved view on screen it writes',
@@ -183,7 +186,7 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
     ['definitionId', { definitionId: 'orders' }, { definitionId: 'dash' }],
   ] as const)(
     'runs only what it showed: a %s other than the one shown is refused as stale',
-    async (_key, shown, sent) => {
+    async (key, shown, sent) => {
       const f = await fixture();
       const action =
         'title' in shown
@@ -216,7 +219,11 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
         { ...base, ...ids(sent) },
         ctx({ callId: 'c', confirmedAt: f.tick() }),
       )) as ToolJsonObject;
-      expect(out.code).toBe('stale_confirmation');
+      // A default set to a view of another definition is refused as such
+      // before it is compared with the prompt.
+      expect(out.code).toBe(
+        key === 'definitionId' ? 'forbidden' : 'stale_confirmation',
+      );
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     },
   );
@@ -314,8 +321,9 @@ describe('view_manage shows the saved view it acts on and the effect, never a ti
     expect(prompt.risk).toBe('destructive');
   });
 
+  // The view is shared: even a retry writes over work other people see.
   it.each([
-    ['retry', 'confirm'],
+    ['retry', 'destructive'],
     ['reload', 'destructive'],
     ['overwrite', 'destructive'],
     ['abandon', 'destructive'],
