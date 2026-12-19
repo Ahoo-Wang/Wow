@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.internal.withRefusingPort
@@ -639,5 +641,25 @@ class FederatedDatasetBffTest {
             headers.eTag.assert().isNotNull()
             body["datasets"][0]["name"].stringValue().assert().isEqualTo("shop.orders")
         }
+    }
+
+    @Test
+    fun `a WowClient fetcher's refusal should answer the refusal too, and its other problems degrade (#9800)`() {
+        fun fetcherFailing(vararg statuses: Int): DatasetDirectoryFetcher {
+            val byUpstream = statuses.withIndex().associate { (i, status) -> "u$i" to status }
+            return DatasetDirectoryFetcher { upstream, _, _, _ ->
+                val status = byUpstream.getValue(upstream)
+                throw WowProblemException("up.$status", status, RetryAdvice.NONE, null, "Refused.")
+            }
+        }
+        fun answered(fetcher: DatasetDirectoryFetcher, count: Int): Int {
+            val upstreams = (0 until count).associate { "u$it" to URI.create("http://127.0.0.1:1") }
+            return WebTestClient.bindToRouterFunction(
+                federatedDatasetBffRoutes(FederatedDatasetBffOptions(upstreams), fetcher),
+            ).build().get().uri("/wow/dataset").exchange().returnResult(String::class.java).status.value()
+        }
+        answered(fetcherFailing(401, 401), 2).assert().isEqualTo(401)
+        answered(fetcherFailing(401, 403), 2).assert().isEqualTo(403)
+        answered(fetcherFailing(503), 1).assert().isEqualTo(200)
     }
 }
