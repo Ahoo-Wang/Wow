@@ -247,6 +247,17 @@ const ACCEPTED_PANELS: [string, PanelSpec, readonly string[] | undefined][] = [
     markdown('Note: see [later]() at 10:30.'),
     undefined,
   ],
+  // A heading is drawn as text: it holds no link.
+  [
+    'a heading whose text reads like a link',
+    { kind: 'heading', content: 'See [docs](https://evil.example)' },
+    undefined,
+  ],
+  [
+    'a heading holding a text key',
+    { kind: 'heading', content: 'Q\uE000k\uE001' },
+    undefined,
+  ],
   // Drawn as %5C on this origin, a backslash in a path moves nothing.
   [
     'a markdown path holding a backslash',

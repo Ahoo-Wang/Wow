@@ -46,13 +46,14 @@ function urlRefused(
 
 /**
  * Checks every URL a `panelSpec` writes — an image's `src` and `href`, each
- * link's `href`, a page click's `url`, and each destination inside markdown
- * `content` — against the tools' URL rule (`contentUrls.ts`); the first one
- * refused, with why, or `null`.
+ * link's `href`, a page click's `url`, and, for a panel of `kind`
+ * `markdown`, each destination inside its `content` — against the tools'
+ * URL rule (`contentUrls.ts`); the first one refused, with why, or `null`.
  */
 export function validatePanelSpecUrls(
   spec: Readonly<Record<string, unknown>>,
   rule: ContentUrlRule,
+  kind: unknown,
 ): string | null {
   const single: [string, unknown][] = [
     ['panelSpec.src', spec.src],
@@ -78,7 +79,10 @@ export function validatePanelSpecUrls(
   }
   // A note over the length a panel holds is refused by its kind's check,
   // and never parsed here.
+  // Only a markdown panel draws links from its `content`; a heading draws
+  // it as text.
   if (
+    kind === 'markdown' &&
     typeof spec.content === 'string' &&
     spec.content.length <= MAX_MARKDOWN_LENGTH
   ) {

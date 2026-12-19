@@ -49,7 +49,7 @@ function handlePanelDraftEdit(
         'action="add_panel" requires panelSpec.',
       );
     }
-    const urlError = validatePanelSpecUrls(spec, urls);
+    const urlError = validatePanelSpecUrls(spec, urls, spec.kind);
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
@@ -95,7 +95,7 @@ function handlePanelDraftEdit(
         `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
       );
     }
-    const urlError = validatePanelSpecUrls(spec, urls);
+    const urlError = validatePanelSpecUrls(spec, urls, existing.kind);
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
