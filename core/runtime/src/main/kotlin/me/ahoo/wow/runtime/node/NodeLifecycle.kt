@@ -25,7 +25,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -460,12 +462,21 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
     }
 
+    /**
+     * Runs [action], a step of the step-out: one that fails leaves the next ones to run, one that ends with a
+     * cancellation of its own (a timeout that escaped it, say) too; the step-out's own cancellation, its bound's
+     * included, ends it (#9778).
+     */
     @Suppress("TooGenericExceptionCaught") // A step of the step-out that fails leaves the next ones to run.
     private suspend fun quietly(action: String, block: suspend () -> Unit) {
         try {
             block()
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            currentCoroutineContext().ensureActive()
+            logger.warn(cancelled) {
+                "Node $node of $service failed to $action after its fatal error, with a cancellation of its own; " +
+                    "stepping out on."
+            }
         } catch (failure: Exception) {
             logger.warn(failure) { "Node $node of $service failed to $action after its fatal error; stepping out on." }
         }
@@ -572,7 +583,10 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
 
     /**
      * The steps of one stop, run in turn: each logged once done and told to the listener, done or not; the first that
-     * failed is kept for the stop to throw once every step ran.
+     * failed is kept for the stop to throw once every step ran. A step that ends with a cancellation of its own (a
+     * timeout that escaped it, say) failed as any other, and is kept as an [IllegalStateException] caused by it: thrown
+     * as it is, a caller not cancelled would read it as its own cancellation. The stop's own cancellation ends the stop
+     * (#9778).
      */
     private inner class Steps {
         var failure: Exception? = null
@@ -584,12 +598,17 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 reached += step
                 logger.info { "Node $node of $service: $step." }
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                failed(step, IllegalStateException("$step ended with a cancellation of its own: $cancelled", cancelled))
             } catch (@Suppress("TooGenericExceptionCaught") failed: Exception) {
-                logger.warn(failed) { "Node $node of $service failed to reach $step; stopping on." }
-                failure = failure ?: failed
+                failed(step, failed)
             }
             listener(step)
+        }
+
+        private fun failed(step: ServiceNode.Step, failed: Exception) {
+            logger.warn(failed) { "Node $node of $service failed to reach $step; stopping on." }
+            failure = failure ?: failed
         }
     }
 
