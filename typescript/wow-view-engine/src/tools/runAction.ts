@@ -108,8 +108,12 @@ function buildActionConfirmationPrompt(
     ...(plan.choice !== undefined ? { choice: plan.choice } : {}),
     ...(plan.question !== undefined ? { question: plan.question } : {}),
     hasForm: plan.hasForm,
-    // Drawn as the screen draws it: in the question's tone, where it has one.
-    tone: plan.question?.tone ?? plan.tone,
+    // Drawn in the question's tone where it has one, never lighter than the
+    // action's own: a danger action asks as one whatever its question says.
+    tone:
+      plan.tone === 'danger' || plan.question?.tone === 'danger'
+        ? 'danger'
+        : 'default',
   });
 }
 
@@ -262,6 +266,9 @@ async function runResolvedActionPlan(
   });
 }
 
+/** How many callId-less prompts' arguments a discard can still find. */
+const MAX_SHOWN_BY_ARGS = 256;
+
 /**
  * The key a confirmation's snapshot is kept under: the call's, or, for a
  * host that passes no `callId`, everything the prompt showed, so an execute
@@ -291,6 +298,10 @@ export function createViewRunActionTool(
   const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({
     now,
   });
+  // For a host that passes no callId: the snapshot key each call's arguments
+  // were last shown under, so a discard finds it even when the screen moved
+  // since the prompt and its plan is another (or none).
+  const shownByArgs = new Map<string, string>();
 
   return {
     name: 'view_run_action',
@@ -318,8 +329,17 @@ export function createViewRunActionTool(
         );
       }
       const { plan } = outcome;
+      const key = snapshotKey(ctx, plan);
+      if (snapshotKeyOf(ctx) === undefined) {
+        shownByArgs.delete(stableFingerprint(args));
+        shownByArgs.set(stableFingerprint(args), key);
+        // Bounded like the snapshots: the oldest arguments go first.
+        if (shownByArgs.size > MAX_SHOWN_BY_ARGS) {
+          shownByArgs.delete(shownByArgs.keys().next().value!);
+        }
+      }
       snapshots.set(
-        snapshotKey(ctx, plan),
+        key,
         {
           targetId: plan.targetId,
           runtimeId: plan.runtimeId,
@@ -342,6 +362,11 @@ export function createViewRunActionTool(
       if (callKey !== undefined) {
         snapshots.delete(callKey);
         return;
+      }
+      const shown = shownByArgs.get(stableFingerprint(args));
+      if (shown !== undefined) {
+        snapshots.delete(shown);
+        shownByArgs.delete(stableFingerprint(args));
       }
       const outcome = buildActionPlan(deps, args, new Date(now()));
       if (outcome.ok) snapshots.delete(snapshotKey(ctx, outcome.plan));

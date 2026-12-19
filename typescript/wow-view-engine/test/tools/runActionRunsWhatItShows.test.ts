@@ -86,6 +86,7 @@ async function setup(
   declared: RecordActions,
   allowed: readonly string[],
   actionProvider?: WorkbenchActionProvider,
+  allowDanger = false,
 ) {
   const engine = new ViewEngine({
     resources: [{ definition: laneDefinition(), source: memorySource(ROWS) }],
@@ -108,7 +109,7 @@ async function setup(
   let clock = 1000;
   const tool = createViewRunActionTool({
     registry,
-    policy: { enabled: true, allowedActions: [...allowed] },
+    policy: { enabled: true, allowedActions: [...allowed], allowDanger },
     now: () => clock,
   });
   const ctx = (extra: Partial<ToolCallContext> = {}): ToolCallContext => ({
@@ -687,5 +688,132 @@ describe('view_inspect says how a choice action is run', () => {
         ],
       }),
     );
+  });
+});
+
+describe("view_run_action, the reader's second round", () => {
+  it('never draws a danger action lighter than its own tone', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'purge',
+          label: 'Purge',
+          on: ['row'],
+          tone: 'danger',
+          confirm: { title: 'Purge?', tone: 'default' },
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['purge'],
+      undefined,
+      true,
+    );
+    const prompt = await t.ask({ actionId: 'purge', rowKeys: ['o1'] });
+    expect(prompt).toMatchObject({ tone: 'danger', risk: 'destructive' });
+  });
+
+  it('refuses a lane for a host action that declares no move', async () => {
+    const runAction = vi.fn(async () => ({
+      ok: true as const,
+      kind: 'completed' as const,
+    }));
+    const t = await setup(actions([]), ['h'], {
+      listRowActions: () => [
+        {
+          id: 'h',
+          label: 'Host',
+          place: 'row',
+          tone: 'default',
+          available: true,
+          disabledReason: null,
+          asksFirst: false,
+          hasForm: false,
+        },
+      ],
+      runAction,
+    });
+    const args = { actionId: 'h', rowKeys: ['o1'], moveToLane: 'BOGUS' };
+    await t.ask(args);
+    expect((await t.run(args)).code).toBe('invalid_arguments');
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('forgets a declined prompt with no callId even when the record changed before the discard', async () => {
+    let open = true;
+    const run = vi.fn();
+    const t = await setup(
+      actions([
+        {
+          id: 'ship',
+          label: 'Ship',
+          on: ['row'],
+          available: () => (open ? true : 'Closed'),
+          run: () => {
+            run();
+            return Promise.resolve();
+          },
+        },
+      ]),
+      ['ship'],
+    );
+    const args = { actionId: 'ship', rowKeys: ['o1'] };
+    await t.ask(args, null);
+    open = false;
+    await t.discard(args, null);
+    open = true;
+    expect((await t.run(args, null)).code).toBe('stale_confirmation');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('finds no snapshot shown without a callId for an execute under one', async () => {
+    const run = vi.fn();
+    const t = await setup(choiceActions({ run }), ['setPriority']);
+    const args = {
+      actionId: 'setPriority',
+      rowKeys: ['o1'],
+      choice: 'LOW',
+    };
+    await t.ask(args, null);
+    expect((await t.run(args, 'other')).code).toBe('stale_confirmation');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('reads choice: null as no choice', async () => {
+    const run = vi.fn();
+    const t = await setup(
+      actions([
+        {
+          id: 'ship',
+          label: 'Ship',
+          on: ['row'],
+          run: () => {
+            run();
+            return Promise.resolve();
+          },
+        },
+      ]),
+      ['ship'],
+    );
+    const args = { actionId: 'ship', rowKeys: ['o1'], choice: null };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({ ok: true });
+  });
+
+  it('spells out the label in the title, the note and the allow label', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'ship',
+          label: 'Ship\u200b',
+          on: ['row'],
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['ship'],
+    );
+    const prompt = await t.ask({ actionId: 'ship', rowKeys: ['o1'] });
+    for (const part of [prompt.title, prompt.note, prompt.allowLabel]) {
+      expect(part).not.toContain('\u200b');
+    }
   });
 });

@@ -492,7 +492,7 @@ export function buildActionPlan(
     const hostInput = hostPressInput(
       providerDesc.movesField,
       actionId,
-      { choice: args.choice, moveToLane },
+      { choice: args.choice ?? undefined, moveToLane },
       binding.runtime.definition.fields,
       resolver,
     );
@@ -527,7 +527,7 @@ export function buildActionPlan(
     place,
     resolvedRowKeys,
     ...(moveToLane !== undefined ? { moveToLane } : {}),
-    choice: args.choice,
+    choice: args.choice ?? undefined,
     rowByKey,
     resolver,
     nowDate,

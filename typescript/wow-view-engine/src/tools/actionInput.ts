@@ -230,8 +230,8 @@ export function pressInput(
 
 /**
  * What a host's action (`actionProvider`) takes: no choice, which it would
- * not receive, and, for a move (`movesField`), a lane its field offers,
- * still passed to the host as written.
+ * not receive, and a lane only for a move (`movesField`), one its field
+ * offers, still passed to the host as written.
  */
 export function hostPressInput(
   movesField: string | undefined,
@@ -246,8 +246,12 @@ export function hostPressInput(
       'Leave choice out; the host asks for what its action needs.',
     );
   }
-  if (movesField === undefined || args.moveToLane === undefined) {
-    return { ok: true };
+  if (args.moveToLane === undefined) return { ok: true };
+  if (movesField === undefined) {
+    return refusedArgument(
+      `Action "${actionId}" is the host's and moves no card; it takes no moveToLane.`,
+      'Leave moveToLane out for a host action that declares no movesField.',
+    );
   }
   return chooseLane(
     actionId,

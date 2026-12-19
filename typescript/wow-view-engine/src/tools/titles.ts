@@ -434,18 +434,20 @@ export function buildViewActionConfirmationPrompt(
         : 'Opens the action form for input; does not submit automatically.',
     });
   }
+  const label = visibleText(input.label);
+  const view = visibleText(input.definitionId);
   return {
-    title: isZh ? `执行操作：${input.label}` : `Run ${input.label}`,
+    title: isZh ? `执行操作：${label}` : `Run ${label}`,
     lines,
     note: isZh
       ? input.rowKeys.length > 0
-        ? `对 ${input.rowKeys.length} 条记录执行「${input.label}」。`
-        : `在「${input.definitionId}」上执行「${input.label}」。`
+        ? `对 ${input.rowKeys.length} 条记录执行「${label}」。`
+        : `在「${view}」上执行「${label}」。`
       : input.rowKeys.length > 0
-        ? `Run "${input.label}" on ${input.rowKeys.length} record(s).`
-        : `Run "${input.label}" on ${input.definitionId}.`,
+        ? `Run "${label}" on ${input.rowKeys.length} record(s).`
+        : `Run "${label}" on ${view}.`,
     tone: input.tone,
     risk: input.tone === 'danger' ? 'destructive' : 'confirm',
-    allowLabel: input.hasForm ? (isZh ? '打开表单' : 'Open Form') : input.label,
+    allowLabel: input.hasForm ? (isZh ? '打开表单' : 'Open Form') : label,
   };
 }

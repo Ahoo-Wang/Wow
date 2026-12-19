@@ -232,8 +232,8 @@ describe('buildActionPlan coverage', () => {
       deps,
       {
         actionId: 'batchShip',
+        // batchShip declares no movesField: it takes no moveToLane.
         rowKeys: ['r1', 303, null],
-        moveToLane: 'PAID',
       },
       NOW,
     );
@@ -241,7 +241,6 @@ describe('buildActionPlan coverage', () => {
     if (bulkFromExplicit.ok) {
       expect(bulkFromExplicit.plan.place).toBe('bulk');
       expect(bulkFromExplicit.plan.resolvedRowKeys).toEqual(['r1', 303]);
-      expect(bulkFromExplicit.plan.moveToLane).toBe('PAID');
       // Detail record not in table rows was merged into rowByKey
       expect(bulkFromExplicit.plan.rowByKey.has('detail-only-99')).toBe(true);
     }
