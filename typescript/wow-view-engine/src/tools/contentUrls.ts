@@ -37,9 +37,6 @@ const IN_APP_BASE = `${IN_APP_ORIGIN}/`;
 
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_OR_SPACE = /[\u0000-\u0020\u007f-\u009f]/;
-
 /**
  * The host's list of origins as a rule. An entry that is not an http or
  * https origin — a path, a query, a fragment, credentials, another scheme —
@@ -89,7 +86,12 @@ type UrlVerdict =
   | { readonly ok: true; readonly origin: string }
   | { readonly ok: false; readonly reason: string };
 
-function judge(raw: string, rule: ContentUrlRule): UrlVerdict {
+/**
+ * `routed`: the value is handed to the host's router (a page click), which
+ * may keep a path as it is; drawn as an href or a src it is not, and a
+ * browser resolves `/.//x` to a path of this origin.
+ */
+function judge(raw: string, rule: ContentUrlRule, routed = false): UrlVerdict {
   if (!isSafeContentUrl(raw)) {
     return { ok: false, reason: 'it is not a link a board may open' };
   }
@@ -110,7 +112,7 @@ function judge(raw: string, rule: ContentUrlRule): UrlVerdict {
     if (head.includes(':')) {
       return { ok: false, reason: 'its first segment holds a colon' };
     }
-    return leavesApplication(url)
+    return leavesApplication(url, routed)
       ? { ok: false, reason: 'it leaves the application' }
       : { ok: true, origin: IN_APP_ORIGIN };
   }
@@ -125,11 +127,14 @@ function judge(raw: string, rule: ContentUrlRule): UrlVerdict {
 
 /**
  * Whether a value resolved against the in-app base leaves it: another
- * origin, or a path whose dot segments resolve to `//host`, which a router
- * that keeps the path as it is would read as another host.
+ * origin, or — for a value a router takes — a path whose dot segments
+ * resolve to `//host`, which a router that keeps the path as it is would
+ * read as another host.
  */
-function leavesApplication(url: URL): boolean {
-  return url.origin !== IN_APP_ORIGIN || url.pathname.startsWith('//');
+function leavesApplication(url: URL, routed: boolean): boolean {
+  return (
+    url.origin !== IN_APP_ORIGIN || (routed && url.pathname.startsWith('//'))
+  );
 }
 
 /** What a refusal tells the caller it may write instead. */
@@ -153,27 +158,35 @@ export function contentUrlProblem(
   return verdict.ok ? null : verdict.reason;
 }
 
+// What a press may fill a `{{field}}` with, as the template is judged: a
+// value, nothing, and the dot segments that `encodeURIComponent` keeps.
+const PRESS_VALUES = ['p0', '', '.', '..'] as const;
+
 /**
  * Why a page click's URL template may not be written, or `null`. A value a
  * press fills in is encoded as one component, but next to the host it still
- * lengthens the host (`https://a.example{{f}}`): so the template is judged
- * filled, and judged with its `{{field}}`s left empty unless `fillUrl` would
- * open nothing then (`""`, `//…`); both must pass and lead to one origin.
+ * lengthens the host (`https://a.example{{f}}`), and `.` or `..` still move
+ * the path: so the template is judged filled with each of `PRESS_VALUES` —
+ * a fill `fillUrl` opens nothing for (`""`, `//…`) aside — and every fill
+ * must pass, as a value the host's router takes, and lead to one origin.
  */
 export function clickUrlProblem(
   template: string,
   rule: ContentUrlRule,
 ): string | null {
-  const filled = judge(template.replace(URL_PLACEHOLDER, 'p0'), rule);
-  if (!filled.ok) return filled.reason;
-  const emptied = template.replace(URL_PLACEHOLDER, '');
-  // `fillUrl` answers `null` for such a fill: the press opens nothing.
-  if (!isSafeContentUrl(emptied)) return null;
-  const empty = judge(emptied, rule);
-  if (!empty.ok) return empty.reason;
-  return empty.origin === filled.origin
-    ? null
-    : 'a {{field}} in it changes where it leads';
+  let origin: string | null = null;
+  for (const value of PRESS_VALUES) {
+    const filled = template.replace(URL_PLACEHOLDER, value);
+    // `fillUrl` answers `null` for such a fill: the press opens nothing.
+    if (value !== 'p0' && !isSafeContentUrl(filled)) continue;
+    const verdict = judge(filled, rule, true);
+    if (!verdict.ok) return verdict.reason;
+    if (origin !== null && verdict.origin !== origin) {
+      return 'a {{field}} in it changes where it leads';
+    }
+    origin = verdict.origin;
+  }
+  return null;
 }
 
 /**
@@ -198,7 +211,7 @@ export function inAppPathProblem(path: string): string | null {
   } catch {
     return 'it is not a path';
   }
-  return leavesApplication(url) ? 'it leaves the application' : null;
+  return leavesApplication(url, true) ? 'it leaves the application' : null;
 }
 
 // --- markdown ---------------------------------------------------------------

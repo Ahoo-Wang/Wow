@@ -225,6 +225,17 @@ const ACCEPTED_PANELS: [string, PanelSpec, readonly string[] | undefined][] = [
     markdown('Note: see [later]() at 10:30.'),
     undefined,
   ],
+  // Drawn as an href or a src, "//x" after dot segments stays a path here.
+  [
+    'an image linking through dot segments',
+    image('/logo.png', '/.//x'),
+    undefined,
+  ],
+  [
+    'a markdown link through dot segments',
+    markdown('[a](/a/..//x)'),
+    undefined,
+  ],
   [
     'an image on an allowed origin',
     image(`${ALLOWED}/a.png`, `${ALLOWED}/guide`),
@@ -286,6 +297,9 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       'https:/{{region}}/evil.example',
       // A dot segment that resolves to a path starting with "//".
       '/.//evil.example/{{region}}',
+      // A value of "." or ".." makes the path start with "//".
+      '/{{region}}//evil.example',
+      '/x/{{region}}/..//evil.example',
     ]) {
       expect((await update({ click: { kind: 'url', url } })).code).toBe(
         'invalid_arguments',
