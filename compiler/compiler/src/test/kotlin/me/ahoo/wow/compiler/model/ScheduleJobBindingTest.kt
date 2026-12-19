@@ -217,8 +217,10 @@ class ScheduleJobBindingTest {
         result.messages.assert()
             .contains("handler Watcher.watch is an @OnSchedule job of a @Reactor: only a @Saga runs jobs")
             .contains("handler Wrong.misnamed names its job \"bad name\"")
-            .contains("handler Wrong.misnamed runs by \"0 0 *\", of 3 fields")
-            .contains("handler Wrong.misnamed runs in the time zone \"Mars/Olympus\", which is not one")
+            .contains(
+                "handler Wrong.misnamed runs by \"0 0 *\" in Mars/Olympus, which cannot run: Cron expression \"0 0 *\" " +
+                    "has 3 fields",
+            )
             .contains("handler Wrong.both is both @OnSchedule and @OnEvent: a job's handler takes its ticks only")
             .contains("handler Wrong.params must take a me.ahoo.wow.api.schedule.ScheduleTick first")
             .contains("handler Wrong.params takes kotlin.String")
@@ -433,7 +435,7 @@ class ScheduleJobBindingTest {
     }
 
     @Test
-    fun `a job cron expression containing a line break should be refused in KSP without broken generated code`() {
+    fun `a job cron expression containing a line break is read as the runtime reads it, and its code compiles`() {
         val multiline = SourceFile.kotlin(
             "MultilineCron.kt",
             """
@@ -459,16 +461,9 @@ class ScheduleJobBindingTest {
             }
             """.trimIndent(),
         )
+        // The runtime separates a cron's fields by any whitespace (ScheduleRule.Cron.problem), a line break included,
+        // and the generated code writes the expression escaped (#9845).
         val (_, result) = compileModel("generate", options, multiline)
-        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
-        result.messages.lines().filter { "/ksp/sources/kotlin/" in it }.toList().assert().withFailMessage {
-            result.messages
-        }.isEmpty()
-        listOf("leadingLf", "embeddedLf", "trailingCrLf", "macroCr").forEach { handler ->
-            result.messages.assert().contains(
-                "handler MultilineCron.$handler runs by a cron expression containing a line break: " +
-                    "its fields are separated by spaces",
-            )
-        }
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
     }
 }

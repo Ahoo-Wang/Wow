@@ -22,6 +22,7 @@ import me.ahoo.wow.api.annotation.Retry
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleTick
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
@@ -33,8 +34,6 @@ import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.manifest.JobManifest
-import java.time.DateTimeException
-import java.time.ZoneId
 
 /**
  * A saga's `@OnSchedule` handlers: each a job, compiled into a binding of the context's built-in job
@@ -54,7 +53,6 @@ internal object ScheduleJobResolver {
     private val SAGA_CONTEXTS = contextsOf(SagaContext::class.java)
     private val BLOCKING = Blocking::class.java.name
     private val RETRY = Retry::class.java.name
-    private const val CRON_FIELDS = 6
     private const val NAME = "name"
     private const val CRON = "cron"
     private const val TIME_ZONE = "timeZone"
@@ -167,27 +165,17 @@ internal object ScheduleJobResolver {
             }
         }
 
-    /** What is wrong with [job]: its name, its fields or its time zone. */
+    /**
+     * What is wrong with [job]: its name, and its rule as the runtime reads it ([ScheduleRule.Cron.problem]): an
+     * expression or a time zone it cannot read, or one that names no time that ever comes. The runtime builds the job
+     * from the same values when the host starts, and refuses the first two there.
+     */
     private fun jobProblems(where: String, job: JobBinding): List<String> = buildList {
         if (!ScheduleJobs.isJobName(job.name)) {
             add("$where names its job \"${job.name}\": a job's name has letters, digits, '_' and '-' only")
         }
-        if (job.cron.any { it == '\n' || it == '\r' }) {
-            add("$where runs by a cron expression containing a line break: its fields are separated by spaces")
-        } else {
-            val trimmed = job.cron.trim()
-            val fields = trimmed.split(Regex("\\s+"))
-            if (!trimmed.startsWith("@") && fields.size != CRON_FIELDS) {
-                add(
-                    "$where runs by \"${job.cron}\", of ${fields.size} fields: a cron expression has six, second minute " +
-                        "hour day-of-month month day-of-week",
-                )
-            }
-        }
-        try {
-            ZoneId.of(job.timeZone)
-        } catch (_: DateTimeException) {
-            add("$where runs in the time zone \"${job.timeZone}\", which is not one")
+        ScheduleRule.Cron.problem(job.cron, job.timeZone)?.let { problem ->
+            add("$where runs by \"${job.cron}\" in ${job.timeZone}, which cannot run: $problem")
         }
     }
 }
