@@ -87,7 +87,22 @@ internal class ErrorResponses(
         val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
         return listed.entries.associateTo(LinkedHashMap()) { (status, entries) ->
             val name = alike?.takeIf { (_, theirs) -> theirs[status] == entries }?.first ?: kind
-            status.toString() to register("$scope.$name.$status", response(entries))
+            status.toString() to registerOwn("$scope.$name.$status", response(entries))
+        }
+    }
+
+    /**
+     * [register] of [response] as [name], or, when [name] holds another list, under a name of its own content,
+     * `<name>.<digest>`: two routes of one kind list different codes (the state read and the trace, the snapshot and
+     * the events query), which never meet at one status with the tables' statuses, and do once a host moves one of
+     * those codes to a status the other route lists (#9829). The document of the tables' statuses keeps its names.
+     */
+    private fun registerOwn(name: String, response: Map<String, Any?>): Map<String, Any?> {
+        val known = registered[name]
+        return if (known == null || known == response) {
+            register(name, response)
+        } else {
+            register("$name.${"%08x".format(response.toString().hashCode())}", response)
         }
     }
 

@@ -15,6 +15,7 @@ package me.ahoo.wow.openapi
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.openapi.OpenApiFixtures.MANIFEST
 import me.ahoo.wow.openapi.OpenApiFixtures.components
 import me.ahoo.wow.openapi.OpenApiFixtures.ref
@@ -82,6 +83,39 @@ class ErrorResponsesTest {
         document.components("responses").getValue(name) as Map<String, Any?>
 
     private fun codes(response: Map<String, Any?>): List<*> = response["x-wow-error-codes"] as List<*>
+
+    @Test
+    fun `a code one route of a kind lists and its sibling does not, moved to any of the sibling's statuses, builds (#9829)`() {
+        // The state read and the trace (kind state), the snapshot and the events query (query), the job command and
+        // the command: a host may move the code one lists alone to a status the other lists too.
+        val pairs = listOf(
+            ErrorResponses.STATE_READ to ErrorResponses.STATE,
+            ErrorResponses.SNAPSHOT_QUERY to ErrorResponses.QUERY,
+            ErrorResponses.JOB_COMMAND to ErrorResponses.COMMAND,
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val defaults = (document["components"] as Map<String, Any?>)["responses"] as Map<String, Map<String, Any?>>
+
+        fun listing(responses: Map<String, Map<String, Any?>>, code: String): Boolean =
+            responses.values.any { code in (it["x-wow-error-codes"] as? List<*>).orEmpty() }
+        pairs.forEach { (one, sibling) ->
+            val statuses = sibling.mapNotNull { FrameworkErrors.BY_CODE[it]?.status }.distinct()
+            (one - sibling.toSet()).forEach { code ->
+                statuses.forEach { status ->
+                    val moved = ManifestOpenApi.write(MANIFEST, OpenApiOptions(errorStatuses = mapOf(code to status)))
+                    OpenApiChecks.check(moved)
+
+                    @Suppress("UNCHECKED_CAST")
+                    val responses = (moved["components"] as Map<String, Any?>)["responses"]
+                        as Map<String, Map<String, Any?>>
+                    // Listed wherever the tables' statuses list it: no operation loses it.
+                    listing(responses, code).assert().describedAs("$code at $status")
+                        .isEqualTo(listing(defaults, code))
+                }
+            }
+        }
+    }
 
     @Test
     fun `a response registered twice with another content should fail`() {
