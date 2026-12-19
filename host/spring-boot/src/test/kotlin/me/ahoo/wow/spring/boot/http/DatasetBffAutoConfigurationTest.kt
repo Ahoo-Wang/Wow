@@ -148,6 +148,47 @@ class DatasetBffAutoConfigurationTest {
     }
 
     @Test
+    fun `the WowClient fetcher's refusal should answer the upstream's problem, as the edge's fetcher does (#9800)`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/wow/dataset") { exchange ->
+                exchange.use {
+                    val body = """{"status":401,"title":"Unauthorized","code":"up.expired","detail":"Expired."}"""
+                        .toByteArray()
+                    it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                    it.sendResponseHeaders(401, body.size.toLong())
+                    it.responseBody.write(body)
+                }
+            }
+            start()
+        }
+        try {
+            runner.withPropertyValues(
+                "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:${server.address.port}",
+            ).run { context ->
+                @Suppress("UNCHECKED_CAST")
+                val routes = context.getBean(
+                    DatasetBffAutoConfiguration.BFF_ROUTES_BEAN,
+                    RouterFunction::class.java,
+                ) as RouterFunction<ServerResponse>
+                val body = WebTestClient.bindToRouterFunction(routes).build()
+                    .get().uri("/wow/dataset")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer expired")
+                    .exchange()
+                    .expectStatus().isUnauthorized
+                    .expectHeader().doesNotExist(HttpHeaders.ETAG)
+                    .expectBody()
+                    .returnResult()
+                    .responseBody!!
+                val problem = WowJson.mapper.readTree(body)
+                problem["code"].asString().assert().isEqualTo("up.expired")
+                problem["detail"].asString().assert().contains("Expired.")
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `properties should reject non-positive timeouts`() {
         val zeroTimeout = DatasetBffProperties().apply {
             upstreams["ordering"] = URI.create("http://127.0.0.1:8080")

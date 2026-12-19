@@ -64,6 +64,7 @@ import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import reactor.netty.http.client.HttpClient
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -412,27 +413,37 @@ private class FederatedDatasetBffHandler(
     }
 
     /**
-     * The refusal [failure] is, a 401 or 403 of the upstream, with its body when it is a problem (`application/problem+json`,
-     * read within the client's bound on a body), and its `WWW-Authenticate`; null for any other failure.
+     * The refusal [failure] is, a 401 or 403 of the upstream, with its body when it is a problem (`application/problem+json`
+     * holding a JSON object, read within the client's bound on a body), and its `WWW-Authenticate` challenges; or, from
+     * a [WowProblemException] (a `WowClient` fetcher's, which keeps no body or header of the answer), the problem it
+     * read; null for any other failure.
      */
     private fun refusalOf(failure: Exception): Listing.Refused? = when {
         failure is WebClientResponseException && failure.statusCode.value() in REFUSALS -> Listing.Refused(
             status = failure.statusCode.value(),
             problem = failure.responseBodyAsByteArray.takeIf {
-                MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(failure.headers.contentType)
+                MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(failure.headers.contentType) && isJsonObject(it)
             },
-            authenticate = failure.headers.getFirst(HttpHeaders.WWW_AUTHENTICATE),
+            authenticate = failure.headers[HttpHeaders.WWW_AUTHENTICATE].orEmpty(),
         )
 
         failure is WowProblemException && failure.status in REFUSALS ->
-            Listing.Refused(status = failure.status, problem = null, authenticate = null)
+            Listing.Refused(status = failure.status, problem = statuses.problemOf(failure).body())
 
         else -> null
     }
 
+    @Suppress("SwallowedException")
+    private fun isJsonObject(body: ByteArray): Boolean = try {
+        WowJson.mapper.readTree(body)?.isObject == true
+    } catch (_: JacksonException) {
+        false
+    }
+
     /**
      * The answer of a directory every upstream that answered refused (#9800): 403 when one forbade the caller, else 401;
-     * the first such upstream's problem relayed when it sent one, else the BFF's own; its `WWW-Authenticate` when it sent one.
+     * the first such upstream's problem relayed when it sent one, else the BFF's own; its `WWW-Authenticate` challenges
+     * when it sent any.
      * It carries no `ETag`, so nothing answers a later call from it.
      */
     private suspend fun refusal(refusals: List<Listing.Refused>): ServerResponse {
@@ -446,7 +457,9 @@ private class FederatedDatasetBffHandler(
         val (answered, body) = first.problem?.let { status to it } ?: ownRefusal(status).let { it.status to it.body() }
         return ServerResponse.status(answered)
             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-            .headers { headers -> first.authenticate?.let { headers.set(HttpHeaders.WWW_AUTHENTICATE, it) } }
+            .headers { headers ->
+                if (first.authenticate.isNotEmpty()) headers.addAll(HttpHeaders.WWW_AUTHENTICATE, first.authenticate)
+            }
             .bodyValueAndAwait(body)
     }
 
@@ -460,7 +473,7 @@ private class FederatedDatasetBffHandler(
     private sealed interface Listing {
         class Listed(val entries: List<BffDatasetEntry>) : Listing
 
-        class Refused(val status: Int, val problem: ByteArray?, val authenticate: String?) : Listing
+        class Refused(val status: Int, val problem: ByteArray?, val authenticate: List<String> = emptyList()) : Listing
 
         data object Degraded : Listing
     }
@@ -496,6 +509,8 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
                 target.set(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
             }
             .retrieve()
+            // A redirect, such as a sign-in front's, is no directory: the upstream is degraded, not listed (#9800).
+            .onStatus({ it.is3xxRedirection }) { it.createException() }
             .bodyToMono(ByteArray::class.java)
             .awaitSingleOrNull()
             ?: return emptyList()
