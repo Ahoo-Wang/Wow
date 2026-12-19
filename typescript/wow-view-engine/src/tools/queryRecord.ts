@@ -28,7 +28,7 @@ import {
   withRootSearch,
 } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
-import { laneIsSensitive } from './inspectRecord.js';
+import { isSensitiveKanban } from './inspectRecord.js';
 import { qualifiedFields } from './redact.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
@@ -76,30 +76,27 @@ function applySelectionPatch(
 }
 
 /**
- * Refuses laying a kanban out by a sensitive field, or loading more of one:
- * its lanes, in their order with their counts, would show every record's
- * masked value.
+ * Refuses a call that would leave the view a kanban over a sensitive lane
+ * field (the default lane included), or load more of one, as applied: its
+ * lanes, one query each, would tell which lane each record is in.
  */
-function sensitiveLaneRefusal(
-  recordArg: Record<string, unknown>,
-  current: RecordViewConfig,
+function sensitiveKanbanRefusal(
+  next: RecordViewConfig,
+  applied: RecordViewConfig,
+  changed: boolean,
+  loadsMore: boolean,
   fields: readonly FieldDefinition[],
 ): ToolJsonObject | undefined {
-  if (!isRecordObject(recordArg.kanban)) return undefined;
-  const asked = recordArg.kanban.laneField;
-  const lane =
-    typeof asked === 'string'
-      ? asked
-      : typeof recordArg.kanban.loadMoreLaneId === 'string'
-        ? current.kanban?.lane
-        : undefined;
-  if (lane === undefined) return undefined;
-  if (!laneIsSensitive(lane, qualifiedFields(fields))) return undefined;
+  const byPath = qualifiedFields(fields);
+  const refused =
+    (changed && isSensitiveKanban(next, byPath)) ||
+    (loadsMore && isSensitiveKanban(applied, byPath));
+  if (!refused) return undefined;
   return toolError(
     'forbidden',
-    `Field "${lane}" is sensitive: the tools neither lay a kanban out by it nor load its lanes.`,
+    'This record view is, or would be, a kanban over a sensitive lane field; the tools neither lay one out nor read its lanes.',
     {
-      hint: 'Choose a lane field that is not sensitive, or ask the user to use the kanban in the interface.',
+      hint: 'Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface.',
     },
   );
 }
@@ -403,8 +400,6 @@ export async function handleRecordQuery(
   let loadMoreLaneId: string | null = null;
 
   if (recordArg) {
-    const refused = sensitiveLaneRefusal(recordArg, nextConfig, def.fields);
-    if (refused) return refused;
     const patched = applyRecordArgPatch(nextConfig, recordArg, validFields);
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;
@@ -412,6 +407,15 @@ export async function handleRecordQuery(
     pageTarget = patched.pageTarget;
     loadMoreLaneId = patched.loadMoreLaneId;
   }
+
+  const kanbanRefused = sensitiveKanbanRefusal(
+    nextConfig,
+    runtime.getSnapshot().applied,
+    configChanged,
+    loadMoreLaneId !== null,
+    def.fields,
+  );
+  if (kanbanRefused) return kanbanRefused;
 
   if (configChanged) {
     const issues = validateDataConfig(
@@ -506,8 +510,10 @@ export async function handleRecordQuery(
   }
 
   const finalState = runtime.getSnapshot();
+  // A kanban over a sensitive lane field counts none of its rows.
   const rowCount =
-    finalState.result?.data.kind === 'record'
+    finalState.result?.data.kind === 'record' &&
+    !isSensitiveKanban(finalState.applied, qualifiedFields(def.fields))
       ? finalState.result.data.view.rows.length
       : 0;
   return toToolJsonObject({

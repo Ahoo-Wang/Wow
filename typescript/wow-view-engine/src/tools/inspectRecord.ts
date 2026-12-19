@@ -116,26 +116,26 @@ export function laneIsSensitive(
 }
 
 /**
- * The rows as a tool lists them: in their key's order under a sensitive
- * lane field, since the lanes' order would mark which lane each is in.
+ * Whether `config` lays its records out as a kanban over a sensitive lane
+ * field. Its lanes are one query each, so their rows, order and counts
+ * tell which lane a record is in: a tool shows none of them.
  */
-export function rowsInShownOrder<R extends { readonly key: unknown }>(
-  rows: readonly R[],
-  sensitiveLane: boolean,
-): readonly R[] {
-  if (!sensitiveLane) return rows;
-  return [...rows].sort((left, right) =>
-    String(left.key) < String(right.key)
-      ? -1
-      : String(left.key) > String(right.key)
-        ? 1
-        : 0,
+export function isSensitiveKanban(
+  config: {
+    readonly layout?: string;
+    readonly kanban?: { readonly lane?: string };
+  },
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+): boolean {
+  return (
+    config.layout === 'kanban' &&
+    laneIsSensitive(config.kanban?.lane, fieldsByName)
   );
 }
 
-/** What a tool says in place of the lanes of a sensitive lane field. */
+/** What a tool says in place of the lanes and rows of a sensitive kanban. */
 export const LANES_WITHHELD =
-  'The lane field is sensitive, so its lanes are not shown.';
+  'The kanban lane field is sensitive, so its lanes and rows are not shown.';
 
 /** A record result's summaries as a tool shows them, masked as its cells are. */
 function summariesOf(
@@ -231,7 +231,7 @@ export function buildRecordInspect(options: {
 
   const kanban =
     draft.layout === 'kanban' && view?.lanes
-      ? laneIsSensitive(snap.applied.kanban?.lane, fieldsByName)
+      ? isSensitiveKanban(snap.applied, fieldsByName)
         ? {
             laneField: snap.applied.kanban?.lane ?? '',
             withheld: LANES_WITHHELD,
@@ -277,18 +277,15 @@ export function buildRecordInspect(options: {
       })
     : undefined;
 
-  const listed = view
-    ? rowsInShownOrder(
-        view.rows,
-        laneIsSensitive(snap.applied.kanban?.lane, fieldsByName),
-      )
-    : [];
+  const listed = isSensitiveKanban(snap.applied, fieldsByName)
+    ? []
+    : (view?.rows ?? []);
   const rows =
     include.has('data') && view
       ? {
-          returnedCount: Math.min(view.rows.length, rowLimit),
-          pageRowCount: view.rows.length,
-          truncated: view.rows.length > rowLimit,
+          returnedCount: Math.min(listed.length, rowLimit),
+          pageRowCount: listed.length,
+          truncated: listed.length > rowLimit,
           items: listed.slice(0, rowLimit).map(row => ({
             key: row.key,
             selected: selectionSet.has(row.key),

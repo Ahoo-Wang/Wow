@@ -442,27 +442,50 @@ describe('the tools lay out no kanban by a sensitive field', () => {
     expect(out.code).toBe('forbidden');
   });
 
-  it('view_inspect lists the rows of a sensitive lane field in key order, not lane order', async () => {
-    const { run } = await surface('kanban', [
+  it('view_inspect shows no row of a sensitive kanban, and leaves a table of the same field alone', async () => {
+    const data = [
       { id: 'a', status: 'PAID', amount: 1 },
       { id: 'b', status: 'NEW', amount: 2 },
-      { id: 'c', status: 'PAID', amount: 3 },
-    ]);
-    const out = await run('view_inspect', {
+    ];
+    const kanban = await surface('kanban', data);
+    const shown = await kanban.run('view_inspect', {
       targetId: 'rec',
       include: ['data'],
     });
-    const keys = [...JSON.stringify(out).matchAll(/"key":"([abc])"/g)].map(
-      match => match[1],
-    );
-    expect(keys).toEqual(['a', 'b', 'c']);
+    expect(JSON.stringify(shown)).not.toMatch(/"key":"[ab]"/);
+    const table = await surface('table', data);
+    const listed = await table.run('view_inspect', {
+      targetId: 'rec',
+      include: ['data'],
+    });
+    expect(JSON.stringify(listed)).toMatch(/"key":"a"/);
+    expect(JSON.stringify(listed)).toMatch(/"key":"b"/);
+  });
+
+  it('view_query refuses to make a table a kanban whose default lane is sensitive', async () => {
+    const { run } = await surface('table');
+    const out = await run('view_query', {
+      targetId: 'rec',
+      record: { layout: 'kanban' },
+    });
+    expect(out.code).toBe('forbidden');
+  });
+
+  it('view_explore exports no row of a sensitive kanban', async () => {
+    const { run } = await surface('kanban');
+    const out = await run('view_explore', {
+      targetId: 'rec',
+      action: 'export_csv',
+      export: { scope: 'selected' },
+    });
+    expect(out.code).toBe('forbidden');
   });
 
   it('view_inspect shows no lane of a sensitive lane field', async () => {
     const { run } = await surface('kanban');
     const out = await run('view_inspect', { targetId: 'rec' });
     const found = JSON.stringify(out).match(/"kanban":(\{[^}]*\})/);
-    expect(found?.[1]).toContain('lanes are not shown');
+    expect(found?.[1]).toContain('lanes and rows are not shown');
     expect(found?.[1]).toContain('"lanes":[]');
   });
 });

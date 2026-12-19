@@ -20,7 +20,6 @@ import {
   filterTypeOf,
   type AnalysisViewConfig,
   type DataViewConfig,
-  type RecordViewConfig,
   type TextResolver,
 } from '../model/index.js';
 import { stageValue } from '../analysis/funnel.js';
@@ -33,11 +32,7 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
-import {
-  laneIsSensitive,
-  LANES_WITHHELD,
-  rowsInShownOrder,
-} from './inspectRecord.js';
+import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
 import {
   isSensitiveFieldDefinition,
@@ -211,10 +206,7 @@ function summarizeLoadedPanel(
     }
   }
 
-  const sensitiveLane = laneIsSensitive(
-    (childSnap.applied as RecordViewConfig).kanban?.lane,
-    fieldsByName,
-  );
+  const sensitiveLane = isSensitiveKanban(childSnap.applied, fieldsByName);
   const lanes = sensitiveLane
     ? []
     : view.lanes
@@ -228,11 +220,11 @@ function summarizeLoadedPanel(
   return toToolJsonObject({
     kind: 'record',
     total,
-    pageRowCount: view.rows.length,
+    pageRowCount: sensitiveLane ? 0 : view.rows.length,
     ...(summaries ? { summaries } : {}),
     ...(lanes ? { lanes } : {}),
     ...(sensitiveLane ? { lanesWithheld: LANES_WITHHELD } : {}),
-    sampleRows: rowsInShownOrder(view.rows, sensitiveLane)
+    sampleRows: (sensitiveLane ? [] : view.rows)
       .slice(0, MAX_PANEL_RECORD_ROWS)
       .map(row => redactRecordCells(row.data, fieldsByName)),
   });
