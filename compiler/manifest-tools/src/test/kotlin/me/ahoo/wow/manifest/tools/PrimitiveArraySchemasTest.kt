@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonFormat
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -22,9 +23,9 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.json.StateJson
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
 import java.util.EnumSet
@@ -81,11 +82,16 @@ class PaPlainState(val id: String = "")
 
 class PaChars(val id: String = "", val values: CharArray = charArrayOf('a'))
 
+class PaBinaryDoubles(
+    val id: String = "",
+    @JsonFormat(shape = JsonFormat.Shape.BINARY) val values: DoubleArray = doubleArrayOf(1.5),
+)
+
 /**
- * A primitive array but `char[]`, or a property declared an `EnumSet`, which Wow's JSON writes and reads as a JSON array
- * of its element, is described as one (#9837), in a state, a command and an event: its schema is that of a list of its
- * element, and each element of the array Wow's JSON writes is of the kind its items name (an enumeration's, one of its
- * values).
+ * A primitive array but `char[]`, or a property declared an `EnumSet`, which Wow's JSON writes and reads as a JSON
+ * array of its element, is described as one (#9837), in a state, a command and an event: its schema is that of a list
+ * of its element, and each element of the array Wow's JSON writes is of the kind its items name (an enumeration's, one
+ * of its values).
  */
 class PrimitiveArraySchemasTest {
     /** A contract class of [role] whose `values` its `listed` describes. */
@@ -101,17 +107,22 @@ class PrimitiveArraySchemasTest {
         val manifest = SchemaIntrospector(javaClass.classLoader).complete(fragmentOf(row))
         val properties = SchemaIntrospectorFixtures.defOf(manifest, row.type)["properties"] as Map<*, *>
         properties["values"].assert().isEqualTo(properties["listed"])
+        // Classed as the array it is, not as a value the schema happens to describe alike.
+        val model = WrittenModel.of(row.type)
+        model.objectOf(model.root)!!.properties.single { it.name == "values" }.node
+            .assert().isInstanceOf(WrittenNode.Array::class.java)
 
         val written = StateJson.mapper.valueToTree<JsonNode>(row.type.getDeclaredConstructor().newInstance())["values"]
         assertWritten(manifest, properties["values"] as Map<*, *>, written)
     }
 
-    @Test
-    fun `a char array, which Wow's JSON writes as text, is still refused`() {
+    @ParameterizedTest
+    @MethodSource("refused")
+    fun `an array Wow's JSON writes as text is still refused`(type: Class<*>, cause: String) {
         val failure = assertThrows<IllegalStateException> {
-            SchemaIntrospector(javaClass.classLoader).complete(fragmentOf(Row(PaChars::class.java, Role.STATE)))
+            SchemaIntrospector(javaClass.classLoader).complete(fragmentOf(Row(type, Role.STATE)))
         }
-        failure.message.assert().contains("${PaChars::class.java.name}#values", "hold it as a String")
+        failure.message.assert().contains(type.name, cause)
     }
 
     /** [written] is an array whose every element is of the kind [schema]'s items name, nested arrays followed. */
@@ -165,6 +176,13 @@ class PrimitiveArraySchemasTest {
     }
 
     companion object {
+        /** A char[], text, and a double[] its property's format writes as Base64 text, each with why it is refused. */
+        @JvmStatic
+        fun refused(): List<Arguments> = listOf(
+            Arguments.of(PaChars::class.java, "hold it as a String"),
+            Arguments.of(PaBinaryDoubles::class.java, "BinaryDoubleArraySerializer"),
+        )
+
         @JvmStatic
         fun rows(): List<Row> = listOf(
             Row(PaBooleans::class.java, Role.STATE),
