@@ -58,13 +58,16 @@ export interface WowServiceEndpoint {
    * partial degradation in catalog discovery. Browser applications should
    * prefer injecting a trimmed build-time/static Manifest subset.
    *
-   * The read tools hold the aggregate a model names to the Manifest: one the
-   * Manifest does not list is refused, and so is every read when the
-   * Manifest cannot be fetched. Only when this is `false` and no
-   * {@link manifest} is injected is there nothing to hold the names to: the
-   * read tools then send the context and name the model gives, each one
-   * encoded path segment of this service's routes, and the service decides
-   * whether the caller may read that aggregate.
+   * The read tools hold the aggregate a model names to the Manifest: one a
+   * Manifest that was read does not list is refused, and nothing is sent for
+   * it. When this is `false` and no {@link manifest} is injected, or when the
+   * Manifest cannot be read (a gateway that routes the business paths but
+   * not `/wow/**`, a caller not granted it), there is nothing to hold the
+   * names to: the read tools send the context and name the model gives, each
+   * one encoded path segment of this service's routes, and the service
+   * decides whether the caller may read that aggregate. A read after a failed
+   * Manifest read says so in its warnings; a Manifest read answered 401, 403,
+   * 404 or 501 is not tried again by the same tools, another failure is.
    */
   readonly allowManifestFetch?: boolean;
   /** Optional exact-number marks for command bodies, keyed by full command name. */

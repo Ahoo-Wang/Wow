@@ -42,8 +42,10 @@ export const problem = (status: number, code?: string): Response =>
 /** A service answering as Wow does, and what was sent to it. */
 export function serve(
   answers: {
-    readonly manifest?: 'listed' | 'forbidden';
-    readonly datasets?: 'listed' | 'unavailable';
+    /** The status the Manifest read is refused with; listed when absent. */
+    readonly manifest?: number;
+    /** The status the dataset list read is refused with; listed when absent. */
+    readonly datasets?: number;
     readonly rows?: string;
     readonly describe?: Response;
     readonly trace?: string;
@@ -52,27 +54,36 @@ export function serve(
   const { requests } = stubFetch(request => {
     const path = request.url.replace(BASE_URL, '').split('?')[0]!;
     if (path === '/wow/manifest') {
-      return answers.manifest === 'forbidden'
-        ? problem(403)
-        : jsonResponse(TEST_MANIFEST);
+      return answers.manifest === undefined
+        ? jsonResponse(TEST_MANIFEST)
+        : problem(answers.manifest);
     }
     if (path === '/wow/dataset') {
-      return answers.datasets === 'unavailable'
-        ? problem(503)
-        : jsonResponse(TEST_DATASETS);
+      return answers.datasets === undefined
+        ? jsonResponse(TEST_DATASETS)
+        : problem(answers.datasets);
     }
-    if (path.endsWith('/state/trace') && answers.trace !== undefined) {
-      return new Response(answers.trace, {
-        headers: { 'Content-Type': 'application/json' },
-      });
+    if (path.endsWith('/state/trace')) {
+      return new Response(
+        answers.trace ??
+          '{"ref":{"type":{"context":"crm","name":"customer"},"tenantId":"t","id":"1"},"commits":[],"next":null}',
+        { headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (path.endsWith('/state')) {
+      return jsonResponse({ state: {}, version: 1 });
     }
     if (path.endsWith('/query') && request.method === 'GET') {
       return answers.describe?.clone() ?? jsonResponse(TEST_DESCRIPTOR);
     }
     if (path.endsWith('/query') && request.method === 'POST') {
-      return new Response(answers.rows ?? '{"list":[],"limited":false}', {
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return new Response(
+        answers.rows ??
+          '{"list":[],"limited":false,"rows":[],"total":0,"exact":true,"count":0,"nextCursor":null}',
+        {
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
     }
     return problem(404);
   });
