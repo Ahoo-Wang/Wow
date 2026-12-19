@@ -169,6 +169,28 @@ class ExternalParkFenceTest {
             handled.versionsOf("x").assert().doesNotContain(3)
         }
 
+    @Test
+    fun `#9781 a skip between the deriving park's read and its park leaves the aggregate unparked`(): Unit = runBlocking {
+        repeat(2) { appender.append("x") }
+        runtime.start(setOf(0))
+        eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
+        // The deriving park reads back the parking it wrote; the operator's skip resolves it before the park.
+        afterRead = { runtime.skip(NAME, cart("x")).assert().isTrue() }
+        runtime.parkedStanding(ID, cart("x")).first.assert().isNotNull()
+        inner.parked(ID, cart("x")).assert().isNull()
+
+        appender.append("x")
+        eventually { 3 in handled.versionsOf("x") }
+    }
+
+    @Test
+    fun `the deriving park's read answers the entry and that the owner is elsewhere when no worker runs here`():
+        Unit = runBlocking {
+            inner.park(ParkedAggregate(ID, cart("x"), 0, 1, "failed", 1)).assert().isTrue()
+            runtime.parkedStanding(ID, cart("x")).assert().isEqualTo(inner.parked(ID, cart("x")) to true)
+            runtime.parkedStanding(ID, cart("y")).assert().isEqualTo(null to false)
+        }
+
     private companion object {
         const val NAME = "fenced"
         val ID = SubscriptionId("shop", NAME)
