@@ -341,6 +341,61 @@ class AggregateLanesWatchTest {
             eventually { lanes.workerCount == 0 && lanes.idleWorkerCount == 0 }
         }
 
+    @Test
+    fun `pooled item queues reuse across lanes, cap at pool limit, and handle clear while draining`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val monitor = Any()
+            val gate = CompletableDeferred<Unit>()
+            val started = java.util.concurrent.atomic.AtomicInteger()
+            val finished = java.util.concurrent.atomic.AtomicInteger()
+            val lanes = AggregateLanes<String>(
+                name = "pool-test",
+                monitor = monitor,
+                scope = scope,
+                handle = { _, _, _ ->
+                    started.incrementAndGet()
+                    gate.await()
+                    finished.incrementAndGet()
+                },
+                stopped = { _, _, _ -> },
+                watch = null,
+            )
+            // Enqueue > 256 concurrent lanes so completing them exercises both pool reuse and pool cap.
+            val total = 270
+            synchronized(monitor) {
+                for (i in 0 until total) {
+                    lanes.enqueue(cart("pool-$i"), "v-$i", first = false)
+                }
+            }
+            eventually { started.get() == total }
+            gate.complete(Unit)
+            eventually { finished.get() == total }
+
+            // Clear while a lane is actively draining so `wasDraining` branch runs cleanly.
+            val drainEntered = CompletableDeferred<Unit>()
+            val drainGate = CompletableDeferred<Unit>()
+            val clearLanes = AggregateLanes<String>(
+                name = "clear-drain",
+                monitor = monitor,
+                scope = scope,
+                handle = { _, _, _ ->
+                    drainEntered.complete(Unit)
+                    drainGate.await()
+                },
+                stopped = { _, _, _ -> },
+                watch = null,
+            )
+            synchronized(monitor) { clearLanes.enqueue(cart("c-drain"), "x", first = false) }
+            withTimeout(WITHIN) { drainEntered.await() }
+            synchronized(monitor) { clearLanes.clear() }
+            drainGate.complete(Unit)
+            eventually { clearLanes.attempts().isEmpty() }
+
+            scope.cancel()
+            eventually { lanes.workerCount == 0 && clearLanes.workerCount == 0 }
+        }
+
     private companion object {
         /** How long a row waits in real time for what its gates already released. */
         val WITHIN = 5.seconds

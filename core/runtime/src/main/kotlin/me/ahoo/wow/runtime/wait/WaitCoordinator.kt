@@ -55,7 +55,6 @@ import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -671,9 +670,9 @@ class WaitCoordinator(
         wait: WaitContext,
         deadline: Long,
     ): Settlement? {
-        val state = AtomicReference<Any?>(null)
+        val state = CommittedState()
         val expiry = deadlines.schedule((deadline - clock.millis()).coerceAtLeast(0)) {
-            completeCommittedTimeout(state)
+            state.complete(COMMITTED_TIMED_OUT)
         }
         try {
             val job = executions.launch(currentCoroutineContext().traceContext) {
@@ -686,28 +685,41 @@ class WaitCoordinator(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    if (!completeCommittedFailure(state, failure)) {
+                    if (!state.complete(CommittedFailure(failure))) {
                         logLateCommittedFailure(command, failure)
                     }
                     return@launch
                 } catch (failure: Throwable) {
-                    if (!completeCommittedFailure(state, failure)) {
+                    if (!state.complete(CommittedFailure(failure))) {
                         throw failure
                     }
                     return@launch
                 }
-                if (!completeCommittedResult(state, settlement)) {
+                if (!state.complete(settlement)) {
                     logLateCommittedSettlement(command, settlement)
                 }
             }
             job.invokeOnCompletion { cause ->
                 if (cause != null) {
-                    completeCommittedFailure(state, cause)
+                    state.complete(CommittedFailure(cause))
                 }
             }
-            return awaitCommittedState(command, state)
+            return suspendCancellableCoroutine { cont ->
+                state.await(cont) { late -> handleLateCommitted(command, late) }
+            }
         } finally {
             expiry.cancel(false)
+        }
+    }
+
+    internal fun handleLateCommitted(command: Command<*>, late: Any) {
+        when (late) {
+            is Settlement -> logLateCommittedSettlement(command, late)
+            is CommittedFailure -> when (val cause = late.cause) {
+                is CancellationException -> Unit
+                is Exception -> logLateCommittedFailure(command, cause)
+                else -> throw cause
+            }
         }
     }
 
@@ -723,129 +735,84 @@ class WaitCoordinator(
         }
     }
 
-    private suspend fun awaitCommittedState(command: Command<*>, state: AtomicReference<Any?>): Settlement? =
-        suspendCancellableCoroutine { cont ->
-            var cur = state.get()
-            while (cur !== COMMITTED_DONE) {
+    internal class CommittedFailure(val cause: Throwable)
+
+    /**
+     * Single-use rendezvous between a `COMMITTED`-only execution, its deadline timer, and its waiting continuation.
+     * Guarded by its own uncontended monitor so cancellation, completion, and timeout transitions are atomic.
+     */
+    internal class CommittedState {
+        private var cont: CancellableContinuation<Settlement?>? = null
+        private var result: Any? = null
+        private var closed = false
+
+        fun await(cont: CancellableContinuation<Settlement?>, onLate: (Any) -> Unit) {
+            val immediate = synchronized(this) {
                 if (!cont.isActive) {
-                    if (consumeCancelledCommittedState(command, state, cur)) {
-                        return@suspendCancellableCoroutine
-                    }
-                } else if (deliverActiveCommittedState(state, cont, cur)) {
-                    return@suspendCancellableCoroutine
+                    closed = true
+                    return@synchronized result.also { result = null }
                 }
-                cur = state.get()
+                val existing = result
+                if (existing != null) {
+                    closed = true
+                    result = null
+                    return@synchronized existing
+                }
+                this.cont = cont
+                null
             }
-        }
-
-    private fun deliverActiveCommittedState(
-        state: AtomicReference<Any?>,
-        cont: CancellableContinuation<Settlement?>,
-        cur: Any?,
-    ): Boolean = when (cur) {
-        null -> state.compareAndSet(null, cont).also { installed ->
-            if (installed) {
-                cont.invokeOnCancellation { state.compareAndSet(cont, COMMITTED_DONE) }
-            }
-        }
-
-        COMMITTED_TIMED_OUT -> state.compareAndSet(COMMITTED_TIMED_OUT, COMMITTED_DONE).also { won ->
-            if (won) cont.resume(null)
-        }
-
-        is CommittedFailure -> state.compareAndSet(cur, COMMITTED_DONE).also { won ->
-            if (won) cont.resumeWithException(cur.cause)
-        }
-
-        is Settlement -> state.compareAndSet(cur, COMMITTED_DONE).also { won ->
-            if (won) cont.resume(cur)
-        }
-
-        else -> true
-    }
-
-    private fun consumeCancelledCommittedState(
-        command: Command<*>,
-        state: AtomicReference<Any?>,
-        cur: Any?,
-    ): Boolean {
-        if (!state.compareAndSet(cur, COMMITTED_DONE)) {
-            return false
-        }
-        when (cur) {
-            is Settlement -> logLateCommittedSettlement(command, cur)
-            is CommittedFailure -> when (val cause = cur.cause) {
-                is CancellationException -> Unit
-                is Exception -> logLateCommittedFailure(command, cause)
-                else -> throw cause
-            }
-        }
-        return true
-    }
-
-    private fun completeCommittedTimeout(state: AtomicReference<Any?>) {
-        var cur = state.get()
-        while (cur === null || cur is CancellableContinuation<*>) {
-            if (cur === null) {
-                if (state.compareAndSet(null, COMMITTED_TIMED_OUT)) return
-            } else if (state.compareAndSet(cur, COMMITTED_DONE)) {
-                @Suppress("UNCHECKED_CAST")
-                val cont = cur as CancellableContinuation<Settlement?>
-                if (cont.isActive) {
-                    cont.resume(null)
+            if (immediate == null) {
+                cont.invokeOnCancellation {
+                    synchronized(this) {
+                        if (this.cont === cont) {
+                            this.cont = null
+                            closed = true
+                        }
+                    }
                 }
                 return
             }
-            cur = state.get()
-        }
-    }
-
-    private fun completeCommittedResult(state: AtomicReference<Any?>, settlement: Settlement): Boolean {
-        var cur = state.get()
-        while (cur === null || cur is CancellableContinuation<*>) {
-            if (cur === null) {
-                if (state.compareAndSet(null, settlement)) return true
-            } else if (state.compareAndSet(cur, COMMITTED_DONE)) {
-                @Suppress("UNCHECKED_CAST")
-                val cont = cur as CancellableContinuation<Settlement?>
-                if (!cont.isActive) {
-                    return false
-                }
-                cont.resume(settlement)
-                return !cont.isCancelled
+            if (!cont.isActive) {
+                onLate(immediate)
+                return
             }
-            cur = state.get()
+            resume(cont, immediate)
         }
-        return false
-    }
 
-    private fun completeCommittedFailure(state: AtomicReference<Any?>, failure: Throwable): Boolean {
-        val box = CommittedFailure(failure)
-        var cur = state.get()
-        while (cur === null || cur is CancellableContinuation<*>) {
-            if (cur === null) {
-                if (state.compareAndSet(null, box)) return true
-            } else if (state.compareAndSet(cur, COMMITTED_DONE)) {
-                @Suppress("UNCHECKED_CAST")
-                val cont = cur as CancellableContinuation<Settlement?>
-                if (!cont.isActive) {
-                    return false
+        fun complete(outcome: Any): Boolean {
+            val waiter = synchronized(this) {
+                if (closed || result != null) return false
+                val waiting = cont
+                if (waiting == null) {
+                    result = outcome
+                    return true
                 }
-                cont.resumeWithException(failure)
-                return failure is CancellationException || !cont.isCancelled
+                cont = null
+                closed = true
+                waiting
             }
-            cur = state.get()
+            if (!waiter.isActive) {
+                return false
+            }
+            resume(waiter, outcome)
+            return outcome === COMMITTED_TIMED_OUT ||
+                outcome is CommittedFailure && outcome.cause is CancellationException ||
+                !waiter.isCancelled
         }
-        return false
-    }
 
-    private class CommittedFailure(val cause: Throwable)
+        private fun resume(cont: CancellableContinuation<Settlement?>, outcome: Any) {
+            when (outcome) {
+                COMMITTED_TIMED_OUT -> cont.resume(null)
+                is CommittedFailure -> cont.resumeWithException(outcome.cause)
+                is Settlement -> cont.resume(outcome)
+            }
+        }
+    }
 
     private companion object {
         val logger = KotlinLogging.logger {}
         const val COMMITTED_WAIT_ID = "committed"
         val COMMITTED_TIMED_OUT = Any()
-        val COMMITTED_DONE = Any()
     }
 }
 

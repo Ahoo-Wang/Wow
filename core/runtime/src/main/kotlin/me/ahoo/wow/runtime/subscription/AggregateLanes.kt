@@ -121,7 +121,7 @@ internal class AggregateLanes<I : Any>(
     /** One aggregate's ([ref]) queued items, and the attempt it runs. */
     class Lane<I>(
         val ref: AggregateRef,
-        val items: ArrayDeque<I> = ArrayDeque(INITIAL_LANE_CAPACITY),
+        val items: ArrayDeque<I>,
     ) : AttemptSlot() {
 
         /** The pooled worker currently draining this lane; null outside [drainLane]. */

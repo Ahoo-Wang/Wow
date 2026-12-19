@@ -14,6 +14,10 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -536,4 +540,153 @@ class SubscriptionCheckpointTest {
             matched.sequences().assert().isEqualTo(listOf(3L))
             runtime.stop()
         }
+
+    @Test
+    fun `SubscriptionFilter and Subscription takes cover ids, known event sets, and schedule-only streams`() {
+        val ref = CART.ref("t", "c-1")
+        val otherRef = CART.ref("t", "c-2")
+        val idFilter = SubscriptionFilter(
+            context = "shop",
+            ids = setOf("c-1"),
+            events = setOf("shop.cart.Wanted"),
+            known = setOf("shop.cart.Wanted", "shop.cart.KnownOther"),
+        )
+        fun stream(target: me.ahoo.wow.api.aggregate.AggregateRef, vararg names: String) = EventStreamRecord(
+            ref = target,
+            version = 1,
+            commandId = "cmd-1",
+            requestId = "req-1",
+            commandType = "shop.cart.Act",
+            commitTime = 0L,
+            events = names.map { EventRecord(it, 1, "{}") },
+            scope = Scope.NONE,
+        )
+
+        idFilter.matches(stream(otherRef, "shop.cart.Wanted")).assert().isFalse()
+        idFilter.matches(stream(ref, "shop.cart.KnownOther")).assert().isFalse()
+        // Unknown event outside `known` matches so newer schema versions are handed to decoding.
+        idFilter.matches(stream(ref, "shop.cart.FutureEvent")).assert().isTrue()
+
+        val sub = Subscription("sub", SubscriptionFilter("shop")) { }
+        // Schedule-only streams are skipped unless takesEventless is true.
+        val scheduleEvent = me.ahoo.wow.api.schedule.Schedules.EVENTS.keys.first()
+        sub.takes(stream(ref, scheduleEvent)).assert().isFalse()
+        sub.takes(stream(ref, scheduleEvent, "shop.cart.Added")).assert().isTrue()
+    }
+
+    @Test
+    fun `SubscriptionWorker accept and tryAccept cover fast-skip with leaderEpoch, duplicates, and held signals`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val signalsSent = AtomicInteger()
+            val filter = SubscriptionFilter("shop", events = setOf("shop.cart.Wanted"))
+            val sub = Subscription("selective-worker", filter) { }
+            val worker = SubscriptionWorker(
+                group = testGroup("group"),
+                subscription = sub,
+                partition = 0,
+                source = LogSource(log),
+                ledger = ledger,
+                options = testOptions(),
+                clock = java.time.Clock.systemUTC(),
+                lanes = scope,
+                signals = me.ahoo.wow.runtime.wait.SignalSender { _, _, _ -> signalsSent.incrementAndGet() },
+                checkpoint = 0L,
+                parked = emptyMap(),
+            )
+            fun sourced(seq: Long, event: String, epoch: Int? = null, withWait: Boolean = false): SourcedEntry {
+                val stream = EventStreamRecord(
+                    ref = CART.ref("t", "c-$seq"),
+                    version = 1,
+                    commandId = "cmd-$seq",
+                    requestId = "req-$seq",
+                    commandType = "shop.cart.Act",
+                    commitTime = 0L,
+                    events = listOf(EventRecord(event, 1, "{}")),
+                    scope = Scope.NONE,
+                )
+                val transport = if (withWait) {
+                    me.ahoo.wow.spi.log.Transport(
+                        wait = me.ahoo.wow.spi.wait.WaitContext(
+                            waitId = "w-$seq",
+                            origin = me.ahoo.wow.spi.wait.Origin("shop", "n-1"),
+                            remaining = listOf(me.ahoo.wow.api.result.Hop.handled("selective-worker")),
+                            deadline = Long.MAX_VALUE,
+                        ),
+                    )
+                } else {
+                    null
+                }
+                return SourcedEntry(
+                    position = me.ahoo.wow.spi.log.LogPosition(0, seq),
+                    stream = stream,
+                    transport = transport,
+                    leaderEpoch = epoch,
+                )
+            }
+
+            // accept() fast-skips unmatched entry with leaderEpoch and ignores duplicate sequences.
+            worker.accept(sourced(1L, "shop.cart.Ignored", epoch = 3))
+            worker.watermark.assert().isEqualTo(1L)
+            worker.accept(sourced(1L, "shop.cart.Ignored", epoch = 3))
+            worker.tryAccept(sourced(1L, "shop.cart.Ignored", epoch = 3)).assert().isTrue()
+
+            // tryAccept() fast-skips unmatched entry with waitsHere=true and still signals the waiting hop.
+            worker.tryAccept(sourced(2L, "shop.cart.Ignored", epoch = 4, withWait = true)).assert().isTrue()
+            worker.watermark.assert().isEqualTo(2L)
+            eventually { signalsSent.get() == 1 }
+
+            // accept() admits matched entry cleanly.
+            worker.accept(sourced(3L, "shop.cart.Wanted", epoch = 4))
+            eventually { worker.watermark == 3L }
+            worker.abandon()
+            scope.cancel()
+        }
+
+    @Test
+    fun `SubscriptionWorker accept falls back from fast-skip when pending is non-empty`(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val filter = SubscriptionFilter("shop", events = setOf("shop.cart.Wanted"))
+        val holdGate = CompletableDeferred<Unit>()
+        val holdStarted = CompletableDeferred<Unit>()
+        val gatedWorker = SubscriptionWorker(
+            group = testGroup("group"),
+            subscription = Subscription("gated-worker", filter) {
+                holdStarted.complete(Unit)
+                holdGate.await()
+            },
+            partition = 0,
+            source = LogSource(log),
+            ledger = ledger,
+            options = testOptions(),
+            clock = java.time.Clock.systemUTC(),
+            lanes = scope,
+            signals = me.ahoo.wow.runtime.wait.SignalSender.NONE,
+            checkpoint = 0L,
+            parked = emptyMap(),
+        )
+        fun sourced(seq: Long, event: String) = SourcedEntry(
+            position = me.ahoo.wow.spi.log.LogPosition(0, seq),
+            stream = EventStreamRecord(
+                ref = CART.ref("t", "g-$seq"),
+                version = 1,
+                commandId = "cmd-$seq",
+                requestId = "req-$seq",
+                commandType = "shop.cart.Act",
+                commitTime = 0L,
+                events = listOf(EventRecord(event, 1, "{}")),
+                scope = Scope.NONE,
+            ),
+            transport = null,
+            leaderEpoch = 4,
+        )
+        gatedWorker.accept(sourced(1L, "shop.cart.Wanted"))
+        holdStarted.await()
+        gatedWorker.accept(sourced(2L, "shop.cart.Ignored"))
+        gatedWorker.watermark.assert().isEqualTo(0L)
+        holdGate.complete(Unit)
+        eventually { gatedWorker.watermark == 2L }
+        gatedWorker.abandon()
+        scope.cancel()
+    }
 }
