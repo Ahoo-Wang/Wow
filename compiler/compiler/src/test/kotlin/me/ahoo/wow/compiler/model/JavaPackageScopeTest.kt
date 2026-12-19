@@ -129,6 +129,18 @@ class JavaPackageScopeTest {
                         "in package sample, calls it",
                 ),
                 ReachabilityRow(
+                    "a Java state of another package whose package-private constructor is of no form, as before",
+                    rootOfJavaState(
+                        """
+                        public class CartState {
+                            CartState(int count) { }
+                            public void onSourcing(sample.CartOpened event) { }
+                        }
+                        """,
+                    ),
+                    "the state CartState needs a constructor ()",
+                ),
+                ReachabilityRow(
                     "#9847 a Java state of another package with a package-private sourcing function",
                     rootOfJavaState(
                         """

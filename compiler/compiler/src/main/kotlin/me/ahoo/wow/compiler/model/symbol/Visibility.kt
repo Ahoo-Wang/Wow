@@ -110,7 +110,7 @@ private fun KSDeclaration.javaPackageVisibility(generatedPackage: String): Pair<
  * code nor Jackson has such an instance. A class nested in an inner class is not inner itself unless it is declared so:
  * Java allows a static class or a record there.
  */
-internal fun KSDeclaration.innerReason(): String? = "is an inner class".takeIf { isInner() }
+internal fun KSClassDeclaration.innerReason(): String? = "is an inner class".takeIf { isInner() }
 
 /**
  * Whether this is an inner class. KSP marks a Kotlin one `inner`, not a Java one: a Java class nested in a class is
@@ -118,12 +118,11 @@ internal fun KSDeclaration.innerReason(): String? = "is an inner class".takeIf {
  * the class path no `static`, so only a source one is judged by it; one read from the class path is inner only when
  * KSP marks it so.
  */
-private fun KSDeclaration.isInner(): Boolean {
+private fun KSClassDeclaration.isInner(): Boolean {
     if (Modifier.INNER in modifiers) return true
-    if (this !is KSClassDeclaration || origin != Origin.JAVA) return false
-    val outer = parentDeclaration as? KSClassDeclaration ?: return false
-    return classKind == ClassKind.CLASS && Modifier.JAVA_STATIC !in modifiers && outer.classKind != ClassKind.INTERFACE &&
-        !JavaRecords.isRecord(this)
+    val outer = parentDeclaration
+    return origin == Origin.JAVA && outer is KSClassDeclaration && classKind == ClassKind.CLASS &&
+        Modifier.JAVA_STATIC !in modifiers && outer.classKind != ClassKind.INTERFACE && !JavaRecords.isRecord(this)
 }
 
 /** Whether this type, or one of its type arguments, names a declaration that is internal to its module. */

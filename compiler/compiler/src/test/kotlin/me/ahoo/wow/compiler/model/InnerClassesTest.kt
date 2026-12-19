@@ -239,6 +239,33 @@ class InnerClassesTest {
                     null,
                 ),
                 ReachabilityRow(
+                    "a Java enum nested in a class builds: it is static",
+                    listOf(
+                        kotlin(
+                            """
+                            $COMMAND
+
+                            @AggregateRoot
+                            class Cart {
+                                fun onCommand(command: OpenCart): Events.CartOpened = Events.CartOpened.OPENED
+                                fun onSourcing(event: Events.CartOpened) = Unit
+                            }
+                            """,
+                        ),
+                        java(
+                            "sample/Events.java",
+                            """
+                            package sample;
+
+                            public class Events {
+                                public enum CartOpened { OPENED }
+                            }
+                            """,
+                        ),
+                    ),
+                    null,
+                ),
+                ReachabilityRow(
                     "a Java class nested in an interface builds: it is static",
                     listOf(
                         kotlin(
