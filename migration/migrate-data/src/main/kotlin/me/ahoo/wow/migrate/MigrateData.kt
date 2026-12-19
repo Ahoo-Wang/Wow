@@ -206,8 +206,12 @@ internal class MigrateData(
         return when (command) {
             CHECK -> if (DECODE in options) decodeCheck(plan, config, connections) else check(plan, connections)
             IMPORT -> import(plan, checkpoints, options)
-            TAIL -> checkpoints.holding(setOf(CheckpointRole.IMPORT)) { repository, _ ->
-                ImportPasses(out, running).tail(plan, config, connections, repository, ONCE in options)
+            TAIL -> if (!mapMatchesManifests(plan)) {
+                FAILED
+            } else {
+                checkpoints.holding(setOf(CheckpointRole.IMPORT)) { repository, _ ->
+                    ImportPasses(out, running).tail(plan, config, connections, repository, ONCE in options)
+                }
             }
             COMPARE -> checkpoints.holding(setOf(CheckpointRole.COMPARE)) { repository, keys ->
                 CompareCommand(out, { alignedModels(plan, it) }, running)
@@ -312,6 +316,20 @@ internal class MigrateData(
         throw MigrationException(
             "${source.store} holds no 9.x event stream: check source.database, and the variable an env: value names.",
         )
+    }
+
+    /**
+     * Whether the map matches the Manifests ([MappingCheck.mapProblems]), which the tail asks before it writes: the
+     * log is append-only, so an event mapped to a V10 event the model does not read would stay in it (#9852). The
+     * store's part of the check is `import`'s: what 9.x holds changes while the tail follows it.
+     */
+    private fun mapMatchesManifests(plan: MigrationPlan): Boolean {
+        val problems = MappingCheck(plan).mapProblems()
+        problems.forEach { out.println("PROBLEM $it") }
+        if (problems.isNotEmpty()) {
+            out.println("The map does not match the Manifests: ${problems.size} problems. The tail wrote nothing.")
+        }
+        return problems.isEmpty()
     }
 
     /** The mapping check ([MappingCheck]): its reads of the 9.x store block, inside [blocking]. */

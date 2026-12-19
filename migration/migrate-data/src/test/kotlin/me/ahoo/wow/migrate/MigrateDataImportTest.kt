@@ -314,4 +314,26 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         log.read(NineXExample.orderModel.type.ref("(0)", "x")).toList().assert().isEmpty()
         run("check", "--config", config(map).toString()).assert().isEqualTo(MigrateData.FAILED)
     }
+
+    @Test
+    fun `tail refuses a map whose event the Manifest does not hold, and writes nothing (#9852)`(): Unit = runBlocking {
+        run("import", "--config", config().toString()).assert().isEqualTo(MigrateData.OK)
+        val last = NineXExample.stream("order-stream-v4.json")
+        source.add(
+            last.copy(
+                id = "late",
+                version = 5,
+                commandId = "late",
+                requestId = "late",
+                createTime = System.currentTimeMillis(),
+            ),
+        )
+        val typo = NineXExample.MAP_TEXT.replace("\"to\": \"OrderReceived\"", "\"to\": \"OrderRecieved\"")
+        val mistyped = config(typo)
+        run("tail", "--config", mistyped.toString(), "--once").assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("PROBLEM ").contains("OrderRecieved").contains("The tail wrote nothing.")
+            .doesNotContain("Tail stopped.")
+        val ref = NineXExample.orderModel.type.ref(last.aggregateId.tenantId, last.aggregateId.id)
+        log.read(ref).toList().map { it.version }.assert().doesNotContain(5)
+    }
 }

@@ -83,12 +83,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         idOwned: (NineXAggregate) -> Set<NineXAggregateId> = { emptySet() },
         outsideTenant: (NineXAggregate, String) -> Map<NineXAggregateId, Long> = { _, _ -> emptyMap() },
     ): MappingReport {
-        val problems = mutableListOf<String>()
+        val problems = mapProblems().toMutableList()
         val warnings = mutableListOf<String>()
-        plan.aggregates.values.groupBy { it.target }.filterValues { it.size > 1 }.forEach { (target, plans) ->
-            problems += "${plans.map { it.source }} all map to $target: their ids may collide"
-        }
-        plan.aggregates.values.forEach { aggregate -> problems += targetProblems(aggregate) }
         val held = inventories.associateBy { it.aggregate }
         val excluded = plan.map.excluded.associateBy { it.subject() }
         inventories.filter { it.aggregate !in plan.aggregates }.forEach {
@@ -416,6 +412,16 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         mappings.filter { it !in prepareKeys }
             .forEach { warnings += "the 9.x store holds no PrepareKey $it" }
     }
+
+    /**
+     * The problems of the map against the Manifests alone, which read nothing of the 9.x store: two aggregates mapped
+     * to one, and each mapping's V10 commands and events ([targetProblems]). The tail checks them before it writes
+     * (#9852); [check] reports them first.
+     */
+    fun mapProblems(): List<String> =
+        plan.aggregates.values.groupBy { it.target }.filterValues { it.size > 1 }.map { (target, plans) ->
+            "${plans.map { it.source }} all map to $target: their ids may collide"
+        } + plan.aggregates.values.flatMap(::targetProblems)
 
     private fun targetProblems(aggregate: AggregatePlan): List<String> {
         val subject = "${aggregate.source} -> ${aggregate.target}"
