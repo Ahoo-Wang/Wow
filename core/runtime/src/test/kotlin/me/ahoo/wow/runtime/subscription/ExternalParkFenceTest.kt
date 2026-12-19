@@ -1,0 +1,109 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.subscription
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.spi.ledger.DueCursor
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * A park the due scan reads from the ledger is not applied to a worker that resolved the aggregate since the read
+ * (#9781). On `main` an operator's skip between the scan's read and its park parked the aggregate again in the worker's
+ * memory, by an entry the ledger no longer held: its next entry was completed unhandled, and the checkpoint moved past
+ * it.
+ */
+class ExternalParkFenceTest {
+    private val log = InMemoryEventLog(partitions = 1)
+    private val appender = Appender(log)
+    private val inner = InMemoryFailureLedger()
+    private val handled = Handled()
+
+    /** Set to hold the next scan's read that finds `x` unscheduled; [read] completes there, [release] ends it. */
+    private val holding = AtomicBoolean(false)
+    private val read = CompletableDeferred<Unit>()
+    private val release = CompletableDeferred<Unit>()
+
+    private val ledger = object : FailureLedger by inner {
+        override suspend fun due(
+            subscription: SubscriptionId,
+            partitions: Collection<Int>,
+            now: Long,
+            after: DueCursor?,
+            limit: Int,
+        ): List<ParkedAggregate> = inner.due(subscription, partitions, now, after, limit).also { page ->
+            val unscheduled = page.any { it.ref == cart("x") && it.nextAttemptAt == null }
+            if (unscheduled && holding.compareAndSet(true, false)) {
+                read.complete(Unit)
+                release.await()
+            }
+        }
+    }
+
+    private val runtime = SubscriptionRuntime(
+        testGroup("group"),
+        log,
+        InMemoryCheckpointStore(),
+        ledger,
+        listOf(
+            Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+                if (entry.ref.id == "x" && entry.version == 2) error("x-2 is broken")
+                handled.record(entry)
+            },
+        ),
+        testOptions(maxAttempts = 1).copyWith(
+            parked = ParkedRetryOptions(
+                ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.hours),
+                scanInterval = 5.milliseconds,
+            ),
+        ),
+    )
+
+    @AfterEach
+    fun stop(): Unit = runBlocking {
+        runtime.stop()
+    }
+
+    @Test
+    fun `#9781 a skip between the scan's read and its park leaves the aggregate unparked`(): Unit = runBlocking {
+        holding.set(true)
+        repeat(2) { appender.append("x") }
+        runtime.start(setOf(0))
+        // The scan has read x's entry, not yet scheduled; the operator's skip resolves it before the scan parks it.
+        read.await()
+        runtime.skip(NAME, cart("x")).assert().isTrue()
+        release.complete(Unit)
+
+        appender.append("x")
+        eventually { 3 in handled.versionsOf("x") }
+        inner.parked(ID, cart("x")).assert().isNull()
+    }
+
+    private companion object {
+        const val NAME = "fenced"
+        val ID = SubscriptionId("shop", NAME)
+    }
+}

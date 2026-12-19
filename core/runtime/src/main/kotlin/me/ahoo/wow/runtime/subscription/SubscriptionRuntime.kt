@@ -147,7 +147,10 @@ class SubscriptionRuntime internal constructor(
     )
 
     private val lifecycle = Mutex()
-    private val retries = ParkedRetries(shown, ledger, options.parked, clock, notifier)
+    /** The parkings this runtime's workers resolve while a ledger read that may park one in memory is open (#9781). */
+    private val marks = ResolutionMarks()
+
+    private val retries = ParkedRetries(shown, ledger, options.parked, clock, notifier, marks)
     private val subscriptions = LinkedHashMap<String, Subscription>()
 
     /** The registered subscriptions by name, read by waits from any thread. */
@@ -509,8 +512,10 @@ class SubscriptionRuntime internal constructor(
      */
     internal suspend fun parkedExternally(subscription: SubscriptionId, partition: Int, ref: AggregateRef) {
         val worker = running?.workers?.get(subscription.name to partition) ?: return
-        val entry = ledger.parked(subscription, ref) ?: return
-        worker.parkedExternally(entry)
+        marks.reading { mark ->
+            val entry = ledger.parked(subscription, ref) ?: return
+            worker.parkedExternally(entry, mark)
+        }
     }
 
     /** Waits for an active retry of [ref] in [subscription]'s [partition] here, if any, before an external park writes. */
@@ -620,6 +625,7 @@ class SubscriptionRuntime internal constructor(
             fatals = fatals,
             saveSoon = { run.saveRequests.trySend(Unit) },
             leaderEpoch = start.leaderEpoch,
+            marks = marks,
         ).also {
             part.workers += it
             run.workers[subscription.name to partition] = it

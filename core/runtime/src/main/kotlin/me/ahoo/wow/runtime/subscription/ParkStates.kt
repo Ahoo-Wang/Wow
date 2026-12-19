@@ -42,6 +42,8 @@ internal class ParkStates(
     parked: Map<AggregateRef, ParkedAggregate>,
     ordinalOf: (ParkedAggregate) -> Long,
     watermark: Long = 0L,
+    /** Told of each aggregate whose parking is resolved here, under the worker's monitor ([ResolutionMarks]). */
+    private val resolvedHere: (AggregateRef) -> Unit = {},
 ) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
@@ -125,7 +127,7 @@ internal class ParkStates(
     }
 
     /** Clears [held]'s aggregate, only while its state is still the one read. */
-    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state)
+    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state).also { if (it) resolvedHere(held.ref) }
 
     /**
      * Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry already handled: a resolved retry, or an
@@ -288,6 +290,7 @@ internal class ParkStates(
     /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it. */
     fun resolved(ref: AggregateRef) {
         states.remove(ref)
+        resolvedHere(ref)
     }
 
     /**
@@ -308,7 +311,12 @@ internal class ParkStates(
      */
     fun skipped(ref: AggregateRef, resolved: Boolean) {
         val parked = (states[ref] as? State.Skipping ?: return).parked
-        if (resolved || parked == null) states.remove(ref) else states[ref] = parked
+        if (resolved || parked == null) {
+            states.remove(ref)
+            resolvedHere(ref)
+        } else {
+            states[ref] = parked
+        }
     }
 
     private class Retried(val ref: AggregateRef, val ordinal: Long, val sequence: Long)

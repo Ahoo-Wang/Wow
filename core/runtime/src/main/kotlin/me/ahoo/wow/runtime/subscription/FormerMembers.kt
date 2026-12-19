@@ -128,14 +128,18 @@ internal class FormerMemberEntries(
                     adoptedEntry.reason
             }
         }
-        val standing = if (worker != null || entry.hasOperatorState()) {
-            ledger.parked(subscription.id, entry.ref)
-        } else {
-            null
-        }
-        if (standing != null) {
-            logDroppedAdoptedState(subscription.name, memberId.name, entry, standing)
-            worker?.parkedExternally(standing)
+        if (worker != null) {
+            // The worker's marks fence its park by the read: one it resolved since is not parked again (#9781).
+            worker.marks.reading { mark ->
+                ledger.parked(subscription.id, entry.ref)?.let { standing ->
+                    logDroppedAdoptedState(subscription.name, memberId.name, entry, standing)
+                    worker.parkedExternally(standing, mark)
+                }
+            }
+        } else if (entry.hasOperatorState()) {
+            ledger.parked(subscription.id, entry.ref)?.let { standing ->
+                logDroppedAdoptedState(subscription.name, memberId.name, entry, standing)
+            }
         }
         return true
     }

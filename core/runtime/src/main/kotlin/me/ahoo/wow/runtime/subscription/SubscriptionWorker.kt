@@ -127,6 +127,8 @@ internal class SubscriptionWorker(
     private val saveSoon: () -> Unit = {},
     /** The broker leader epoch persisted with [checkpoint], or null when none was recorded. */
     leaderEpoch: Int? = null,
+    /** The runtime's marks of the parkings its workers resolve while a ledger read is open (#9781). */
+    internal val marks: ResolutionMarks = ResolutionMarks(),
 ) {
     private val permits = Semaphore(options.maxInFlight)
 
@@ -218,7 +220,7 @@ internal class SubscriptionWorker(
     )
 
     /** The aggregates parked here, and the retry or skip running on each. Guarded by the monitor. */
-    private val parking = ParkStates(parked, source::ordinalOf, checkpoint)
+    private val parking = ParkStates(parked, source::ordinalOf, checkpoint) { marks.resolved(subscription.id, it) }
 
     /** Number of retried aggregates still tracked for duplicate skipping; internal for tests (#8426). */
     internal val retriedCount: Int get() = synchronized(this) { parking.retriedCount }
@@ -764,13 +766,19 @@ internal class SubscriptionWorker(
 
     /**
      * Records an [entry] already parked in the ledger by another path (a cross-context rejection receipt, #7456), so
-     * later live entries of [entry]'s aggregate are held back until it is retried or skipped.
+     * later live entries of [entry]'s aggregate are held back until it is retried or skipped. An [entry] a ledger read
+     * gave, under [mark] ([ResolutionMarks.begin]), is dropped when this worker resolved its aggregate since the read:
+     * the ledger no longer holds the parking the read found, and holding the aggregate back by it would complete its
+     * later entries unhandled (#9781).
      */
-    internal fun parkedExternally(entry: ParkedAggregate) {
+    internal fun parkedExternally(entry: ParkedAggregate, mark: Long? = null) {
         if (source.ofAnotherIncarnation(entry)) {
             return
         }
-        synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
+        synchronized(this) {
+            if (mark != null && marks.resolvedSince(subscription.id, entry.ref, mark)) return
+            parking.park(entry.ref, source.ordinalOf(entry), entry)
+        }
     }
 
     /** The active retry of [ref] here, or null: an external park waits for it before it writes the ledger (#7456). */
