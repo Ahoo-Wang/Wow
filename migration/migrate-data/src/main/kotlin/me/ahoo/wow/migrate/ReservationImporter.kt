@@ -216,17 +216,17 @@ internal class ReservationImporter(
         val phaseStats = PhaseStats()
         var handledInRun = 0L
         var checkpoint = checkpoints.load().reservationsOf(name)?.takeUnless { options.restart } ?: ReservationCheckpoint()
-        val recorded = HashSet<ImportedKey>()
+        val recorded = RecentKeys.ofPages(options.pageSize)
         if (!options.dryRun && !checkpoint.completed) {
             if (checkpoint.after == null) {
                 // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
                 // that moved to another owner after it released them.
                 timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, checkpoint) } }
-                checkpoint = checkpoint.copy(released = converge(name, reservationPlan, recorded))
+                checkpoint = checkpoint.copy(released = converge(name, reservationPlan))
             } else {
                 // A resumed run walks the interrupted page again; skip re-recording keys already written before the
-                // failure (#9415).
-                imported.forEach(name) { recorded += it }
+                // failure (#9415). They are the last recorded, so the window keeps them and drops the rest (#9851).
+                imported.forEach(name) { recorded.add(it) }
             }
         }
         val batch = if (options.dryRun) null else (batchOps?.invoke() ?: FallbackReservationBatchOps(store(), options.concurrency))
@@ -262,7 +262,7 @@ internal class ReservationImporter(
         reservationPlan: ReservationPlan,
         page: List<NineXPreparedKey>,
         batch: ReservationBatchOps?,
-        recorded: MutableSet<ImportedKey>,
+        recorded: RecentKeys,
         phaseStats: PhaseStats,
     ): List<KeyOutcome> {
         val now = clock()
@@ -314,7 +314,7 @@ internal class ReservationImporter(
         reservationPlan: ReservationPlan,
         found: List<FoundKey>,
         batch: ReservationBatchOps,
-        recorded: MutableSet<ImportedKey>,
+        recorded: RecentKeys,
         phaseStats: PhaseStats,
         outcomes: Array<KeyOutcome?>,
     ) {
@@ -358,16 +358,17 @@ internal class ReservationImporter(
 
     /**
      * Releases each key the import confirmed that V10 still holds for the recorded owner and 9.x no longer confirms
-     * to that owner, and forgets the recorded keys V10 no longer holds for theirs; returns how many it released.
+     * to that owner, and forgets the recorded keys V10 no longer holds for theirs; returns how many it released. A
+     * record repeated within a few pages of itself, as a resumed run repeats it, is kept once ([RecentKeys]); the keys
+     * kept are not collected: the walk that follows finds them already held and records none of them again (#9851).
      */
     private suspend fun converge(
         name: String,
         reservationPlan: ReservationPlan,
-        kept: MutableSet<ImportedKey>,
     ): Long {
         val reservations = store()
         var released = 0L
-        val seen = HashSet<ImportedKey>()
+        val seen = RecentKeys.ofPages(options.pageSize)
         imported.retain(name) { record ->
             stopIfAsked(running) {
                 "converging PrepareKey $name before key ${record.key}, " +
@@ -378,7 +379,7 @@ internal class ReservationImporter(
             } else {
                 when (reservationPlan.standing(record, reservations, this.reservations, source)) {
                     Standing.GONE -> false
-                    Standing.CURRENT -> true.also { kept += record }
+                    Standing.CURRENT -> true
                     Standing.STALE -> {
                         reservations.release(record.scope(), record.key, record.owner(), ReservationStore.ANY_VERSION)
                         report(
@@ -552,7 +553,8 @@ internal class ReservationComparison(
             }
         } while (page.isNotEmpty())
         var stale = 0L
-        val seen = HashSet<ImportedKey>()
+        // A record repeated within a few pages of itself is counted once, as converge keeps it once (#9851).
+        val seen = RecentKeys.ofPages(pageSize)
         val reservations = store()
         imported.forEach(name) { record ->
             stopIfAsked(running) {
