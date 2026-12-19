@@ -253,7 +253,7 @@ internal class PostgresDatasetAccessPlan(
         }
 
         private fun presenceOf(rawColumn: PostgresDatasetColumn): String =
-            if (rawColumn.nullable) "${rawColumn.quoted} IS NOT NULL AND ${rawColumn.quoted} <> ''" else "${rawColumn.quoted} <> ''"
+            if (rawColumn.mayHoldNull) "${rawColumn.quoted} IS NOT NULL AND ${rawColumn.quoted} <> ''" else "${rawColumn.quoted} <> ''"
 
         private fun extractSourceRestrictions(
             filter: FilterExpression,
@@ -285,8 +285,13 @@ internal class PostgresDatasetAccessPlan(
         }
 
         private fun maskedTable(table: PostgresDatasetTable, maskedFields: Set<String>): PostgresDatasetTable {
+            // A masked column is one the plan fills with NULL: known to hold NULL, whatever the catalog proves.
             val adjusted = table.columns.values.map { col ->
-                if (col.name in maskedFields && !col.array && !col.nullable) col.copy(nullable = true) else col
+                if (col.name in maskedFields && !col.array && col.nullability != PostgresDatasetNullability.NULLABLE) {
+                    col.copy(nullability = PostgresDatasetNullability.NULLABLE)
+                } else {
+                    col
+                }
             }
             return PostgresDatasetTable(table.schema, table.name, adjusted)
         }

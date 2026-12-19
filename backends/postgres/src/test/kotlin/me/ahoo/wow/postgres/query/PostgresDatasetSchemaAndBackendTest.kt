@@ -26,6 +26,8 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
@@ -88,8 +90,8 @@ class PostgresDatasetSchemaAndBackendTest {
     fun `schema adapter rejects missing columns, unsupported types, mismatched kinds, nullability, and key violations`() =
         runBlocking {
             val baseColumns = listOf(
-                PostgresDatasetColumn("id", "text", nullable = false),
-                PostgresDatasetColumn("tenant_id", "text", nullable = false),
+                PostgresDatasetColumn("id", "text", NOT_NULL),
+                PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
             )
             // Missing column
             assertThrows<QuerySchemaValidationException> {
@@ -105,7 +107,7 @@ class PostgresDatasetSchemaAndBackendTest {
                     PostgresDatasetTable(
                         "public",
                         "sample",
-                        baseColumns + PostgresDatasetColumn("raw", "bytea", false)
+                        baseColumns + PostgresDatasetColumn("raw", "bytea", NOT_NULL)
                     ),
                 )
             }
@@ -121,7 +123,7 @@ class PostgresDatasetSchemaAndBackendTest {
                     PostgresDatasetTable(
                         "public",
                         "sample",
-                        baseColumns + PostgresDatasetColumn("name", "text", false)
+                        baseColumns + PostgresDatasetColumn("name", "text", NOT_NULL)
                     ),
                 )
             }
@@ -137,7 +139,7 @@ class PostgresDatasetSchemaAndBackendTest {
                     PostgresDatasetTable(
                         "public",
                         "sample",
-                        baseColumns + PostgresDatasetColumn("nums", "_text", true)
+                        baseColumns + PostgresDatasetColumn("nums", "_text", NULLABLE)
                     ),
                 )
             }
@@ -148,7 +150,7 @@ class PostgresDatasetSchemaAndBackendTest {
                     PostgresDatasetTable(
                         "public",
                         "sample",
-                        baseColumns + PostgresDatasetColumn("created_at", "timestamptz", false)
+                        baseColumns + PostgresDatasetColumn("created_at", "timestamptz", NOT_NULL)
                     ),
                 )
             }
@@ -161,7 +163,11 @@ class PostgresDatasetSchemaAndBackendTest {
                             nullable(false)
                         }
                     },
-                    PostgresDatasetTable("public", "sample", baseColumns + PostgresDatasetColumn("city", "text", true)),
+                    PostgresDatasetTable(
+                        "public",
+                        "sample",
+                        baseColumns + PostgresDatasetColumn("city", "text", NULLABLE),
+                    ),
                 )
             }
             // Nullable key column
@@ -184,8 +190,8 @@ class PostgresDatasetSchemaAndBackendTest {
                         "public",
                         "sample",
                         listOf(
-                            PostgresDatasetColumn("id", "text", nullable = true),
-                            PostgresDatasetColumn("tenant_id", "text", nullable = false),
+                            PostgresDatasetColumn("id", "text", NULLABLE),
+                            PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
                         ),
                     ),
                 )
@@ -226,13 +232,13 @@ class PostgresDatasetSchemaAndBackendTest {
                 schema = "public",
                 name = "all_types",
                 columns = listOf(
-                    PostgresDatasetColumn("id", "uuid", nullable = false),
-                    PostgresDatasetColumn("tenant_id", "text", nullable = false),
-                    PostgresDatasetColumn("day", "date", nullable = true),
-                    PostgresDatasetColumn("local_ts", "timestamp", nullable = true),
-                    PostgresDatasetColumn("utc_ts", "timestamptz", nullable = true),
-                    PostgresDatasetColumn("ratio", "float4", nullable = true),
-                    PostgresDatasetColumn("tags", "_text", nullable = true),
+                    PostgresDatasetColumn("id", "uuid", NOT_NULL),
+                    PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+                    PostgresDatasetColumn("day", "date", NULLABLE),
+                    PostgresDatasetColumn("local_ts", "timestamp", NULLABLE),
+                    PostgresDatasetColumn("utc_ts", "timestamptz", NULLABLE),
+                    PostgresDatasetColumn("ratio", "float4", NULLABLE),
+                    PostgresDatasetColumn("tags", "_text", NULLABLE),
                 ),
             )
             val ds = QueryDataset.of(AggregateType("shop", "all_types")) {
@@ -361,9 +367,9 @@ class PostgresDatasetSchemaAndBackendTest {
                 "public",
                 "temporal_key",
                 listOf(
-                    PostgresDatasetColumn("id", "text", false),
-                    PostgresDatasetColumn("tenant_id", "text", false),
-                    PostgresDatasetColumn("utc_ts", "timestamptz", false),
+                    PostgresDatasetColumn("id", "text", NOT_NULL),
+                    PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+                    PostgresDatasetColumn("utc_ts", "timestamptz", NOT_NULL),
                 ),
             )
             val temporalDs = QueryDataset.of(AggregateType("shop", "temporal_key")) {
@@ -447,14 +453,14 @@ class PostgresDatasetSchemaAndBackendTest {
                     every { getObject("p_flt") } returns 1.25f
                     every { getObject("p_bad") } returns Any()
                 }
-                readColumn(nullRs, PostgresDatasetColumn("day", "date", true)).isNull.assert().isTrue()
-                readColumn(nullRs, PostgresDatasetColumn("utc_ts", "timestamptz", true)).isNull.assert().isTrue()
-                readColumn(nullRs, PostgresDatasetColumn("local_ts", "timestamp", true)).isNull.assert().isTrue()
+                readColumn(nullRs, PostgresDatasetColumn("day", "date", NULLABLE)).isNull.assert().isTrue()
+                readColumn(nullRs, PostgresDatasetColumn("utc_ts", "timestamptz", NULLABLE)).isNull.assert().isTrue()
+                readColumn(nullRs, PostgresDatasetColumn("local_ts", "timestamp", NULLABLE)).isNull.assert().isTrue()
 
                 // readPosition covers temporal, null, string, boolean, decimal, uuid, int, double, float, and error.
-                readPosition(nullRs, "p_ts", PostgresDatasetColumn("utc_ts", "timestamptz", false))
+                readPosition(nullRs, "p_ts", PostgresDatasetColumn("utc_ts", "timestamptz", NOT_NULL))
                     .assert().isEqualTo("1970-01-01T00:00:00Z")
-                val textCol = PostgresDatasetColumn("k", "text", true)
+                val textCol = PostgresDatasetColumn("k", "text", NULLABLE)
                 readPosition(nullRs, "p_null", textCol).assert().isNull()
                 readPosition(nullRs, "p_str", textCol).assert().isEqualTo("abc")
                 readPosition(nullRs, "p_bool", textCol).assert().isEqualTo(true)
