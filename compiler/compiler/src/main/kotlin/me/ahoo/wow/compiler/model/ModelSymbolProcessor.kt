@@ -556,9 +556,13 @@ internal class ModelSymbolProcessor(
         }
     }
 
+    /**
+     * After a model's error: the unclaimed upgrades and mounted commands, and the handlers no model binds, as [finish]
+     * reports them, so that one build names every problem rather than the next build the rest (#9849).
+     */
     override fun onError() {
-        if (contexts.unread.isEmpty() && waiting.isEmpty()) {
-            reportUnclaimed()
+        if (contexts.unread.isEmpty() && waiting.isEmpty() && !reportUnclaimed() && mode == Mode.GENERATE) {
+            unbound.report(logger)
         }
     }
 
