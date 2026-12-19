@@ -49,13 +49,20 @@ object ManifestTools {
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
      * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
      * a reference whose schema it does not fails, naming it ([SchemaReferences]), and so does a state whose query
-     * constants name a path its schema does not hold ([StateQueryFields]).
+     * constants name a path its schema does not hold ([StateQueryFields]). A state's class the snapshot probes cannot
+     * round-trip, whose members' snapshot checks are then not run, is told to [warn] ([UnprobedClasses]).
      */
     @JvmStatic
-    fun completeFragment(fragment: File, output: File, schemaOverrides: Map<String, String>) {
+    fun completeFragment(
+        fragment: File,
+        output: File,
+        schemaOverrides: Map<String, String>,
+        warn: Consumer<String> = Consumer {},
+    ) {
         // One run: its checks share one walk of each payload's model, which the run drops at its end.
         val models = WrittenModels()
-        val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides, models)
+        val introspector =
+            SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides, models, warn::accept)
         val completed = introspector.complete(ManifestJson.read(fragment))
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
         val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)

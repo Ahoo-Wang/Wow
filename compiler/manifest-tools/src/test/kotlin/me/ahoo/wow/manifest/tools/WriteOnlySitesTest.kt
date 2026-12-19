@@ -87,7 +87,7 @@ class WriteOnlySitesTest {
                 writeOnly(site.type, payload)
             }.hasMessageContaining(
                 "Events whose classes hold a value given at construction or assigned after it that Wow's JSON " +
-                    "neither writes nor reads"
+                    "does not write and read back"
             ).hasMessageContaining("${site.type.name}#pin")
             unwritten -> assertThrownBy<IllegalStateException> { writeOnly(site.type, payload) }
                 .hasMessageContaining("${payload.label} whose classes read a value")
@@ -120,7 +120,9 @@ class WriteOnlySitesTest {
     ) {
         val read: Boolean = json.read
         val written: Boolean = json.written
-        val unheldEvent: Boolean = unheld && !written && !read
+
+        // An event refuses one Wow's JSON does not read back, written or not (#9188, #9839).
+        val unheldEvent: Boolean = unheld && !read
 
         override fun toString(): String = name
     }

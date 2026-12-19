@@ -57,7 +57,8 @@ class ManifestToolsWorkTest {
                 "completeFragment",
                 File(directory, "missing.json"),
                 output,
-                emptyMap<String, String>()
+                emptyMap<String, String>(),
+                Consumer<String> {},
             )
         }
     }

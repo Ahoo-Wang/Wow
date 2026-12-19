@@ -41,14 +41,17 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * (a value object, an unwrapped member's class, a container's element, a polymorphic value's branch: the event's
  * [WrittenModel]). It is refused when Wow's JSON neither writes nor reads any property Jackson makes of it and the
  * member itself is explicitly ignored (`@JsonIgnore` on its field or accessors, in a bundle or mix-in as well; its name
- * in the class's `@JsonIgnoreProperties`; or a `@JvmField @Transient` field). Computed getters, `by lazy` properties
- * and non-constructor body `val`s are derived and accepted; a member read and not written is [UnwrittenReads]'.
+ * in the class's `@JsonIgnoreProperties`; or a `@JvmField @Transient` field), and, as the state's check refuses one
+ * ([UnheldStateMembers]), when Wow's JSON writes it and never reads it back: marked `@JsonProperty(access = READ_ONLY)`,
+ * or an `@JsonAnyGetter`'s map beside no `@JsonAnySetter` (#9839). Computed getters, `by lazy` properties and
+ * non-constructor body `val`s are derived and accepted; a member read and not written is [UnwrittenReads]'.
  */
 internal object UnheldEventMembers {
     /** Why a member is not held: what Wow's JSON does with it. */
     enum class Why(val text: String) {
         IGNORED("ignored explicitly: by its own @JsonIgnore or access marks, or the class's @JsonIgnoreProperties"),
         TRANSIENT("a @JvmField @Transient field, which Jackson does not see"),
+        UNREAD(UnheldStateMembers.Why.UNREAD.text),
     }
 
     /** A member [name] of [type] in the event [label] that the log does not hold, and [why]. */
@@ -82,13 +85,13 @@ internal object UnheldEventMembers {
 
     /** The failure of [problems]: each event's members, the cause and the ways out. */
     fun problem(found: List<Found>): String =
-        "Events whose classes hold a value given at construction or assigned after it that Wow's JSON neither writes " +
-            "nor reads: " + found.groupBy { it.label }.entries.joinToString("; ") { (label, members) ->
+        "Events whose classes hold a value given at construction or assigned after it that Wow's JSON does not write " +
+            "and read back: " + found.groupBy { it.label }.entries.joinToString("; ") { (label, members) ->
                 "$label: ${members.joinToString(", ")}"
             } + ". The committing node evolves from the decided event object, while every replay reads the event " +
             "back from the log, where such a member is not, so the same command can decide one way on the committing " +
-            "node and another after a replay. Have Wow's JSON write it (remove what ignores it), or derive it as a " +
-            "computed getter."
+            "node and another after a replay. Have Wow's JSON write it and read it back (remove what ignores it or " +
+            "marks it read-only), or derive it as a computed getter."
 
     private fun unheld(
         writing: SerializationContext,
@@ -110,12 +113,15 @@ internal object UnheldEventMembers {
         val marked = ignoreMarked(reading, reads, writes)
         val accessMarks = accessMarksOf(reading, reads, writes)
         val definitions = writes.findProperties() + reads.findProperties()
+        val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
         return members.mapNotNull { member ->
             val ownDefinitions = definitions.filter { definition ->
                 membersOf(definition).any { it.member in member.accessors }
             }
             val names = internalNamesOf(member, members, ownDefinitions)
-            val writtenOrRead = names.any { it in written } || names.any { it in read }
+            val isWritten = names.any { it in written }
+            val isRead = names.any { it in read }
+            val unpairedAnyGetter = unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true
             val explicitlyIgnored = isExplicitlyIgnored(
                 member = member,
                 ownDefinitions = ownDefinitions,
@@ -126,7 +132,12 @@ internal object UnheldEventMembers {
                 classIgnoredNames = classIgnoredNames,
             )
             when {
-                writtenOrRead || bridging || entriesHeld -> null
+                isWritten && isRead -> null
+                unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
+                isRead || bridging || entriesHeld -> null
+                // Written and never read back, as its own mark says: a replay reads the event without it (#9839).
+                isWritten -> Triple(member.declaring, member.name, Why.UNREAD)
+                    .takeIf { isReadOnlyMarked(reading, writes, reads, names, member.accessors) }
                 explicitlyIgnored -> Triple(member.declaring, member.name, Why.IGNORED)
                 member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
                 else -> null

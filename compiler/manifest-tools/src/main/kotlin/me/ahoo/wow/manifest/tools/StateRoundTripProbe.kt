@@ -321,7 +321,8 @@ internal object StateRoundTripProbe {
             return false
         }
         return try {
-            !StateSnapshotProbe.valuesEqual(slot.read(back), candidate)
+            // What the instance holds once assigned: a setter may store another value than the one it is given.
+            !StateSnapshotProbe.valuesEqual(slot.read(back), slot.read(instance))
         } catch (error: Exception) {
             StateSnapshotProbe.isUninitializedProperty(error)
         }
