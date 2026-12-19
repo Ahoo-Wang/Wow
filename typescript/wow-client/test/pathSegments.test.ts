@@ -36,6 +36,7 @@ import {
 import { ServiceRoutes } from '../src/routes.js';
 import { commandResultOf } from '../src/testing.js';
 import { createWowClientTools } from '../src/tools.js';
+import { BASE_URL, stubFetch, testFetcher } from './fixtures/fetchStub';
 import { serve } from './fixtures/httpServer';
 import { TEST_MANIFEST } from './fixtures/manifest';
 
@@ -190,20 +191,45 @@ describe("an aggregate type's context and name are each one segment of the path"
       expect(sent(other.received)).toEqual([]);
     });
 
-    it(`refuses ${what} of a type whose context or name is empty, "." or "..", before it is sent`, async () => {
+    it(`refuses ${what} of a type whose context or name is empty, ".", ".." or not well-formed text, before it is sent`, async () => {
       const { fetcher, received } = await serve(notFound);
-      for (const name of ['', '.', '..']) {
+      for (const name of ['', '.', '..', '\uD800']) {
         for (const type of [
           { context: name, name: 'a' },
           { context: 'c', name },
         ]) {
-          expect(
-            await settle(() => send(type, { fetcher })),
-            JSON.stringify(type),
-          ).toBeInstanceOf(TypeError);
+          const refused = await settle(() => send(type, { fetcher }));
+          expect(refused, JSON.stringify(type)).toBeInstanceOf(TypeError);
+          expect((refused as Error).message).toContain(
+            'cannot be sent in a path',
+          );
         }
       }
       expect(sent(received)).toEqual([]);
+    });
+
+    it(`joins a base path and ${what} with one "/", so no context is read as a host`, async () => {
+      const { requests } = stubFetch(() => new Response(null, { status: 404 }));
+      for (const [basePath, joined] of [
+        ['/', ''],
+        ['/api/', '/api'],
+        ['/api//', '/api'],
+        ['/api', '/api'],
+      ] as const) {
+        requests.length = 0;
+        await settle(() =>
+          send(
+            { context: 'evil.example', name: 'a' },
+            { fetcher: testFetcher(), basePath },
+          ),
+        );
+        expect(
+          requests.map(request => `${request.method} ${request.url}`),
+          basePath,
+        ).toEqual([
+          `${route.split(' ')[0]} ${BASE_URL}${joined}/evil.example/a${route.split(' ')[1]}`,
+        ]);
+      }
     });
   }
 
@@ -236,6 +262,8 @@ describe("an aggregate type's context and name are each one segment of the path"
       for (const [target, path] of [
         [{ kind: 'snapshot', context: name, name: 'a' }, `/${segment}/a/`],
         [{ kind: 'snapshot', context: 'c', name }, `/c/${segment}/`],
+        [{ kind: 'events', context: name, name: 'a' }, `/${segment}/a/`],
+        [{ kind: 'events', context: 'c', name }, `/c/${segment}/`],
       ] as const) {
         const calls = [
           ...modes.map(
