@@ -172,12 +172,6 @@ internal fun KSType.render(): String {
     return name + arguments.joinToString(", ", "<", ">") { it.render() }
 }
 
-/**
- * This type's qualified name, which a check compares and a problem names; a type that does not resolve has none, and
- * is named as its source writes it ([render]).
- */
-internal fun KSType.nameAsWritten(): String = declaration.qualifiedName?.asString() ?: render()
-
 /** This type as Kotlin source in full: [render], then its own `?` when it is nullable. */
 internal fun KSType.renderInFull(): String = render() + if (isMarkedNullable) "?" else ""
 

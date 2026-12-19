@@ -19,6 +19,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
+import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.KSTypeReference
 
 /**
@@ -41,7 +42,7 @@ internal fun KSAnnotated.neverValidated(): String {
  * parameters, supertypes and members, a function's parameters and return type, or a property's type, with their type
  * arguments.
  */
-private fun KSAnnotated.unresolvedTypes(): List<String> = sortedSetOf<String>().also { collect(this, it) }.toList()
+internal fun KSAnnotated.unresolvedTypes(): List<String> = sortedSetOf<String>().also { collect(this, it) }.toList()
 
 private fun collect(symbol: KSAnnotated, found: MutableSet<String>) {
     symbol.annotations.forEach { collect(it.annotationType, found) }
@@ -64,17 +65,16 @@ private fun collect(symbol: KSAnnotated, found: MutableSet<String>) {
 
 private fun collect(reference: KSTypeReference, found: MutableSet<String>) {
     val type = reference.resolve()
-    if (type.isError) {
-        // KSP renders a reference it did not resolve as written or as `<ERROR TYPE: X>`.
-        found += reference.toString().removeSurrounding("<ERROR TYPE: ", ">")
+    // Through a type alias the reference resolves, to the alias, though the type it names does not.
+    if (type.isError || type.declaration is KSTypeAlias && type.expandedInFull().doesNotResolve()) {
+        // KSP renders a reference it did not resolve as written or as `<ERROR TYPE: X>`, one through an alias as
+        // `[typealias X]`.
+        found += reference.toString().removeSurrounding("<ERROR TYPE: ", ">").removeSurrounding("[typealias ", "]")
         return
     }
     type.arguments.forEach { argument -> argument.type?.let { collect(it, found) } }
 }
 
-/**
- * Whether this type, or a type argument of it at any depth, does not resolve: a symbol that names such a type through a
- * type alias validates (the alias resolves), so a reader that would name its class checks this first.
- */
-internal fun KSType.doesNotResolve(): Boolean =
+/** Whether this type, or a type argument of it at any depth, does not resolve. */
+private fun KSType.doesNotResolve(): Boolean =
     isError || arguments.any { argument -> argument.type?.resolve()?.doesNotResolve() == true }

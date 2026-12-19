@@ -27,7 +27,6 @@ import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
-import me.ahoo.wow.compiler.model.symbol.nameAsWritten
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
@@ -97,8 +96,8 @@ internal object ReceiptHandlerResolver {
         val both = Receipt.entries.all { function.isHandler(it.annotation) }
         val label = if (both) BOTH_RECEIPTS else receipt.label
         val parameter = if (both) RECEIPT_NAME else receipt.parameterName
-        problems += receiptParameterProblems(where, receipt, both, first?.nameAsWritten())
-        val context = parameters.getOrNull(1)?.nameAsWritten()
+        problems += receiptParameterProblems(where, receipt, both, first?.qualifiedName())
+        val context = parameters.getOrNull(1)?.qualifiedName()
         if (context != null && context !in SAGA_CONTEXTS) {
             problems += "$where takes $context: an $label handler takes a $SAGA_CONTEXT, or a context it extends, " +
                 "after the receipt, if anything"

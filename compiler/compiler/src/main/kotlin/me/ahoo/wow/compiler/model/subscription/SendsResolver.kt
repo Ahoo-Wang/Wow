@@ -26,7 +26,6 @@ import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.classOf
 import me.ahoo.wow.compiler.model.symbol.commandClassesOf
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
-import me.ahoo.wow.compiler.model.symbol.doesNotResolve
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
@@ -74,11 +73,6 @@ internal object SendsResolver {
             if (carrier != null && label != null) {
                 problems += "$where declares @Sends, but a $label handler sends no commands: only a @Saga's do"
             }
-            return SendsBinding()
-        }
-        // Through an alias a return that does not resolve validates: refused here rather than named as a class.
-        if (returned?.doesNotResolve() == true) {
-            problems += "$where returns ${returned.renderInFull()}, which does not resolve"
             return SendsBinding()
         }
         val declared = commandClasses(where, DERIVES, sends?.types(DERIVES).orEmpty(), problems)

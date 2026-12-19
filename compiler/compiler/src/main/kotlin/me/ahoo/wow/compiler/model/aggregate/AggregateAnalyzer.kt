@@ -56,7 +56,6 @@ import me.ahoo.wow.compiler.model.symbol.commandClassesOf
 import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.dependencyName
-import me.ahoo.wow.compiler.model.symbol.doesNotResolve
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
@@ -433,7 +432,7 @@ internal class AggregateAnalyzer(
             }
             return "this"
         }
-        if (type.doesNotResolve()) {
+        if (type.isError) {
             problems += "$where is of $rendered, which does not resolve"
             return null
         }

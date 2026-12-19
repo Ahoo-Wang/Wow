@@ -45,7 +45,6 @@ import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.dependencyName
-import me.ahoo.wow.compiler.model.symbol.doesNotResolve
 import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
@@ -53,7 +52,6 @@ import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
-import me.ahoo.wow.compiler.model.symbol.nameAsWritten
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
@@ -530,7 +528,7 @@ internal object SubscriptionResolver {
         processor: KSClassDeclaration,
         className: String,
         problems: MutableList<String>,
-    ): List<Dependency> = constructorOf(processor)?.parameters.orEmpty().mapIndexedNotNull { index, parameter ->
+    ): List<Dependency> = constructorOf(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
         val type = parameter.type.resolveExpanded()
         val dependencyName = parameter.dependencyName(problems)
         if (dependencyName != null && dependencyName.isBlank()) {
@@ -539,10 +537,6 @@ internal object SubscriptionResolver {
                 "@DependencyName: it names the dependency"
         }
         val name = parameter.name?.asString() ?: "dependency$index"
-        if (type.doesNotResolve()) {
-            problems += "processor $className's parameter $name is of ${type.renderInFull()}, which does not resolve"
-            return@mapIndexedNotNull null
-        }
         Dependency(
             name,
             type.renderInFull(),
@@ -715,7 +709,7 @@ internal object SubscriptionResolver {
                     "events of a type, with the state after it",
             )
         }
-        val context = parameters.getOrNull(1)?.nameAsWritten()
+        val context = parameters.getOrNull(1)?.qualifiedName()
         if (context != null && kind != null && context !in kind.contexts) {
             add(
                 "$where takes $context: a ${kind.label} handler takes a ${kind.context.name}, or a context it " +

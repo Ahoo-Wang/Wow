@@ -31,7 +31,6 @@ import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
-import me.ahoo.wow.compiler.model.symbol.nameAsWritten
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.manifest.JobManifest
 import java.time.DateTimeException
@@ -151,7 +150,7 @@ internal object ScheduleJobResolver {
                         "public or internal",
                 )
             }
-            val parameters = function.parameters.map { it.type.resolveExpanded().nameAsWritten() }
+            val parameters = function.parameters.map { it.type.resolveExpanded().declaration.qualifiedName?.asString() }
             val first = parameters.firstOrNull()
             if (first != TICK) {
                 add("$where must take a $TICK first, not ${first ?: "nothing"}: a job's handler receives its tick")

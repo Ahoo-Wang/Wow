@@ -57,7 +57,7 @@ import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.ModelNames.REACTOR_TYPES
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
-import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
+import me.ahoo.wow.compiler.model.symbol.allSuperTypeDeclarations
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.isValid
 import me.ahoo.wow.compiler.model.symbol.neverValidated
@@ -301,7 +301,7 @@ internal class ModelSymbolProcessor(
 
     /** The files of [declaration] and of its supertypes compiled in this module. */
     private fun declarationFiles(declaration: KSClassDeclaration): List<KSFile> =
-        (sequenceOf(declaration) + declaration.allSuperTypesExpanded().map { it.declaration })
+        (sequenceOf(declaration) + declaration.allSuperTypeDeclarations())
             .mapNotNull { it.containingFile }.distinct().toList()
 
     /**

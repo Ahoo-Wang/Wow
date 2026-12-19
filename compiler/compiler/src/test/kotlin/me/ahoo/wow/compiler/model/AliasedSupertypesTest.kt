@@ -30,7 +30,7 @@ class AliasedSupertypesTest {
     /**
      * A case: the module's [source] (after the shared imports), the processor's [errors] it expects (each a fragment
      * of one report, as many reports as fragments), warnings it does not give ([unwarned]), and fragments the generated
-     * code [generates] or [omits].
+     * code [generates] or [omits]; [compileErrors] are Kotlin's own, which fail the build with none of the processor's.
      */
     class Row(
         val name: String,
@@ -39,6 +39,7 @@ class AliasedSupertypesTest {
         val generates: List<String> = emptyList(),
         val omits: List<String> = emptyList(),
         val unwarned: List<String> = emptyList(),
+        val compileErrors: List<String> = emptyList(),
     ) {
         override fun toString(): String = name
     }
@@ -58,7 +59,9 @@ class AliasedSupertypesTest {
         row.unwarned.forEach { warning ->
             warnings.assert().withFailMessage { result.messages }.noneMatch { warning in it }
         }
-        val exit = if (row.errors.isEmpty()) KotlinCompilation.ExitCode.OK else KotlinCompilation.ExitCode.COMPILATION_ERROR
+        row.compileErrors.forEach { error -> result.messages.assert().contains(error) }
+        val failed = row.errors.isNotEmpty() || row.compileErrors.isNotEmpty()
+        val exit = if (failed) KotlinCompilation.ExitCode.COMPILATION_ERROR else KotlinCompilation.ExitCode.OK
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(exit)
         val generated = compilation.workingDir.walkTopDown()
             .filter { it.isFile && it.extension in setOf("kt", "json") && "ksp" in it.invariantSeparatorsPath }
@@ -199,6 +202,29 @@ class AliasedSupertypesTest {
                     """.trimIndent(),
                 ),
                 errors = listOf("service route CartRoutes.summary: its answer is a sample.shop.Summary"),
+            ),
+            Row(
+                "a state property typed through an alias of a type that does not resolve names no query field class",
+                cart(
+                    types = """
+                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                        typealias Lost = MissingLine
+                    """.trimIndent(),
+                    state = "class CartState {\n    var line: Lost? = null\n    fun onSourcing(event: CartOpened) = Unit\n}",
+                ),
+                compileErrors = listOf("Unresolved reference 'MissingLine'"),
+            ),
+            Row(
+                "a state property of a class whose supertype is an alias of a missing type is no collection",
+                cart(
+                    types = """
+                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                        typealias LineBase = MissingLines
+                        class Lines : LineBase()
+                    """.trimIndent(),
+                    state = "class CartState {\n    var lines: Lines? = null\n    fun onSourcing(event: CartOpened) = Unit\n}",
+                ),
+                compileErrors = listOf("Unresolved reference 'MissingLines'"),
             ),
         )
     }

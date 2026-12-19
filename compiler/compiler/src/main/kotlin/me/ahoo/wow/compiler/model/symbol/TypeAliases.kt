@@ -15,6 +15,7 @@ package me.ahoo.wow.compiler.model.symbol
 
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeAlias
@@ -63,10 +64,17 @@ internal fun KSFunctionDeclaration.declaredReturn(): KSType? = returnType?.resol
  * Every supertype of this class, transitively, as KSP's `getAllSuperTypes()` walks them, each read as
  * [resolveExpanded] reads a type: KSP walks on through a supertype written through a type alias (`class Totals :
  * Base()` for `typealias Base = Retrying`) but gives that supertype as the alias, whose declaration no compiled class
- * keeps. Every explicit read of a class's supertypes goes through this.
+ * keeps. A read of a class's whole supertype hierarchy goes through this.
  */
 internal fun KSClassDeclaration.allSuperTypesExpanded(): Sequence<KSType> =
     getAllSuperTypes().map { it.expandedInFull() }.distinct()
+
+/**
+ * The declarations of every supertype of this class, transitively: each class, and each type alias a supertype is
+ * written through beside the class it names, so the files of both are among what a generated file is written from.
+ */
+internal fun KSClassDeclaration.allSuperTypeDeclarations(): Sequence<KSDeclaration> =
+    (getAllSuperTypes().map { it.declaration } + allSuperTypesExpanded().map { it.declaration }).distinct()
 
 /** This type with every type alias expanded at any depth: itself, then each type argument's. */
 internal fun KSType.expandedInFull(): KSType {

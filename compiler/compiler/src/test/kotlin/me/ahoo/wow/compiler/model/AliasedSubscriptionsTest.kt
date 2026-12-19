@@ -256,7 +256,7 @@ class AliasedSubscriptionsTest {
                 generates = listOf("retry = "),
             ),
             Row(
-                "a schedule job's tick through an alias of a type that does not resolve is named as written",
+                "a schedule job's tick through an alias of a type that does not resolve waits, then fails naming it",
                 """
                 typealias Tick = MissingTick
 
@@ -267,12 +267,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "Unresolved reference 'MissingTick'",
-                    "must take a me.ahoo.wow.api.schedule.ScheduleTick first, not MissingTick",
+                    "sample.shop.Sweeping never validated, so nothing of it was generated: Tick did not resolve",
                 ),
             ),
             Row(
-                "a receipt handler's receipt through an alias of a type that does not resolve is named as written",
+                "a receipt handler's receipt through an alias of a type that does not resolve waits, then fails naming it",
                 """
                 typealias Lost = MissingReceipt
 
@@ -284,23 +283,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "Unresolved reference 'MissingReceipt'",
-                    "must take a CommandReceipt.Rejected first, not MissingReceipt",
+                    "sample.shop.Reopening never validated, so nothing of it was generated: Lost did not resolve",
                 ),
             ),
             Row(
-                "a schedule job taking nothing is told it takes nothing, as before",
-                """
-                @Saga
-                class Sweeping {
-                    @OnSchedule(name = "sweep", cron = "0 */5 * * * *")
-                    fun sweep(): List<CommandRequest<OpenCart>> = emptyList()
-                }
-                """,
-                errors = listOf("must take a me.ahoo.wow.api.schedule.ScheduleTick first, not nothing"),
-            ),
-            Row(
-                "a processor's dependency through an alias of a type that does not resolve is refused, not a crash",
+                "a processor's dependency through an alias of a type that does not resolve waits, then fails naming it",
                 """
                 typealias Svc = MissingService
 
@@ -310,12 +297,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "processor CartTotals's parameter svc is of MissingService, which does not resolve",
-                    "Unresolved reference 'MissingService'",
+                    "sample.shop.CartTotals never validated, so nothing of it was generated: Svc did not resolve",
                 ),
             ),
             Row(
-                "a processor's dependency through an alias of a type argument that does not resolve is refused",
+                "a processor's dependency through an alias of a type argument that does not resolve waits, then fails",
                 """
                 interface Repo<T>
                 typealias Carts = Repo<MissingView>
@@ -326,12 +312,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "parameter carts is of sample.shop.Repo<MissingView>, which does not resolve",
-                    "Unresolved reference 'MissingView'",
+                    "sample.shop.CartTotals never validated, so nothing of it was generated: Carts did not resolve",
                 ),
             ),
             Row(
-                "a saga handler returning an alias of a request of a command that does not resolve is refused",
+                "a saga handler returning an alias of a request of a missing command waits, then fails naming it",
                 """
                 typealias Reopen = CommandRequest<MissingCommand>
 
@@ -341,13 +326,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "handler Reopening.onCart returns me.ahoo.wow.api.client.CommandRequest<MissingCommand>, which " +
-                        "does not resolve",
-                    "Unresolved reference 'MissingCommand'",
+                    "sample.shop.Reopening never validated, so nothing of it was generated: Reopen did not resolve",
                 ),
             ),
             Row(
-                "a handler's context through an alias of a type that does not resolve is named as written",
+                "a handler's context through an alias of a type that does not resolve waits, then fails naming it",
                 """
                 typealias Context = MissingContext
 
@@ -357,12 +340,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "handler CartTotals.onCart takes MissingContext: a @Projection handler takes",
-                    "Unresolved reference 'MissingContext'",
+                    "sample.shop.CartTotals never validated, so nothing of it was generated: Context did not resolve",
                 ),
             ),
             Row(
-                "a receipt handler's context through an alias of a type that does not resolve is named as written",
+                "a receipt handler's context through an alias of a type that does not resolve waits, then fails",
                 """
                 typealias Context = MissingContext
 
@@ -374,12 +356,11 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "handler Reopening.onRefused takes MissingContext: an @OnRejected handler takes",
-                    "Unresolved reference 'MissingContext'",
+                    "sample.shop.Reopening never validated, so nothing of it was generated: Context did not resolve",
                 ),
             ),
             Row(
-                "a job's context through an alias of a type that does not resolve is named as written",
+                "a job's context through an alias of a type that does not resolve waits, then fails naming it",
                 """
                 typealias Context = MissingContext
 
@@ -390,8 +371,7 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf(
-                    "handler Sweeping.sweep takes MissingContext: a job's handler takes",
-                    "Unresolved reference 'MissingContext'",
+                    "sample.shop.Sweeping never validated, so nothing of it was generated: Context did not resolve",
                 ),
             ),
             Row(

@@ -295,14 +295,13 @@ class AliasedDeclarationsTest {
                 generates = listOf("cart_id"),
             ),
             Row(
-                "a dependency through an alias of a type argument that does not resolve is refused, not a crash",
+                "a dependency through an alias of a type argument that does not resolve waits, then fails naming it",
                 cart(
                     decide = "fun onCommand(command: OpenCart, carts: Carts): CartOpened = CartOpened(command.id)",
                     more = "interface Repo<T>\ntypealias Carts = Repo<MissingView>",
                 ),
                 errors = listOf(
-                    "onCommand's parameter carts is of sample.shop.Repo<MissingView>, which does not resolve",
-                    "Unresolved reference 'MissingView'",
+                    "sample.shop.Cart never validated, so nothing of it was generated: Carts did not resolve",
                 ),
             ),
             Row(
@@ -359,7 +358,7 @@ class AliasedDeclarationsTest {
                 generates = listOf("sample.shop.Cart(state)"),
             ),
             Row(
-                "an alias of a type that does not resolve is reported by Kotlin, and read as no class",
+                "an aggregate naming an alias of a type that does not resolve waits, then fails naming it",
                 cart(
                     types = """
                         typealias Lost = Missing
@@ -372,9 +371,7 @@ class AliasedDeclarationsTest {
                     state = "class CartState(val id: Lost) { fun onSourcing(event: CartOpened) = Unit }",
                 ),
                 errors = listOf(
-                    "Unresolved reference 'Missing'",
-                    "the state Cart needs a constructor ()",
-                    "produces sample.shop.CartOpened, which is not an event of the aggregate",
+                    "sample.shop.Cart never validated, so nothing of it was generated: Lost did not resolve",
                 ),
             ),
             Row(

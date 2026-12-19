@@ -27,8 +27,8 @@ import java.io.OutputStream
 
 /**
  * The files a generated model and a state's query fields declare to KSP include the class a supertype written through a
- * type alias names (#10006), so an incremental build writes them again when that class changes: KSP's
- * `getAllSuperTypes()` gives such a supertype as the alias, whose file is the alias's.
+ * type alias names, beside the alias's own (#10006), so an incremental build writes them again when either changes:
+ * KSP's `getAllSuperTypes()` gives such a supertype as the alias alone.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class AliasedSupertypeOriginsTest {
@@ -75,7 +75,8 @@ class AliasedSupertypeOriginsTest {
             """,
         ),
         source("RootParent.kt", "package sample\n\nabstract class RootParent\n"),
-        source("StateParent.kt", "package sample\n\nabstract class StateParent {\n    var owner: String = \"\"\n}\n"),
+        // No property of its own: its file is an origin as a supertype's, not as a class a query path walks into.
+        source("StateParent.kt", "package sample\n\nabstract class StateParent\n"),
         source("Aliases.kt", "package sample\n\ntypealias RootBase = RootParent\ntypealias StateBase = StateParent\n"),
     )
 
@@ -120,7 +121,8 @@ class AliasedSupertypeOriginsTest {
         }
         val result = compilation.compile()
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        recorded.getValue("CartModel").assert().contains("RootParent.kt", "StateParent.kt")
-        recorded.getValue("CartStateProperties").assert().contains("StateParent.kt")
+        // The class an alias names, and the alias itself: a change to either changes what is generated.
+        recorded.getValue("CartModel").assert().contains("RootParent.kt", "StateParent.kt", "Aliases.kt")
+        recorded.getValue("CartStateProperties").assert().contains("StateParent.kt", "Aliases.kt")
     }
 }
