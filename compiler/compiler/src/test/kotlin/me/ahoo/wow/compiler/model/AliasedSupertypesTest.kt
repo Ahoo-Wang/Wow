@@ -226,6 +226,37 @@ class AliasedSupertypesTest {
                 ),
                 compileErrors = listOf("Unresolved reference 'MissingLines'"),
             ),
+            Row(
+                "a @Retry interface two levels above, reached through an alias, is refused as unaliased",
+                cart(
+                    more = """
+                        @Retry(maxAttempts = 3)
+                        interface Base
+                        interface RetryingApi : Base
+                        typealias Api = RetryingApi
+
+                        @Projection
+                        class CartTotals : Api {
+                            @OnEvent fun onCart(event: StateEvent<CartState>) = Unit
+                        }
+                    """.trimIndent(),
+                ),
+                errors = listOf("processor CartTotals implements sample.shop.Base, which is annotated @Retry"),
+            ),
+            Row(
+                "a private @AggregateId two superclasses above, reached through an alias, is refused as unaliased",
+                cart(
+                    types = """
+                        abstract class Addressed { @AggregateId private val cartId: String = "" }
+                        abstract class Middle : Addressed()
+                        typealias MiddleAlias = Middle
+                        @CreateAggregate class OpenCart(val id: String) : MiddleAlias()
+                    """.trimIndent(),
+                ),
+                errors = listOf(
+                    "command OpenCart's @AggregateId property cartId is not visible to the generated model",
+                ),
+            ),
         )
     }
 }
