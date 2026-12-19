@@ -258,6 +258,8 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       // A value a press fills in would lengthen the allowed host.
       `${ALLOWED}{{region}}`,
       '/{{region}}/evil.example',
+      // A dot segment that resolves to a path starting with "//".
+      '/.//evil.example/{{region}}',
     ]) {
       expect((await update({ click: { kind: 'url', url } })).code).toBe(
         'invalid_arguments',
@@ -317,6 +319,9 @@ describe('view_explore navigates only to a path inside the application', () => {
     ' /orders',
     '/orders\n',
     '/orders\u0085',
+    // Dot segments that resolve to a path starting with "//".
+    '/.//evil.example',
+    '/..//evil.example',
   ])('refuses %j and never calls the router', async path => {
     const { run, go } = await boardTools([ALLOWED]);
     const out = await run('view_explore', {

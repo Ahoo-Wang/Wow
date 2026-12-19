@@ -109,9 +109,9 @@ function judge(raw: string, rule: ContentUrlRule): UrlVerdict {
     if (head.includes(':')) {
       return { ok: false, reason: 'its first segment holds a colon' };
     }
-    return url.origin === IN_APP_ORIGIN
-      ? { ok: true, origin: IN_APP_ORIGIN }
-      : { ok: false, reason: 'it leaves the application' };
+    return leavesApplication(url)
+      ? { ok: false, reason: 'it leaves the application' }
+      : { ok: true, origin: IN_APP_ORIGIN };
   }
   if (
     (url.protocol === 'http:' || url.protocol === 'https:') &&
@@ -120,6 +120,15 @@ function judge(raw: string, rule: ContentUrlRule): UrlVerdict {
     return { ok: true, origin: url.origin };
   }
   return { ok: false, reason: 'its origin is not one the host allows' };
+}
+
+/**
+ * Whether a value resolved against the in-app base leaves it: another
+ * origin, or a path whose dot segments resolve to `//host`, which a router
+ * that keeps the path as it is would read as another host.
+ */
+function leavesApplication(url: URL): boolean {
+  return url.origin !== IN_APP_ORIGIN || url.pathname.startsWith('//');
 }
 
 /** What a refusal tells the caller it may write instead. */
@@ -185,7 +194,7 @@ export function inAppPathProblem(path: string): string | null {
   } catch {
     return 'it is not a path';
   }
-  return url.origin === IN_APP_ORIGIN ? null : 'it leaves the application';
+  return leavesApplication(url) ? 'it leaves the application' : null;
 }
 
 // --- markdown ---------------------------------------------------------------
