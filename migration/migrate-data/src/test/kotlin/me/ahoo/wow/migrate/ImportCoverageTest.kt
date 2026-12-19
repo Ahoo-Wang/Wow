@@ -13,12 +13,17 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.lang.ref.WeakReference
 import java.time.Instant
 
 class ImportCoverageTest {
@@ -241,5 +246,43 @@ class ImportCoverageTest {
     private companion object {
         const val START = 1_800_000_000_000L
         const val LOOKBACK = 500L
+    }
+
+    @Test
+    fun `the check keeps no stream it read once its page is read, only the latest's keys (#9851)`() = runTest {
+        tailed()
+        // Each stream the check reads is a copy of its own, its events a list of their own too, held by nothing but
+        // the check.
+        val read = mutableListOf<WeakReference<Any>>()
+        val copying = object : NineXEventSource by source {
+            override fun committedSince(
+                aggregate: NineXAggregate,
+                from: Long,
+                after: NineXPosition?,
+                limit: Int,
+                until: NineXPosition?,
+            ): List<NineXStream> = source.committedSince(aggregate, from, after, limit, until)
+                .map { stream ->
+                    stream.copy(events = stream.events.toList()).also {
+                        read += WeakReference(it)
+                        read += WeakReference(it.events)
+                    }
+                }
+        }
+        var heldAtLookup: Int? = null
+        val counting = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                if (heldAtLookup == null) {
+                    System.gc()
+                    heldAtLookup = read.count { it.get() != null }
+                }
+                return log.read(ref, fromVersion, toVersion)
+            }
+        }
+        val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0)
+        ImportCoverage(copying, NineXExample.plan, { counting }, checkpoints, options, { printed += it })
+            .check(order).passed.assert().isTrue()
+        read.size.assert().isEqualTo(4)
+        heldAtLookup.assert().isEqualTo(0)
     }
 }

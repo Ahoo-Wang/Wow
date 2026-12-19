@@ -389,14 +389,14 @@ internal class StateComparison(
             )
             return null
         }
-        val changed = timedPhase(stats.readNineX) { changedOf(target, taken.keys, since, from) }
+        val changed = timedPhase(stats.readNineX) { changedOf(target, taken, since, from) }
         var at = resumed ?: AgainCheckpoint(start, differs = from.differs, failed = from.failed)
         val pages = changed.filter { id -> at.after.let { it == null || id > it } }.chunked(options.pageSize)
         var handledInRun = 0L
         // Where a run stopped resumes: the last page recorded, none past MAX_RECORDED differing or failed instances.
         var recorded = resumed?.after
         pages.forEachIndexed { index, page ->
-            at = comparedAgain(target, page, taken, at, stats)
+            at = comparedAgain(target, page, at, stats)
             handledInRun += page.size
             if (index < pages.lastIndex) {
                 if (at.differs.size <= MAX_RECORDED && at.failed.size <= MAX_RECORDED) {
@@ -511,14 +511,13 @@ internal class StateComparison(
 
     /**
      * [at] moved past [page], its instances compared again, [CompareOptions.concurrency] at a time, what they differ in
-     * or fail kept: each by its 9.x snapshot [taken] since, or read now. One without a 9.x snapshot, or out of the
-     * sample, is left out; one whose snapshot does not read has no tenant to sample it by, and is named whatever the
-     * sample.
+     * or fail kept: each by its 9.x snapshot, read now, a page at a time, so nothing of a snapshot outlives its page
+     * (#9851). One without a 9.x snapshot, or out of the sample, is left out; one whose snapshot does not read has no
+     * tenant to sample it by, and is named whatever the sample.
      */
     private suspend fun comparedAgain(
         target: Target,
         page: List<String>,
-        taken: Map<String, NineXSnapshot>,
         at: AgainCheckpoint,
         stats: PhaseStats,
     ): AgainCheckpoint {
@@ -527,8 +526,7 @@ internal class StateComparison(
             page.map { id ->
                 async {
                     permits.withPermit {
-                        val read = taken[id]?.let { Read(it.aggregateId, Result.success(it)) }
-                            ?: timedPhase(stats.readNineX) { read(target.plan.source, NineXAggregateId(id, "")) }
+                        val read = timedPhase(stats.readNineX) { read(target.plan.source, NineXAggregateId(id, "")) }
                         read?.takeIf { it.snapshot.isFailure || options.sampled(it.id) }
                             ?.let { id to compare(target, it, stats) }
                     }
@@ -545,16 +543,19 @@ internal class StateComparison(
         )
     }
 
-    /** The 9.x snapshots of [aggregate] taken at or after [from], by aggregate id. */
-    private suspend fun takenSince(aggregate: NineXAggregate, from: Long): Map<String, NineXSnapshot> {
-        val taken = LinkedHashMap<String, NineXSnapshot>()
+    /**
+     * The aggregate ids of [aggregate]'s 9.x snapshots taken at or after [from]: the ids alone, each page's snapshots
+     * let go once read, and read again by id when compared ([comparedAgain], #9851).
+     */
+    private suspend fun takenSince(aggregate: NineXAggregate, from: Long): Set<String> {
+        val taken = LinkedHashSet<String>()
         var after: String? = null
         while (true) {
             val page = blocking { snapshots.takenSince(aggregate, from, after, options.pageSize) }
             if (page.isEmpty()) {
                 return taken
             }
-            page.forEach { taken[it.aggregateId.id] = it }
+            page.forEach { taken += it.aggregateId.id }
             after = page.last().aggregateId.id
         }
     }

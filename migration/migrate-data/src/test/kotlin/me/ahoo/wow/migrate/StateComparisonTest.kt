@@ -13,16 +13,21 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import java.lang.ref.WeakReference
 
 class StateComparisonTest {
     private val order = NineXAggregate("example-service", "order")
@@ -465,4 +470,44 @@ class StateComparisonTest {
             .contains("compare ")
             .contains("checkpoints ")
     }
+
+    @Test
+    fun `compared again, a snapshot taken since is kept by its id and read again, not held from the list (#9851)`() =
+        runTest {
+            imported()
+            val source = InMemoryNineXSnapshotSource(NineXExample.snapshots(), events)
+            // Each snapshot read as taken since is a copy of its own, its state a tree of its own too, held by nothing but
+            // the comparison.
+            val taken = mutableListOf<WeakReference<Any>>()
+            val copying = object : NineXSnapshotSource by source {
+                override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
+                    source.takenSince(aggregate, from, after, limit)
+                        .map { snapshot ->
+                            snapshot.copy(state = snapshot.state.deepCopy()).also {
+                                taken += WeakReference(it)
+                                taken += WeakReference(it.state)
+                            }
+                        }
+            }
+            var heldAtRebuild: Int? = null
+            val counting = object : EventLog by log {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                    if (heldAtRebuild == null && taken.isNotEmpty()) {
+                        System.gc()
+                        heldAtRebuild = taken.count { it.get() != null }
+                    }
+                    return log.read(ref, fromVersion, toVersion)
+                }
+            }
+            fun comparison() = StateComparison(copying, events, NineXExample.plan, models, { counting }, checkpoints)
+            comparison().compare(order).passed.assert().isTrue()
+            source.put(changed("order-snapshot.json") { node -> node.put("snapshotTime", System.currentTimeMillis()) })
+            comparison().compare(order).also {
+                it.changed.assert().isEqualTo(1)
+                it.recompared.assert().isEqualTo(1)
+                it.passed.assert().isTrue()
+            }
+            taken.size.assert().isEqualTo(2)
+            heldAtRebuild.assert().isEqualTo(0)
+        }
 }
