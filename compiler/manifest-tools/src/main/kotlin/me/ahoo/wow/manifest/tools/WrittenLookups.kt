@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonFormat
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.SerializationFeature
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.introspect.AnnotatedMember
@@ -70,6 +72,19 @@ internal class WrittenLookups(
     /** Why the writer has no serializer of [type] at [property]: its stack ended as it built one, or it refused. */
     fun refusedFor(type: JavaType, property: BeanProperty?): String =
         if (Triple(type, property?.member, true) in overflowed) WRITER_OVERFLOWED else NO_SERIALIZER
+
+    /**
+     * Whether [serializer], Jackson's own array's or collection's at [property], writes one that holds a single element
+     * as that element alone: as those serializers decide it, by `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` in the property's
+     * format over its handled type's, else by the writer's own feature.
+     */
+    fun unwrapsSingle(serializer: ValueSerializer<*>, property: BeanProperty?): Boolean {
+        val handled = serializer.handledType()
+        val format = property?.findPropertyFormat(writing.config, handled)
+            ?: writing.config.getDefaultPropertyFormat(handled)
+        return format.getFeature(JsonFormat.Feature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED)
+            ?: writing.isEnabled(SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED)
+    }
 
     /** The serializer the writer has of a value of [type] itself, no property's annotations applied. */
     fun plainOf(type: JavaType): ValueSerializer<*>? = built { writing.findValueSerializer(type) }

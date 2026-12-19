@@ -121,7 +121,15 @@ internal object WrittenShapes {
         "${SER}jdk.IndexedStringListSerializer" to Shape.CONTAINER,
         "${SER}jdk.ObjectArraySerializer" to Shape.CONTAINER,
         "${SER}jdk.StringArraySerializer" to Shape.CONTAINER,
+        // A primitive array, by its own serializer: a JSON array of its element (a char[], text, is refused elsewhere).
+        "${SER}jdk.JDKArraySerializers\$BooleanArraySerializer" to Shape.CONTAINER,
+        "${SER}jdk.JDKArraySerializers\$ShortArraySerializer" to Shape.CONTAINER,
         "${SER}jdk.JDKArraySerializers\$IntArraySerializer" to Shape.CONTAINER,
+        "${SER}jdk.JDKArraySerializers\$LongArraySerializer" to Shape.CONTAINER,
+        "${SER}jdk.JDKArraySerializers\$FloatArraySerializer" to Shape.CONTAINER,
+        "${SER}jdk.JDKArraySerializers\$DoubleArraySerializer" to Shape.CONTAINER,
+        // A property declared an EnumSet: a JSON array of its enumeration's constants.
+        "${SER}jdk.EnumSetSerializer" to Shape.CONTAINER,
         "${SER}jdk.MapSerializer" to Shape.CONTAINER,
         "${SER}jdk.AtomicReferenceSerializer" to Shape.REFERENCE,
         "tools.jackson.databind.ext.jdk8.Jdk8OptionalSerializer" to Shape.REFERENCE,

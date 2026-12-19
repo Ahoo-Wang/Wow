@@ -40,6 +40,7 @@ import tools.jackson.databind.annotation.JsonNaming
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import java.util.EnumSet
 import java.util.Optional
 import java.util.OptionalDouble
 import java.util.OptionalInt
@@ -83,6 +84,16 @@ class CsContainer(
     val array: Array<CsBean>,
     val ints: IntArray,
     val counts: Map<String, Int>,
+)
+
+// Every primitive array but char[] (text), and a property declared an EnumSet: each a JSON array of its element.
+class CsPrimitiveArrays(
+    val booleans: BooleanArray,
+    val shorts: ShortArray,
+    val longs: LongArray,
+    val floats: FloatArray,
+    val doubles: DoubleArray,
+    val letters: EnumSet<CsLetter>,
 )
 
 class CsIndexedList(val items: ArrayList<CsBean>)
