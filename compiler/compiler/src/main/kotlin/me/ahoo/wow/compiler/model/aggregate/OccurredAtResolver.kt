@@ -23,6 +23,7 @@ import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
 import me.ahoo.wow.compiler.model.symbol.wireNameIn
 
@@ -71,7 +72,7 @@ internal object OccurredAtResolver {
         val property = annotated.singleOrNull() ?: return null
         val propertyName = property.simpleName.asString()
         val where = "command $name's @OccurredAt property $propertyName"
-        val type = property.type.resolve()
+        val type = property.type.resolveExpanded()
         checkTime(where, name, type.declaration.qualifiedName?.asString(), creation, problems)
         // A Java bean's private field is read through its public getter, as Kotlin reads it as the property (#6839).
         if ((property.isPrivate() || property.isProtected()) && JavaBeans.getterOf(property, command) == null) {

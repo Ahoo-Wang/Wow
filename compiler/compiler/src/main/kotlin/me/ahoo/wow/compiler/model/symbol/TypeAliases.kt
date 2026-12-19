@@ -40,6 +40,35 @@ internal fun KSType.expandAliases(): KSType {
     return aliased(alias).expandAliases()
 }
 
+/**
+ * The type this reference declares, as Kotlin and the generated code read it: every type alias expanded, its own and
+ * its type arguments' at any depth ([expandAliases]), nullability and variance kept. `typealias OrderId = String`
+ * makes `OrderId` a `kotlin.String` and `Repository<OrderAlias>` a `Repository<Order>`. A reader that compares a
+ * declared type, names it in generated code or derives its Java type reads it through this, never by the alias's own
+ * declaration, which no compiled class keeps.
+ */
+internal fun KSTypeReference.resolveExpanded(): KSType = resolve().expandedInFull()
+
+/** This type with every type alias expanded at any depth: itself, then each type argument's. */
+internal fun KSType.expandedInFull(): KSType {
+    val expanded = expandAliases()
+    if (expanded.arguments.isEmpty()) return expanded
+    var changed = false
+    val arguments = expanded.arguments.map { argument ->
+        // A star projection has no type.
+        val reference = argument.type ?: return@map argument
+        val type = reference.resolve()
+        val inFull = type.expandedInFull()
+        if (inFull === type) {
+            argument
+        } else {
+            changed = true
+            SubstitutedTypeArgument(argument, inFull)
+        }
+    }
+    return if (changed) expanded.replace(arguments) else expanded
+}
+
 /** Replaces any [KSTypeParameter] named in [parameters] at any nesting depth within this type. */
 private fun KSType.substitute(parameters: Map<String, KSTypeArgument>): KSType {
     if (arguments.isEmpty()) return this
