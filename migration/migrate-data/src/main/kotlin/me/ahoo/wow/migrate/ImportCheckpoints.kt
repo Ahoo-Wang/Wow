@@ -155,7 +155,7 @@ internal data class ReservationCheckpoint(
     val expired: Long = 0,
     val unresolved: Long = 0,
     val released: Long = 0,
-    // Left out while unknown, so a checkpoint an earlier version wrote keeps its shape until a walk starts.
+    // Left out while unknown, so a checkpoint an earlier version wrote keeps its shape until a walk starts or resumes.
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val pageSize: Int? = null,
 )

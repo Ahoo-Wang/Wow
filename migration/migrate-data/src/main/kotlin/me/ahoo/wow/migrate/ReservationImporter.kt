@@ -220,7 +220,7 @@ internal class ReservationImporter(
         val phaseStats = PhaseStats()
         var handledInRun = 0L
         var checkpoint = checkpoints.load().reservationsOf(name)?.takeUnless { options.restart } ?: ReservationCheckpoint()
-        // The interrupted page was walked with the page size its walk started with, which a resume may have changed.
+        // The interrupted page was walked with a page size of a run of this walk: the largest recorded, or this one's.
         val pages = max(checkpoint.pageSize ?: options.pageSize, options.pageSize)
         val recorded = RecentKeys.ofPages(pages)
         if (!options.dryRun && !checkpoint.completed) {
@@ -355,7 +355,8 @@ internal class ReservationImporter(
 
     /**
      * [checkpoint] once its walk can go: a walk from the first key records its page size and converges first; a
-     * resumed one puts in [recorded] the keys its interrupted page recorded, of at most [pages] keys.
+     * resumed one puts in [recorded] the keys its interrupted page recorded, of at most [pages] keys, and saves [pages]
+     * as the walk's page size, the largest any of its runs took, before it records a key.
      */
     private suspend fun started(
         name: String,
@@ -386,7 +387,10 @@ internal class ReservationImporter(
 
     /**
      * The at most [count] recorded keys of [name] after [after] in the walk's key order, MongoDB's order of strings,
-     * smallest first: those a resumed walk reaches first, read with memory that follows [count], not the record.
+     * smallest first: those a resumed walk reaches first, read with memory that follows [count], not the record. Twice
+     * the largest page holds the interrupted pages' records while 9.x is unchanged between runs (at most two records of
+     * a walked key, a kept one and one for a moved owner); keys 9.x removes or adds inside that range meanwhile can push
+     * the farthest out, which are then recorded again: an extra record, never a lost one.
      */
     private suspend fun nearestAfter(name: String, after: String, count: Int): List<ImportedKey> {
         val nearest = TreeSet(KEY_ORDER)
@@ -568,7 +572,8 @@ private val WALK_ORDER: Comparator<String> = Comparator { left, right ->
 /** Recorded keys by [WALK_ORDER], then by the rest of what they record: the records of one key for two owners are two. */
 private val KEY_ORDER: Comparator<ImportedKey> = Comparator<ImportedKey> { left, right ->
     WALK_ORDER.compare(left.key, right.key)
-}.thenBy { it.name }
+}.thenBy { it.key }
+    .thenBy { it.name }
     .thenBy { it.context }
     .thenBy { it.aggregate }
     .thenBy { it.tenantId }

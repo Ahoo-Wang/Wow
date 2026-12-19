@@ -517,6 +517,9 @@ class ReservationImporterTest {
             beforeLast(pagedCheckpoints)
             runImporter(null, runs.last().first).importAll("order_no").let { it.imported + it.already }
                 .assert().describedAs(case).isEqualTo(50L)
+            // A resume saves its page when it is the larger, or when none is recorded.
+            pagedCheckpoints.load().reservationsOf("order_no")!!.pageSize.assert().describedAs(case)
+                .isEqualTo(runs.maxOf { it.first })
             val recorded = mutableListOf<String>()
             FileImportedKeys(recordPath).forEach("order_no") { recorded += it.key }
             recorded.assert().describedAs(case).hasSize(50).doesNotHaveDuplicates()
