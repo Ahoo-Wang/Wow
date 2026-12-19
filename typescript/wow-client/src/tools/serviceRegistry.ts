@@ -608,6 +608,29 @@ function resolveRefString(
   return resolveManifestSchema(target, defs, nextSeen, depth + 1);
 }
 
+/** The aggregate `context` / `name` as `manifest` lists it, if it does. */
+function listedAggregate(
+  manifest: Manifest,
+  context: string,
+  name: string,
+): { readonly context: string; readonly name: string } | undefined {
+  const ctx = manifest.contexts.find(item => item.name === context);
+  const agg = ctx?.aggregates.find(item => item.name === name);
+  return ctx === undefined || agg === undefined
+    ? undefined
+    : { context: ctx.name, name: agg.name };
+}
+
+/** The key of a model's cached descriptor, one per model whatever its names hold. */
+function descriptorKey(
+  serviceName: string,
+  kind: WowCatalogModelKind,
+  context: string,
+  name: string,
+): string {
+  return JSON.stringify([serviceName, kind, context, name]);
+}
+
 /**
  * Shared endpoint resolver and cache layer for full Manifests, dataset lists,
  * and ETag-backed {@link QueryModelDescriptor}s.
@@ -618,6 +641,8 @@ export class ServiceRegistry {
   private readonly datasetLists = new Map<string, DatasetListCacheEntry>();
   /** The host's services by name: a name finds only a service the host configured. */
   private readonly services: ReadonlyMap<string, WowServiceEndpoint>;
+  /** The services whose Manifest the host injected, which is never read again. */
+  private readonly injected = new Set<string>();
 
   constructor(
     services: Readonly<Record<string, WowServiceEndpoint>>,
@@ -627,6 +652,7 @@ export class ServiceRegistry {
     for (const [name, endpoint] of this.services) {
       if (endpoint.manifest !== undefined) {
         this.manifests.set(name, endpoint.manifest);
+        this.injected.add(name);
       }
     }
   }
@@ -801,8 +827,9 @@ export class ServiceRegistry {
   /**
    * The model `kind` / `context` / `name` as the service lists it: an
    * aggregate held to the service's Manifest (injected, cached, or fetched
-   * when its fetch is allowed), a dataset to its dataset list (cached, or
-   * read when none is). A name neither holds is
+   * when its fetch is allowed), a dataset to its dataset list. A cached
+   * Manifest the service fetched, or a cached dataset list, is read again
+   * once before a name it does not hold is refused. A name neither holds is
    * refused, and a lookup that fails refuses too: nothing is sent for a
    * model that was not found. Only when the host injected no Manifest and
    * turned its fetch off are an aggregate's names taken as given, each sent
@@ -828,17 +855,26 @@ export class ServiceRegistry {
       );
       return { kind, context: entry.context, name: entry.dataset, entry };
     }
-    const manifest =
-      this.manifests.get(serviceName) ??
+    const cached = this.manifests.get(serviceName);
+    let manifest =
+      cached ??
       (this.canFetchManifest(serviceName)
         ? await this.getManifest(serviceName, signal)
         : undefined);
     if (manifest === undefined) {
       return { kind, context, name: normalizedName };
     }
-    const ctx = manifest.contexts.find(item => item.name === context);
-    const agg = ctx?.aggregates.find(item => item.name === normalizedName);
-    if (ctx === undefined || agg === undefined) {
+    let listed = listedAggregate(manifest, context, normalizedName);
+    if (
+      listed === undefined &&
+      cached !== undefined &&
+      !this.injected.has(serviceName) &&
+      this.canFetchManifest(serviceName)
+    ) {
+      manifest = await this.fetchManifestAgain(serviceName, signal);
+      listed = listedAggregate(manifest, context, normalizedName);
+    }
+    if (listed === undefined) {
       throw buildMissingModelError(
         serviceName,
         kind,
@@ -852,7 +888,20 @@ export class ServiceRegistry {
         ),
       );
     }
-    return { kind, context: ctx.name, name: agg.name };
+    return { kind, ...listed };
+  }
+
+  /** Reads the Manifest of `serviceName` again, a fetched one gone stale. */
+  private async fetchManifestAgain(
+    serviceName: string,
+    signal?: AbortSignal,
+  ): Promise<Manifest> {
+    const manifest = await fetchManifest(
+      this.clientOptionsOf(this.endpointOf(serviceName)),
+      { signal },
+    );
+    this.manifests.set(serviceName, manifest);
+    return manifest;
   }
 
   private async findDataset(
@@ -861,12 +910,12 @@ export class ServiceRegistry {
     dataset: string,
     signal?: AbortSignal,
   ): Promise<DatasetEntry> {
-    const datasets =
-      this.datasetLists.get(serviceName)?.datasets ??
-      (await this.listDatasets(serviceName, { signal }));
-    const found = datasets.find(
-      entry => entry.context === context && entry.dataset === dataset,
-    );
+    const named = (entry: DatasetEntry): boolean =>
+      entry.context === context && entry.dataset === dataset;
+    const cached = this.datasetLists.get(serviceName)?.datasets.find(named);
+    if (cached !== undefined) return cached;
+    const datasets = await this.listDatasets(serviceName, { signal });
+    const found = datasets.find(named);
     if (found === undefined) {
       throw buildMissingModelError(
         serviceName,
@@ -935,7 +984,12 @@ export class ServiceRegistry {
     model: ListedModel,
     signal?: AbortSignal,
   ): Promise<QueryModelDescriptor> {
-    const cacheKey = `${serviceName}:${model.kind}:${model.context}:${model.name}`;
+    const cacheKey = descriptorKey(
+      serviceName,
+      model.kind,
+      model.context,
+      model.name,
+    );
     const cached = this.descriptors.get(cacheKey);
     const client = this.queryClientOf(serviceName, model);
     const result = await client.describe(cached?.version, { signal });
@@ -961,7 +1015,7 @@ export class ServiceRegistry {
   ): QueryModelDescriptor | undefined {
     const normalizedName = normalizeModelName(context, name);
     return this.descriptors.get(
-      `${serviceName}:${kind}:${context}:${normalizedName}`,
+      descriptorKey(serviceName, kind, context, normalizedName),
     )?.descriptor;
   }
 

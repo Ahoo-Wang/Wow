@@ -417,7 +417,7 @@ describe('ServiceRegistry.getDescriptor local manifest & dataset validation (#96
       registry.peekDescriptor('crm', 'snapshot', 'crm', 'crm.customer'),
     ).toBeDefined();
 
-    // Populate dataset cache, then probe unknown dataset locally with ZERO extra HTTP calls
+    // Populate dataset cache, then probe an unknown dataset: the cached list is read again once, nothing else is sent
     await registry.listDatasets('crm');
     const callsAfterList = requests.length;
 
@@ -438,7 +438,11 @@ describe('ServiceRegistry.getDescriptor local manifest & dataset validation (#96
       code: 'not_found',
     });
     expect(String(missingDs.message)).toContain('Did you mean "orders_wide"?');
-    expect(requests.length).toBe(callsBeforeProbe);
+    expect(
+      requests
+        .slice(callsBeforeProbe)
+        .map(request => `${request.method} ${request.url}`),
+    ).toEqual(['GET http://localhost:8080/wow/dataset']);
     expect(callsAfterList).toBeGreaterThan(0);
 
     // Empty manifest (zero aggregates) produces clean not_found with no hints

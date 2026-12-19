@@ -233,7 +233,7 @@ describe("an aggregate type's context and name are each one segment of the path"
     });
   }
 
-  it('keeps every request of the read tools on the configured service, whatever context and name the model gives', async () => {
+  it('keeps every request of the read tools on the configured service, whatever context and name the model gives, when no Manifest is there to hold them', async () => {
     const own = await serve(notFound);
     const other = await serve(notFound);
     const [tool, aggregate, catalog] = [
@@ -242,7 +242,9 @@ describe("an aggregate type's context and name are each one segment of the path"
       'catalog_discover',
     ].map(name =>
       createWowClientTools({
-        services: { default: { fetcher: own.fetcher } },
+        services: {
+          default: { fetcher: own.fetcher, allowManifestFetch: false },
+        },
         includeCatalogTool: true,
       }).find(candidate => candidate.name === name)!,
     );

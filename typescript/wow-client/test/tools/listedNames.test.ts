@@ -52,6 +52,7 @@ function serve(
     readonly datasets?: 'listed' | 'unavailable';
     readonly rows?: string;
     readonly describe?: Response;
+    readonly trace?: string;
   } = {},
 ) {
   const { requests } = stubFetch(request => {
@@ -66,8 +67,13 @@ function serve(
         ? problem(503)
         : jsonResponse(TEST_DATASETS);
     }
+    if (path.endsWith('/state/trace') && answers.trace !== undefined) {
+      return new Response(answers.trace, {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (path.endsWith('/query') && request.method === 'GET') {
-      return answers.describe ?? jsonResponse(TEST_DESCRIPTOR);
+      return answers.describe?.clone() ?? jsonResponse(TEST_DESCRIPTOR);
     }
     if (path.endsWith('/query') && request.method === 'POST') {
       return new Response(answers.rows ?? '{"list":[],"limited":false}', {
@@ -96,7 +102,7 @@ function toolsOf(services: Readonly<Record<string, WowServiceEndpoint>>) {
     },
     routePolicy: {
       enabled: true,
-      allowedRoutes: ['crm:summary', 'crm:syncWebhook'],
+      allowedRoutes: ['crm:summary', 'crm:syncWebhook', 'crm:probe'],
       allowWriteMethods: true,
     },
   });
@@ -307,6 +313,127 @@ describe('a model a read names is one the service lists', () => {
     );
     expect(sent()).toContain('GET /crm/customer/1/state');
     expect(sent()).not.toContain('GET /wow/manifest');
+
+    for (const [name, segment] of [
+      ['summaries/2024#', 'summaries%2F2024%23'],
+      ['a?b=1', 'a%3Fb%3D1'],
+    ]) {
+      const before = sent().length;
+      await tools.query.execute(
+        {
+          target: { kind: 'snapshot', context: 'crm', name },
+          mode: 'own_state',
+        },
+        { signal },
+      );
+      expect(sent().slice(before), name).toEqual([
+        `GET /crm/${segment}/snapshot/query`,
+        `GET /crm/${segment}/state`,
+      ]);
+    }
+    const before = sent().length;
+    const dots = await tools.query.execute(
+      { target: { kind: 'snapshot', context: '..', name: '..' }, mode: 'list' },
+      { signal },
+    );
+    expect(result(dots)).toMatchObject({ ok: false });
+    expect(sent().slice(before)).toEqual([]);
+  });
+
+  it("masks each model's state by its own descriptor, whatever its names hold", async () => {
+    stubFetch(request => {
+      const path = request.url.replace(BASE_URL, '').split('?')[0]!;
+      if (path === '/a/b%3Ac/snapshot/query') {
+        return jsonResponse({
+          ...TEST_DESCRIPTOR,
+          fields: [],
+          access: undefined,
+        });
+      }
+      if (path === '/a%3Ab/c/snapshot/query') {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      if (path.endsWith('/state')) {
+        return jsonResponse({
+          state: { taxId: 'T-1' },
+          version: 1,
+          aggregateId: '1',
+        });
+      }
+      return problem(404);
+    });
+    const tools = toolsOf({
+      a: { fetcher: testFetcher(), allowManifestFetch: false },
+    });
+    const ownState = (context: string, name: string) =>
+      tools.query.execute(
+        { target: { kind: 'snapshot', context, name }, mode: 'own_state' },
+        { signal },
+      );
+    expect(JSON.stringify(await ownState('a', 'b:c'))).toContain('T-1');
+    expect(JSON.stringify(await ownState('a:b', 'c'))).not.toContain('T-1');
+  });
+
+  it('reads a fetched Manifest or a cached dataset list again once before refusing a model it does not hold', async () => {
+    const added = {
+      ...TEST_MANIFEST,
+      contexts: [
+        {
+          ...TEST_MANIFEST.contexts[0]!,
+          aggregates: [
+            ...TEST_MANIFEST.contexts[0]!.aggregates,
+            { ...TEST_MANIFEST.contexts[0]!.aggregates[1]!, name: 'invoice' },
+          ],
+        },
+      ],
+    };
+    const later = {
+      datasets: [
+        ...TEST_DATASETS.datasets,
+        {
+          ...TEST_DATASETS.datasets[1]!,
+          name: 'crm.leads',
+          context: 'crm',
+          dataset: 'leads',
+          path: '/wow/dataset/crm/leads/query',
+        },
+      ],
+    };
+    let grown = false;
+    const { requests } = stubFetch(request => {
+      const path = request.url.replace(BASE_URL, '').split('?')[0]!;
+      if (path === '/wow/manifest') {
+        return jsonResponse(grown ? added : TEST_MANIFEST);
+      }
+      if (path === '/wow/dataset') {
+        return jsonResponse(grown ? later : TEST_DATASETS);
+      }
+      if (path.endsWith('/query')) {
+        return request.method === 'GET'
+          ? jsonResponse(TEST_DESCRIPTOR)
+          : jsonResponse({ list: [], limited: false });
+      }
+      return problem(404);
+    });
+    const tools = toolsOf({ crm: { fetcher: testFetcher() } });
+    const read = (target: Target) =>
+      tools.query.execute({ target, mode: 'list' }, { signal });
+    await read({ kind: 'snapshot', context: 'crm', name: 'customer' });
+    await read({ kind: 'dataset', context: 'crm', name: 'orders_wide' });
+    grown = true;
+    requests.length = 0;
+    expect(
+      result(await read({ kind: 'snapshot', context: 'crm', name: 'invoice' })),
+    ).toMatchObject({ ok: true });
+    expect(
+      result(await read({ kind: 'dataset', context: 'crm', name: 'leads' })),
+    ).toMatchObject({ ok: true });
+    const sentNow = requests.map(
+      request =>
+        `${request.method} ${request.url.replace(BASE_URL, '').split('?')[0]}`,
+    );
+    expect(sentNow).toContain('GET /crm/invoice/snapshot/query');
+    expect(sentNow).toContain('GET /wow/dataset/crm/leads/query');
   });
 });
 
@@ -475,5 +602,109 @@ describe('a key from outside is matched and copied only as an own key', () => {
       TypeError,
     );
     expect(sent()).toEqual([]);
+  });
+  it('holds a command body to required properties it holds as its own', async () => {
+    serve();
+    const manifest = structuredClone(TEST_MANIFEST) as Manifest & {
+      $defs: Record<string, { required: string[] }>;
+    };
+    manifest.$defs.CreateCustomer!.required = ['name', 'tier', 'toString'];
+    const tools = toolsOf({ crm: { fetcher: testFetcher(), manifest } });
+    const decision = await tools.command.precheck!(
+      {
+        command: 'crm.customer.CreateCustomer',
+        body: { name: 'Ann', tier: 'free' },
+      },
+      { signal },
+    );
+    expect(decision).toMatchObject({ allowed: false });
+    expect(String((decision as { reason?: string }).reason)).toContain(
+      'Missing required property "toString"',
+    );
+  });
+
+  it('matches a problem or violation code only against hints it holds as its own', async () => {
+    serve({
+      describe: new Response(
+        JSON.stringify({
+          status: 400,
+          title: 'Refused',
+          violations: [{ path: 'filter', code: 'constructor', message: 'm' }],
+        }),
+        {
+          status: 400,
+          headers: { 'Content-Type': 'application/problem+json' },
+        },
+      ),
+    });
+    const tools = toolsOf({
+      crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+    });
+    const violated = await tools.query.execute(
+      { target: customer, mode: 'list' },
+      { signal },
+    );
+    expect(JSON.stringify(violated)).not.toContain('native code');
+
+    serve({ describe: problem(429, 'constructor') });
+    const busy = await tools.query.execute(
+      { target: customer, mode: 'list' },
+      { signal },
+    );
+    expect(JSON.stringify(busy)).toContain('rate-limited; wait');
+    expect(JSON.stringify(busy)).not.toContain('native code');
+  });
+
+  it("keeps an own __proto__ key of a trace's commits and of a Manifest schema", async () => {
+    serve({
+      trace:
+        '{"ref":{"type":{"context":"crm","name":"customer"},"tenantId":"t","id":"1"},"commits":[{"version":1,"__proto__":{"v":1}}],"next":null}',
+    });
+    const manifest = JSON.parse(
+      JSON.stringify(TEST_MANIFEST).replace(
+        '"tier":{',
+        '"__proto__":{"type":"string"},"tier":{',
+      ),
+    ) as Manifest;
+    const tools = toolsOf({ crm: { fetcher: testFetcher(), manifest } });
+    const trace = await tools.query.execute(
+      { target: customer, mode: 'trace', aggregateId: '1' },
+      { signal },
+    );
+    expect(JSON.stringify(trace)).toContain('"__proto__":{"v":1}');
+    const schema = await tools.catalog.execute(
+      { action: 'command_schema', command: 'crm.customer.CreateCustomer' },
+      { signal },
+    );
+    expect(JSON.stringify(schema)).toContain('"__proto__":{"type":"string"}');
+  });
+
+  it("keeps an own __proto__ route parameter, and finds a required one only among the call's own", async () => {
+    serve();
+    const manifest = structuredClone(TEST_MANIFEST) as Manifest & {
+      contexts: { routes: unknown[] }[];
+    };
+    manifest.contexts[0]!.routes.push({
+      name: 'probe',
+      route: { method: 'GET', path: '/crm/probe' },
+      parameters: [
+        { name: 'toString', in: 'query', schema: {}, required: true },
+      ],
+    });
+    const tools = toolsOf({ crm: { fetcher: testFetcher(), manifest } });
+    for (const args of [
+      JSON.parse(
+        '{"context":"crm","route":"summary","pathParams":{"day":"d","__proto__":"x"}}',
+      ),
+      JSON.parse(
+        '{"context":"crm","route":"summary","pathParams":{"day":"d"},"query":{"__proto__":"x"}}',
+      ),
+      { context: 'crm', route: 'probe' },
+    ]) {
+      expect(
+        await tools.route.precheck!(args, { signal }),
+        JSON.stringify(args),
+      ).toMatchObject({ allowed: false });
+    }
   });
 });
