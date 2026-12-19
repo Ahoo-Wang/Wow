@@ -121,10 +121,8 @@ internal class PartitionRuns(
         // again once the gate is open, and closed at once.
         closeIfFenced(gate)
         if (gate.lost) {
-            // Lost while it started, to a fence or a renewal: closed, should the loss have fallen between
-            // started()'s read and its write; its timers and jobs, should they have started, stop now; the next
-            // reconcile stops the rest, as any partition whose lease was lost.
-            gate.accepting = false
+            // Lost while it started, to a fence or a renewal: its timers and jobs, should they have started, stop now;
+            // the next reconcile stops the rest, as any partition whose lease was lost.
             stopTimers(partition)
             logger.warn { "$node lost the lease of partition $partition of ${group.display} while starting it." }
             false
