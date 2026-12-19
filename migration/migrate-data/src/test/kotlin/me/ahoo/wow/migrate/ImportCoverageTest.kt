@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.EventLog
+import kotlinx.coroutines.flow.Flow
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -241,5 +246,37 @@ class ImportCoverageTest {
     private companion object {
         const val START = 1_800_000_000_000L
         const val LOOKBACK = 500L
+    }
+
+    @Test
+    fun `the check keeps no stream it read once its page is read, only the latest's keys (#9851)`() = runTest {
+        tailed()
+        // Each stream the check reads is a copy of its own, held by nothing but the check.
+        val read = mutableListOf<WeakReference<NineXStream>>()
+        val copying = object : NineXEventSource by source {
+            override fun committedSince(
+                aggregate: NineXAggregate,
+                from: Long,
+                after: NineXPosition?,
+                limit: Int,
+                until: NineXPosition?,
+            ): List<NineXStream> = source.committedSince(aggregate, from, after, limit, until)
+                .map { stream -> stream.copy().also { read += WeakReference(it) } }
+        }
+        var heldAtLookup: Int? = null
+        val counting = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                if (heldAtLookup == null) {
+                    System.gc()
+                    heldAtLookup = read.count { it.get() != null }
+                }
+                return log.read(ref, fromVersion, toVersion)
+            }
+        }
+        val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0)
+        ImportCoverage(copying, NineXExample.plan, { counting }, checkpoints, options, { printed += it })
+            .check(order).passed.assert().isTrue()
+        read.size.assert().isEqualTo(2)
+        heldAtLookup.assert().isEqualTo(0)
     }
 }

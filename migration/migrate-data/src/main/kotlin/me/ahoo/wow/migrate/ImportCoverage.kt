@@ -123,13 +123,16 @@ internal class ImportCoverage(
         ).also { report(it.render()) }
     }
 
-    /** Collects the latest stream of each non-excluded instance across every page in `[from, to]`. */
+    /**
+     * Collects the latest stream of each non-excluded instance across every page in `[from, to]`, by its keys
+     * ([LatestStream]): a page's streams, their events' bodies with them, are let go once it is read (#9851).
+     */
     private suspend fun collectLatest(
         aggregate: NineXAggregate,
         from: Long,
         to: Long,
-    ): Pair<Long, Map<NineXAggregateId, NineXStream>> {
-        val latest = LinkedHashMap<NineXAggregateId, NineXStream>()
+    ): Pair<Long, Map<NineXAggregateId, LatestStream>> {
+        val latest = LinkedHashMap<NineXAggregateId, LatestStream>()
         var streams = 0L
         var after: NineXPosition? = null
         while (true) {
@@ -139,7 +142,7 @@ internal class ImportCoverage(
             page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }.forEach { stream ->
                 val held = latest[stream.aggregateId]
                 if (held == null || stream.version >= held.version) {
-                    latest[stream.aggregateId] = stream
+                    latest[stream.aggregateId] = LatestStream(stream)
                 }
             }
             if (lastPage(read, page)) {
@@ -160,7 +163,7 @@ internal class ImportCoverage(
         aggregate: NineXAggregate,
         log: EventLog,
         from: Long,
-        latest: Collection<NineXStream>,
+        latest: Collection<LatestStream>,
     ): Set<NineXAggregateId> {
         val missing = HashSet<NineXAggregateId>()
         val batches = latest.chunked(options.pageSize)
@@ -190,7 +193,7 @@ internal class ImportCoverage(
     private suspend fun missingOf(
         aggregate: NineXAggregate,
         log: EventLog,
-        latest: List<NineXStream>,
+        latest: List<LatestStream>,
     ): List<Pair<NineXAggregateId, String>> {
         val target = plan.of(aggregate).target
         val permits = Semaphore(options.concurrency)
@@ -215,4 +218,24 @@ internal class ImportCoverage(
             }.awaitAll().filterNotNull()
         }
     }
+}
+
+/**
+ * What the coverage check keeps of an instance's latest 9.x stream ([ImportCoverage]): its keys, which the log is asked
+ * by and a `MISSING` line names, without its events.
+ */
+internal data class LatestStream(
+    val id: String,
+    val aggregateId: NineXAggregateId,
+    val commandId: String,
+    val version: Int,
+    val createTime: Long,
+) {
+    constructor(stream: NineXStream) : this(
+        stream.id,
+        stream.aggregateId,
+        stream.commandId,
+        stream.version,
+        stream.createTime,
+    )
 }
