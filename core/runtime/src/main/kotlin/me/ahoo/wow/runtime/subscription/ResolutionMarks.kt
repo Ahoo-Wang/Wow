@@ -82,6 +82,9 @@ internal class ResolutionMarks {
         return resolved.sequence > mark && (resolved.failedAt ?: Long.MAX_VALUE) >= entry.failedAt
     }
 
+    /** [resolved] for [subscription]'s worker, as [ParkStates] tells it. */
+    fun of(subscription: SubscriptionId): (AggregateRef, Long?) -> Unit = { ref, at -> resolved(subscription, ref, at) }
+
     /** Runs [read] with a mark taken before it ([begin]), ending it after. */
     inline fun <T> reading(read: (mark: Long) -> T): T {
         val mark = begin()

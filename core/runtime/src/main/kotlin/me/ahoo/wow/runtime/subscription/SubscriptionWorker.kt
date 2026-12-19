@@ -220,7 +220,7 @@ internal class SubscriptionWorker(
     )
 
     /** The aggregates parked here, and the retry or skip running on each. Guarded by the monitor. */
-    private val parking = ParkStates(parked, source::ordinalOf, checkpoint) { ref, at -> marks.resolved(subscription.id, ref, at) }
+    private val parking = ParkStates(parked, source::ordinalOf, checkpoint, marks.of(subscription.id))
 
     /** Number of retried aggregates still tracked for duplicate skipping; internal for tests (#8426). */
     internal val retriedCount: Int get() = synchronized(this) { parking.retriedCount }
