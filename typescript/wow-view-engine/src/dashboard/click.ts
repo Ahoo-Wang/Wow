@@ -59,16 +59,16 @@ export function urlPlaceholders(template: string): string[] {
 }
 
 /**
- * Whether a path, resolved from the application's root, starts with `//`:
- * `.` or `..` a value wrote (`encodeURIComponent` keeps them) can make
- * `/.//host` of it, which a router that keeps a path as it is reads as a
- * host.
+ * Whether a path the host's router takes (one starting with `/`) resolves
+ * to one starting with `//`: `.` or `..` a value wrote (`encodeURIComponent`
+ * keeps them) can make `/.//host` of it, which a router that keeps a path as
+ * it is reads as a host. A relative fill opens in a new tab, resolved
+ * against the page, and stays on its origin.
  */
 function resolvesToHost(url: string): boolean {
-  const value = url.trim();
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return false;
+  if (!url.startsWith('/')) return false;
   try {
-    return new URL(value, 'https://app.invalid/').pathname.startsWith('//');
+    return new URL(url, 'https://app.invalid/').pathname.startsWith('//');
   } catch {
     return true;
   }

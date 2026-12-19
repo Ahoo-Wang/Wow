@@ -356,6 +356,8 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       '/{{region}}//evil.example',
       '/{{a}}/{{b}}/evil.example',
       '/{{year}}/{{month}}/{{day}}',
+      // Relative: a new tab resolves it against the page, not the router.
+      '{{a}}/..//orders',
       '/{{region}}/{{city}}/orders',
       '/r?a={{a}}&b={{b}}&c={{c}}&d={{d}}&e={{e}}&f={{f}}&g={{g}}',
     ]) {

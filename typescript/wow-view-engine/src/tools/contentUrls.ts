@@ -112,7 +112,7 @@ function judge(raw: string, rule: ContentUrlRule, routed = false): UrlVerdict {
     if (head.includes(':')) {
       return { ok: false, reason: 'its first segment holds a colon' };
     }
-    return leavesApplication(url, routed)
+    return leavesApplication(url, routed, value)
       ? { ok: false, reason: 'it leaves the application' }
       : { ok: true, origin: IN_APP_ORIGIN };
   }
@@ -126,14 +126,16 @@ function judge(raw: string, rule: ContentUrlRule, routed = false): UrlVerdict {
 }
 
 /**
- * Whether a value resolved against the in-app base leaves it: another
- * origin, or — for a value a router takes — a path whose dot segments
- * resolve to `//host`, which a router that keeps the path as it is would
- * read as another host.
+ * Whether `value`, resolved against the in-app base as `url`, leaves it:
+ * another origin, or — for a value a router takes, one starting with `/` —
+ * a path whose dot segments resolve to `//host`, which a router that keeps
+ * the path as it is would read as another host. A relative value opens in
+ * a new tab, resolved against the page.
  */
-function leavesApplication(url: URL, routed: boolean): boolean {
+function leavesApplication(url: URL, routed: boolean, value: string): boolean {
   return (
-    url.origin !== IN_APP_ORIGIN || (routed && url.pathname.startsWith('//'))
+    url.origin !== IN_APP_ORIGIN ||
+    (routed && value.startsWith('/') && url.pathname.startsWith('//'))
   );
 }
 
@@ -205,7 +207,9 @@ export function inAppPathProblem(path: string): string | null {
   } catch {
     return 'it is not a path';
   }
-  return leavesApplication(url, true) ? 'it leaves the application' : null;
+  return leavesApplication(url, true, path)
+    ? 'it leaves the application'
+    : null;
 }
 
 // --- markdown ---------------------------------------------------------------
