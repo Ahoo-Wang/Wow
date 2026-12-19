@@ -462,7 +462,8 @@ src/
     lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters
     lookupOptions.ts          — Shared remote OptionSource pagination, data-field lookup, and registered `DataViewDefinition` lookup helpers delegated by `field_lookup_values`
     lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, definition lookup, and form option search
-    manageView.ts             — Fail-closed `view_manage` tool with static user confirmation, permission checks, and anti-TOCTOU snapshots
+    manageView.ts             — Fail-closed `view_manage` tool: policy checks, a confirmation that names the saved view acted on as it is stored, and an execute held to the effect it showed
+    manageViewConfirm.ts      — What a `view_manage` call does, resolved before it is confirmed: the saved views it reads through `ViewEngine.instance`, the arguments that change its effect, the pending write of the view it targets; the prompt's facts and the arguments `execute` runs with
     manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
     normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints

@@ -280,16 +280,20 @@ describe('wow-view-engine tools LLM self-correcting errors and structured warnin
     expect(String(blockedShared.hint)).toContain('do not retry');
 
     // 5. Conflict error in execute catch -> resolve_conflict hint
+    const renameTarget = await engine.saveAs(rt, {
+      title: 'Rename target',
+      scope: 'personal',
+    });
     vi.spyOn(engine, 'rename').mockRejectedValueOnce(
       new Error('revision conflict while saving'),
     );
     await manage.confirmation!(
-      { action: 'rename', instanceId: 'v-1', title: 'Renamed' },
+      { action: 'rename', instanceId: renameTarget.id, title: 'Renamed' },
       callCtx({ callId: 'c-conf' }),
     );
     clock += 10;
     const conflictErr = (await manage.execute(
-      { action: 'rename', instanceId: 'v-1', title: 'Renamed' },
+      { action: 'rename', instanceId: renameTarget.id, title: 'Renamed' },
       callCtx({ callId: 'c-conf', confirmedAt: clock }),
     )) as ToolJsonObject;
     expect(conflictErr.code).toBe('failed');

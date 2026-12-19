@@ -444,8 +444,10 @@ export async function executeManageAction(
       typeof args.conflictResolution === 'string'
         ? args.conflictResolution
         : '';
-    const pendingId = [...engine.pendingWrites().keys()][0];
-    if (!pendingId) {
+    // The write the confirmation named (`writeId`), never whichever the
+    // engine lists first.
+    const pendingId = typeof args.writeId === 'string' ? args.writeId : '';
+    if (!engine.pendingWrites().has(pendingId)) {
       return toolError('not_found', 'No pending write conflict exists.', {
         hint: 'There is no pending conflict to resolve; use action: "save" to persist normal view changes.',
       });
