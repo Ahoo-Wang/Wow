@@ -419,7 +419,7 @@ private class FederatedDatasetBffHandler(
         failure is WebClientResponseException && failure.statusCode.value() in REFUSALS -> Listing.Refused(
             status = failure.statusCode.value(),
             problem = failure.responseBodyAsByteArray.takeIf {
-                failure.headers.contentType?.isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON) == true
+                MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(failure.headers.contentType)
             },
             authenticate = failure.headers.getFirst(HttpHeaders.WWW_AUTHENTICATE),
         )
@@ -432,7 +432,7 @@ private class FederatedDatasetBffHandler(
 
     /**
      * The answer of a directory every upstream that answered refused (#9800): 403 when one forbade the caller, else 401;
-     * the first such upstream's problem relayed when it sent one, else the BFF's own; for 401 its `WWW-Authenticate`.
+     * the first such upstream's problem relayed when it sent one, else the BFF's own; its `WWW-Authenticate` when it sent one.
      * It carries no `ETag`, so nothing answers a later call from it.
      */
     private suspend fun refusal(refusals: List<Listing.Refused>): ServerResponse {
@@ -442,20 +442,18 @@ private class FederatedDatasetBffHandler(
             HttpStatus.UNAUTHORIZED.value()
         }
         val first = refusals.first { it.status == status }
-        // The BFF's own problem answers at the status its code has here, as every problem of this host does.
-        val own = first.problem?.let { null } ?: if (status == HttpStatus.FORBIDDEN.value()) {
-            statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, "Every dataset upstream forbade the caller.")
-        } else {
-            statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "No dataset upstream authenticated the caller.")
-        }
-        val body = first.problem ?: checkNotNull(own).body()
-        return ServerResponse.status(own?.status ?: status)
+        // The upstream's problem, or the BFF's own at the status its code has here, as every problem of this host is.
+        val (answered, body) = first.problem?.let { status to it } ?: ownRefusal(status).let { it.status to it.body() }
+        return ServerResponse.status(answered)
             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-            .headers { headers ->
-                first.authenticate?.takeIf { status == HttpStatus.UNAUTHORIZED.value() }
-                    ?.let { headers.set(HttpHeaders.WWW_AUTHENTICATE, it) }
-            }
+            .headers { headers -> first.authenticate?.let { headers.set(HttpHeaders.WWW_AUTHENTICATE, it) } }
             .bodyValueAndAwait(body)
+    }
+
+    private fun ownRefusal(status: Int) = if (status == HttpStatus.FORBIDDEN.value()) {
+        statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, "Every dataset upstream forbade the caller.")
+    } else {
+        statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "No dataset upstream authenticated the caller.")
     }
 
     /** What one upstream's directory call came to. */
