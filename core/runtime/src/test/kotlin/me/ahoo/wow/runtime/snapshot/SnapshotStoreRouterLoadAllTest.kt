@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.snapshot.ReadConsistency
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
@@ -29,12 +30,26 @@ class SnapshotStoreRouterLoadAllTest {
 
     private class Recording : SnapshotStore by InMemorySnapshotStore() {
         val calls = ArrayList<List<AggregateRef>>()
+        val consistencies = ArrayList<ReadConsistency>()
         private val held = InMemorySnapshotStore()
 
         suspend fun hold(snapshot: SnapshotRecord) = held.save(snapshot)
 
+        override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? {
+            consistencies += consistency
+            return held.load(ref)
+        }
+
         override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
             held.loadAll(refs).also { calls += refs.toList() }
+
+        override suspend fun loadAll(
+            refs: Collection<AggregateRef>,
+            consistency: ReadConsistency,
+        ): Map<AggregateRef, SnapshotRecord> {
+            consistencies += consistency
+            return loadAll(refs)
+        }
     }
 
     private fun snapshot(ref: AggregateRef) = SnapshotRecord(ref, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
@@ -52,5 +67,20 @@ class SnapshotStoreRouterLoadAllTest {
         router.loadAll(listOf(a, o, b, a)).keys.assert().containsExactlyInAnyOrder(a, o)
         own.calls.assert().containsExactly(listOf(a, b))
         other.calls.assert().containsExactly(listOf(o))
+    }
+
+    @Test
+    fun `consistency overloads should forward ReadConsistency to each target store`(): Unit = runBlocking {
+        val own = Recording()
+        val other = Recording()
+        val a = counter.ref("t", "a")
+        val o = order.ref("t", "o")
+        own.hold(snapshot(a))
+        other.hold(snapshot(o))
+        val router = SnapshotStoreRouter(own, mapOf(order to other))
+        router.load(o, ReadConsistency.BOUNDED_STALE)?.ref.assert().isEqualTo(o)
+        router.loadAll(listOf(a, o), ReadConsistency.BOUNDED_STALE).keys.assert().containsExactlyInAnyOrder(a, o)
+        own.consistencies.assert().containsExactly(ReadConsistency.BOUNDED_STALE)
+        other.consistencies.assert().containsExactly(ReadConsistency.BOUNDED_STALE, ReadConsistency.BOUNDED_STALE)
     }
 }

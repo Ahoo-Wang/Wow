@@ -131,6 +131,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.sink.SinkProvider` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.sink.StreamSinks` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.sink.SinkConfig` | class | `wow-spi` |
+| `me.ahoo.wow.spi.snapshot.ReadConsistency` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotFill` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotRebuildStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotTable` | class | `wow-spi` |

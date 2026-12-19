@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi
 
 import me.ahoo.wow.api.annotation.WowSpi
+import kotlin.time.Duration
 
 /**
  * A store is up but already runs as much as it takes, and did not admit this call: a query store's bulkhead, a
@@ -22,9 +23,22 @@ import me.ahoo.wow.api.annotation.WowSpi
  * right away: a subscription throttles its partition and retries the entry within its backpressure budget, without
  * pausing the partition.
  *
+ * When the server advises how long to wait before retrying, [retryAfter] carries that hint so subscriptions and HTTP
+ * responses honor it as `Retry-After`; null when the backend supplies no hint.
+ *
  * It is a [StorageUnavailableException] for every other caller: the store cannot take the call now, so a command or a
  * route answers `wow.storage.unavailable` with `Retry-After`. A backend throws it with the driver's exception as
  * [cause]; a bound on the store's load throws it as the cause of the error it answers with (`wow.query.busy`, say).
  */
 @WowSpi
-class StorageBusyException(message: String, cause: Throwable? = null) : StorageUnavailableException(message, cause)
+class StorageBusyException @JvmOverloads constructor(
+    message: String,
+    cause: Throwable? = null,
+    val retryAfter: Duration? = null,
+) : StorageUnavailableException(message, cause) {
+    init {
+        require(retryAfter == null || !retryAfter.isNegative()) {
+            "A retry-after wait is never negative: $retryAfter."
+        }
+    }
+}

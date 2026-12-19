@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.SnapshotLoadSkippedException
+import me.ahoo.wow.spi.snapshot.ReadConsistency
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 
@@ -35,9 +36,17 @@ internal class SkippingSnapshots(private val store: SnapshotStore, private val a
     SnapshotStore by store {
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = gated { store.load(ref) }
 
+    override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? =
+        gated { store.load(ref, consistency) }
+
     /** [refs] loaded as [load] gates one: skipped, or called and its outcome recorded, once for the call. */
     override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
         gated { store.loadAll(refs) }
+
+    override suspend fun loadAll(
+        refs: Collection<AggregateRef>,
+        consistency: ReadConsistency,
+    ): Map<AggregateRef, SnapshotRecord> = gated { store.loadAll(refs, consistency) }
 
     // The skip and the three rethrows of what the call met, each recorded as [load] always did.
     @Suppress("ThrowsCount")
