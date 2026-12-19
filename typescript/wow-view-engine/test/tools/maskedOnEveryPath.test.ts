@@ -19,7 +19,19 @@
 
 import { describe, expect, it } from 'vitest';
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type { FieldDefinition } from '../../src/index.js';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  type FieldDefinition,
+} from '../../src/index.js';
+import type { AnalysisViewRuntime } from '../../src/runtime/index.js';
+import { memorySource } from '../../src/testing/index.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+} from '../../src/tools/index.js';
+import { waitForRuntimeQuery } from '../../src/tools/wait.js';
+import { analysisConfig, ordersDefinition } from '../fixtures.js';
 import { stableFingerprint } from '../../src/tool-registry/security.js';
 import {
   REDACTED_VALUE,
@@ -113,5 +125,96 @@ describe('an own __proto__ key travels as an ordinary key', () => {
     const other = JSON.parse('{"__proto__": {"a": 2}, "b": 2}') as unknown;
     expect(stableFingerprint(value)).not.toBe(stableFingerprint(other));
     expect(stableFingerprint(value)).toBe('{"__proto__":{"a":1},"b":2}');
+  });
+});
+
+describe('chart insights never show a sensitive field', () => {
+  const definition = (sensitive: boolean) => {
+    const base = ordersDefinition();
+    return {
+      ...base,
+      fields: base.fields.map(field =>
+        field.name === 'warehouse' && sensitive
+          ? {
+              ...field,
+              sensitivity: { level: 'confidential', comparable: false },
+            }
+          : field,
+      ),
+    };
+  };
+
+  async function inspect(sensitive: boolean) {
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: {
+            ...definition(sensitive),
+            views: [
+              {
+                id: 'byWh',
+                title: 'By warehouse',
+                config: analysisConfig({ layout: 'chart' }),
+              },
+            ],
+          },
+          source: memorySource([
+            { id: 'o1', warehouse: 'SECRET-SITE', status: 'NEW', amount: 1 },
+            { id: 'o2', warehouse: 'SECRET-SITE', status: 'NEW', amount: 2 },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:byWh',
+    )) as AnalysisViewRuntime;
+    await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+      signal: new AbortController().signal,
+    });
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const tools = createViewEngineTools({ registry, profile: 'full' });
+    const viewInspect = tools.find(t => t.name === 'view_inspect')!;
+    const explore = tools.find(t => t.name === 'view_explore')!;
+    const ctx = { signal: new AbortController().signal };
+    const inspected = (await viewInspect.execute(
+      { targetId: 'ana', include: ['insights', 'data'] },
+      ctx,
+    )) as ToolJsonObject;
+    const adHoc = (await explore.execute(
+      {
+        targetId: 'ana',
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          config: analysisConfig({
+            layout: 'chart',
+          }) as unknown as ToolJsonObject,
+          showInWorkbench: false,
+        },
+      },
+      ctx,
+    )) as ToolJsonObject;
+    return { inspected, adHoc };
+  }
+
+  it('withholds the insights of a chart grouped by a sensitive field', async () => {
+    const { inspected, adHoc } = await inspect(true);
+    expect(JSON.stringify(inspected)).not.toContain('SECRET-SITE');
+    expect(JSON.stringify(adHoc)).not.toContain('SECRET-SITE');
+    expect(JSON.stringify(adHoc.insights)).toContain('withheld');
+  });
+
+  it('still shows the insights of a chart over no sensitive field', async () => {
+    const { adHoc } = await inspect(false);
+    expect(JSON.stringify(adHoc.insights)).not.toContain('withheld');
   });
 });

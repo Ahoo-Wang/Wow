@@ -17,8 +17,10 @@ import type {
   ChartData,
   HeatmapData,
 } from '../analysis/index.js';
+import type { AnalysisViewConfig, FieldDefinition } from '../model/index.js';
 import { stageValue } from '../analysis/funnel.js';
 import { stepValue } from '../analysis/waterfall.js';
+import { isSensitiveFieldDefinition } from './redact.js';
 import { toToolJson, toToolJsonObject } from './text.js';
 
 const MAX_ITEMS = 10;
@@ -260,4 +262,32 @@ export function extractChartInsights(
           .slice(0, MAX_ITEMS),
       });
   }
+}
+
+/**
+ * The insights a tool may show of an analysis's chart: none, only that they
+ * are withheld, where a group or metric of the chart is over a sensitive
+ * field (`fieldsByAlias`), since categories, series and values would show
+ * it.
+ */
+export function chartInsightsShown(
+  chart: ChartData | undefined,
+  config: AnalysisViewConfig,
+  fieldsByAlias: ReadonlyMap<string, FieldDefinition>,
+): ToolJsonObject | undefined {
+  if (!chart) return undefined;
+  const aliases = [
+    ...config.groups.map(group => group.alias),
+    ...config.metrics.map(metric => metric.alias),
+  ];
+  const sensitive = aliases.some(alias =>
+    isSensitiveFieldDefinition(fieldsByAlias.get(alias), alias),
+  );
+  return sensitive
+    ? toToolJsonObject({
+        type: chart.type,
+        withheld:
+          'The chart shows a sensitive field, so its insights are not shown.',
+      })
+    : extractChartInsights(chart);
 }

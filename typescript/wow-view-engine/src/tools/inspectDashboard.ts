@@ -12,19 +12,14 @@
  */
 
 import {
-  AggregationExpressionType,
   type ToolJsonObject,
   type ToolJsonValue,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   boardWidth,
   filterTypeOf,
-  type AnalysisDerivedExpression,
-  type AnalysisExpression,
-  type AnalysisMetric,
   type AnalysisViewConfig,
   type DataViewConfig,
-  type FieldDefinition,
   type TextResolver,
 } from '../model/index.js';
 import { stageValue } from '../analysis/funnel.js';
@@ -36,6 +31,7 @@ import type {
   ViewInspectBase,
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
+import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import {
   isSensitiveFieldDefinition,
   REDACTED_VALUE,
@@ -71,60 +67,6 @@ export interface BuildDashboardInspectOptions {
   ) => ToolJsonObject;
 }
 
-function collectMetricFields(
-  expr: AnalysisExpression | AnalysisDerivedExpression | undefined,
-  out: string[],
-): void {
-  if (!expr) return;
-  if (expr.type === AggregationExpressionType.FIELD) {
-    out.push(expr.field);
-  } else if (expr.type === AggregationExpressionType.DATE_DIFF) {
-    out.push(expr.from, expr.to);
-  } else if (expr.type === AggregationExpressionType.BINARY) {
-    collectMetricFields(expr.left, out);
-    collectMetricFields(expr.right, out);
-  }
-}
-
-function metricSourceFields(metric: AnalysisMetric): readonly string[] {
-  if ('field' in metric && typeof metric.field === 'string') {
-    return [metric.field];
-  }
-  if ('expression' in metric) {
-    const out: string[] = [];
-    collectMetricFields(metric.expression, out);
-    return out;
-  }
-  return [];
-}
-
-function buildAnalysisAliasFieldMap(
-  fields: readonly FieldDefinition[],
-  draft: AnalysisViewConfig,
-): ReadonlyMap<string, FieldDefinition> {
-  const byName = new Map<string, FieldDefinition>(
-    fields.map(field => [field.name, field]),
-  );
-  for (const group of draft.groups) {
-    if ('field' in group && typeof group.field === 'string') {
-      const def = byName.get(group.field);
-      if (def) byName.set(group.alias, def);
-    }
-  }
-  for (const metric of draft.metrics) {
-    const sources = metricSourceFields(metric);
-    const sensitiveSource = sources.find(src =>
-      isSensitiveFieldDefinition(byName.get(src), src),
-    );
-    const chosen = sensitiveSource ?? sources[0];
-    if (chosen) {
-      const def = byName.get(chosen);
-      if (def) byName.set(metric.alias, def);
-    }
-  }
-  return byName;
-}
-
 function summarizeLoadedPanel(
   childRuntime: ViewRuntime<DataViewConfig>,
 ): ToolJsonObject | undefined {
@@ -135,7 +77,11 @@ function summarizeLoadedPanel(
   if (childSnap.result.data.kind === 'analysis') {
     const view = childSnap.result.data.view;
     const draft = childSnap.draft as AnalysisViewConfig;
-    const fieldsByAlias = buildAnalysisAliasFieldMap(fields, draft);
+    // The rows are the applied question's: masked by its aliases.
+    const fieldsByAlias = buildAnalysisExportFieldMaps(
+      fields,
+      childSnap.applied as AnalysisViewConfig,
+    ).redactionMap;
     const chart = view.chart;
     const totals = view.totals
       ? redactRecordCells(view.totals, fieldsByAlias)

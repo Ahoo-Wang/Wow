@@ -125,7 +125,13 @@ function metricSourceFields(metric: AnalysisMetric): readonly string[] {
   return fields;
 }
 
-function buildAnalysisExportFieldMaps(
+/**
+ * The one map from an analysis's aliases (and field paths) to the field a
+ * tool masks or formats them by: a group or metric over a sensitive field,
+ * a derived metric over a sensitive one, is that field. Every tool output
+ * of analysis rows, totals and insights reads it.
+ */
+export function buildAnalysisExportFieldMaps(
   defFields: readonly FieldDefinition[],
   config: AnalysisViewConfig,
   reachable?: ReadonlyMap<string, FieldDefinition>,

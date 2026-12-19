@@ -16,7 +16,8 @@ import type { DataViewConfig, TextResolver } from '../model/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
-import { extractChartInsights } from './insights.js';
+import { buildAnalysisExportFieldMaps } from './exploreExport.js';
+import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import {
   buildAdHocValidationError,
@@ -161,8 +162,14 @@ export async function handleOpenAdHoc(
       displayedInWorkbench: false,
       queryStatus: settled.query.status,
       rowCount: data ? data.view.rows.length : 0,
-      ...(data?.kind === 'analysis'
-        ? { insights: extractChartInsights(data.view.chart) }
+      ...(data?.kind === 'analysis' && config.kind === 'analysis'
+        ? {
+            insights: chartInsightsShown(
+              data.view.chart,
+              config,
+              buildAnalysisExportFieldMaps(def.fields, config).redactionMap,
+            ),
+          }
         : {}),
       ...labelFields,
     });
