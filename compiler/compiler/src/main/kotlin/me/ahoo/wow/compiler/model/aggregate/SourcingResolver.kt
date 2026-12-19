@@ -243,7 +243,10 @@ internal object SourcingResolver {
         }
     }
 
-    /** Whether [function] returns the new [state] (reading through type aliases), refusing a nullable return. */
+    /**
+     * Whether [function] returns the new [state], or a subclass of it (reading through type aliases), refusing a nullable
+     * return and a return of a supertype of the state.
+     */
     private fun returnsState(
         function: KSFunctionDeclaration,
         name: String,
@@ -251,7 +254,21 @@ internal object SourcingResolver {
         problems: MutableList<String>,
     ): Boolean {
         val returnType = function.returnType!!.resolveExpanded()
-        if (returnType.declaration.qualifiedName?.asString() != state.qualifiedName?.asString()) {
+        val returned = returnType.makeNotNullable()
+        val stateType = state.asStarProjectedType()
+        val qualified = returned.declaration.qualifiedName?.asString()
+        // The state, or a subclass of it: the new state. `Nothing`, which every type takes, returns none.
+        val newState = qualified == state.qualifiedName?.asString() ||
+            qualified != NOTHING && stateType.isAssignableFrom(returned)
+        if (!newState) {
+            // A supertype of the state could hold the new state, but the kernel calls the function as an in-place
+            // change and drops what it returns (#9843): refused. Any other return (a Boolean of items.add) is dropped.
+            if (returned.isAssignableFrom(stateType)) {
+                problems += "sourcing function $name returns ${function.returnType!!.resolve().renderInFull()}, a " +
+                    "supertype of the state ${state.simpleName.asString()}, which the kernel would not keep: a sourcing " +
+                    "function returns the new ${state.simpleName.asString()}, or changes the state in place and returns " +
+                    "Unit"
+            }
             return false
         }
         if (returnType.isMarkedNullable) {
@@ -316,4 +333,6 @@ internal object SourcingResolver {
             commit = commit,
             description = Descriptions.of(event, problems),
         )
+
+    private const val NOTHING = "kotlin.Nothing"
 }
