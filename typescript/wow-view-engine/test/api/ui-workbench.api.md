@@ -4494,7 +4494,6 @@ interface FormOptionSearchResult {
 
 // @public
 interface FormPrefillOptions {
-    // (undocumented)
     readonly overwriteDirty?: boolean;
     // (undocumented)
     readonly signal?: AbortSignal;

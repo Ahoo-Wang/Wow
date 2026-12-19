@@ -1943,7 +1943,6 @@ export interface FormOptionSearchResult {
 
 // @public
 export interface FormPrefillOptions {
-    // (undocumented)
     readonly overwriteDirty?: boolean;
     // (undocumented)
     readonly signal?: AbortSignal;

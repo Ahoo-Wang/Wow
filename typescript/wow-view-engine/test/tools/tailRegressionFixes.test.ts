@@ -1094,7 +1094,7 @@ describe('#9664 #3 & #5: form_prefill label filtering & null enum clear, form_in
     expect(warnings.some(w => w.includes('Rejected'))).toBe(true);
     expect(warnings.some(w => w.includes('Skipped'))).toBe(true);
     expect(String(res.hint)).toContain('form_inspect');
-    expect(String(res.hint)).toContain('overwriteDirty: true');
+    expect(String(res.hint)).toContain('ask the user to change it in the form');
 
     // 2. When only labels for non-accepted fields are passed alongside an accepted value, labels is omitted
     const res2 = (await prefill.execute(

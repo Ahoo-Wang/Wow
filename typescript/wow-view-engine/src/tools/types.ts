@@ -380,6 +380,10 @@ export interface FormPrefillPatch {
 
 /** Options controlling `form_prefill` behavior. */
 export interface FormPrefillOptions {
+  /**
+   * Whether the handle may change a field the user edited. `form_prefill`
+   * always passes `false`: a field in `dirtyFields` is never changed by it.
+   */
   readonly overwriteDirty?: boolean;
   readonly validate?: boolean;
   readonly signal?: AbortSignal;
