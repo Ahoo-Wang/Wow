@@ -26,6 +26,7 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.manifest.RetryManifest
 import kotlin.time.Duration
 
@@ -132,7 +133,7 @@ internal object RetryResolver {
     }
 
     private fun KSClassDeclaration.superclass(): KSClassDeclaration? = superTypes
-        .map { it.resolve().declaration }
+        .map { it.resolveExpanded().declaration }
         .filterIsInstance<KSClassDeclaration>()
         .firstOrNull { it.classKind == ClassKind.CLASS }
 
