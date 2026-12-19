@@ -59,3 +59,14 @@ internal sealed interface LaneItem {
     /** A skip of the parking at [failedAt] ([ParkedSkipRun]), or of whichever is there when null. */
     class Skip(override val result: CompletableDeferred<Boolean>, val failedAt: Long? = null) : Action
 }
+
+/**
+ * Answers this retry or skip as stopped here, [RetryOutcome.NOT_HERE] or false, as [SubscriptionWorker.retry] and
+ * [SubscriptionWorker.skip] promise when a stop ends it queued (#9783).
+ */
+internal fun LaneItem.Action.answerStopped() {
+    when (this) {
+        is LaneItem.Retry -> result.complete(RetryOutcome.NOT_HERE)
+        is LaneItem.Skip -> result.complete(false)
+    }
+}

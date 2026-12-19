@@ -147,7 +147,11 @@ class SubscriptionRuntime internal constructor(
     )
 
     private val lifecycle = Mutex()
-    private val retries = ParkedRetries(shown, ledger, options.parked, clock, notifier)
+
+    /** The parkings this runtime's workers resolve while a ledger read that may park one in memory is open (#9781). */
+    private val marks = ResolutionMarks()
+
+    private val retries = ParkedRetries(shown, ledger, options.parked, clock, notifier, marks)
     private val subscriptions = LinkedHashMap<String, Subscription>()
 
     /** The registered subscriptions by name, read by waits from any thread. */
@@ -491,15 +495,22 @@ class SubscriptionRuntime internal constructor(
     suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
 
     /**
-     * Tells the worker running [entry]'s subscription and partition here, if any, that [entry] is parked in the ledger
-     * (#7456), so later live entries of [entry]'s aggregate are held back until it is retried or skipped.
+     * Reads [ref]'s standing entry under [subscription] from the ledger, after a writer parked it, and tells the worker
+     * running its partition here, if any, to hold [ref]'s later live entries back (#7456), fenced by the read
+     * (#9781), so a parking this node's worker resolved since, or before the read found nothing, is never parked in its
+     * memory again.
      *
-     * @return true when this node runs that worker, false when another node holds the partition.
+     * @return the entry read, null when the parking was resolved meanwhile; and whether another node runs that
+     * worker, which is then to be told (#8940).
      */
-    internal fun parkedExternally(entry: ParkedAggregate): Boolean {
-        val worker = running?.workers?.get(entry.subscription.name to entry.partition) ?: return false
-        worker.parkedExternally(entry)
-        return true
+    internal suspend fun parkedStanding(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+    ): Pair<ParkedAggregate?, Boolean> = marks.reading { mark ->
+        val stored = ledger.parked(subscription, ref) ?: return@reading null to false
+        val worker = running?.workers?.get(stored.subscription.name to stored.partition)
+        worker?.parkedExternally(stored, mark)
+        stored to (worker == null)
     }
 
     /**
@@ -509,8 +520,10 @@ class SubscriptionRuntime internal constructor(
      */
     internal suspend fun parkedExternally(subscription: SubscriptionId, partition: Int, ref: AggregateRef) {
         val worker = running?.workers?.get(subscription.name to partition) ?: return
-        val entry = ledger.parked(subscription, ref) ?: return
-        worker.parkedExternally(entry)
+        marks.reading { mark ->
+            val entry = ledger.parked(subscription, ref) ?: return
+            worker.parkedExternally(entry, mark)
+        }
     }
 
     /** Waits for an active retry of [ref] in [subscription]'s [partition] here, if any, before an external park writes. */
@@ -620,6 +633,7 @@ class SubscriptionRuntime internal constructor(
             fatals = fatals,
             saveSoon = { run.saveRequests.trySend(Unit) },
             leaderEpoch = start.leaderEpoch,
+            marks = marks,
         ).also {
             part.workers += it
             run.workers[subscription.name to partition] = it

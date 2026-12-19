@@ -24,7 +24,10 @@ import java.util.PriorityQueue
  *
  * - **parked** from an ordinal ([EntrySource.ordinalOf]): its entries from there on are skipped until the parking is
  *   resolved;
- * - **retrying**: a retry handles the parked entries in the aggregate's lane, and its new entries queue behind it;
+ * - **retrying**: a retry handles the parked entries in the aggregate's lane, and its new entries queue behind it,
+ *   each holding its window slot: the watermark stops at the first of them until the retry ends, so a slow retry stalls
+ *   the partition once `maxInFlight` entries wait behind it, as a slow live entry does ([DEFAULT_HANDLER_TIMEOUT],
+ *   #9782);
  * - **skipping**: a skip resolves the ledger entry; the entries the parking skips stay skipped meanwhile, and a retry
  *   asked for meanwhile starts nothing, so what the skip discards is never handled.
  *
@@ -42,6 +45,11 @@ internal class ParkStates(
     parked: Map<AggregateRef, ParkedAggregate>,
     ordinalOf: (ParkedAggregate) -> Long,
     watermark: Long = 0L,
+    /**
+     * Told of each aggregate whose parking is resolved here, with that parking as this worker resolved it in the ledger
+     * (null when unknown), under the worker's monitor ([ResolutionMarks]).
+     */
+    private val resolvedHere: (AggregateRef, ParkedAggregate?) -> Unit = { _, _ -> },
 ) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
@@ -125,7 +133,7 @@ internal class ParkStates(
     }
 
     /** Clears [held]'s aggregate, only while its state is still the one read. */
-    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state)
+    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state).also { if (it) resolvedHere(held.ref, null) }
 
     /**
      * Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry already handled: a resolved retry, or an
@@ -285,9 +293,10 @@ internal class ParkStates(
         }
     }
 
-    /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it. */
-    fun resolved(ref: AggregateRef) {
+    /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it, [parking] when known. */
+    fun resolved(ref: AggregateRef, parking: ParkedAggregate? = null) {
         states.remove(ref)
+        resolvedHere(ref, parking)
     }
 
     /**
@@ -306,9 +315,14 @@ internal class ParkStates(
      * Ends the skip of [ref] ([skipping]): the aggregate is no longer parked when its ledger entry was [resolved], and
      * is parked as it was when the ledger write failed. Only one skip of it runs at a time, so the skip is this one.
      */
-    fun skipped(ref: AggregateRef, resolved: Boolean) {
+    fun skipped(ref: AggregateRef, resolved: Boolean, parking: ParkedAggregate? = null) {
         val parked = (states[ref] as? State.Skipping ?: return).parked
-        if (resolved || parked == null) states.remove(ref) else states[ref] = parked
+        if (resolved || parked == null) {
+            states.remove(ref)
+            resolvedHere(ref, parking)
+        } else {
+            states[ref] = parked
+        }
     }
 
     private class Retried(val ref: AggregateRef, val ordinal: Long, val sequence: Long)

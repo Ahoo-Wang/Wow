@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 
 /**
  * The skips of parked aggregates in their lanes for a [SubscriptionWorker] of [subscription] in [partition]
@@ -39,8 +40,9 @@ internal class ParkedSkipRun(
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of skip; the aggregate stays parked.
     internal suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
         var resolved = false
+        var removed: ParkedAggregate? = null
         val outcome = try {
-            val removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
+            removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
             // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked.
             resolved = removed != null || ledger.parked(subscription.id, ref) == null
             Result.success(removed != null)
@@ -48,9 +50,15 @@ internal class ParkedSkipRun(
             Result.failure(failure)
         } finally {
             // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
-            synchronized(lock) { parking.skipped(ref, resolved) }
+            synchronized(lock) { parking.skipped(ref, resolved, removed) }
         }
-        outcome.fold({ item.result.complete(it) }, { item.result.completeExceptionally(it) })
-        (outcome.exceptionOrNull() as? CancellationException)?.let { throw it }
+        val cancelled = outcome.exceptionOrNull() as? CancellationException
+        when {
+            // The lane was cancelled by a stop: the skip answers as stopped here, so its caller leaves the request
+            // for the partition's next owner (#9783).
+            cancelled != null -> item.result.complete(false)
+            else -> outcome.fold({ item.result.complete(it) }, { item.result.completeExceptionally(it) })
+        }
+        cancelled?.let { throw it }
     }
 }

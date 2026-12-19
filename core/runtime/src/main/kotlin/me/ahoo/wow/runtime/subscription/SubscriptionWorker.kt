@@ -127,6 +127,8 @@ internal class SubscriptionWorker(
     private val saveSoon: () -> Unit = {},
     /** The broker leader epoch persisted with [checkpoint], or null when none was recorded. */
     leaderEpoch: Int? = null,
+    /** The runtime's marks of the parkings its workers resolve while a ledger read is open (#9781). */
+    internal val marks: ResolutionMarks = ResolutionMarks(),
 ) {
     private val permits = Semaphore(options.maxInFlight)
 
@@ -218,7 +220,7 @@ internal class SubscriptionWorker(
     )
 
     /** The aggregates parked here, and the retry or skip running on each. Guarded by the monitor. */
-    private val parking = ParkStates(parked, source::ordinalOf, checkpoint)
+    private val parking = ParkStates(parked, source::ordinalOf, checkpoint, marks.of(subscription.id))
 
     /** Number of retried aggregates still tracked for duplicate skipping; internal for tests (#8426). */
     internal val retriedCount: Int get() = synchronized(this) { parking.retriedCount }
@@ -764,13 +766,19 @@ internal class SubscriptionWorker(
 
     /**
      * Records an [entry] already parked in the ledger by another path (a cross-context rejection receipt, #7456), so
-     * later live entries of [entry]'s aggregate are held back until it is retried or skipped.
+     * later live entries of [entry]'s aggregate are held back until it is retried or skipped. [entry], which a ledger
+     * read under [mark] gave ([ResolutionMarks.begin]), is dropped when this worker resolved that parking, or a later
+     * one, since the read: the ledger no longer holds the parking the read found, and holding the aggregate back by it
+     * would complete its later entries unhandled (#9781).
      */
-    internal fun parkedExternally(entry: ParkedAggregate) {
+    internal fun parkedExternally(entry: ParkedAggregate, mark: Long) {
         if (source.ofAnotherIncarnation(entry)) {
             return
         }
-        synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
+        synchronized(this) {
+            if (marks.resolvedSince(entry, mark)) return
+            parking.park(entry.ref, source.ordinalOf(entry), entry)
+        }
     }
 
     /** The active retry of [ref] here, or null: an external park waits for it before it writes the ledger (#7456). */
@@ -947,8 +955,10 @@ internal class SubscriptionWorker(
     }
 
     /**
-     * Fails the retries and skips still queued: their lanes were cancelled by a stop. The observation a run started
-     * for an entry still queued, which it did not finish, ends with the stop's cancellation, as the run's own do.
+     * Answers the retries and skips still queued as stopped here, a retry [RetryOutcome.NOT_HERE] and a skip false, as
+     * [retry] and [skip] promise: their lanes were cancelled by a stop, and the caller ([me.ahoo.wow.runtime.node.ParkedOps]) leaves the request
+     * for the partition's next owner (#9783). The observation a run started for an entry still queued, which it did
+     * not finish, ends with the stop's cancellation, as the run's own do.
      */
     fun abandon() {
         val cleared = synchronized(this) {
@@ -958,7 +968,7 @@ internal class SubscriptionWorker(
         }
         cleared.forEach {
             when (it) {
-                is LaneItem.Action -> it.result.cancel(CancellationException(STOPPED))
+                is LaneItem.Action -> it.answerStopped()
                 is LaneItem.Live -> it.observation?.abandoned()
             }
         }

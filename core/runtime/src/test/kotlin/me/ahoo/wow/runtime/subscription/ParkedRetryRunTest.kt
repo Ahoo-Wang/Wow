@@ -13,12 +13,12 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
@@ -71,8 +71,17 @@ class ParkedRetryRunTest {
         }
     }
 
+    /** When set, `x`'s version 1 completes it on entering its handler and waits there until cancelled. */
+    private var holdingOne: CompletableDeferred<Unit>? = null
+
     /** A subscription of [filter] that fails `x`'s version 2 while [failing]. */
     private fun subscription(filter: SubscriptionFilter) = Subscription(NAME, filter) { entry ->
+        if (entry.ref.id == "x" && entry.version == 1) {
+            holdingOne?.let {
+                it.complete(Unit)
+                awaitCancellation()
+            }
+        }
         if (entry.ref.id == "x" && entry.version == 2 && failing.get()) error("x-2 is broken")
         handled.record(entry)
     }
@@ -182,7 +191,7 @@ class ParkedRetryRunTest {
         }
 
     @Test
-    fun `a retry a stop cancels answers cancelled and leaves the aggregate parked`(): Unit = runBlocking {
+    fun `#9783 a retry a stop cancels answers not here and leaves the aggregate parked`(): Unit = runBlocking {
         val runtime = runtime()
         parkedFromTwo(runtime)
         val entered = CompletableDeferred<Unit>()
@@ -199,9 +208,31 @@ class ParkedRetryRunTest {
         entered.await()
         runtime.stop()
 
-        retrying.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        // As retry promises when the partition stops here: its caller leaves the request for the next owner.
+        retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.NOT_HERE)
         inner.parked(ID, cart("x")).assert().isNotNull()
         handled.versionsOf("x").assert().containsExactly(1)
+    }
+
+    @Test
+    fun `#9783 a retry queued behind a running entry when the partition stops answers not here`(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        holdingOne = entered
+        val runtime = runtime()
+        appender.append("x")
+        runtime.start(setOf(0, 1))
+        entered.await()
+        // Parked by another writer while x's lane runs x1: the retry queues in that lane, behind x1.
+        val partition = Partitioner.partitionOf(cart("x"), log.partitions)
+        inner.park(ParkedAggregate(ID, cart("x"), partition, 1, "parked elsewhere", 1)).assert().isTrue()
+        runtime.parkedExternally(ID, partition, cart("x"))
+        val retrying = async { runCatching { runtime.retry(NAME, cart("x")) } }
+        delay(200)
+        retrying.isCompleted.assert().isFalse()
+        runtime.stop()
+
+        retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.NOT_HERE)
+        inner.parked(ID, cart("x")).assert().isNotNull()
     }
 
     @Test

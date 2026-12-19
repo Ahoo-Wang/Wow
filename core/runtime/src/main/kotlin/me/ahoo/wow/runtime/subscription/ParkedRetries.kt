@@ -74,6 +74,8 @@ internal class ParkedRetries(
     private val options: ParkedRetryOptions,
     private val clock: Clock,
     private val notifier: ParkedNotifier,
+    /** The runtime's marks of the parkings its workers resolve while a page is read (#9781). */
+    private val marks: ResolutionMarks = ResolutionMarks(),
 ) {
     private val running: MutableSet<Pair<SubscriptionId, AggregateRef>> = ConcurrentHashMap.newKeySet()
 
@@ -98,18 +100,24 @@ internal class ParkedRetries(
             val now = clock.millis()
             var after: DueCursor? = null
             do {
-                val page = ledger.due(subscription, partitions, now, after)
-                val (run, rest) = page.partition { runsNow(it, now) }
-                if (run.isNotEmpty()) {
-                    run.zip(workersOf(run)).forEach { (entry, worker) -> worker?.let { dispatch(scope, it, entry) } }
-                }
-                val unscheduled = rest.filter { it.nextAttemptAt == null && it.subscription to it.ref !in running }
-                if (unscheduled.isNotEmpty()) {
-                    unscheduled.zip(workersOf(unscheduled)).forEach { (entry, worker) ->
-                        worker?.parkedExternally(entry)
+                // A park the page gives is dropped where the worker resolved the aggregate since the read (#9781).
+                val page = marks.reading { mark ->
+                    val page = ledger.due(subscription, partitions, now, after)
+                    val (run, rest) = page.partition { runsNow(it, now) }
+                    if (run.isNotEmpty()) {
+                        run.zip(workersOf(run)).forEach { (entry, worker) ->
+                            worker?.let { dispatch(scope, it, entry) }
+                        }
                     }
+                    val unscheduled = rest.filter { it.nextAttemptAt == null && it.subscription to it.ref !in running }
+                    if (unscheduled.isNotEmpty()) {
+                        unscheduled.zip(workersOf(unscheduled)).forEach { (entry, worker) ->
+                            worker?.parkedExternally(entry, mark)
+                        }
+                    }
+                    rest.forEach { schedule(it) }
+                    page
                 }
-                rest.forEach { schedule(it) }
                 after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
         }
