@@ -456,8 +456,9 @@ internal class AggregateAnalyzer(
             return null
         }
         return dependencies.getOrPut(if (dependencyName == null) rendered else "$rendered@$dependencyName") {
-            val simple = type.declaration.simpleName.asString().withFirst(Char::lowercaseChar) +
-                dependencyName?.let(::identifierSuffix).orEmpty()
+            // Named as written, an alias's own name included: the generated factory's parameters are called by name.
+            val written = parameter.type.resolve().declaration.simpleName.asString()
+            val simple = written.withFirst(Char::lowercaseChar) + dependencyName?.let(::identifierSuffix).orEmpty()
             // Neither another parameter's name nor one the generated factory binds itself (ModelSource): the name it
             // has always taken when that is free (its class's, else suffixed with the count), else the next free one.
             val taken = dependencies.values.mapTo(HashSet()) { it.name } + FACTORY_NAMES

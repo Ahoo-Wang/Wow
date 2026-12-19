@@ -73,11 +73,14 @@ internal class AnnotationArguments(private val type: KClass<out Annotation>, pri
 
     fun strings(name: String): List<String> = (value(name) as List<*>).map { it as String }
 
-    /** The class the argument [name] holds. */
-    fun type(name: String): KSType = value(name) as KSType
+    /**
+     * The class the argument [name] holds: a class literal written through a type alias (`Opened::class` for
+     * `typealias Opened = CartOpened`) is the class it names ([expandedInFull]), as Kotlin compiles it.
+     */
+    fun type(name: String): KSType = (value(name) as KSType).expandedInFull()
 
-    /** The classes the argument [name] lists. */
-    fun types(name: String): List<KSType> = (value(name) as List<*>).map { it as KSType }
+    /** The classes the argument [name] lists, each read as [type] reads one. */
+    fun types(name: String): List<KSType> = (value(name) as List<*>).map { (it as KSType).expandedInFull() }
 
     /**
      * The name of the enum entry the argument [name] holds: KSP gives an entry as its declaration, or its type; the

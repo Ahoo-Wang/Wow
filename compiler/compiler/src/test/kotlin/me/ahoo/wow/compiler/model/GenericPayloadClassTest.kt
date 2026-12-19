@@ -275,7 +275,10 @@ class GenericPayloadClassTest {
             ),
         )
 
-        /** A generic class named through a type alias: refused as any alias is, a class being what is bound. */
+        /**
+         * A generic class named through a type alias: an aggregate's, refused as the class it names is (#9842); a
+         * handler's, still by the alias's name (#9844).
+         */
         private fun aliasRows(): List<Row> = listOf(
             refused(
                 "a sourcing function taking an alias of the generic event",

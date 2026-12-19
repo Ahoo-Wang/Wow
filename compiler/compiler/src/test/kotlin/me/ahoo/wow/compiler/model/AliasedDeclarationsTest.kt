@@ -62,7 +62,7 @@ class AliasedDeclarationsTest {
         val exit = if (row.errors.isEmpty()) KotlinCompilation.ExitCode.OK else KotlinCompilation.ExitCode.COMPILATION_ERROR
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(exit)
         val generated = compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" && "ksp" in it.invariantSeparatorsPath }
+            .filter { it.isFile && it.extension in setOf("kt", "json") && "ksp" in it.invariantSeparatorsPath }
             .joinToString("\n") { it.readText() }
         row.generates.forEach { generated.assert().withFailMessage { generated }.contains(it) }
         row.omits.forEach { generated.assert().withFailMessage { generated }.doesNotContain(it) }
@@ -78,6 +78,7 @@ class AliasedDeclarationsTest {
             import me.ahoo.wow.api.annotation.CreateAggregate
             import me.ahoo.wow.api.annotation.DependencyName
             import me.ahoo.wow.api.annotation.OccurredAt
+            import me.ahoo.wow.api.annotation.OnCommand
             import me.ahoo.wow.api.annotation.Revision
             import me.ahoo.wow.api.annotation.Upgrade
             import me.ahoo.wow.api.decide.Command
@@ -213,6 +214,70 @@ class AliasedDeclarationsTest {
                 omits = listOf("Carts::class", "ViewAlias::class", "carts2"),
             ),
             Row(
+                "#9844 an after hook taking its command through an alias runs after it",
+                cart(
+                    decide = "fun onCommand(command: Open): CartOpened = CartOpened(command.id)\n" +
+                        "    @AfterCommand fun after(command: Open) = Unit",
+                    more = "typealias Open = OpenCart",
+                ),
+                omits = listOf("Open::class"),
+            ),
+            Row(
+                "a dependency written through an alias keeps the name it is written with",
+                cart(
+                    types = """
+                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                        interface Repo<T>
+                        class CartView
+                        typealias Carts = Repo<CartView>
+                    """.trimIndent(),
+                    decide = "fun onCommand(command: OpenCart, carts: Carts): CartOpened = CartOpened(command.id)",
+                ),
+                generates = listOf("carts: sample.shop.Repo<sample.shop.CartView>"),
+            ),
+            Row(
+                "an event @OnCommand(produces) lists through an alias",
+                cart(
+                    decide = "@OnCommand(produces = [Opened::class]) fun onCommand(command: OpenCart): Decision = " +
+                        "Decision.events(CartOpened(command.id))",
+                    more = "typealias Opened = CartOpened",
+                ),
+            ),
+            Row(
+                "a command @AfterCommand(include) lists through an alias",
+                cart(
+                    decide = "fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)\n" +
+                        "    @AfterCommand(include = [Open::class]) fun after() = Unit",
+                    more = "typealias Open = OpenCart",
+                ),
+            ),
+            Row(
+                "the event an @Upgrade names through an alias",
+                cart(
+                    opened = "@Revision(2) data class CartOpened(val id: String)",
+                    more = "typealias Opened = CartOpened\n" +
+                        "@Upgrade(event = Opened::class, from = 1)\nfun upgradeOpened(node: ObjectNode): ObjectNode = node",
+                ),
+            ),
+            Row(
+                "a dependency written through an alias of a suspending function type",
+                cart(
+                    decide = "fun onCommand(command: OpenCart, notify: Notify): CartOpened = CartOpened(command.id)",
+                    more = "typealias Notify = suspend (String) -> Unit",
+                ),
+            ),
+            Row(
+                "the @JsonNaming strategy of a command named through an alias",
+                cart(
+                    types = """
+                        typealias Snake = tools.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy
+                        @tools.jackson.databind.annotation.JsonNaming(Snake::class)
+                        @CreateAggregate data class OpenCart(@AggregateId val cartId: String) { val id get() = cartId }
+                    """.trimIndent(),
+                ),
+                generates = listOf("cart_id"),
+            ),
+            Row(
                 "a command class taken through an alias",
                 cart(
                     decide = "fun onCommand(command: Open): CartOpened = CartOpened(command.id)",
@@ -225,6 +290,26 @@ class AliasedDeclarationsTest {
                     decide = "fun onCommand(command: Admitted<OpenCart>): CartOpened = CartOpened(command.body.id)",
                     more = "typealias Admitted<T> = Command<T>",
                 ),
+            ),
+            Row(
+                "the admitted command's body named through an alias",
+                cart(
+                    decide = "fun onCommand(command: Command<Open>): CartOpened = CartOpened(command.body.id)",
+                    more = "typealias Open = OpenCart",
+                ),
+            ),
+            Row(
+                "#9842 an @AggregateId typed through an alias of String? is refused as nullable, as String? is",
+                cart(
+                    types = """
+                        typealias MaybeId = String?
+                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                        data class RenameCart(@AggregateId val id: MaybeId)
+                    """.trimIndent(),
+                    decide = "fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)\n" +
+                        "    fun onCommand(command: RenameCart): CartOpened = CartOpened(command.id ?: \"\")",
+                ),
+                errors = listOf("command RenameCart's @AggregateId property id is nullable"),
             ),
             Row(
                 "an event taken through an alias by a sourcing function",
