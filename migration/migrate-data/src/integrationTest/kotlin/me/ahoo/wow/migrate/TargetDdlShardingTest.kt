@@ -115,7 +115,9 @@ class TargetDdlShardingTest {
     fun `ddl validate refuses a target it would have to create, and imports into one that exists`() {
         val empty = "wow_v10_ddl_validate_${System.nanoTime()}"
         run("import", "--config", config(empty, """{ "ddl": "validate" }""")).assert().isEqualTo(MigrateData.FAILED)
-        failed().assert().startsWith("FAILED wow_log_partition__example does not exist")
+        // With the checkpoints in a file too, the target's identity is recorded in its checkpoint collection (#9850):
+        // that is refused first, by name.
+        failed().assert().startsWith("FAILED wow_migrate_checkpoint does not exist")
             .contains("the store only validates its schema (ddl validate)")
         client.getDatabase(empty).listCollectionNames().toList().assert().isEmpty()
 
@@ -142,12 +144,47 @@ class TargetDdlShardingTest {
     }
 
     @Test
+    fun `ddl validate resumes an earlier version's checkpoint file without the checkpoint collection, warned (#9850)`() {
+        val existing = "wow_v10_ddl_resume_${System.nanoTime()}"
+        run("import", "--config", config(existing, """{ "sharding": "none" }"""))
+            .assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        // As an earlier version left them: no stores in the file, no checkpoint collections in the target.
+        val file = directory.resolve("$existing.checkpoint.json")
+        Files.writeString(file, Files.readString(file).replace(Regex(""",\s*"stores"\s*:\s*\{[^}]*}"""), ""))
+        val target = client.getDatabase(existing)
+        target.getCollection(MongoCheckpointTable.CHECKPOINTS).drop()
+        target.getCollection(MongoCheckpointTable.KEYS).drop()
+        output.reset()
+        run("import", "--config", config(existing, """{ "ddl": "validate" }"""))
+            .assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        output.toString().assert().contains("WARNING The checkpoints in $file name no stores")
+            .contains("this resume goes on unchecked").contains("Import done.")
+        Files.readString(file).assert().doesNotContain("\"stores\"")
+        target.listCollectionNames().toList().assert().doesNotContain(MongoCheckpointTable.CHECKPOINTS)
+        // A new checkpoint against the same target is refused, naming the collection to create.
+        Files.delete(file)
+        output.reset()
+        run("import", "--config", config(existing, """{ "ddl": "validate" }""")).assert().isEqualTo(MigrateData.FAILED)
+        failed().assert().startsWith("FAILED The target lacks the checkpoint collections, and ddl validate only checks")
+            .contains("create ${MongoCheckpointTable.CHECKPOINTS}")
+    }
+
+    @Test
     fun `ddl none creates nothing, and refuses a first write to a collection without its keys, by name`() {
         // The schema is the operator's: nothing is created or checked as the run starts (opening the log included),
         // and the first write to a collection that does not exist is refused, naming it, rather than made bare without
         // its keys (#7545). A refusal at a write is not one the run answers itself: `main` prints the exception and
-        // exits 1 (#7623). With the checkpoints in a file, that write is the first append.
+        // exits 1 (#7623). With the checkpoints in a file, the target's checkpoint collection, where its identity is
+        // recorded (#9850), is refused by name first, nothing created; once it exists, the first append is refused.
         val empty = "wow_v10_ddl_none_${System.nanoTime()}"
+        run("import", "--config", config(empty, """{ "ddl": "none" }""")).assert().isEqualTo(MigrateData.FAILED)
+        failed().assert().isEqualTo(
+            "FAILED wow_migrate_checkpoint does not exist, and ddl none creates nothing: create it first, with ddl " +
+                "auto once or the migration tool. The target's identity, which the checkpoints record, is kept there.",
+        )
+        client.getDatabase(empty).listCollectionNames().toList().assert().isEmpty()
+        client.getDatabase(empty).createCollection("wow_migrate_checkpoint")
+        output.reset()
         val err = ByteArrayOutputStream()
         exitCodeOf(PrintStream(err, true)) { run("import", "--config", config(empty, """{ "ddl": "none" }""")) }
             .assert().isEqualTo(MigrateData.FAILED)
@@ -162,6 +199,9 @@ class TargetDdlShardingTest {
         val database = client.getDatabase(empty)
         val names = database.listCollectionNames().toList()
         names.assert().doesNotContain("wow_format", "wow_log__example__order", "wow_log__example__cart", "wow_lease")
+        // Only the checkpoint collection the test created holds a record: the target's identity.
+        database.getCollection("wow_migrate_checkpoint").find().map { it.getString("_id") }.toList()
+            .assert().containsExactly(CheckpointTable.IDENTITY)
         names.forEach { name ->
             database.getCollection(name).listIndexes().map { it.getString("name") }.toList().assert()
                 .describedAs(name).containsExactly("_id_")

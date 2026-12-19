@@ -139,7 +139,11 @@ internal class MigrateData(
                 val plan = MigrationPlan(map, manifestOf(config, map), config.tenants)
                 val line = (listOf(command) + options.filter { it.startsWith("--") && it != CONFIG }).joinToString(" ")
                 connect(config, plan.aggregates.values.map { it.target }.distinct()).use { connections ->
-                    runBlocking { run(command, plan, config, Checkpoints(config, connections, line), options, sample) }
+                    runBlocking {
+                        val restart = RESTART in options
+                        val checkpoints = Checkpoints(config, connections, line, restart, plan.aggregates.keys)
+                        run(command, plan, config, checkpoints, options, sample)
+                    }
                 }
             }
         }
@@ -161,12 +165,15 @@ internal class MigrateData(
     /**
      * Where a run of the command line [line] keeps its progress: the checkpoint file or the target
      * ([MigrationConfig.checkpoint]), and the keys its reservation import confirmed beside them. [holding] runs a
-     * command that writes them holding its roles ([CheckpointRole]), so no other run of its roles writes them at once.
+     * command that writes them holding its roles ([CheckpointRole]), so no other run of its roles writes them at once,
+     * and held to the run's stores ([StoreCheckedCheckpoints]), started over against them when it is a [restart].
      */
     private inner class Checkpoints(
         val config: MigrationConfig,
         val connections: MigrationConnections,
         private val line: String,
+        private val restart: Boolean,
+        private val aggregates: Collection<NineXAggregate>,
     ) {
         suspend fun <T> holding(
             roles: Set<CheckpointRole>,
@@ -178,17 +185,48 @@ internal class MigrateData(
             if (name == null) {
                 val file = Path.of(config.checkpoint)
                 return FileCheckpointLocks(file, holder).holding(roles) {
-                    block(
-                        FileCheckpointRepository(file),
-                        FileImportedKeys(Path.of("${config.checkpoint}$IMPORTED_KEYS"))
-                    )
+                    val keys = FileImportedKeys(Path.of("${config.checkpoint}$IMPORTED_KEYS"))
+                    block(checked(roles, FileCheckpointRepository(file), keys, "The checkpoints in $file"), keys)
                 }
             }
             val table = connections.checkpointTable()
             return TargetCheckpointLeases(connections.leaseStore(), name, holder, report = out::println)
                 .holding(roles) { lock ->
-                    block(TargetCheckpointRepository(table, name, lock), TargetImportedKeys(table, name, lock))
+                    val keys = TargetImportedKeys(table, name, lock)
+                    val repository = TargetCheckpointRepository(table, name, lock)
+                    block(checked(roles, repository, keys, "The checkpoints target:$name"), keys)
                 }
+        }
+
+        /** [repository] held to the run's stores; as it is for a run that holds no role, a dry run, which writes none. */
+        private suspend fun checked(
+            roles: Set<CheckpointRole>,
+            repository: CheckpointRepository,
+            keys: ImportedKeys,
+            where: String,
+        ): CheckpointRepository {
+            if (roles.isEmpty()) {
+                return repository
+            }
+            val source = connections.sourceIdentity(aggregates)
+            val target = try {
+                connections.targetIdentity()
+            } catch (unopened: IllegalStateException) {
+                // A resume of a checkpoint file an earlier version wrote goes on, as it did, where the target's
+                // checkpoint table cannot be opened (ddl validate or none, without it): unchecked, recording nothing.
+                val stored = repository.load()
+                if (config.checkpointName != null || stored.stores != null || stored == ImportCheckpoints.EMPTY) {
+                    throw unopened
+                }
+                out.println(
+                    "WARNING $where name no stores, and the target's checkpoint collection cannot be opened " +
+                        "(${unopened.message}): this resume goes on unchecked, and the target's identity and the " +
+                        "stores are not recorded until ${PostgresCheckpointTable.CHECKPOINTS} exists.",
+                )
+                return repository
+            }
+            val stores = StoreIdentities(source, target)
+            return StoreCheckedCheckpoints(repository, stores, where, restart, out::println, keys).admit()
         }
     }
 

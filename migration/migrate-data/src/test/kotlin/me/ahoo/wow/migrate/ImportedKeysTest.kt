@@ -69,6 +69,22 @@ class ImportedKeysTest {
     }
 
     @Test
+    fun `clear forgets every key, the file keeping its mark, and a missing file stays missing (#9850)`(): Unit =
+        runTest {
+            val path = directory.resolve("keys.jsonl")
+            FileImportedKeys(path).clear()
+            Files.exists(path).assert().isFalse()
+            val keys = FileImportedKeys(path)
+            keys.add(listOf(key("order_no", "NO-1"), key("sku", "S-1")))
+            keys.clear()
+            keys.keysOf("order_no").assert().isEmpty()
+            keys.keysOf("sku").assert().isEmpty()
+            Files.readString(path).assert().isEqualTo("{\"format\":1}\n")
+            keys.add(listOf(key("order_no", "NO-2")))
+            keys.keysOf("order_no").assert().containsExactly(key("order_no", "NO-2"))
+        }
+
+    @Test
     fun `a last line cut short is ignored, a broken line before it is not`(): Unit = runTest {
         val path = directory.resolve("keys.jsonl")
         val keys = FileImportedKeys(path)

@@ -166,11 +166,22 @@ class TargetCheckpointStoreTest {
         )
         DriverManager.getConnection(url, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { statement ->
-                statement.executeQuery("SELECT name, fences FROM ${PostgresCheckpointTable.CHECKPOINTS}").use { row ->
+                statement.executeQuery(
+                    "SELECT name, version, checkpoints, fences FROM ${PostgresCheckpointTable.CHECKPOINTS} ORDER BY name",
+                ).use { row ->
+                    // #9850: the target's identity, a row of its own, then the checkpoints, which name it.
+                    row.next().assert().isTrue()
+                    row.getString("name").assert().isEqualTo(CheckpointTable.IDENTITY)
+                    row.getLong("version").assert().isEqualTo(0)
+                    val identity = WowJson.mapper.readValue(row.getString("checkpoints"), Map::class.java)
+                    identity.keys.assert().containsExactly("target")
+                    row.getString("fences").assert().isEqualTo("{}")
                     row.next().assert().isTrue()
                     row.getString("name").assert().isEqualTo("example")
                     WowJson.mapper.readValue(row.getString("fences"), Map::class.java)
                         .assert().isEqualTo(mapOf("import" to 2, "compare" to 1))
+                    ImportCheckpoints.read(row.getString("checkpoints"), "the stored checkpoints").stores!!.target
+                        .assert().isEqualTo(identity["target"])
                     row.next().assert().isFalse()
                 }
                 statement.executeQuery("SELECT count(*) FROM ${PostgresCheckpointTable.KEYS_TABLE}").use { row ->
@@ -186,9 +197,17 @@ class TargetCheckpointStoreTest {
         val target = "wow_v10_target_checkpoints"
         migrate("""{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$target" }""")
         val database = NineXMongoStore.client.getDatabase(target)
-        val stored = database.getCollection(MongoCheckpointTable.CHECKPOINTS).find().toList().single()
-        stored.getString("_id").assert().isEqualTo("example")
+        val documents = database.getCollection(MongoCheckpointTable.CHECKPOINTS).find().toList().associateBy {
+            it.getString("_id")
+        }
+        documents.keys.assert().containsExactlyInAnyOrder("example", CheckpointTable.IDENTITY)
+        // #9850: the target's identity, a document of its own, which the checkpoints name.
+        val identity = documents.getValue(CheckpointTable.IDENTITY)
+        identity.keys.assert().containsExactlyInAnyOrder("_id", "target", "updated_at")
+        val stored = documents.getValue("example")
         stored.get("fences", Document::class.java).assert().isEqualTo(Document(mapOf("import" to 2L, "compare" to 1L)))
+        ImportCheckpoints.read(stored.getString("checkpoints"), "the stored checkpoints").stores!!.target
+            .assert().isEqualTo(identity.getString("target"))
         database.getCollection(MongoCheckpointTable.KEYS).countDocuments().assert().isEqualTo(1)
     }
 
@@ -253,6 +272,33 @@ class TargetCheckpointStoreTest {
 
     private fun held(vararg epochs: Pair<CheckpointRole, Long>): CheckpointLock = object : CheckpointLock {
         override val epochs: Map<CheckpointRole, Long> = mapOf(*epochs)
+    }
+
+    @Test
+    fun `the target's identity should be recorded once and read back, apart from every checkpoint (#9850)`() {
+        listOf(postgres(), mongo()).forEach { backend ->
+            val identity = backend.table.identity()
+            identity.assert().describedAs(backend.name).isNotBlank()
+            backend.table.identity().assert().describedAs(backend.name).isEqualTo(identity)
+            backend.table.load("example").assert().describedAs(backend.name).isNull()
+            backend.table.write("example", 0, ImportCheckpoints.EMPTY, emptyMap()).assert().isTrue()
+            backend.table.identity().assert().describedAs(backend.name).isEqualTo(identity)
+        }
+        // A restart against another target forgets every key of its name, fenced, and no other name's.
+        listOf(postgres(), mongo()).forEach { backend ->
+            val key = ImportedKey("order_no", "shop", "t1", "order-no", "NO-1", "order", "t1", "o-1")
+            backend.table.addKeys("example", listOf(key, key.copy(key = "NO-2")), admit = {})
+            backend.table.addKeys("other", listOf(key), admit = {})
+            backend.table.removeAllKeys("example", admit = {})
+            backend.table.keys("example", "order_no", null, 10).assert().describedAs(backend.name).isEmpty()
+            backend.table.keys("other", "order_no", null, 10).map { it.key }.assert().containsExactly(key)
+            assertThrows<MigrationException> {
+                backend.table.removeAllKeys("other") { throw MigrationException("fenced") }
+            }
+            backend.table.keys("other", "order_no", null, 10).assert().describedAs(backend.name).hasSize(1)
+        }
+        postgres().table.identity().assert().isNotEqualTo(postgres().table.identity())
+        mongo().table.identity().assert().isNotEqualTo(mongo().table.identity())
     }
 
     private companion object {

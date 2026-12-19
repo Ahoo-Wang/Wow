@@ -52,6 +52,20 @@ internal interface CheckpointTable {
 
     /** Forgets the keys of [name] at [positions] once [admit] accepts the fences, as one step, as [addKeys] records. */
     fun removeKeys(name: String, positions: List<String>, admit: (Map<String, Long>) -> Unit)
+
+    /** Forgets every key of [name] once [admit] accepts the fences, as one step, as [removeKeys] forgets some. */
+    fun removeAllKeys(name: String, admit: (Map<String, Long>) -> Unit)
+
+    /**
+     * The target's identity ([StoreIdentities.target]): a random id recorded once under [IDENTITY], a name no
+     * checkpoint can take, by the first run that asks, and read back by every later one, never rewritten (#9850).
+     */
+    fun identity(): String
+
+    companion object {
+        /** The name the target's identity is recorded under: `@` is no character of a checkpoint's name. */
+        const val IDENTITY: String = "@target"
+    }
 }
 
 /**
@@ -149,6 +163,13 @@ internal class TargetImportedKeys(
                     storeCall { table.removeKeys(checkpoint, forgotten, fence::admit) }
                 }
             }
+        }
+    }
+
+    override suspend fun clear() {
+        blocking {
+            lock.ensureHeld()
+            storeCall { table.removeAllKeys(checkpoint, fence::admit) }
         }
     }
 

@@ -316,7 +316,7 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
             "compare: its fingerprint, which reads the class path (#7983)" to {
                 val config = imported()
                 mockkObject(ComparisonFingerprint)
-                every { ComparisonFingerprint.of(any(), any(), any(), any()) } answers {
+                every { ComparisonFingerprint.of(any(), any(), any(), any(), any()) } answers {
                     record()
                     callOriginal()
                 }

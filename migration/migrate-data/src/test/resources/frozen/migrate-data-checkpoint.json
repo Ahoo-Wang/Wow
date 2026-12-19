@@ -121,5 +121,9 @@
     "shop.order" : {
       "checkedTo" : 1760950500000
     }
+  },
+  "stores" : {
+    "source" : "9f2c-source-collections-hash",
+    "target" : "7d1e-target-id"
   }
 }

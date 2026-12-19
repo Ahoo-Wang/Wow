@@ -114,7 +114,7 @@ internal class CompareCommand(
             models = blocking { models(config) },
             logOf = connections::logOf,
             checkpoints = checkpoints,
-            options = compareOptions(config, sample, restart),
+            options = compareOptions(config, sample, restart, connections.storeIdentities(plan.aggregates.keys)),
             report = out::println,
             running = running,
         )
@@ -125,13 +125,18 @@ internal class CompareCommand(
      * The options of a comparison of [sample] percent: compared again since the last comparison, it reads 9.x
      * from before then by the final pass's look-back window, which sizes the 9.x nodes' clock skew.
      */
-    private suspend fun compareOptions(config: MigrationConfig, sample: Int, restart: Boolean) = CompareOptions(
+    private suspend fun compareOptions(
+        config: MigrationConfig,
+        sample: Int,
+        restart: Boolean,
+        stores: StoreIdentities,
+    ) = CompareOptions(
         pageSize = config.pageSize,
         concurrency = config.concurrency,
         sample = sample,
         restart = restart,
         // It reads every file of the class path and the Manifests the configuration names.
-        fingerprint = blocking { ComparisonFingerprint.of(config, sample) },
+        fingerprint = blocking { ComparisonFingerprint.of(config, sample, stores) },
         lookbackMillis = config.final.lookbackMillis,
     )
 

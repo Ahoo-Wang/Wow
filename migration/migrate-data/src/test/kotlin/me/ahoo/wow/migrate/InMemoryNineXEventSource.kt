@@ -25,6 +25,11 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         streams += stream
     }
 
+    /** The store's identity: another stands for another store, or a copy restored without its collections' UUIDs. */
+    var identity: String = "nine-x-source"
+
+    override fun identity(aggregates: Collection<NineXAggregate>): String = identity
+
     override fun inventory(): List<NineXInventory> = streams.groupBy { it.aggregate }.map { (aggregate, held) ->
         NineXInventory(
             aggregate = aggregate,

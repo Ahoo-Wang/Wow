@@ -53,7 +53,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `--decode` | 映射检查通过后，`check` 用服务的 V10 模型（配置中的 `classpath`）读取已映射聚合的每个 9.x 事件，与服务加载聚合时的读法相同，包括升级函数。每个读不出的事件打印一行 `PROBLEM decode:`，给出它的 9.x 类型和修订版本、所在事件流和原因，然后继续，最后按类型给出计数；只要有一个读不出，检查就失败。存储中缺少导入所需字段的实例事件流也会打印出来，然后继续检查下一个实例。 |
 | `--dry-run` | `import` 读取并转换每条流，但不写入，也不保存检查点；`export` 扫描并打印它的结论，但不写入；`draft-map` 打印草稿，不写入。 |
 | `--out <file>` | `draft-map` 把草稿写到这里，而不是配置里指定的映射文件。 |
-| `--restart` | 忽略上一轮停在哪里，从第一个实例重新遍历每个实例。与 `import` 一起用，就是 9.x 停止写入之后最后那一次完整遍历；它还会对账之前导入的预留键和停放的条目。日志里已有的流按当时的转换结果跳过：导入之后的映射改动只会作用于全新的目标（[迁移数据](../migrate/data#_4-import)）。与 `compare` 一起用时，对导入的流的检查也从每个导入的开始重新读。 |
+| `--restart` | 忽略上一轮停在哪里，从第一个实例重新遍历每个实例。与 `import` 一起用，就是 9.x 停止写入之后最后那一次完整遍历；它还会对账之前导入的预留键和停放的条目。日志里已有的流按当时的转换结果跳过：导入之后的映射改动只会作用于全新的目标（[迁移数据](../migrate/data#_4-import)）。与 `compare` 一起用时，对导入的流的检查也从每个导入的开始重新读。针对与检查点所写不同的存储时，任何命令的 `--restart` 都会重新开始检查点，丢弃每个命令的进度；目标不同时，还会忘掉在另一个目标中记录的键（[检查点](#the-stores-they-were-made-against)）。 |
 | `--final` | 9.x 停止写入后 `import` 更短的最后一次遍历，用于追尾一直追到 9.x 停止的情况：从追尾的检查点跑一轮追尾，并往前多读 `final.lookbackMillis`，然后从头重新遍历预留键和补偿执行。如果某个聚合的导入没有完成，或者它的追尾最后一轮结束于 `final.maxTailAgeMillis` 之前，它会拒绝执行，什么都不写；这时运行 `import --restart`。不能与 `--restart` 或 `--dry-run` 一起使用。 |
 | `--snapshots` | 在 `import` 之后运行 `snapshot`。 |
 | `--once` | `tail` 跑一轮就结束。 |
@@ -138,7 +138,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `target.jdbcUrl`、`target.username`、`target.password` | | PostgreSQL 目标。 |
 | `target.poolSize` | `16` | 连接 PostgreSQL 目标的最大连接数。 |
 | `target.uri`、`target.database` | | MongoDB 目标：副本集，或分片集群的 `mongos` 路由（[分片的 MongoDB](../migrate/data#a-sharded-mongodb)）。 |
-| `target.ddl` | `auto` | MongoDB 目标的存储如何管理它们的集合和索引，与节点的 `wow.ddl` 相同：`auto` 创建缺少的，`validate` 只检查它们存在，`none` 两者都不做。拒绝时运行以 `FAILED` 和存储给出的文字结束，写出缺少的或以其他格式记录的东西。在 `none` 下没有谁会创建索引，存储对缺少唯一键的集合（其中包括日志的唯一键，它让重跑不会把任何东西写两遍）的第一次写入会被拒绝，并写明集合和键（[MongoDB](../operate/mongodb#the-collections)）。工具自己的检查点集合（`checkpoint: target:<name>`）遵循同样的三种含义：`wow_migrate_checkpoint`，以及带有索引 `wow_migrate_imported_key_by_name`（`{checkpoint: 1, prepare_key: 1, _id: 1}`）的 `wow_migrate_imported_key`。在 `validate` 或 `none` 下，在这样的运行之前创建它们。 |
+| `target.ddl` | `auto` | MongoDB 目标的存储如何管理它们的集合和索引，与节点的 `wow.ddl` 相同：`auto` 创建缺少的，`validate` 只检查它们存在，`none` 两者都不做。拒绝时运行以 `FAILED` 和存储给出的文字结束，写出缺少的或以其他格式记录的东西。在 `none` 下没有谁会创建索引，存储对缺少唯一键的集合（其中包括日志的唯一键，它让重跑不会把任何东西写两遍）的第一次写入会被拒绝，并写明集合和键（[MongoDB](../operate/mongodb#the-collections)）。工具自己的检查点集合遵循同样的三种含义：`wow_migrate_checkpoint`，以及带有索引 `wow_migrate_imported_key_by_name`（`{checkpoint: 1, prepare_key: 1, _id: 1}`）的 `wow_migrate_imported_key`。每次写检查点的运行都会用到它们，检查点保存在文件中时也是如此，因为目标的标识记录在 `wow_migrate_checkpoint` 中（[检查点](#the-stores-they-were-made-against)）。在 `validate` 下创建两者，在 `none` 下至少创建 `wow_migrate_checkpoint`，再进行这样的运行：缺少的会被拒绝，并写出名字。 |
 | `target.sharding` | `auto` | MongoDB 目标的存储是否在 `mongos` 上给它们创建的集合分片，与节点的 `wow.mongo.sharding` 相同：`auto` 按后端的键分片，`none` 不分片，留给运维。只有 `auto` 与 `ddl: auto` 一起时才会创建并分片。 |
 | `partitions` | | 每个 V10 上下文的分区数，必须与服务自己的相同。 |
 | `tenants` | | 服务固定了租户的每个 V10 聚合类型，`"<context>.<aggregate>": "<tenant>"`，与宿主的 `wow.aggregates.[<context>.<aggregate>].tenant` 所写相同：从那里抄过来，因为工具不读宿主的配置。这种类型的实例若在别的租户里，`check` 失败，`import` 拒绝它的流（[检查映射文件](../migrate/data#_2-check-the-map)）。名字不是 Manifest 里的聚合类型，或者租户为空，任何命令都会失败，说法与宿主拒绝它时相同。 |
@@ -397,9 +397,22 @@ V10 订阅的名字是 `<processor>.<function>`。
 - 预留的键是 `wow_migrate_imported_key` 里的行；
 - 每次改动都是对所存版本的比较并交换，冲突时重试。
 
-这两张表都以格式 1 记录在 `wow_format` 里，与各存储的表一样。在 PostgreSQL 上，无论目标的 `ddl` 怎么设，工具都会自己创建它们；在 MongoDB 上，它们与各存储的集合一样遵循 `target.ddl`。已存在却没有格式记录的同名表或集合会被拒绝，与存储拒绝这类表的方式相同：删掉它，迁移会从它的 9.x 源头重新开始。
+这两张表都以格式 1 记录在 `wow_format` 里，与各存储的表一样。每次写检查点的运行都会打开它们，检查点保存在文件中时也是如此，因为目标的标识记录在那里。在 PostgreSQL 上，无论目标的 `ddl` 怎么设，工具都会自己创建它们；在 MongoDB 上，它们与各存储的集合一样遵循 `target.ddl`。已存在却没有格式记录的同名表或集合会被拒绝，与存储拒绝这类表的方式相同：删掉它，迁移会从它的 9.x 源头重新开始。
 
 **严格读取。** 本版本工具不认识的段、属性或行会使运行被拒绝，并指出它：那是更新的版本写的，请用那个版本继续。工具绝不会在去掉它不认识的内容之后改写更新版本写下的东西。检查点写明自己的格式 `"format": 1`，没有写明的检查点会被拒绝，在文件里和在目标里都是如此。预留键文件以格式标记 `{"format":1}` 开头，没有该标记的文件会被拒绝。
+
+### 检查点所针对的存储 {#the-stores-they-were-made-against}
+
+检查点记录它们所针对的 9.x 源和 V10 目标（`"stores": {"source": …, "target": …}`），因此运行绝不会从另一个存储的进度继续：否则，针对预发目标完成的导入会向生产环境什么也不导入，却报告 `Import done.`。
+
+- **源**是映射文件所写每个聚合的 `<aggregate>_event_stream` 集合的名称与 MongoDB UUID 的 SHA-256，配置写明补偿时也包括补偿执行记录的集合。MongoDB 在创建集合时赋予它 UUID，所以同一数据库换一个主机名或地址仍是同一个源，而未使用 `--preserveUUID` 恢复的副本是另一个源。此后新建或删除的已映射聚合的集合，或写了其他聚合的映射文件，也会改变它；映射文件没有写的集合不会。没有 UUID 的集合（MongoDB 3.6 之前）会使运行被拒绝，并指出该集合：工具读不出的标识无法区分两个存储。
+- **目标**是首次运行记录在目标的检查点表 `wow_migrate_checkpoint` 中的随机 ID，作为名为 `@target` 的独立一行（或一个文档），这是检查点不可能取的名字；之后的每次运行都读回它，从不改写。无论检查点保存在文件中还是目标中都会记录它，从备份恢复的目标会保留它。
+
+存储与检查点所写不同的运行会被拒绝，不写入任何检查点，并指出哪一方不同（在此之前它可能已创建工具的表并记录了目标的标识）。用 `--restart` 运行该命令（`tail` 则用 `import --restart`），可针对本次运行的存储重新开始检查点，或者指定一个新的检查点。针对其他存储的重新开始会丢弃所有条目，包括其他命令的；目标不同时，还会忘掉检查点旁记录的、在另一个目标中确认的预留键；只有源不同时则保留它们，因为从头遍历会让它们与新的源一致。运行期间发现检查点已针对其他存储重新开始的运行，会在下一次读取时停止。比对的指纹包含两个标识，因此针对一对存储记录的比对结果绝不会代表另一对。
+
+任何保留了集合 UUID 和 `@target` 记录的副本，例如任一存储的文件系统快照，对检查点来说都是同一个存储：请为每个环境使用各自的检查点。
+
+较早版本写下的检查点没有写明存储：首次运行把它们当作针对自己的存储所做，打印一条 `WARNING`，并记录下来。若目标的检查点集合不存在且工具不得创建它（`target.ddl` 为 `validate` 或 `none`，检查点保存在文件中），这样的继续运行会不经检查地进行，打印一条写明该集合的 `WARNING`，在它存在之前不记录任何内容；在那里的新运行会被拒绝，并写明该集合。此后较早版本的工具会拒绝这些检查点，因为它严格读取。
 
 ### 每类运行同时只有一个 {#one-run-of-each-kind-at-a-time}
 

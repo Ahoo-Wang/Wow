@@ -65,6 +65,14 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
     override fun inventory(): List<NineXInventory> =
         database.listCollectionNames().filter { it.endsWith(SUFFIX) }.sorted().flatMap(inventories::inventoryOf)
 
+    /**
+     * A SHA-256 of the name and the UUID of the event stream collection of each of [aggregates] that exists, in name
+     * order ([MongoIdentities]): MongoDB gives a collection its UUID when it creates it, and a copy keeps it only when
+     * restored with `--preserveUUID`. Collections of aggregates the map does not name leave it as it is.
+     */
+    override fun identity(aggregates: Collection<NineXAggregate>): String =
+        MongoIdentities.of(database, aggregates.map { it.name + SUFFIX }.toSet(), store)
+
     /** The version-1 streams of [walk]'s scan: their ids alone, a whole id at a time, but for tenants beyond [limit]. */
     override fun aggregateIds(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId> {
         val ids = ArrayList<NineXAggregateId>()
