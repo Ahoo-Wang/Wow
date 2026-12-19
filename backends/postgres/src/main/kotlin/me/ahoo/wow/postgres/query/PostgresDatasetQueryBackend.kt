@@ -432,6 +432,12 @@ internal class PostgresDatasetQueryBackend(
          * sorts first ascending and last descending), as the snapshot compiler's keyset does.
          */
         private fun after(values: List<Any?>): String {
+            sort.forEachIndexed { index, (column, _) ->
+                // A column that holds no NULL has no row at a NULL position.
+                if (values[index] == null && !column.mayHoldNull) {
+                    throw QueryExecutionException("Cursor position holds a null value.")
+                }
+            }
             // Nothing sorts after a NULL descending, so that field contributes no term.
             val terms = sort.indices.filterNot { sort[it].second == Sort.Direction.DESC && values[it] == null }
                 .map { index ->
@@ -446,23 +452,17 @@ internal class PostgresDatasetQueryBackend(
 
         private fun tied(column: PostgresDatasetColumn, value: Any?): String =
             value?.let { "${filters.compared(column)} = ${bindPosition(column, it)}" }
-                ?: "${nullPosition(column)} IS NULL"
+                ?: "${filters.compared(column)} IS NULL"
 
         /** The values of [column] after [position] in [direction]; a NULL sorts first ascending, last descending. */
         private fun later(column: PostgresDatasetColumn, direction: Sort.Direction, position: Any?): String {
             val compared = filters.compared(column)
             return when {
-                position == null -> "${nullPosition(column)} IS NOT NULL"
+                position == null -> "$compared IS NOT NULL"
                 direction == Sort.Direction.ASC -> "$compared > ${bindPosition(column, position)}"
                 !column.mayHoldNull -> "$compared < ${bindPosition(column, position)}"
                 else -> "($compared < ${bindPosition(column, position)} OR $compared IS NULL)"
             }
-        }
-
-        /** [column] compared, where a NULL position stands: a column that holds no NULL has no row there. */
-        private fun nullPosition(column: PostgresDatasetColumn): String {
-            if (!column.mayHoldNull) throw QueryExecutionException("Cursor position holds a null value.")
-            return filters.compared(column)
         }
 
         private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {

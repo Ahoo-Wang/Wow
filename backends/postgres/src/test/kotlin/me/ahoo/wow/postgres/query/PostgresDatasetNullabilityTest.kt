@@ -30,6 +30,7 @@ import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -131,6 +132,24 @@ class PostgresDatasetNullabilityTest {
         sql.assert().contains(" AND ($after) ORDER BY $order LIMIT ?")
     }
 
+    @ParameterizedTest(name = "{0} after {1}")
+    @MethodSource("nullPositionsOfProvenColumns")
+    fun `a NULL position of a column the catalog proves NOT NULL is refused, wherever it stands`(
+        direction: Sort.Direction,
+        position: List<String?>,
+    ) {
+        assertThrows<QueryExecutionException> {
+            runBlocking { cursorPageSql(table("NOT_NULL"), direction, position) }
+        }
+    }
+
+    @Test
+    fun `each tie column follows its own nullability`(): Unit = runBlocking {
+        val sql = cursorPageSql(table("NOT_NULL", keys = UNPROVEN), Sort.Direction.DESC, listOf("a", "t1", "o1"))
+        val after = "($K < ?) OR ($K = ? AND ($T < ? OR $T IS NULL)) OR ($K = ? AND $T = ? AND ($I < ? OR $I IS NULL))"
+        sql.assert().contains(" AND ($after) ORDER BY $K DESC, $T DESC NULLS LAST, $I DESC NULLS LAST LIMIT ?")
+    }
+
     @Test
     fun `nothing follows a position whose every value is a NULL descending`(): Unit = runBlocking {
         val sql = cursorPageSql(table("UNPROVEN", keys = UNPROVEN), Sort.Direction.DESC, listOf(null, null, null))
@@ -181,6 +200,13 @@ class PostgresDatasetNullabilityTest {
         private const val K = "(\"k\" COLLATE \"C\")"
         private const val T = "(\"tenant_id\" COLLATE \"C\")"
         private const val I = "(\"id\" COLLATE \"C\")"
+
+        @JvmStatic
+        fun nullPositionsOfProvenColumns() = listOf(
+            arrayOf<Any?>(Sort.Direction.ASC, listOf(null, "t1", "o1")),
+            arrayOf<Any?>(Sort.Direction.DESC, listOf(null, "t1", "o1")),
+            arrayOf<Any?>(Sort.Direction.DESC, listOf("a", "t1", null)),
+        )
 
         @JvmStatic
         fun capabilityRows() = listOf(

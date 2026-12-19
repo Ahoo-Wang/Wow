@@ -42,9 +42,9 @@ import me.ahoo.wow.query.schema.Temporal
 /**
  * What a PostgreSQL table or view proves about a [QueryDataset] declaration, read from `pg_catalog`.
  *
- * Every declared field must map to an existing root column of a compatible PostgreSQL type; a non-null declaration,
- * and a scope or identity key, is refused on a column the catalog declares nullable, keys must be scalars, and
- * unsupported types or missing relations fail closed. Columns not declared on the dataset are never exposed.
+ * Every declared field must map to an existing root column of a compatible PostgreSQL type; a scope or identity key,
+ * and a non-null declaration of a scalar column, is refused on a column the catalog declares nullable, keys must be
+ * scalars, and unsupported types or missing relations fail closed. Columns not declared on the dataset are never exposed.
  *
  * A column that may hold NULL ([PostgresDatasetColumn.mayHoldNull]: all but a table's `NOT NULL` one) offers
  * `PRESENCE`. One the catalog declares nullable does not order a cursor; one whose NULLs the catalog does not prove
