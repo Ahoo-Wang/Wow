@@ -366,7 +366,7 @@ class HostDatasetCatalogSubscriberTest {
             cursor = 10L,
             datasets = listOf(simpleDescriptor("orders"), simpleDescriptor("items")),
         )
-        val fetched = AtomicInteger(0)
+        val fetched = java.util.concurrent.CopyOnWriteArrayList<Pair<Long?, String?>>()
         val lkg = tempDir.resolve("catalog-lkg.json")
         val datasets = QueryDatasets(listOf(fileDataset("orders")))
         val subscriber = HostDatasetCatalogSubscriber(
@@ -376,8 +376,8 @@ class HostDatasetCatalogSubscriberTest {
                 precedence = DatasetPrecedence.REJECT_CONFLICT,
                 lkgPath = lkg,
             ),
-            client = CatalogFeedClient { since, _ ->
-                fetched.incrementAndGet()
+            client = CatalogFeedClient { since, ifNoneMatch ->
+                fetched += since to ifNoneMatch
                 CatalogDatasetPublications.Feed(
                     channel = feed.channel,
                     cursor = feed.cursor,
@@ -391,11 +391,45 @@ class HostDatasetCatalogSubscriberTest {
         datasets[AggregateType("shop", "items")].assert().isNotNull()
         datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
         subscriber.refused.keys.assert().containsExactly(AggregateType("shop", "orders"))
-        java.nio.file.Files.exists(lkg).assert().isTrue()
+        java.nio.file.Files.readString(lkg).assert().contains("shop.items").doesNotContain("shop.orders")
         HealthAutoConfiguration.datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
         // The next poll is incremental: the full feed is not fetched again at every poll.
         subscriber.sync()
-        fetched.get().assert().isEqualTo(2)
+        fetched.assert().containsExactly(null to null, 10L to "\"e1\"")
+    }
+
+    @Test
+    fun `a publication a dataset listener refuses is listed, and the rest of the feed is served and synced (#9804)`():
+        Unit = runBlocking {
+        val feed = CatalogDatasetPublications.Feed(
+            channel = "stable",
+            cursor = 10L,
+            datasets = listOf(simpleDescriptor("orders"), simpleDescriptor("items")),
+        )
+        val datasets = QueryDatasets()
+        // As the engine refuses a dataset of an aggregate this node does not host.
+        datasets.listen(
+            object : me.ahoo.wow.query.dataset.QueryDatasetListener {
+                override fun validate(change: me.ahoo.wow.query.dataset.QueryDatasetChange) {
+                    check(
+                        change.dataset.name != AggregateType("shop", "orders")
+                    ) { "shop.orders is no aggregate of this node." }
+                }
+
+                override fun apply(change: me.ahoo.wow.query.dataset.QueryDatasetChange) = Unit
+            },
+        )
+        val subscriber = HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(endpoint = "http://catalog"),
+            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"e1\"") },
+        )
+        subscriber.initialSync()
+        subscriber.synced.assert().isTrue()
+        subscriber.degraded.assert().isNull()
+        datasets[AggregateType("shop", "items")].assert().isNotNull()
+        datasets[AggregateType("shop", "orders")].assert().isNull()
+        subscriber.refused[AggregateType("shop", "orders")].assert().contains("shop.orders is no aggregate")
     }
 
     @Test

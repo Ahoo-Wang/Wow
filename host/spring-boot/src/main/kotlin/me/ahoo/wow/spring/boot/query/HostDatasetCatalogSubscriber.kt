@@ -198,6 +198,7 @@ class HostDatasetCatalogSubscriber internal constructor(
     private val fileDatasets: Map<AggregateType, QueryDataset> = datasets.all.associateBy { it.name }
     private val applied = linkedMapOf<AggregateType, CatalogDatasetPublications.Descriptor>()
     private val refusedByName = linkedMapOf<AggregateType, String>()
+    private val skipped = HashSet<AggregateType>()
     private val syncMutex = Mutex()
     private val wakeup = Channel<Unit>(Channel.CONFLATED)
     private var cursor: Long = 0L
@@ -324,8 +325,12 @@ class HostDatasetCatalogSubscriber internal constructor(
         if (name in fileDatasets) {
             when (options.precedence) {
                 DatasetPrecedence.FILE_FIRST -> {
-                    logger.warn {
-                        "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog publication."
+                    // Said once while it stands, not at every poll.
+                    if (skipped.add(name)) {
+                        logger.warn {
+                            "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog " +
+                                "publication."
+                        }
                     }
                     return false
                 }
@@ -348,11 +353,30 @@ class HostDatasetCatalogSubscriber internal constructor(
             if (refusedByName.remove(name) != null) publishRefused()
             return false
         }
-        val queryDataset = CatalogDatasetPublications.toQueryDataset(descriptor)
-        datasets.put(queryDataset)
+        try {
+            datasets.put(CatalogDatasetPublications.toQueryDataset(descriptor))
+        } catch (refused: IllegalArgumentException) {
+            return refuse(name, refused)
+        } catch (refused: IllegalStateException) {
+            return refuse(name, refused)
+        }
         applied[name] = descriptor
         if (refusedByName.remove(name) != null) publishRefused()
         return true
+    }
+
+    /**
+     * Lists [name]'s publication among the refused, by [refusal] (its conversion's, or a dataset listener's, such as a
+     * dataset of an aggregate this node does not host): one publication does not stop the rest of the feed or the
+     * sync's bookkeeping (#9804). What the node served under that name stays.
+     */
+    private fun refuse(name: AggregateType, refusal: RuntimeException): Boolean {
+        val message = "Dataset [$name] of the analytics catalog is refused: ${refusal.message}"
+        if (refusedByName.put(name, message) != message) {
+            publishRefused()
+            logger.warn(refusal) { message }
+        }
+        return false
     }
 
     private fun removeCatalogDataset(name: AggregateType): Boolean {
