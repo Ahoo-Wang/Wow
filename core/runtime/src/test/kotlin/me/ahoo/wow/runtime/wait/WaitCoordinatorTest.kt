@@ -431,4 +431,28 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         val plan = WaitPlan.of(Hop.committed(), Hop.handled("order.saga"))
         return coordinator to { place(id, requestId = requestId, wait = plan) }
     }
+
+    @Test
+    fun `COMMITTED fast path preserves execute and stream parity and releases registry reservation`(): Unit =
+        runBlocking {
+            started()
+            val executed = coordinator.execute(order, place("o-fast-1", wait = WaitPlan.COMMITTED))
+            executed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            executed.hop.assert().isEqualTo(Hop.committed("shop"))
+            registry.size.assert().isZero()
+
+            val streamed = coordinator.stream(order, place("o-fast-2", wait = WaitPlan.COMMITTED)).toList()
+            streamed.size.assert().isEqualTo(1)
+            streamed.single().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            streamed.single().hop.assert().isEqualTo(Hop.committed("shop"))
+            registry.size.assert().isZero()
+
+            // Duplicate request on COMMITTED fast path still returns SUCCEEDED with duplicate = true.
+            val dupCmd = place("o-fast-3", requestId = "r-fast-dup", wait = WaitPlan.COMMITTED)
+            coordinator.execute(order, dupCmd).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val dupResult = coordinator.execute(order, dupCmd)
+            dupResult.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            dupResult.duplicate.assert().isTrue()
+            registry.size.assert().isZero()
+        }
 }

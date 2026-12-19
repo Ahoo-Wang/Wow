@@ -37,6 +37,9 @@ data class AggregateType(val context: String, val name: String) {
     /** Computed once: a type keys the node's maps on every command's path. */
     private val hash = 31 * context.hashCode() + name.hashCode()
 
+    override fun equals(other: Any?): Boolean =
+        this === other || other is AggregateType && hash == other.hash && name == other.name && context == other.context
+
     override fun hashCode(): Int = hash
 
     override fun toString(): String = "$context.$name"
@@ -60,6 +63,14 @@ data class AggregateRef(val type: AggregateType, val tenantId: String, val id: S
 
     /** Computed once: a ref keys the state cache, the lanes and the waits on every command's path. */
     private val hash = mixHash(31 * (31 * type.hashCode() + tenantId.hashCode()) + id.hashCode())
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            other is AggregateRef &&
+            hash == other.hash &&
+            id == other.id &&
+            tenantId == other.tenantId &&
+            type == other.type
 
     override fun hashCode(): Int = hash
 

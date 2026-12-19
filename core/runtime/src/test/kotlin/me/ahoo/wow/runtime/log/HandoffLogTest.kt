@@ -269,4 +269,22 @@ class HandoffLogTest : HandoffLogFixtures() {
             log.storeReads.assert().isEqualTo(0L)
             log.delivered.assert().isEqualTo(4L)
         }
+
+    @Test
+    fun `in-order burst drains through memory fast path with zero store reads and preserves sequence order`(): Unit =
+        runBlocking {
+            val log = handoff()
+            val (seen, job) = collect(log)
+            awaitOpen(log)
+
+            val count = 32
+            for (i in 0 until count) {
+                log.append(next(refs[i % refs.size]), transport(i + 1))
+            }
+            val sequences = seen.take(count).map { it.position.sequence }
+            sequences.assert().isEqualTo((1L..count.toLong()).toList())
+            job.cancelAndJoin()
+            log.storeReads.assert().isEqualTo(0L)
+            log.delivered.assert().isEqualTo(count.toLong())
+        }
 }

@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -498,4 +499,41 @@ class SubscriptionCheckpointTest {
         runtime.stop()
         later.sequences().assert().isEqualTo(listOf(4L))
     }
+
+    @Test
+    fun `unmatched entries fast-advance watermark when idle and preserve ordering behind in-flight entries`(): Unit =
+        runBlocking {
+            val gate = CompletableDeferred<Unit>()
+            val startedMatch = CompletableDeferred<Unit>()
+            val matched = Handled()
+            val filter = SubscriptionFilter("shop", events = setOf("shop.cart.Important"))
+            val runtime = runtime(
+                Subscription("selective", filter) {
+                    startedMatch.complete(Unit)
+                    gate.await()
+                    matched.record(it)
+                },
+            )
+            runtime.start(setOf(0))
+
+            // 1. Unmatched entries while pending is empty fast-advance watermark and checkpoint without invoking handler.
+            appender.append("o-1", events = listOf(EventRecord("shop.cart.Ignored", 1, "{}")))
+            appender.append("o-2", events = listOf(EventRecord("shop.cart.Ignored", 1, "{}")))
+            eventually { checkpoint("selective") == 2L }
+            matched.size.assert().isEqualTo(0)
+
+            // 2. A matched entry holds pending non-empty; subsequent unmatched entries must NOT leapfrog watermark.
+            appender.append("o-3", events = listOf(EventRecord("shop.cart.Important", 1, "{}")))
+            startedMatch.await()
+            appender.append("o-4", events = listOf(EventRecord("shop.cart.Ignored", 1, "{}")))
+            appender.append("o-5", events = listOf(EventRecord("shop.cart.Ignored", 1, "{}")))
+            delay(50)
+            checkpoint("selective").assert().isEqualTo(2L)
+
+            // 3. Once the matched entry finishes, watermark advances through both trailing unmatched entries.
+            gate.complete(Unit)
+            eventually { checkpoint("selective") == 5L }
+            matched.sequences().assert().isEqualTo(listOf(3L))
+            runtime.stop()
+        }
 }

@@ -122,6 +122,26 @@ class WaitRegistry {
     }
 
     /**
+     * Reserves a slot against [max] for a local COMMITTED-only wait that receives no asynchronous subscription signals,
+     * avoiding map entry and [Waiting] channel allocation while enforcing [WaitOptions.maxRegistered] and [size].
+     */
+    internal fun tryReserve(max: Int): Boolean {
+        var count = registered.get()
+        while (count < max) {
+            if (registered.compareAndSet(count, count + 1)) {
+                return true
+            }
+            count = registered.get()
+        }
+        return false
+    }
+
+    /** Releases a slot reserved by [tryReserve]. */
+    internal fun releaseReservation() {
+        registered.decrementAndGet()
+    }
+
+    /**
      * Registers the wait [waitId] unless [max] waits are registered already: null then. [grace] schedules the end of a
      * hold for a commit ([Waiting]); without it, a hold ends at the deadline only.
      */

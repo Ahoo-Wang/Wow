@@ -86,6 +86,9 @@ internal class AggregateLanes<I : Any>(
     /** Warm worker coroutines parked waiting for the next lane (LIFO). Guarded by [monitor]. */
     private val idleWorkers = ArrayDeque<WorkerWaiter<I>>()
 
+    /** Recycled empty item queues reused across lanes to avoid per-entry ArrayDeque allocations. Guarded by [monitor]. */
+    private val itemPool = ArrayDeque<ArrayDeque<I>>()
+
     /** Live worker coroutines currently owned by this instance. Guarded by [monitor]. */
     private var workers = 0
 
@@ -116,8 +119,10 @@ internal class AggregateLanes<I : Any>(
     }
 
     /** One aggregate's ([ref]) queued items, and the attempt it runs. */
-    class Lane<I>(val ref: AggregateRef) : AttemptSlot() {
-        val items = ArrayDeque<I>(INITIAL_LANE_CAPACITY)
+    class Lane<I>(
+        val ref: AggregateRef,
+        val items: ArrayDeque<I> = ArrayDeque(INITIAL_LANE_CAPACITY),
+    ) : AttemptSlot() {
 
         /** The pooled worker currently draining this lane; null outside [drainLane]. */
         internal var activeWorker: WorkerState? = null
@@ -206,7 +211,8 @@ internal class AggregateLanes<I : Any>(
             if (first) existing.items.addFirst(item) else existing.items.addLast(item)
             return null
         }
-        val lane = Lane<I>(ref)
+        val pooledItems = itemPool.removeLastOrNull() ?: ArrayDeque(INITIAL_LANE_CAPACITY)
+        val lane = Lane(ref, pooledItems)
         active[ref] = lane
         lane.items.addLast(item)
         val idle = idleWorkers.removeLastOrNull()
@@ -317,10 +323,13 @@ internal class AggregateLanes<I : Any>(
         try {
             var lane = pollReady() ?: parkWorker(waiter)
             while (lane != null) {
-                drainLane(lane, worker)
+                val next = drainLane(lane, worker)
                 lane = if (currentCoroutineContext().isActive) {
-                    pollReady() ?: parkWorker(waiter)
+                    next ?: parkWorker(waiter)
                 } else {
+                    if (next != null) {
+                        synchronized(monitor) { ready.addFirst(next) }
+                    }
                     abnormal = true
                     null
                 }
@@ -418,12 +427,16 @@ internal class AggregateLanes<I : Any>(
         }
     }
 
-    /** Drains every item of [lane] in order until empty, then forgets the lane under [monitor]. */
+    /**
+     * Drains every item of [lane] in order until empty, then forgets the lane under [monitor] and returns the next
+     * ready lane (if any) from the same critical section to avoid a second lock acquisition.
+     */
     @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the worker, its action answered first.
-    private suspend fun drainLane(lane: Lane<I>, worker: WorkerState) {
+    private suspend fun drainLane(lane: Lane<I>, worker: WorkerState): Lane<I>? {
         lane.activeWorker = worker
+        worker.nextLane = null
         try {
-            var item = pollItem(lane)
+            var item = pollItem(lane, worker, takeNextLane = false)
             while (item != null) {
                 try {
                     handle(lane.ref, lane, item)
@@ -433,22 +446,34 @@ internal class AggregateLanes<I : Any>(
                     stopped(lane.ref, item, failure)
                     throw failure
                 }
-                item = if (currentCoroutineContext().isActive) pollItem(lane) else null
+                item = if (currentCoroutineContext().isActive) {
+                    pollItem(lane, worker, takeNextLane = true)
+                } else {
+                    null
+                }
             }
         } finally {
             lane.activeWorker = null
         }
+        @Suppress("UNCHECKED_CAST")
+        val next = worker.nextLane as Lane<I>?
+        worker.nextLane = null
+        return next
     }
 
-    private fun pollItem(lane: Lane<I>): I? = synchronized(monitor) {
+    private fun pollItem(lane: Lane<I>, worker: WorkerState, takeNextLane: Boolean): I? = synchronized(monitor) {
         val popped = lane.items.removeFirstOrNull()
         if (popped != null) {
             onPopLocked?.invoke(lane, popped)
             popped
         } else {
             active.remove(lane.ref, lane)
-            if (draining.isNotEmpty()) {
-                draining.remove(lane)
+            val wasDraining = draining.isNotEmpty() && draining.remove(lane)
+            if (!wasDraining && lane.items.isEmpty() && itemPool.size < MAX_POOLED_QUEUES) {
+                itemPool.addLast(lane.items)
+            }
+            if (takeNextLane) {
+                worker.nextLane = ready.removeFirstOrNull()
             }
             null
         }
@@ -458,6 +483,7 @@ internal class AggregateLanes<I : Any>(
         private val parentJob: Job = baseContext.job
         private var attemptJob: CompletableJob? = null
         private var cachedContext: CoroutineContext? = null
+        internal var nextLane: Lane<*>? = null
 
         fun ensureAttemptJob(): CompletableJob =
             attemptJob?.takeIf { it.isActive } ?: Job(parentJob).also {
@@ -508,6 +534,7 @@ internal class AggregateLanes<I : Any>(
 
     private companion object {
         const val INITIAL_LANE_CAPACITY = 2
+        const val MAX_POOLED_QUEUES = 256
         const val CORE_IDLE_WORKERS = 64
         const val MAX_IDLE_WORKERS = 256
         val DEFAULT_IDLE_TTL: Duration = 30.seconds
