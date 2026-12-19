@@ -94,6 +94,11 @@ class ParsedStringDirectionsTest {
 
     @Test
     fun `a class that takes any text, and the same class, are no break`() {
+        // The same parsed class with its format changed is the format rule's, not this one's.
+        listOf(true, false).forEach { input ->
+            ManifestCompatibility.compare(routed(text(LOCAL), input), routed(text(LOCAL, "date-time"), input)).changes
+                .map { it.toString() }.assert().noneSatisfy { it.assert().contains("read as", "written from") }
+        }
         breaking(routed(text("java.time.LocalDateTime"), true), routed(text(), true)).assert().isEmpty()
         breaking(routed(text(), false), routed(text("java.time.LocalDateTime"), false)).assert().isEmpty()
         breaking(routed(text("java.util.Locale"), true), routed(text("java.util.Locale"), true)).assert().isEmpty()

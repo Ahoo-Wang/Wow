@@ -453,5 +453,6 @@ class BaselinesTest {
         )
         recordOver(BASELINE, retyped)
         Baseline.read(baseline).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        report.readText().assert().contains("Schema generator revision changed from", "not its \$defs schemas")
     }
 }
