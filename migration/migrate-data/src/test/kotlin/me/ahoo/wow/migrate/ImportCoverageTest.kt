@@ -13,17 +13,17 @@
 
 package me.ahoo.wow.migrate
 
-import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.EventLog
 import kotlinx.coroutines.flow.Flow
-import java.lang.ref.WeakReference
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.lang.ref.WeakReference
 import java.time.Instant
 
 class ImportCoverageTest {
