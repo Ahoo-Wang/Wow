@@ -477,3 +477,172 @@ describe('view_run_action runs only what a confirmation showed, with or without 
     },
   );
 });
+
+describe('view_run_action takes only the arguments the action runs with', () => {
+  /** A move whose form is the choice of its own field (its card menu). */
+  const formMove = (
+    run: (input: unknown) => void,
+    field: 'status' | 'warehouse',
+  ) =>
+    actions([
+      {
+        id: 'move',
+        label: 'Move',
+        on: ['row'],
+        moves: field,
+        form: {
+          [field]: {
+            label: 'Lane',
+            options: [
+              { value: field === 'status' ? 'NEW' : 'CN', label: 'First' },
+              { value: field === 'status' ? 'DONE' : 'US', label: 'Second' },
+            ],
+          },
+        },
+        run: (_row, input) => {
+          run(input);
+          return Promise.resolve();
+        },
+      },
+    ]);
+
+  it('moves a card with moveToLane alone when the move is also a choice', async () => {
+    const run = vi.fn();
+    const t = await setup(formMove(run, 'status'), ['move']);
+    const args = { actionId: 'move', rowKeys: ['o1'], moveToLane: 'DONE' };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({ ok: true });
+    expect(run).toHaveBeenCalledWith({ status: 'DONE' });
+  });
+
+  it('takes the lanes of a move from its own options where the field has none', async () => {
+    const run = vi.fn();
+    const t = await setup(formMove(run, 'warehouse'), ['move']);
+    const args = { actionId: 'move', rowKeys: ['o1'], moveToLane: 'US' };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({ ok: true });
+    expect(run).toHaveBeenCalledWith({ warehouse: 'US' });
+  });
+
+  it.each([
+    ['a choice on a move', 'move', { moveToLane: 'DONE', choice: 'NEW' }],
+    ['a lane on an action that is no move', 'ship', { moveToLane: 'DONE' }],
+    ['a choice on an action that is no choice', 'ship', { choice: 'X' }],
+  ])('refuses %s and sends nothing', async (_name, actionId, extra) => {
+    const run = vi.fn();
+    const t = await setup(
+      actions([
+        ...formMove(run, 'status'),
+        {
+          id: 'ship',
+          label: 'Ship',
+          on: ['row'],
+          run: (_row, input) => {
+            run(input);
+            return Promise.resolve();
+          },
+        },
+      ]),
+      ['move', 'ship'],
+    );
+    const args = { actionId, rowKeys: ['o1'], ...extra };
+    await t.ask(args);
+    expect((await t.run(args)).code).toBe('invalid_arguments');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('asks availability with the option before anything is shown', async () => {
+    const run = vi.fn();
+    const t = await setup(
+      actions([
+        {
+          id: 'setPriority',
+          label: 'Set priority',
+          on: ['row'],
+          form: {
+            priority: {
+              label: 'Priority',
+              options: [
+                { value: 'LOW', label: 'Low' },
+                { value: 'HIGH', label: 'High\u200b' },
+              ],
+            },
+          },
+          // Only the option HIGH may be run: asked with {}, it is refused.
+          available: (_row, ctx) =>
+            (ctx.input as { priority?: string } | undefined)?.priority ===
+            'HIGH'
+              ? true
+              : 'Only HIGH',
+          run: (_row, input) => {
+            run(input);
+            return Promise.resolve();
+          },
+        },
+      ]),
+      ['setPriority'],
+    );
+    const low = { actionId: 'setPriority', rowKeys: ['o1'], choice: 'LOW' };
+    const high = { ...low, choice: 'HIGH' };
+    expect(promptText(await t.ask(low))).not.toContain('(setPriority)');
+    const text = promptText(await t.ask(high, 'c2'));
+    expect(text).toContain('High\\\\u200b');
+    expect(await t.run(high, 'c2')).toMatchObject({ ok: true });
+  });
+
+  it('refuses a choice on a host action, which takes none', async () => {
+    const runAction = vi.fn(async () => ({
+      ok: true as const,
+      kind: 'completed' as const,
+    }));
+    const t = await setup(actions([]), ['hostRow'], {
+      listRowActions: () => [
+        {
+          id: 'hostRow',
+          label: 'Host row',
+          place: 'row',
+          tone: 'default',
+          available: true,
+          disabledReason: null,
+          asksFirst: false,
+          hasForm: false,
+        },
+      ],
+      runAction,
+    });
+    const args = { actionId: 'hostRow', rowKeys: ['o1'], choice: 'B' };
+    await t.ask(args);
+    expect((await t.run(args)).code).toBe('invalid_arguments');
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('holds a host move to the lanes of its field', async () => {
+    const runAction = vi.fn(async () => ({
+      ok: true as const,
+      kind: 'completed' as const,
+    }));
+    const t = await setup(actions([]), ['hostMove'], {
+      listRowActions: () => [
+        {
+          id: 'hostMove',
+          label: 'Host move',
+          place: 'row',
+          tone: 'default',
+          available: true,
+          disabledReason: null,
+          asksFirst: false,
+          hasForm: false,
+          movesField: 'status',
+        },
+      ],
+      runAction,
+    });
+    const bad = { actionId: 'hostMove', rowKeys: ['o1'], moveToLane: 'BOGUS' };
+    await t.ask(bad);
+    expect((await t.run(bad)).code).toBe('invalid_arguments');
+    const good = { ...bad, moveToLane: 'DONE' };
+    expect(promptText(await t.ask(good, 'c2'))).toContain('Done');
+    expect(await t.run(good, 'c2')).toMatchObject({ ok: true });
+    expect(runAction).toHaveBeenCalledTimes(1);
+  });
+});

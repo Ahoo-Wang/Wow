@@ -473,7 +473,20 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
   });
 
   it('covers runAction precheck allowed, disabled policy, >5 rows preview, moveToLane/opened_form/completed with actionProvider, missing runner, mid-loop abort, Error/string throws, and partial failure', async () => {
-    const def = ordersDefinition();
+    // A host move runs to a lane of its field: status's options are its lanes.
+    const def = ordersDefinition({
+      fields: ordersDefinition().fields.map(field =>
+        field.name === 'status'
+          ? {
+              ...field,
+              options: [
+                { value: 'NEW', label: 'New' },
+                { value: 'PAID', label: 'Paid' },
+              ],
+            }
+          : field,
+      ),
+    });
     const rows = Array.from({ length: 7 }, (_, i) => ({
       id: `r${i + 1}`,
       warehouse: 'WH-1',

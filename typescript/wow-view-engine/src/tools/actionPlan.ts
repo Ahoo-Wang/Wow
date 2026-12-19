@@ -34,8 +34,8 @@ import type {
 } from './types.js';
 import {
   askedBy,
-  chooseLane,
-  chooseOption,
+  hostPressInput,
+  pressInput,
   parsePlace,
   parseRowKeys,
   rowKeysProblem,
@@ -264,27 +264,14 @@ function evaluateDeclaredActionPlan(params: {
       hint: 'Destructive actions are disabled by actionPolicy.allowDanger; do not retry and ask the user to perform it manually.',
     };
   }
-  const chosenOutcome = chooseOption(declaredAction, params.choice, resolver);
-  if (!chosenOutcome.ok) return chosenOutcome;
-  const chosen = chosenOutcome.chosen;
-
-  let lane: ChosenLane | undefined;
-  if (declaredAction.moves !== undefined) {
-    const laneOutcome = chooseLane(
-      declaredAction,
-      moveToLane,
-      binding.runtime.definition.fields,
-      resolver,
-    );
-    if (!laneOutcome.ok) return laneOutcome;
-    lane = laneOutcome.lane;
-  }
-
-  const input: ActionInput = lane
-    ? { [lane.field]: lane.value }
-    : chosen
-      ? { [chosen.field]: chosen.value }
-      : {};
+  const pressed = pressInput(
+    declaredAction,
+    { choice: params.choice, moveToLane },
+    binding.runtime.definition.fields,
+    resolver,
+  );
+  if (!pressed.ok) return pressed;
+  const { input, chosen, lane } = pressed;
   const hasForm =
     declaredAction.form !== undefined &&
     choiceOf(declaredAction) === null &&
@@ -498,6 +485,14 @@ export function buildActionPlan(
         hint: `Action is disabled (${disabledReason}). Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
       };
     }
+    const hostInput = hostPressInput(
+      providerDesc.movesField,
+      actionId,
+      { choice: args.choice, moveToLane },
+      binding.runtime.definition.fields,
+      resolver,
+    );
+    if (!hostInput.ok) return hostInput;
     return {
       ok: true,
       plan: {
@@ -512,6 +507,7 @@ export function buildActionPlan(
         hasForm: providerDesc.hasForm,
         resolvedRowKeys,
         ...(moveToLane !== undefined ? { moveToLane } : {}),
+        ...(hostInput.lane !== undefined ? { lane: hostInput.lane } : {}),
         input: {},
         rowByKey,
       },

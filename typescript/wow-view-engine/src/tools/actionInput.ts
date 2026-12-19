@@ -117,46 +117,145 @@ export interface ChosenLane {
   readonly label: string;
 }
 
+/** The fields a definition declares, as a lane is read off them. */
+type LaneFields = readonly {
+  readonly name: string;
+  readonly options?: readonly FieldOption[];
+}[];
+
 /**
- * The lane `raw` names among the options of the field a move action sets
- * (`moves`): a kanban's lanes are that field's options, and a card dropped
- * on one runs with the option's own value. Refused for no lane, or a lane
- * the field does not offer.
+ * The lane `raw` names among `options`, the lanes of `field`; refused for no
+ * lane, or one `field` does not offer.
  */
-export function chooseLane(
-  action: RecordAction,
+function chooseLane(
+  actionId: string,
+  field: string,
   raw: string | undefined,
-  fields: readonly {
-    readonly name: string;
-    readonly options?: readonly FieldOption[];
-  }[],
+  options: readonly FieldOption[],
   resolver: TextResolver,
 ): { readonly ok: true; readonly lane: ChosenLane } | InputRefusal {
-  const field = fields.find(entry => entry.name === action.moves);
-  const options = field?.options ?? [];
   const option = pickOption(options, raw);
-  if (!field || !option) {
+  if (!option) {
     return {
       ok: false,
       code: 'invalid_arguments',
       message:
         raw === undefined
-          ? `Kanban move action "${action.id}" requires moveToLane for field "${action.moves ?? ''}".`
-          : `moveToLane "${raw}" is not a lane of field "${action.moves ?? ''}".`,
+          ? `Kanban move action "${actionId}" requires moveToLane for field "${field}".`
+          : `moveToLane "${raw}" is not a lane of field "${field}".`,
       hint:
         options.length > 0
           ? `Pass moveToLane as one of: ${formatBoundedList(options.map(entry => String(entry.value)))}.`
-          : `Field "${action.moves ?? ''}" offers no lanes; this action cannot be run from here.`,
+          : `Field "${field}" offers no lanes; this action cannot be run from here.`,
     };
   }
   return {
     ok: true,
     lane: {
-      field: field.name,
+      field,
       value: option.value,
       label: resolveText(option.label, resolver),
     },
   };
+}
+
+function refusedArgument(message: string, hint: string): InputRefusal {
+  return { ok: false, code: 'invalid_arguments', message, hint };
+}
+
+/** What a declared action runs with, and the option or lane shown for it. */
+export interface PressInput {
+  readonly ok: true;
+  readonly input: ActionInput;
+  readonly chosen?: ChosenOption;
+  readonly lane?: ChosenLane;
+}
+
+/**
+ * What a declared action runs with, as the screen would press it: a move
+ * (`moves`) by its lane alone — one of its field's options, or of its own
+ * form's options for that field where the field declares none — and a
+ * choice by one of its declared options. An argument the action does not
+ * run with (a lane for no move, a choice for no choice or for a move) is
+ * refused rather than shown and dropped.
+ */
+export function pressInput(
+  action: RecordAction,
+  args: { readonly choice: unknown; readonly moveToLane: string | undefined },
+  fields: LaneFields,
+  resolver: TextResolver,
+): PressInput | InputRefusal {
+  if (action.moves !== undefined) {
+    if (args.choice !== undefined) {
+      return refusedArgument(
+        `Action "${action.id}" moves a card; it takes moveToLane, not choice.`,
+        'Pass only moveToLane, the lane to move the record to.',
+      );
+    }
+    const declared = fields.find(entry => entry.name === action.moves)?.options;
+    const options =
+      declared && declared.length > 0
+        ? declared
+        : (action.form?.[action.moves]?.options ?? []);
+    const laneOutcome = chooseLane(
+      action.id,
+      action.moves,
+      args.moveToLane,
+      options,
+      resolver,
+    );
+    if (!laneOutcome.ok) return laneOutcome;
+    const { lane } = laneOutcome;
+    return { ok: true, input: { [lane.field]: lane.value }, lane };
+  }
+  if (args.moveToLane !== undefined) {
+    return refusedArgument(
+      `Action "${action.id}" moves no card; it takes no moveToLane.`,
+      'Leave moveToLane out for an action that is no kanban move.',
+    );
+  }
+  if (choiceOf(action) === null && args.choice !== undefined) {
+    return refusedArgument(
+      `Action "${action.id}" is no choice; it takes no choice.`,
+      'Leave choice out for an action whose form is not one field of options.',
+    );
+  }
+  const chosenOutcome = chooseOption(action, args.choice, resolver);
+  if (!chosenOutcome.ok) return chosenOutcome;
+  const { chosen } = chosenOutcome;
+  return chosen
+    ? { ok: true, input: { [chosen.field]: chosen.value }, chosen }
+    : { ok: true, input: {} };
+}
+
+/**
+ * What a host's action (`actionProvider`) takes: no choice, which it would
+ * not receive, and, for a move (`movesField`), a lane its field offers,
+ * still passed to the host as written.
+ */
+export function hostPressInput(
+  movesField: string | undefined,
+  actionId: string,
+  args: { readonly choice: unknown; readonly moveToLane: string | undefined },
+  fields: LaneFields,
+  resolver: TextResolver,
+): { readonly ok: true; readonly lane?: ChosenLane } | InputRefusal {
+  if (args.choice !== undefined) {
+    return refusedArgument(
+      `Action "${actionId}" is the host's; it takes no choice.`,
+      'Leave choice out; the host asks for what its action needs.',
+    );
+  }
+  if (movesField === undefined || args.moveToLane === undefined) {
+    return { ok: true };
+  }
+  return chooseLane(
+    actionId,
+    movesField,
+    args.moveToLane,
+    fields.find(entry => entry.name === movesField)?.options ?? [],
+    resolver,
+  );
 }
 
 /**
