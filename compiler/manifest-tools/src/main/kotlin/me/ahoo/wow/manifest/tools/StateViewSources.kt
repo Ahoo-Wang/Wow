@@ -365,6 +365,8 @@ internal class StateViewSources(
         const val REQUIRED = "required"
         const val ADDITIONAL_PROPERTIES = "additionalProperties"
         const val NULL = "null"
+        const val HEX = 16
+        const val UNICODE_DIGITS = 4
 
         /** The Jackson types of a free value and a free object. */
         const val JSON_NODE = "tools.jackson.databind.JsonNode"
@@ -420,8 +422,26 @@ internal class StateViewSources(
         /** The simple name of the binary name [binary]: `a.b.Outer$Inner` is `Inner`. */
         fun simpleName(binary: String): String = binary.substringAfterLast('.').substringAfterLast('$')
 
-        fun literal(value: String): String =
-            "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$") + "\""
+        /**
+         * [value] as a Kotlin string literal: the backslash, the quote and the dollar escaped, and every control
+         * character, since a line break cannot stand inside `"…"` (#9840).
+         */
+        fun literal(value: String): String = buildString(value.length + 2) {
+            append('"')
+            value.forEach { ch ->
+                when {
+                    ch == '\\' -> append("\\\\")
+                    ch == '"' -> append("\\\"")
+                    ch == '$' -> append("\\$")
+                    ch == '\n' -> append("\\n")
+                    ch == '\r' -> append("\\r")
+                    ch == '\t' -> append("\\t")
+                    ch.isISOControl() -> append("\\u").append(ch.code.toString(HEX).padStart(UNICODE_DIGITS, '0'))
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
 
         fun comment(text: String): String = text.replace("*/", "*&#47;").replace(Regex("\\s*\\n\\s*"), " ")
     }

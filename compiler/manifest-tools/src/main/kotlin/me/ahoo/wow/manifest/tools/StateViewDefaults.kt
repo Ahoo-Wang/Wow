@@ -32,6 +32,8 @@ internal object StateViewDefaults {
     private const val TYPE = "type"
     private const val ENUM = "enum"
     private const val NULL = "null"
+    private const val HEX = 16
+    private const val UNICODE_DIGITS = 4
     private val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]*")
     private val MAX_ULONG = BigInteger(ULong.MAX_VALUE.toString())
 
@@ -80,12 +82,12 @@ internal object StateViewDefaults {
         "kotlin.Int" to { raw, _ ->
             integralOf(raw)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()?.toString()
         },
-        "kotlin.Long" to { raw, _ -> integralOf(raw)?.let { "${it}L" } },
+        "kotlin.Long" to { raw, _ -> integralOf(raw)?.let(::longLiteral) },
         "kotlin.Short" to { raw, _ ->
-            integralOf(raw)?.takeIf { it in Short.MIN_VALUE..Short.MAX_VALUE }?.toInt()?.let { "$it.toShort()" }
+            integralOf(raw)?.takeIf { it in Short.MIN_VALUE..Short.MAX_VALUE }?.toInt()?.let { "${operand(it)}.toShort()" }
         },
         "kotlin.Byte" to { raw, _ ->
-            integralOf(raw)?.takeIf { it in Byte.MIN_VALUE..Byte.MAX_VALUE }?.toInt()?.let { "$it.toByte()" }
+            integralOf(raw)?.takeIf { it in Byte.MIN_VALUE..Byte.MAX_VALUE }?.toInt()?.let { "${operand(it)}.toByte()" }
         },
         "kotlin.UByte" to { raw, _ ->
             integralOf(raw)?.takeIf { it in 0L..UByte.MAX_VALUE.toLong() }?.toInt()?.let { "$it.toUByte()" }
@@ -255,12 +257,21 @@ internal object StateViewDefaults {
         else -> null
     }
 
+    /**
+     * [value] as the receiver of a call: a negative number between parentheses, since `-1.toShort()` reads as
+     * `-(1.toShort())`, an `Int` (#9840).
+     */
+    private fun operand(value: Int): String = if (value < 0) "($value)" else value.toString()
+
+    /** [value] as a `Long` expression: `Long.MIN_VALUE` by name, since `9223372036854775808L` is out of range (#9840). */
+    private fun longLiteral(value: Long): String = if (value == Long.MIN_VALUE) "kotlin.Long.MIN_VALUE" else "${value}L"
+
     private fun charLiteral(ch: Char): String = when (ch) {
         '\'' -> "'\\''"
         '\\' -> "'\\\\'"
         '\n' -> "'\\n'"
         '\r' -> "'\\r'"
         '\t' -> "'\\t'"
-        else -> "'$ch'"
+        else -> if (ch.isISOControl()) "'\\u${ch.code.toString(HEX).padStart(UNICODE_DIGITS, '0')}'" else "'$ch'"
     }
 }

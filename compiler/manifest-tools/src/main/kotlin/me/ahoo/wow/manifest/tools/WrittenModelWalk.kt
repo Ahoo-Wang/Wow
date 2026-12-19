@@ -17,20 +17,15 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
-import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
-import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
-import tools.jackson.databind.deser.impl.NullsAsEmptyProvider
-import tools.jackson.databind.deser.impl.NullsConstantProvider
-import tools.jackson.databind.deser.impl.ObjectIdValueProperty
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
@@ -47,7 +42,6 @@ import tools.jackson.databind.ser.jdk.EnumSerializer
 import tools.jackson.databind.ser.std.ReferenceTypeSerializer
 import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
-import tools.jackson.databind.util.IgnorePropertiesUtil
 import tools.jackson.databind.util.NameTransformer
 import java.io.StringWriter
 import java.lang.reflect.Method
@@ -486,26 +480,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         return Node.Bean(type, ref)
     }
 
-    private fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase?): Node.ReaderKind = when {
-        raw == null || raw is AbstractDeserializer -> Node.ReaderKind.UNREADABLE
-        bean == null -> Node.ReaderKind.CUSTOM
-        readsProperties(bean) -> Node.ReaderKind.PROPERTIES
-        else -> Node.ReaderKind.DELEGATING
-    }
-
-    /** Whether [settable] reads its value through Jackson's placeholder [AbstractDeserializer] with no type id. */
-    private fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
-        settable != null && !settable.hasValueTypeDeserializer() && settable.valueDeserializer is AbstractDeserializer
-
-    /**
-     * Whether [deserializer] reads an object property by property, as Jackson does with no delegating creator and a
-     * creator of properties or none: a delegating creator, or one only of a scalar, reads the value whole.
-     */
-    private fun readsProperties(deserializer: BeanDeserializerBase): Boolean {
-        val creators = deserializer.valueInstantiator ?: return false
-        return !creators.canCreateUsingDelegate() && (creators.canCreateFromObjectWith() || creators.canCreateUsingDefault())
-    }
-
     /** The shapes an object's serializer shows in its state: identity, filter, array shape, managed reference. */
     private fun objectShapesOf(serializer: BeanSerializerBase, definitions: List<BeanPropertyDefinition>) = buildSet {
         if (serializer.usesObjectId()) add(Shape.OBJECT_IDENTITY)
@@ -515,24 +489,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             add(Shape.MANAGED_REFERENCE)
         }
     }
-
-    /**
-     * What the bean's reader sets, by name. An object id's property is the object's identity, not a property; an
-     * unwrapped creator parameter is its unwrapped property's. For a Java record, Jackson's property-based creator
-     * also drops creator parameters excluded by contextual `@JsonIgnoreProperties` / `@JsonIncludeProperties`.
-     */
-    private fun settablesOf(
-        deserializer: BeanDeserializerBase?,
-        readType: JavaType,
-        holderReadIgnored: Set<String>,
-        holderIncluded: Set<String>?,
-    ): List<SettableBeanProperty> = deserializer?.let { bean ->
-        val creators = bean.creatorProperties().asSequence().filterNot { prop ->
-            readType.isRecordType && IgnorePropertiesUtil.shouldIgnore(prop.name, holderReadIgnored, holderIncluded)
-        }
-        (bean.properties().asSequence() + creators)
-            .filterNot { it is ObjectIdValueProperty }.distinctBy { it.name }.toList()
-    }.orEmpty()
 
     private fun writtenOf(
         written: BeanPropertyWriter,
@@ -719,27 +675,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         )
     }
 
-    /** How [settable]'s reader handles a JSON `null`: sets it, skips it (`Nulls.SKIP`), or replaces it (`Nulls.AS_EMPTY`). */
-    private fun nullHandlingOf(settable: SettableBeanProperty?): Node.NullHandling {
-        if (settable == null) return Node.NullHandling.SET
-        val provider = attempt { settable.nullValueProvider }
-        if (provider != null && NullsConstantProvider.isSkipper(provider)) return Node.NullHandling.SKIP
-        if (provider is NullsAsEmptyProvider) return Node.NullHandling.AS_EMPTY
-        return when (settable.metadata?.valueNulls) {
-            Nulls.SKIP -> Node.NullHandling.SKIP
-            Nulls.AS_EMPTY -> Node.NullHandling.AS_EMPTY
-            else -> Node.NullHandling.SET
-        }
-    }
-
-    /** How [settable]'s container reader handles a JSON `null` element or map value (`@JsonSetter(contentNulls = ...)`). */
-    private fun contentNullHandlingOf(settable: SettableBeanProperty?): Node.NullHandling =
-        when (settable?.metadata?.contentNulls) {
-            Nulls.SKIP -> Node.NullHandling.SKIP
-            Nulls.AS_EMPTY -> Node.NullHandling.AS_EMPTY
-            else -> Node.NullHandling.SET
-        }
-
     /** Whether a member Jackson holds for the property [internalName], to write it or to read it, says `WRITE_ONLY`. */
     private fun writeOnlyMarked(
         internalName: String,
@@ -790,38 +725,4 @@ private class BeanRefKey(
         result = BEAN_REF_HASH_MULTIPLIER * result + readType.hashCode()
         return result
     }
-}
-
-private fun holderReadIgnoredOf(
-    reading: tools.jackson.databind.DeserializationContext,
-    readProperty: BeanProperty?,
-): Set<String> = readProperty?.member?.let { member ->
-    attempt {
-        reading.annotationIntrospector.findPropertyIgnoralByName(reading.config, member)
-            .findIgnoredForDeserialization()
-    }
-}.orEmpty()
-
-private fun holderWriteIgnoredOf(
-    config: tools.jackson.databind.SerializationConfig,
-    introspector: tools.jackson.databind.AnnotationIntrospector,
-    property: BeanProperty?,
-): Set<String> = property?.member?.let { member ->
-    attempt { introspector.findPropertyIgnoralByName(config, member).findIgnoredForSerialization() }
-}.orEmpty()
-
-private fun holderIncludedOf(
-    reading: tools.jackson.databind.DeserializationContext,
-    config: tools.jackson.databind.SerializationConfig,
-    introspector: tools.jackson.databind.AnnotationIntrospector,
-    readProperty: BeanProperty?,
-    property: BeanProperty?,
-): Set<String>? {
-    val readIncluded = readProperty?.member?.let { member ->
-        attempt { reading.annotationIntrospector.findPropertyInclusionByName(reading.config, member).included }
-    }
-    val writeIncluded = property?.member?.let { member ->
-        attempt { introspector.findPropertyInclusionByName(config, member).included }
-    }
-    return IgnorePropertiesUtil.combineNamesToInclude(readIncluded, writeIncluded)
 }
