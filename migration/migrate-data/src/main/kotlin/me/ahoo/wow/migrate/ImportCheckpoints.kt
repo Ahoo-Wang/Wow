@@ -379,14 +379,22 @@ internal class StoreCheckedCheckpoints(
         )
     }
 
-    private fun refusal(recorded: StoreIdentities, admitting: Boolean): MigrationException = MigrationException(
-        "$where were made against other stores than this run's: " +
-            "${differences(recorded, admitting).joinToString(" and ")} " +
-            "differ (another database, a copy restored without its collections' UUIDs, or a recorded collection " +
-            "dropped and created again). Resuming from them would skip what this run's stores lack. Run the command " +
-            "with --restart (tail: import --restart) to start them over against this run's stores, every command's " +
-            "progress dropped, or name a new checkpoint.",
-    )
+    private fun refusal(recorded: StoreIdentities, admitting: Boolean): MigrationException {
+        val differ = differences(recorded, admitting).joinToString(" and ")
+        // Once admitted, only another run changes them: one that started them over, or recorded a collection since.
+        return MigrationException(
+            if (admitting) {
+                "$where were made against other stores than this run's: $differ differ (another database, a copy " +
+                    "restored without its collections' UUIDs, or a recorded collection dropped and created again). " +
+                    "Resuming from them would skip what this run's stores lack. Run the command with --restart " +
+                    "(tail: import --restart) to start them over against this run's stores, every command's " +
+                    "progress dropped, or name a new checkpoint."
+            } else {
+                "$where were started over by another run since this run started: $differ differ from what this run " +
+                    "read at its start. Run the command again: it reads its stores anew."
+            },
+        )
+    }
 }
 
 /**

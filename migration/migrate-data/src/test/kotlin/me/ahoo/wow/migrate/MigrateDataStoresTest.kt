@@ -191,6 +191,20 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
             ).admit()
             early.update { it }.stores!!.source.assert().containsEntry(CART_EVENTS, "uuid-cart")
             early.load().stores!!.source.assert().containsEntry(ORDER_EVENTS, "uuid-order")
+            // Started over by another run against a collection of another UUID: this run stops at its next read.
+            StoreCheckedCheckpoints(
+                inner,
+                mapOf(ORDER_EVENTS to "uuid-order-2", CART_EVENTS to "uuid-cart"),
+                "target",
+                "The checkpoints",
+                true,
+                {},
+            ).admit()
+            org.junit.jupiter.api.assertThrows<MigrationException> { early.update { it } }.message.assert()
+                .contains("were started over by another run since this run started")
+                .contains("$ORDER_EVENTS has another UUID")
+                .doesNotContain(CART_EVENTS)
+            org.junit.jupiter.api.assertThrows<MigrationException> { early.load() }
         }
 
     @Test
