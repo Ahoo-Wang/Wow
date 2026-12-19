@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -150,7 +151,9 @@ class TargetDdlShardingTest {
             .assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
         // As an earlier version left them: no stores in the file, no checkpoint collections in the target.
         val file = directory.resolve("$existing.checkpoint.json")
-        Files.writeString(file, Files.readString(file).replace(Regex(""",\s*"stores"\s*:\s*\{[^}]*}"""), ""))
+        val tree = WowJson.mapper.readTree(Files.readString(file)) as tools.jackson.databind.node.ObjectNode
+        tree.remove("stores")
+        Files.writeString(file, WowJson.mapper.writeValueAsString(tree))
         val target = client.getDatabase(existing)
         target.getCollection(MongoCheckpointTable.CHECKPOINTS).drop()
         target.getCollection(MongoCheckpointTable.KEYS).drop()
