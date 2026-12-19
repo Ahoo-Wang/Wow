@@ -101,23 +101,23 @@ function collectRecordWarnings(params: {
 }
 
 /**
- * A kanban lane's id and label as a tool shows them: masked where the
- * lane field is sensitive, since the lanes' rows come in lane order and
- * would show each record's masked value.
+ * Whether a kanban's lane field is sensitive: its lanes, in their order
+ * with their counts, would show every record's masked value, so a tool
+ * shows none of them.
  */
-export function laneNameOf(
-  lane: { readonly id: string; readonly label?: string },
+export function laneIsSensitive(
   laneField: string | undefined,
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
-): { readonly id: string; readonly label: string } {
-  if (
+): boolean {
+  return (
     laneField !== undefined &&
     isSensitiveFieldDefinition(fieldsByName.get(laneField), laneField)
-  ) {
-    return { id: REDACTED_VALUE, label: REDACTED_VALUE };
-  }
-  return { id: lane.id, label: lane.label || lane.id };
+  );
 }
+
+/** What a tool says in place of the lanes of a sensitive lane field. */
+export const LANES_WITHHELD =
+  'The lane field is sensitive, so its lanes are not shown.';
 
 /** A record result's summaries as a tool shows them, masked as its cells are. */
 function summariesOf(
@@ -213,15 +213,22 @@ export function buildRecordInspect(options: {
 
   const kanban =
     draft.layout === 'kanban' && view?.lanes
-      ? {
-          laneField: draft.kanban?.lane ?? '',
-          lanes: view.lanes.map(lane => ({
-            ...laneNameOf(lane, draft.kanban?.lane, fieldsByName),
-            count: lane.total,
-            loaded: lane.rows.length,
-            hasMore: lane.next !== null,
-          })),
-        }
+      ? laneIsSensitive(snap.applied.kanban?.lane, fieldsByName)
+        ? {
+            laneField: snap.applied.kanban?.lane ?? '',
+            withheld: LANES_WITHHELD,
+            lanes: [],
+          }
+        : {
+            laneField: draft.kanban?.lane ?? '',
+            lanes: view.lanes.map(lane => ({
+              id: lane.id,
+              label: lane.label || lane.id,
+              count: lane.total,
+              loaded: lane.rows.length,
+              hasMore: lane.next !== null,
+            })),
+          }
       : undefined;
 
   const selectionSet = new Set(snap.selection);

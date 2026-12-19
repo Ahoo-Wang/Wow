@@ -270,9 +270,12 @@ function redactSensitiveJson(
     ...snap.fields
       .filter(field => isSensitiveFormField(field))
       .map(field => field.path),
-    // A field's own declared paths, under the field.
+    // A field's own declared paths, under the field or written whole.
     ...snap.fields.flatMap(field =>
-      (field.sensitivePaths ?? []).map(path => `${field.path}.${path}`),
+      (field.sensitivePaths ?? []).flatMap(path => [
+        `${field.path}.${path}`,
+        path,
+      ]),
     ),
   ];
   return redactSensitiveValues(value, { sensitivePaths });

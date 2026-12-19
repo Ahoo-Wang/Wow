@@ -36,7 +36,7 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/tools/index.js';
-import { laneNameOf } from '../../src/tools/inspectRecord.js';
+import { laneIsSensitive } from '../../src/tools/inspectRecord.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 import { stableFingerprint } from '../../src/tool-registry/security.js';
@@ -339,31 +339,121 @@ describe('the record redactor’s bounds', () => {
   });
 });
 
-describe('a kanban over a sensitive lane field names no lane', () => {
+describe('a kanban over a sensitive lane field shows no lane', () => {
+  const fields = new Map<string, FieldDefinition>([
+    [
+      'status',
+      {
+        name: 'status',
+        label: 'Status',
+        kind: 'string',
+        sensitivity: { level: 'pii', comparable: false },
+      } as FieldDefinition,
+    ],
+  ]);
+
   it.each([
-    ['sensitive', 'status', true],
-    ['plain', 'warehouse', false],
-  ])('a %s lane field', (_n, laneField, masked) => {
-    const fields = new Map<string, FieldDefinition>([
-      [
-        'status',
+    ['status', true],
+    ['warehouse', false],
+    [undefined, false],
+  ])('lane field %s is sensitive: %s', (laneField, sensitive) => {
+    expect(laneIsSensitive(laneField, fields)).toBe(sensitive);
+  });
+});
+
+describe('the tools lay out no kanban by a sensitive field', () => {
+  async function surface(layout: 'table' | 'kanban') {
+    const base = ordersDefinition();
+    const engine = new ViewEngine({
+      resources: [
         {
-          name: 'status',
-          label: 'Status',
-          kind: 'string',
-          sensitivity: { level: 'pii', comparable: false },
-        } as FieldDefinition,
+          definition: {
+            ...base,
+            record: {
+              rowKey: 'id',
+              paging: 'paged',
+              layouts: ['table', 'kanban'],
+            },
+            fields: base.fields.map(field =>
+              field.name === 'status'
+                ? {
+                    ...field,
+                    kind: 'enum' as const,
+                    sensitivity: { level: 'pii', comparable: true },
+                    options: [
+                      { value: 'NEW', label: 'NEW' },
+                      { value: 'PAID', label: 'PAID' },
+                    ],
+                  }
+                : field,
+            ),
+            views: [
+              {
+                id: 'all',
+                title: 'All',
+                config: recordConfig({
+                  layout,
+                  kanban: { lane: 'status' },
+                }),
+              },
+            ],
+          },
+          source: memorySource([
+            { id: 'o1', status: 'NEW', amount: 1 },
+            { id: 'o2', status: 'PAID', amount: 2 },
+          ]),
+        },
       ],
-    ]);
-    const shown = laneNameOf(
-      { id: 'VIP', label: 'Very important' },
-      laneField,
-      fields,
-    );
-    expect(shown).toEqual(
-      masked
-        ? { id: REDACTED_VALUE, label: REDACTED_VALUE }
-        : { id: 'VIP', label: 'Very important' },
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+      signal: new AbortController().signal,
+    });
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const tools = createViewEngineTools({ registry });
+    const run = async (name: string, args: ToolJsonObject) =>
+      (await tools
+        .find(t => t.name === name)!
+        .execute(args, {
+          signal: new AbortController().signal,
+        })) as ToolJsonObject;
+    return { run };
+  }
+
+  it.each([
+    [{ kanban: { laneField: 'status' } }],
+    [{ kanban: { loadMoreLaneId: '"NEW"' } }],
+  ])('view_query refuses %j', async record => {
+    const { run } = await surface('kanban');
+    const out = await run('view_query', { targetId: 'rec', record });
+    expect(out.code).toBe('forbidden');
+  });
+
+  it('view_inspect shows no lane of a sensitive lane field', async () => {
+    const { run } = await surface('kanban');
+    const out = await run('view_inspect', { targetId: 'rec' });
+    const found = JSON.stringify(out).match(/"kanban":(\{[^}]*\})/);
+    expect(found?.[1]).toContain('lanes are not shown');
+    expect(found?.[1]).toContain('"lanes":[]');
+  });
+});
+
+describe('the redactor’s depth bound and a field’s whole-path pattern', () => {
+  it('keeps a leaf at the bound and stops at a deeper object', () => {
+    let leafDeep: Record<string, unknown> = { leaf: 'kept' };
+    for (let i = 0; i < 23; i += 1) leafDeep = { n: leafDeep };
+    expect(JSON.stringify(redactObjectFields(leafDeep, new Map()))).toContain(
+      '"leaf":"kept"',
     );
   });
 });

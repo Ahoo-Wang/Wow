@@ -460,3 +460,26 @@ describe('form_submit masks a field’s own declared paths in what it answered',
     expect(JSON.stringify(out)).not.toContain('pg://');
   });
 });
+
+describe('form_submit reads a field’s pattern written as a whole path', () => {
+  it('masks connection.dsn declared whole on the connection field', async () => {
+    const s = setup({
+      fields: [
+        field('customer', 'Customer'),
+        field('connection', 'Connection', {
+          sensitivePaths: ['connection.dsn'],
+        }),
+      ],
+    });
+    s.submit.mockResolvedValue({
+      ok: true,
+      data: { connection: { dsn: 'pg://u:p@h/db' } },
+    } as never);
+    await s.tool.confirmation!({}, ctx({ callId: 'c1' }));
+    const out = (await s.tool.execute(
+      {},
+      ctx({ callId: 'c1', confirmedAt: s.tick() }),
+    )) as ToolJsonObject;
+    expect(JSON.stringify(out)).not.toContain('pg://');
+  });
+});

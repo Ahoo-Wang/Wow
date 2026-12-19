@@ -33,7 +33,7 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
-import { laneNameOf } from './inspectRecord.js';
+import { laneIsSensitive, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
 import {
   isSensitiveFieldDefinition,
@@ -207,16 +207,18 @@ function summarizeLoadedPanel(
     }
   }
 
-  const lanes = view.lanes
-    ? view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
-        ...laneNameOf(
-          lane,
-          (childSnap.applied as RecordViewConfig).kanban?.lane,
-          fieldsByName,
-        ),
-        count: lane.total,
-      }))
-    : undefined;
+  const lanes = laneIsSensitive(
+    (childSnap.applied as RecordViewConfig).kanban?.lane,
+    fieldsByName,
+  )
+    ? LANES_WITHHELD
+    : view.lanes
+      ? view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
+          id: lane.id,
+          label: lane.label || lane.id,
+          count: lane.total,
+        }))
+      : undefined;
 
   return toToolJsonObject({
     kind: 'record',

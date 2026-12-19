@@ -28,6 +28,8 @@ import {
   withRootSearch,
 } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
+import { laneIsSensitive } from './inspectRecord.js';
+import { qualifiedFields } from './redact.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
   buildNextFilterWithWarnings,
@@ -71,6 +73,35 @@ function applySelectionPatch(
     const drop = new Set(keys);
     binding.runtime.select(currentSel.filter(key => !drop.has(key)));
   }
+}
+
+/**
+ * Refuses laying a kanban out by a sensitive field, or loading more of one:
+ * its lanes, in their order with their counts, would show every record's
+ * masked value.
+ */
+function sensitiveLaneRefusal(
+  recordArg: Record<string, unknown>,
+  current: RecordViewConfig,
+  fields: readonly FieldDefinition[],
+): ToolJsonObject | undefined {
+  if (!isRecordObject(recordArg.kanban)) return undefined;
+  const asked = recordArg.kanban.laneField;
+  const lane =
+    typeof asked === 'string'
+      ? asked
+      : typeof recordArg.kanban.loadMoreLaneId === 'string'
+        ? current.kanban?.lane
+        : undefined;
+  if (lane === undefined) return undefined;
+  if (!laneIsSensitive(lane, qualifiedFields(fields))) return undefined;
+  return toolError(
+    'forbidden',
+    `Field "${lane}" is sensitive: the tools neither lay a kanban out by it nor load its lanes.`,
+    {
+      hint: 'Choose a lane field that is not sensitive, or ask the user to use the kanban in the interface.',
+    },
+  );
 }
 
 function applyRecordArgPatch(
@@ -372,6 +403,8 @@ export async function handleRecordQuery(
   let loadMoreLaneId: string | null = null;
 
   if (recordArg) {
+    const refused = sensitiveLaneRefusal(recordArg, nextConfig, def.fields);
+    if (refused) return refused;
     const patched = applyRecordArgPatch(nextConfig, recordArg, validFields);
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;

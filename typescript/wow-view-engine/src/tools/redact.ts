@@ -306,7 +306,6 @@ function redactAt(
 ): ToolJsonValue {
   const field = fieldsByName.get(path) ?? fieldsByName.get(key);
   if (isSensitiveFieldDefinition(field, path)) return maskedOrNull(raw);
-  if (depth > MAX_REDACT_DEPTH) return '[depth_limit]';
   if (Array.isArray(raw)) {
     return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
   }
@@ -319,7 +318,11 @@ function redactInside(
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
   depth: number,
 ): ToolJsonValue {
-  if (depth > MAX_REDACT_DEPTH) return '[depth_limit]';
+  const nested =
+    Array.isArray(raw) ||
+    (raw !== null && typeof raw === 'object' && !(raw instanceof Date));
+  // The bound is on going deeper: a leaf at it keeps its value.
+  if (nested && depth > MAX_REDACT_DEPTH) return '[depth_limit]';
   if (Array.isArray(raw)) {
     return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
   }
