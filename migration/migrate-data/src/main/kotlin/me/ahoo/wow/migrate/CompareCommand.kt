@@ -114,7 +114,7 @@ internal class CompareCommand(
             models = blocking { models(config) },
             logOf = connections::logOf,
             checkpoints = checkpoints,
-            options = compareOptions(config, sample, restart, connections.storeIdentities()),
+            options = compareOptions(config, sample, restart, connections.storeIdentities(plan.aggregates.keys)),
             report = out::println,
             running = running,
         )

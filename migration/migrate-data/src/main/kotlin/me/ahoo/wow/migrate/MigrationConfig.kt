@@ -463,12 +463,17 @@ internal interface MigrationConnections : Closeable {
         throw MigrationException("This run's target keeps no checkpoints: give \"checkpoint\" a file.")
 
     /**
-     * The identities of the 9.x source and the V10 target ([StoreIdentities]) that the checkpoints record: the target's
-     * read from, or recorded once in, its checkpoint table, whichever keeps the checkpoints (#9850).
+     * The identities of the 9.x source, as [aggregates] and the compensation read it, and of the V10 target
+     * ([StoreIdentities]) that the checkpoints record: the target's read from, or recorded once in, its checkpoint
+     * table, whichever keeps the checkpoints (#9850).
      */
-    suspend fun storeIdentities(): StoreIdentities {
+    suspend fun storeIdentities(aggregates: Collection<NineXAggregate>): StoreIdentities {
         val table = checkpointTable()
-        return blocking { StoreIdentities(source.identity(), table.identity()) }
+        return blocking {
+            val events = source.identity(aggregates)
+            val source = compensation?.let { StoreIdentities.combined(events, it.identity()) } ?: events
+            StoreIdentities(source, table.identity())
+        }
     }
 
     /** The target's lease store, where the runs of a checkpoint kept in the target take their roles; its schema created. */

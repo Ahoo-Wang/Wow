@@ -140,7 +140,8 @@ internal class MigrateData(
                 val line = (listOf(command) + options.filter { it.startsWith("--") && it != CONFIG }).joinToString(" ")
                 connect(config, plan.aggregates.values.map { it.target }.distinct()).use { connections ->
                     runBlocking {
-                        val checkpoints = Checkpoints(config, connections, line, RESTART in options)
+                        val restart = RESTART in options
+                        val checkpoints = Checkpoints(config, connections, line, restart, plan.aggregates.keys)
                         run(command, plan, config, checkpoints, options, sample)
                     }
                 }
@@ -172,6 +173,7 @@ internal class MigrateData(
         val connections: MigrationConnections,
         private val line: String,
         private val restart: Boolean,
+        private val aggregates: Collection<NineXAggregate>,
     ) {
         suspend fun <T> holding(
             roles: Set<CheckpointRole>,
@@ -183,19 +185,16 @@ internal class MigrateData(
             if (name == null) {
                 val file = Path.of(config.checkpoint)
                 return FileCheckpointLocks(file, holder).holding(roles) {
-                    block(
-                        checked(roles, FileCheckpointRepository(file), "The checkpoints in $file"),
-                        FileImportedKeys(Path.of("${config.checkpoint}$IMPORTED_KEYS"))
-                    )
+                    val keys = FileImportedKeys(Path.of("${config.checkpoint}$IMPORTED_KEYS"))
+                    block(checked(roles, FileCheckpointRepository(file), keys, "The checkpoints in $file"), keys)
                 }
             }
             val table = connections.checkpointTable()
             return TargetCheckpointLeases(connections.leaseStore(), name, holder, report = out::println)
                 .holding(roles) { lock ->
-                    block(
-                        checked(roles, TargetCheckpointRepository(table, name, lock), "The checkpoints target:$name"),
-                        TargetImportedKeys(table, name, lock),
-                    )
+                    val keys = TargetImportedKeys(table, name, lock)
+                    val repository = TargetCheckpointRepository(table, name, lock)
+                    block(checked(roles, repository, keys, "The checkpoints target:$name"), keys)
                 }
         }
 
@@ -203,11 +202,13 @@ internal class MigrateData(
         private suspend fun checked(
             roles: Set<CheckpointRole>,
             repository: CheckpointRepository,
+            keys: ImportedKeys,
             where: String,
         ): CheckpointRepository = if (roles.isEmpty()) {
             repository
         } else {
-            StoreCheckedCheckpoints(repository, connections.storeIdentities(), where, restart, out::println).admit()
+            val stores = connections.storeIdentities(aggregates)
+            StoreCheckedCheckpoints(repository, stores, where, restart, out::println, keys).admit()
         }
     }
 

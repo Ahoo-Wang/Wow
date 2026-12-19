@@ -16,6 +16,8 @@ package me.ahoo.wow.migrate
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoCommandException
 import com.mongodb.MongoWriteException
+import com.mongodb.ReadPreference
+import com.mongodb.WriteConcern
 import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -165,6 +167,15 @@ internal class PostgresCheckpointTable(
         }
     }
 
+    override fun removeAllKeys(name: String, admit: (Map<String, Long>) -> Unit) {
+        fenced(name, admit) { connection ->
+            connection.prepareStatement(REMOVE_ALL_KEYS).use { delete ->
+                delete.setString(1, name)
+                delete.executeUpdate()
+            }
+        }
+    }
+
     /** Runs [write] in one transaction with [admit] of the fences, read `FOR SHARE`: none when nothing is written. */
     private fun fenced(name: String, admit: (Map<String, Long>) -> Unit, write: (Connection) -> Unit) {
         transaction { connection ->
@@ -230,6 +241,7 @@ internal class PostgresCheckpointTable(
         private const val KEYS = "SELECT sequence, imported_key FROM $KEYS_TABLE " +
             "WHERE checkpoint = ? AND prepare_key = ? AND sequence > ? ORDER BY sequence LIMIT ?"
         private const val REMOVE_KEYS = "DELETE FROM $KEYS_TABLE WHERE checkpoint = ? AND sequence = ANY(?)"
+        private const val REMOVE_ALL_KEYS = "DELETE FROM $KEYS_TABLE WHERE checkpoint = ?"
         private const val TARGET = "target"
         private const val INSERT_IDENTITY = "INSERT INTO $CHECKPOINTS (version, checkpoints, fences, updated_at, name) " +
             "VALUES (0, ?::jsonb, '{}'::jsonb, ?, ?) ON CONFLICT (name) DO NOTHING"
@@ -368,11 +380,24 @@ internal class MongoCheckpointTable(
         }
     }
 
+    override fun removeAllKeys(name: String, admit: (Map<String, Long>) -> Unit) {
+        fenced(name, admit) { session -> keys.deleteMany(session, Filters.eq(CHECKPOINT, name)) }
+    }
+
     /**
      * The target's identity: a document of its own, `_id` [CheckpointTable.IDENTITY], holding only `target`, the id,
      * and when it was recorded; inserted unless there is one, then read.
      */
     override fun identity(): String {
+        if (ddl == Ddl.NONE && CHECKPOINTS !in database.listCollectionNames()) {
+            throw MigrationException(
+                "$CHECKPOINTS does not exist, and ddl none creates nothing: create it first, with ddl auto once or " +
+                    "the migration tool. The target's identity, which the checkpoints record, is kept there.",
+            )
+        }
+        // Majority and primary: an identity lost on a failover would be recorded anew, and refuse every checkpoint.
+        val checkpoints = checkpoints.withWriteConcern(WriteConcern.MAJORITY)
+            .withReadPreference(ReadPreference.primary())
         try {
             checkpoints.insertOne(
                 Document(ID, CheckpointTable.IDENTITY)

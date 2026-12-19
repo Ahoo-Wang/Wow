@@ -34,6 +34,12 @@ internal class InMemoryCheckpointTable : CheckpointTable {
     var identitiesRecorded: Int = 0
 
     @Synchronized
+    override fun removeAllKeys(name: String, admit: (Map<String, Long>) -> Unit) {
+        admit(checkpoints[name]?.fences.orEmpty())
+        keys.removeAll { it.first == name }
+    }
+
+    @Synchronized
     override fun identity(): String = recordedIdentity ?: java.util.UUID.randomUUID().toString().also {
         recordedIdentity = it
         identitiesRecorded++

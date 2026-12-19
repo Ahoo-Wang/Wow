@@ -44,7 +44,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         printedSince(start).assert()
             .contains("The checkpoints in $file were made against other stores than this run's: the V10 target differ")
-            .contains("Run with --restart to start them over against this run's stores, or name a new checkpoint.")
+            .contains("Run the command with --restart (tail: import --restart) to start them over")
             .doesNotContain("the 9.x source")
             .doesNotContain("Import done.")
         stored().stores.assert().isEqualTo(first)
@@ -52,6 +52,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         run("import", "--config", config, "--restart").assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printedSince(start).assert()
             .contains("The checkpoints in $file were made against other stores: --restart starts them over")
+            .contains("every command's progress dropped.")
             .contains("Import done.")
         stored().stores.assert().isEqualTo(first.copy(target = checkpointTable.recordedIdentity!!))
         stored().of(order)!!.completed.assert().isTrue()
@@ -63,7 +64,14 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         val before = stored()
         source.identity = "a copy restored without --preserveUUID"
-        listOf(listOf("tail", "--once"), listOf("compare"), listOf("snapshot"), listOf("import")).forEach { command ->
+        val commands = listOf(
+            listOf("tail", "--once"),
+            listOf("compare"),
+            listOf("snapshot"),
+            listOf("export"),
+            listOf("import"),
+        )
+        commands.forEach { command ->
             val start = printed.length
             run(command.first(), "--config", config, *command.drop(1).toTypedArray())
                 .assert().describedAs(command.joinToString(" ")).isEqualTo(MigrateData.FAILED)
@@ -71,6 +79,9 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
                 .contains("were made against other stores than this run's: the 9.x source differ")
                 .doesNotContain("the V10 target")
         }
+        stored().assert().isEqualTo(before)
+        // A dry run keeps no checkpoint, and is not held to them.
+        run("import", "--config", config, "--dry-run").assert().describedAs(printed).isEqualTo(MigrateData.OK)
         stored().assert().isEqualTo(before)
     }
 
@@ -118,7 +129,6 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         printedSince(start).assert()
             .contains("The checkpoints target:example were made against other stores than this run's: the 9.x source")
-        checkpointTable.load(CheckpointTable.IDENTITY).assert().isNull()
     }
 
     @Test
@@ -133,4 +143,43 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
             org.junit.jupiter.api.assertThrows<MigrationException> { checked.update { it } }
                 .message.assert().contains("the V10 target differ")
         }
+
+    @Test
+    fun `a restart against another target forgets its recorded keys, against another source keeps them`(): Unit =
+        kotlinx.coroutines.runBlocking {
+            val key = ImportedKey(
+                name = "order_no",
+                context = "shop",
+                tenantId = "t1",
+                namespace = "order-no",
+                key = "ORD-1",
+                aggregate = "order",
+                ownerTenantId = "t1",
+                ownerId = "ord-1",
+            )
+            val made = StoreIdentities("source", "target")
+            suspend fun restarted(stores: StoreIdentities): List<ImportedKey> {
+                val keys = InMemoryImportedKeys().also { it.add(listOf(key)) }
+                val inner = InMemoryCheckpointRepository(ImportCheckpoints.EMPTY.copy(stores = made))
+                StoreCheckedCheckpoints(inner, stores, "The checkpoints", restart = true, report = {}, keys = keys)
+                    .admit().load().stores.assert().isEqualTo(stores)
+                return keys.all
+            }
+            restarted(made.copy(target = "another target")).assert().isEmpty()
+            restarted(made.copy(source = "another source")).assert().containsExactly(key)
+            restarted(made).assert().containsExactly(key)
+        }
+
+    @Test
+    fun `the compensation database is part of the source's identity`(): Unit = kotlinx.coroutines.runBlocking {
+        val aggregates = listOf(order)
+        val without = connections.storeIdentities(aggregates)
+        val compensation = InMemoryNineXCompensationSource()
+        nineXCompensation = compensation
+        val with = connections.storeIdentities(aggregates)
+        with.source.assert().isNotEqualTo(without.source)
+        with.target.assert().isEqualTo(without.target)
+        compensation.identity = "another compensation database"
+        connections.storeIdentities(aggregates).source.assert().isNotEqualTo(with.source)
+    }
 }

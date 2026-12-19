@@ -19,6 +19,8 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -255,12 +257,22 @@ internal data class ImportCheckpoints(
 }
 
 /**
- * The stores a migration's checkpoints were made against (#9850): the 9.x [source], a hash of the MongoDB UUIDs of its
- * event stream collections ([NineXEventSource.identity]), which a copy restored without them does not keep; and the
+ * The stores a migration's checkpoints were made against (#9850): the 9.x [source], a hash of the MongoDB UUIDs of the
+ * mapped aggregates' event stream collections ([NineXEventSource.identity]) and of the compensation's executions when
+ * the configuration names them ([NineXCompensationSource.identity]), which a copy restored without them does not keep; and the
  * V10 [target], a random id written once into the target's checkpoint table ([CheckpointTable.identity]). Neither
  * depends on an address, so the same stores reached under another host name are the same.
  */
-internal data class StoreIdentities(val source: String, val target: String)
+internal data class StoreIdentities(val source: String, val target: String) {
+    companion object {
+        /** One source identity of the event store's, [events], and the compensation's, [compensation]. */
+        fun combined(events: String, compensation: String): String {
+            val text = "$events\ncompensation=$compensation"
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            return HexFormat.of().formatHex(digest)
+        }
+    }
+}
 
 /**
  * The checkpoints [inner] keeps, held to the stores of this run, [stores] (#9850): a run against other stores than
@@ -270,7 +282,9 @@ internal data class StoreIdentities(val source: String, val target: String)
  * - checkpoints that name no stores (an earlier version's, or none yet) are adopted, [report]ed when they hold
  *   progress, and record this run's;
  * - checkpoints made against other stores are refused, naming `--restart` and a new checkpoint, unless the run is a
- *   [restart]: then they start over, every entry dropped, recording this run's stores.
+ *   [restart]: then they start over, every entry dropped, recording this run's stores; and when the target differs,
+ *   the [keys] the reservation import recorded are forgotten too, confirmed in another target than this run's (those
+ *   of the same target, against another source, stay: the walk from the first brings them to this source).
  *
  * Every later read and write is refused too once the checkpoints name other stores: another run started them over
  * against its own meanwhile.
@@ -281,23 +295,28 @@ internal class StoreCheckedCheckpoints(
     private val where: String,
     private val restart: Boolean,
     private val report: (String) -> Unit,
+    private val keys: ImportedKeys? = null,
 ) : CheckpointRepository {
     suspend fun admit(): StoreCheckedCheckpoints = apply {
         var adopted = false
-        var restarted = false
+        var restartedFrom: StoreIdentities? = null
         inner.update { stored ->
             adopted = false
-            restarted = false
+            restartedFrom = null
             when (stored.stores) {
                 stores -> stored
                 null -> stored.copy(stores = stores).also { adopted = stored != ImportCheckpoints.EMPTY }
                 else -> if (restart) {
-                    restarted = true
+                    restartedFrom = stored.stores
                     ImportCheckpoints.EMPTY.copy(stores = stores)
                 } else {
                     throw refusal(stored.stores)
                 }
             }
+        }
+        val restarted = restartedFrom != null
+        if (restartedFrom?.target != null && restartedFrom?.target != stores.target) {
+            keys?.clear()
         }
         if (adopted) {
             report(
@@ -306,7 +325,10 @@ internal class StoreCheckedCheckpoints(
             )
         }
         if (restarted) {
-            report("$where were made against other stores: --restart starts them over against this run's.")
+            report(
+                "$where were made against other stores: --restart starts them over against this run's, every " +
+                    "command's progress dropped.",
+            )
         }
     }
 
@@ -331,10 +353,11 @@ internal class StoreCheckedCheckpoints(
             "the V10 target".takeIf { recorded.target != stores.target },
         ).joinToString(" and ")
         return MigrationException(
-            "$where were made against other stores than this run's: $changed differ (another database, or a copy " +
-                "restored without its collections' UUIDs, or event collections created or dropped since). Resuming " +
-                "from them would skip what this run's stores lack. Run with --restart to start them over against " +
-                "this run's stores, or name a new checkpoint.",
+            "$where were made against other stores than this run's: $changed differ (another database, a copy " +
+                "restored without its collections' UUIDs, or a mapped collection created or dropped since). " +
+                "Resuming from them would skip what this run's stores lack. Run the command with --restart (tail: " +
+                "import --restart) to start them over against this run's stores, every command's progress dropped, " +
+                "or name a new checkpoint.",
         )
     }
 }

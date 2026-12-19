@@ -57,10 +57,10 @@ internal interface NineXEventSource {
     fun inventory(): List<NineXInventory>
 
     /**
-     * The store's identity ([StoreIdentities.source]): the same for the same store under any address, another for
-     * another store or a copy that did not keep what identifies it (#9850).
+     * The store's identity as [aggregates] read it ([StoreIdentities.source]): the same for the same store under any
+     * address, another for another store or a copy that did not keep what identifies it (#9850).
      */
-    fun identity(): String
+    fun identity(aggregates: Collection<NineXAggregate>): String
 
     /**
      * At most [limit] ids of [aggregate]'s instances after [after] (from the first when null), in id order: by id,

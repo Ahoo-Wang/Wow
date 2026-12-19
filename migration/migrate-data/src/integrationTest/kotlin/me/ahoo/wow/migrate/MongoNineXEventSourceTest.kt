@@ -288,23 +288,25 @@ class MongoNineXEventSourceTest {
 
     @Test
     fun `the identity is the store's under any address, and another for a copy that did not keep its UUIDs (#9850)`() {
-        val identity = source.identity()
-        identity.assert().hasSize(64).isEqualTo(source.identity())
+        val identity = source.identity(listOf(order, cart))
+        identity.assert().hasSize(64).isEqualTo(source.identity(listOf(order, cart)))
         // The same server under another address.
         val address = WowContainers.mongoUrl.let {
             if ("localhost" in it) it.replace("localhost", "127.0.0.1") else it.replace("127.0.0.1", "localhost")
         }
         MongoClients.create(address).use { other ->
-            MongoNineXEventSource(other.getDatabase(database.name)).identity().assert().isEqualTo(identity)
+            MongoNineXEventSource(other.getDatabase(database.name)).identity(listOf(order, cart))
+                .assert().isEqualTo(identity)
         }
         // A copy restored without --preserveUUID: the same documents in collections created anew.
         val copy = NineXMongoStore.client.getDatabase("${database.name}_copy")
         database.listCollectionNames().filter { it.endsWith(MongoNineXEventSource.SUFFIX) }.forEach { name ->
             copy.getCollection(name).insertMany(database.getCollection(name).find().toList())
         }
-        MongoNineXEventSource(copy).identity().assert().isNotEqualTo(identity)
-        // A collection of another kind leaves it as it is.
+        MongoNineXEventSource(copy).identity(listOf(order, cart)).assert().isNotEqualTo(identity)
+        // A collection the map does not name, an event stream's or another's, leaves it as it is.
         database.createCollection("unrelated")
-        source.identity().assert().isEqualTo(identity)
+        database.createCollection("unmapped${MongoNineXEventSource.SUFFIX}")
+        source.identity(listOf(order, cart)).assert().isEqualTo(identity)
     }
 }
