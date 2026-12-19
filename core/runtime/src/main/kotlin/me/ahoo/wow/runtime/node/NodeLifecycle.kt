@@ -182,11 +182,15 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 requireCheckpointsWithinHead()
             }
             // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
-            // subscriptions registered. The gateway admits from now unless on standby (#7310): a command of a partition
-            // the node does not own yet goes where any node's goes, so its own handlers are not refused while it joins.
-            gateway.gate.started = true
+            // subscriptions registered. A member of its access walks first, so a node of another schema reads it
+            // among them before it appends (#9779); then the gateway admits, unless on standby (#7310): a command of a
+            // partition the node does not own yet goes where any node's goes, so its own handlers are not refused while
+            // it joins.
             if (!standby) {
                 enterWalks()
+            }
+            gateway.gate.started = true
+            if (!standby) {
                 join()
             }
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
@@ -234,11 +238,12 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
         try {
             requireCheckpointsWithinHead()
-            // Ready to join, as a start is: the gateway admits from now (#7413), a command of a partition the node does
-            // not own yet going where any node's goes, so its own handlers are not refused as their partitions start.
+            // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),
+            // a command of a partition the node does not own yet going where any node's goes, so its own handlers are
+            // not refused as their partitions start.
             joining = true
-            gateway.standby = false
             enterWalks()
+            gateway.standby = false
             join()
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             // As a start's: the gateway refuses again at once, `wow.node.standby`, and `wow.node.closing` once the undo
@@ -354,8 +359,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     }
 
     /**
-     * Makes the node a member of each context's access walks before it joins the lease groups and so accepts commands:
-     * a node of another schema reads it among them before it appends. And of each context's snapshot state revisions.
+     * Makes the node a member of each context's access walks before its gateway admits commands and before it joins
+     * the lease groups: a node of another schema reads it among them before it appends. And of each context's snapshot state revisions.
      * Both are kept in [background] from now until it stops, the join included (a node on standby is not, until then).
      */
     private suspend fun enterWalks() = contexts.values.forEach {
