@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.postgres.PostgresServerVersion
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
+import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -111,16 +112,13 @@ class PostgresDatasetBindings @JvmOverloads constructor(
                     statement.setString(2, storage.table)
                     statement.executeQuery().use { rows ->
                         val columns = ArrayList<PostgresDatasetColumn>()
-                        var relkind: Char? = null
                         while (rows.next()) {
-                            relkind = rows.getString(1).firstOrNull()
+                            val relkind = rows.getString(1).single()
                             val name = rows.getString(2)
                             val typeName = rows.getString(3)
                             val isEnum = rows.getString(4) == "e"
-                            val notNull = rows.getBoolean(5)
-                            // Views and materialized views do not carry attnotnull metadata in PostgreSQL.
-                            val nullable = if (relkind == 'v' || relkind == 'm') false else !notNull
-                            columns += PostgresDatasetColumn(name, typeName, nullable, isEnum)
+                            val nullability = PostgresDatasetNullability.of(relkind, rows.getBoolean(5))
+                            columns += PostgresDatasetColumn(name, typeName, nullability, isEnum)
                         }
                         if (columns.isEmpty()) throw PostgresTableMissingException(storage.schema, storage.table)
                         PostgresDatasetTable(storage.schema, storage.table, columns)
@@ -419,7 +417,7 @@ internal class PostgresDatasetQueryBackend(
                 append(" WHERE ").append(where)
                 if (order.isNotEmpty()) {
                     val terms = order.map { (column, direction) ->
-                        PostgresSnapshotSqlCompiler.direction(filters.compared(column), direction, !column.nullable)
+                        PostgresSnapshotSqlCompiler.direction(filters.compared(column), direction, !column.mayHoldNull)
                     }
                     append(" ORDER BY ").append(terms.joinToString(", "))
                 }
@@ -429,24 +427,46 @@ internal class PostgresDatasetQueryBackend(
             return parameters.statement(sql)
         }
 
-        private fun after(values: List<Any?>): String = sort.indices.joinToString(" OR ") { index ->
-            buildList {
-                repeat(index) { equal ->
-                    val (column, _) = sort[equal]
-                    add("${filters.compared(column)} = ${bindPosition(column, values[equal])}")
+        /**
+         * The rows after [values] in [sort], each field honoring its direction and the protocol's null order (a NULL
+         * sorts first ascending and last descending), as the snapshot compiler's keyset does.
+         */
+        private fun after(values: List<Any?>): String {
+            // Nothing sorts after a NULL descending, so that field contributes no term.
+            val terms = sort.indices.filterNot { sort[it].second == Sort.Direction.DESC && values[it] == null }
+                .map { index ->
+                    buildList {
+                        repeat(index) { tie -> add(tied(sort[tie].first, values[tie])) }
+                        val (column, direction) = sort[index]
+                        add(later(column, direction, values[index]))
+                    }.joinToString(" AND ", "(", ")")
                 }
-                val (column, direction) = sort[index]
-                val operator = if (direction == Sort.Direction.ASC) ">" else "<"
-                add("${filters.compared(column)} $operator ${bindPosition(column, values[index])}")
-            }.joinToString(" AND ", "(", ")")
+            return if (terms.isEmpty()) FALSE else terms.joinToString(" OR ")
         }
 
-        private fun bindPosition(column: PostgresDatasetColumn, value: Any?): String {
-            if (value == null) throw QueryExecutionException("Cursor position holds a null value.")
-            if (column.temporal) {
-                if (value !is String) throw QueryViolation.InvalidCursor.rejection()
-                return filters.bindScalar(column, value)
+        private fun tied(column: PostgresDatasetColumn, value: Any?): String =
+            value?.let { "${filters.compared(column)} = ${bindPosition(column, it)}" }
+                ?: "${nullPosition(column)} IS NULL"
+
+        /** The values of [column] after [position] in [direction]; a NULL sorts first ascending, last descending. */
+        private fun later(column: PostgresDatasetColumn, direction: Sort.Direction, position: Any?): String {
+            val compared = filters.compared(column)
+            return when {
+                position == null -> "${nullPosition(column)} IS NOT NULL"
+                direction == Sort.Direction.ASC -> "$compared > ${bindPosition(column, position)}"
+                !column.mayHoldNull -> "$compared < ${bindPosition(column, position)}"
+                else -> "($compared < ${bindPosition(column, position)} OR $compared IS NULL)"
             }
+        }
+
+        /** [column] compared, where a NULL position stands: a column that holds no NULL has no row there. */
+        private fun nullPosition(column: PostgresDatasetColumn): String {
+            if (!column.mayHoldNull) throw QueryExecutionException("Cursor position holds a null value.")
+            return filters.compared(column)
+        }
+
+        private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {
+            if (column.temporal && value !is String) throw QueryViolation.InvalidCursor.rejection()
             return filters.bindScalar(column, value)
         }
 

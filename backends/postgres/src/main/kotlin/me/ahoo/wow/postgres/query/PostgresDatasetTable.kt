@@ -36,14 +36,45 @@ internal enum class PostgresDatasetTypeFamily {
     UNSUPPORTED,
 }
 
+/** What `pg_catalog` proves about whether a dataset column holds NULL. */
+internal enum class PostgresDatasetNullability {
+    /** A table's (or a partitioned table's) `NOT NULL` column, which PostgreSQL enforces: never NULL. */
+    NOT_NULL,
+
+    /** A column the catalog declares nullable: a table's or a foreign table's without `NOT NULL`. */
+    NULLABLE,
+
+    /**
+     * A column whose NULLs the catalog does not prove either way: every column of a view or a materialized view, which
+     * record no `NOT NULL`, and a foreign table's `NOT NULL` column, which PostgreSQL does not enforce. It may hold
+     * NULL, while a declaration that it holds none, or a key on it, is the dataset author's to make.
+     */
+    UNPROVEN,
+    ;
+
+    companion object {
+        /** The nullability of a column of a relation of kind [relkind] whose `attnotnull` is [notNull]. */
+        fun of(relkind: Char, notNull: Boolean): PostgresDatasetNullability = when {
+            relkind == 'v' || relkind == 'm' -> UNPROVEN
+            !notNull -> NULLABLE
+            relkind == 'f' -> UNPROVEN
+            else -> NOT_NULL
+        }
+    }
+}
+
 /** One column of a PostgreSQL dataset table or view, as read from `pg_attribute` and `pg_type`. */
 internal data class PostgresDatasetColumn(
     val name: String,
     val typeName: String,
-    val nullable: Boolean,
+    val nullability: PostgresDatasetNullability,
     val isEnum: Boolean = false,
 ) {
     val family: PostgresDatasetTypeFamily = familyOf(typeName, isEnum)
+
+    /** Whether the column may hold NULL: every column but one the catalog proves `NOT NULL`. */
+    val mayHoldNull: Boolean
+        get() = nullability != PostgresDatasetNullability.NOT_NULL
 
     val quoted: String = quotePostgresIdentifier(name)
 
