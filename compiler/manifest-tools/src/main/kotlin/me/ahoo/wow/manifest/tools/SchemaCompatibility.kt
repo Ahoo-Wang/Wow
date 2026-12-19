@@ -303,23 +303,29 @@ internal class SchemaCompatibility(
          * `Instant` alike), and a format changed or imposed is reported as such ([compareKeywords]).
          */
         private fun compareParsed(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            // An enumeration's constants are its values, which [compareEnums] compares, whichever class reads them.
-            if (ENUM in old || ENUM in new) return
             if (!isString(old, baselineDefs, baselineSource, path)) return
             if (!isString(new, currentDefs, currentSource, path)) return
             if (direction == SchemaDirection.OUTPUT) comparedWritten(path, old, new) else comparedRead(path, old, new)
         }
 
-        /** An output's string: the old readers' class takes what the new class writes. */
+        /**
+         * An output's string: the old readers' class takes what the new class writes. Readers of an enumeration's
+         * constants are [compareEnums]'s, whichever class reads them.
+         */
         private fun comparedWritten(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            if (ENUM in old) return
             val read = WireTypes.parsedOf(old) ?: return
             val written = WireTypes.parsedOf(new)
             if (takes(read, written) || old[WireTypes.FORMAT] != null) return
             breaking(path, "written from ${written ?: "a string"}, where its readers read $read")
         }
 
-        /** An input's or a stored record's string: the new class takes what the old one took. */
+        /**
+         * An input's or a stored record's string: the new class takes what the old one took. A new class of listed
+         * constants is [compareEnums]'s, whichever class reads them.
+         */
         private fun comparedRead(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            if (ENUM in new) return
             val read = WireTypes.parsedOf(new) ?: return
             val written = WireTypes.parsedOf(old)
             if (takes(read, written) || new[WireTypes.FORMAT] != null) return
@@ -559,7 +565,8 @@ internal class SchemaCompatibility(
 
 /**
  * The platform classes of a plain string ([WireTypes.parsedOf]) that parse every text another one writes, by the class
- * that parses: a `ZoneId` reads a `ZoneOffset`'s `+08:00` (#9834).
+ * that parses: a `ZoneId` reads a `ZoneOffset`'s `+08:00` (#9834). A `TimeZone` and a `Locale` take any text only by
+ * turning one they do not know into another value, so they read no other class's text here.
  */
 private val PARSED_READS: Map<String, Set<String>> = mapOf(
     "java.time.ZoneId" to setOf("java.time.ZoneOffset"),

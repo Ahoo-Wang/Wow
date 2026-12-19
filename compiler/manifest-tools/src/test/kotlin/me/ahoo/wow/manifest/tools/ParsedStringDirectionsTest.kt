@@ -133,4 +133,15 @@ class ParsedStringDirectionsTest {
         breaking(routed(text("java.time.OffsetDateTime", "date-time"), false), routed(text(), false)).assert()
             .noneSatisfy { it.assert().contains("written from") }
     }
+
+    @Test
+    fun `listed constants read by a class that does not take each of them stay refused`() {
+        val ccy = text("com.example.Ccy") + ("enum" to listOf("USD", "EUR", "RMB"))
+        breaking(routed(ccy, true), routed(text("java.util.Currency"), true)).assert()
+            .anySatisfy { it.assert().contains("read as java.util.Currency, where a string was sent") }
+        ManifestCompatibility.compare(evented(ccy), evented(text("java.util.Currency"))).unreadable.assert()
+            .anySatisfy { it.toString().assert().contains("read as java.util.Currency, where a string was written") }
+        breaking(routed(text(ZONE), false), routed(text("com.example.Region") + ("enum" to listOf("ASIA")), false))
+            .assert().anySatisfy { it.assert().contains("written from a string, where its readers read $ZONE") }
+    }
 }
