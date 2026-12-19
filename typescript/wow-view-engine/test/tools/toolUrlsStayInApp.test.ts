@@ -41,7 +41,10 @@ function callCtx(): ToolCallContext {
   return { signal: new AbortController().signal };
 }
 
-async function boardTools(allowedContentOrigins?: readonly string[]) {
+async function boardTools(
+  allowedContentOrigins?: readonly string[],
+  { router = true }: { readonly router?: boolean } = {},
+) {
   const engine = new ViewEngine({
     resources: [
       {
@@ -60,6 +63,7 @@ async function boardTools(allowedContentOrigins?: readonly string[]) {
   const runtime = await engine.open('system:board:main');
   if (runtime.kind !== 'dashboard') throw new Error('expected a dashboard');
   const registry = createViewToolRegistry();
+  const navigate = vi.fn();
   registry.registerSurface({
     kind: 'dashboard',
     targetId: 'board',
@@ -67,12 +71,17 @@ async function boardTools(allowedContentOrigins?: readonly string[]) {
     engine,
     runtime,
     editable: true,
+    explore: { canBack: false, canReturnToDashboard: false, navigate },
   });
   const go = vi.fn();
-  registry.setHostContext({
-    engine,
-    router: { location: { pathname: '/', search: '', state: null }, go },
-  });
+  registry.setHostContext(
+    router
+      ? {
+          engine,
+          router: { location: { pathname: '/', search: '', state: null }, go },
+        }
+      : { engine },
+  );
   const tools = createViewEngineTools({
     registry,
     profile: 'full',
@@ -82,7 +91,7 @@ async function boardTools(allowedContentOrigins?: readonly string[]) {
     tools.find(entry => entry.name === name)!;
   const run = async (name: string, args: ToolJsonObject) =>
     (await tool(name).execute(args, callCtx())) as ToolJsonObject;
-  return { run, go };
+  return { run, go, navigate };
 }
 
 type PanelSpec = ToolJsonObject;
@@ -340,6 +349,17 @@ describe('view_explore navigates only to a path inside the application', () => {
     });
     expect(out.code).toBe('invalid_arguments');
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it('ignores a path no router takes and navigates by ids', async () => {
+    const { run, navigate } = await boardTools(undefined, { router: false });
+    const out = await run('view_explore', {
+      targetId: 'board',
+      action: 'navigate',
+      navigation: { path: 'orders', definitionId: 'd', instanceId: 'v' },
+    });
+    expect(out).toMatchObject({ ok: true, instanceId: 'v' });
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it.each(['/orders/all', '/orders?x=1#y'])('goes to %j', async path => {

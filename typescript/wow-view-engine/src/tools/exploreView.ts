@@ -189,7 +189,10 @@ async function handleNavigationAction(
       },
     );
   }
-  if (typeof nav.path === 'string') {
+  const hostCtx = deps.registry.getHostContext();
+  const resolvedSurface = deps.registry.resolveSurface(targetId);
+  const entry = resolvedSurface.status === 'ok' ? resolvedSurface.entry : null;
+  if (typeof nav.path === 'string' && hostCtx.router) {
     const problem = inAppPathProblem(nav.path);
     if (problem !== null) {
       return toolError(
@@ -200,11 +203,6 @@ async function handleNavigationAction(
         },
       );
     }
-  }
-  const hostCtx = deps.registry.getHostContext();
-  const resolvedSurface = deps.registry.resolveSurface(targetId);
-  const entry = resolvedSurface.status === 'ok' ? resolvedSurface.entry : null;
-  if (typeof nav.path === 'string' && hostCtx.router) {
     hostCtx.router.go(nav.path);
     return toToolJsonObject({ ok: true, action, navigatedTo: nav.path });
   }
