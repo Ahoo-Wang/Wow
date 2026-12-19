@@ -290,8 +290,80 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
 
             eventually { leases.members(SHOP_SERVICE, walkers).none { it.node == "node-1" } }
             // The host's stop meets the same leave, and throws it as that step's failure.
-            runCatching { node.stop() }.exceptionOrNull()?.cause.assert().isInstanceOf(CancellationException::class.java)
+            runCatching { node.stop() }.exceptionOrNull()?.cause.assert().isInstanceOf(
+                CancellationException::class.java
+            )
         }
+
+    @Test
+    fun `a stop its caller cancels ends at the step it was in, and throws the cancellation`(): Unit = runBlocking {
+        // The other half of #9778: only a step's own cancellation is its failure; the caller's ends the stop.
+        val leaving = CompletableDeferred<Unit>()
+        val left = CompletableDeferred<Unit>()
+        val inMemory = InMemoryBackends(partitions = 4)
+        val backends = BackendFactory { context ->
+            inMemory.backends(context).let { opened ->
+                opened.copyWith(
+                    leases = object : LeaseStore by opened.leases {
+                        override suspend fun leave(service: String, node: String, membership: String) {
+                            if ("#snapshot/" in membership && !left.isCompleted) {
+                                leaving.complete(Unit)
+                                left.await()
+                            }
+                            opened.leases.leave(service, node, membership)
+                        }
+                    },
+                )
+            }
+        }
+        val reached = CopyOnWriteArrayList<ServiceNode.Step>()
+        val node = shopNode(backends) { reached += it }
+        node.start()
+        try {
+            val stopping = async(Dispatchers.Default) { runCatching { node.stop() }.exceptionOrNull() }
+            leaving.await()
+            stopping.cancel()
+            stopping.join()
+
+            reached.assert().isEmpty()
+            node.state.assert().isEqualTo(ServiceNode.State.STOPPING)
+        } finally {
+            left.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `a step-out should leave the access walks after a release that ends with a cancellation of its own`(): Unit =
+        runBlocking {
+            // #9778: the hand-off rethrew a release's own cancellation, and the context's step-out ended there.
+            val inMemory = InMemoryBackends(partitions = 4)
+            val backends = BackendFactory { context ->
+                inMemory.backends(context).let { it.copyWith(leases = releasesCancel(it.leases)) }
+            }
+            val node = shopNode(backends)
+            node.start()
+            val leases = inMemory.opened.getValue(SHOP).leases
+            val walkers = "$SHOP#access"
+            eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
+
+            node.fatals.record(Component.SUBSCRIPTION, "$SHOP_SERVICE/$SHOP/test", OutOfMemoryError("not really"))
+
+            eventually { leases.members(SHOP_SERVICE, walkers).none { it.node == "node-1" } }
+            node.stop()
+        }
+
+    /**
+     * [leases] whose releases of a log group's partition end with a cancellation of their own; the leases of the walks
+     * and the snapshot revisions (`<group>#...`) release as ever.
+     */
+    private fun releasesCancel(leases: LeaseStore): LeaseStore = object : LeaseStore by leases {
+        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
+            if ('#' !in group.name) {
+                throw CancellationException("${group.display} partition $partition timed out releasing")
+            }
+            return leases.release(group, partition, owner)
+        }
+    }
 
     /** [leases] on which a context's snapshot maintenance's leave ends with a cancellation of its own. */
     private fun snapshotsCancelToLeave(leases: LeaseStore): LeaseStore = object : LeaseStore by leases {
@@ -304,7 +376,10 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
     }
 
     /** A node of the shop's two contexts on [backends], which walk access and maintain snapshots. */
-    private fun shopNode(backends: BackendFactory, listener: (ServiceNode.Step) -> Unit = {}): ServiceNode = ServiceNode(
+    private fun shopNode(
+        backends: BackendFactory,
+        listener: (ServiceNode.Step) -> Unit = {}
+    ): ServiceNode = ServiceNode(
         SHOP_SERVICE,
         "node-1",
         "node-1.internal:9090",

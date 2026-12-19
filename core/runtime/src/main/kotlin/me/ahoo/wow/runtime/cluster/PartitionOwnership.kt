@@ -398,13 +398,13 @@ class PartitionOwnership internal constructor(
         val run = running
         try {
             run?.membershipJob?.cancelAndJoin()
-            quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
+            onTheWayOut("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
             reconcileLock.withLock {
                 target = emptySet()
                 runs.handOff(gates.keys.toList())
             }
-            timers.forEach { quietly("stop the timers of ${group.display}", START_UNDONE) { it.stop() } }
-            started.reversed().forEach { quietly("stop the subscriptions of ${group.display}", START_UNDONE, it::stop) }
+            timers.forEach { onTheWayOut("stop the timers of ${group.display}", START_UNDONE) { it.stop() } }
+            started.reversed().forEach { onTheWayOut("stop the subscriptions of ${group.display}", START_UNDONE, it::stop) }
         } finally {
             running = null
             peerRoutes.forget()
@@ -420,7 +420,7 @@ class PartitionOwnership internal constructor(
         val run = running ?: return@withLock
         try {
             run.membershipJob.cancelAndJoin()
-            quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
+            onTheWayOut("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
             reconcileLock.withLock {
                 target = emptySet()
                 runs.handOff(gates.keys.toList())
@@ -456,7 +456,7 @@ class PartitionOwnership internal constructor(
                 // Out of the members first: the reconcile may wait on a store, an acquisition not cancellable, and
                 // until it ends the group would stay on the node's record, its share by HRW the others' to leave.
                 run.membershipJob.cancel()
-                quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
+                onTheWayOut("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
                 run.membershipJob.join()
                 reconcileLock.withLock {
                     target = emptySet()
@@ -567,6 +567,10 @@ class PartitionOwnership internal constructor(
     /** [block], [action] of this node in [group]; a failure is logged with what follows it, [then], and not thrown. */
     private suspend fun quietly(action: String, then: String = NEXT_ROUND, block: suspend () -> Unit) =
         runLogged(node, group, action, then, block)
+
+    /** [block], [action] of this node on its way out of [group], as [runPast]: a failure is logged, then [then]. */
+    private suspend fun onTheWayOut(action: String, then: String, block: suspend () -> Unit) =
+        runPast(node, group, action, then, block)
 
     private class Running(val root: Job, scope: CoroutineScope) {
         val membershipJob = SupervisorJob(root)

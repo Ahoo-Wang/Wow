@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -35,6 +36,8 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -192,6 +195,21 @@ class ConcurrentStopsTest {
         checkpoints.failing = emptySet()
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [0, 1])
+    fun `a stop of the runtime saves every other partition past a save that ends with a cancellation of its own`(
+        cancelled: Int,
+    ): Unit = stopsTest { runtime ->
+        // #9778: the save's own cancellation was rethrown, and the partitions after it saved nothing.
+        runtime.startDraining(listOf(0, 1))
+        checkpoints.cancelling = setOf(cancelled)
+        checkpoints.saves.clear()
+        val thrown = runCatching { runtime.stop() }.exceptionOrNull()
+        thrown.assert().isInstanceOf(CancellationException::class.java)
+        checkpoints.saves.map { it.partition }.toSet().assert().containsExactly(1 - cancelled)
+        checkpoints.cancelling = emptySet()
+    }
+
     @Test
     fun `a subscription added while a partition stops is attached to the partitions still read, not to it`(): Unit =
         stopsTest { runtime ->
@@ -237,6 +255,10 @@ class ConcurrentStopsTest {
         @Volatile
         var failing: Set<Int> = emptySet()
 
+        /** The partitions whose saves end with a cancellation of their own, a timeout that escaped the store, say. */
+        @Volatile
+        var cancelling: Set<Int> = emptySet()
+
         /** Whether a load takes a second of virtual time. */
         @Volatile
         var slowLoads = false
@@ -260,6 +282,9 @@ class ConcurrentStopsTest {
         }
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+            if (checkpoints.any { it.partition in cancelling }) {
+                throw CancellationException("The checkpoint store timed out.")
+            }
             val failed = checkpoints.filter { it.partition in failing }
             attempts += failed
             check(failed.isEmpty()) { "The checkpoint store is down." }

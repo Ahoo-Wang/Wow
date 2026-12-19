@@ -21,6 +21,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -266,7 +268,7 @@ internal class PartitionRuns(
     }
 
     private suspend fun quietly(action: String, then: String, block: suspend () -> Unit) =
-        runLogged(node, group, action, then, block)
+        runPast(node, group, action, then, block)
 
     private companion object {
         /** What follows a stop of one of a partition's parts that failed. */
@@ -307,6 +309,21 @@ internal suspend fun runLogged(
         throw cancelled
     } catch (failure: Exception) {
         logger.warn(failure) { "$node failed to $action in ${group.display}; $then." }
+    }
+}
+
+/**
+ * [runLogged] for a step on the way out of a partition or a group (a hand-off, a drop, a stop, a step-out, the undo of
+ * a start): a cancellation of the block's own (a timeout that escaped a store's call, say) is that step's failure,
+ * logged, and the way out goes on to what follows; the caller's own cancellation is thrown (#9778). A loop's round
+ * keeps [runLogged]: there a cancellation the store throws ends the loop, which its watch tells.
+ */
+internal suspend fun runPast(node: String, group: LeaseGroup, action: String, then: String, block: suspend () -> Unit) {
+    try {
+        runLogged(node, group, action, then, block)
+    } catch (cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        logger.warn(cancelled) { "$node failed to $action in ${group.display}, with a cancellation of its own; $then." }
     }
 }
 
