@@ -261,6 +261,26 @@ async function runResolvedActionPlan(
   });
 }
 
+/**
+ * The key a confirmation's snapshot is kept under: the call's, or, for a
+ * host that passes no `callId`, everything the prompt showed, so an execute
+ * finds only the snapshot of the run it would make.
+ */
+function snapshotKey(ctx: ToolCallContext, plan: ResolvedActionPlan): string {
+  return (
+    snapshotKeyOf(ctx) ??
+    `effect#${stableFingerprint({
+      targetId: plan.targetId,
+      runtimeId: plan.runtimeId,
+      actionId: plan.actionId,
+      place: plan.place,
+      rowKeys: plan.resolvedRowKeys,
+      moveToLane: plan.moveToLane ?? null,
+      choice: plan.choice?.value ?? null,
+    })}`
+  );
+}
+
 /** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
 export function createViewRunActionTool(
   deps: RunActionDeps & { readonly locale?: ToolLocale },
@@ -297,15 +317,8 @@ export function createViewRunActionTool(
         );
       }
       const { plan } = outcome;
-      const snapshotKey =
-        snapshotKeyOf(ctx) ??
-        stableFingerprint({
-          targetId: plan.targetId,
-          actionId: plan.actionId,
-          place: plan.place,
-        });
       snapshots.set(
-        snapshotKey,
+        snapshotKey(ctx, plan),
         {
           targetId: plan.targetId,
           runtimeId: plan.runtimeId,
@@ -322,6 +335,15 @@ export function createViewRunActionTool(
         ctx.signal,
       );
       return buildActionConfirmationPrompt(plan, locale);
+    },
+    discardConfirmation: (args, ctx) => {
+      const callKey = snapshotKeyOf(ctx);
+      if (callKey !== undefined) {
+        snapshots.delete(callKey);
+        return;
+      }
+      const outcome = buildActionPlan(deps, args, new Date(now()));
+      if (outcome.ok) snapshots.delete(snapshotKey(ctx, outcome.plan));
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
@@ -361,15 +383,7 @@ export function createViewRunActionTool(
       }
       const { plan } = outcome;
 
-      const fallbackKey = stableFingerprint({
-        targetId: plan.targetId,
-        actionId: plan.actionId,
-        place: plan.place,
-      });
-      const callKey = snapshotKeyOf(ctx);
-      const frozen =
-        (callKey ? snapshots.take(callKey) : undefined) ??
-        snapshots.take(fallbackKey);
+      const frozen = snapshots.take(snapshotKey(ctx, plan));
 
       if (
         !frozen ||

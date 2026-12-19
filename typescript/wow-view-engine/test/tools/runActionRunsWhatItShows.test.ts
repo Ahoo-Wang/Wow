@@ -114,20 +114,31 @@ async function setup(
   });
   return {
     tool,
-    /** The prompt for `args`, under `callId`. */
-    async ask(args: ToolJsonObject, callId = 'c1') {
+    /** The prompt for `args`, under `callId` (`null`: a host passing none). */
+    async ask(args: ToolJsonObject, callId: string | null = 'c1') {
       return (await tool.confirmation!(
         args,
-        ctx({ callId }),
+        ctx(callId === null ? {} : { callId }),
       )) as ToolConfirmationPrompt;
     },
     /** Execute `args` as confirmed under `callId`. */
-    async run(args: ToolJsonObject, callId = 'c1') {
+    async run(args: ToolJsonObject, callId: string | null = 'c1') {
       clock += 10;
       return (await tool.execute(
         args,
-        ctx({ callId, confirmedAt: clock }),
+        ctx(
+          callId === null
+            ? { confirmedAt: clock }
+            : { callId, confirmedAt: clock },
+        ),
       )) as ToolJsonObject;
+    },
+    /** The host's word that the prompt for `args` was not approved. */
+    async discard(args: ToolJsonObject, callId: string | null = 'c1') {
+      await tool.discardConfirmation!(
+        args,
+        ctx(callId === null ? {} : { callId }),
+      );
     },
   };
 }
@@ -434,4 +445,35 @@ describe('view_run_action shows everything the run depends on', () => {
     expect(text).toContain('Ship this order?');
     expect(text).toContain('It leaves the warehouse today.');
   });
+});
+
+describe('view_run_action runs only what a confirmation showed, with or without a callId', () => {
+  const base = { actionId: 'setPriority', place: 'row', rowKeys: ['o1'] };
+
+  it('keeps a prompt shown with no callId apart from another for the same action', async () => {
+    const run = vi.fn();
+    const t = await setup(choiceActions({ run }), ['setPriority']);
+    await t.ask({ ...base, choice: 'LOW' }, null);
+    await t.ask({ ...base, choice: 'HIGH' }, null);
+    expect(await t.run({ ...base, choice: 'LOW' }, null)).toMatchObject({
+      ok: true,
+    });
+    expect(run).toHaveBeenCalledWith({ priority: 'LOW' });
+  });
+
+  it.each([
+    ['with a callId', 'c9'],
+    ['with no callId', null],
+  ])(
+    'leaves nothing to run for a prompt not approved, %s',
+    async (_name, callId) => {
+      const run = vi.fn();
+      const t = await setup(choiceActions({ run }), ['setPriority']);
+      const args = { ...base, choice: 'LOW' };
+      await t.ask(args, callId);
+      await t.discard(args, callId);
+      expect((await t.run(args, callId)).code).toBe('stale_confirmation');
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
 });
