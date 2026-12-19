@@ -55,6 +55,8 @@ async function setup(
     onExportCsv?: ExportCsvHandler;
     profile?: 'readonly' | 'analyst' | 'operator' | 'full';
     title?: string;
+    locale?: 'zh-CN' | 'en';
+    unfiltered?: boolean;
   } = {},
 ) {
   const engine = new ViewEngine({
@@ -62,14 +64,15 @@ async function setup(
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
-  runtime.edit({
-    filter: {
-      op: FilterOperator.AND,
-      children: [
-        { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
-      ],
-    },
-  });
+  if (!options.unfiltered)
+    runtime.edit({
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+        ],
+      },
+    });
   runtime.apply();
   await vi.waitFor(() =>
     expect(runtime.getSnapshot().result?.data.kind).toBe('record'),
@@ -90,6 +93,7 @@ async function setup(
     registry,
     profile: options.profile ?? 'operator',
     onExportCsv,
+    ...(options.locale ? { locale: options.locale } : {}),
   });
   const find = (name: string): WowTool | undefined =>
     tools.find(t => t.name === name);
@@ -284,5 +288,73 @@ describe('the exported file holds only what the prompt lists', () => {
     ['report. ', 'report.csv'],
   ])('names the file %j as %s', (asked, expected) => {
     expect(exportFilename(asked, 'orders')).toBe(expected);
+  });
+});
+
+describe('view_export’s other prompts and answers', () => {
+  it('asks in Chinese, and says there is no filter where there is none', async () => {
+    const { find } = await setup({ locale: 'zh-CN', unfiltered: true });
+    const prompt = await find('view_export')!.confirmation!(
+      { targetId: 'orders', scope: 'selected' },
+      ctx('c1'),
+    );
+    expect(prompt.title).toBe('导出数据');
+    expect(prompt.allowLabel).toBe('导出');
+    expect(line(prompt, '筛选')).toBe('无');
+    expect(line(prompt, '行数')).toBe('0（已选中）');
+  });
+
+  it('names the conditions the application set apart from the filters', async () => {
+    const { find, runtime } = await setup({ unfiltered: true });
+    runtime.setScopeFilter({
+      op: FilterOperator.AND,
+      children: [
+        { field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' },
+      ],
+    });
+    const prompt = await find('view_export')!.confirmation!(
+      { targetId: 'orders', panelId: 'ignored' },
+      ctx('c1'),
+    );
+    expect(line(prompt, 'Filters')).toBe('none');
+    expect(line(prompt, 'Scope set by the application')).toContain('CN');
+  });
+
+  it('shows why there is nothing to export, and hands nothing over', async () => {
+    const { find, onExportCsv } = await setup();
+    const tool = find('view_export')!;
+    const prompt = await tool.confirmation!({ targetId: 'nowhere' }, ctx('c1'));
+    expect(prompt.tone).toBe('danger');
+    expect(prompt.lines).toHaveLength(1);
+    const out = (await tool.execute(
+      { targetId: 'nowhere' },
+      ctx('c1'),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('stale_confirmation');
+    expect(onExportCsv).not.toHaveBeenCalled();
+  });
+
+  it('lets a call with a view and a valid scope be asked', async () => {
+    const { find } = await setup();
+    expect(
+      await find('view_export')!.precheck!({
+        targetId: 'orders',
+        scope: 'all',
+      }),
+    ).toEqual({ allowed: true });
+  });
+
+  it('hands nothing over once the call was aborted', async () => {
+    const { find, onExportCsv } = await setup();
+    const tool = find('view_export')!;
+    await tool.confirmation!({ targetId: 'orders' }, ctx('c1'));
+    const aborted = new AbortController();
+    aborted.abort();
+    const out = (await tool.execute(
+      { targetId: 'orders' },
+      { signal: aborted.signal, callId: 'c1' },
+    )) as ToolJsonObject;
+    expect(out.code).toBe('aborted');
+    expect(onExportCsv).not.toHaveBeenCalled();
   });
 });

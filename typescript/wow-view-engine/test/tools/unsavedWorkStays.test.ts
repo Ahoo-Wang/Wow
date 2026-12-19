@@ -456,6 +456,23 @@ describe('what counts as the user’s unsaved work', () => {
     expect(runtime.getSnapshot().dirty).toBe(false);
   });
 
+  it('counts a form that cannot be read as holding unsaved work', async () => {
+    const s = await exploreSetup();
+    s.registry.registerForm({
+      ...dirtyForm(),
+      formId: 'broken',
+      isOpen: () => {
+        throw new Error('gone');
+      },
+    });
+    const out = await s.run({
+      targetId: 'ana',
+      action: 'navigate',
+      navigation: { path: '/orders' },
+    });
+    expect(out.dirtyFormIds).toEqual(['broken']);
+  });
+
   it('counts a surface whose leave rule cannot be read', async () => {
     const s = await exploreSetup();
     s.registry.updateSurface({

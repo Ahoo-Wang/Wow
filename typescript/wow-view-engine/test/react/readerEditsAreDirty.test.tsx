@@ -364,6 +364,17 @@ describe('the dialog’s edits are counted where the reader makes them', () => {
     expect(out.applied).toEqual([{ path: 'kind', value: 'a' }]);
   });
 
+  it('writes nothing while no action waits', () => {
+    const h = hookHarness([
+      { id: 'refund', label: 'Refund', form: refundForm, run: vi.fn() },
+    ]);
+    act(() => {
+      h.ctrl().setInput('amount', 1);
+      h.ctrl().fillInput?.('amount', 2);
+    });
+    expect(h.ctrl().pending).toBeNull();
+  });
+
   it('keeps the reader’s entry over a tool fill applied in the same moment', () => {
     const h = hookHarness([
       { id: 'refund', label: 'Refund', form: refundForm, run: vi.fn() },
