@@ -33,15 +33,16 @@ class RecentKeysTest {
     }
 
     @Test
-    fun `a key repeated within the window is told apart, one repeated beyond it is new again`() {
+    fun `a key repeated within the window is told apart and is the newest again, one repeated beyond it is new`() {
         val window = RecentKeys.ofPages(pageSize = 1)
         window.add(key(1)).assert().isTrue()
         window.add(key(2)).assert().isTrue()
         window.add(key(1)).assert().isFalse()
         window.add(key(3)).assert().isTrue()
         window.add(key(4)).assert().isTrue()
-        // key(1) was the oldest of the three the window holds: it has gone.
-        window.add(key(1)).assert().isTrue()
+        // key(1), seen again after key(2), is newer than it: key(2) was the oldest of the three, and has gone.
+        window.add(key(1)).assert().isFalse()
+        window.add(key(2)).assert().isTrue()
         window.add(key(4)).assert().isFalse()
     }
 }

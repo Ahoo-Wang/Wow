@@ -18,7 +18,11 @@ import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import java.nio.charset.StandardCharsets
+import java.util.Arrays
+import java.util.TreeSet
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
 
 /**
  * The 9.x `PrepareKey` [mapping] whose keys instances of [aggregate] own; [exclusionOf] gives the entry excluding an
@@ -216,18 +220,11 @@ internal class ReservationImporter(
         val phaseStats = PhaseStats()
         var handledInRun = 0L
         var checkpoint = checkpoints.load().reservationsOf(name)?.takeUnless { options.restart } ?: ReservationCheckpoint()
-        val recorded = RecentKeys.ofPages(options.pageSize)
+        // The interrupted page was walked with the page size its walk started with, which a resume may have changed.
+        val pages = max(checkpoint.pageSize ?: options.pageSize, options.pageSize)
+        val recorded = RecentKeys.ofPages(pages)
         if (!options.dryRun && !checkpoint.completed) {
-            if (checkpoint.after == null) {
-                // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
-                // that moved to another owner after it released them.
-                timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, checkpoint) } }
-                checkpoint = checkpoint.copy(released = converge(name, reservationPlan))
-            } else {
-                // A resumed run walks the interrupted page again; skip re-recording keys already written before the
-                // failure (#9415). They are the last recorded, so the window keeps them and drops the rest (#9851).
-                imported.forEach(name) { recorded.add(it) }
-            }
+            checkpoint = started(name, reservationPlan, checkpoint, recorded, pages, phaseStats)
         }
         val batch = if (options.dryRun) null else (batchOps?.invoke() ?: FallbackReservationBatchOps(store(), options.concurrency))
         while (!checkpoint.completed) {
@@ -354,6 +351,48 @@ internal class ReservationImporter(
             }
             outcomes[entry.pageIndex] = KeyOutcome.IMPORTED
         }
+    }
+
+    /**
+     * [checkpoint] once its walk can go: a walk from the first key records its page size and converges first; a
+     * resumed one puts in [recorded] the keys its interrupted page recorded, of at most [pages] keys.
+     */
+    private suspend fun started(
+        name: String,
+        reservationPlan: ReservationPlan,
+        checkpoint: ReservationCheckpoint,
+        recorded: RecentKeys,
+        pages: Int,
+        phaseStats: PhaseStats,
+    ): ReservationCheckpoint {
+        val after = checkpoint.after
+        if (after == null) {
+            // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
+            // that moved to another owner after it released them.
+            val starting = checkpoint.copy(pageSize = options.pageSize)
+            timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, starting) } }
+            return starting.copy(released = converge(name, reservationPlan))
+        }
+        // A resumed run walks the interrupted page again; skip re-recording keys already written before the failure
+        // (#9415): the recorded keys after the checkpoint nearest it in key order, those of the interrupted page among
+        // them, whatever order the record reads in (#9851).
+        nearestAfter(name, after, 2 * pages).forEach { recorded.add(it) }
+        return checkpoint
+    }
+
+    /**
+     * The at most [count] recorded keys of [name] after [after] in the walk's key order, MongoDB's order of strings,
+     * smallest first: those a resumed walk reaches first, read with memory that follows [count], not the record.
+     */
+    private suspend fun nearestAfter(name: String, after: String, count: Int): List<ImportedKey> {
+        val nearest = TreeSet(KEY_ORDER)
+        imported.forEach(name) { record ->
+            if (WALK_ORDER.compare(record.key, after) > 0) {
+                nearest += record
+                if (nearest.size > count) nearest.pollLast()
+            }
+        }
+        return nearest.toList()
     }
 
     /**
@@ -516,6 +555,16 @@ internal data class ReservationComparisonResult(
         }
     }
 }
+
+/** Keys in the order the walk reads them: MongoDB's order of strings, by their UTF-8 bytes, unsigned. */
+private val WALK_ORDER: Comparator<String> = Comparator { left, right ->
+    Arrays.compareUnsigned(left.toByteArray(StandardCharsets.UTF_8), right.toByteArray(StandardCharsets.UTF_8))
+}
+
+/** Recorded keys by [WALK_ORDER], then by the rest of what they record: the records of one key for two owners are two. */
+private val KEY_ORDER: Comparator<ImportedKey> = Comparator<ImportedKey> { left, right ->
+    WALK_ORDER.compare(left.key, right.key)
+}.thenBy { it.toString() }
 
 /** Compares the 9.x `PrepareKey`s with the V10 reservations, every key on every run. */
 internal class ReservationComparison(

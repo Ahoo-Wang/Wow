@@ -72,7 +72,8 @@ internal data class ImportedKey(
  * recorded, so a window of a few pages finds every repeat a run makes, and memory follows the page, not the estate.
  */
 internal class RecentKeys(private val capacity: Int) {
-    private val keys = object : LinkedHashMap<ImportedKey, Unit>() {
+    // In access order: a key added again is the newest.
+    private val keys = object : LinkedHashMap<ImportedKey, Unit>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImportedKey, Unit>?): Boolean = size > capacity
     }
 
@@ -83,6 +84,9 @@ internal class RecentKeys(private val capacity: Int) {
     fun add(key: ImportedKey): Boolean = keys.put(key, Unit) == null
 
     companion object {
+        private const val INITIAL_CAPACITY = 16
+        private const val LOAD_FACTOR = 0.75f
+
         /** The pages a run may walk again after it stopped, and some to spare. */
         private const val PAGES = 3
 

@@ -284,6 +284,8 @@ class MigrateDataFrozenShapeGuardTest {
                 expired = 1L,
                 unresolved = 1L,
                 released = 1L,
+                // #9851: the page size the walk started with.
+                pageSize = 500,
             ),
         ),
         compensation = CompensationCheckpoint(

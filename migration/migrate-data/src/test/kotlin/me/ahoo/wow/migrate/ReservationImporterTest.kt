@@ -453,6 +453,84 @@ class ReservationImporterTest {
     }
 
     @Test
+    fun `a resume records the interrupted page's keys once, with a smaller page or a record read in another order (#9851)`(
+        @TempDir directory: Path,
+    ): Unit = runTest {
+        val numbers = (1..50).map { "%02d".format(it) }
+        val pagedEvents = InMemoryNineXEventSource(
+            NineXExample.streams() + numbers.map { number ->
+                created.copy(id = "stream-$number", aggregateId = NineXAggregateId("order-$number", "tenant-$number"))
+            },
+        )
+        val pagedKeys = InMemoryNineXReservationSource(
+            numbers.map { number -> key("order_no", "NO-$number", """{"orderId":"order-$number"}""") },
+        )
+
+        /** Runs the import to its end twice: stopped at [failAt]'s confirm with [first], then resumed with [then]. */
+        suspend fun resumed(
+            case: String,
+            first: Int,
+            failAt: String,
+            then: Int,
+            record: (ImportedKeys) -> ImportedKeys
+        ) {
+            val pagedStore = InMemoryReservationStore()
+            val pagedCheckpoints = InMemoryCheckpointRepository(
+                ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
+            )
+            val recordPath = directory.resolve("$case.jsonl")
+            fun storeOf(fail: Boolean): ReservationStore = object : ReservationStore by pagedStore {
+                var failNext = fail
+                override suspend fun confirm(
+                    scope: ReservationScope,
+                    key: String,
+                    owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                    version: Int,
+                ): ConfirmOutcome {
+                    if (failNext && key == failAt) {
+                        failNext = false
+                        throw StorageUnavailableException("The reservation store is unavailable; retry later.")
+                    }
+                    return pagedStore.confirm(scope, key, owner, version)
+                }
+            }
+            fun runImporter(fail: Boolean, pageSize: Int) = ReservationImporter(
+                pagedEvents,
+                pagedKeys,
+                plan,
+                { storeOf(fail) },
+                pagedCheckpoints,
+                ImportOptions(pageSize = pageSize),
+                {},
+                {},
+                { now },
+                record(FileImportedKeys(recordPath)),
+            )
+            assertThrows<StorageUnavailableException> { runImporter(fail = true, first).importAll("order_no") }
+            pagedCheckpoints.load().reservationsOf("order_no")!!.pageSize.assert().describedAs(case).isEqualTo(first)
+            runImporter(fail = false, then).importAll("order_no").let { it.imported + it.already }
+                .assert().describedAs(case).isEqualTo(50L)
+            val recorded = mutableListOf<String>()
+            FileImportedKeys(recordPath).forEach("order_no") { recorded += it.key }
+            recorded.assert().describedAs(case).hasSize(50).doesNotHaveDuplicates()
+        }
+
+        // The interrupted page was 10 keys, the resume's 2: its window of 6 would hold 6 of the 10.
+        resumed("smaller page", first = 10, failAt = "NO-13", then = 2) { it }
+        // The record read in another order than it was written, as a MongoDB target's client ids may sort across
+        // machines: the 30 keys read last are not the 10 of the interrupted page.
+        resumed("read order", first = 10, failAt = "NO-33", then = 10) { inner ->
+            object : ImportedKeys by inner {
+                override suspend fun forEach(name: String, action: suspend (ImportedKey) -> Unit) {
+                    val all = mutableListOf<ImportedKey>()
+                    inner.forEach(name) { all += it }
+                    all.asReversed().forEach { action(it) }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `pre-existing duplicate records in ImportedKeys are counted once by compare and collapsed by converge (#9415)`():
         Unit = runTest {
         importer().importAll("order_no")
