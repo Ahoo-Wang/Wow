@@ -48,7 +48,7 @@ import tools.jackson.databind.node.ObjectNode
  *   payload without one fails the stream, naming the event's position.
  *
  * - **Tags.** A stream's tags reach V10 as the map says, or the stream fails as the check fails the store
- *   ([tagsProblem]): the tail converts with no check, so a key 9.x began to write since is never dropped unsaid.
+ *   ([tagsProblem]): the tail checks only the map's targets ([MappingCheck.mapProblems]), so a key 9.x began to write since is never dropped unsaid.
  *
  * Every failure is a [MigrationException] naming the stream: the mapping check passed, so one means the store changed
  * since, or a stream is malformed. A stream of an aggregate id V10 refuses ([RefusedIds]) fails too, naming the entry
