@@ -477,7 +477,7 @@ export function buildWowCatalogProvider(
             });
             const actionsClient = options.includeDatasetActions
               ? new DatasetActionsClient(
-                  registry.clientOptionsOf(options.services[serviceName]),
+                  registry.clientOptionsOf(registry.endpointOf(serviceName)),
                 )
               : undefined;
             for (const entry of entries) {

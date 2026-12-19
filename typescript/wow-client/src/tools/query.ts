@@ -70,6 +70,7 @@ import {
 import {
   formatClientError,
   isAccessAllowed,
+  type ListedModel,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
@@ -80,6 +81,7 @@ import type {
   WowQueryLimits,
   WowQueryMode,
 } from './types.js';
+import { setOwnKey } from './ownKeys.js';
 
 const DEFAULT_PAGE_SIZE = 20;
 const DEFAULT_MAX_PAGE_SIZE = 100;
@@ -462,23 +464,20 @@ function fitSinglePayload(
 async function loadConfidentialPaths(
   registry: ServiceRegistry,
   serviceName: string,
-  kind: 'snapshot' | 'events',
-  context: string,
-  name: string,
+  model: ListedModel,
   signal: AbortSignal,
 ): Promise<ReadonlySet<string> | undefined> {
-  const cached = registry.peekDescriptor(serviceName, kind, context, name);
+  const cached = registry.peekDescriptor(
+    serviceName,
+    model.kind,
+    model.context,
+    model.name,
+  );
   if (cached !== undefined) {
     return confidentialPathsOf(cached);
   }
   try {
-    const descriptor = await registry.getDescriptor(
-      serviceName,
-      kind,
-      context,
-      name,
-      signal,
-    );
+    const descriptor = await registry.describe(serviceName, model, signal);
     return confidentialPathsOf(descriptor);
   } catch (error) {
     if (signal.aborted) throw error;
@@ -524,7 +523,7 @@ function stripCommitState(commit: ToolJsonValue): ToolJsonValue {
   const rest: Record<string, ToolJsonValue> = {};
   for (const [key, entry] of Object.entries(commit)) {
     if (key !== 'state') {
-      rest[key] = entry;
+      setOwnKey(rest, key, entry);
     }
   }
   return rest;
@@ -644,12 +643,18 @@ export function createWowQueryTool(
             );
           }
           const stateOptsRaw = stateOptsChecked.options;
-          const confidential = await loadConfidentialPaths(
-            registry,
+          const model = await registry.findModel(
             serviceName,
             'snapshot',
             target.context,
             target.name,
+            ctx.signal,
+          );
+          const type = { context: model.context, name: model.name };
+          const confidential = await loadConfidentialPaths(
+            registry,
+            serviceName,
+            model,
             ctx.signal,
           );
 
@@ -664,10 +669,7 @@ export function createWowQueryTool(
                 }),
               );
             }
-            const client = new OwnStateClient(
-              { context: target.context, name: target.name },
-              clientOpts,
-            );
+            const client = new OwnStateClient(type, clientOpts);
             const snapshot = await client.findOwn(readOpts.options);
             const redacted =
               snapshot === undefined
@@ -700,10 +702,7 @@ export function createWowQueryTool(
               ),
             );
           }
-          const client = new StateClient(
-            { context: target.context, name: target.name },
-            clientOpts,
-          );
+          const client = new StateClient(type, clientOpts);
 
           if (queryMode === 'state') {
             const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
@@ -732,9 +731,7 @@ export function createWowQueryTool(
           const eventConfidential = await loadConfidentialPaths(
             registry,
             serviceName,
-            'events',
-            target.context,
-            target.name,
+            { ...model, kind: 'events' },
             ctx.signal,
           );
           const traceConfidential = buildTraceConfidentialPaths(
@@ -813,11 +810,16 @@ export function createWowQueryTool(
           );
         }
 
-        const descriptor = await registry.getDescriptor(
+        const model = await registry.findModel(
           serviceName,
           effectiveKind,
           target.context,
           target.name,
+          ctx.signal,
+        );
+        const descriptor = await registry.describe(
+          serviceName,
+          model,
           ctx.signal,
         );
         activeDescriptor = descriptor;
@@ -969,12 +971,7 @@ export function createWowQueryTool(
         }
         const paginationRaw = paginationChecked.pagination;
         const client = registry
-          .queryClientOf(
-            serviceName,
-            effectiveKind,
-            target.context,
-            target.name,
-          )
+          .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);
         const requestOptions = { signal: ctx.signal };
 

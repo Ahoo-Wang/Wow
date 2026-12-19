@@ -14,6 +14,7 @@
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
 import type { ToolJsonObject } from '../dsl/toolContract.js';
 import type { WowToolErrorOutput } from './types.js';
+import { hasOwnKey } from './ownKeys.js';
 
 const DEFAULT_MAX_SUGGESTIONS = 10;
 const MAX_OPERATOR_LIST = 20;
@@ -411,7 +412,7 @@ export function enrichClientError(
   const violations = readViolations(error);
   const message = error.message;
 
-  if (problemCode !== undefined && problemCode in PROBLEM_CODE_HINTS) {
+  if (problemCode !== undefined && hasOwnKey(PROBLEM_CODE_HINTS, problemCode)) {
     appendUniqueHint(hints, PROBLEM_CODE_HINTS[problemCode]);
   }
 
@@ -500,7 +501,7 @@ export function enrichClientError(
       }
       continue;
     }
-    if (v.code in VIOLATION_HINTS) {
+    if (hasOwnKey(VIOLATION_HINTS, v.code)) {
       appendUniqueHint(hints, VIOLATION_HINTS[v.code]);
     }
   }
@@ -587,7 +588,10 @@ export function enrichClientError(
     error.code === 'conflict' ||
     /version conflict/i.test(message)
   ) {
-    if (problemCode === undefined || !(problemCode in PROBLEM_CODE_HINTS)) {
+    if (
+      problemCode === undefined ||
+      !hasOwnKey(PROBLEM_CODE_HINTS, problemCode)
+    ) {
       appendUniqueHint(
         hints,
         'Aggregate version or state conflict detected. Re-read the latest aggregate state/version with wow_query(mode: "state") before retrying.',
@@ -595,7 +599,10 @@ export function enrichClientError(
     }
   }
 
-  if (status === 410 && !(problemCode && problemCode in PROBLEM_CODE_HINTS)) {
+  if (
+    status === 410 &&
+    !(problemCode && hasOwnKey(PROBLEM_CODE_HINTS, problemCode))
+  ) {
     appendUniqueHint(hints, PROBLEM_CODE_HINTS['wow.aggregate.deleted']);
   }
 
@@ -606,13 +613,16 @@ export function enrichClientError(
     );
   }
 
-  if (status === 429 && !(problemCode && problemCode in PROBLEM_CODE_HINTS)) {
+  if (
+    status === 429 &&
+    !(problemCode && hasOwnKey(PROBLEM_CODE_HINTS, problemCode))
+  ) {
     appendUniqueHint(hints, PROBLEM_CODE_HINTS['wow.request.rate-limited']);
   }
 
   if (
     (status === 503 || status === 504) &&
-    !(problemCode && problemCode in PROBLEM_CODE_HINTS)
+    !(problemCode && hasOwnKey(PROBLEM_CODE_HINTS, problemCode))
   ) {
     appendUniqueHint(
       hints,

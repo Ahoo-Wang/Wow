@@ -20,7 +20,7 @@ import type {
   WowTool,
 } from '../dsl/toolContract.js';
 import { newRequestId } from '../http.js';
-import type { Manifest } from '../manifestTypes.js';
+import type { Manifest, RouteParameterManifest } from '../manifestTypes.js';
 import { ServiceRoutes } from '../routes.js';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
@@ -51,6 +51,7 @@ import {
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
+import { ownValue, setOwnKey } from './ownKeys.js';
 
 interface RouteConfirmationSnapshot {
   readonly service: string;
@@ -149,9 +150,26 @@ function parseScalarRecord(
         message: `"${label}.${k}" must be a string, number, or boolean.`,
       };
     }
-    out[k] = v;
+    setOwnKey(out, k, v);
   }
   return { ok: true, record: out };
+}
+
+/**
+ * The keys of `record` that the route declares no `where` parameter for,
+ * spelled `<label>.<key>`.
+ */
+function undeclaredKeys(
+  record: Record<string, string | number | boolean> | undefined,
+  declared: readonly RouteParameterManifest[],
+  where: 'path' | 'query',
+  label: string,
+): string[] {
+  return Object.keys(record ?? {})
+    .filter(
+      key => !declared.some(param => param.in === where && param.name === key),
+    )
+    .map(key => `${label}.${key}`);
 }
 
 function normalizeRouteName(context: string, route: string): string {
@@ -361,9 +379,30 @@ export function createWowServiceRouteTool(
       );
     }
 
-    for (const param of found.route.parameters ?? []) {
+    const declared = found.route.parameters ?? [];
+    if (declared.length > 0) {
+      const undeclared = [
+        ...undeclaredKeys(pathParsed.record, declared, 'path', 'pathParams'),
+        ...undeclaredKeys(queryParsed.record, declared, 'query', 'query'),
+      ];
+      if (undeclared.length > 0) {
+        return failRoute(
+          'validation_failed',
+          `Route "${routeKey}" declares no parameter ${undeclared.join(', ')}.`,
+          `Pass only the parameters the route declares: ${declared
+            .map(param => `${param.name} (${param.in})`)
+            .join(', ')}.`,
+          { undeclared },
+        );
+      }
+    }
+
+    for (const param of declared) {
       if (param.in === 'path' && param.required) {
-        if (pathParsed.record?.[param.name] === undefined) {
+        if (
+          pathParsed.record === undefined ||
+          ownValue(pathParsed.record, param.name) === undefined
+        ) {
           return failRoute(
             'validation_failed',
             `Missing required path parameter "${param.name}" for route "${routeKey}".`,
@@ -372,7 +411,10 @@ export function createWowServiceRouteTool(
         }
       }
       if (param.in === 'query' && param.required) {
-        if (queryParsed.record?.[param.name] === undefined) {
+        if (
+          queryParsed.record === undefined ||
+          ownValue(queryParsed.record, param.name) === undefined
+        ) {
           return failRoute(
             'validation_failed',
             `Missing required query parameter "${param.name}" for route "${routeKey}".`,

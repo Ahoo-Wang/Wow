@@ -16,6 +16,7 @@ import type {
   ToolJsonObject,
   ToolJsonValue,
 } from '../dsl/toolContract.js';
+import { setOwnKey } from './ownKeys.js';
 
 /** Default maximum number of pending confirmation snapshots retained per store. */
 export const DEFAULT_MAX_SNAPSHOTS = 16;
@@ -43,7 +44,7 @@ function canonicalize(value: ToolJsonValue): ToolJsonValue {
   const obj = value as ToolJsonObject;
   const sorted: Record<string, ToolJsonValue> = {};
   for (const key of Object.keys(obj).sort()) {
-    sorted[key] = canonicalize(obj[key]);
+    setOwnKey(sorted, key, canonicalize(obj[key]));
   }
   return sorted;
 }

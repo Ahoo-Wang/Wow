@@ -52,6 +52,7 @@ import {
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
+import { hasOwnKey, ownValue } from './ownKeys.js';
 
 type WaitOptionName = 'default' | 'accepted' | 'committed' | 'snapshot';
 type CommandResolvedMode = 'open_form' | 'direct_execute';
@@ -244,7 +245,7 @@ function validateSchemaValue(
       for (const req of schema.required) {
         if (typeof req !== 'string') continue;
         if (req === ignoredRequired) continue;
-        if (!(req in value) || value[req] === undefined) {
+        if (ownValue(value, req) === undefined) {
           issues.push(
             `Missing required property "${path ? `${path}.${req}` : req}".`,
           );
@@ -254,7 +255,7 @@ function validateSchemaValue(
     const props = isPlainObject(schema.properties) ? schema.properties : {};
     for (const [key, entry] of Object.entries(value)) {
       const childPath = path ? `${path}.${key}` : key;
-      if (key in props) {
+      if (hasOwnKey(props, key)) {
         validateSchemaValue(entry, props[key], childPath, issues);
       } else if (schema.additionalProperties === false) {
         const allowedKeys = Object.keys(props);

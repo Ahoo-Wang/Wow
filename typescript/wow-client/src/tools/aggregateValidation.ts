@@ -34,6 +34,7 @@ import {
   isPlainObject,
 } from './descriptorValidation.js';
 import { isSensitiveKey } from './redact.js';
+import { ownValue } from './ownKeys.js';
 
 const ELEMENT_ALLOWED_KEYS: readonly string[] = ['path', 'filter'];
 
@@ -822,10 +823,10 @@ export function validateAggregationInputs(
         );
         continue;
       }
-      const allowed = GROUP_ALLOWED_KEYS[rawGroup.type];
+      const allowed = ownValue(GROUP_ALLOWED_KEYS, rawGroup.type);
       if (!allowed) {
         const normalized = normalizeKebab(rawGroup.type);
-        if (GROUP_ALLOWED_KEYS[normalized]) {
+        if (ownValue(GROUP_ALLOWED_KEYS, normalized)) {
           issues.push(
             `groupBy[${i}].type "${rawGroup.type}" must use lowercase kebab-case "${normalized}".`,
           );
@@ -1011,7 +1012,7 @@ export function validateAggregationInputs(
       );
       continue;
     }
-    const allowed = METRIC_ALLOWED_KEYS[rawMetric.type];
+    const allowed = ownValue(METRIC_ALLOWED_KEYS, rawMetric.type);
     if (!allowed) {
       const normalized = normalizeKebab(rawMetric.type);
       if (VALID_NUMERIC_FUNCTIONS.has(normalized)) {
@@ -1027,7 +1028,7 @@ export function validateAggregationInputs(
         hintSet.add(
           `Wrap numeric functions in type "numeric": { "type": "numeric", "function": "${normalized}", "expression": { "type": "field", "field": "${sampleField}" }, "alias": "${sampleAlias}" }.`,
         );
-      } else if (METRIC_ALLOWED_KEYS[normalized]) {
+      } else if (ownValue(METRIC_ALLOWED_KEYS, normalized)) {
         issues.push(
           `metrics[${i}].type "${rawMetric.type}" must use lowercase kebab-case "${normalized}".`,
         );

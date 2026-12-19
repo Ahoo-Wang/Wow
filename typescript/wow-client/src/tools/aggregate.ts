@@ -86,6 +86,7 @@ import type {
   WowModelTarget,
   WowVisualSuggestion,
 } from './types.js';
+import { ownValue } from './ownKeys.js';
 
 const DEFAULT_AGGREGATE_LIMIT = 50;
 const HARD_AGGREGATE_LIMIT = 500;
@@ -636,7 +637,7 @@ function convertFilterNode(
   if (PRESENCE_FILTER_OPS.has(expr.op)) {
     return [{ field, operator: expr.op, value: null }];
   }
-  const calendarPreset = CALENDAR_OP_TO_PRESET[expr.op];
+  const calendarPreset = ownValue(CALENDAR_OP_TO_PRESET, expr.op);
   if (calendarPreset !== undefined) {
     return [
       {
@@ -1018,11 +1019,16 @@ export function createWowAggregateTool(
 
       let activeDescriptor: QueryModelDescriptor | undefined;
       try {
-        const descriptor = await registry.getDescriptor(
+        const model = await registry.findModel(
           serviceName,
           target.kind,
           target.context,
           target.name,
+          ctx.signal,
+        );
+        const descriptor = await registry.describe(
+          serviceName,
+          model,
           ctx.signal,
         );
         activeDescriptor = descriptor;
@@ -1275,7 +1281,7 @@ export function createWowAggregateTool(
         }
 
         const client = registry
-          .queryClientOf(serviceName, target.kind, target.context, target.name)
+          .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);
         const result = await client.aggregate(admitted, { signal: ctx.signal });
         const effectiveConfidential = buildEffectiveConfidentialPaths(

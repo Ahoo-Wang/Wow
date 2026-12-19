@@ -106,7 +106,18 @@ describe('normalizeModelName and dataset/route double-prefix normalization', () 
   it('routes dataset queries with redundant context prefix cleanly without double-prefixing', async () => {
     const { requests } = stubFetch(req => {
       if (req.url.endsWith('/wow/dataset')) {
-        return jsonResponse(TEST_DATASETS);
+        return jsonResponse({
+          datasets: [
+            ...TEST_DATASETS.datasets,
+            {
+              name: 'crm.sales_pipeline_funnel',
+              context: 'crm',
+              dataset: 'sales_pipeline_funnel',
+              title: 'Sales Pipeline Funnel',
+              path: '/wow/dataset/crm/sales_pipeline_funnel/query',
+            },
+          ],
+        });
       }
       if (
         req.method === 'GET' &&
