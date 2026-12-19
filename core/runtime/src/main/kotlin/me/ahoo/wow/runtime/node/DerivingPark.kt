@@ -24,7 +24,6 @@ import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
-import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.subscription.ParkedNotice
@@ -244,13 +243,7 @@ internal class DerivingPark(
     }
 
     private fun ownerOf(partition: Int): Member? =
-        context.ownership.forwardTarget(partition) ?: hrwOwnerOf(partition)
-
-    private fun hrwOwnerOf(partition: Int): Member? {
-        val members = context.ownership.routes.members
-        val owner = Hrw.owner(partition, members.map { it.node }, context.ownership.partitions) ?: return null
-        return members.firstOrNull { it.node == owner && it.node != context.ownership.node }
-    }
+        context.ownership.forwardTarget(partition) ?: context.ownership.assignedOwner(partition)
 
     private suspend fun notify(
         kind: ParkedNotice.Kind,

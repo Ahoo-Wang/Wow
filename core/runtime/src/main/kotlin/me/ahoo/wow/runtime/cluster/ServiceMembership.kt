@@ -116,6 +116,9 @@ class ServiceMembership(
     /** The live members of [group] as last read: those whose record lists it. */
     fun membersOf(group: LeaseGroup): List<Member> = nameOf(group).let { name -> members.filter { name in it.groups } }
 
+    /** Whether this node's record lists [group]: joined, not left, and not stuck in it ([stuck]). */
+    internal fun lists(group: LeaseGroup): Boolean = nameOf(group).let { joined.containsKey(it) && it !in stuckGroups }
+
     /** [group]'s name on the record: a group of this membership's [service], by its name within it. */
     private fun nameOf(group: LeaseGroup): String {
         require(group.service == service) { "${group.display} is no group of $service." }
