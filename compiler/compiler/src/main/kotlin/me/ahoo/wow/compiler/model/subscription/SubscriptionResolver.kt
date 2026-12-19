@@ -13,11 +13,9 @@
 
 package me.ahoo.wow.compiler.model.subscription
 
-import com.google.devtools.ksp.getConstructors
 import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.isInternal
 import com.google.devtools.ksp.isPrivate
-import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
@@ -234,7 +232,7 @@ internal object SubscriptionResolver {
             rejections = rejections,
             commits = commits,
             internal = processor.isModuleInternal() ||
-                (!isObject && constructorOf(processor)?.isInternal() == true) ||
+                (!isObject && ProcessorConstructors.of(processor)?.isInternal() == true) ||
                 dependencies.any { it.internal },
         )
     }
@@ -520,8 +518,8 @@ internal object SubscriptionResolver {
             if (processor.typeParameters.isNotEmpty()) {
                 add("processor $className has type parameters: the generated subscriptions construct it")
             }
-            val constructor = if (isObject) null else constructorOf(processor)
-            if (!isObject) constructorProblem(processor, className)?.let(::add)
+            val constructor = if (isObject) null else ProcessorConstructors.of(processor)
+            if (!isObject) ProcessorConstructors.problem(processor, className)?.let(::add)
             if (constructor != null) {
                 if (constructor.isPrivate()) {
                     add("processor $className's constructor is private: the generated subscriptions construct it")
@@ -535,38 +533,6 @@ internal object SubscriptionResolver {
         }
 
     /**
-     * The constructor the generated subscriptions build [processor] with, as its source determines it (#9848): its
-     * Kotlin primary constructor; else its only public constructor; else its only non-private one; else its only one.
-     * Null when it has none, or when its source determines none ([constructorProblem]). Every parameter of it is a
-     * dependency the host gives, one with a default value included: a default serves only code that constructs the
-     * processor itself, such as a test.
-     */
-    private fun constructorOf(processor: KSClassDeclaration): KSFunctionDeclaration? {
-        processor.primaryConstructor?.let { return it }
-        val constructors = processor.getConstructors().toList()
-        return constructors.singleOrNull { it.isPublic() }
-            ?: constructors.filterNot { it.isPrivate() }.singleOrNull()
-            ?: constructors.singleOrNull()
-    }
-
-    /**
-     * That [processor]'s source determines no constructor ([constructorOf]): it has several, none of them a Kotlin
-     * primary constructor, and more than one public, or no public and more than one non-private. On `main` the first
-     * declared was called.
-     */
-    private fun constructorProblem(processor: KSClassDeclaration, className: String): String? {
-        val constructors = processor.getConstructors().toList()
-        if (constructors.isEmpty() || constructorOf(processor) != null) return null
-        val listed = constructors.joinToString { constructor ->
-            constructor.parameters.joinToString(prefix = "$className(", postfix = ")") {
-                it.type.resolve().renderInFull()
-            }
-        }
-        return "processor $className has the constructors $listed, and its source does not say which the generated " +
-            "subscriptions call: leave one public, the others private, internal or package-private"
-    }
-
-    /**
      * The constructor parameters of [processor], each a domain service the host's `Dependencies` gives by its type
      * and, when the parameter has a `@DependencyName`, by that name.
      */
@@ -574,7 +540,7 @@ internal object SubscriptionResolver {
         processor: KSClassDeclaration,
         className: String,
         problems: MutableList<String>,
-    ): List<Dependency> = constructorOf(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
+    ): List<Dependency> = ProcessorConstructors.of(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
         val type = parameter.type.resolve()
         val dependencyName = parameter.dependencyName(problems)
         if (dependencyName != null && dependencyName.isBlank()) {
