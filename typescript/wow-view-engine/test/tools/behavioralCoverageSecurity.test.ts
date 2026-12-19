@@ -30,7 +30,10 @@ import {
   createViewToolRegistry,
   type FormToolHandle,
 } from '../../src/tools/index.js';
-import { isSafePanelUrl } from '../../src/tools/controlDashboardDraft.js';
+import {
+  contentUrlProblem,
+  contentUrlRuleOf,
+} from '../../src/tools/contentUrls.js';
 import { REDACTED_VALUE } from '../../src/tools/redact.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
@@ -55,27 +58,35 @@ function callCtx(overrides?: {
 
 describe('tools behavioral security coverage for URL guards, sensitivity, quiet wait, and redaction', () => {
   it('rejects unsafe URLs on dashboard image, links, and markdown content panels while allowing safe URLs', async () => {
-    expect(isSafePanelUrl('https://example.com/a.png')).toBe(true);
-    expect(isSafePanelUrl('http://localhost:8080/docs')).toBe(true);
-    expect(isSafePanelUrl('/orders/123')).toBe(true);
-    expect(isSafePanelUrl('./guide.md')).toBe(true);
-    expect(isSafePanelUrl('../parent')).toBe(true);
-    expect(isSafePanelUrl('#section-1')).toBe(true);
-    expect(isSafePanelUrl('javascript:alert(1)')).toBe(false);
-    expect(isSafePanelUrl('java\tscript:alert(1)')).toBe(false);
-    expect(isSafePanelUrl('vbscript:msgbox(1)')).toBe(false);
-    expect(isSafePanelUrl('data:text/html,<script>alert(1)</script>')).toBe(
-      false,
-    );
-    expect(isSafePanelUrl('data:image/svg+xml,<svg onload=alert(1)>')).toBe(
-      false,
-    );
-    expect(isSafePanelUrl('//evil.example/x.png')).toBe(false);
-    expect(isSafePanelUrl('/\\evil.example/x.png')).toBe(false);
-    expect(isSafePanelUrl('\\/evil.example/x.png')).toBe(false);
-    expect(isSafePanelUrl('\\\\evil.example/x.png')).toBe(false);
-    expect(isSafePanelUrl('\\evil')).toBe(false);
-    expect(isSafePanelUrl('')).toBe(false);
+    const rule = contentUrlRuleOf([
+      'https://example.com',
+      'http://localhost:8080',
+    ]);
+    for (const ok of [
+      'https://example.com/a.png',
+      'http://localhost:8080/docs',
+      '/orders/123',
+      './guide.md',
+      '../parent',
+      '#section-1',
+    ]) {
+      expect(contentUrlProblem(ok, rule)).toBeNull();
+    }
+    for (const bad of [
+      'javascript:alert(1)',
+      'java\tscript:alert(1)',
+      'vbscript:msgbox(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      '//evil.example/x.png',
+      '/\\evil.example/x.png',
+      '\\/evil.example/x.png',
+      '\\\\evil.example/x.png',
+      '\\evil',
+      '',
+    ]) {
+      expect(contentUrlProblem(bad, rule)).not.toBeNull();
+    }
 
     const engine = new ViewEngine({
       resources: [
@@ -107,6 +118,7 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
     const dashCtrl = createViewEngineTools({
       registry,
       profile: 'analyst',
+      allowedContentOrigins: ['https://example.com'],
     }).find(t => t.name === 'dashboard_control')!;
 
     // Image panel: reject javascript:, data:text/html, data:image/svg+xml in src & href

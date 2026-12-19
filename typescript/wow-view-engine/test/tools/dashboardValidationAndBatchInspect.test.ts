@@ -425,6 +425,7 @@ describe('dashboard_control validation (#9662)', () => {
       registry,
       profile: 'analyst',
       allowDashboardDraftEdit: true,
+      allowedContentOrigins: ['https://example.com'],
     });
     const control = tools.find(t => t.name === 'dashboard_control')!;
     const inspect = tools.find(t => t.name === 'view_inspect')!;

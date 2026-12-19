@@ -28,10 +28,8 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/tools/index.js';
-import {
-  handleDraftEdit,
-  isSafePanelUrl,
-} from '../../src/tools/controlDashboardDraft.js';
+import { IN_APP_ONLY, contentUrlProblem } from '../../src/tools/contentUrls.js';
+import { handleDraftEdit } from '../../src/tools/controlDashboardDraft.js';
 import { lookupFromDashboardFilter } from '../../src/tools/lookupDashboard.js';
 import type { DashboardSurfaceBinding } from '../../src/tools/types.js';
 import { ordersDefinition } from '../fixtures.js';
@@ -145,11 +143,11 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
   });
 
   it('covers controlDashboardDraft URL checks, markdown regex branches, add/duplicate/tab/filter refusals & defaults, and unsupported edit action', async () => {
-    // isSafePanelUrl relative path without leading slash or scheme
-    expect(isSafePanelUrl('docs.html')).toBe(true);
-    expect(isSafePanelUrl('docs/guide.html?x=1:2')).toBe(true);
-    expect(isSafePanelUrl('123:bad')).toBe(false);
-    expect(isSafePanelUrl('foo_bar:baz/qux')).toBe(false);
+    // A relative path without a leading slash or a scheme
+    expect(contentUrlProblem('docs.html', IN_APP_ONLY)).toBeNull();
+    expect(contentUrlProblem('docs/guide.html?x=1:2', IN_APP_ONLY)).toBeNull();
+    expect(contentUrlProblem('123:bad', IN_APP_ONLY)).not.toBeNull();
+    expect(contentUrlProblem('foo_bar:baz/qux', IN_APP_ONLY)).not.toBeNull();
 
     const def = ordersDefinition();
     const boardDef: DashboardDefinition = {
@@ -345,7 +343,12 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     }
 
     // handleDraftEdit direct fallback for unsupported edit action
-    const unsupportedEdit = handleDraftEdit(binding, 'totally_unknown', {});
+    const unsupportedEdit = handleDraftEdit(
+      binding,
+      'totally_unknown',
+      {},
+      IN_APP_ONLY,
+    );
     expect(unsupportedEdit.ok).toBe(false);
     expect(unsupportedEdit.code).toBe('invalid_arguments');
 

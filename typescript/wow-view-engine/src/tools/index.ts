@@ -15,6 +15,7 @@ import type { ToolProfile, WowTool } from '@ahoo-wang/wow-client/dsl';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { composeWowToolsWith, type ComposeWowToolsOptions } from './compose.js';
 import { createCatalogDiscoverTool } from './catalog.js';
+import { contentUrlRuleOf } from './contentUrls.js';
 import { createDashboardControlTool } from './controlDashboard.js';
 import { createViewExploreTool } from './exploreView.js';
 import { createFormInspectTool } from './inspectForm.js';
@@ -57,6 +58,8 @@ export function createViewEngineTools(
   const allowDraftEdit =
     options.allowDashboardDraftEdit ??
     (profile === 'analyst' || profile === 'full');
+  // Thrown here, when the tools are made, for an entry that is no origin.
+  const contentUrls = contentUrlRuleOf(options.allowedContentOrigins);
   const allowSaveAsPersonal =
     profile !== 'readonly' &&
     options.viewManagePolicy?.enabled === true &&
@@ -103,6 +106,7 @@ export function createViewEngineTools(
       allowDraftEdit,
       allowSaveAsPersonal,
       textWords: options.textWords,
+      contentUrls,
     }),
   );
 

@@ -440,10 +440,11 @@ src/
     budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
+    contentUrls.ts            — Where a URL a tool's caller writes may lead (on top of the board's `isSafeContentUrl`): a path inside the application or a `#fragment`, an http(s) URL only on an origin of `allowedContentOrigins` (`contentUrlRuleOf`, which throws for an entry that is no origin); a page click's template judged empty and filled; every markdown destination as a parser reads it, a character reference refused
     compose.ts                — `composeWowTools` composition helper sharing `WowCatalogProvider` across view-engine and client tools with deterministic deduplication
     controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
     controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
-    controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel`, layout, and content-panel URL validators delegated by `controlDashboardDraft`
+    controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel` and layout validators delegated by `controlDashboardDraft`, and `validatePanelSpecUrls`, every URL of a `panelSpec` held to `contentUrls.ts`
     controlDashboardSchema.ts — Action lists and JSON parameter schema builder delegated by `controlDashboard`
     exploreAdHoc.ts           — Ad-hoc record and analysis view validation, workbench navigation, and headless execution with optional label resolution for `view_explore`
     exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
