@@ -115,6 +115,24 @@ export function laneIsSensitive(
   );
 }
 
+/**
+ * The rows as a tool lists them: in their key's order under a sensitive
+ * lane field, since the lanes' order would mark which lane each is in.
+ */
+export function rowsInShownOrder<R extends { readonly key: unknown }>(
+  rows: readonly R[],
+  sensitiveLane: boolean,
+): readonly R[] {
+  if (!sensitiveLane) return rows;
+  return [...rows].sort((left, right) =>
+    String(left.key) < String(right.key)
+      ? -1
+      : String(left.key) > String(right.key)
+        ? 1
+        : 0,
+  );
+}
+
 /** What a tool says in place of the lanes of a sensitive lane field. */
 export const LANES_WITHHELD =
   'The lane field is sensitive, so its lanes are not shown.';
@@ -259,13 +277,19 @@ export function buildRecordInspect(options: {
       })
     : undefined;
 
+  const listed = view
+    ? rowsInShownOrder(
+        view.rows,
+        laneIsSensitive(snap.applied.kanban?.lane, fieldsByName),
+      )
+    : [];
   const rows =
     include.has('data') && view
       ? {
           returnedCount: Math.min(view.rows.length, rowLimit),
           pageRowCount: view.rows.length,
           truncated: view.rows.length > rowLimit,
-          items: view.rows.slice(0, rowLimit).map(row => ({
+          items: listed.slice(0, rowLimit).map(row => ({
             key: row.key,
             selected: selectionSet.has(row.key),
             cells: redactRecordCells(row.data, fieldsByName),
@@ -290,7 +314,7 @@ export function buildRecordInspect(options: {
       ? buildRecordActionsSummary({
           declaredActions,
           actionProvider,
-          allRows: view?.rows ?? [],
+          allRows: listed,
           selectedKeys: snap.selection,
           actionRowKeys,
           now: runtime.environment.now(),

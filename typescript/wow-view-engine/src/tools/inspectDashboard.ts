@@ -33,7 +33,11 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
-import { laneIsSensitive, LANES_WITHHELD } from './inspectRecord.js';
+import {
+  laneIsSensitive,
+  LANES_WITHHELD,
+  rowsInShownOrder,
+} from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
 import {
   isSensitiveFieldDefinition,
@@ -207,11 +211,12 @@ function summarizeLoadedPanel(
     }
   }
 
-  const lanes = laneIsSensitive(
+  const sensitiveLane = laneIsSensitive(
     (childSnap.applied as RecordViewConfig).kanban?.lane,
     fieldsByName,
-  )
-    ? LANES_WITHHELD
+  );
+  const lanes = sensitiveLane
+    ? []
     : view.lanes
       ? view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
           id: lane.id,
@@ -226,7 +231,8 @@ function summarizeLoadedPanel(
     pageRowCount: view.rows.length,
     ...(summaries ? { summaries } : {}),
     ...(lanes ? { lanes } : {}),
-    sampleRows: view.rows
+    ...(sensitiveLane ? { lanesWithheld: LANES_WITHHELD } : {}),
+    sampleRows: rowsInShownOrder(view.rows, sensitiveLane)
       .slice(0, MAX_PANEL_RECORD_ROWS)
       .map(row => redactRecordCells(row.data, fieldsByName)),
   });

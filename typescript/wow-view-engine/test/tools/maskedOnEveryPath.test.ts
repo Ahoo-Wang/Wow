@@ -362,7 +362,13 @@ describe('a kanban over a sensitive lane field shows no lane', () => {
 });
 
 describe('the tools lay out no kanban by a sensitive field', () => {
-  async function surface(layout: 'table' | 'kanban') {
+  async function surface(
+    layout: 'table' | 'kanban',
+    rows: readonly Record<string, unknown>[] = [
+      { id: 'o1', status: 'NEW', amount: 1 },
+      { id: 'o2', status: 'PAID', amount: 2 },
+    ],
+  ) {
     const base = ordersDefinition();
     const engine = new ViewEngine({
       resources: [
@@ -398,10 +404,7 @@ describe('the tools lay out no kanban by a sensitive field', () => {
               },
             ],
           },
-          source: memorySource([
-            { id: 'o1', status: 'NEW', amount: 1 },
-            { id: 'o2', status: 'PAID', amount: 2 },
-          ]),
+          source: memorySource([...rows]),
         },
       ],
       store: new MemoryViewStore(),
@@ -437,6 +440,22 @@ describe('the tools lay out no kanban by a sensitive field', () => {
     const { run } = await surface('kanban');
     const out = await run('view_query', { targetId: 'rec', record });
     expect(out.code).toBe('forbidden');
+  });
+
+  it('view_inspect lists the rows of a sensitive lane field in key order, not lane order', async () => {
+    const { run } = await surface('kanban', [
+      { id: 'a', status: 'PAID', amount: 1 },
+      { id: 'b', status: 'NEW', amount: 2 },
+      { id: 'c', status: 'PAID', amount: 3 },
+    ]);
+    const out = await run('view_inspect', {
+      targetId: 'rec',
+      include: ['data'],
+    });
+    const keys = [...JSON.stringify(out).matchAll(/"key":"([abc])"/g)].map(
+      match => match[1],
+    );
+    expect(keys).toEqual(['a', 'b', 'c']);
   });
 
   it('view_inspect shows no lane of a sensitive lane field', async () => {
