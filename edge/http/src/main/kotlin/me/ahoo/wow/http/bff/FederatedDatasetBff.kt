@@ -25,7 +25,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.consumeAsFlow
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.asFlux
@@ -39,6 +38,7 @@ import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.entityTag
+import me.ahoo.wow.http.handingOver
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.query.PeerDatasetListing
@@ -306,16 +306,15 @@ private class FederatedDatasetBffHandler(
             val code = if (isTimeout(failure)) FrameworkCodes.QUERY_TIMEOUT else FrameworkCodes.PEER_UNAVAILABLE
             return statuses.problemOf(code, "Dataset upstream '$upstream' is unavailable.").respond()
         }
-        val bodyFlux = chunks.consumeAsFlow()
-            .onCompletion {
-                chunks.cancel()
-                job.cancel()
-            }
-            .asFlux()
-        return ServerResponse.status(resolved.status)
-            .headers { target -> copyResponseHeaders(resolved.headers, target) }
-            .body(BodyInserters.fromDataBuffers(bodyFlux))
-            .awaitSingle()
+        // The read of the upstream stops however the channel closes: its end, or the handover's cancel when the
+        // response is dropped unwritten or its write ends before the body (#9801); the buffers left in it are released.
+        chunks.invokeOnClose { job.cancel() }
+        return chunks.handingOver(chunks.consumeAsFlow()) { body ->
+            ServerResponse.status(resolved.status)
+                .headers { target -> copyResponseHeaders(resolved.headers, target) }
+                .body(BodyInserters.fromDataBuffers(body.asFlux()))
+                .awaitSingle()
+        }
     }
 
     private fun mergeFirstWin(perUpstream: List<Pair<String, List<BffDatasetEntry>?>>): List<Map<String, Any?>> {
