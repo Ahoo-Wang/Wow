@@ -38,6 +38,12 @@ data class EvPriceChanged(val sku: String = "", val price: Long = 0) {
 /** A total given at construction, written and never read back. */
 data class EvTotalled(val sku: String = "", @JsonProperty(access = JsonProperty.Access.READ_ONLY) val total: Long = 0)
 
+/** A total given at construction into a final field, written and never read back. */
+class EvJvmTotalled(
+    val sku: String = "",
+    @JvmField @JsonProperty(access = JsonProperty.Access.READ_ONLY) val total: Long = 0,
+)
+
 /** Tags an any-getter writes as the event's own properties, which nothing reads back. */
 class EvTagged(val sku: String = "") {
     @get:JsonAnyGetter
@@ -91,11 +97,14 @@ class UnreadEventMembersTest {
     }
 
     @Test
-    fun `a final field the constructor computes from what the log holds, marked read-only, is accepted`() {
+    fun `a final field the constructor computes, marked read-only, is refused, as the build cannot tell it from one given`() {
+        // A replay computes it again (no loss), but a final field a creator or another constructor fills reads as
+        // nothing on a replay, and the check cannot tell the two apart from the class.
         val written = JavaDerivedTotal(3)
         logOf(written).total.assert().isEqualTo(written.total)
 
-        UnheldEventMembers.problems("e", JavaDerivedTotal::class.java, WrittenModels()).assert().isEmpty()
+        UnheldEventMembers.problems("e", JavaDerivedTotal::class.java, WrittenModels()).map { it.name to it.why.name }
+            .assert().containsExactly("total" to "UNREAD")
     }
 
     @Test
@@ -157,6 +166,7 @@ class UnreadEventMembersTest {
             Row(EvTotalled::class.java, "total") { EvTotalled("a", 5) },
             Row(EvTagged::class.java, "tags") { EvTagged("a").apply { tags["color"] = "red" } },
             Row(JavaReadOnlyNote::class.java, "note") { JavaReadOnlyNote().apply { note("kept") } },
+            Row(EvJvmTotalled::class.java, "total") { EvJvmTotalled("a", 5) },
         )
     }
 }
