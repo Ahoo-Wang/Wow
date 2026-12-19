@@ -947,8 +947,10 @@ internal class SubscriptionWorker(
     }
 
     /**
-     * Fails the retries and skips still queued: their lanes were cancelled by a stop. The observation a run started
-     * for an entry still queued, which it did not finish, ends with the stop's cancellation, as the run's own do.
+     * Answers the retries and skips still queued as stopped here, a retry [RetryOutcome.NOT_HERE] and a skip false, as
+     * [retry] and [skip] promise: their lanes were cancelled by a stop, and the caller ([ParkedOps]) leaves the request
+     * for the partition's next owner (#9783). The observation a run started for an entry still queued, which it did
+     * not finish, ends with the stop's cancellation, as the run's own do.
      */
     fun abandon() {
         val cleared = synchronized(this) {
@@ -958,7 +960,8 @@ internal class SubscriptionWorker(
         }
         cleared.forEach {
             when (it) {
-                is LaneItem.Action -> it.result.cancel(CancellationException(STOPPED))
+                is LaneItem.Retry -> it.result.complete(RetryOutcome.NOT_HERE)
+                is LaneItem.Skip -> it.result.complete(false)
                 is LaneItem.Live -> it.observation?.abandoned()
             }
         }

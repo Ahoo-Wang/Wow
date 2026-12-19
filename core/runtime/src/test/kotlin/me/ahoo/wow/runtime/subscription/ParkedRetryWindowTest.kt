@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -238,8 +237,9 @@ class ParkedRetryWindowTest {
             enteredSecond.await()
             runtime.stopPartition(0)
 
-            // External cancellation from partition hand-off is never swallowed by takeWhile.
-            retrying.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+            // External cancellation from partition hand-off is never swallowed by takeWhile: the retry answers that
+            // the partition stopped here (#9783).
+            retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.NOT_HERE)
             ledger.parked(ID, cart("x")).assert().isNotNull()
             // v2 was handled before the flow suspended on v3.
             handled.versionsOf("x").assert().containsExactly(1, 2)

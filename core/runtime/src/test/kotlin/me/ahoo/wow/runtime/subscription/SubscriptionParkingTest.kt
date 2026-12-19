@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -254,7 +253,7 @@ class SubscriptionParkingTest {
         }
 
     @Test
-    fun `a skip the runtime stops while it resolves fails as stopped, and the aggregate stays parked`(): Unit =
+    fun `#9783 a skip the runtime stops while it resolves answers false, and the aggregate stays parked`(): Unit =
         runBlocking {
             val resolving = CompletableDeferred<Unit>()
             val hanging = object : FailureLedger by ledger {
@@ -273,7 +272,7 @@ class SubscriptionParkingTest {
             val skipped = async { runCatching { runtime.skip("parking", cart("x")) } }
             resolving.await()
             runtime.stop()
-            skipped.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+            skipped.await().getOrThrow().assert().isFalse()
             ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isTrue()
         }
 

@@ -179,7 +179,7 @@ class StopAbandonsTest {
     }
 
     @Test
-    fun `an operator's skip queued behind a running entry is answered with the stop's cancellation`(): Unit =
+    fun `#9783 an operator's skip queued behind a running entry answers false when the runtime stops`(): Unit =
         runBlocking {
             // What makes it certain: the aggregate's first entry is held in its handler until the stop tells the
             // subscription it stops. The skip, asked for meanwhile, waits in the aggregate's lane behind that entry,
@@ -207,9 +207,8 @@ class StopAbandonsTest {
             withTimeout(10.seconds) { started.await() }
             val skip = async(start = CoroutineStart.UNDISPATCHED) { runCatching { first.skip(NAME, cart("a")) } }
             withTimeout(10.seconds) { first.stop() }
-            val answer = withTimeout(10.seconds) { skip.await() }.exceptionOrNull()
-            answer.assert().isInstanceOf(CancellationException::class.java)
-            answer!!.message.assert().isEqualTo("The subscription runtime stopped.")
+            // As skip promises when the partition stops here: its caller leaves the request for the next owner.
+            withTimeout(10.seconds) { skip.await() }.getOrThrow().assert().isFalse()
             ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
         }
 

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -182,7 +181,7 @@ class ParkedRetryRunTest {
         }
 
     @Test
-    fun `a retry a stop cancels answers cancelled and leaves the aggregate parked`(): Unit = runBlocking {
+    fun `#9783 a retry a stop cancels answers not here and leaves the aggregate parked`(): Unit = runBlocking {
         val runtime = runtime()
         parkedFromTwo(runtime)
         val entered = CompletableDeferred<Unit>()
@@ -199,7 +198,8 @@ class ParkedRetryRunTest {
         entered.await()
         runtime.stop()
 
-        retrying.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        // As retry promises when the partition stops here: its caller leaves the request for the next owner.
+        retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.NOT_HERE)
         inner.parked(ID, cart("x")).assert().isNotNull()
         handled.versionsOf("x").assert().containsExactly(1)
     }

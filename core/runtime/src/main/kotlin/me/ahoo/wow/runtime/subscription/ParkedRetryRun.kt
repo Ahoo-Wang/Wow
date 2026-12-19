@@ -100,7 +100,9 @@ internal class ParkedRetryRun(
             return finishResolved(ref, item, lane, parked, retried, unrecorded)
         } catch (cancelled: CancellationException) {
             restoreParked(ref, item, parked)
-            item.result.cancel(cancelled)
+            // The lane was cancelled by a stop: the retry answers as stopped here, the aggregate still parked, so its
+            // caller leaves the request for the partition's next owner (#9783).
+            item.result.complete(RetryOutcome.NOT_HERE)
             throw cancelled
         } catch (failure: Exception) {
             restoreParked(ref, item, parked)

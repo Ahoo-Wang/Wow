@@ -50,7 +50,13 @@ internal class ParkedSkipRun(
             // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
             synchronized(lock) { parking.skipped(ref, resolved) }
         }
-        outcome.fold({ item.result.complete(it) }, { item.result.completeExceptionally(it) })
-        (outcome.exceptionOrNull() as? CancellationException)?.let { throw it }
+        val cancelled = outcome.exceptionOrNull() as? CancellationException
+        when {
+            // The lane was cancelled by a stop: the skip answers as stopped here, so its caller leaves the request
+            // for the partition's next owner (#9783).
+            cancelled != null -> item.result.complete(false)
+            else -> outcome.fold({ item.result.complete(it) }, { item.result.completeExceptionally(it) })
+        }
+        cancelled?.let { throw it }
     }
 }
