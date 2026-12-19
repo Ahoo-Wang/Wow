@@ -194,6 +194,28 @@ const REFUSED_PANELS: [string, PanelSpec, readonly string[] | undefined][] = [
     undefined,
   ],
   ['a link starting with a backslash', links('\\evil'), undefined],
+  // The panel says text keys away before it parses: their marks may join a link.
+  [
+    "a link joined once a key's marks are said away",
+    markdown('[a]\uE000\uE001(https://evil.example/)'),
+    undefined,
+  ],
+  [
+    'an autolink joined so',
+    markdown('<\uE000\uE001https://evil.example/>'),
+    undefined,
+  ],
+  [
+    'a key with words in a note',
+    markdown('See \uE000k\uE001 [a](/x)'),
+    undefined,
+  ],
+  // A note nested past what a tree walk's stack holds.
+  [
+    'a note nested deeper than the stack',
+    markdown(`${'> '.repeat(5000)}[a](https://evil.example/)`),
+    undefined,
+  ],
   // The renderer writes a backslash as %5C, which moves the host into userinfo.
   [
     'a markdown link with an escaped backslash before "@"',
@@ -223,6 +245,12 @@ const ACCEPTED_PANELS: [string, PanelSpec, readonly string[] | undefined][] = [
   [
     'markdown text with colons and an empty link',
     markdown('Note: see [later]() at 10:30.'),
+    undefined,
+  ],
+  // Drawn as %5C on this origin, a backslash in a path moves nothing.
+  [
+    'a markdown path holding a backslash',
+    markdown('[a](/docs/a\\b)'),
     undefined,
   ],
   // Drawn as an href or a src, "//x" after dot segments stays a path here.

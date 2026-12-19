@@ -22,6 +22,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import { describe, expect, it } from 'vitest';
+import { say } from '../../src/model/index.js';
 import {
   contentUrlRuleOf,
   markdownUrlProblem,
@@ -31,9 +32,12 @@ import {
 const ALLOWED = 'https://ok.example';
 const BASE = 'https://app.example/board/1';
 
-/** Every href and src the panel's renderer draws for `content`. */
+/**
+ * Every href and src the panel's renderer draws for `content`: said first,
+ * as `MarkdownPanel` says it, a key with no words read as itself.
+ */
 function renderedUrls(content: string): string[] {
-  const html = renderToStaticMarkup(<Markdown>{content}</Markdown>);
+  const html = renderToStaticMarkup(<Markdown>{say(content, {})}</Markdown>);
   const doc = new DOMParser().parseFromString(html, 'text/html');
   return [
     ...[...doc.querySelectorAll('a[href]')].map(a => a.getAttribute('href')!),
@@ -101,6 +105,12 @@ const CORPUS = [
   `[a](<${ALLOWED}\\\\@evil.example>)`,
   `[a][r]\n\n[r]: ${ALLOWED}\\\\@evil.example/`,
   '<https://ok.example/&#64;x>',
+  // The marks of a text key, which the panel says away before it parses.
+  '[a]\uE000\uE001(https://evil.example/)',
+  '![a]\uE000\uE001(https://evil.example/p.png)',
+  '<\uE000\uE001https://evil.example/>',
+  '[r]\n\n[r]\uE000\uE001: https://evil.example/',
+  '[a]\uE000x\uE001(https://evil.example/)',
   '<div>\n[a](https://evil.example/)\n</div>',
   '    [a](https://evil.example/)',
   'Raw <a href="https://evil.example">html</a> and <img src="https://evil.example/p.png">',

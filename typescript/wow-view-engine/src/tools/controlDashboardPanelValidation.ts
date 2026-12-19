@@ -76,8 +76,16 @@ export function validatePanelSpecUrls(
       return urlRefused('panelSpec.click.url', spec.click.url, reason, rule);
     }
   }
-  if (typeof spec.content === 'string') {
+  // A note over the length a panel holds is refused by its kind's check,
+  // and never parsed here.
+  if (
+    typeof spec.content === 'string' &&
+    spec.content.length <= MAX_MARKDOWN_LENGTH
+  ) {
     const bad = markdownUrlProblem(spec.content, rule);
+    if (bad !== null && bad.url === '') {
+      return `panelSpec.content was refused: ${bad.reason}.`;
+    }
     if (bad !== null) {
       return urlRefused(
         'A link or image in panelSpec.content',

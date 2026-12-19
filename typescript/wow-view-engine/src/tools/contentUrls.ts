@@ -235,26 +235,41 @@ interface MarkdownNode {
  */
 export function markdownLinks(content: string): string[] {
   const urls: string[] = [];
-  const visit = (node: MarkdownNode): void => {
+  // Walked with a stack of its own: a note may nest deeper than the call
+  // stack holds.
+  const pending: MarkdownNode[] = [fromMarkdown(content)];
+  for (let node = pending.pop(); node; node = pending.pop()) {
     if (typeof node.url === 'string' && node.url !== '') urls.push(node.url);
-    for (const child of node.children ?? []) visit(child);
-  };
-  visit(fromMarkdown(content));
+    const children = node.children ?? [];
+    for (let i = children.length - 1; i >= 0; i -= 1) pending.push(children[i]);
+  }
   return urls;
 }
 
+// The marks of a text key (`model/text.ts`): a panel says each key away
+// before its renderer parses the note, so the text parsed would not be the
+// text drawn.
+const TEXT_KEY_MARK = /[\uE000\uE001]/;
+
 /**
  * The first link or image in a markdown note the rule refuses, with why, or
- * `null`.
+ * `null`; `url` is empty when the note as a whole is refused.
  */
 export function markdownUrlProblem(
   content: string,
   rule: ContentUrlRule,
 ): { readonly url: string; readonly reason: string } | null {
+  if (TEXT_KEY_MARK.test(content)) {
+    return {
+      url: '',
+      reason:
+        'the note holds a text key mark (U+E000 or U+E001), which the panel removes before it reads the links',
+    };
+  }
   for (const url of markdownLinks(content)) {
     // The renderer writes a backslash as `%5C`, where a URL parser reads `/`:
-    // what is judged would not be what is drawn.
-    if (url.includes('\\')) {
+    // in a URL with a scheme, what is judged would not be what is drawn.
+    if (SCHEME.test(url) && url.includes('\\')) {
       return { url, reason: 'it holds a backslash; write "/" or %5C' };
     }
     const reason = contentUrlProblem(url, rule);
