@@ -92,8 +92,8 @@ class HandOffForwardTest {
     @Test
     fun `a node its routes no longer name forwards a partition it hands off by the members they name`(): Unit =
         runTest(timeout = 1.minutes) {
-            // Reader 1 of #9762: its own record lists the group, but the members it reads leave it out (its heartbeats
-            // failed, and the others dropped it): it is not counted back in, so the forward goes where they compute.
+            // Its own record lists the group, but the members leave it out (its heartbeats failed, and every node dropped
+            // it): it is not counted back in, so the forward goes where they compute.
             val partitions = 16
             val nodes = (1..4).map { "node-$it" }
             val joiner = "node-5"
@@ -105,12 +105,14 @@ class HandOffForwardTest {
                     Hrw.owner(partition, after - node, partitions) != Hrw.owner(partition, after, partitions)
             }
             val store = InMemoryLeaseStore(virtualClock())
+            // Once dropped, no node reads it among the members: the others compute without it, and so does it.
+            var hidden = false
             val dropped = object : LeaseStore by store {
                 override suspend fun members(service: String, membership: String): List<Member> =
-                    store.members(service, membership).filter { it.node != staying }
+                    store.members(service, membership).filter { !hidden || it.node != staying }
             }
-            val ownerships = nodes.associateWith { ownership(it, if (it == staying) dropped else store, partitions) }
-            val joining = ownership(joiner, store, partitions)
+            val ownerships = nodes.associateWith { ownership(it, dropped, partitions) }
+            val joining = ownership(joiner, dropped, partitions)
             val running = CompletableDeferred<Unit>()
             try {
                 ownerships.values.forEach { it.start() }
@@ -119,6 +121,7 @@ class HandOffForwardTest {
                 handing.accepts(partition).assert().isTrue()
                 backgroundScope.launch { handing.runIfAccepting(partition) { running.await() } }
                 delay(100.milliseconds)
+                hidden = true
                 joining.start()
                 withTimeout(9.seconds) {
                     while (handing.accepts(partition) || handing.routes.members.none { it.node == joiner }) {
@@ -126,9 +129,12 @@ class HandOffForwardTest {
                     }
                 }
 
+                // The partition's owner, as every node computes it now, is pending it.
+                val owner = Hrw.owner(partition, after - staying, partitions)
+                (ownerships + (joiner to joining)).getValue(owner!!).pending(partition).assert().isTrue()
                 handing.routes.members.map { it.node }.assert().doesNotContain(staying)
                 handing.forwardTarget(partition)?.node.assert().describedAs("partition $partition")
-                    .isEqualTo(Hrw.owner(partition, after - staying, partitions))
+                    .isEqualTo(owner)
             } finally {
                 running.complete(Unit)
                 joining.stop()
