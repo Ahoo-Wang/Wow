@@ -584,4 +584,82 @@ class StateViewDefaultsTest {
         StateViewDefaults.hasDefault("not-a-map").assert().isFalse()
         StateViewDefaults.hasDefault(mapOf("default" to "x")).assert().isTrue()
     }
+
+    @OptIn(ExperimentalCompilerApi::class)
+    @Test
+    fun `renders negative, extreme and control-character defaults as Kotlin that compiles to the same values (#9840)`() {
+        fun integral(type: String, default: Any) =
+            mapOf("type" to "integer", "format" to "int32", CLASS_KEYWORD to type, "default" to default)
+        val text = "a\nb\r\tc\u0001d\"\$\\"
+        val properties = linkedMapOf(
+            "id" to mapOf("type" to "string"),
+            "shortNegative" to integral("java.lang.Short", -1),
+            "shortMin" to integral("java.lang.Short", Short.MIN_VALUE.toInt()),
+            "byteNegative" to integral("java.lang.Byte", -1),
+            "byteMin" to integral("java.lang.Byte", Byte.MIN_VALUE.toInt()),
+            "intMin" to mapOf("type" to "integer", "format" to "int32", "default" to Int.MIN_VALUE),
+            "longMin" to mapOf("type" to "integer", "format" to "int64", "default" to Long.MIN_VALUE),
+            "longNegative" to mapOf("type" to "integer", "format" to "int64", "default" to -5L),
+            "floatNegative" to mapOf("type" to "number", "format" to "float", "default" to -1.5),
+            "doubleNegative" to mapOf("type" to "number", "default" to -2.25),
+            "text" to mapOf("type" to "string", "default" to text),
+            "control" to mapOf("type" to "string", CLASS_KEYWORD to "java.lang.Character", "default" to "\u0001"),
+        )
+        val source = sourceFromSchema(properties)
+        val view = source.path.removeSuffix(".kt").replace('/', '.')
+        val fixture = SourceFile.kotlin(
+            "DefaultsFixture.kt",
+            """
+            package defaults.test
+
+            object DefaultsFixture {
+                fun build(): Any = $view(id = "p-1")
+            }
+            """.trimIndent(),
+        )
+        val compilation = KotlinCompilation().apply {
+            inheritClassPath = true
+            sources = listOf(SourceFile.kotlin(source.path.substringAfterLast('/'), source.text), fixture)
+            jvmTarget = "21"
+        }.compile()
+        compilation.exitCode.assert().withFailMessage { compilation.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+
+        val loader = URLClassLoader(arrayOf(compilation.outputDirectory.toURI().toURL()), javaClass.classLoader)
+        val fixtureClass = Class.forName("defaults.test.DefaultsFixture", true, loader)
+        val built = fixtureClass.getMethod("build").invoke(fixtureClass.getField("INSTANCE").get(null))
+        fun read(name: String): Any? =
+            built.javaClass.getMethod("get" + name.replaceFirstChar(Char::uppercase)).invoke(built)
+        mapOf(
+            "shortNegative" to (-1).toShort(),
+            "shortMin" to Short.MIN_VALUE,
+            "byteNegative" to (-1).toByte(),
+            "byteMin" to Byte.MIN_VALUE,
+            "intMin" to Int.MIN_VALUE,
+            "longMin" to Long.MIN_VALUE,
+            "longNegative" to -5L,
+            "floatNegative" to -1.5f,
+            "doubleNegative" to -2.25,
+            "text" to text,
+            "control" to '\u0001',
+        ).forEach { (name, expected) -> read(name).assert().describedAs(name).isEqualTo(expected) }
+    }
+
+    private fun sourceFromSchema(properties: Map<String, Any?>): ContractSources.Source {
+        val stateKey = "shop.profile"
+        val defs = mapOf(
+            stateKey to mapOf(
+                "type" to "object",
+                "properties" to properties,
+                "required" to properties.keys.toList(),
+                CLASS_KEYWORD to ProfileState::class.java.name,
+            ),
+        )
+        val context = ContextManifest(
+            "shop",
+            aggregates = listOf(
+                AggregateManifest(name = "profile", state = StateManifest(Manifest.schemaRef(stateKey))),
+            ),
+        )
+        return StateViewSources(defs, mapOf("shop" to "shop.contract"), { it.startsWith("java.") }).of(context).single()
+    }
 }
