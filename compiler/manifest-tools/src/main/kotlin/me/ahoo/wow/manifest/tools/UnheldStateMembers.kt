@@ -340,11 +340,6 @@ internal object UnheldStateMembers {
         reading.annotationIntrospector.isIgnorableType(reading.config, annotated)
     } == true
 
-    /**
-     * Checks whether a held or bridged member loses values omitted by `@JsonInclude` (value or content) or
-     * skipped/replaced by `@JsonSetter(nulls / contentNulls = SKIP / AS_EMPTY)` when round-tripped through
-     * [StateJson.mapper] (#9212, #9291, #9320).
-     */
     /** Whether [property] is written or read for some values only, which the round-trip probe checks. */
     private fun isPartiallyHeld(property: Node.Property): Boolean =
         property.suppressed !in UNSUPPRESSED || property.contentSuppressed !in UNSUPPRESSED ||
@@ -352,6 +347,11 @@ internal object UnheldStateMembers {
 
     private val UNSUPPRESSED = setOf(Node.Suppressed.NEVER, Node.Suppressed.CUSTOM)
 
+    /**
+     * Checks whether a held or bridged member loses values omitted by `@JsonInclude` (value or content) or
+     * skipped/replaced by `@JsonSetter(nulls / contentNulls = SKIP / AS_EMPTY)` when round-tripped through
+     * [StateJson.mapper] (#9212, #9291, #9320).
+     */
     private fun partialHoldWhy(
         member: Assignable,
         properties: List<Node.Property>,

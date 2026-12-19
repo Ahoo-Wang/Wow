@@ -19,29 +19,36 @@ import kotlin.reflect.full.primaryConstructor
 
 /**
  * The classes of a state the snapshot probes ([StateSnapshotProbe], [StateRoundTripProbe]) cannot round-trip an
- * instance of, and why: the build cannot make one, or Wow's JSON cannot write the one it made. Where they cannot, the
- * checks that a snapshot holds a member's value are not run for the class and nothing is refused for it, since the
- * build has no evidence (#9838); the build is told so, one warning a class.
+ * instance of, and why: the build cannot make one, or Wow's JSON cannot write or read back the one it made. Where they
+ * cannot, the checks that a snapshot holds a member's value go only as far as the build can tell without one, and
+ * refuse nothing on a guess (#9838); the build is told so, one warning a class.
  */
 internal object UnprobedClasses {
     /** Why the probes cannot round-trip an instance of [type], or none where they can. */
     @Suppress("TooGenericExceptionCaught")
     fun reasonOf(type: JavaType): String? {
         val instance = StateSnapshotProbe.instantiate(type) ?: return unbuiltReason(type)
-        return try {
+        val json = try {
             StateJson.mapper.writerFor(type).writeValueAsString(instance)
+        } catch (failure: Exception) {
+            return "Wow's JSON could not write the instance the build made of it (${summary(failure)})"
+        }
+        return try {
+            StateJson.mapper.readerFor(type).readValue<Any>(json)
             null
         } catch (failure: Exception) {
-            "Wow's JSON could not write the instance the build made of it (" +
-                "${failure.javaClass.simpleName}: ${failure.message.orEmpty().lineSequence().first()})"
+            "Wow's JSON could not read back the instance it wrote of it (${summary(failure)})"
         }
     }
+
+    private fun summary(failure: Exception): String =
+        "${failure.javaClass.simpleName}: ${failure.message.orEmpty().lineSequence().first()}"
 
     /** The warning of [type], which the probes could not round-trip for [reason]. */
     fun warning(type: JavaType, reason: String): String =
         "The build could not probe ${type.rawClass.name} by a snapshot round trip: $reason. The checks that a " +
             "snapshot holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves out " +
-            "for some values, one @JsonSetter(nulls) skips) were not run for it."
+            "for some values, one @JsonSetter(nulls) skips) went only as far as the build can tell without one."
 
     private fun unbuiltReason(type: JavaType): String {
         val raw = type.rawClass
@@ -52,7 +59,7 @@ internal object UnprobedClasses {
             ?: return "it has no primary constructor, and Wow's JSON reads none from {}"
         val unsampled = constructor.parameters.firstOrNull { parameter ->
             !parameter.isOptional && !parameter.type.isMarkedNullable &&
-                StateSnapshotProbe.sampleOf(parameter.type, type) == null
+                attempt { StateSnapshotProbe.sampleOf(parameter.type, type) } == null
         }
         return unsampled?.let { "its constructor's parameter ${it.name} (${it.type}) has no value the build can make" }
             ?: "its constructor fails on the values the build makes"

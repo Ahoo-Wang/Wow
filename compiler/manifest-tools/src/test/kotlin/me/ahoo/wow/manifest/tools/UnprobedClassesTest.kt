@@ -38,6 +38,17 @@ class WnBroken(val id: String = "") {
     val broken: Int get() = error("never written")
 }
 
+/** A banner left out when null, in a state Wow's JSON writes and cannot read back: its creator refuses its code. */
+class WnUnreadable(code: String = "") {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    var banner: String? = null
+    val code: String get() = "written"
+
+    init {
+        require(code.isEmpty()) { "a code is read from nothing: $code" }
+    }
+}
+
 /** A banner left out when null, in a state the probe builds and Wow's JSON writes. */
 class WnPlain(val id: String = "") {
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -81,8 +92,8 @@ class WnChecked(val code: String, val inner: WnInner, val tag: String?, val size
 
 /**
  * A state's class the snapshot probes cannot round-trip is told to the build, once, with why and that its members'
- * snapshot checks were not run, and the build passes: the build has no evidence to refuse on (#9838). A state the
- * probes round-trip is told nothing.
+ * snapshot checks went only as far as the build can tell without a round trip; the warning itself refuses nothing
+ * (#9838). A state the probes round-trip is told nothing.
  */
 class UnprobedClassesTest {
     @Test
@@ -91,7 +102,7 @@ class UnprobedClassesTest {
             "The build could not probe ${WnCoded::class.java.name} by a snapshot round trip: its constructor's " +
                 "parameter code (${UpCode::class.java.name}) has no value the build can make. The checks that a " +
                 "snapshot holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves " +
-                "out for some values, one @JsonSetter(nulls) skips) were not run for it.",
+                "out for some values, one @JsonSetter(nulls) skips) went only as far as the build can tell without one.",
         )
     }
 
@@ -100,7 +111,7 @@ class UnprobedClassesTest {
         warningsOf(WnBroken::class.java).single().assert().startsWith(
             "The build could not probe ${WnBroken::class.java.name} by a snapshot round trip: Wow's JSON could not " +
                 "write the instance the build made of it (",
-        ).contains("never written", "were not run for it.")
+        ).contains("never written", "went only as far as the build can tell without one.")
     }
 
     @Test
@@ -136,6 +147,14 @@ class UnprobedClassesTest {
         UnheldStateMembers.problems(fragment, mapOf(key to WnCoded::class.java), WrittenModels(), warnings::add)
 
         warnings.assert().hasSize(1)
+    }
+
+    @Test
+    fun `a state Wow's JSON writes and cannot read back is told, with what the read failed with`() {
+        warningsOf(WnUnreadable::class.java).single().assert().startsWith(
+            "The build could not probe ${WnUnreadable::class.java.name} by a snapshot round trip: Wow's JSON could " +
+                "not read back the instance it wrote of it (",
+        ).contains("a code is read from nothing")
     }
 
     @Test

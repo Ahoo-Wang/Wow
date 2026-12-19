@@ -136,8 +136,10 @@ internal object UnheldEventMembers {
                 unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
                 isRead || bridging || entriesHeld -> null
                 // Written and never read back, as its own mark says: a replay reads the event without it (#9839).
-                isWritten -> Triple(member.declaring, member.name, Why.UNREAD)
-                    .takeIf { isReadOnlyMarked(reading, writes, reads, names, member.accessors) }
+                isWritten -> Triple(member.declaring, member.name, Why.UNREAD).takeIf {
+                    isReadOnlyMarked(reading, writes, reads, names, member.accessors) &&
+                        !isDerivedFinal(member, ownDefinitions)
+                }
                 explicitlyIgnored -> Triple(member.declaring, member.name, Why.IGNORED)
                 member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
                 else -> null
@@ -268,6 +270,14 @@ internal object UnheldEventMembers {
             .filter { !Modifier.isFinal(it.modifiers) || hasParameterizedCtor }
             .map { Carried(level, it.name, listOf(it)) }
     }
+
+    /**
+     * Whether [member] is a Java `final` field no creator's parameter of its own fills: its constructor computes it,
+     * from what the log holds, again at each replay.
+     */
+    private fun isDerivedFinal(member: Carried, ownDefinitions: List<BeanPropertyDefinition>): Boolean =
+        member.accessors.singleOrNull().let { it is java.lang.reflect.Field && Modifier.isFinal(it.modifiers) } &&
+            ownDefinitions.none { it.hasConstructorParameter() }
 
     private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }

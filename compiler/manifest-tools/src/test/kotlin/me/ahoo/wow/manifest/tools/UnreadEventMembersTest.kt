@@ -91,6 +91,14 @@ class UnreadEventMembersTest {
     }
 
     @Test
+    fun `a final field the constructor computes from what the log holds, marked read-only, is accepted`() {
+        val written = JavaDerivedTotal(3)
+        logOf(written).total.assert().isEqualTo(written.total)
+
+        UnheldEventMembers.problems("e", JavaDerivedTotal::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
     fun `the refusal names the member and the way out`() {
         val failure = assertThrows<IllegalStateException> { complete(EvPriceChanged::class.java) }
 
