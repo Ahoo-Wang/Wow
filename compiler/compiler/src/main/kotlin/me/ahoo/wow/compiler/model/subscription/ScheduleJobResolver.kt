@@ -19,10 +19,10 @@ import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.OnSchedule
 import me.ahoo.wow.api.annotation.Retry
+import me.ahoo.wow.api.schedule.CronExpression
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleJobs
-import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleTick
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
@@ -34,6 +34,8 @@ import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.manifest.JobManifest
+import java.time.DateTimeException
+import java.time.ZoneId
 
 /**
  * A saga's `@OnSchedule` handlers: each a job, compiled into a binding of the context's built-in job
@@ -42,9 +44,9 @@ import me.ahoo.wow.manifest.JobManifest
  * - is a `@Saga`'s and not private; it is not also `@OnEvent`, `@OnRejected` or `@OnCommitted`, its own or the
  *   function's it overrides ([ProcessorHandler.of]);
  * - takes a `ScheduleTick` and, optionally, the `SagaContext`, and returns what a saga's handler returns;
- * - names its job with letters, digits, `_` and `-`, gives six cron fields (or a macro, `@daily`) on a single line
- *   and a time zone Java knows; a processor's jobs of one name are declared alike. The cron fields
- *   themselves are checked when the binding is built, by the kernel's parser.
+ * - names its job with letters, digits, `_` and `-`, gives a cron the runtime's parser reads (six fields, or a macro
+ *   such as `@daily`, separated by any whitespace) and a time zone Java knows ([jobProblems]); a processor's jobs of
+ *   one name are declared alike.
  */
 internal object ScheduleJobResolver {
     val ON_SCHEDULE: String = OnSchedule::class.java.name
@@ -166,16 +168,25 @@ internal object ScheduleJobResolver {
         }
 
     /**
-     * What is wrong with [job]: its name, and its rule as the runtime reads it ([ScheduleRule.Cron.problem]): an
-     * expression or a time zone it cannot read, or one that names no time that ever comes. The runtime builds the job
-     * from the same values when the host starts, and refuses the first two there.
+     * What is wrong with [job]: its name, and its rule where the runtime cannot read it: an expression
+     * [CronExpression.parse] refuses, or a time zone [ZoneId.of] does not know. These are the two checks of the
+     * kernel's `ScheduleSlots.validate`, which fails the host's start on such a job. A rule that names no time that
+     * ever comes is not refused: the runtime starts with it and warns, and a host may replace it by
+     * `wow.schedules.<name>.cron` before that check.
      */
     private fun jobProblems(where: String, job: JobBinding): List<String> = buildList {
         if (!ScheduleJobs.isJobName(job.name)) {
             add("$where names its job \"${job.name}\": a job's name has letters, digits, '_' and '-' only")
         }
-        ScheduleRule.Cron.problem(job.cron, job.timeZone)?.let { problem ->
-            add("$where runs by \"${job.cron}\" in ${job.timeZone}, which cannot run: $problem")
+        try {
+            CronExpression.parse(job.cron)
+        } catch (invalid: IllegalArgumentException) {
+            add("$where runs by a cron the runtime cannot read: ${invalid.message}")
+        }
+        try {
+            ZoneId.of(job.timeZone)
+        } catch (invalid: DateTimeException) {
+            add("$where runs in the time zone \"${job.timeZone}\", which the runtime does not know: ${invalid.message}")
         }
     }
 }

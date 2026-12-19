@@ -218,9 +218,9 @@ class ScheduleJobBindingTest {
             .contains("handler Watcher.watch is an @OnSchedule job of a @Reactor: only a @Saga runs jobs")
             .contains("handler Wrong.misnamed names its job \"bad name\"")
             .contains(
-                "handler Wrong.misnamed runs by \"0 0 *\" in Mars/Olympus, which cannot run: Cron expression \"0 0 *\" " +
-                    "has 3 fields",
+                "handler Wrong.misnamed runs by a cron the runtime cannot read: Cron expression \"0 0 *\" has 3 fields",
             )
+            .contains("handler Wrong.misnamed runs in the time zone \"Mars/Olympus\", which the runtime does not know")
             .contains("handler Wrong.both is both @OnSchedule and @OnEvent: a job's handler takes its ticks only")
             .contains("handler Wrong.params must take a me.ahoo.wow.api.schedule.ScheduleTick first")
             .contains("handler Wrong.params takes kotlin.String")
@@ -461,7 +461,7 @@ class ScheduleJobBindingTest {
             }
             """.trimIndent(),
         )
-        // The runtime separates a cron's fields by any whitespace (ScheduleRule.Cron.problem), a line break included,
+        // The runtime separates a cron's fields by any whitespace (CronExpression.parse), a line break included,
         // and the generated code writes the expression escaped (#9845).
         val (_, result) = compileModel("generate", options, multiline)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
