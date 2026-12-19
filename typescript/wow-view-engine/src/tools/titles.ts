@@ -365,6 +365,8 @@ export function buildViewActionConfirmationPrompt(
     readonly place: WorkbenchActionPlace;
     readonly rowKeys: readonly (string | number)[];
     readonly moveToLane?: string;
+    /** A declared move's lane: its label and its option's value. */
+    readonly lane?: { readonly value: string | number; readonly label: string };
     /** A choice action's option. */
     readonly choice?: {
       readonly fieldLabel: string;
@@ -412,7 +414,10 @@ export function buildViewActionConfirmationPrompt(
   if (input.moveToLane !== undefined) {
     lines.push({
       label: isZh ? '目标分栏' : 'Target Lane',
-      value: input.moveToLane,
+      value:
+        input.lane !== undefined
+          ? `${visibleText(input.lane.label)} (${visibleText(String(input.lane.value))})`
+          : visibleText(input.moveToLane),
     });
   }
   if (input.hasForm) {

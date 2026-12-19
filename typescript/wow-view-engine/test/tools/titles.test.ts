@@ -547,7 +547,7 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       { label: '视图', value: 'orders' },
       { label: '位置', value: '行内' },
       { label: '记录', value: '1 条（o1）' },
-      { label: '目标分栏', value: 'PAID' },
+      { label: '目标分栏', value: 'Paid (PAID)' },
     ]);
 
     // Action with form + danger tone

@@ -104,6 +104,7 @@ function buildActionConfirmationPrompt(
     place: plan.place,
     rowKeys: plan.resolvedRowKeys,
     moveToLane: plan.moveToLane,
+    ...(plan.lane !== undefined ? { lane: plan.lane } : {}),
     ...(plan.choice !== undefined ? { choice: plan.choice } : {}),
     hasForm: plan.hasForm,
     tone: plan.tone,

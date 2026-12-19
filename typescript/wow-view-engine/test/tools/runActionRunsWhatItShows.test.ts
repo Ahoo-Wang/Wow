@@ -37,13 +37,43 @@ import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { ordersDefinition } from '../fixtures.js';
 
 const ROWS = [
-  { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 100 },
-  { id: 'o2', warehouse: 'US', status: 'NEW', amount: 200 },
+  { id: 'o1', warehouse: 'CN', status: 'NEW', stage: 1, amount: 100 },
+  { id: 'o2', warehouse: 'US', status: 'NEW', stage: 1, amount: 200 },
 ];
+
+/** Orders whose status and stage are fields of options: a kanban's lanes. */
+function laneDefinition() {
+  const base = ordersDefinition();
+  return {
+    ...base,
+    fields: [
+      ...base.fields.map(field =>
+        field.name === 'status'
+          ? {
+              ...field,
+              options: [
+                { value: 'NEW', label: 'New' },
+                { value: 'DONE', label: 'Done' },
+              ],
+            }
+          : field,
+      ),
+      {
+        name: 'stage',
+        label: 'Stage',
+        kind: 'number' as const,
+        options: [
+          { value: 1, label: 'One' },
+          { value: 2, label: 'Two' },
+        ],
+      },
+    ],
+  };
+}
 
 async function setup(declared: RecordActions, allowed: readonly string[]) {
   const engine = new ViewEngine({
-    resources: [{ definition: ordersDefinition(), source: memorySource(ROWS) }],
+    resources: [{ definition: laneDefinition(), source: memorySource(ROWS) }],
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
@@ -225,5 +255,69 @@ describe('view_run_action runs a choice action with a declared option (#9911)', 
     const out = await t.run({ ...shown, choice: 'HIGH' });
     expect(out.code).toBe('stale_confirmation');
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+/** Kanban moves: each sets its field to the lane it is dropped on. */
+function moveActions(spies: {
+  run: (input: unknown) => void;
+  available?: (input: unknown) => void;
+}) {
+  return actions(
+    (['status', 'stage'] as const).map(field => ({
+      id: `move-${field}`,
+      label: `Move ${field}`,
+      on: ['row' as const],
+      moves: field,
+      available: (_row: unknown, ctx: { input?: unknown }) => {
+        spies.available?.(ctx.input);
+        return true;
+      },
+      run: (_row: unknown, input: unknown) => {
+        spies.run(input);
+        return Promise.resolve();
+      },
+    })),
+  );
+}
+
+describe('view_run_action moves a card only to a lane its field offers', () => {
+  it('refuses a lane the field does not offer and sends nothing', async () => {
+    const run = vi.fn();
+    const t = await setup(moveActions({ run }), ['move-status']);
+    const args = {
+      actionId: 'move-status',
+      rowKeys: ['o1'],
+      moveToLane: 'ARCHIVED',
+    };
+    await t.ask(args);
+    expect((await t.run(args)).code).toBe('invalid_arguments');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('shows the lane and moves with its option', async () => {
+    const run = vi.fn();
+    const available = vi.fn();
+    const t = await setup(moveActions({ run, available }), ['move-status']);
+    const args = {
+      actionId: 'move-status',
+      rowKeys: ['o1'],
+      moveToLane: 'DONE',
+    };
+    expect(promptText(await t.ask(args))).toContain('Done');
+    expect(await t.run(args)).toMatchObject({ ok: true });
+    expect(run).toHaveBeenCalledWith({ status: 'DONE' });
+    expect(available).toHaveBeenCalledWith({ status: 'DONE' });
+  });
+
+  it("moves to a numeric lane with the option's own value", async () => {
+    const run = vi.fn();
+    const available = vi.fn();
+    const t = await setup(moveActions({ run, available }), ['move-stage']);
+    const args = { actionId: 'move-stage', rowKeys: ['o1'], moveToLane: '2' };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({ ok: true });
+    expect(run).toHaveBeenCalledWith({ stage: 2 });
+    expect(available).toHaveBeenCalledWith({ stage: 2 });
   });
 });

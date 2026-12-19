@@ -103,3 +103,52 @@ export function chooseOption(
     },
   };
 }
+
+/** The lane a kanban move runs to, as the confirmation shows it. */
+export interface ChosenLane {
+  readonly field: string;
+  readonly value: string | number;
+  readonly label: string;
+}
+
+/**
+ * The lane `raw` names among the options of the field a move action sets
+ * (`moves`): a kanban's lanes are that field's options, and a card dropped
+ * on one runs with the option's own value. Refused for no lane, or a lane
+ * the field does not offer.
+ */
+export function chooseLane(
+  action: RecordAction,
+  raw: string | undefined,
+  fields: readonly {
+    readonly name: string;
+    readonly options?: readonly FieldOption[];
+  }[],
+  resolver: TextResolver,
+): { readonly ok: true; readonly lane: ChosenLane } | InputRefusal {
+  const field = fields.find(entry => entry.name === action.moves);
+  const options = field?.options ?? [];
+  const option = pickOption(options, raw);
+  if (!field || !option) {
+    return {
+      ok: false,
+      code: 'invalid_arguments',
+      message:
+        raw === undefined
+          ? `Kanban move action "${action.id}" requires moveToLane for field "${action.moves ?? ''}".`
+          : `moveToLane "${raw}" is not a lane of field "${action.moves ?? ''}".`,
+      hint:
+        options.length > 0
+          ? `Pass moveToLane as one of: ${formatBoundedList(options.map(entry => String(entry.value)))}.`
+          : `Field "${action.moves ?? ''}" offers no lanes; this action cannot be run from here.`,
+    };
+  }
+  return {
+    ok: true,
+    lane: {
+      field: field.name,
+      value: option.value,
+      label: resolveText(option.label, resolver),
+    },
+  };
+}

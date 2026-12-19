@@ -20,7 +20,6 @@ import type { RecordRow } from '../record/index.js';
 import {
   actionState,
   choiceOf,
-  moveInput,
   offeredAt,
   splitFor,
   type ActionInput,
@@ -34,9 +33,11 @@ import type {
   WorkbenchActionPlace,
 } from './types.js';
 import {
+  chooseLane,
   chooseOption,
   parsePlace,
   parseRowKeys,
+  type ChosenLane,
   type ChosenOption,
 } from './actionInput.js';
 import {
@@ -70,6 +71,8 @@ export interface ResolvedActionPlan {
   readonly moveToLane?: string;
   /** A choice action's option: its field, its own value and its label. */
   readonly choice?: ChosenOption;
+  /** A kanban move's lane: the option of its field it moves to. */
+  readonly lane?: ChosenLane;
   /** What the action runs with, and `available` is asked with. */
   readonly input: ActionInput;
   readonly declaredAction?: RecordAction;
@@ -257,32 +260,27 @@ function evaluateDeclaredActionPlan(params: {
       hint: 'Destructive actions are disabled by actionPolicy.allowDanger; do not retry and ask the user to perform it manually.',
     };
   }
-  if (declaredAction.moves !== undefined && moveToLane === undefined) {
-    const laneField = binding.runtime.definition.fields.find(
-      f => f.name === declaredAction.moves,
-    );
-    const laneOptions = laneField?.options?.map(opt => String(opt.value)) ?? [];
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      message: `Kanban move action "${actionId}" requires moveToLane for field "${declaredAction.moves}".`,
-      hint:
-        laneOptions.length > 0
-          ? `Pass moveToLane as one of: ${formatBoundedList(laneOptions)}.`
-          : `Pass moveToLane with the target lane value for field "${declaredAction.moves}".`,
-    };
-  }
-
   const chosenOutcome = chooseOption(declaredAction, params.choice, resolver);
   if (!chosenOutcome.ok) return chosenOutcome;
   const chosen = chosenOutcome.chosen;
 
-  const input: ActionInput =
-    declaredAction.moves !== undefined && moveToLane !== undefined
-      ? moveInput(declaredAction, moveToLane)
-      : chosen
-        ? { [chosen.field]: chosen.value }
-        : {};
+  let lane: ChosenLane | undefined;
+  if (declaredAction.moves !== undefined) {
+    const laneOutcome = chooseLane(
+      declaredAction,
+      moveToLane,
+      binding.runtime.definition.fields,
+      resolver,
+    );
+    if (!laneOutcome.ok) return laneOutcome;
+    lane = laneOutcome.lane;
+  }
+
+  const input: ActionInput = lane
+    ? { [lane.field]: lane.value }
+    : chosen
+      ? { [chosen.field]: chosen.value }
+      : {};
   const hasForm =
     declaredAction.form !== undefined &&
     choiceOf(declaredAction) === null &&
@@ -347,6 +345,7 @@ function evaluateDeclaredActionPlan(params: {
       resolvedRowKeys,
       ...(moveToLane !== undefined ? { moveToLane } : {}),
       ...(chosen !== undefined ? { choice: chosen } : {}),
+      ...(lane !== undefined ? { lane } : {}),
       input,
       declaredAction,
       rowByKey,
