@@ -120,12 +120,17 @@ private fun nodeClient(case: EntryCase): EntryAnswer {
 @OptIn(ExperimentalWowApi::class)
 private fun routeCallOf(case: EntryCase): EntryAnswer {
     val commands = answeringCommandClient { it.committed(ref = cartModel.type.ref(case.sender.tenantId, CART)) }
-    val call = routeCall(
-        caller = case.sender,
-        target = case.target,
-        reserved = ReservedTargets.of(RESERVED),
-        commands = commands,
-    )
+    // A target the caller may not name is refused when the call is built, as a service route refuses it (#9864).
+    val call = try {
+        routeCall(
+            caller = case.sender,
+            target = case.target,
+            reserved = ReservedTargets.of(RESERVED),
+            commands = commands,
+        )
+    } catch (refused: WowProblemException) {
+        return EntryAnswer.Refused(refused.code, refused.message.orEmpty())
+    }
     runBlocking { call.commands.wait(CommandRequest.of(AddItem("apple"), CART)) }
     val sent = commands.calls.single()
     val sender = checkNotNull(sent.caller) { "routeCall sends as its caller" }

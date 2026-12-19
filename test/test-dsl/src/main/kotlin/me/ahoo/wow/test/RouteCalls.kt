@@ -114,6 +114,11 @@ private class TestRouteCall(
      */
     private val target: TargetScope? = tenants.targetOf(caller, givenTarget)
 
+    init {
+        // Admitted before anything of the call is used, as a service route refuses before its handler runs (#9864).
+        admitTarget()
+    }
+
     override val tenantId: String = target?.tenantId ?: caller.tenantId
 
     override val scope: Scope = target?.scope ?: caller.scope
@@ -127,7 +132,6 @@ private class TestRouteCall(
 
     override val queries: Queries
         get() {
-            admitTarget()
             return RouteCallQueries.of(
                 checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
                 caller,

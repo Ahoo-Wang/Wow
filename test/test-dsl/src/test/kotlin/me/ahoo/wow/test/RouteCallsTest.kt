@@ -32,6 +32,7 @@ import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.spi.call.RouteCallRequests
@@ -272,12 +273,15 @@ class RouteCallsTest {
             routeCall(caller = viewer, target = reservedTarget, reserved = reserved, queries = node)
                 .queries.assert().isSameAs(inTarget)
 
-            // Defaults: anonymous caller and no reserved targets.
+            // Defaults: anonymous caller and no reserved targets: another scope is refused, as a node refuses it (#9864).
             val anonCommands = answeringCommandClient { it.committed() }
-            val anonCall = routeCall(target = TargetScope.of(scope = Scope("bob")), commands = anonCommands)
+            assertThrows<WowProblemException> {
+                routeCall(target = TargetScope.of(scope = Scope("bob")), commands = anonCommands)
+            }.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            val anonCall = routeCall(commands = anonCommands)
             anonCall.caller.assert().isEqualTo(Caller.ANONYMOUS)
             anonCall.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
-            anonCall.scope.assert().isEqualTo(Scope("bob"))
+            anonCall.scope.assert().isEqualTo(Caller.ANONYMOUS.scope)
         }
 
     @Test
@@ -306,6 +310,22 @@ class RouteCallsTest {
         routeCall(caller = mary, target = TargetScope.of("t1", Scope(ownerId = "mary")), queries = queries)
             .queries.assert().isSameAs(answered)
         askedAs.assert().containsExactly(mary to shared, mary to null)
+    }
+
+    @Test
+    fun `a route call is refused when built for a target its caller may not name, its commands included (#9864)`() {
+        val elsewhere = TargetScope.of("other", Scope(ownerId = "bob"))
+        val sent = mutableListOf<Any>()
+        val commands = answeringCommandClient {
+            sent += it
+            it.committed(version = 1)
+        }
+        listOf<(RouteCall) -> Any>({ it.commands }, { it.tenantId }, { it.scope }).forEach { use ->
+            assertThrows<WowProblemException> {
+                use(routeCall(caller = mary, target = elsewhere, commands = commands))
+            }.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
+        sent.assert().isEmpty()
     }
 
     @Test
