@@ -328,7 +328,11 @@ internal class AggregateLanes<I : Any>(
                     next ?: parkWorker(waiter)
                 } else {
                     if (next != null) {
-                        synchronized(monitor) { ready.addFirst(next) }
+                        synchronized(monitor) {
+                            if (active[next.ref] === next) {
+                                ready.addFirst(next)
+                            }
+                        }
                     }
                     abnormal = true
                     null

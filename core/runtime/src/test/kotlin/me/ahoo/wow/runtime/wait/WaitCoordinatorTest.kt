@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.wait
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -30,7 +31,10 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -453,6 +457,43 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             val dupResult = coordinator.execute(order, dupCmd)
             dupResult.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             dupResult.duplicate.assert().isTrue()
+            registry.size.assert().isZero()
+        }
+
+    @Test
+    fun `closing coordinator wakes in-flight and pre-closed COMMITTED waits with cancellation and releases slot`(): Unit =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val blockingRouter = CommandRouter { _, _, _, _ ->
+                entered.complete(Unit)
+                gate.await()
+                error("unreachable")
+            }
+            val closing = WaitCoordinator(
+                Executor(Kernel(log)),
+                registry,
+                runtime,
+                LocalSignalSender(origin.node, registry),
+                origin,
+                router = blockingRouter,
+            )
+
+            // 1. In-flight COMMITTED wait wakes promptly on close() instead of waiting for deadline.
+            val inflight = async {
+                runCatching { closing.execute(order, place("o-close-1", wait = WaitPlan.COMMITTED)) }
+            }
+            entered.await()
+            closing.close()
+            val inflightFailure = withTimeout(5.seconds) { inflight.await() }.exceptionOrNull()
+            (inflightFailure is CancellationException).assert().describedAs("$inflightFailure").isTrue()
+            registry.size.assert().isZero()
+
+            // 2. Pre-closed coordinator fails immediately on COMMITTED fast path and releases slot.
+            val preClosedFailure = withTimeout(5.seconds) {
+                runCatching { closing.execute(order, place("o-close-2", wait = WaitPlan.COMMITTED)) }.exceptionOrNull()
+            }
+            (preClosedFailure is CancellationException).assert().describedAs("$preClosedFailure").isTrue()
             registry.size.assert().isZero()
         }
 }
