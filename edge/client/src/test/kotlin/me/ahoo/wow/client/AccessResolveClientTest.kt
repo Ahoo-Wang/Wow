@@ -14,6 +14,8 @@
 package me.ahoo.wow.client
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
@@ -524,5 +526,101 @@ class AccessResolveClientTest {
             .code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
         unreachableServiceCalls.get().assert().isEqualTo(1)
         unreachableContextCalls.get().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `fails closed when the answer's body stalls after its head, or is larger than the bound (#9831)`() = runTest {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext(AccessResolveClient.ACCESS_RESOLVE_PATH) { exchange ->
+            exchange.requestBody.readBytes()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            if (exchange.requestHeaders.getFirst("X-Case") == "large") {
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { body ->
+                    val chunk = ByteArray(1024 * 1024) { ' '.code.toByte() }
+                    runCatching { repeat(20) { body.write(chunk) } }
+                }
+            } else {
+                // The head, then a body that never comes, as a node whose pod was deleted by force.
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.write("{".toByteArray())
+                exchange.responseBody.flush()
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                runCatching { exchange.responseBody.close() }
+            }
+        }
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.start()
+        try {
+            fun client(case: String) = AccessResolveClient(
+                service = "insights-service",
+                endpoints = EndpointResolver.of(
+                    emptyMap(),
+                    mapOf("docs" to URI.create("http://127.0.0.1:${server.address.port}")),
+                ),
+                identityHeaders = { mapOf("CoSec-Identity" to "token", "X-Case" to case) },
+                requestTimeout = 1.seconds,
+            )
+            val req = AccessResolveRequest.of(document, "list")
+            assertThrows<AccessResolveException> { client("stall").resolve(alice, listOf(req)) }.also {
+                it.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                it.message.assert().contains("did not answer access resolve within 1s")
+            }
+            assertThrows<AccessResolveException> { client("large").resolve(alice, listOf(req)) }.also {
+                it.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                it.message.assert().contains("too large a body")
+            }
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `an exchange the caller gave up before its head arrived frees its connection when the head comes (#9831)`() {
+        val received = java.util.concurrent.CountDownLatch(1)
+        val writeEnded = java.util.concurrent.CompletableFuture<Throwable?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext(AccessResolveClient.ACCESS_RESOLVE_PATH) { exchange ->
+            exchange.requestBody.readBytes()
+            received.countDown()
+            // The head comes after the caller left; then a body larger than any socket buffer, which only a reader
+            // or a closed connection lets the server finish writing.
+            Thread.sleep(500)
+            val outcome = runCatching {
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { body ->
+                    val chunk = ByteArray(1024 * 1024) { ' '.code.toByte() }
+                    repeat(64) { body.write(chunk) }
+                }
+            }
+            writeEnded.complete(outcome.exceptionOrNull())
+        }
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.start()
+        try {
+            val client = AccessResolveClient(
+                service = "insights-service",
+                endpoints = EndpointResolver.of(
+                    emptyMap(),
+                    mapOf("docs" to URI.create("http://127.0.0.1:${server.address.port}")),
+                ),
+                identityHeaders = { mapOf("CoSec-Identity" to "token") },
+                requestTimeout = 30.seconds,
+            )
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                val call = launch { client.resolve(alice, listOf(AccessResolveRequest.of(document, "list"))) }
+                // The caller leaves once its request reached the node, before the head.
+                received.await(10, java.util.concurrent.TimeUnit.SECONDS).assert().isTrue()
+                call.cancelAndJoin()
+            }
+            // Read nowhere, the body ends only when the abandoned exchange's connection is closed.
+            val failure = writeEnded.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            failure.assert().isNotNull()
+        } finally {
+            server.stop(0)
+        }
     }
 }
