@@ -316,12 +316,12 @@ internal class StoreCheckedCheckpoints(
             val made = stored.stores
             when {
                 made == null -> stored.copy(stores = stores).also { adopted = stored != ImportCheckpoints.EMPTY }
-                differences(made).isEmpty() -> stored.copy(stores = recording(made))
+                differences(made, admitting = true).isEmpty() -> stored.copy(stores = recording(made))
                 restart -> {
                     restartedFrom = made
                     ImportCheckpoints.EMPTY.copy(stores = stores)
                 }
-                else -> throw refusal(made)
+                else -> throw refusal(made, admitting = true)
             }
         }
         if (adopted) {
@@ -349,7 +349,9 @@ internal class StoreCheckedCheckpoints(
 
     private fun checked(checkpoints: ImportCheckpoints): ImportCheckpoints {
         val recorded = checkpoints.stores
-        if (recorded != null && differences(recorded).isNotEmpty()) throw refusal(recorded)
+        if (recorded != null && differences(recorded, admitting = false).isNotEmpty()) {
+            throw refusal(recorded, admitting = false)
+        }
         return checkpoints
     }
 
@@ -357,12 +359,16 @@ internal class StoreCheckedCheckpoints(
     private fun recording(recorded: StoreIdentities): StoreIdentities =
         recorded.copy(source = (stores.source + recorded.source).toSortedMap())
 
-    /** What of this run's stores differs from [recorded], each said as a message names it; none when they are its. */
-    private fun differences(recorded: StoreIdentities): List<String> {
+    /**
+     * What of this run's stores differs from [recorded], each said as a message names it; none when they are its. A
+     * collection this run found absent is gone only while [admitting]: once the run goes, another run may record it,
+     * created since, and this run's reading of it at its start says nothing of it then.
+     */
+    private fun differences(recorded: StoreIdentities, admitting: Boolean): List<String> {
         val collections = recorded.source.mapNotNull { (name, uuid) ->
             when {
                 name !in found -> null
-                found[name] == null -> "$name is gone"
+                found[name] == null -> "$name is gone".takeIf { admitting }
                 found[name] != uuid -> "$name has another UUID"
                 else -> null
             }
@@ -373,8 +379,9 @@ internal class StoreCheckedCheckpoints(
         )
     }
 
-    private fun refusal(recorded: StoreIdentities): MigrationException = MigrationException(
-        "$where were made against other stores than this run's: ${differences(recorded).joinToString(" and ")} " +
+    private fun refusal(recorded: StoreIdentities, admitting: Boolean): MigrationException = MigrationException(
+        "$where were made against other stores than this run's: " +
+            "${differences(recorded, admitting).joinToString(" and ")} " +
             "differ (another database, a copy restored without its collections' UUIDs, or a recorded collection " +
             "dropped and created again). Resuming from them would skip what this run's stores lack. Run the command " +
             "with --restart (tail: import --restart) to start them over against this run's stores, every command's " +

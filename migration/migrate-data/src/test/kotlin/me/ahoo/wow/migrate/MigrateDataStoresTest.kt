@@ -169,6 +169,31 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         }
 
     @Test
+    fun `a run that found a collection absent goes on once another run records it, created since`(): Unit =
+        kotlinx.coroutines.runBlocking {
+            val inner = InMemoryCheckpointRepository()
+            val early = StoreCheckedCheckpoints(
+                inner,
+                mapOf(ORDER_EVENTS to "uuid-order", CART_EVENTS to null),
+                "target",
+                "The checkpoints",
+                false,
+                {},
+            ).admit()
+            // A command started after the collection was created records it.
+            StoreCheckedCheckpoints(
+                inner,
+                mapOf(ORDER_EVENTS to "uuid-order", CART_EVENTS to "uuid-cart"),
+                "target",
+                "The checkpoints",
+                false,
+                {},
+            ).admit()
+            early.update { it }.stores!!.source.assert().containsEntry(CART_EVENTS, "uuid-cart")
+            early.load().stores!!.source.assert().containsEntry(ORDER_EVENTS, "uuid-order")
+        }
+
+    @Test
     fun `a restart against another target forgets its recorded keys, against another source keeps them`(): Unit =
         kotlinx.coroutines.runBlocking {
             val key = ImportedKey(
@@ -238,12 +263,14 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         stored().stores!!.source.keys.assert().contains(ORDER_EVENTS).doesNotContain(CART_EVENTS)
         source.absent -= CART_EVENTS
-        run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         stored().stores!!.source.assert().containsEntry(CART_EVENTS, "uuid-$CART_EVENTS")
         // A compensation section added to the configuration: its collection is recorded too.
         nineXCompensation = InMemoryNineXCompensationSource()
+        run("snapshot", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        stored().stores!!.source.assert().containsKey("execution_failed_snapshot")
         run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
-        stored().stores!!.source.assert().containsEntry("execution_failed", "uuid-execution_failed")
+        stored().stores!!.source.assert().containsEntry("execution_failed_snapshot", "uuid-execution_failed_snapshot")
         val grown = stored().stores
         // A recorded collection with another UUID, or gone, is another store.
         source.uuids[CART_EVENTS] = "dropped and created again"
