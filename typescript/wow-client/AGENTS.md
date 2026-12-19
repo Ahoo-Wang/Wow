@@ -91,7 +91,7 @@ test/
   golden/dsl-wire.json, dslWire.test.ts — Every DSL builder's JSON
   commandClient.test.ts, commandResults.test.ts, commandStream.test.ts, queries.test.ts, datasetNumbers.test.ts (fixtures/dataset-descriptor.json), state.test.ts, manifest.test.ts,
   edges.test.ts, resumableStreams.test.ts — The clients against a stubbed fetch (fixtures/fetchStub.ts, fixtures/clients.ts)
-  commandBounds.test.ts, pathSegments.test.ts — The clients against a real HTTP server on 127.0.0.1 (fixtures/httpServer.ts): a command's bound and its lost answers, ids a path cannot carry
+  commandBounds.test.ts, pathSegments.test.ts — The clients against a real HTTP server on 127.0.0.1 (fixtures/httpServer.ts): a command's bound and its lost answers, ids and type names a path cannot carry, each name one segment
   wait.test.ts, problem.test.ts — Wow-Wait and Wow-Scope as the headers spell them; problems as a client reads them
   dsl/                — The DSL, its conformance register and its codes
 ```
@@ -121,8 +121,9 @@ and whatever it rejects with carries that id (`requestIdOf`). A command's whole
 answer is bounded by the wait it states and 5 seconds more (a minute and 5
 seconds when it states none), as the Kotlin client's is; past the bound, and
 when its answer or stream is lost or unreadable after the head, it rejects
-with `wow.command.unknown`, its outcome unknown. An id a path cannot carry
-(empty, `.` or `..`) is refused before anything is sent.
+with `wow.command.unknown`, its outcome unknown. An id, context or aggregate
+name a path cannot carry (empty, `.` or `..`) is refused before anything is
+sent; any other is percent-encoded as one segment of the path.
 
 ## Public surface
 
