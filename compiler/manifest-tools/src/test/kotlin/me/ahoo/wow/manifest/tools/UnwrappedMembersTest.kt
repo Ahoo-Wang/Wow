@@ -77,6 +77,18 @@ data class UoZuluFirst(@get:JsonUnwrapped val uoZulu: UoZuluPart, @get:JsonUnwra
 /** The same members, alpha first: the JVM lists both classes' getters in the order of the first one loaded. */
 data class UoAlphaFirst(@get:JsonUnwrapped val uoAlpha: UoAlphaPart, @get:JsonUnwrapped val uoZulu: UoZuluPart)
 
+/** Marked on its fields, zulu first: a field keeps its place in the class file. */
+data class UoFieldsZuluFirst(@field:JsonUnwrapped val uoZulu: UoZuluPart, @field:JsonUnwrapped val uoAlpha: UoAlphaPart)
+
+/** A field marked zulu, then a getter marked alpha, and a getter marked mike: fields first, then getters by name. */
+data class UoMixed(
+    @get:JsonUnwrapped val uoMike: UoMikePart,
+    @field:JsonUnwrapped val uoZulu: UoZuluPart,
+    @get:JsonUnwrapped val uoAlpha: UoAlphaPart,
+)
+
+data class UoMikePart(val mikeField: String)
+
 /**
  * An unwrapped member's type lists its properties in an `allOf` part, named as Jackson writes them: with the member's
  * prefix and suffix, its `required` names as well as its `properties` (#7405), at every depth.
@@ -180,14 +192,26 @@ class UnwrappedMembersTest {
     }
 
     @Test
-    fun `lists unwrapped members' parts by property name, whatever the order the JVM lists their getters in (#9841)`() {
-        // Loaded first, it fixes the order of the getters' names for both classes: zulu, then alpha.
-        UoZuluFirst::class.java.declaredMethods
-        val orders = listOf(UoZuluFirst::class.java, UoAlphaFirst::class.java).associate { type ->
+    fun `lists unwrapped fields' parts as declared and getters' by property name, whatever the JVM's order (#9841)`() {
+        // UoZuluFirst is loaded first: its constant pool fixes the order of the getters' names for both, zulu first.
+        val orders = listOf(
+            UoZuluFirst::class.java,
+            UoAlphaFirst::class.java,
+            UoFieldsZuluFirst::class.java,
+            UoMixed::class.java,
+        ).associate { type ->
             type.simpleName to (schemaOf(type)["allOf"] as List<*>).map { declared(it as Map<*, *>) }
                 .filter { it.isNotEmpty() }
         }
-        val byName = listOf(setOf("alphaField"), setOf("zuluField"))
-        orders.assert().isEqualTo(mapOf("UoZuluFirst" to byName, "UoAlphaFirst" to byName))
+        val alpha = setOf("alphaField")
+        val zulu = setOf("zuluField")
+        orders.assert().isEqualTo(
+            mapOf(
+                "UoZuluFirst" to listOf(alpha, zulu),
+                "UoAlphaFirst" to listOf(alpha, zulu),
+                "UoFieldsZuluFirst" to listOf(zulu, alpha),
+                "UoMixed" to listOf(zulu, alpha, setOf("mikeField")),
+            ),
+        )
     }
 }
