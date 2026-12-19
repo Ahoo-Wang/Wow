@@ -22,7 +22,6 @@ import type {
 import type { RecordKey } from '../model/index.js';
 import {
   ActionRefusedError,
-  moveInput,
   runOne,
   type ActionInput,
 } from '../runtime/actions.js';
@@ -74,6 +73,11 @@ const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
       type: 'string',
       description: 'Target lane value when invoking a kanban move action.',
     },
+    choice: {
+      type: ['string', 'number'],
+      description:
+        'For an action that is a choice (its form is one field of options): the value of the option to run it with.',
+    },
   },
 };
 
@@ -85,6 +89,7 @@ interface PendingActionSnapshot {
   readonly place: WorkbenchActionPlace;
   readonly resolvedRowKeys: readonly RecordKey[];
   readonly moveToLane?: string;
+  readonly choice?: string | number;
   readonly shownAt: number;
 }
 
@@ -99,6 +104,7 @@ function buildActionConfirmationPrompt(
     place: plan.place,
     rowKeys: plan.resolvedRowKeys,
     moveToLane: plan.moveToLane,
+    ...(plan.choice !== undefined ? { choice: plan.choice } : {}),
     hasForm: plan.hasForm,
     tone: plan.tone,
   });
@@ -199,10 +205,7 @@ async function runResolvedActionPlan(
     deps.registry.getHostContext().textWords,
     plan.binding.engine,
   );
-  const input: ActionInput =
-    declared.moves !== undefined && plan.moveToLane !== undefined
-      ? moveInput(declared, plan.moveToLane)
-      : {};
+  const input: ActionInput = plan.input;
 
   const succeededKeys: RecordKey[] = [];
   const failed: { key: RecordKey; reason: string }[] = [];
@@ -311,6 +314,7 @@ export function createViewRunActionTool(
           ...(plan.moveToLane !== undefined
             ? { moveToLane: plan.moveToLane }
             : {}),
+          ...(plan.choice !== undefined ? { choice: plan.choice.value } : {}),
           shownAt: now(),
         },
         ctx.signal,
@@ -373,6 +377,7 @@ export function createViewRunActionTool(
         frozen.actionId !== plan.actionId ||
         frozen.place !== plan.place ||
         frozen.moveToLane !== plan.moveToLane ||
+        frozen.choice !== plan.choice?.value ||
         stableFingerprint(frozen.resolvedRowKeys) !==
           stableFingerprint(plan.resolvedRowKeys)
       ) {

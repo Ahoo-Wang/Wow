@@ -1,0 +1,229 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * `view_run_action` runs only a press the screen offers, shown and bound: a
+ * choice action runs with one of its declared options, which the
+ * confirmation shows and the confirmed snapshot binds.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  ToolCallContext,
+  ToolConfirmationPrompt,
+  ToolJsonObject,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  actions,
+  type RecordActions,
+} from '../../src/index.js';
+import type { RecordViewRuntime } from '../../src/runtime/index.js';
+import { memorySource } from '../../src/testing/index.js';
+import { createViewToolRegistry } from '../../src/tools/index.js';
+import { createViewRunActionTool } from '../../src/tools/runAction.js';
+import { waitForRuntimeQuery } from '../../src/tools/wait.js';
+import { ordersDefinition } from '../fixtures.js';
+
+const ROWS = [
+  { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 100 },
+  { id: 'o2', warehouse: 'US', status: 'NEW', amount: 200 },
+];
+
+async function setup(declared: RecordActions, allowed: readonly string[]) {
+  const engine = new ViewEngine({
+    resources: [{ definition: ordersDefinition(), source: memorySource(ROWS) }],
+    store: new MemoryViewStore(),
+  });
+  const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
+  await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+    signal: new AbortController().signal,
+  });
+  const registry = createViewToolRegistry();
+  registry.registerSurface({
+    kind: 'record',
+    targetId: 'orders',
+    surfaceRole: 'workbench',
+    engine,
+    runtime,
+    declaredActions: declared,
+  });
+  let clock = 1000;
+  const tool = createViewRunActionTool({
+    registry,
+    policy: { enabled: true, allowedActions: [...allowed] },
+    now: () => clock,
+  });
+  const ctx = (extra: Partial<ToolCallContext> = {}): ToolCallContext => ({
+    signal: new AbortController().signal,
+    ...extra,
+  });
+  return {
+    tool,
+    /** The prompt for `args`, under `callId`. */
+    async ask(args: ToolJsonObject, callId = 'c1') {
+      return (await tool.confirmation!(
+        args,
+        ctx({ callId }),
+      )) as ToolConfirmationPrompt;
+    },
+    /** Execute `args` as confirmed under `callId`. */
+    async run(args: ToolJsonObject, callId = 'c1') {
+      clock += 10;
+      return (await tool.execute(
+        args,
+        ctx({ callId, confirmedAt: clock }),
+      )) as ToolJsonObject;
+    },
+  };
+}
+
+function promptText(prompt: ToolConfirmationPrompt): string {
+  return JSON.stringify(prompt);
+}
+
+/** A choice action: one field of options, run with the option picked. */
+function choiceActions(spies: {
+  run: (input: unknown) => void;
+  available?: (input: unknown) => void;
+}) {
+  return actions([
+    {
+      id: 'setPriority',
+      label: 'Set priority',
+      on: ['row', 'bulk'],
+      form: {
+        priority: {
+          label: 'Priority',
+          options: [
+            { value: 'LOW', label: 'Low' },
+            { value: 'HIGH', label: 'High' },
+          ],
+        },
+      },
+      available: (_row, ctx) => {
+        spies.available?.(ctx.input);
+        return true;
+      },
+      run: (_row, input) => {
+        spies.run(input);
+        return Promise.resolve();
+      },
+    },
+    {
+      id: 'setLevel',
+      label: 'Set level',
+      on: ['row'],
+      form: {
+        level: {
+          label: 'Level',
+          options: [
+            { value: 1, label: 'One' },
+            { value: 2, label: 'Two' },
+          ],
+        },
+      },
+      run: (_row, input) => {
+        spies.run(input);
+        return Promise.resolve();
+      },
+    },
+  ]);
+}
+
+describe('view_run_action runs a choice action with a declared option (#9911)', () => {
+  it.each([
+    ['no choice', {}],
+    ['an option that is not declared', { choice: 'MEDIUM' }],
+    ['an option of another type than declared', { choice: true }],
+  ])('refuses %s and sends nothing', async (_name, extra) => {
+    const run = vi.fn();
+    const t = await setup(choiceActions({ run }), ['setPriority']);
+    const args = {
+      actionId: 'setPriority',
+      place: 'row',
+      rowKeys: ['o1'],
+      ...extra,
+    };
+    const prompt = await t.ask(args);
+    expect(promptText(prompt)).not.toContain('Set priority (setPriority)');
+    const out = await t.run(args);
+    expect(out.code).toBe('invalid_arguments');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('shows the option, asks availability with it, and runs with it', async () => {
+    const run = vi.fn();
+    const available = vi.fn();
+    const t = await setup(choiceActions({ run, available }), ['setPriority']);
+    const args = {
+      actionId: 'setPriority',
+      place: 'row',
+      rowKeys: ['o1'],
+      choice: 'HIGH',
+    };
+    const text = promptText(await t.ask(args));
+    expect(text).toContain('High');
+    expect(text).toContain('HIGH');
+    expect(await t.run(args)).toMatchObject({
+      ok: true,
+      succeededKeys: ['o1'],
+    });
+    expect(run).toHaveBeenCalledWith({ priority: 'HIGH' });
+    expect(available).toHaveBeenCalledWith({ priority: 'HIGH' });
+  });
+
+  it('runs a numeric option with its own value, written as a number or its text', async () => {
+    for (const choice of [2, '2']) {
+      const run = vi.fn();
+      const t = await setup(choiceActions({ run }), ['setLevel']);
+      const args = { actionId: 'setLevel', rowKeys: ['o1'], choice };
+      await t.ask(args);
+      expect(await t.run(args)).toMatchObject({ ok: true });
+      expect(run).toHaveBeenCalledWith({ level: 2 });
+    }
+  });
+
+  it('runs a bulk choice with the option on every record', async () => {
+    const run = vi.fn();
+    const t = await setup(choiceActions({ run }), ['setPriority']);
+    const args = {
+      actionId: 'setPriority',
+      place: 'bulk',
+      rowKeys: ['o1', 'o2'],
+      choice: 'LOW',
+    };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({ ok: true });
+    expect(run.mock.calls).toEqual([
+      [{ priority: 'LOW' }],
+      [{ priority: 'LOW' }],
+    ]);
+  });
+
+  it('refuses an execute whose option differs from the one shown', async () => {
+    const run = vi.fn();
+    const t = await setup(choiceActions({ run }), ['setPriority']);
+    const shown = {
+      actionId: 'setPriority',
+      place: 'row',
+      rowKeys: ['o1'],
+      choice: 'LOW',
+    };
+    await t.ask(shown);
+    const out = await t.run({ ...shown, choice: 'HIGH' });
+    expect(out.code).toBe('stale_confirmation');
+    expect(run).not.toHaveBeenCalled();
+  });
+});

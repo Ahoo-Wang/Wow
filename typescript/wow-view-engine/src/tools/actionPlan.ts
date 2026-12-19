@@ -34,6 +34,12 @@ import type {
   WorkbenchActionPlace,
 } from './types.js';
 import {
+  chooseOption,
+  parsePlace,
+  parseRowKeys,
+  type ChosenOption,
+} from './actionInput.js';
+import {
   buildTextResolver,
   formatBoundedList,
   formatUnknownArg,
@@ -62,6 +68,10 @@ export interface ResolvedActionPlan {
   readonly hasForm: boolean;
   readonly resolvedRowKeys: readonly RecordKey[];
   readonly moveToLane?: string;
+  /** A choice action's option: its field, its own value and its label. */
+  readonly choice?: ChosenOption;
+  /** What the action runs with, and `available` is asked with. */
+  readonly input: ActionInput;
   readonly declaredAction?: RecordAction;
   readonly rowByKey: ReadonlyMap<RecordKey, RecordRow>;
 }
@@ -112,20 +122,6 @@ function collectLoadedRows(
     });
   }
   return map;
-}
-
-function parseRowKeys(raw: unknown): RecordKey[] | undefined {
-  return Array.isArray(raw)
-    ? raw.filter(
-        (e): e is RecordKey => typeof e === 'string' || typeof e === 'number',
-      )
-    : undefined;
-}
-
-function parsePlace(raw: unknown): WorkbenchActionPlace | undefined {
-  return raw === 'global' || raw === 'bulk' || raw === 'row' || raw === 'detail'
-    ? raw
-    : undefined;
 }
 
 function findProviderDescriptor(
@@ -186,6 +182,7 @@ function evaluateDeclaredActionPlan(params: {
   readonly place: WorkbenchActionPlace;
   readonly resolvedRowKeys: readonly RecordKey[];
   readonly moveToLane?: string;
+  readonly choice: unknown;
   readonly rowByKey: ReadonlyMap<RecordKey, RecordRow>;
   readonly resolver: TextResolver;
   readonly nowDate: Date;
@@ -276,10 +273,16 @@ function evaluateDeclaredActionPlan(params: {
     };
   }
 
+  const chosenOutcome = chooseOption(declaredAction, params.choice, resolver);
+  if (!chosenOutcome.ok) return chosenOutcome;
+  const chosen = chosenOutcome.chosen;
+
   const input: ActionInput =
     declaredAction.moves !== undefined && moveToLane !== undefined
       ? moveInput(declaredAction, moveToLane)
-      : {};
+      : chosen
+        ? { [chosen.field]: chosen.value }
+        : {};
   const hasForm =
     declaredAction.form !== undefined &&
     choiceOf(declaredAction) === null &&
@@ -343,6 +346,8 @@ function evaluateDeclaredActionPlan(params: {
       hasForm,
       resolvedRowKeys,
       ...(moveToLane !== undefined ? { moveToLane } : {}),
+      ...(chosen !== undefined ? { choice: chosen } : {}),
+      input,
       declaredAction,
       rowByKey,
     },
@@ -507,6 +512,7 @@ export function buildActionPlan(
         hasForm: providerDesc.hasForm,
         resolvedRowKeys,
         ...(moveToLane !== undefined ? { moveToLane } : {}),
+        input: {},
         rowByKey,
       },
     };
@@ -521,6 +527,7 @@ export function buildActionPlan(
     place,
     resolvedRowKeys,
     ...(moveToLane !== undefined ? { moveToLane } : {}),
+    choice: args.choice,
     rowByKey,
     resolver,
     nowDate,

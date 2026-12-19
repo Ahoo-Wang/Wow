@@ -365,6 +365,12 @@ export function buildViewActionConfirmationPrompt(
     readonly place: WorkbenchActionPlace;
     readonly rowKeys: readonly (string | number)[];
     readonly moveToLane?: string;
+    /** A choice action's option. */
+    readonly choice?: {
+      readonly fieldLabel: string;
+      readonly value: string | number;
+      readonly label: string;
+    };
     readonly hasForm: boolean;
     readonly tone: 'default' | 'danger';
   },
@@ -395,6 +401,12 @@ export function buildViewActionConfirmationPrompt(
         : input.rowKeys.length > 5
           ? `${input.rowKeys.length} rows (${preview}, …)`
           : `${input.rowKeys.length} (${preview})`,
+    });
+  }
+  if (input.choice !== undefined) {
+    lines.push({
+      label: visibleText(input.choice.fieldLabel),
+      value: `${visibleText(input.choice.label)} (${visibleText(String(input.choice.value))})`,
     });
   }
   if (input.moveToLane !== undefined) {
