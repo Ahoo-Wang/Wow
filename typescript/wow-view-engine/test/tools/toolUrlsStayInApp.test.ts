@@ -300,6 +300,8 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       // A value of "." or ".." makes the path start with "//".
       '/{{region}}//evil.example',
       '/x/{{region}}/..//evil.example',
+      // A value in the port is no URL at all.
+      `${ALLOWED}:{{port}}/x`,
     ]) {
       expect((await update({ click: { kind: 'url', url } })).code).toBe(
         'invalid_arguments',
@@ -340,6 +342,7 @@ describe('allowedContentOrigins takes origins only', () => {
     ['credentials', 'https://user:pw@docs.example'],
     ['another scheme', 'ftp://docs.example'],
     ['no URL', 'docs.example'],
+    ['no string', 42 as unknown as string],
   ])('throws for an entry with %s', async (_name, entry) => {
     await expect(boardTools([entry])).rejects.toThrow(/allowedContentOrigins/);
   });
@@ -368,6 +371,7 @@ describe('view_explore navigates only to a path inside the application', () => {
     ' /orders',
     '/orders\n',
     '/orders\u0085',
+    '/orders ',
     // Dot segments that resolve to a path starting with "//".
     '/.//evil.example',
     '/..//evil.example',
