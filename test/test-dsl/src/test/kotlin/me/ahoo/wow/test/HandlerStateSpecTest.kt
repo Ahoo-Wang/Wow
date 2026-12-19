@@ -25,11 +25,12 @@ import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * A processor spec's handler reads what a node's does (#6964): the state decoded from its JSON, a copy of its own, in
- * the context it is bound in.
+ * A processor spec's handler reads what a node's does (#6964, #9863): the state and the events decoded from their JSON,
+ * a copy of its own, in the context it is bound in.
  */
 class HandlerStateSpecTest {
     data class Placed(val total: Int)
@@ -102,6 +103,85 @@ class HandlerStateSpecTest {
             givenAggregate(orderModel, "order-1", Placed(10))
             whenEvent(Noted(1).apply { note = "kept in memory" }) { expectNoCommand() }
         }
+    }
+
+    /** An event no given model declares, of another context's stream: a set kept in the order it was written. */
+    data class Tagged(val tags: MutableSet<String>)
+
+    /** A view of another context's stream no given model is of. */
+    data class PeerView(val tags: Set<String>)
+
+    private val peer = AggregateType("peer", "order")
+
+    @Test
+    fun `a commit without a state should still hand each handler the events decoded from their JSON (#9863)`() {
+        // As a node decodes a published stream's events for each subscription (PeerEvents.decode), state or none.
+        val seen = CopyOnWriteArrayList<String>()
+        val any = ProcessorBinding.project<Any>("AnyView", "onAny", null) { event, _ ->
+            event.events.filterIsInstance<Noted>().forEach { seen += it.note }
+        }
+        projectionSpec(listOf(any)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), null, Noted(1).apply { note = "kept in memory" }))
+        }
+        // Of a given aggregate's type, decoded by its model.
+        projectionSpec(listOf(any)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(stateEvent(orderModel.type.ref(DEFAULT_TENANT, "order-2"), null, Noted(1).apply { note = "x" }))
+        }
+        seen.assert().containsExactly("", "")
+    }
+
+    @Test
+    fun `each handler should read events of its own, as each decodes them (#9863)`() {
+        // What one handler changes on an event another never reads: each subscription decodes the record itself.
+        val seen = CopyOnWriteArrayList<Set<String>>()
+        val first = ProcessorBinding.project<Any>("PeerView", "first", null) { event, _ ->
+            event.events.filterIsInstance<Tagged>().forEach { it.tags.clear() }
+        }
+        val second = ProcessorBinding.project<Any>("PeerView", "second", null) { event, _ ->
+            event.events.filterIsInstance<Tagged>().forEach { seen += it.tags.toSet() }
+        }
+        projectionSpec(listOf(first, second)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), null, Tagged(linkedSetOf("b", "a"))))
+        }
+        seen.assert().containsExactly(setOf("b", "a"))
+    }
+
+    @Test
+    fun `an event and a state no given model is of should be decoded as a node's codec decodes them (#9863)`() {
+        // A node reads another context's event and view with its codec's mapper, which keeps a set in the order it was
+        // written (StateJson); the Wow mapper reads a set back in its hash order.
+        val firsts = CopyOnWriteArrayList<String>()
+        val view = ProcessorBinding.project("PeerView", "on", PeerView::class.java) { event: StateEvent<PeerView>, _ ->
+            firsts += event.state.tags.first()
+            event.events.filterIsInstance<Tagged>().forEach { firsts += it.tags.first() }
+        }
+        val written = linkedSetOf("b", "a")
+        projectionSpec(listOf(view)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), PeerView(written), Tagged(written)))
+        }
+        // A given model of the commit's type whose state the commit's is not: decoded as its class all the same.
+        projectionSpec(listOf(view)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(stateEvent(orderModel.type.ref(DEFAULT_TENANT, "order-2"), PeerView(written), Tagged(written)))
+        }
+        firsts.assert().containsExactly("b", "b", "b", "b")
+    }
+
+    /** A member its JSON cannot give back: written without the value its constructor requires. */
+    class Sealed(@get:JsonIgnore val secret: String)
+
+    data class Wrapped(val sealed: Sealed)
+
+    @Test
+    fun `an event that does not survive its JSON should fail the spec, naming the event and the member (#9863)`() {
+        val any = ProcessorBinding.project<Any>("AnyView", "onAny", null) { _, _ -> }
+        val failure = assertThrows<AssertionError> {
+            projectionSpec(listOf(any)) {
+                whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), null, Wrapped(Sealed("x"))))
+            }
+        }
+        failure.message.assert().contains(Wrapped::class.java.name, "at sealed", "decoded from its JSON")
     }
 
     data class Reserve(val orderId: String, val quantity: Int)

@@ -47,10 +47,10 @@ import me.ahoo.wow.kernel.committedContextOf
 import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.kernel.invokeShared
 import me.ahoo.wow.kernel.rejectionContextOf
-import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.test.ProcessorSpec.Handled
+import tools.jackson.core.JacksonException
 import kotlin.time.Duration
 
 /**
@@ -227,20 +227,20 @@ internal class ProcessorHandling(
      * (`SubscriptionBindings.stateEventOf`), and its events decoded from their JSON (#9863), so each handler reads a
      * copy of its own, without what the JSON does not keep (`@JsonIgnore`, a computed field, a number's own class in a
      * map). The model of a given aggregate decodes them, as a node decodes the log's records; a state or an event no
-     * given model is of is decoded as its class.
+     * given model is of is decoded as its class with the same codec, as a node decodes another context's published
+     * stream (`PeerEvents.decode`). A commit without a state keeps none, its events still copied.
      */
     private fun ownCopy(commit: StateEvent<*>): StateEvent<*> {
-        val state = commit.state ?: return commit
-        val model = models().firstOrNull { it.type == commit.ref.type && it.stateType.isInstance(state) }
-        val text = codec.stateText(state)
-        val events = commit.events.map { event ->
-            // An event the spec gives that its aggregate's model does not declare is decoded as its class.
-            val declaring = model?.takeIf { runCatching { it.eventType(event.javaClass) }.isSuccess }
-            if (declaring != null) {
-                codec.decode(declaring, codec.encode(declaring, event))
-            } else {
-                WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(event), event.javaClass)
-            }
+        val state = commit.state
+        val model = models().firstOrNull {
+            it.type == commit.ref.type && (state == null || it.stateType.isInstance(state))
+        }
+        val events = commit.events.map { ownCopy(model, it) }
+        // Written now, read on the handler's first read: what the state is at this commit, not after a later one.
+        val decode: () -> Any? = when {
+            state == null -> { -> null }
+            model != null -> codec.stateText(state).let { text -> { codec.decodeState(model, text) } }
+            else -> codec.stateTree(state).let { tree -> { codec.decodeTree(tree, state.javaClass) } }
         }
         return StateEvent.deferred(
             commit.ref,
@@ -254,7 +254,33 @@ internal class ProcessorHandling(
             commit.causation,
             commit.headers,
             commit.operator,
-        ) { if (model != null) codec.decodeState(model, text) else WowJson.mapper.readValue(text, state.javaClass) }
+            decode,
+        )
+    }
+
+    /**
+     * [event] decoded from its JSON as a node decodes it: by [model] when it declares the event, else as its class.
+     * An event that cannot be written or read back fails the specification, naming the event and the member, since a
+     * node hands a handler only the event it decoded.
+     */
+    private fun ownCopy(model: AggregateModel<*>?, event: Any): Any {
+        // An event the spec gives that its aggregate's model does not declare is decoded as its class.
+        val declaring = model?.takeIf { runCatching { it.eventType(event.javaClass) }.isSuccess }
+        return try {
+            if (declaring != null) {
+                codec.decode(declaring, codec.encode(declaring, event))
+            } else {
+                codec.decodeTree(codec.stateTree(event), event.javaClass)
+            }
+        } catch (failure: JacksonException) {
+            val member = failure.path.joinToString(".") { it.propertyName ?: "[${it.index}]" }.ifEmpty { "(the event)" }
+            throw AssertionError(
+                "The event ${event.javaClass.name} does not survive its JSON at $member: a node hands each " +
+                    "processor handler the event decoded from its JSON, so this specification decodes it too. " +
+                    failure.originalMessage,
+                failure,
+            )
+        }
     }
 
     /**
