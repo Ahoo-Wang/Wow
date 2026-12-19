@@ -251,8 +251,9 @@ class ImportCoverageTest {
     @Test
     fun `the check keeps no stream it read once its page is read, only the latest's keys (#9851)`() = runTest {
         tailed()
-        // Each stream the check reads is a copy of its own, held by nothing but the check.
-        val read = mutableListOf<WeakReference<NineXStream>>()
+        // Each stream the check reads is a copy of its own, its events a list of their own too, held by nothing but
+        // the check.
+        val read = mutableListOf<WeakReference<Any>>()
         val copying = object : NineXEventSource by source {
             override fun committedSince(
                 aggregate: NineXAggregate,
@@ -261,7 +262,12 @@ class ImportCoverageTest {
                 limit: Int,
                 until: NineXPosition?,
             ): List<NineXStream> = source.committedSince(aggregate, from, after, limit, until)
-                .map { stream -> stream.copy().also { read += WeakReference(it) } }
+                .map { stream ->
+                    stream.copy(events = stream.events.toList()).also {
+                        read += WeakReference(it)
+                        read += WeakReference(it.events)
+                    }
+                }
         }
         var heldAtLookup: Int? = null
         val counting = object : EventLog by log {
@@ -276,7 +282,7 @@ class ImportCoverageTest {
         val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0)
         ImportCoverage(copying, NineXExample.plan, { counting }, checkpoints, options, { printed += it })
             .check(order).passed.assert().isTrue()
-        read.size.assert().isEqualTo(2)
+        read.size.assert().isEqualTo(4)
         heldAtLookup.assert().isEqualTo(0)
     }
 }

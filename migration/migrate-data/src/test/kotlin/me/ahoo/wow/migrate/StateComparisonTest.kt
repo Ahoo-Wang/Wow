@@ -472,35 +472,42 @@ class StateComparisonTest {
     }
 
     @Test
-    fun `compared again, no snapshot taken since is kept past its page, only its id (#9851)`() = runTest {
-        imported()
-        val source = InMemoryNineXSnapshotSource(NineXExample.snapshots(), events)
-        // Each snapshot read as taken since is a copy of its own, held by nothing but the comparison.
-        val taken = mutableListOf<WeakReference<NineXSnapshot>>()
-        val copying = object : NineXSnapshotSource by source {
-            override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
-                source.takenSince(aggregate, from, after, limit)
-                    .map { snapshot -> snapshot.copy().also { taken += WeakReference(it) } }
-        }
-        var heldAtRebuild: Int? = null
-        val counting = object : EventLog by log {
-            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
-                if (heldAtRebuild == null && taken.isNotEmpty()) {
-                    System.gc()
-                    heldAtRebuild = taken.count { it.get() != null }
-                }
-                return log.read(ref, fromVersion, toVersion)
+    fun `compared again, a snapshot taken since is kept by its id and read again, not held from the list (#9851)`() =
+        runTest {
+            imported()
+            val source = InMemoryNineXSnapshotSource(NineXExample.snapshots(), events)
+            // Each snapshot read as taken since is a copy of its own, its state a tree of its own too, held by nothing but
+            // the comparison.
+            val taken = mutableListOf<WeakReference<Any>>()
+            val copying = object : NineXSnapshotSource by source {
+                override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
+                    source.takenSince(aggregate, from, after, limit)
+                        .map { snapshot ->
+                            snapshot.copy(state = snapshot.state.deepCopy()).also {
+                                taken += WeakReference(it)
+                                taken += WeakReference(it.state)
+                            }
+                        }
             }
+            var heldAtRebuild: Int? = null
+            val counting = object : EventLog by log {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                    if (heldAtRebuild == null && taken.isNotEmpty()) {
+                        System.gc()
+                        heldAtRebuild = taken.count { it.get() != null }
+                    }
+                    return log.read(ref, fromVersion, toVersion)
+                }
+            }
+            fun comparison() = StateComparison(copying, events, NineXExample.plan, models, { counting }, checkpoints)
+            comparison().compare(order).passed.assert().isTrue()
+            source.put(changed("order-snapshot.json") { node -> node.put("snapshotTime", System.currentTimeMillis()) })
+            comparison().compare(order).also {
+                it.changed.assert().isEqualTo(1)
+                it.recompared.assert().isEqualTo(1)
+                it.passed.assert().isTrue()
+            }
+            taken.size.assert().isEqualTo(2)
+            heldAtRebuild.assert().isEqualTo(0)
         }
-        fun comparison() = StateComparison(copying, events, NineXExample.plan, models, { counting }, checkpoints)
-        comparison().compare(order).passed.assert().isTrue()
-        source.put(changed("order-snapshot.json") { node -> node.put("snapshotTime", System.currentTimeMillis()) })
-        comparison().compare(order).also {
-            it.changed.assert().isEqualTo(1)
-            it.recompared.assert().isEqualTo(1)
-            it.passed.assert().isTrue()
-        }
-        taken.size.assert().isEqualTo(1)
-        heldAtRebuild.assert().isEqualTo(0)
-    }
 }
