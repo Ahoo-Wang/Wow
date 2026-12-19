@@ -12,6 +12,7 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../dsl/toolContract.js';
+import { setOwnKey } from './ownKeys.js';
 
 /** Default soft UTF-8 byte budget for tool responses (24 KiB). */
 export const DEFAULT_MAX_OUTPUT_BYTES = 24_576;
@@ -61,7 +62,7 @@ function toToolJsonValueInternal(
         ) {
           continue;
         }
-        out[key] = toToolJsonValueInternal(entry, active);
+        setOwnKey(out, key, toToolJsonValueInternal(entry, active));
       }
       return out;
     } finally {

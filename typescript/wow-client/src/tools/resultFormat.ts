@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { setOwnKey } from './ownKeys.js';
+
 const DEFAULT_MAX_ERROR_CHARS = 1800;
 const MIN_SECTION_BODY_CHARS = 8;
 
@@ -180,7 +182,7 @@ function formatDetails(value: unknown): string | undefined {
         continue;
       }
       if (entry === undefined) continue;
-      remaining[key] = entry;
+      setOwnKey(remaining, key, entry);
       count += 1;
     }
     return count > 0 ? stringifyCompact(remaining) : undefined;

@@ -14,6 +14,7 @@
 import type { ToolJsonObject, ToolJsonValue } from '../dsl/toolContract.js';
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
 import { SensitivityLevel } from '../dsl/fieldDescriptor.js';
+import { setOwnKey } from './ownKeys.js';
 
 /** Replacement marker written in place of redacted sensitive values. */
 export const REDACTED_VALUE = '[REDACTED]';
@@ -100,9 +101,13 @@ export function redactToolValue(
       entry !== null &&
       (isSensitiveKey(key) || confidentialPaths?.has(childPath) === true)
     ) {
-      result[key] = REDACTED_VALUE;
+      setOwnKey(result, key, REDACTED_VALUE);
     } else {
-      result[key] = redactToolValue(entry, confidentialPaths, childPath);
+      setOwnKey(
+        result,
+        key,
+        redactToolValue(entry, confidentialPaths, childPath),
+      );
     }
   }
   return result;

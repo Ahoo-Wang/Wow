@@ -133,7 +133,11 @@ export class ServiceRoutes {
         );
       }
       const path = route.path.replace(VARIABLE, (_, variable: string) => {
-        const value = call.path?.[variable];
+        const value =
+          call.path !== undefined &&
+          Object.prototype.hasOwnProperty.call(call.path, variable)
+            ? call.path[variable]
+            : undefined;
         if (value === undefined) {
           throw new TypeError(
             `The service route ${context}.${name} needs its path variable ${variable}.`,
