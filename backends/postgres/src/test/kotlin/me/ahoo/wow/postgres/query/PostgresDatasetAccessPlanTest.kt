@@ -44,6 +44,9 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.UNPROVEN
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -81,19 +84,19 @@ class PostgresDatasetAccessPlanTest {
         schema = "bi",
         name = "ds_order_customer",
         columns = listOf(
-            PostgresDatasetColumn("tenant_id", "text", nullable = false),
-            PostgresDatasetColumn("order_id", "text", nullable = false),
-            PostgresDatasetColumn("amount", "int8", nullable = false),
-            PostgresDatasetColumn("vip_level", "text", nullable = false),
-            PostgresDatasetColumn("tags", "_text", nullable = false),
-            PostgresDatasetColumn("store_name", "text", nullable = true),
-            PostgresDatasetColumn("__access_o__raw", "text", nullable = false),
-            PostgresDatasetColumn("__access_o_department", "text", nullable = true),
-            PostgresDatasetColumn("__access_o_groups", "_text", nullable = true),
-            PostgresDatasetColumn("__access_o_level", "int8", nullable = true),
-            PostgresDatasetColumn("__access_o_active", "bool", nullable = true),
-            PostgresDatasetColumn("__access_c__raw", "text", nullable = true),
-            PostgresDatasetColumn("__access_c_region", "text", nullable = true),
+            PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+            PostgresDatasetColumn("order_id", "text", NOT_NULL),
+            PostgresDatasetColumn("amount", "int8", NOT_NULL),
+            PostgresDatasetColumn("vip_level", "text", NOT_NULL),
+            PostgresDatasetColumn("tags", "_text", NOT_NULL),
+            PostgresDatasetColumn("store_name", "text", NULLABLE),
+            PostgresDatasetColumn("__access_o__raw", "text", NOT_NULL),
+            PostgresDatasetColumn("__access_o_department", "text", NULLABLE),
+            PostgresDatasetColumn("__access_o_groups", "_text", NULLABLE),
+            PostgresDatasetColumn("__access_o_level", "int8", NULLABLE),
+            PostgresDatasetColumn("__access_o_active", "bool", NULLABLE),
+            PostgresDatasetColumn("__access_c__raw", "text", NULLABLE),
+            PostgresDatasetColumn("__access_c_region", "text", NULLABLE),
         ),
     )
 
@@ -257,6 +260,81 @@ class PostgresDatasetAccessPlanTest {
     }
 
     @Test
+    fun `a masked column is known to hold NULL, over a table and over a view alike`() {
+        val dataset = wideDataset(
+            QueryDatasetAccessSource.of(
+                "c",
+                customerType,
+                DatasetAccessSourceRole.LEFT,
+                DatasetJoinAccessMode.MASK_COLUMNS,
+                true,
+                "__access_c_",
+                "__access_c__raw",
+                setOf("vip_level"),
+            ),
+        )
+        val view = PostgresDatasetTable(
+            wideTable.schema,
+            wideTable.name,
+            wideTable.columns.values.map { it.copy(nullability = UNPROVEN) },
+        )
+        listOf(wideTable, view).forEach { table ->
+            val schema = schemaOf(dataset, table)
+            val admitted = admitList(
+                dataset,
+                schema,
+                DatasetAccess.sourceRestriction("c", EqualFilter(QueryField("region"), "east")),
+            )
+            val planned = PostgresDatasetAccessPlan.of(dataset, admitted, table, SqlParameters()).effectiveTable
+            listOf(PostgresDatasetAccessPlan.effectiveTable(dataset, table), planned).forEach { effective ->
+                val masked = effective.column("vip_level")
+                masked.nullability.assert().isEqualTo(NULLABLE)
+                effective.column("order_id").assert().isEqualTo(table.column("order_id"))
+                with(PostgresDatasetSchemaAdapter) { masked.capabilities() }.assert()
+                    .contains(QueryCapability.PRESENCE)
+                    .doesNotContain(QueryCapability.CURSOR_SORT)
+            }
+            checkNotNull(schema.field(QueryField("vip_level"))).capabilities.assert()
+                .contains(QueryCapability.PRESENCE)
+                .doesNotContain(QueryCapability.CURSOR_SORT)
+        }
+    }
+
+    @Test
+    fun `an access source's raw column is tested for NULL unless the catalog proves it NOT NULL`() {
+        val dataset = wideDataset(
+            QueryDatasetAccessSource.of(
+                "o",
+                orderType,
+                DatasetAccessSourceRole.PRIMARY,
+                DatasetJoinAccessMode.RESTRICT,
+                false,
+                "__access_o_",
+                "__access_o__raw",
+            ),
+        )
+        val admitted = admitList(
+            dataset,
+            schemaOf(dataset),
+            DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("department"), "sales")),
+        )
+        fun where(nullability: PostgresDatasetNullability): String {
+            val table = PostgresDatasetTable(
+                wideTable.schema,
+                wideTable.name,
+                wideTable.columns.values.map {
+                    if (it.name == "__access_o__raw") it.copy(nullability = nullability) else it
+                },
+            )
+            return PostgresDatasetAccessPlan.of(dataset, admitted, table, SqlParameters()).where
+        }
+        val tested = "\"__access_o__raw\" IS NOT NULL AND \"__access_o__raw\" <> ''"
+        where(NOT_NULL).assert().contains("(\"__access_o__raw\" <> '' AND").doesNotContain(tested)
+        where(NULLABLE).assert().contains(tested)
+        where(UNPROVEN).assert().contains(tested)
+    }
+
+    @Test
     fun `PostgresDatasetAccessPlan compiles LEFT JOIN RESTRICT with allowUnmatched true vs false`() {
         fun compileWhere(allowUnmatched: Boolean, rightPredicate: FilterExpression): String {
             val dataset = wideDataset(
@@ -342,8 +420,8 @@ class PostgresDatasetAccessPlanTest {
             "bi",
             "ds_broken",
             listOf(
-                PostgresDatasetColumn("tenant_id", "text", false),
-                PostgresDatasetColumn("order_id", "text", false),
+                PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+                PostgresDatasetColumn("order_id", "text", NOT_NULL),
             ),
         )
         assertThrows<RuntimeException> {

@@ -65,6 +65,8 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
+import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
@@ -97,22 +99,22 @@ class PostgresDatasetSqlCompilerTest {
         schema = "analytics",
         name = "events",
         columns = listOf(
-            PostgresDatasetColumn("id", "uuid", nullable = false),
-            PostgresDatasetColumn("tenant_id", "text", nullable = false),
-            PostgresDatasetColumn("owner_id", "varchar", nullable = false),
-            PostgresDatasetColumn("space_id", "text", nullable = false),
-            PostgresDatasetColumn("status", "status_enum", nullable = false, isEnum = true),
-            PostgresDatasetColumn("active", "bool", nullable = true),
-            PostgresDatasetColumn("qty", "int8", nullable = true),
-            PostgresDatasetColumn("amount", "numeric", nullable = true),
-            PostgresDatasetColumn("score", "float8", nullable = true),
-            PostgresDatasetColumn("day", "date", nullable = true),
-            PostgresDatasetColumn("local_ts", "timestamp", nullable = true),
-            PostgresDatasetColumn("utc_ts", "timestamptz", nullable = true),
-            PostgresDatasetColumn("epoch_sec", "int8", nullable = true),
-            PostgresDatasetColumn("epoch_ms", "int8", nullable = true),
-            PostgresDatasetColumn("epoch_us", "int8", nullable = true),
-            PostgresDatasetColumn("tags", "_text", nullable = true),
+            PostgresDatasetColumn("id", "uuid", NOT_NULL),
+            PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+            PostgresDatasetColumn("owner_id", "varchar", NOT_NULL),
+            PostgresDatasetColumn("space_id", "text", NOT_NULL),
+            PostgresDatasetColumn("status", "status_enum", NOT_NULL, isEnum = true),
+            PostgresDatasetColumn("active", "bool", NULLABLE),
+            PostgresDatasetColumn("qty", "int8", NULLABLE),
+            PostgresDatasetColumn("amount", "numeric", NULLABLE),
+            PostgresDatasetColumn("score", "float8", NULLABLE),
+            PostgresDatasetColumn("day", "date", NULLABLE),
+            PostgresDatasetColumn("local_ts", "timestamp", NULLABLE),
+            PostgresDatasetColumn("utc_ts", "timestamptz", NULLABLE),
+            PostgresDatasetColumn("epoch_sec", "int8", NULLABLE),
+            PostgresDatasetColumn("epoch_ms", "int8", NULLABLE),
+            PostgresDatasetColumn("epoch_us", "int8", NULLABLE),
+            PostgresDatasetColumn("tags", "_text", NULLABLE),
         ),
     )
 
@@ -435,17 +437,17 @@ class PostgresDatasetSqlCompilerTest {
     @Test
     fun `column expressions normalize string, temporal and numeric Postgres families`() {
         val cols = listOf(
-            PostgresDatasetColumn("txt", "text", false),
-            PostgresDatasetColumn("vch", "varchar", false),
-            PostgresDatasetColumn("uid", "uuid", false),
-            PostgresDatasetColumn("day", "date", false),
-            PostgresDatasetColumn("ts_utc", "timestamptz", false),
-            PostgresDatasetColumn("ts_local", "timestamp", false),
-            PostgresDatasetColumn("cnt", "int8", false),
-            PostgresDatasetColumn("flt", "float8", false),
-            PostgresDatasetColumn("dec", "numeric", false),
-            PostgresDatasetColumn("flg", "bool", false),
-            PostgresDatasetColumn("arr", "_text", false),
+            PostgresDatasetColumn("txt", "text", NOT_NULL),
+            PostgresDatasetColumn("vch", "varchar", NOT_NULL),
+            PostgresDatasetColumn("uid", "uuid", NOT_NULL),
+            PostgresDatasetColumn("day", "date", NOT_NULL),
+            PostgresDatasetColumn("ts_utc", "timestamptz", NOT_NULL),
+            PostgresDatasetColumn("ts_local", "timestamp", NOT_NULL),
+            PostgresDatasetColumn("cnt", "int8", NOT_NULL),
+            PostgresDatasetColumn("flt", "float8", NOT_NULL),
+            PostgresDatasetColumn("dec", "numeric", NOT_NULL),
+            PostgresDatasetColumn("flg", "bool", NOT_NULL),
+            PostgresDatasetColumn("arr", "_text", NOT_NULL),
         )
         cols[0].compared.assert().isEqualTo("(\"txt\" COLLATE \"C\")")
         cols[1].compared.assert().isEqualTo("(\"vch\" COLLATE \"C\")")
@@ -484,7 +486,7 @@ class PostgresDatasetSqlCompilerTest {
         val unsupportedTable = PostgresDatasetTable(
             "analytics",
             "raw",
-            listOf(PostgresDatasetColumn("raw_json", "jsonb", false)),
+            listOf(PostgresDatasetColumn("raw_json", "jsonb", NOT_NULL)),
         )
         val unsupportedCompiler = PostgresDatasetFilterCompiler(admitted, unsupportedTable, SqlParameters())
         assertThrows<QuerySchemaValidationException> {
@@ -495,8 +497,8 @@ class PostgresDatasetSqlCompilerTest {
         }
 
         val big = BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)
-        compiler.bindScalar(PostgresDatasetColumn("cnt", "int8", false), big).assert().isEqualTo("?")
-        val floatCol = PostgresDatasetColumn("flt", "float8", false)
+        compiler.bindScalar(PostgresDatasetColumn("cnt", "int8", NOT_NULL), big).assert().isEqualTo("?")
+        val floatCol = PostgresDatasetColumn("flt", "float8", NOT_NULL)
         compiler.bindScalar(floatCol, "not-a-number").assert().isEqualTo("?")
         assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.NaN) }
         assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.POSITIVE_INFINITY) }
