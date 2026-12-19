@@ -78,9 +78,9 @@ internal object UpgradeResolver {
         val event = upgrade?.type(EVENT)?.declaration?.sourceName()
         val from = upgrade?.int(FROM) ?: 0
         val parameter = function.parameters.singleOrNull()?.type?.resolveExpanded()
-        val returned = function.returnType!!.resolveExpanded()
+        val returned = function.returnType?.resolveExpanded()
         val takesNode = function.extensionReceiver == null && parameter?.qualifiedName() in NODES
-        val returnsNode = returned.qualifiedName() in NODES && !returned.isMarkedNullable
+        val returnsNode = returned?.qualifiedName() in NODES && returned?.isMarkedNullable == false
         val problems = buildList {
             addAll(unread)
             addAll(AnnotationSet.nameProblems(function, "upgrade $name", AnnotationSet.NameSites.UPGRADE))
