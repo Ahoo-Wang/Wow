@@ -143,8 +143,8 @@ internal data class CoverageCheckpoint(val checkedTo: Long)
  * Where the reservation import of one 9.x `PrepareKey` stands ([ReservationImporter]): [after] is the last key
  * imported or skipped, in key order, [completed] is set once every key is, and the counts are those of every run
  * since it started; [released] counts the imported keys released before the walk started, 9.x no longer confirming
- * them to their owner. [pageSize] is the page size the walk started with, null in a checkpoint an earlier version
- * wrote: a resume with another finds the keys the interrupted page recorded by the larger of the two (#9851).
+ * them to their owner. [pageSize] is the largest page size a run of the walk took, null in a checkpoint an earlier
+ * version wrote: a resume with another finds the keys the interrupted page recorded by the larger of the two (#9851).
  */
 internal data class ReservationCheckpoint(
     val after: String? = null,

@@ -377,7 +377,11 @@ internal class ReservationImporter(
         // (#9415): the recorded keys after the checkpoint nearest it in key order, those of the interrupted page among
         // them, whatever order the record reads in (#9851).
         nearestAfter(name, after, 2 * pages).forEach { recorded.add(it) }
-        return checkpoint
+        if (checkpoint.pageSize == pages) return checkpoint
+        // The largest page any run of this walk took, saved before this one records a key: a resume of it finds them.
+        val resumed = checkpoint.copy(pageSize = pages)
+        timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, resumed) } }
+        return resumed
     }
 
     /**
@@ -564,7 +568,13 @@ private val WALK_ORDER: Comparator<String> = Comparator { left, right ->
 /** Recorded keys by [WALK_ORDER], then by the rest of what they record: the records of one key for two owners are two. */
 private val KEY_ORDER: Comparator<ImportedKey> = Comparator<ImportedKey> { left, right ->
     WALK_ORDER.compare(left.key, right.key)
-}.thenBy { it.toString() }
+}.thenBy { it.name }
+    .thenBy { it.context }
+    .thenBy { it.aggregate }
+    .thenBy { it.tenantId }
+    .thenBy { it.namespace }
+    .thenBy { it.ownerTenantId }
+    .thenBy { it.ownerId }
 
 /** Compares the 9.x `PrepareKey`s with the V10 reservations, every key on every run. */
 internal class ReservationComparison(
