@@ -38,6 +38,7 @@ import java.net.http.HttpResponse
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -360,6 +361,9 @@ class AccessResolveClient(
      * since the JDK's own ends with the head (#6807) and a body stalled after it would hold the query that waits on
      * this decision (#9831); the body read up to the transport's bound, as every other peer answer is. Each failure
      * fails closed as `wow.peer.unavailable`, and one that leaves the endpoint unanswered marks it [unreachable].
+     * An exchange given up before its body was read, on the timeout or the caller's cancellation, is cancelled, and a
+     * head that arrives after that has its body discarded, so no connection is held by a body nobody reads, as
+     * `HttpTransport.within` does (#9302).
      */
     @Suppress("ThrowsCount") // Each way the exchange fails closed is its own refusal.
     private suspend fun exchange(
@@ -368,11 +372,15 @@ class AccessResolveClient(
         resolved: ResolvedEndpoint,
         target: BatchKey,
     ): Pair<Int, ByteArray> {
+        val exchange = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher())
+        val read = AtomicBoolean(false)
         val answered = try {
             // On real time, whatever dispatcher the caller runs on: the exchange is the network's.
             withContext(Dispatchers.IO) {
                 withTimeoutOrNull(requestTimeout) {
-                    val response = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher()).await()
+                    // A copy is awaited, so giving up cancels the exchange below with `cancel(true)`, not `cancel(false)`.
+                    val response = exchange.copy().await()
+                    read.set(true)
                     response.statusCode() to response.body().bytes(DEFAULT_MAX_RESPONSE_BYTES)
                 }
             }
@@ -391,6 +399,12 @@ class AccessResolveClient(
                 message = "Upstream $uri answered access resolve with too large a body: ${ex.message}",
                 cause = ex,
             )
+        } finally {
+            if (!read.get()) {
+                // Discard is registered before the cancel, so a head that has arrived or races it frees its connection.
+                exchange.whenComplete { response, _ -> response?.body()?.discard() }
+                exchange.cancel(true)
+            }
         }
         if (answered == null) {
             unreachable(resolved, target)

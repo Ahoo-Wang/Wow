@@ -14,6 +14,8 @@
 package me.ahoo.wow.client
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
@@ -571,6 +573,53 @@ class AccessResolveClientTest {
             }
         } finally {
             release.countDown()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `an exchange the caller gave up before its head arrived frees its connection when the head comes (#9831)`() {
+        val received = java.util.concurrent.CountDownLatch(1)
+        val writeEnded = java.util.concurrent.CompletableFuture<Throwable?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext(AccessResolveClient.ACCESS_RESOLVE_PATH) { exchange ->
+            exchange.requestBody.readBytes()
+            received.countDown()
+            // The head comes after the caller left; then a body larger than any socket buffer, which only a reader
+            // or a closed connection lets the server finish writing.
+            Thread.sleep(500)
+            val outcome = runCatching {
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { body ->
+                    val chunk = ByteArray(1024 * 1024) { ' '.code.toByte() }
+                    repeat(64) { body.write(chunk) }
+                }
+            }
+            writeEnded.complete(outcome.exceptionOrNull())
+        }
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.start()
+        try {
+            val client = AccessResolveClient(
+                service = "insights-service",
+                endpoints = EndpointResolver.of(
+                    emptyMap(),
+                    mapOf("docs" to URI.create("http://127.0.0.1:${server.address.port}")),
+                ),
+                identityHeaders = { mapOf("CoSec-Identity" to "token") },
+                requestTimeout = 30.seconds,
+            )
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                val call = launch { client.resolve(alice, listOf(AccessResolveRequest.of(document, "list"))) }
+                // The caller leaves once its request reached the node, before the head.
+                received.await(10, java.util.concurrent.TimeUnit.SECONDS).assert().isTrue()
+                call.cancelAndJoin()
+            }
+            // Read nowhere, the body ends only when the abandoned exchange's connection is closed.
+            val failure = writeEnded.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            failure.assert().isNotNull()
+        } finally {
             server.stop(0)
         }
     }
