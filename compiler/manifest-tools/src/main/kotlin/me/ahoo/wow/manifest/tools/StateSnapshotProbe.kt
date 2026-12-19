@@ -513,6 +513,10 @@ internal object StateSnapshotProbe {
         return created
     }
 
+    /** A value of [type], a constructor's parameter of [owner], as [instantiate] makes one: none where it has none. */
+    fun sampleOf(type: KType, owner: JavaType): Any? = distinctForKType(type, null, 1, owner.bindings)
+        ?: resolveKType(type, owner.bindings)?.let { instantiate(it, 1) }
+
     private fun instantiateKotlin(type: JavaType, depth: Int): Any? {
         val raw = type.rawClass
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null

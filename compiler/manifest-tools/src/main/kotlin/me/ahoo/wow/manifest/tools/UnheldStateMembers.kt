@@ -91,27 +91,43 @@ internal object UnheldStateMembers {
         override fun toString(): String = "${type.name}#$name${valueType?.let { ": ${it.name}" }.orEmpty()} (${why.text})"
     }
 
-    /** The members of the states of [fragment], of the classes [types] holds by schema key, no snapshot holds. */
-    fun problems(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels): List<Found> = buildList {
-        fragment.contexts.forEach { context ->
-            context.aggregates.forEach { aggregate ->
-                val state = types[Manifest.schemaKey(aggregate.state.schema)] ?: return@forEach
-                addAll(problems("${context.name}.${aggregate.name} state (${state.name})", state, models))
+    /**
+     * The members of the states of [fragment], of the classes [types] holds by schema key, no snapshot holds; each class
+     * a probe could not round-trip told to [warn] once ([UnprobedClasses]).
+     */
+    fun problems(
+        fragment: Manifest,
+        types: Map<String, Class<*>>,
+        models: WrittenModels,
+        warn: (String) -> Unit = {},
+    ): List<Found> {
+        val told = HashSet<String>()
+        return buildList {
+            fragment.contexts.forEach { context ->
+                context.aggregates.forEach { aggregate ->
+                    val state = types[Manifest.schemaKey(aggregate.state.schema)] ?: return@forEach
+                    val label = "${context.name}.${aggregate.name} state (${state.name})"
+                    addAll(problems(label, state, models) { if (told.add(it)) warn(it) })
+                }
             }
-        }
-    }.distinctBy { listOf(it.label, it.type, it.name) }
+        }.distinctBy { listOf(it.label, it.type, it.name) }
+    }
 
     /**
      * The members of [state], labelled [label], and of each object its JSON holds, that no snapshot holds: each object
      * at each position the model writes it (a holder's `@JsonIgnoreProperties` or `@JsonIncludeProperties` drops
      * properties there, a type argument of an ignored type there).
      */
-    fun problems(label: String, state: Class<*>, models: WrittenModels): List<Found> {
+    fun problems(label: String, state: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
         val model = models.of(state, StateJson.mapper, StateJson.mapper)
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
-        return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner) }
+        // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
+        val probed = LinkedHashSet<JavaType>()
+        val found = model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
+            .flatMap { owner -> unheld(writing, reading, owner) { probed += owner.type } }
+        probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
+        return found
             .map { (member, why) ->
                 Found(label, member.declaring, member.name, why, member.valueType.takeIf { why == Why.UNPROBED })
             }
@@ -140,6 +156,7 @@ internal object UnheldStateMembers {
         writing: SerializationContext,
         reading: DeserializationContext,
         owner: Node.Object,
+        onProbed: () -> Unit,
     ): List<Pair<Assignable, Why>> {
         val type = owner.type
         val writes = writing.introspectBeanDescription(type)
@@ -169,16 +186,16 @@ internal object UnheldStateMembers {
             val unpairedAnyGetter = unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true
             val holderWhy = holderUnheldWhy(owner, wireNames, names.any { it in written })
             when {
-                held -> partialHoldWhy(
-                    member,
-                    heldProperties.filter { it.internalName in names },
-                    bridged = false,
-                )?.let { member to it }
+                held -> heldProperties.filter { it.internalName in names }.let { properties ->
+                    if (properties.any(::isPartiallyHeld)) onProbed()
+                    partialHoldWhy(member, properties, bridged = false)?.let { member to it }
+                }
                 unpairedAnyGetter -> member to Why.UNREAD
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
                 holderWhy != null -> member to holderWhy
                 else -> classifyUnheld(
+                    onProbed,
                     reading,
                     writes,
                     reads,
@@ -222,6 +239,7 @@ internal object UnheldStateMembers {
 
     @Suppress("LongParameterList")
     private fun classifyUnheld(
+        onProbed: () -> Unit,
         reading: DeserializationContext,
         writes: BeanDescription,
         reads: BeanDescription,
@@ -242,7 +260,10 @@ internal object UnheldStateMembers {
         val isWritten = names.any { it in written }
         val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
         val ignoredType = isIgnoredType(reading, member.valueType)
-        val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
+        val roundTrip = member.snapshotSlot?.let {
+            onProbed()
+            StateSnapshotProbe.roundTrips(it)
+        }
         val why = when (roundTrip) {
             true -> partialHoldWhy(member, heldProperties, bridged = true)
             false -> whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
@@ -324,6 +345,13 @@ internal object UnheldStateMembers {
      * skipped/replaced by `@JsonSetter(nulls / contentNulls = SKIP / AS_EMPTY)` when round-tripped through
      * [StateJson.mapper] (#9212, #9291, #9320).
      */
+    /** Whether [property] is written or read for some values only, which the round-trip probe checks. */
+    private fun isPartiallyHeld(property: Node.Property): Boolean =
+        property.suppressed !in UNSUPPRESSED || property.contentSuppressed !in UNSUPPRESSED ||
+            property.nullHandling != Node.NullHandling.SET || property.contentNullHandling != Node.NullHandling.SET
+
+    private val UNSUPPRESSED = setOf(Node.Suppressed.NEVER, Node.Suppressed.CUSTOM)
+
     private fun partialHoldWhy(
         member: Assignable,
         properties: List<Node.Property>,
