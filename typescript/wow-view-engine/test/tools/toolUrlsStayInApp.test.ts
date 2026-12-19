@@ -328,6 +328,11 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       // A value of "." or ".." makes the path start with "//".
       '/{{region}}//evil.example',
       '/x/{{region}}/..//evil.example',
+      // Fields filled apart: "." in one and nothing in the other.
+      '/{{region}}/{{nofield}}/evil.example',
+      '/{{a}}/{{b}}/evil.example',
+      // More fields than every fill of them is judged for.
+      '/{{a}}/{{b}}/{{c}}/{{d}}/{{e}}/{{f}}/{{g}}',
       // A value in the port is no URL at all.
       `${ALLOWED}:{{port}}/x`,
     ]) {
@@ -342,6 +347,7 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       '/{{region}}/orders',
       '{{region}}',
       '/{{region}}/evil.example',
+      '/r/{{a}}/{{b}}',
     ]) {
       expect(await update({ click: { kind: 'url', url } })).toMatchObject({
         ok: true,
