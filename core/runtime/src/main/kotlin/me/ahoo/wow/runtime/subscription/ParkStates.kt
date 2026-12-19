@@ -24,12 +24,12 @@ import java.util.PriorityQueue
  *
  * - **parked** from an ordinal ([EntrySource.ordinalOf]): its entries from there on are skipped until the parking is
  *   resolved;
- * - **retrying**: a retry handles the parked entries in the aggregate's lane. While it runs from a ledger entry, its
- *   new entries from the parked one on are skipped and held as a parked aggregate's are, so the watermark and the
- *   partition's other aggregates go on (#9782); the ledger entry, which the retry resolves only at its end, still
- *   parks them. The retry reads on past them before it ends ([readsOn]), and its aggregate's entries arriving after
- *   that queue behind it. A retry that fails or stops leaves them parked by the ledger entry, from which the next
- *   retry reads them again;
+ * - **retrying**: a retry handles the parked entries in the aggregate's lane. While it runs from a standing ledger
+ *   entry ([holding]), its new entries from the parked one on are skipped and held as a parked aggregate's are, so the
+ *   watermark and the partition's other aggregates go on (#9782); the ledger entry, which the retry resolves only at
+ *   its end, still parks them. The retry reads on past them before it ends ([readsOn]); its aggregate's entries
+ *   arriving before it runs, or after its last read, queue behind it. A retry that fails or stops leaves them parked
+ *   by the ledger entry, from which the next retry reads them again;
  * - **skipping**: a skip resolves the ledger entry; the entries the parking skips stay skipped meanwhile, and a retry
  *   asked for meanwhile starts nothing, so what the skip discards is never handled.
  *

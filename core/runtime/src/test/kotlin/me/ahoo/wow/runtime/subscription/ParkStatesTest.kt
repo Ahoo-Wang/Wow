@@ -329,7 +329,7 @@ class ParkStatesTest {
         // Even when not parked in memory yet, retrying with an explicit fromOrdinal protects already-popped items.
         val z = cart("z")
         parking.retrying(z, CompletableDeferred(), fromOrdinal = 5L)
-        parking.holds(z, 4).assert().isFalse()
+        parking.holds(z, 5).assert().isFalse()
         parking.holdsInLane(z, 4).assert().isFalse()
         parking.holdsInLane(z, 5).assert().isTrue()
     }
