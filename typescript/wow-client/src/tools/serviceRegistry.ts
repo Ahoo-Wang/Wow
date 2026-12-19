@@ -1030,8 +1030,10 @@ export class ServiceRegistry {
       () => this.listDatasets(serviceName, { signal }),
       signal,
     );
-    if ('unchecked' in read && cachedList === undefined) return read;
-    const datasets = 'list' in read ? read.list : (cachedList ?? []);
+    let datasets: readonly DatasetEntry[];
+    if ('list' in read) datasets = read.list;
+    else if (cachedList !== undefined) datasets = cachedList;
+    else return read;
     const found = datasets.find(named);
     if (found === undefined) {
       throw buildMissingModelError(

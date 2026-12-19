@@ -166,6 +166,73 @@ describe('a model a read names is one the service lists', () => {
     }
   }
 
+  it("says a model's names went unchecked on an error answer and beside a read's own warnings", async () => {
+    serve({ manifest: 403, describe: problem(404) });
+    const tools = toolsOf({ crm: { fetcher: testFetcher() } });
+    const target = { kind: 'snapshot', context: 'crm', name: 'missing' };
+    for (const { what, read } of AGGREGATE_READS.filter(
+      ({ what }) => !/state|trace/.test(what),
+    )) {
+      const answer = result(await read(tools, target));
+      expect(answer, what).toMatchObject({ ok: false });
+      expect(JSON.stringify(answer.warnings), what).toContain(
+        "service's manifest: reading it failed with forbidden (HTTP 403)",
+      );
+    }
+
+    serve({
+      manifest: 404,
+      rows: '{"list":[],"limited":true,"rows":[],"total":0,"exact":true,"count":0,"nextCursor":null}',
+    });
+    const limited = result(
+      await toolsOf({ crm: { fetcher: testFetcher() } }).query.execute(
+        {
+          target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+          mode: 'list',
+        },
+        { signal },
+      ),
+    );
+    expect(limited.warnings).toHaveLength(2);
+    expect(JSON.stringify(limited.warnings)).toContain("service's manifest");
+  });
+
+  it('refuses a model a Manifest or dataset list that was read does not hold, when reading it again fails', async () => {
+    let failing = false;
+    const { requests } = stubFetch(request => {
+      const path = request.url.replace(BASE_URL, '').split('?')[0]!;
+      if (path === '/wow/manifest') {
+        return failing ? problem(503) : jsonResponse(TEST_MANIFEST);
+      }
+      if (path === '/wow/dataset') {
+        return failing ? problem(503) : jsonResponse(TEST_DATASETS);
+      }
+      return path.endsWith('/query') && request.method === 'GET'
+        ? jsonResponse(TEST_DESCRIPTOR)
+        : jsonResponse({ list: [], limited: false });
+    });
+    const tools = toolsOf({ crm: { fetcher: testFetcher() } });
+    const read = (target: Target) =>
+      tools.query.execute({ target, mode: 'list' }, { signal });
+    await read({ kind: 'snapshot', context: 'crm', name: 'customer' });
+    await read({ kind: 'dataset', context: 'crm', name: 'orders_wide' });
+    failing = true;
+    requests.length = 0;
+    for (const target of [
+      { kind: 'snapshot', context: 'crm', name: 'missing' },
+      { kind: 'dataset', context: 'crm', name: 'missing' },
+    ]) {
+      expect(result(await read(target)), target.kind).toMatchObject({
+        ok: false,
+        code: 'not_found',
+      });
+    }
+    expect(requests.map(request => request.url.replace(BASE_URL, ''))).toEqual([
+      '/wow/manifest',
+      '/wow/dataset',
+    ]);
+  });
+
   for (const { what, read } of DATASET_READS) {
     it(`refuses ${what} of a dataset the dataset list that was read does not hold`, async () => {
       const { sent } = serve();

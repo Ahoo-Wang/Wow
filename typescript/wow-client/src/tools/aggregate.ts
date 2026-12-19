@@ -75,6 +75,7 @@ import {
 } from './redact.js';
 import {
   formatClientError,
+  type ListedModel,
   isAccessAllowed,
   modelAccessSubject,
   rejectForbiddenArgs,
@@ -1019,6 +1020,7 @@ export function createWowAggregateTool(
       }
 
       let activeDescriptor: QueryModelDescriptor | undefined;
+      let listed: Pick<ListedModel, 'unchecked'> = {};
       try {
         const model = await registry.findModel(
           serviceName,
@@ -1027,6 +1029,7 @@ export function createWowAggregateTool(
           target.name,
           ctx.signal,
         );
+        listed = model;
         const descriptor = await registry.describe(
           serviceName,
           model,
@@ -1349,10 +1352,13 @@ export function createWowAggregateTool(
         );
         return withUncheckedWarning(payload, model);
       } catch (error) {
-        return toToolJsonValue(
-          enrichClientError(formatClientError(error, ctx.signal), {
-            descriptor: activeDescriptor,
-          }),
+        return withUncheckedWarning(
+          toToolJsonValue(
+            enrichClientError(formatClientError(error, ctx.signal), {
+              descriptor: activeDescriptor,
+            }),
+          ) as ToolJsonObject,
+          listed,
         );
       }
     },

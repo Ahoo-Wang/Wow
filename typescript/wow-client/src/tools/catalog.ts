@@ -46,6 +46,7 @@ import {
   buildDegradedItem,
   classifyCommand,
   formatClientError,
+  type ListedModel,
   isAccessAllowed,
   isCommandAllowed,
   isDegradableCatalogError,
@@ -655,6 +656,7 @@ export function buildWowCatalogProvider(
           ),
         ) as ToolJsonObject;
       }
+      let listed: Pick<ListedModel, 'unchecked'> = {};
       try {
         const model = await registry.findModel(
           resolved.name,
@@ -663,6 +665,7 @@ export function buildWowCatalogProvider(
           input.name,
           input.signal,
         );
+        listed = model;
         const descriptor = await registry.describe(
           resolved.name,
           model,
@@ -761,12 +764,18 @@ export function buildWowCatalogProvider(
             error,
             `${input.kind}:${input.context}.${input.name}`,
           );
-          return toToolJsonValue({
-            ...formatted,
-            degraded: [degradedItem],
-          }) as ToolJsonObject;
+          return withUncheckedWarning(
+            toToolJsonValue({
+              ...formatted,
+              degraded: [degradedItem],
+            }) as ToolJsonObject,
+            listed,
+          );
         }
-        return toToolJsonValue(formatted) as ToolJsonObject;
+        return withUncheckedWarning(
+          toToolJsonValue(formatted) as ToolJsonObject,
+          listed,
+        );
       }
     },
 

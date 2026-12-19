@@ -614,6 +614,7 @@ export function createWowQueryTool(
       }
       const clientOpts = registry.clientOptionsOf(serviceResolved.endpoint);
       let activeDescriptor: QueryModelDescriptor | undefined;
+      let listed: Pick<ListedModel, 'unchecked'> = {};
 
       try {
         // State and trace modes talk directly to StateClient / OwnStateClient.
@@ -651,6 +652,7 @@ export function createWowQueryTool(
             target.name,
             ctx.signal,
           );
+          listed = model;
           const type = { context: model.context, name: model.name };
           const confidential = await loadConfidentialPaths(
             registry,
@@ -824,6 +826,7 @@ export function createWowQueryTool(
           target.name,
           ctx.signal,
         );
+        listed = model;
         const descriptor = await registry.describe(
           serviceName,
           model,
@@ -1220,10 +1223,13 @@ export function createWowQueryTool(
         );
         return withUncheckedWarning(payload, model);
       } catch (error) {
-        return toToolJsonValue(
-          enrichClientError(formatClientError(error, ctx.signal), {
-            descriptor: activeDescriptor,
-          }),
+        return withUncheckedWarning(
+          toToolJsonValue(
+            enrichClientError(formatClientError(error, ctx.signal), {
+              descriptor: activeDescriptor,
+            }),
+          ) as ToolJsonObject,
+          listed,
         );
       }
     },
