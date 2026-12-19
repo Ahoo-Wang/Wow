@@ -107,6 +107,10 @@ class AliasedSubscriptionsTest {
 
         """.trimIndent() + "\n"
 
+        /** The fragment's line saying that the saga handler [function] derives the cart's OpenCart. */
+        private fun derived(function: String): String =
+            "\"name\" : \"$function\"\n      },\n      \"derives\" : [ \"shop.cart.OpenCart\" ]"
+
         /** What the processor reported with [prefix], one entry a report, its location dropped. */
         private fun reports(result: JvmCompilationResult, prefix: String): List<String> = result.messages.lines()
             .filter { it.startsWith(prefix) }
@@ -196,6 +200,7 @@ class AliasedSubscriptionsTest {
                     @OnEvent fun onCart(event: StateEvent<CartState>): Reopen = TODO()
                 }
                 """,
+                generates = listOf(derived("onCart")),
             ),
             Row(
                 "a saga handler returning a list of command requests through an alias",
@@ -207,6 +212,7 @@ class AliasedSubscriptionsTest {
                     @OnEvent fun onCart(event: StateEvent<CartState>): Reopens = emptyList()
                 }
                 """,
+                generates = listOf(derived("onCart")),
             ),
             Row(
                 "a receipt handler taking its receipt through an alias",
@@ -220,6 +226,7 @@ class AliasedSubscriptionsTest {
                     @OnRejected fun onRefused(rejected: Refused) = Unit
                 }
                 """,
+                generates = listOf("\"rejected\" : [ \"shop.cart.OpenCart\" ]"),
             ),
             Row(
                 "a schedule job taking its tick and context through aliases",
@@ -291,6 +298,130 @@ class AliasedSubscriptionsTest {
                 }
                 """,
                 errors = listOf("must take a me.ahoo.wow.api.schedule.ScheduleTick first, not nothing"),
+            ),
+            Row(
+                "a processor's dependency through an alias of a type that does not resolve is refused, not a crash",
+                """
+                typealias Svc = MissingService
+
+                @Projection
+                class CartTotals(private val svc: Svc) {
+                    @OnEvent fun onCart(event: StateEvent<CartState>) = Unit
+                }
+                """,
+                errors = listOf(
+                    "processor CartTotals's parameter svc is of MissingService, which does not resolve",
+                    "Unresolved reference 'MissingService'",
+                ),
+            ),
+            Row(
+                "a processor's dependency through an alias of a type argument that does not resolve is refused",
+                """
+                interface Repo<T>
+                typealias Carts = Repo<MissingView>
+
+                @Projection
+                class CartTotals(private val carts: Carts) {
+                    @OnEvent fun onCart(event: StateEvent<CartState>) = Unit
+                }
+                """,
+                errors = listOf(
+                    "parameter carts is of sample.shop.Repo<MissingView>, which does not resolve",
+                    "Unresolved reference 'MissingView'",
+                ),
+            ),
+            Row(
+                "a saga handler returning an alias of a request of a command that does not resolve is refused",
+                """
+                typealias Reopen = CommandRequest<MissingCommand>
+
+                @Saga
+                class Reopening {
+                    @OnEvent fun onCart(event: StateEvent<CartState>): Reopen = TODO()
+                }
+                """,
+                errors = listOf(
+                    "handler Reopening.onCart returns me.ahoo.wow.api.client.CommandRequest<MissingCommand>, which " +
+                        "does not resolve",
+                    "Unresolved reference 'MissingCommand'",
+                ),
+            ),
+            Row(
+                "a handler's context through an alias of a type that does not resolve is named as written",
+                """
+                typealias Context = MissingContext
+
+                @Projection
+                class CartTotals {
+                    @OnEvent fun onCart(event: StateEvent<CartState>, context: Context) = Unit
+                }
+                """,
+                errors = listOf(
+                    "handler CartTotals.onCart takes MissingContext: a @Projection handler takes",
+                    "Unresolved reference 'MissingContext'",
+                ),
+            ),
+            Row(
+                "a receipt handler's context through an alias of a type that does not resolve is named as written",
+                """
+                typealias Context = MissingContext
+
+                @Saga
+                class Reopening {
+                    @OnEvent fun onCart(event: StateEvent<CartState>): CommandRequest<OpenCart>? = null
+
+                    @OnRejected fun onRefused(rejected: CommandReceipt.Rejected<OpenCart>, context: Context) = Unit
+                }
+                """,
+                errors = listOf(
+                    "handler Reopening.onRefused takes MissingContext: an @OnRejected handler takes",
+                    "Unresolved reference 'MissingContext'",
+                ),
+            ),
+            Row(
+                "a job's context through an alias of a type that does not resolve is named as written",
+                """
+                typealias Context = MissingContext
+
+                @Saga
+                class Sweeping {
+                    @OnSchedule(name = "sweep", cron = "0 */5 * * * *")
+                    fun sweep(tick: ScheduleTick, context: Context): List<CommandRequest<OpenCart>> = emptyList()
+                }
+                """,
+                errors = listOf(
+                    "handler Sweeping.sweep takes MissingContext: a job's handler takes",
+                    "Unresolved reference 'MissingContext'",
+                ),
+            ),
+            Row(
+                "a saga handler returning a list of requests written through an alias derives their command",
+                """
+                typealias Reopen = CommandRequest<OpenCart>
+
+                @Saga
+                class Reopening {
+                    @OnEvent fun onCart(event: StateEvent<CartState>): List<Reopen> = emptyList()
+                }
+                """,
+                generates = listOf(derived("onCart")),
+            ),
+            Row(
+                "a receipt handler and a job returning their requests through an alias derive their command",
+                """
+                typealias Reopens = List<CommandRequest<OpenCart>>
+
+                @Saga
+                class Sweeping {
+                    @OnEvent fun onCart(event: StateEvent<CartState>): CommandRequest<OpenCart>? = null
+
+                    @OnRejected fun onRefused(rejected: CommandReceipt.Rejected<OpenCart>): Reopens = emptyList()
+
+                    @OnSchedule(name = "sweep", cron = "0 */5 * * * *")
+                    fun sweep(tick: ScheduleTick): Reopens = emptyList()
+                }
+                """,
+                generates = listOf(derived("onRefused"), derived("sweep")),
             ),
         )
     }

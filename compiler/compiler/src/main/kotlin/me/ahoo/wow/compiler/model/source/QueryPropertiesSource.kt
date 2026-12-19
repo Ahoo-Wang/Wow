@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.source
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.CodeGenerator
 import com.google.devtools.ksp.processing.Dependencies
@@ -36,6 +35,7 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.QueryBeans
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 import me.ahoo.wow.compiler.model.symbol.aliased
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.annotationSites
 import me.ahoo.wow.compiler.model.symbol.beanSetter
 import me.ahoo.wow.compiler.model.symbol.declarations
@@ -227,7 +227,7 @@ internal object QueryPropertiesSource {
         languageVersion: KotlinVersion,
     ) {
         // Its own properties and its supertypes', each of a file of its own.
-        (sequenceOf(owner) + owner.getAllSuperTypes().map { it.declaration })
+        (sequenceOf(owner) + owner.allSuperTypesExpanded().map { it.declaration })
             .mapNotNull { it.containingFile }.forEach(origins::add)
         val written = Written(
             owner,
@@ -453,7 +453,7 @@ internal object QueryPropertiesSource {
             return arguments.singleOrNull()?.type?.resolve()
         }
         val collection = qualified in COLLECTIONS ||
-            type.getAllSuperTypes().any { it.declaration.qualifiedName!!.asString() in COLLECTIONS }
+            type.allSuperTypesExpanded().any { it.declaration.qualifiedName!!.asString() in COLLECTIONS }
         if (!collection) return null
         return iteratedElement(type)
     }

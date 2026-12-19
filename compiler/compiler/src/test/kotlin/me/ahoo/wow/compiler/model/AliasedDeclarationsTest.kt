@@ -295,6 +295,17 @@ class AliasedDeclarationsTest {
                 generates = listOf("cart_id"),
             ),
             Row(
+                "a dependency through an alias of a type argument that does not resolve is refused, not a crash",
+                cart(
+                    decide = "fun onCommand(command: OpenCart, carts: Carts): CartOpened = CartOpened(command.id)",
+                    more = "interface Repo<T>\ntypealias Carts = Repo<MissingView>",
+                ),
+                errors = listOf(
+                    "onCommand's parameter carts is of sample.shop.Repo<MissingView>, which does not resolve",
+                    "Unresolved reference 'MissingView'",
+                ),
+            ),
+            Row(
                 "a command class taken through an alias",
                 cart(
                     decide = "fun onCommand(command: Open): CartOpened = CartOpened(command.id)",

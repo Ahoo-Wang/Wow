@@ -54,7 +54,9 @@ import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.commandClassesOf
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.dependencyName
+import me.ahoo.wow.compiler.model.symbol.doesNotResolve
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
@@ -343,7 +345,7 @@ internal class AggregateAnalyzer(
         if (parameters.first().hasAnnotation(DependencyName::class.java.name)) {
             problems += "$name's command parameter is annotated @DependencyName: only a dependency parameter takes one"
         }
-        val returnType = function.returnType?.resolveExpanded()
+        val returnType = function.declaredReturn()
         val open = EventYield.openEvent(returnType)
         open?.let { problems += EventYield.openProblem(name, it) }
         val returned = if (open == null) EventYield.of(returnType) else null
@@ -431,7 +433,7 @@ internal class AggregateAnalyzer(
             }
             return "this"
         }
-        if (type.isError) {
+        if (type.doesNotResolve()) {
             problems += "$where is of $rendered, which does not resolve"
             return null
         }

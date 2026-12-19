@@ -43,7 +43,9 @@ import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.dependencyName
+import me.ahoo.wow.compiler.model.symbol.doesNotResolve
 import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
@@ -51,6 +53,7 @@ import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
+import me.ahoo.wow.compiler.model.symbol.nameAsWritten
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
@@ -268,7 +271,7 @@ internal object SubscriptionResolver {
     private fun blockingPublishers(functions: List<KSFunctionDeclaration>, reactorTypes: Set<String>): List<String> =
         mutableListOf<String>().also { warnings ->
             functions.distinct().forEach {
-                blocking(it, it.returnType?.resolveExpanded()?.qualifiedName() in reactorTypes, warnings)
+                blocking(it, it.declaredReturn()?.qualifiedName() in reactorTypes, warnings)
             }
         }
 
@@ -527,7 +530,7 @@ internal object SubscriptionResolver {
         processor: KSClassDeclaration,
         className: String,
         problems: MutableList<String>,
-    ): List<Dependency> = constructorOf(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
+    ): List<Dependency> = constructorOf(processor)?.parameters.orEmpty().mapIndexedNotNull { index, parameter ->
         val type = parameter.type.resolveExpanded()
         val dependencyName = parameter.dependencyName(problems)
         if (dependencyName != null && dependencyName.isBlank()) {
@@ -536,6 +539,10 @@ internal object SubscriptionResolver {
                 "@DependencyName: it names the dependency"
         }
         val name = parameter.name?.asString() ?: "dependency$index"
+        if (type.doesNotResolve()) {
+            problems += "processor $className's parameter $name is of ${type.renderInFull()}, which does not resolve"
+            return@mapIndexedNotNull null
+        }
         Dependency(
             name,
             type.renderInFull(),
@@ -569,7 +576,7 @@ internal object SubscriptionResolver {
         problems += parameterProblems(where, parameters, kind)
         val first = parameters.firstOrNull()
         val context = parameters.getOrNull(1)
-        val returned = function.returnType?.resolveExpanded()
+        val returned = function.declaredReturn()
         val reactor = returned?.qualifiedName() in reactorTypes
         if (kind != null && returned != null) {
             returnProblem(kind, returned, reactor)?.let { problems += "$where $it" }
@@ -708,7 +715,7 @@ internal object SubscriptionResolver {
                     "events of a type, with the state after it",
             )
         }
-        val context = parameters.getOrNull(1)?.qualifiedName()
+        val context = parameters.getOrNull(1)?.nameAsWritten()
         if (context != null && kind != null && context !in kind.contexts) {
             add(
                 "$where takes $context: a ${kind.label} handler takes a ${kind.context.name}, or a context it " +

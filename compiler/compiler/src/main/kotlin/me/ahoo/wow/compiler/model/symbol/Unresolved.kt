@@ -18,6 +18,7 @@ import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
+import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeReference
 
 /**
@@ -70,3 +71,10 @@ private fun collect(reference: KSTypeReference, found: MutableSet<String>) {
     }
     type.arguments.forEach { argument -> argument.type?.let { collect(it, found) } }
 }
+
+/**
+ * Whether this type, or a type argument of it at any depth, does not resolve: a symbol that names such a type through a
+ * type alias validates (the alias resolves), so a reader that would name its class checks this first.
+ */
+internal fun KSType.doesNotResolve(): Boolean =
+    isError || arguments.any { argument -> argument.type?.resolve()?.doesNotResolve() == true }

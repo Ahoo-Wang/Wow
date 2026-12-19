@@ -27,10 +27,11 @@ import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
-import me.ahoo.wow.compiler.model.symbol.render
+import me.ahoo.wow.compiler.model.symbol.nameAsWritten
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.manifest.JobManifest
 import java.time.DateTimeException
@@ -95,7 +96,7 @@ internal object ScheduleJobResolver {
         val count = problems.size
         val name = function.handlerName(where, problems)
         problems += signatureProblems(where, function, kind)
-        val returned = function.returnType?.resolveExpanded()
+        val returned = function.declaredReturn()
         val reactor = returned?.declaration?.qualifiedName?.asString() in reactorTypes
         if (returned != null) {
             SubscriptionResolver.sagaReturnProblem(returned, reactor)?.let { problems += "$where $it" }
@@ -150,13 +151,10 @@ internal object ScheduleJobResolver {
                         "public or internal",
                 )
             }
-            val types = function.parameters.map { it.type.resolveExpanded() }
-            val parameters = types.map { it.declaration.qualifiedName?.asString() }
+            val parameters = function.parameters.map { it.type.resolveExpanded().nameAsWritten() }
             val first = parameters.firstOrNull()
             if (first != TICK) {
-                // A type that does not resolve has no qualified name: named as written.
-                val taken = types.firstOrNull()?.let { first ?: it.render() } ?: "nothing"
-                add("$where must take a $TICK first, not $taken: a job's handler receives its tick")
+                add("$where must take a $TICK first, not ${first ?: "nothing"}: a job's handler receives its tick")
             }
             val context = parameters.getOrNull(1)
             if (context != null && context !in SAGA_CONTEXTS) {

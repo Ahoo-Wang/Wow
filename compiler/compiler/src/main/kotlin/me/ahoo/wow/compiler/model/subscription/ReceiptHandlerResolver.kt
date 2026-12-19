@@ -23,10 +23,11 @@ import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.compiler.model.symbol.binaryName
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
-import me.ahoo.wow.compiler.model.symbol.render
+import me.ahoo.wow.compiler.model.symbol.nameAsWritten
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
@@ -96,9 +97,8 @@ internal object ReceiptHandlerResolver {
         val both = Receipt.entries.all { function.isHandler(it.annotation) }
         val label = if (both) BOTH_RECEIPTS else receipt.label
         val parameter = if (both) RECEIPT_NAME else receipt.parameterName
-        // A type that does not resolve has no qualified name: named as written.
-        problems += receiptParameterProblems(where, receipt, both, first?.let { it.qualifiedName() ?: it.render() })
-        val context = parameters.getOrNull(1)?.qualifiedName()
+        problems += receiptParameterProblems(where, receipt, both, first?.nameAsWritten())
+        val context = parameters.getOrNull(1)?.nameAsWritten()
         if (context != null && context !in SAGA_CONTEXTS) {
             problems += "$where takes $context: an $label handler takes a $SAGA_CONTEXT, or a context it extends, " +
                 "after the receipt, if anything"
@@ -106,7 +106,7 @@ internal object ReceiptHandlerResolver {
         if (parameters.size > 2) {
             problems += "$where takes ${parameters.size} parameters: an $label handler takes ($parameter[, SagaContext])"
         }
-        val returned = function.returnType?.resolveExpanded()
+        val returned = function.declaredReturn()
         val reactor = returned?.qualifiedName() in reactorTypes
         if (returned != null) {
             SubscriptionResolver.sagaReturnProblem(returned, reactor)?.let { problems += "$where $it" }
