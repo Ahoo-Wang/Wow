@@ -52,7 +52,8 @@ enum class EntryColumn(override val key: String) : MatrixKey {
     /**
      * The test DSL's `routeCall` in the case's tenant and scope: the request its handler sends is recorded by an
      * `answeringCommandClient` and admitted by the kernel's rule (`CallerAdmission.admit`), as the DSL's own
-     * aggregate specification admits one.
+     * aggregate specification admits one. A target its caller may not name is refused when the call is built, as the
+     * route refuses the request (#9864).
      */
     TEST_DSL_ROUTE_CALL("test-dsl-route-call"),
 
@@ -120,12 +121,17 @@ private fun nodeClient(case: EntryCase): EntryAnswer {
 @OptIn(ExperimentalWowApi::class)
 private fun routeCallOf(case: EntryCase): EntryAnswer {
     val commands = answeringCommandClient { it.committed(ref = cartModel.type.ref(case.sender.tenantId, CART)) }
-    val call = routeCall(
-        caller = case.sender,
-        target = case.target,
-        reserved = ReservedTargets.of(RESERVED),
-        commands = commands,
-    )
+    // A target the caller may not name is refused when the call is built, as a service route refuses it (#9864).
+    val call = try {
+        routeCall(
+            caller = case.sender,
+            target = case.target,
+            reserved = ReservedTargets.of(RESERVED),
+            commands = commands,
+        )
+    } catch (refused: WowProblemException) {
+        return EntryAnswer.Refused(refused.code, refused.message.orEmpty())
+    }
     runBlocking { call.commands.wait(CommandRequest.of(AddItem("apple"), CART)) }
     val sent = commands.calls.single()
     val sender = checkNotNull(sent.caller) { "routeCall sends as its caller" }

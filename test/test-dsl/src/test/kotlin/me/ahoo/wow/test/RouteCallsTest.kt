@@ -272,12 +272,15 @@ class RouteCallsTest {
             routeCall(caller = viewer, target = reservedTarget, reserved = reserved, queries = node)
                 .queries.assert().isSameAs(inTarget)
 
-            // Defaults: anonymous caller and no reserved targets.
+            // Defaults: anonymous caller and no reserved targets: another scope is refused, as a node refuses it (#9864).
             val anonCommands = answeringCommandClient { it.committed() }
-            val anonCall = routeCall(target = TargetScope.of(scope = Scope("bob")), commands = anonCommands)
+            assertThrows<WowProblemException> {
+                routeCall(target = TargetScope.of(scope = Scope("bob")), commands = anonCommands)
+            }.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            val anonCall = routeCall(commands = anonCommands)
             anonCall.caller.assert().isEqualTo(Caller.ANONYMOUS)
             anonCall.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
-            anonCall.scope.assert().isEqualTo(Scope("bob"))
+            anonCall.scope.assert().isEqualTo(Caller.ANONYMOUS.scope)
         }
 
     @Test
@@ -307,6 +310,45 @@ class RouteCallsTest {
             .queries.assert().isSameAs(answered)
         askedAs.assert().containsExactly(mary to shared, mary to null)
     }
+
+    @Test
+    fun `a route call is refused when built for a target its caller may not name (#9864)`() {
+        val elsewhere = TargetScope.of("other", Scope(ownerId = "bob"))
+        val commands = answeringCommandClient { it.committed(version = 1) }
+        // Built, the call would report the target's tenant and send there; a node refuses the request first.
+        val refused = assertThrows<WowProblemException> {
+            routeCall(caller = mary, target = elsewhere, commands = commands)
+        }
+        refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        refused.status.assert().isEqualTo(403)
+        commands.calls.assert().isEmpty()
+    }
+
+    @Test
+    fun `a caller that may name its target is admitted, its commands, tenant and scope in the target (#9864)`(): Unit =
+        runBlocking {
+            val elsewhere = TargetScope.of("other", Scope(ownerId = "bob"))
+            val shared = TargetScope.of(scope = Scope("(shared)"))
+            val admitted = listOf(
+                routeCall(
+                    caller = ops,
+                    target = elsewhere,
+                    commands = answeringCommandClient { it.committed(ref = stock.ref("other", "sku")) },
+                ),
+                routeCall(
+                    caller = mary,
+                    target = shared,
+                    reserved = ReservedTargets.of(shared),
+                    commands = answeringCommandClient { it.committed(ref = stock.ref("t1", "sku")) },
+                ),
+            )
+            admitted.zip(listOf(elsewhere, shared)).forEach { (call, target) ->
+                call.tenantId.assert().isEqualTo(target.tenantId ?: call.caller.tenantId)
+                call.scope.assert().isEqualTo(target.scope)
+                call.commands.wait(CommandRequest.of(Reserve("sku"), "sku")).status.assert()
+                    .isEqualTo(CommandResult.Status.SUCCEEDED)
+            }
+        }
 
     @Test
     fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =
