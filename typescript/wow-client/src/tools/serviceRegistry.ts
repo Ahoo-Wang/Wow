@@ -108,6 +108,47 @@ export interface ListedModel {
   readonly name: string;
   /** The dataset's entry in the service's dataset list. */
   readonly entry?: DatasetEntry;
+  /** Why the names were not held to a list: its read failed. */
+  readonly unchecked?: UncheckedLookup;
+}
+
+/** A Manifest or dataset list read that failed, so a model's names went unchecked. */
+export interface UncheckedLookup {
+  readonly source: 'manifest' | 'dataset list';
+  /** The failed read's tool error code. */
+  readonly code: string;
+  /** Its HTTP status, when it has one. */
+  readonly status?: number;
+}
+
+/**
+ * The statuses of a Manifest or dataset list read that say the list is not
+ * there or not for this caller, which a later read would answer alike.
+ */
+const LASTING_LOOKUP_REFUSALS: ReadonlySet<number> = new Set([
+  401, 403, 404, 501,
+]);
+
+/** `answer` with the warning of a model whose names went unchecked, if they did. */
+export function withUncheckedWarning(
+  answer: ToolJsonObject,
+  model: Pick<ListedModel, 'unchecked'>,
+): ToolJsonObject {
+  if (model.unchecked === undefined) return answer;
+  const warnings = Array.isArray(answer.warnings) ? answer.warnings : [];
+  return {
+    ...answer,
+    warnings: [...warnings, uncheckedWarning(model.unchecked)],
+  };
+}
+
+/** The warning a read whose model's names went unchecked carries. */
+function uncheckedWarning(unchecked: UncheckedLookup): string {
+  const answer =
+    unchecked.status === undefined
+      ? unchecked.code
+      : `${unchecked.code} (HTTP ${unchecked.status})`;
+  return `The model's names were not checked against the service's ${unchecked.source}: reading it failed with ${answer}. They were sent as given, and the service decided.`;
 }
 
 interface DescriptorCacheEntry {
@@ -643,6 +684,10 @@ export class ServiceRegistry {
   private readonly services: ReadonlyMap<string, WowServiceEndpoint>;
   /** The services whose Manifest the host injected, which is never read again. */
   private readonly injected = new Set<string>();
+  /** The services whose Manifest read was refused for good, and why. */
+  private readonly unreadManifests = new Map<string, UncheckedLookup>();
+  /** The services whose dataset list read was refused for good, and why. */
+  private readonly unreadDatasetLists = new Map<string, UncheckedLookup>();
 
   constructor(
     services: Readonly<Record<string, WowServiceEndpoint>>,
@@ -829,14 +874,21 @@ export class ServiceRegistry {
    * aggregate held to the service's Manifest (injected, cached, or fetched
    * when its fetch is allowed), a dataset to its dataset list. A cached
    * Manifest the service fetched, or a cached dataset list, is read again
-   * once before a name it does not hold is refused. A name neither holds is
-   * refused, and a lookup that fails refuses too: nothing is sent for a
-   * model that was not found. Only when the host injected no Manifest and
-   * turned its fetch off are an aggregate's names taken as given, each sent
-   * as one encoded path segment, and the service decides.
+   * once before a name it does not hold is refused: nothing is sent for a
+   * model a list that was read does not hold.
    *
-   * @throws an error {@link formatClientError} reports as `not_found` when
-   *   the service does not list the model, or the lookup's own error
+   * Where there is no list to hold the names to, they are taken as given,
+   * each sent as one encoded path segment of this service's routes, and the
+   * service decides: an aggregate when the host injected no Manifest and
+   * turned its fetch off, or when the Manifest cannot be read; a dataset
+   * when its list cannot be read. A model taken so after a failed read says
+   * so ({@link ListedModel.unchecked}). A read answered 401, 403, 404 or 501
+   * (not there, or not for this caller) is not tried again for the
+   * registry's life; a failure that may pass (the network, a timeout, another
+   * 5xx) is tried again on the next call. A cancelled read rejects.
+   *
+   * @throws an error {@link formatClientError} reports as `not_found` when a
+   *   list that was read does not hold the model
    */
   async findModel(
     serviceName: string,
@@ -846,24 +898,37 @@ export class ServiceRegistry {
     signal?: AbortSignal,
   ): Promise<ListedModel> {
     const normalizedName = normalizeModelName(context, name);
+    const given = { kind, context, name: normalizedName };
     if (kind === 'dataset') {
-      const entry = await this.findDataset(
+      const found = await this.findDataset(
         serviceName,
         context,
         normalizedName,
         signal,
       );
-      return { kind, context: entry.context, name: entry.dataset, entry };
+      return 'unchecked' in found
+        ? { ...given, unchecked: found.unchecked }
+        : {
+            kind,
+            context: found.entry.context,
+            name: found.entry.dataset,
+            entry: found.entry,
+          };
     }
     const cached = this.manifests.get(serviceName);
-    let manifest =
-      cached ??
-      (this.canFetchManifest(serviceName)
-        ? await this.getManifest(serviceName, signal)
-        : undefined);
-    if (manifest === undefined) {
-      return { kind, context, name: normalizedName };
+    let manifest = cached;
+    if (manifest === undefined && this.canFetchManifest(serviceName)) {
+      const read = await this.readList(
+        this.unreadManifests,
+        serviceName,
+        'manifest',
+        () => this.getManifest(serviceName, signal),
+        signal,
+      );
+      if ('unchecked' in read) return { ...given, unchecked: read.unchecked };
+      manifest = read.list;
     }
+    if (manifest === undefined) return given;
     let listed = listedAggregate(manifest, context, normalizedName);
     if (
       listed === undefined &&
@@ -871,8 +936,17 @@ export class ServiceRegistry {
       !this.injected.has(serviceName) &&
       this.canFetchManifest(serviceName)
     ) {
-      manifest = await this.fetchManifestAgain(serviceName, signal);
-      listed = listedAggregate(manifest, context, normalizedName);
+      const again = await this.readList(
+        new Map(),
+        serviceName,
+        'manifest',
+        () => this.fetchManifestAgain(serviceName, signal),
+        signal,
+      );
+      if ('list' in again) {
+        manifest = again.list;
+        listed = listedAggregate(manifest, context, normalizedName);
+      }
     }
     if (listed === undefined) {
       throw buildMissingModelError(
@@ -889,6 +963,38 @@ export class ServiceRegistry {
       );
     }
     return { kind, ...listed };
+  }
+
+  /**
+   * Reads a service's Manifest or dataset list with `read`, or says why it
+   * cannot be had: a refusal remembered in `unread`, or this read's failure,
+   * remembered there when it says the list is not there or not for this
+   * caller. A cancelled read rejects.
+   */
+  private async readList<T>(
+    unread: Map<string, UncheckedLookup>,
+    serviceName: string,
+    source: UncheckedLookup['source'],
+    read: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<{ readonly list: T } | { readonly unchecked: UncheckedLookup }> {
+    const remembered = unread.get(serviceName);
+    if (remembered !== undefined) return { unchecked: remembered };
+    try {
+      return { list: await read() };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const status = httpStatusOf(error);
+      const unchecked: UncheckedLookup = {
+        source,
+        code: formatClientError(error).code,
+        ...(status === undefined ? {} : { status }),
+      };
+      if (status !== undefined && LASTING_LOOKUP_REFUSALS.has(status)) {
+        unread.set(serviceName, unchecked);
+      }
+      return { unchecked };
+    }
   }
 
   /** Reads the Manifest of `serviceName` again, a fetched one gone stale. */
@@ -909,12 +1015,23 @@ export class ServiceRegistry {
     context: string,
     dataset: string,
     signal?: AbortSignal,
-  ): Promise<DatasetEntry> {
+  ): Promise<
+    { readonly entry: DatasetEntry } | { readonly unchecked: UncheckedLookup }
+  > {
     const named = (entry: DatasetEntry): boolean =>
       entry.context === context && entry.dataset === dataset;
-    const cached = this.datasetLists.get(serviceName)?.datasets.find(named);
-    if (cached !== undefined) return cached;
-    const datasets = await this.listDatasets(serviceName, { signal });
+    const cachedList = this.datasetLists.get(serviceName)?.datasets;
+    const cached = cachedList?.find(named);
+    if (cached !== undefined) return { entry: cached };
+    const read = await this.readList(
+      cachedList === undefined ? this.unreadDatasetLists : new Map(),
+      serviceName,
+      'dataset list',
+      () => this.listDatasets(serviceName, { signal }),
+      signal,
+    );
+    if ('unchecked' in read && cachedList === undefined) return read;
+    const datasets = 'list' in read ? read.list : (cachedList ?? []);
     const found = datasets.find(named);
     if (found === undefined) {
       throw buildMissingModelError(
@@ -928,7 +1045,7 @@ export class ServiceRegistry {
         })),
       );
     }
-    return found;
+    return { entry: found };
   }
 
   /** Creates a query model client for a model the service lists, a dataset's on its listed path. */

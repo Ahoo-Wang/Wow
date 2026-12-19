@@ -75,6 +75,7 @@ import {
   rejectForbiddenArgs,
   type ServiceRegistry,
   toolError,
+  withUncheckedWarning,
 } from './serviceRegistry.js';
 import type {
   WowCatalogAccessSubject,
@@ -675,11 +676,14 @@ export function createWowQueryTool(
               snapshot === undefined
                 ? null
                 : redactToolValue(toToolJsonValue(snapshot), confidential);
-            return fitSinglePayload(
-              { service: serviceName, target, mode: queryMode },
-              redacted,
-              maxBytes,
-              containsRedactedMarker(redacted, REDACTED_VALUE),
+            return withUncheckedWarning(
+              fitSinglePayload(
+                { service: serviceName, target, mode: queryMode },
+                redacted,
+                maxBytes,
+                containsRedactedMarker(redacted, REDACTED_VALUE),
+              ),
+              model,
             );
           }
 
@@ -720,11 +724,14 @@ export function createWowQueryTool(
               snapshot === undefined
                 ? null
                 : redactToolValue(toToolJsonValue(snapshot), confidential);
-            return fitSinglePayload(
-              { service: serviceName, target, mode: queryMode },
-              redacted,
-              maxBytes,
-              containsRedactedMarker(redacted, REDACTED_VALUE),
+            return withUncheckedWarning(
+              fitSinglePayload(
+                { service: serviceName, target, mode: queryMode },
+                redacted,
+                maxBytes,
+                containsRedactedMarker(redacted, REDACTED_VALUE),
+              ),
+              model,
             );
           }
 
@@ -791,7 +798,7 @@ export function createWowQueryTool(
             },
             maxBytes,
           );
-          return payload;
+          return withUncheckedWarning(payload, model);
         }
 
         // Model query modes: single, list, paged, count, cursor, events.
@@ -986,14 +993,17 @@ export function createWowQueryTool(
             },
             requestOptions,
           );
-          return {
-            ok: true,
-            service: serviceName,
-            target,
-            mode: queryMode,
-            data: toToolJsonValue(countRes),
-            outputTruncated: false,
-          };
+          return withUncheckedWarning(
+            {
+              ok: true,
+              service: serviceName,
+              target,
+              mode: queryMode,
+              data: toToolJsonValue(countRes),
+              outputTruncated: false,
+            },
+            model,
+          );
         }
 
         if (queryMode === 'single') {
@@ -1009,11 +1019,14 @@ export function createWowQueryTool(
             record === undefined
               ? null
               : redactToolValue(toToolJsonValue(record), confidential);
-          return fitSinglePayload(
-            { service: serviceName, target, mode: queryMode },
-            redacted,
-            maxBytes,
-            containsRedactedMarker(redacted, REDACTED_VALUE),
+          return withUncheckedWarning(
+            fitSinglePayload(
+              { service: serviceName, target, mode: queryMode },
+              redacted,
+              maxBytes,
+              containsRedactedMarker(redacted, REDACTED_VALUE),
+            ),
+            model,
           );
         }
 
@@ -1090,7 +1103,7 @@ export function createWowQueryTool(
             },
             maxBytes,
           );
-          return payload;
+          return withUncheckedWarning(payload, model);
         }
 
         if (queryMode === 'cursor') {
@@ -1157,7 +1170,7 @@ export function createWowQueryTool(
             },
             maxBytes,
           );
-          return payload;
+          return withUncheckedWarning(payload, model);
         }
 
         // mode === 'list' or mode === 'events'
@@ -1205,7 +1218,7 @@ export function createWowQueryTool(
           },
           maxBytes,
         );
-        return payload;
+        return withUncheckedWarning(payload, model);
       } catch (error) {
         return toToolJsonValue(
           enrichClientError(formatClientError(error, ctx.signal), {

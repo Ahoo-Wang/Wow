@@ -57,6 +57,7 @@ import {
   type ServiceRegistry,
   summarizeDescriptor,
   toolError,
+  withUncheckedWarning,
 } from './serviceRegistry.js';
 import type {
   WowCatalogAccessSubject,
@@ -655,11 +656,16 @@ export function buildWowCatalogProvider(
         ) as ToolJsonObject;
       }
       try {
-        const descriptor = await registry.getDescriptor(
+        const model = await registry.findModel(
           resolved.name,
           input.kind,
           input.context,
           input.name,
+          input.signal,
+        );
+        const descriptor = await registry.describe(
+          resolved.name,
+          model,
           input.signal,
         );
         const summary = summarizeDescriptor(descriptor);
@@ -738,7 +744,7 @@ export function buildWowCatalogProvider(
           }),
           maxBytes,
         );
-        return payload;
+        return withUncheckedWarning(payload, model);
       } catch (error) {
         if (input.signal?.aborted) {
           return toToolJsonValue(

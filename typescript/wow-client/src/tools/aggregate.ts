@@ -80,6 +80,7 @@ import {
   rejectForbiddenArgs,
   type ServiceRegistry,
   toolError,
+  withUncheckedWarning,
 } from './serviceRegistry.js';
 import type {
   WowCatalogAccessSubject,
@@ -1346,7 +1347,7 @@ export function createWowAggregateTool(
           },
           maxBytes,
         );
-        return payload;
+        return withUncheckedWarning(payload, model);
       } catch (error) {
         return toToolJsonValue(
           enrichClientError(formatClientError(error, ctx.signal), {
