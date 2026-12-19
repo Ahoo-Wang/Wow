@@ -113,7 +113,7 @@ internal class CommandBodies(mapper: JsonMapper, private val unknownNullIsAbsent
         causesOf(this).any { it is StreamReadException && it !is InputCoercionException }
 
     private fun readerOf(type: Class<*>): ObjectReader =
-        readers.computeIfAbsent(type) {
+        readers[type] ?: readers.computeIfAbsent(type) {
             val reader = failures.requestReader.forType(it).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             if (unknownNullIsAbsent) reader.withHandler(UnknownNullIsAbsent) else reader
         }

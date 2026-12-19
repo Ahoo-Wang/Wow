@@ -17,12 +17,16 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What the host configures of the public routes (and the `wow.http.*` properties of the host).
@@ -204,7 +208,17 @@ internal object HttpJson {
     /** Request-body reader and failure diagnostics keeping Jackson's default 1,000-digit limit. */
     val failures: JsonReadFailures = JsonReadFailures(mapper)
 
-    fun write(value: Any): ByteArray = mapper.writeValueAsBytes(value)
+    private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
+    private val commandResultWriter: ObjectWriter = mapper.writerFor(CommandResult::class.java)
 
-    fun writeString(value: Any): String = mapper.writeValueAsString(value)
+    private fun writerFor(type: Class<*>): ObjectWriter =
+        writers[type] ?: writers.computeIfAbsent(type) { mapper.writerFor(it) }
+
+    fun write(value: Any): ByteArray = writerFor(value.javaClass).writeValueAsBytes(value)
+
+    fun writeString(value: Any): String = writerFor(value.javaClass).writeValueAsString(value)
+
+    fun writeCommandResult(result: CommandResult, out: OutputStream) {
+        commandResultWriter.writeValue(out, result)
+    }
 }

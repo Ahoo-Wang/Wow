@@ -122,6 +122,8 @@ internal class SchemaIntrospector(
     private val classLoader: ClassLoader,
     private val schemaOverrides: Map<String, String> = emptyMap(),
     private val models: WrittenModels,
+    /** Told what the build could not check and so did not refuse: a state's class no snapshot probe round-trips. */
+    private val warn: (String) -> Unit = {},
 ) {
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
@@ -370,9 +372,10 @@ internal class SchemaIntrospector(
         val unwritten = UnwrittenReads.problems(fragment, types, models)
         check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
         // A state's member a sourcing function can assign that Wow's JSON does not write and read back (#9181).
-        val unheld = UnheldStateMembers.problems(fragment, types, models)
+        val unheld = UnheldStateMembers.problems(fragment, types, models, warn)
         check(unheld.isEmpty()) { UnheldStateMembers.problem(unheld) }
-        // An event's member given at construction or assigned after it that Wow's JSON neither writes nor reads (#9188).
+        // An event's member given at construction or assigned after it that Wow's JSON does not write and read back
+        // (#9188, #9839).
         val unheldEvents = UnheldEventMembers.problems(fragment, types, models)
         check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides)

@@ -124,6 +124,7 @@ The members a host uses most; the full signature is in the [API report](https://
 | Member | Role |
 |---|---|
 | `list(definitionId)` | The system views declared in code first, then what the store holds. An id in the reserved namespace is dropped and reported: only a definition declares a system view. When the store fails, `failed` says why, and the declared system views are still in `items` |
+| `instance(id, options?)` | One saved view's summary as a rename, a delete, a change of audience or an add to a board reads it: an open view's baseline, else what the last list read, else the store — a code-declared view as its definition declares it. It opens nothing and runs no query; a read that fails rejects with the store's error, and an id nobody holds is `NOT_FOUND`. `view_manage` reads the view it shows in its confirmation this way |
 | `open(instanceId, options?)` | Opens a saved view, or a view declared in code without touching the store. `options.scopeFilter` is admitted with the config, in force from the first query |
 | `create(definitionId, input)` | An unsaved view, carrying a complete config (from `defaultRecordConfig` and its kin), executed at once. It writes nothing to the store, unlike the store's `create`: the first `save` creates the stored view, and asks for permission then |
 | `save(runtime)`, `saveAs(runtime, input)` | The first save creates, later saves overwrite; both need a draft without errors. `saveAs` with `scope: 'system'` makes a stored system view, which needs `editSystem` |
@@ -146,6 +147,7 @@ export declare class ViewEngine {
   delete(id: string): Promise<void>;
   dispose(): void;
   readonly environment: RuntimeEnvironment;
+  instance(id: string, options?: ReadOptions): Promise<ViewInstanceSummary>;
   readonly kinds: FieldKindRegistry;
   readonly limits: RuntimeLimits;
   list(definitionId: string, options?: ReadOptions): Promise<ViewListing>;

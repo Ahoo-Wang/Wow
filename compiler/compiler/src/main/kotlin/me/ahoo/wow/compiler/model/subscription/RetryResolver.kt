@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.subscription
 
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -24,8 +23,10 @@ import me.ahoo.wow.api.annotation.Retry
 import me.ahoo.wow.compiler.model.KotlinNames
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
+import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.manifest.RetryManifest
 import kotlin.time.Duration
 
@@ -121,7 +122,7 @@ internal object RetryResolver {
      * overridden function's. An interface it implements carries none: its `@Retry` is one of [problems].
      */
     fun inherited(processor: KSClassDeclaration, where: String, problems: MutableList<String>): RetryBinding? {
-        processor.getAllSuperTypes().map { it.declaration }.filterIsInstance<KSClassDeclaration>()
+        processor.allSuperTypesExpanded().map { it.declaration }.filterIsInstance<KSClassDeclaration>()
             .filter { it.classKind == ClassKind.INTERFACE && it.carriesRetry() }.forEach {
                 problems += "$where implements ${it.qualifiedName?.asString()}, which is annotated @Retry: a " +
                     "processor's budget is its class's or a superclass's, not an interface's"
@@ -132,7 +133,7 @@ internal object RetryResolver {
     }
 
     private fun KSClassDeclaration.superclass(): KSClassDeclaration? = superTypes
-        .map { it.resolve().declaration }
+        .map { it.resolveExpanded().declaration }
         .filterIsInstance<KSClassDeclaration>()
         .firstOrNull { it.classKind == ClassKind.CLASS }
 

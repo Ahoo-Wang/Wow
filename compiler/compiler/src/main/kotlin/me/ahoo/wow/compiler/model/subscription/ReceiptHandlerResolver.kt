@@ -23,9 +23,11 @@ import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.compiler.model.symbol.binaryName
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
 /**
@@ -88,7 +90,7 @@ internal object ReceiptHandlerResolver {
             problems += "$where is protected: the generated subscription calls it from outside the class, so it is " +
                 "public or internal"
         }
-        val parameters = function.parameters.map { it.type.resolve() }
+        val parameters = function.parameters.map { it.type.resolveExpanded() }
         val first = parameters.firstOrNull()
         // A handler of both receipts is bound on both paths: each describes it alike, so a problem is reported once.
         val both = Receipt.entries.all { function.isHandler(it.annotation) }
@@ -103,7 +105,7 @@ internal object ReceiptHandlerResolver {
         if (parameters.size > 2) {
             problems += "$where takes ${parameters.size} parameters: an $label handler takes ($parameter[, SagaContext])"
         }
-        val returned = function.returnType?.resolve()
+        val returned = function.declaredReturn()
         val reactor = returned?.qualifiedName() in reactorTypes
         if (returned != null) {
             SubscriptionResolver.sagaReturnProblem(returned, reactor)?.let { problems += "$where $it" }

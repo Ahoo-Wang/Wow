@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.subscription
 
-import com.google.devtools.ksp.getConstructors
 import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.isInternal
 import com.google.devtools.ksp.isPrivate
@@ -43,16 +42,20 @@ import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.handlerName
+import me.ahoo.wow.compiler.model.symbol.innerReason
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
+import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.suppresses
 import me.ahoo.wow.compiler.model.symbol.unreachableReason
@@ -194,6 +197,15 @@ internal object SubscriptionResolver {
             .toList()
         val allHandlerFunctions = (functions + receiptFunctions.values.flatten() + jobFunctions).distinct()
         problems += processorHandlerProblems(processor, className, name, kind, functions, jobFunctions, receiptFunctions, allHandlerFunctions)
+        // The subscriptions are generated in the processor's package: a Java handler of another, a superclass's, that
+        // Java scopes to its package is out of their reach (#9847).
+        val generatedPackage = processor.packageName.asString()
+        allHandlerFunctions.forEach { function ->
+            function.javaPackageReason(generatedPackage)?.let { reason ->
+                problems += "handler $className.${function.simpleName.asString()} $reason: the generated " +
+                    "subscriptions, in package $generatedPackage, call it, so it is public"
+            }
+        }
         val jobs = ScheduleJobResolver.handlers(jobFunctions, className, name, kind?.name, reactorTypes, problems)
         val eventHandlers =
             resolveEventHandlers(className, name, kind, processorRetry, functions, allHandlerFunctions, reactorTypes, events, problems)
@@ -222,7 +234,7 @@ internal object SubscriptionResolver {
             rejections = rejections,
             commits = commits,
             internal = processor.isModuleInternal() ||
-                (!isObject && constructorOf(processor)?.isInternal() == true) ||
+                (!isObject && ProcessorConstructors.of(processor)?.isInternal() == true) ||
                 dependencies.any { it.internal },
         )
     }
@@ -267,7 +279,7 @@ internal object SubscriptionResolver {
     private fun blockingPublishers(functions: List<KSFunctionDeclaration>, reactorTypes: Set<String>): List<String> =
         mutableListOf<String>().also { warnings ->
             functions.distinct().forEach {
-                blocking(it, it.returnType?.resolve()?.qualifiedName() in reactorTypes, warnings)
+                blocking(it, it.declaredReturn()?.qualifiedName() in reactorTypes, warnings)
             }
         }
 
@@ -499,10 +511,17 @@ internal object SubscriptionResolver {
             processor.unreachableReason()?.let { reason ->
                 add("processor $className $reason: the generated subscriptions construct it")
             }
+            processor.innerReason()?.let { reason ->
+                add(
+                    "processor $className $reason: the generated subscriptions construct it with no instance of the " +
+                        "class around it, so it is a top-level or nested (static) class",
+                )
+            }
             if (processor.typeParameters.isNotEmpty()) {
                 add("processor $className has type parameters: the generated subscriptions construct it")
             }
-            val constructor = if (isObject) null else constructorOf(processor)
+            val constructor = if (isObject) null else ProcessorConstructors.of(processor)
+            if (!isObject) ProcessorConstructors.problem(processor, className)?.let(::add)
             if (constructor != null) {
                 if (constructor.isPrivate()) {
                     add("processor $className's constructor is private: the generated subscriptions construct it")
@@ -515,9 +534,6 @@ internal object SubscriptionResolver {
             }
         }
 
-    private fun constructorOf(processor: KSClassDeclaration): KSFunctionDeclaration? =
-        processor.primaryConstructor ?: processor.getConstructors().firstOrNull()
-
     /**
      * The constructor parameters of [processor], each a domain service the host's `Dependencies` gives by its type
      * and, when the parameter has a `@DependencyName`, by that name.
@@ -526,8 +542,8 @@ internal object SubscriptionResolver {
         processor: KSClassDeclaration,
         className: String,
         problems: MutableList<String>,
-    ): List<Dependency> = constructorOf(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
-        val type = parameter.type.resolve()
+    ): List<Dependency> = ProcessorConstructors.of(processor)?.parameters.orEmpty().mapIndexed { index, parameter ->
+        val type = parameter.type.resolveExpanded()
         val dependencyName = parameter.dependencyName(problems)
         if (dependencyName != null && dependencyName.isBlank()) {
             // A constructor's parameter always has a name.
@@ -564,11 +580,11 @@ internal object SubscriptionResolver {
             problems += "$where is protected: the generated subscription calls it from outside the class, so it is " +
                 "public or internal"
         }
-        val parameters = function.parameters.map { it.type.resolve() }
+        val parameters = function.parameters.map { it.type.resolveExpanded() }
         problems += parameterProblems(where, parameters, kind)
         val first = parameters.firstOrNull()
         val context = parameters.getOrNull(1)
-        val returned = function.returnType?.resolve()
+        val returned = function.declaredReturn()
         val reactor = returned?.qualifiedName() in reactorTypes
         if (kind != null && returned != null) {
             returnProblem(kind, returned, reactor)?.let { problems += "$where $it" }

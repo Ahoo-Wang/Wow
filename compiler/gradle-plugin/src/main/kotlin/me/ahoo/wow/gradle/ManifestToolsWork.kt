@@ -44,8 +44,9 @@ internal object ManifestToolsWork {
     }
 
     /**
-     * What the tools tell of a peer contract they read leniently (a value of a newer Wow left out), as a JDK type the
-     * worker's class loader shares: each a warning of the build's log, under [action]'s name.
+     * What the tools tell of a peer contract they read leniently (a value of a newer Wow left out), or of a state's
+     * class they could not probe, as a JDK type the worker's class loader shares: each a warning of the build's log,
+     * under [action]'s name.
      */
     private fun warnings(action: Class<*>): Consumer<String> {
         val logger = Logging.getLogger(action)
@@ -84,6 +85,7 @@ internal object ManifestToolsWork {
                 parameters.fragment.get().asFile,
                 parameters.output.get().asFile,
                 parameters.schemaOverrides.get(),
+                warnings(javaClass),
             )
         }
     }

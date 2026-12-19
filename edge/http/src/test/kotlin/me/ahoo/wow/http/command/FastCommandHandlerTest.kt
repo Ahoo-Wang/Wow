@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.http.command
 
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import io.netty.buffer.Unpooled
 import io.netty.handler.codec.http.DefaultHttpHeaders
 import io.netty.handler.codec.http.HttpHeaderNames
@@ -1313,6 +1316,111 @@ class FastCommandHandlerEdgeCasesTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun `direct ByteBuf response releases buffer on serialization failure, fatal error, and sendObject failure`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val allocated = mutableListOf<io.netty.buffer.ByteBuf>()
+            val trackingAlloc = object : io.netty.buffer.ByteBufAllocator by io.netty.buffer.UnpooledByteBufAllocator.DEFAULT {
+                override fun buffer(initialCapacity: Int): io.netty.buffer.ByteBuf =
+                    io.netty.buffer.UnpooledByteBufAllocator.DEFAULT.buffer(initialCapacity).also { allocated += it }
+            }
+            val nextResult = AtomicReference<me.ahoo.wow.api.result.CommandResult>()
+            val gateway = mockk<me.ahoo.wow.runtime.admission.CommandGateway>(relaxed = true) {
+                coEvery { execute(any()) } answers { nextResult.get() }
+                every { defaultWaitTimeout(any()) } returns 5_000.milliseconds
+            }
+            val fast = FastCommandHandler(cartManifest(), gateway, scope = scope)
+            val headers = DefaultHttpHeaders().set(HttpHeaderNames.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+
+            nextResult.set(okCommandResult(UnserializablePayload()))
+            val (res1, statuses1) = trackingHttpResponse(trackingAlloc)
+            fast.handle(fakeHttpServerRequest(HttpMethod.POST, "/shop/cart/open-cart", headers), res1).block()
+            statuses1.assert().containsExactly(500)
+            allocated.all { it.refCnt() == 0 }.assert().isTrue()
+
+            nextResult.set(okCommandResult(FatalPayload()))
+            val (res2, _) = trackingHttpResponse(trackingAlloc)
+            val fatalCaught = runCatching {
+                fast.handle(fakeHttpServerRequest(HttpMethod.POST, "/shop/cart/open-cart", headers), res2).block()
+            }.exceptionOrNull()
+            generateSequence(fatalCaught) { it.cause }.any { it is AssertionError }.assert().isTrue()
+            allocated.all { it.refCnt() == 0 }.assert().isTrue()
+
+            nextResult.set(okCommandResult("ok"))
+            val (res3, _) = trackingHttpResponse(trackingAlloc, throwOnSend = IllegalStateException("send boom"))
+            val sendCaught = runCatching {
+                fast.handle(fakeHttpServerRequest(HttpMethod.POST, "/shop/cart/open-cart", headers), res3).block()
+            }.exceptionOrNull()
+            generateSequence(sendCaught) { it.cause }.any { it.message == "send boom" }.assert().isTrue()
+            allocated.all { it.refCnt() == 0 }.assert().isTrue()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private class UnserializablePayload {
+        @Suppress("unused")
+        val boom: String get() = throw IllegalStateException("cannot serialize")
+    }
+
+    private class FatalPayload {
+        @Suppress("unused")
+        val boom: String get() = throw AssertionError("fatal serialize")
+    }
+
+    private fun okCommandResult(value: Any) = me.ahoo.wow.api.result.CommandResult(
+        commandId = "cmd-1",
+        requestId = "req-1",
+        correlationId = "corr-1",
+        ref = me.ahoo.wow.api.aggregate.AggregateType("shop", "cart").ref("t", "c-1"),
+        hop = me.ahoo.wow.api.result.Hop.committed("shop"),
+        function = me.ahoo.wow.api.result.FunctionInfo(
+            me.ahoo.wow.api.result.FunctionKind.COMMAND,
+            "shop",
+            "cart",
+            "OpenCart",
+        ),
+        status = me.ahoo.wow.api.result.CommandResult.Status.SUCCEEDED,
+        signalTime = 0L,
+        version = 1,
+        results = mapOf("v" to value),
+    )
+
+    private fun trackingHttpResponse(
+        alloc: io.netty.buffer.ByteBufAllocator,
+        throwOnSend: Throwable? = null,
+    ): Pair<HttpServerResponse, MutableList<Int>> {
+        val headers = DefaultHttpHeaders()
+        val statuses = mutableListOf<Int>()
+        lateinit var proxy: HttpServerResponse
+        proxy = Proxy.newProxyInstance(
+            HttpServerResponse::class.java.classLoader,
+            arrayOf(HttpServerResponse::class.java),
+        ) { _, m, args ->
+            when (m.name) {
+                "alloc" -> alloc
+                "status" -> {
+                    statuses += (args[0] as io.netty.handler.codec.http.HttpResponseStatus).code()
+                    proxy
+                }
+                "responseHeaders" -> headers
+                "sendObject" -> {
+                    if (throwOnSend != null) throw throwOnSend
+                    (args[0] as? io.netty.buffer.ByteBuf)?.release()
+                    Proxy.newProxyInstance(
+                        NettyOutbound::class.java.classLoader,
+                        arrayOf(NettyOutbound::class.java),
+                    ) { _, outMethod, _ ->
+                        if (outMethod.name == "then") Mono.empty<Void>() else null
+                    }
+                }
+                else -> null
+            }
+        } as HttpServerResponse
+        return proxy to statuses
     }
 }
 

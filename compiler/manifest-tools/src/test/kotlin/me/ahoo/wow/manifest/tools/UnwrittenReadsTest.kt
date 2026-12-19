@@ -357,7 +357,7 @@ class UnwrittenReadsTest {
             refusal(fragment(event = type)).assert().describedAs("${type.name} event")
                 .contains(
                     "Events whose classes hold a value given at construction or assigned after it that Wow's JSON " +
-                        "neither writes nor reads",
+                        "does not write and read back",
                 )
         }
         // Delegated is read whole so UnwrittenReads accepts it, while #7959 refuses it end-to-end on round-tripped payloads.

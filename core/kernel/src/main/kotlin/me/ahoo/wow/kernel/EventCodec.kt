@@ -153,7 +153,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * [tree] read as a [type]: a state or an event another context published, into the subscriber's
      * own class, with no model of the publisher's aggregate to check it against.
      */
-    fun <T : Any> decodeTree(tree: JsonNode, type: Class<T>): T = mapper.treeToValue(tree, type)
+    fun <T : Any> decodeTree(tree: JsonNode, type: Class<T>): T = readerFor(type).readValue(tree)
 
     /**
      * The state [text] of a snapshot, read as [model]'s state class: a Jackson exception when it does not parse, an
@@ -337,7 +337,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * (03-log-and-snapshot.md §3). Computed once per state class.
      */
     fun stateSchemaFingerprint(model: AggregateModel<*>): String =
-        stateFingerprints.computeIfAbsent(model.stateType) { StateJson.fingerprint(it, mapper) }
+        stateFingerprints[model.stateType]
+            ?: stateFingerprints.computeIfAbsent(model.stateType) { StateJson.fingerprint(it, mapper) }
 
     /** The description [stateSchemaFingerprint] hashes. */
     internal fun stateShape(stateType: Class<*>): String = StateJson.shape(stateType, mapper)
