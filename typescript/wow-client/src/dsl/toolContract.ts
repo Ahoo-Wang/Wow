@@ -129,25 +129,30 @@ export interface ToolConfirmationLine {
 
 /**
  * Characters a prompt would draw as nothing or out of their order: controls,
- * zero-width and bidirectional format characters, line and paragraph
- * separators, the byte order mark.
+ * the soft hyphen, zero-width and bidirectional format characters (the
+ * Arabic letter mark among them), line and paragraph separators, the byte
+ * order mark, the variation selectors and the tag characters.
  */
 const HIDDEN =
-  // eslint-disable-next-line no-control-regex -- control characters are among what it finds
-  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+  // eslint-disable-next-line no-control-regex, no-misleading-character-class -- control characters and lone variation selectors are among what it finds
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufe00-\ufe0f\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
+
+/** `codePoint` as its escape: `\uXXXX`, or `\u{XXXXX}` past the first plane. */
+function escapeOf(codePoint: number): string {
+  const hex = codePoint.toString(16);
+  return codePoint > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+}
 
 /**
  * `text` as a confirmation prompt shows it: each character it would draw as
- * nothing or out of its order spelled as its `\uXXXX` escape, so what the
- * user reads is every character that is sent. A write tool, of this package
- * or another, passes through it every value a {@link ToolConfirmationLine}
- * or a prompt's note shows that a model or a stored record wrote.
+ * nothing or out of its order spelled as its `\uXXXX` escape (`\u{XXXXX}`
+ * past the first plane), so what the user reads is every character that is
+ * sent. A write tool, of this package or another, passes through it every
+ * value a {@link ToolConfirmationLine} or a prompt's note shows that a model
+ * or a stored record wrote.
  */
 export function visibleText(text: string): string {
-  return text.replace(
-    HIDDEN,
-    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
+  return text.replace(HIDDEN, char => escapeOf(char.codePointAt(0) ?? 0));
 }
 
 /**

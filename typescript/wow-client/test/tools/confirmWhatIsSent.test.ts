@@ -18,9 +18,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type {
-  ToolConfirmationPrompt,
-  ToolJsonObject,
+import {
+  visibleText,
+  type ToolConfirmationPrompt,
+  type ToolJsonObject,
 } from '../../src/dsl/toolContract.js';
 import {
   createWowClientTools,
@@ -516,5 +517,26 @@ describe('an execute is held to what its prompt showed', () => {
       { signal, callId: 'v2' },
     );
     expect(lineOf(route, 'Body')).toBe('{"target":"x\\u200fy"}');
+  });
+});
+
+describe('visibleText spells out every character a prompt would draw as nothing', () => {
+  const ROWS: readonly (readonly [string, string, string])[] = [
+    ['the Arabic letter mark', 'a\u061cb', 'a\\u061cb'],
+    ['the soft hyphen', 'a\u00adb', 'a\\u00adb'],
+    ['a variation selector of the first plane', 'a\ufe0fb', 'a\\ufe0fb'],
+    ['a variation selector supplement', 'a\u{e0100}b', 'a\\u{e0100}b'],
+    ['the last variation selector supplement', 'a\u{e01ef}b', 'a\\u{e01ef}b'],
+    ['a tag character', 'a\u{e0041}b', 'a\\u{e0041}b'],
+    ['the cancel tag', 'a\u{e007f}b', 'a\\u{e007f}b'],
+    ['a zero-width space, as before', 'a\u200bb', 'a\\u200bb'],
+  ];
+
+  it.each(ROWS)('%s', (_what, text, shown) => {
+    expect(visibleText(text)).toBe(shown);
+  });
+
+  it('leaves a visible character past the first plane whole', () => {
+    expect(visibleText('a\u{1f600}b')).toBe('a\u{1f600}b');
   });
 });
