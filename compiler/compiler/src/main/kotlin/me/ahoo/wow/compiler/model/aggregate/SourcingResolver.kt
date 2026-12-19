@@ -33,6 +33,7 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.expandedInFull
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
@@ -244,8 +245,11 @@ internal object SourcingResolver {
     }
 
     /**
-     * Whether [function] returns the new [state], or a subclass of it (reading through type aliases), refusing a nullable
-     * return and a return of a supertype of the state.
+     * Whether [function] returns the new [state] (reading through type aliases), refusing a return the kernel would
+     * not keep (#9843): a nullable state, a subclass of the state, or a supertype of it other than `Any`. The kernel
+     * calls a function returning anything else as an in-place change and drops its value: `Unit`, `Nothing`, an
+     * unrelated type such as the `Boolean` of `items.add(item)`, and `Any` or `Any?`, the type of a mutating
+     * expression body such as `attributes.put(key, value)`.
      */
     private fun returnsState(
         function: KSFunctionDeclaration,
@@ -253,31 +257,36 @@ internal object SourcingResolver {
         state: KSClassDeclaration,
         problems: MutableList<String>,
     ): Boolean {
-        val returnType = function.returnType!!.resolveExpanded()
+        // A function inherited from a generic superclass (`fun onSourcing(e): S` of `Base<S>`) is given here with the
+        // state's type argument for S.
+        val shown = function.returnType!!.resolve()
+        val returnType = shown.expandedInFull()
         val returned = returnType.makeNotNullable()
         val stateType = state.asStarProjectedType()
         val qualified = returned.declaration.qualifiedName?.asString()
-        // The state, or a subclass of it: the new state. `Nothing`, which every type takes, returns none.
-        val newState = qualified == state.qualifiedName?.asString() ||
-            qualified != NOTHING && stateType.isAssignableFrom(returned)
-        if (!newState) {
-            // A supertype of the state could hold the new state, but the kernel calls the function as an in-place
-            // change and drops what it returns (#9843): refused. Any other return (a Boolean of items.add) is dropped.
-            if (returned.isAssignableFrom(stateType)) {
-                problems += "sourcing function $name returns ${function.returnType!!.resolve().renderInFull()}, a " +
-                    "supertype of the state ${state.simpleName.asString()}, which the kernel would not keep: a sourcing " +
-                    "function returns the new ${state.simpleName.asString()}, or changes the state in place and returns " +
-                    "Unit"
+        val stateName = state.simpleName.asString()
+        if (qualified == state.qualifiedName?.asString()) {
+            if (returnType.isMarkedNullable) {
+                problems += "sourcing function $name returns ${shown.renderInFull()}: a sourcing function returning " +
+                    "the new state cannot return null; return a non-null $stateName"
+                return false
             }
-            return false
+            return true
         }
-        if (returnType.isMarkedNullable) {
-            problems += "sourcing function $name returns ${function.returnType!!.resolve().renderInFull()}: a " +
-                "sourcing function returning the new state cannot return null; return a non-null " +
-                "${state.simpleName.asString()}"
-            return false
+        // `Nothing`, which every type takes, returns none.
+        if (qualified == NOTHING) return false
+        if (stateType.isAssignableFrom(returned)) {
+            // The kernel would keep it in memory, but it stores a state and reads it back as the state's own class.
+            problems += "sourcing function $name returns ${shown.renderInFull()}, a subclass of the state " +
+                "$stateName: the kernel stores a state and reads it back as a $stateName, so a sourcing function " +
+                "returns the new state as a $stateName"
+        } else if (qualified !in ANY_TYPES && returned.isAssignableFrom(stateType)) {
+            // It could hold the new state, but the kernel calls the function as an in-place change and drops it.
+            problems += "sourcing function $name returns ${shown.renderInFull()}, a supertype of the state " +
+                "$stateName, which the kernel would not keep: a sourcing function returns the new $stateName, or " +
+                "changes the state in place and returns Unit"
         }
-        return true
+        return false
     }
 
     /** That [event], bound as [binding], has a revision below 1, which `EventType` refuses when the model is built. */
