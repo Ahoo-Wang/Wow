@@ -39,8 +39,12 @@ internal class InMemoryCheckpointTable : CheckpointTable {
         keys.removeAll { it.first == name }
     }
 
+    /** Refuses [identity] with it, as a target refuses a checkpoint table it may not create (ddl validate, none). */
+    var identityRefusal: String? = null
+
     @Synchronized
-    override fun identity(): String = recordedIdentity ?: java.util.UUID.randomUUID().toString().also {
+    override fun identity(): String = identityRefusal?.let { throw MigrationException(it) }
+        ?: recordedIdentity ?: java.util.UUID.randomUUID().toString().also {
         recordedIdentity = it
         identitiesRecorded++
     }

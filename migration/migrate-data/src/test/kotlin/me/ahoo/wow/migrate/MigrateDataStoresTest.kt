@@ -182,4 +182,27 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         compensation.identity = "another compensation database"
         connections.storeIdentities(aggregates).source.assert().isNotEqualTo(with.source)
     }
+
+    @Test
+    fun `where the target's checkpoint table cannot be opened, a new run is refused, an earlier version's resume goes on`() {
+        val config = config().toString()
+        val refusal = "wow_migrate_checkpoint does not exist, and the store only validates its schema (ddl validate)."
+        checkpointTable.identityRefusal = refusal
+        run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("FAILED $refusal").doesNotContain("Import done.")
+        Files.exists(file).assert().isFalse()
+        // A checkpoint an earlier version wrote, its target's table not created: the resume goes on as on main.
+        checkpointTable.identityRefusal = null
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        Files.writeString(file, Files.readString(file).replace(Regex(""",\s*"stores"\s*:\s*\{[^}]*}"""), ""))
+        checkpointTable.identityRefusal = refusal
+        val start = printed.length
+        run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printedSince(start).assert().contains(
+            "WARNING The checkpoints in $file name no stores, and the target's checkpoint collection cannot be " +
+                "opened ($refusal): this resume goes on unchecked",
+        )
+        stored().stores.assert().isNull()
+        stored().of(order)!!.tailedAt.assert().isNotNull()
+    }
 }

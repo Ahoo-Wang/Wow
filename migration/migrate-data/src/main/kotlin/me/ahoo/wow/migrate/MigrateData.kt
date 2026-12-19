@@ -204,11 +204,29 @@ internal class MigrateData(
             repository: CheckpointRepository,
             keys: ImportedKeys,
             where: String,
-        ): CheckpointRepository = if (roles.isEmpty()) {
-            repository
-        } else {
-            val stores = connections.storeIdentities(aggregates)
-            StoreCheckedCheckpoints(repository, stores, where, restart, out::println, keys).admit()
+        ): CheckpointRepository {
+            if (roles.isEmpty()) {
+                return repository
+            }
+            val source = connections.sourceIdentity(aggregates)
+            val target = try {
+                connections.targetIdentity()
+            } catch (unopened: IllegalStateException) {
+                // A resume of a checkpoint file an earlier version wrote goes on, as it did, where the target's
+                // checkpoint table cannot be opened (ddl validate or none, without it): unchecked, recording nothing.
+                val stored = repository.load()
+                if (config.checkpointName != null || stored.stores != null || stored == ImportCheckpoints.EMPTY) {
+                    throw unopened
+                }
+                out.println(
+                    "WARNING $where name no stores, and the target's checkpoint collection cannot be opened " +
+                        "(${unopened.message}): this resume goes on unchecked, and the target's identity and the " +
+                        "stores are not recorded until ${PostgresCheckpointTable.CHECKPOINTS} exists.",
+                )
+                return repository
+            }
+            val stores = StoreIdentities(source, target)
+            return StoreCheckedCheckpoints(repository, stores, where, restart, out::println, keys).admit()
         }
     }
 

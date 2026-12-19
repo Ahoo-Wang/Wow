@@ -144,6 +144,32 @@ class TargetDdlShardingTest {
     }
 
     @Test
+    fun `ddl validate resumes an earlier version's checkpoint file without the checkpoint collection, warned (#9850)`() {
+        val existing = "wow_v10_ddl_resume_${System.nanoTime()}"
+        run("import", "--config", config(existing, """{ "sharding": "none" }"""))
+            .assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        // As an earlier version left them: no stores in the file, no checkpoint collections in the target.
+        val file = directory.resolve("$existing.checkpoint.json")
+        Files.writeString(file, Files.readString(file).replace(Regex(""",\s*"stores"\s*:\s*\{[^}]*}"""), ""))
+        val target = client.getDatabase(existing)
+        target.getCollection(MongoCheckpointTable.CHECKPOINTS).drop()
+        target.getCollection(MongoCheckpointTable.KEYS).drop()
+        output.reset()
+        run("import", "--config", config(existing, """{ "ddl": "validate" }"""))
+            .assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        output.toString().assert().contains("WARNING The checkpoints in $file name no stores")
+            .contains("this resume goes on unchecked").contains("Import done.")
+        Files.readString(file).assert().doesNotContain("\"stores\"")
+        target.listCollectionNames().toList().assert().doesNotContain(MongoCheckpointTable.CHECKPOINTS)
+        // A new checkpoint against the same target is refused, naming the collection to create.
+        Files.delete(file)
+        output.reset()
+        run("import", "--config", config(existing, """{ "ddl": "validate" }""")).assert().isEqualTo(MigrateData.FAILED)
+        failed().assert().startsWith("FAILED The target lacks the checkpoint collections, and ddl validate only checks")
+            .contains("create ${MongoCheckpointTable.CHECKPOINTS}")
+    }
+
+    @Test
     fun `ddl none creates nothing, and refuses a first write to a collection without its keys, by name`() {
         // The schema is the operator's: nothing is created or checked as the run starts (opening the log included),
         // and the first write to a collection that does not exist is refused, naming it, rather than made bare without

@@ -467,13 +467,19 @@ internal interface MigrationConnections : Closeable {
      * ([StoreIdentities]) that the checkpoints record: the target's read from, or recorded once in, its checkpoint
      * table, whichever keeps the checkpoints (#9850).
      */
-    suspend fun storeIdentities(aggregates: Collection<NineXAggregate>): StoreIdentities {
+    suspend fun storeIdentities(aggregates: Collection<NineXAggregate>): StoreIdentities =
+        StoreIdentities(sourceIdentity(aggregates), targetIdentity())
+
+    /** The 9.x source's part of [storeIdentities]: the mapped event collections', and the compensation's. */
+    suspend fun sourceIdentity(aggregates: Collection<NineXAggregate>): String = blocking {
+        val events = source.identity(aggregates)
+        compensation?.let { StoreIdentities.combined(events, it.identity()) } ?: events
+    }
+
+    /** The V10 target's part of [storeIdentities], read from or recorded in its checkpoint table. */
+    suspend fun targetIdentity(): String {
         val table = checkpointTable()
-        return blocking {
-            val events = source.identity(aggregates)
-            val source = compensation?.let { StoreIdentities.combined(events, it.identity()) } ?: events
-            StoreIdentities(source, table.identity())
-        }
+        return blocking { table.identity() }
     }
 
     /** The target's lease store, where the runs of a checkpoint kept in the target take their roles; its schema created. */
