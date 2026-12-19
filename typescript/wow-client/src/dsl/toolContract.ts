@@ -128,14 +128,14 @@ export interface ToolConfirmationLine {
 }
 
 /**
- * Characters a prompt would draw as nothing or out of their order: controls,
- * the soft hyphen, zero-width and bidirectional format characters (the
- * Arabic letter mark among them), line and paragraph separators, the byte
- * order mark, the variation selectors and the tag characters.
+ * Characters a prompt would draw as nothing, out of their order or as a
+ * replacement mark: controls (`Cc`), format characters (`Cf`: zero-width
+ * and bidirectional marks, the soft hyphen, tag characters), line and
+ * paragraph separators, every default-ignorable code point (variation
+ * selectors, fillers), and a surrogate without its pair.
  */
 const HIDDEN =
-  // eslint-disable-next-line no-control-regex, no-misleading-character-class -- control characters and lone variation selectors are among what it finds
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufe00-\ufe0f\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ud800-\udfff]/gu;
 
 /** `codePoint` as its escape: `\uXXXX`, or `\u{XXXXX}` past the first plane. */
 function escapeOf(codePoint: number): string {
