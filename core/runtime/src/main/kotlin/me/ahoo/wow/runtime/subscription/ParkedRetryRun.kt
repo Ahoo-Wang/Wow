@@ -127,14 +127,17 @@ internal class ParkedRetryRun(
         // In the partition read, and the parking it ran from: an entry re-homed meanwhile stays parked, its entries
         // there unhandled here, and so does one another writer parked the aggregate by while it ran (#8834). An
         // entry gone already, a replay's, is resolved.
-        val standing = writes.resolve(parked)
+        // The parking resolved, as the ledger held it, for the marks ([ResolutionMarks]); the retry's own when the
+        // ledger held none any more (a replay's).
+        var resolved = parked
+        val standing = writes.resolve(parked) { resolved = it }
         if (standing != null) {
             restoreParked(ref, item, standing.inPartitionOf(parked))
             item.result.complete(RetryOutcome.PARKED)
             return null
         }
         val signaled = synchronized(lock) {
-            parking.resolved(ref, parked)
+            parking.resolved(ref, resolved)
             retried?.let {
                 parking.retried(ref, it.ordinal, it.sequence)
                 rememberRetried(ref, it.ordinal)

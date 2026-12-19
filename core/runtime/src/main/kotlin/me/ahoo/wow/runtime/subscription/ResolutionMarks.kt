@@ -29,7 +29,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * ([begin]); a worker records each parking it resolves while one is open ([resolved]), under its monitor; and a park
  * from the read is dropped, under the same monitor, when that parking was resolved after the read's mark
  * ([resolvedSince]): a parking written after the one resolved is applied. The marks are dropped once no read is
- * open: while reads overlap they are kept, one for each aggregate resolved meanwhile.
+ * open: while reads overlap they are kept, one for each resolution made meanwhile.
  *
  * Only this runtime's own workers' resolutions are marked: one by another node, or by a writer of the ledger alone,
  * is not fenced here. Its park is held by the ledger entry it no longer has, and the due scan replays it

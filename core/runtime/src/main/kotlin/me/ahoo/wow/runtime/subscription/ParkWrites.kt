@@ -237,10 +237,12 @@ internal class ParkWrites(
      * Resolves [parked]'s entry after a retry handled every parked stream it read in its partition; null when it is
      * resolved, or was resolved meanwhile, by a skip. Otherwise the entry that still parks the aggregate: one re-homed
      * to another partition meanwhile, its entries there never handled by this retry, or one another writer parked it
-     * by while the retry ran, at another failure time (#8834); either stands.
+     * by while the retry ran, at another failure time (#8834); either stands. [removed] is told the entry the ledger
+     * removed, as it held it, when it removed one.
      */
-    suspend fun resolve(parked: ParkedAggregate): ParkedAggregate? {
-        if (ledger.resolve(subscription, parked.ref, parked.partition, parked.failedAt) != null) {
+    suspend fun resolve(parked: ParkedAggregate, removed: (ParkedAggregate) -> Unit = {}): ParkedAggregate? {
+        ledger.resolve(subscription, parked.ref, parked.partition, parked.failedAt)?.let {
+            removed(it)
             return null
         }
         return ledger.parked(subscription, parked.ref)
