@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.api.aggregate.AggregateRef
+import kotlinx.coroutines.flow.Flow
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -464,5 +469,38 @@ class StateComparisonTest {
             .contains("read log ")
             .contains("compare ")
             .contains("checkpoints ")
+    }
+
+    @Test
+    fun `compared again, no snapshot taken since is kept past its page, only its id (#9851)`() = runTest {
+        imported()
+        val source = InMemoryNineXSnapshotSource(NineXExample.snapshots(), events)
+        // Each snapshot read as taken since is a copy of its own, held by nothing but the comparison.
+        val taken = mutableListOf<WeakReference<NineXSnapshot>>()
+        val copying = object : NineXSnapshotSource by source {
+            override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
+                source.takenSince(aggregate, from, after, limit)
+                    .map { snapshot -> snapshot.copy().also { taken += WeakReference(it) } }
+        }
+        var heldAtRebuild: Int? = null
+        val counting = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                if (heldAtRebuild == null && taken.isNotEmpty()) {
+                    System.gc()
+                    heldAtRebuild = taken.count { it.get() != null }
+                }
+                return log.read(ref, fromVersion, toVersion)
+            }
+        }
+        fun comparison() = StateComparison(copying, events, NineXExample.plan, models, { counting }, checkpoints)
+        comparison().compare(order).passed.assert().isTrue()
+        source.put(changed("order-snapshot.json") { node -> node.put("snapshotTime", System.currentTimeMillis()) })
+        comparison().compare(order).also {
+            it.changed.assert().isEqualTo(1)
+            it.recompared.assert().isEqualTo(1)
+            it.passed.assert().isTrue()
+        }
+        taken.size.assert().isEqualTo(1)
+        heldAtRebuild.assert().isEqualTo(0)
     }
 }
