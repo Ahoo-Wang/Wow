@@ -257,7 +257,8 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       'https://evil.example/{{region}}',
       // A value a press fills in would lengthen the allowed host.
       `${ALLOWED}{{region}}`,
-      '/{{region}}/evil.example',
+      // Left empty, a value makes the press open another origin.
+      'https:/{{region}}/evil.example',
       // A dot segment that resolves to a path starting with "//".
       '/.//evil.example/{{region}}',
     ]) {
@@ -265,9 +266,18 @@ describe('dashboard_control writes a URL into a panel only where the host allows
         'invalid_arguments',
       );
     }
-    expect(
-      await update({ click: { kind: 'url', url: '/orders/{{region}}' } }),
-    ).toMatchObject({ ok: true });
+    // Left empty, these open nothing at a press (fillUrl refuses "" and
+    // "//…"); filled, they stay in the application.
+    for (const url of [
+      '/orders/{{region}}',
+      '/{{region}}/orders',
+      '{{region}}',
+      '/{{region}}/evil.example',
+    ]) {
+      expect(await update({ click: { kind: 'url', url } })).toMatchObject({
+        ok: true,
+      });
+    }
     expect(
       await update({ click: { kind: 'url', url: `${ALLOWED}/r/{{region}}` } }),
     ).toMatchObject({ ok: true });

@@ -156,17 +156,20 @@ export function contentUrlProblem(
  * Why a page click's URL template may not be written, or `null`. A value a
  * press fills in is encoded as one component, but next to the host it still
  * lengthens the host (`https://a.example{{f}}`): so the template is judged
- * with its `{{field}}`s left empty and filled, and both must pass and lead to
- * the same origin.
+ * filled, and judged with its `{{field}}`s left empty unless `fillUrl` would
+ * open nothing then (`""`, `//…`); both must pass and lead to one origin.
  */
 export function clickUrlProblem(
   template: string,
   rule: ContentUrlRule,
 ): string | null {
-  const empty = judge(template.replace(URL_PLACEHOLDER, ''), rule);
-  if (!empty.ok) return empty.reason;
   const filled = judge(template.replace(URL_PLACEHOLDER, 'p0'), rule);
   if (!filled.ok) return filled.reason;
+  const emptied = template.replace(URL_PLACEHOLDER, '');
+  // `fillUrl` answers `null` for such a fill: the press opens nothing.
+  if (!isSafeContentUrl(emptied)) return null;
+  const empty = judge(emptied, rule);
+  if (!empty.ok) return empty.reason;
   return empty.origin === filled.origin
     ? null
     : 'a {{field}} in it changes where it leads';
