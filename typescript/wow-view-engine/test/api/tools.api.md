@@ -2039,6 +2039,7 @@ export interface FormSnapshot {
     readonly submitBlockedReason: string | null;
     // (undocumented)
     readonly submitting: boolean;
+    readonly targetIds?: readonly string[];
     // (undocumented)
     readonly title: string;
     // (undocumented)

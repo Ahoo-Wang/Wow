@@ -28,6 +28,7 @@ import { createFormSubmitTool } from '../../src/tools/submitForm.js';
 import type {
   FormFieldDescriptor,
   FormSnapshot,
+  FormSubmitPolicy,
   FormToolHandle,
 } from '../../src/tools/types.js';
 
@@ -95,14 +96,17 @@ function form(overrides: Partial<FormSnapshot> = {}) {
   return { state, handle, submit };
 }
 
-function setup(overrides: Partial<FormSnapshot> = {}) {
+function setup(
+  overrides: Partial<FormSnapshot> = {},
+  policy: Partial<FormSubmitPolicy> = {},
+) {
   const registry = createViewToolRegistry();
   const f = form(overrides);
   registry.registerForm(f.handle);
   let clock = 1_000;
   const tool = createFormSubmitTool({
     registry,
-    policy: { enabled: true, allowedFormIds: ['f-1', 'f-2'] },
+    policy: { enabled: true, allowedFormIds: ['f-1', 'f-2'], ...policy },
     now: () => clock,
   });
   return { ...f, registry, tool, tick: () => (clock += 1) };
@@ -155,6 +159,38 @@ describe('form_submit shows every value it sends, whole, and nothing the model w
       lines: { Customer: 'Acme Corporation = "Acme"' },
     },
     {
+      name: 'every record a selection is sent to',
+      snap: { aggregateId: undefined, targetIds: ['o-1', 'o-2\u200b'] },
+      lines: { Targets: 'o-1, o-2\\u200b' },
+    },
+    {
+      name: 'a secret at a path the form declares sensitive, as not shown',
+      snap: {
+        sensitivePaths: ['reference'],
+        fields: [field('reference', 'Reference')],
+        values: { reference: 'sk-live-1' },
+      },
+      lines: { Reference: '[sensitive value, not shown]' },
+    },
+    {
+      name: 'a secret under a key outside the fields, as not shown',
+      snap: { values: { customer: 'Acme', password: 'hunter2' } },
+      lines: {
+        'password (not a field of the form)': '[sensitive value, not shown]',
+      },
+    },
+    {
+      name: 'a value holding a secret, with the rest shown',
+      snap: {
+        fields: [field('config', 'Config')],
+        values: { config: { name: 'n', token: 't-1' } },
+      },
+      lines: {
+        Config:
+          '{"name":"n","token":null} (sensitive parts not shown: config.token)',
+      },
+    },
+    {
       name: 'a string and a number apart',
       snap: { values: { customer: '10', amount: 10 } },
       lines: { Customer: '"10"', Amount: '10' },
@@ -173,6 +209,8 @@ describe('form_submit shows every value it sends, whole, and nothing the model w
     const prompt = await tool.confirmation!({}, ctx({ callId: 'c' }));
     for (const [label, value] of Object.entries(lines))
       expect(line(prompt, label), label).toBe(value);
+    for (const secret of ['sk-live-1', 'hunter2', 't-1'])
+      expect(JSON.stringify(prompt)).not.toContain(secret);
   });
 
   it("keeps the built-in note and shows the model's note as a labelled line", async () => {
@@ -226,6 +264,95 @@ describe('form_submit runs only the submission it showed', () => {
       ...state.snap,
       values: { ...state.snap.values, amount: 10_000 },
     };
+    const out = (await tool.execute(
+      {},
+      ctx({ callId: 'c', confirmedAt: tick() }),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('stale_confirmation');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'a secret value not shown',
+      {
+        sensitivePaths: ['reference'],
+        fields: [field('reference', 'Reference')],
+        values: { reference: 'sk-1' },
+      },
+      (snap: FormSnapshot) => ({ ...snap, values: { reference: 'sk-2' } }),
+    ],
+    [
+      'the records it is sent to',
+      { targetIds: ['o-1', 'o-2'] },
+      (snap: FormSnapshot) => ({ ...snap, targetIds: ['o-1', 'o-3'] }),
+    ],
+    [
+      'the session, with the same values',
+      {},
+      (snap: FormSnapshot) => ({ ...snap, sessionId: 's-2' }),
+    ],
+  ] as const)(
+    'a change after the prompt of %s is refused',
+    async (_what, overrides, change) => {
+      const { tool, state, submit, tick } = setup(
+        overrides as Partial<FormSnapshot>,
+      );
+      await tool.confirmation!({}, ctx({ callId: 'c' }));
+      state.snap = change(state.snap);
+      const out = (await tool.execute(
+        {},
+        ctx({ callId: 'c', confirmedAt: tick() }),
+      )) as ToolJsonObject;
+      expect(out.code).toBe('stale_confirmation');
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a value changed while the host policy is being asked is refused', async () => {
+    let change = () => {};
+    const { tool, state, submit, tick } = setup(
+      {},
+      {
+        canSubmit: async () => {
+          change();
+          return true;
+        },
+      },
+    );
+    await tool.confirmation!({}, ctx({ callId: 'c' }));
+    change = () => {
+      state.snap = {
+        ...state.snap,
+        values: { ...state.snap.values, amount: 10_000 },
+      };
+    };
+    const out = (await tool.execute(
+      {},
+      ctx({ callId: 'c', confirmedAt: tick() }),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('stale_confirmation');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('a call shown for one form does not run on another form', async () => {
+    const { tool, registry, submit, tick } = setup();
+    const other = form({ formId: 'f-2', title: 'Other' });
+    registry.registerForm(other.handle);
+    await tool.confirmation!({ formId: 'f-1' }, ctx({ callId: 'c' }));
+    const out = (await tool.execute(
+      { formId: 'f-2' },
+      ctx({ callId: 'c', confirmedAt: tick() }),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('stale_confirmation');
+    expect(submit).not.toHaveBeenCalled();
+    expect(other.submit).not.toHaveBeenCalled();
+  });
+
+  it('a declined prompt of a call with a callId is forgotten', async () => {
+    const { tool, submit, tick } = setup();
+    await tool.confirmation!({}, ctx({ callId: 'c' }));
+    await tool.discardConfirmation!({}, ctx({ callId: 'c' }));
     const out = (await tool.execute(
       {},
       ctx({ callId: 'c', confirmedAt: tick() }),

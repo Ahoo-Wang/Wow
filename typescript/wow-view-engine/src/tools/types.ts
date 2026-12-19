@@ -336,6 +336,12 @@ export interface FormSnapshot {
   readonly commandName?: string;
   readonly mode: FormMode;
   readonly aggregateId?: string;
+  /**
+   * The ids of every record the submission is sent to, when it acts on
+   * records (a record action over a selection): `form_submit` shows and
+   * binds them.
+   */
+  readonly targetIds?: readonly string[];
   readonly risk: FormRiskLevel;
   readonly readOnly: boolean;
   readonly submitting: boolean;

@@ -287,8 +287,8 @@ function confirmSubmit(
     return buildFormUnavailableConfirmationPrompt(locale, formId);
   }
   const snap = resolved.entry.handle.snapshot();
-  // A form with a secret is never submitted by tools, and its values
-  // are never shown in a prompt.
+  // A form with a secret field is never submitted by tools: it is not
+  // offered for confirmation either.
   if (snap.fields.some(isSensitiveFormField)) {
     return buildFormUnavailableConfirmationPrompt(
       locale,
@@ -442,7 +442,18 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         });
       }
 
-      const currentSnap = gate.snapshot;
+      // Read again after the gates' awaits: what is checked against the
+      // prompt is what the form holds when it is sent.
+      const currentSnap = handle.snapshot();
+      if (sentOf(currentSnap) !== sentOf(gate.snapshot)) {
+        return toolError(
+          'stale_confirmation',
+          'Form draft values changed while the submission was being checked. Please re-inspect and confirm again.',
+          {
+            hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
+          },
+        );
+      }
       const shown = shownSubmit(currentSnap, locale, summaryOf(args));
       if (!shown.ok) {
         return toolError(shown.code, shown.message, {

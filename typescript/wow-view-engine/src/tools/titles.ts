@@ -318,6 +318,11 @@ export function formConfirmationLabels(locale: ToolLocale): {
   readonly hidden: string;
   /** Marks a sent value that is no field of the form. */
   readonly notAField: string;
+  readonly targets: string;
+  /** Stands for a secret value: sent, bound, never shown. */
+  readonly secret: string;
+  /** Names the parts of a value that are secret and not shown. */
+  readonly secretParts: (paths: string) => string;
 } {
   return locale === 'zh-CN'
     ? {
@@ -327,6 +332,9 @@ export function formConfirmationLabels(locale: ToolLocale): {
         summary: '模型的说明',
         hidden: '（隐藏字段）',
         notAField: '（非表单字段）',
+        targets: '目标记录',
+        secret: '［敏感值，不显示］',
+        secretParts: paths => `（敏感部分不显示：${paths}）`,
       }
     : {
         form: 'Form',
@@ -335,6 +343,9 @@ export function formConfirmationLabels(locale: ToolLocale): {
         summary: "Model's note",
         hidden: ' (hidden field)',
         notAField: ' (not a field of the form)',
+        targets: 'Targets',
+        secret: '[sensitive value, not shown]',
+        secretParts: paths => ` (sensitive parts not shown: ${paths})`,
       };
 }
 

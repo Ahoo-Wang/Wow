@@ -17,6 +17,12 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import type { FormSnapshot } from './types.js';
 import { utf8ByteLength } from './budget.js';
+import {
+  isFormPathDeclaredSensitive,
+  isSensitiveFormField,
+  isSensitiveKeyName,
+  redactFormValue,
+} from './redact.js';
 import { stableFingerprint } from './snapshots.js';
 import { formConfirmationLabels, type ToolLocale } from './titles.js';
 
@@ -33,7 +39,7 @@ export interface ShownSubmit {
   readonly sessionId: string;
   /**
    * Canonical JSON of what the submission sends — the form, its session,
-   * command, target and every value — with the host's own fingerprint: an
+   * command, targets and every value, secrets included — with the host's own fingerprint: an
    * execute runs only when it is still equal.
    */
   readonly sent: string;
@@ -47,6 +53,7 @@ export function sentOf(snap: FormSnapshot): string {
     sessionId: snap.sessionId,
     commandName: snap.commandName ?? null,
     aggregateId: snap.aggregateId ?? null,
+    targetIds: snap.targetIds ?? null,
     values: snap.values,
     hostFingerprint: snap.fingerprint ?? null,
   });
@@ -78,9 +85,36 @@ function shownValue(value: unknown, display: string | undefined): string {
 }
 
 /**
+ * The value at `path` as the prompt shows it: a secret — of a secret field,
+ * at a declared sensitive path or under a secret key name — is never shown
+ * (it is still sent and bound); a value holding secrets shows the rest.
+ */
+function shownSentValue(
+  snap: FormSnapshot,
+  path: string,
+  field: FormSnapshot['fields'][number] | undefined,
+  labels: ReturnType<typeof formConfirmationLabels>,
+): string {
+  const value = snap.values[path];
+  const secret =
+    (field !== undefined
+      ? isSensitiveFormField(field)
+      : isSensitiveKeyName(path)) ||
+    isFormPathDeclaredSensitive(path, snap.sensitivePaths);
+  if (secret) return labels.secret;
+  const nested = redactFormValue(field ?? { path }, value, snap.sensitivePaths);
+  return nested.redacted
+    ? `${shownValue(nested.value, undefined)}${labels.secretParts(
+        nested.redactedPaths.map(visibleText).join(', '),
+      )}`
+    : shownValue(value, snap.displayValues?.[path]);
+}
+
+/**
  * What a `form_submit` confirmation of `snap` shows: the form, its command
- * and target, every value the submission sends — of a hidden field and of
- * no field too — whole, and the model's note as a labelled line; every
+ * and the records it is sent to, every value the submission sends — of a
+ * hidden field and of no field too — whole but for secrets, which are sent
+ * and bound but never shown, and the model's note as a labelled line; every
  * text a record, a host or the model wrote with its hidden characters
  * spelled out. Refused when it is more than a prompt shows whole.
  */
@@ -108,6 +142,16 @@ export function shownSubmit(
       value: visibleText(snap.aggregateId),
     });
   }
+  const targets = snap.targetIds ?? [];
+  if (
+    targets.length > 1 ||
+    (targets.length === 1 && targets[0] !== snap.aggregateId)
+  ) {
+    lines.push({
+      label: labels.targets,
+      value: targets.map(id => visibleText(id)).join(', '),
+    });
+  }
   const fields = new Map(snap.fields.map(field => [field.path, field]));
   for (const path of sentPaths(snap)) {
     const value = snap.values[path];
@@ -117,10 +161,7 @@ export function shownSubmit(
       field === undefined
         ? `${visibleText(path)}${labels.notAField}`
         : `${visibleText(field.label)}${field.visible ? '' : labels.hidden}`;
-    lines.push({
-      label,
-      value: shownValue(value, snap.displayValues?.[path]),
-    });
+    lines.push({ label, value: shownSentValue(snap, path, field, labels) });
   }
   if (summary !== undefined && summary.trim() !== '') {
     lines.push({ label: labels.summary, value: visibleText(summary.trim()) });
