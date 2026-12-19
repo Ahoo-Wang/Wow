@@ -28,7 +28,6 @@ import {
   validatePanelSpecUrls,
 } from './controlDashboardPanelValidation.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
-import { UNSAVED_WORK_HINT } from './unsavedWork.js';
 import type { DashboardSurfaceBinding } from './types.js';
 
 const FILTER_TYPE_SET: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
@@ -481,13 +480,6 @@ export function handleDraftEdit(
     return toToolJsonObject({ ok: true, action, building });
   }
   if (action === 'revert') {
-    if (runtime.getSnapshot().dirty) {
-      return toolError(
-        'blocked_dirty',
-        'Reverting the dashboard would discard its unsaved changes.',
-        { targetId: binding.targetId, hint: UNSAVED_WORK_HINT },
-      );
-    }
     runtime.revert();
     return toToolJsonObject({
       ok: true,
