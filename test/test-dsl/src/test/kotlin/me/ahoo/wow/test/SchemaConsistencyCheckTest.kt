@@ -427,6 +427,25 @@ class SchemaConsistencyCheckTest {
     }
 
     @Test
+    fun `a short sensitive value is found only as a whole value or key, a long one inside text too (#9865)`() {
+        // A gender beside a name that holds its letter: nothing leaked.
+        specWithSchemas {
+            whenCommand(SetLeak(ssn = "F", copy = "Fred")) { expectEventTypes(LeakApplied::class) }
+        }
+        // The same short value copied whole, as a value or as a key, still leaks.
+        assertThrownBy<AssertionError> {
+            specWithSchemas {
+                whenCommand(SetLeak(ssn = "4321", copy = "4321")) { expectEventTypes(LeakApplied::class) }
+            }
+        }.hasMessageContaining("$.leakedCopy: sensitive value from HiddenLeakState.ssn leaked")
+        assertThrownBy<AssertionError> {
+            specWithSchemas {
+                whenCommand(SetLeak(ssn = "4321", tags = mapOf("4321" to "v"))) { expectEventTypes(LeakApplied::class) }
+            }
+        }.hasMessageContaining("$.tags.4321: sensitive value from HiddenLeakState.ssn leaked as object key")
+    }
+
+    @Test
     fun `live expected event in expectEvents catches hidden JsonIgnore Sensitive field leak`() {
         assertThrownBy<AssertionError> {
             specWithSchemas {
