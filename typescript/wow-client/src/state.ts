@@ -16,6 +16,7 @@ import {
   pathSegment,
   type RequestOptions,
   send,
+  typePath,
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
@@ -342,9 +343,14 @@ function traceNumbers(type: AggregateType): TextNumbers | undefined {
   return commit === undefined ? undefined : { commits: { '*': commit } };
 }
 
-/** The state route of `type`: of the aggregate `id`, or of the caller's own. */
+/**
+ * The state route of `type`: of the aggregate `id`, or of the caller's own.
+ * The context, the name and the id are each one segment of the path.
+ *
+ * @throws TypeError when one of them is empty, `.` or `..`
+ */
 function statePath(type: AggregateType, id: string | undefined): string {
-  const base = `/${type.context}/${type.name}`;
+  const base = typePath(type);
   return id === undefined
     ? `${base}/state`
     : `${base}/${pathSegment(id, 'The aggregate id')}/state`;

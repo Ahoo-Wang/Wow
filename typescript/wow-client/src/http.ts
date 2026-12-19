@@ -662,6 +662,22 @@ export function pathSegment(value: string, what: string): string {
 }
 
 /**
+ * The path of an aggregate type's routes, `/{context}/{aggregate}`, each name
+ * one segment, percent-encoded (internal): a name is the type's, never a
+ * path, so a `/`, `?` or `#` in it stays inside its segment, and the request
+ * never reaches another route or another origin.
+ *
+ * @param type - The aggregate type
+ * @throws TypeError when the context or the name is empty, `.` or `..`
+ */
+export function typePath(type: {
+  readonly context: string;
+  readonly name: string;
+}): string {
+  return `/${pathSegment(type.context, 'The context')}/${pathSegment(type.name, 'The aggregate name')}`;
+}
+
+/**
  * A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix
  * milliseconds it was made in, then random bits. The client generates one
  * for a command or service route call sent without; generate it first to
