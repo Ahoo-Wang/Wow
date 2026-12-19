@@ -15,6 +15,18 @@ package me.ahoo.wow.openapi
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.manifest.FunctionManifest
+import me.ahoo.wow.manifest.JobManifest
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.SubscriptionKind
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.SubscriptionSource
+import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.openapi.OpenApiFixtures.MANIFEST
 import me.ahoo.wow.openapi.OpenApiFixtures.components
 import me.ahoo.wow.openapi.OpenApiFixtures.ref
@@ -82,6 +94,92 @@ class ErrorResponsesTest {
         document.components("responses").getValue(name) as Map<String, Any?>
 
     private fun codes(response: Map<String, Any?>): List<*> = response["x-wow-error-codes"] as List<*>
+
+    /**
+     * [MANIFEST] with what it lacks for the routes that differ at some statuses alone: the job commands of a context
+     * with a job, and service routes without a body (a `GET`), with an empty one (a `POST`) and with a body (a `PUT`).
+     */
+    private val routed = MANIFEST.copyWith(
+        contexts = MANIFEST.contexts.map { context ->
+            context.copyWith(
+                commands = SystemCommands.jobs("shop"),
+                subscriptions = listOf(
+                    SubscriptionManifest(
+                        name = "Jobs.report",
+                        kind = SubscriptionKind.SAGA,
+                        source = SubscriptionSource("shop", listOf("schedule")),
+                        function = FunctionManifest(FunctionKind.SAGA, "shop", "Jobs", "report"),
+                        job = JobManifest("report", "0 0 9 * * *", scope = JobScope.TENANT),
+                    ),
+                ),
+                routes = listOf(
+                    ServiceRouteManifest("read", RouteManifest("GET", "/shop/marks")),
+                    ServiceRouteManifest("mark", RouteManifest("POST", "/shop/marks")),
+                    ServiceRouteManifest(
+                        "put",
+                        RouteManifest("PUT", "/shop/marks"),
+                        request = mapOf("type" to "object"),
+                    ),
+                ),
+            )
+        },
+    )
+
+    /** The codes each operation of [document] lists, by status: `<METHOD> <path>` to status to codes. */
+    @Suppress("UNCHECKED_CAST")
+    private fun listings(document: Map<String, Any?>): Map<String, Map<String, Set<String>>> {
+        val components = document.components("responses")
+        return (document["paths"] as Map<String, Map<String, Any?>>).flatMap { (path, item) ->
+            item.filterValues { it is Map<*, *> && "responses" in it }.map { (method, operation) ->
+                val byStatus = responses(operation as Map<String, Any?>).mapNotNull { (status, response) ->
+                    val ref = (response as Map<String, Any?>)["\$ref"] as? String ?: return@mapNotNull null
+                    val component = components.getValue(ref.substringAfterLast('/')) as Map<String, Any?>
+                    status to (component["x-wow-error-codes"] as? List<String>).orEmpty().toSet()
+                }.toMap()
+                "${method.uppercase()} $path" to byStatus
+            }
+        }.toMap()
+    }
+
+    @Test
+    fun `a code moved to any status by a host's override is listed by each operation that lists it, there (#9829)`() {
+        // Routes of one kind differ at some statuses alone: the state read and the trace, the snapshot and the events
+        // query, the job command and the command, the lifecycle commands (If-Match) and the snapshot rebuild, and the
+        // service routes with and without a body (413, 415). A host may move any code to any status.
+        val filters = listOf(FrameworkCodes.REQUEST_RATE_LIMITED)
+        val options = OpenApiOptions(filterCodes = filters)
+        val defaults = ManifestOpenApi.write(routed, options)
+        OpenApiChecks.check(defaults)
+        // The tables' statuses keep the plain names: no list is named by its content.
+        defaults.components("responses").keys.filter { Regex("\\.[0-9a-f]{8}$").containsMatchIn(it) }.assert()
+            .isEmpty()
+        val listed = listings(defaults)
+        listed.keys.assert().contains("GET /shop/marks", "POST /shop/marks", "PUT /shop/marks")
+        listed.keys.filter { "/schedule/" in it }.assert().isNotEmpty()
+        val codes = (
+            ErrorResponses.ROUTE + ErrorResponses.PUBLIC + ErrorResponses.STATE_READ + ErrorResponses.SNAPSHOT_QUERY +
+                FrameworkCodes.SCHEDULE_JOB_INVALID + FrameworkCodes.AGGREGATE_VERSION_MISMATCH + filters
+            ).distinct()
+        val statuses = (FrameworkErrors.ALL.map { it.status } + listOf(412, 413, 415)).distinct().sorted()
+        val overrides = codes.flatMap { code -> statuses.map { mapOf(code to it) } } +
+            // Two at once: one code to a status a body route alone lists, another to a status only a read lists.
+            listOf(mapOf(FrameworkCodes.ROUTE_MALFORMED to 413, FrameworkCodes.QUERY_MALFORMED to 409))
+        overrides.forEach { override ->
+            val moved = ManifestOpenApi.write(routed, OpenApiOptions(errorStatuses = override, filterCodes = filters))
+            OpenApiChecks.check(moved)
+            val now = listings(moved)
+            listed.forEach { (operation, byStatus) ->
+                val before = byStatus.values.flatten().toSet()
+                // No operation loses or gains a code; each it lists that moved is listed at the status it moved to.
+                now.getValue(operation).values.flatten().toSet().assert().describedAs("$operation, $override")
+                    .isEqualTo(before)
+                override.filterKeys { it in before }.forEach { (code, status) ->
+                    now.getValue(operation)[status.toString()].orEmpty().assert()
+                        .describedAs("$operation, $override").contains(code)
+                }
+            }
+        }
+    }
 
     @Test
     fun `a response registered twice with another content should fail`() {
