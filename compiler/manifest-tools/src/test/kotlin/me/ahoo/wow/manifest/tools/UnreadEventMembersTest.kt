@@ -156,6 +156,7 @@ class UnreadEventMembersTest {
             Row(EvPriceChanged::class.java, "previous") { EvPriceChanged("a", 2).apply { previous = 42 } },
             Row(EvTotalled::class.java, "total") { EvTotalled("a", 5) },
             Row(EvTagged::class.java, "tags") { EvTagged("a").apply { tags["color"] = "red" } },
+            Row(JavaReadOnlyNote::class.java, "note") { JavaReadOnlyNote().apply { note("kept") } },
         )
     }
 }
