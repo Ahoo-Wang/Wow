@@ -300,13 +300,14 @@ describe('view_manage refuses a resolve_conflict by what the pending write sends
   it('a retry of a pending delete of a view gone from the store meanwhile is not held to a gate the call does not touch', async () => {
     const f = await fixture();
     // A view this engine never opened or listed: once gone, it cannot be read.
-    const {
-      id: _id,
-      revision: _revision,
-      ...input
-    } = await f.store.get(f.mine.id);
+    const stored = await f.store.get(f.mine.id);
     const other = await f.store.create(
-      { ...input, title: 'Written elsewhere' },
+      {
+        definitionId: stored.definitionId,
+        scope: stored.scope,
+        title: 'Written elsewhere',
+        config: stored.config,
+      },
       { requestId: 'elsewhere-create' },
     );
     f.store.loseNextDelete = true;
