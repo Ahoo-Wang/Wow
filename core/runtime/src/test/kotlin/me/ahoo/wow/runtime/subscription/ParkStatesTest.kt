@@ -289,7 +289,12 @@ class ParkStatesTest {
         val parking = parking(x to 3L)
         val result = CompletableDeferred<RetryOutcome>()
         parking.retrying(x, result, fromOrdinal = 3L)
-        // A retry from a ledger entry holds its new entries from the parked ordinal, and reads on past the last (#9782).
+        // Queued, it holds nothing; running from a ledger entry, it holds its new entries from the parked ordinal, and
+        // reads on past the last (#9782).
+        parking.holds(x, 4).assert().isFalse()
+        parking.holding(x, CompletableDeferred(), 3L)
+        parking.holds(x, 4).assert().isFalse()
+        parking.holding(x, result, 3L)
         parking.holds(x, 2).assert().isFalse()
         parking.holds(x, 4).assert().isTrue()
         parking.readsOn(x, CompletableDeferred(), handled = 3).assert().isFalse()

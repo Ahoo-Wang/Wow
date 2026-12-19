@@ -31,6 +31,7 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -234,6 +235,76 @@ class ParkedRetryRunTest {
         retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.NOT_HERE)
         inner.parked(ID, cart("x")).assert().isNotNull()
     }
+
+    @Test
+    fun `#9782 a named retry whose parking is resolved before it runs holds nothing, and the entries meanwhile run`():
+        Unit = runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            val failedAt = inner.parked(ID, cart("x"))!!.failedAt
+            val reached = CompletableDeferred<Unit>()
+            val go = CompletableDeferred<Unit>()
+            // Held at the run's own read of the entry (the third read), which finds it resolved meanwhile.
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) {
+                    reached.complete(Unit)
+                    go.await()
+                    inner.resolveAnywhere(ID, cart("x"))
+                }
+            }
+            val retrying = async { runtime.retry(NAME, cart("x"), failedAt) }
+            reached.await()
+            // x4 arrives while the retry is queued: it waits behind it, never held by a parking nothing keeps.
+            appender.append("x")
+            delay(200)
+            go.complete(Unit)
+
+            retrying.await().assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            eventually { 4 in handled.versionsOf("x") }
+        }
+
+    @Test
+    fun `#9782 a wait on an entry a running retry holds is answered as a parked aggregate's, and the retry handles it`():
+        Unit = runBlocking {
+            val sent = CopyOnWriteArrayList<WaitSignal>()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val sub = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+                if (entry.ref.id == "x" && entry.version == 2) {
+                    if (failing.get()) error("x-2 is broken")
+                    entered.complete(Unit)
+                    release.await()
+                }
+                handled.record(entry)
+            }
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(sub),
+                testOptions(maxAttempts = 1),
+                signals = SignalSender { _, signal, _ -> sent += signal },
+            ).also { started += it }
+            repeat(2) { appender.append("x") }
+            runtime.start(setOf(0, 1))
+            eventually { inner.parked(ID, cart("x")) != null }
+            failing.set(false)
+            val retrying = async { runtime.retry(NAME, cart("x")) }
+            entered.await()
+
+            val wait = Transport(
+                WaitContext("w-3", Origin("shop", "node-1"), listOf(Hop.handled(NAME, "shop")), Long.MAX_VALUE),
+            )
+            appender.append("x", transport = wait)
+            eventually { sent.any { it.waitId == "w-3" } }
+            sent.single { it.waitId == "w-3" }.result.error!!.code.assert().isEqualTo(ResultCodes.SUBSCRIPTION_PARKED)
+
+            release.complete(Unit)
+            retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
 
     @Test
     fun `a retry whose run fails answers the failure, and its aggregate's lane goes on`(): Unit = runBlocking {

@@ -239,9 +239,9 @@ internal class ParkStates(
     }
 
     /**
-     * Marks [ref] retrying from its ledger entry at [fromOrdinal], with the retry's [result]: from now on its new entries
-     * from [fromOrdinal] on are held until the retry reads on to them ([readsOn]), and [fromOrdinal] (or any earlier
-     * ordinal already held) still holds back a live item already popped from its lane.
+     * Marks [ref] retrying, with the retry's [result]: from now on its new entries queue behind the retry until it runs
+     * ([holding]), while [fromOrdinal] (or any earlier ordinal already held) still holds back a live item already
+     * popped from its lane.
      */
     fun retrying(
         ref: AggregateRef,
@@ -254,7 +254,16 @@ internal class ParkStates(
             current != null && fromOrdinal != null -> minOf(current, fromOrdinal)
             else -> current ?: fromOrdinal
         }
-        states[ref] = State.Retrying(result, heldFrom, failedAt, holdFrom = fromOrdinal)
+        states[ref] = State.Retrying(result, heldFrom, failedAt)
+    }
+
+    /**
+     * [ref]'s retry answering [result] runs while a ledger entry parks the aggregate from [fromOrdinal] or earlier: its
+     * new entries from [fromOrdinal] on are held, as a parked aggregate's are, until it reads on to them ([readsOn]).
+     */
+    fun holding(ref: AggregateRef, result: CompletableDeferred<RetryOutcome>, fromOrdinal: Long) {
+        val state = states[ref] as? State.Retrying ?: return
+        if (state.result === result) state.holdFrom = fromOrdinal
     }
 
     /**

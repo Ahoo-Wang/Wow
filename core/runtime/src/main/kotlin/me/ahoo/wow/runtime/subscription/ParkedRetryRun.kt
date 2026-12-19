@@ -201,10 +201,15 @@ internal class ParkedRetryRun(
                 item.result.complete(RetryOutcome.STALE)
                 return null
             }
-        } else if (current != null && parkedSince(current, item.parked)) {
-            return current
         }
-        return item.parked
+        val runsFrom = if (named == null && current != null && parkedSince(current, item.parked)) current else item.parked
+        // While a ledger entry parks the aggregate, its new entries from there on, which the walk reads, are held until
+        // the retry reads on to them (#9782). A replay, or a retry whose entry is gone, holds nothing.
+        if (current != null && !item.replay) {
+            val from = maxOf(source.ordinalOf(current), source.ordinalOf(runsFrom))
+            synchronized(lock) { parking.holding(ref, item.result, from) }
+        }
+        return runsFrom
     }
 
     /**
