@@ -1125,11 +1125,13 @@ describe('dashboard view_inspect batch panel summaries, editability, malformed g
       chartType: 'metric',
       headline: 350,
     });
+    // A chart over a sensitive field shows none of its figures.
     expect(byId.get(pSecretKpi)?.dataSummary).toMatchObject({
       kind: 'analysis',
       chartType: 'metric',
-      headline: REDACTED_VALUE,
+      withheld: expect.stringContaining('sensitive field'),
     });
+    expect(byId.get(pSecretKpi)?.dataSummary).not.toHaveProperty('headline');
 
     // Gauge, Funnel, Pie, Bar/Table summaries
     expect(byId.get(pGauge)?.dataSummary).toMatchObject({

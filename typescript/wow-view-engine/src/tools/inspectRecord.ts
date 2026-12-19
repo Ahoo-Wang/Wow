@@ -24,6 +24,8 @@ import {
   rootSearch,
   searchFieldOf,
 } from '../filter/index.js';
+import type { FieldDefinition } from '../model/index.js';
+import type { SummaryRow } from '../record/summaries.js';
 import type { RecordActions } from '../runtime/actions.js';
 import type { RecordViewRuntime } from '../runtime/index.js';
 import type { RecordSurfaceBinding } from './types.js';
@@ -35,6 +37,9 @@ import type {
 import { buildRecordActionsSummary } from './inspectRecordActions.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import {
+  isSensitiveFieldDefinition,
+  maskedOrNull,
+  qualifiedFields,
   REDACTED_VALUE,
   redactObjectFields,
   redactRecordCells,
@@ -95,6 +100,29 @@ function collectRecordWarnings(params: {
   return warnings;
 }
 
+/** A record result's summaries as a tool shows them, masked as its cells are. */
+function summariesOf(
+  resultRecord: { readonly summaries?: SummaryRow | null } | null,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+): Readonly<Record<string, ToolJsonValue>> | null {
+  if (!resultRecord?.summaries) return null;
+  const out: Record<string, ToolJsonValue> = {};
+  for (const [index, cell] of Object.entries(resultRecord.summaries.cells)) {
+    // A summary of a sensitive field is masked as its cells are.
+    const sensitive = isSensitiveFieldDefinition(
+      fieldsByName.get(cell.field),
+      cell.field,
+    );
+    out[index] = toToolJson({
+      field: cell.field,
+      function: cell.function,
+      value: sensitive ? maskedOrNull(cell.value) : cell.value,
+      scope: resultRecord.summaries.over,
+    });
+  }
+  return out;
+}
+
 /** Builds a polymorphic `RecordInspectOutput` snapshot for a `RecordViewRuntime`. */
 export function buildRecordInspect(options: {
   readonly base: ViewInspectBase;
@@ -121,7 +149,8 @@ export function buildRecordInspect(options: {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
   const def = runtime.definition;
-  const fieldsByName = new Map(def.fields.map(field => [field.name, field]));
+  // Element fields too (`items.cost`): a row is masked at every depth.
+  const fieldsByName = qualifiedFields(def.fields);
   const colByField = new Map(draft.table.columns.map(col => [col.field, col]));
   const resultRecord =
     snap.result?.data.kind === 'record' ? snap.result.data : null;
@@ -161,18 +190,7 @@ export function buildRecordInspect(options: {
     }
   }
 
-  let summaries: Readonly<Record<string, ToolJsonValue>> | null = null;
-  if (resultRecord?.summaries) {
-    const out: Record<string, ToolJsonValue> = {};
-    for (const [field, cell] of Object.entries(resultRecord.summaries.cells)) {
-      out[field] = toToolJson({
-        function: cell.function,
-        value: cell.value,
-        scope: resultRecord.summaries.over,
-      });
-    }
-    summaries = out;
-  }
+  const summaries = summariesOf(resultRecord, fieldsByName);
 
   const kanban =
     draft.layout === 'kanban' && view?.lanes

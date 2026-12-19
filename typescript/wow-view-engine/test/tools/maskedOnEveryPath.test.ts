@@ -18,22 +18,29 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationFunction,
+  type ToolJsonObject,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
   ViewEngine,
   type FieldDefinition,
 } from '../../src/index.js';
-import type { AnalysisViewRuntime } from '../../src/runtime/index.js';
+import type {
+  AnalysisViewRuntime,
+  RecordViewRuntime,
+} from '../../src/runtime/index.js';
 import { memorySource } from '../../src/testing/index.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/tools/index.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
-import { analysisConfig, ordersDefinition } from '../fixtures.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 import { stableFingerprint } from '../../src/tool-registry/security.js';
 import {
+  qualifiedFields,
   REDACTED_VALUE,
   redactObjectFields,
   redactRecordCells,
@@ -216,5 +223,94 @@ describe('chart insights never show a sensitive field', () => {
   it('still shows the insights of a chart over no sensitive field', async () => {
     const { adHoc } = await inspect(false);
     expect(JSON.stringify(adHoc.insights)).not.toContain('withheld');
+  });
+});
+
+describe('a record view’s element fields and summaries are masked', () => {
+  it('reads an element field by its path under its array', () => {
+    const fields = qualifiedFields([
+      {
+        name: 'items',
+        label: 'Items',
+        kind: 'string',
+        elements: [
+          {
+            name: 'cost',
+            label: 'Cost',
+            kind: 'number',
+            sensitivity: { level: 'confidential', comparable: false },
+          },
+          { name: 'sku', label: 'SKU', kind: 'string' },
+        ],
+      } as FieldDefinition,
+    ]);
+    expect([...fields.keys()]).toEqual(['items', 'items.cost', 'items.sku']);
+    const out = redactRecordCells(
+      { items: [{ sku: 'a', cost: 424242 }] },
+      fields,
+    );
+    expect(out).toEqual({ items: [{ sku: 'a', cost: REDACTED_VALUE }] });
+  });
+
+  it('masks the summary of a sensitive field in view_inspect', async () => {
+    const base = ordersDefinition();
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: {
+            ...base,
+            fields: base.fields.map(field =>
+              field.name === 'amount'
+                ? {
+                    ...field,
+                    sensitivity: { level: 'confidential', comparable: false },
+                  }
+                : field,
+            ),
+            views: [
+              {
+                id: 'all',
+                title: 'All',
+                config: recordConfig({
+                  summaries: [
+                    { field: 'amount', function: AggregationFunction.SUM },
+                  ],
+                }),
+              },
+            ],
+          },
+          source: memorySource([
+            { id: 'o1', status: 'NEW', amount: 777001 },
+            { id: 'o2', status: 'NEW', amount: 1 },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+      signal: new AbortController().signal,
+    });
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const inspect = createViewEngineTools({ registry }).find(
+      t => t.name === 'view_inspect',
+    )!;
+    const out = (await inspect.execute(
+      { targetId: 'rec' },
+      { signal: new AbortController().signal },
+    )) as ToolJsonObject;
+    const text = JSON.stringify(out);
+    expect(text).toContain('"field":"amount"');
+    expect(text).not.toContain('777002');
+    expect(text).not.toContain('777001');
   });
 });

@@ -32,8 +32,10 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
+import { chartShowsSensitive, WITHHELD } from './insights.js';
 import {
   isSensitiveFieldDefinition,
+  qualifiedFields,
   REDACTED_VALUE,
   redactRecordCells,
 } from './redact.js';
@@ -89,6 +91,25 @@ function summarizeLoadedPanel(
     const overall = view.overall
       ? redactRecordCells(view.overall, fieldsByAlias)
       : undefined;
+
+    // A drawn chart's figures name its categories and values whole: none
+    // where it shows a sensitive field. Its masked table rows still are.
+    if (
+      chart !== undefined &&
+      chart.type !== 'cartesian' &&
+      chartShowsSensitive(
+        childSnap.applied as AnalysisViewConfig,
+        fieldsByAlias,
+      )
+    ) {
+      return toToolJsonObject({
+        kind: 'analysis',
+        chartType: chart.type,
+        withheld: WITHHELD,
+        ...(totals ? { totals } : {}),
+        ...(overall ? { overall } : {}),
+      });
+    }
 
     if (chart?.type === 'metric') {
       const firstMetric = draft.metrics[0];
@@ -163,7 +184,8 @@ function summarizeLoadedPanel(
 
   const rec = childSnap.result.data;
   const view = rec.view;
-  const fieldsByName = new Map(fields.map(field => [field.name, field]));
+  // Element fields too (`items.cost`): a row is masked at every depth.
+  const fieldsByName = qualifiedFields(fields);
   const total =
     view.paging.mode === 'paged' ? (view.paging.total ?? null) : null;
 

@@ -276,18 +276,22 @@ export function chartInsightsShown(
   fieldsByAlias: ReadonlyMap<string, FieldDefinition>,
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
-  const aliases = [
+  return chartShowsSensitive(config, fieldsByAlias)
+    ? toToolJsonObject({ type: chart.type, withheld: WITHHELD })
+    : extractChartInsights(chart);
+}
+
+/** Why a chart's figures are not shown. */
+export const WITHHELD =
+  'The chart shows a sensitive field, so its figures are not shown.';
+
+/** Whether a group or metric of `config` is over a sensitive field. */
+export function chartShowsSensitive(
+  config: AnalysisViewConfig,
+  fieldsByAlias: ReadonlyMap<string, FieldDefinition>,
+): boolean {
+  return [
     ...config.groups.map(group => group.alias),
     ...config.metrics.map(metric => metric.alias),
-  ];
-  const sensitive = aliases.some(alias =>
-    isSensitiveFieldDefinition(fieldsByAlias.get(alias), alias),
-  );
-  return sensitive
-    ? toToolJsonObject({
-        type: chart.type,
-        withheld:
-          'The chart shows a sensitive field, so its insights are not shown.',
-      })
-    : extractChartInsights(chart);
+  ].some(alias => isSensitiveFieldDefinition(fieldsByAlias.get(alias), alias));
 }

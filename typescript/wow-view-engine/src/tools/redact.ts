@@ -266,7 +266,25 @@ export function hasFormValue(value: unknown): boolean {
   return true;
 }
 
-function maskedOrNull(raw: unknown): ToolJsonValue {
+/**
+ * Every field of a definition by its qualified path, element fields too
+ * (`items.cost` under `items`), as the record redactor reads them.
+ */
+export function qualifiedFields(
+  fields: readonly FieldDefinition[],
+  prefix = '',
+  out: Map<string, FieldDefinition> = new Map(),
+): Map<string, FieldDefinition> {
+  for (const field of fields) {
+    const path = prefix === '' ? field.name : `${prefix}.${field.name}`;
+    if (!out.has(path)) out.set(path, field);
+    if (field.elements) qualifiedFields(field.elements, path, out);
+  }
+  return out;
+}
+
+/** A sensitive value as shown: masked, or `null` where there is none. */
+export function maskedOrNull(raw: unknown): ToolJsonValue {
   return raw === undefined || raw === null || raw === ''
     ? null
     : REDACTED_VALUE;

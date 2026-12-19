@@ -417,3 +417,24 @@ describe('form_submit runs only the submission it showed', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('form_submit masks what the submission answered by the form’s own sensitive paths', () => {
+  it('masks a declared sensitive path in the result data', async () => {
+    const s = setup({ sensitivePaths: ['receipt.code'] });
+    s.submit.mockResolvedValue({
+      ok: true,
+      data: { receipt: { code: 'RC-9', number: 7 }, status: 'ok' },
+    } as never);
+    await s.tool.confirmation!({}, ctx({ callId: 'c1' }));
+    const out = (await s.tool.execute(
+      {},
+      ctx({ callId: 'c1', confirmedAt: s.tick() }),
+    )) as ToolJsonObject;
+    expect(out).toMatchObject({ ok: true });
+    expect(JSON.stringify(out)).not.toContain('RC-9');
+    expect(out.data).toEqual({
+      receipt: { code: '[REDACTED]', number: 7 },
+      status: 'ok',
+    });
+  });
+});
