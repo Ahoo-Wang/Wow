@@ -404,7 +404,9 @@ class PartitionOwnership internal constructor(
                 runs.handOff(gates.keys.toList())
             }
             timers.forEach { onTheWayOut("stop the timers of ${group.display}", START_UNDONE) { it.stop() } }
-            started.reversed().forEach { onTheWayOut("stop the subscriptions of ${group.display}", START_UNDONE, it::stop) }
+            started.reversed().forEach {
+                onTheWayOut("stop the subscriptions of ${group.display}", START_UNDONE, it::stop)
+            }
         } finally {
             running = null
             peerRoutes.forget()

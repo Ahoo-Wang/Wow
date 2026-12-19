@@ -224,7 +224,6 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
             node.standby.assert().isTrue()
         }
 
-    /** Leases whose every acquisition says it has begun on [acquiring] and waits for [acquire]. */
     @Test
     fun `a starting node admits no command before it is a member of its access walks`(): Unit = runBlocking {
         // #9779: a node of another schema claims a walk once no node of this one is left among its members, so a node
@@ -262,7 +261,9 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
         node.gateway.execute(deposit(id = "a-1")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
     }
 
-    /** Leases whose first heartbeat of a context's access walk membership waits for [enter], [entering] completed first. */
+    /**
+     * Leases whose first heartbeat of a context's access walk membership waits for [enter], [entering] completed first.
+     */
     private fun walksHeld(
         entering: CompletableDeferred<Unit>,
         enter: CompletableDeferred<Unit>,
@@ -285,6 +286,7 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
         }
     }
 
+    /** Leases whose every acquisition says it has begun on [acquiring] and waits for [acquire]. */
     private fun held(
         acquiring: CompletableDeferred<Unit>,
         acquire: CompletableDeferred<Unit>,
