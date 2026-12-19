@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
@@ -25,8 +26,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * between the read and the park, which would then hold the aggregate's later entries back by a parking the ledger no
  * longer holds, and complete them unhandled, the checkpoint moving past them (#9781). A read takes a mark first
  * ([begin]); a worker records each parking it resolves while one is open ([resolved]), under its monitor; and a park
- * from the read is dropped, under the same monitor, when its aggregate was resolved after the read's mark
- * ([resolvedSince]). The marks are dropped once no read is open, so they never outgrow the reads in flight.
+ * from the read is dropped, under the same monitor, when its parking, or a later one, was resolved after the read's
+ * mark ([resolvedSince]): a parking written after the one resolved is applied. The marks are dropped once no read is
+ * open, so they never outgrow the reads in flight.
  *
  * Only this runtime's own workers' resolutions are marked: one by another node, or by a writer of the ledger alone,
  * is not fenced here. Its park is held by the ledger entry it no longer has, and the due scan replays it
@@ -37,7 +39,10 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 internal class ResolutionMarks {
     private var open = 0
     private var sequence = 0L
-    private val marks = HashMap<Pair<SubscriptionId, AggregateRef>, Long>()
+    private val marks = HashMap<Pair<SubscriptionId, AggregateRef>, Mark>()
+
+    /** The last resolution of an aggregate: its [sequence], and the latest failure time resolved, null for unknown. */
+    private class Mark(val sequence: Long, val failedAt: Long?)
 
     /** Opens a read: the mark a park from it is compared with ([resolvedSince]). End it with [end]. */
     @Synchronized
@@ -53,19 +58,28 @@ internal class ResolutionMarks {
         if (open == 0) marks.clear()
     }
 
-    /** [subscription]'s worker resolved [ref]'s parking here. */
+    /**
+     * [subscription]'s worker resolved [ref]'s parking here, the one that failed at [failedAt]; null when the worker
+     * does not know which parking the ledger held (it found none), which fences every parking of [ref].
+     */
     @Synchronized
-    fun resolved(subscription: SubscriptionId, ref: AggregateRef) {
-        if (open > 0) marks[subscription to ref] = ++sequence
+    fun resolved(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long? = null) {
+        if (open == 0) return
+        val before = marks[subscription to ref]
+        val latest = if (before == null) failedAt else failedAt?.let { at -> before.failedAt?.let { maxOf(it, at) } }
+        marks[subscription to ref] = Mark(++sequence, latest)
     }
 
     /**
-     * Whether [subscription]'s worker resolved [ref]'s parking after the read that took [mark] began; false for no
-     * [mark], a park no ledger read of this runtime gave.
+     * Whether [entry], read under [mark], is a parking [entry]'s subscription's worker resolved after the read began: a
+     * resolution recorded since [mark] of that parking or a later one. A parking that failed after the one resolved
+     * was written after it, and is not fenced. False for no [mark], a park no ledger read of this runtime gave.
      */
     @Synchronized
-    fun resolvedSince(subscription: SubscriptionId, ref: AggregateRef, mark: Long?): Boolean =
-        mark != null && (marks[subscription to ref] ?: return false) > mark
+    fun resolvedSince(entry: ParkedAggregate, mark: Long?): Boolean {
+        val resolved = marks[entry.subscription to entry.ref] ?: return false
+        return mark != null && resolved.sequence > mark && (resolved.failedAt ?: Long.MAX_VALUE) >= entry.failedAt
+    }
 
     /** Runs [read] with a mark taken before it ([begin]), ending it after. */
     inline fun <T> reading(read: (mark: Long) -> T): T {

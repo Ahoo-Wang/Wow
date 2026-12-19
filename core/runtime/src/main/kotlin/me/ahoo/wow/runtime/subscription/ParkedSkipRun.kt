@@ -39,16 +39,18 @@ internal class ParkedSkipRun(
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of skip; the aggregate stays parked.
     internal suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
         var resolved = false
+        var resolvedAt: Long? = null
         val outcome = try {
             val removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
             // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked.
             resolved = removed != null || ledger.parked(subscription.id, ref) == null
+            resolvedAt = removed?.failedAt
             Result.success(removed != null)
         } catch (failure: Exception) {
             Result.failure(failure)
         } finally {
             // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
-            synchronized(lock) { parking.skipped(ref, resolved) }
+            synchronized(lock) { parking.skipped(ref, resolved, resolvedAt) }
         }
         val cancelled = outcome.exceptionOrNull() as? CancellationException
         when {

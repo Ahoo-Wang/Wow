@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -51,7 +53,18 @@ class ExternalParkFenceTest {
     /** Run once by the next read of a parked entry, after it read the entry and before it answers. */
     private var afterRead: (suspend () -> Unit)? = null
 
+    /** Run once by the next resolve, after the ledger resolved and before it answers. */
+    private var afterResolve: (suspend () -> Unit)? = null
+
     private val ledger = object : FailureLedger by inner {
+        override suspend fun resolve(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            partition: Int,
+            parking: Long?,
+        ): ParkedAggregate? =
+            inner.resolve(subscription, ref, partition, parking).also { afterResolve?.also { afterResolve = null }?.invoke() }
+
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
             inner.parked(subscription, ref).also { afterRead?.also { afterRead = null }?.invoke() }
 
@@ -122,6 +135,39 @@ class ExternalParkFenceTest {
         appender.append("x")
         eventually { 3 in handled.versionsOf("x") }
     }
+
+    @Test
+    fun `#9781 a parking written after a skip resolved the one before stays parked though the skip ends during its read`():
+        Unit = runBlocking {
+            repeat(2) { appender.append("x") }
+            runtime.start(setOf(0))
+            eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
+            val first = inner.parked(ID, cart("x"))!!
+            // The skip has resolved x's parking in the ledger, and not yet ended in its worker.
+            val resolved = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            afterResolve = {
+                resolved.complete(Unit)
+                gate.await()
+            }
+            val skip = async { runtime.skip(NAME, cart("x")) }
+            resolved.await()
+            // A new failure parks x anew (scheduled, so the scan leaves it), and its writer reads it back under a mark;
+            // the skip ends while that read is open.
+            inner.park(first.copyWith(failedAt = first.failedAt + 1, nextAttemptAt = Long.MAX_VALUE)).assert().isTrue()
+            afterRead = {
+                gate.complete(Unit)
+                skip.await().assert().isTrue()
+            }
+            runtime.parkedStanding(ID, cart("x")).first.assert().isNotNull()
+
+            // Its later entries are held back by the new parking, not handled live past it.
+            appender.append("x")
+            appender.append("y")
+            eventually { 1 in handled.versionsOf("y") }
+            delay(200)
+            handled.versionsOf("x").assert().doesNotContain(3)
+        }
 
     private companion object {
         const val NAME = "fenced"

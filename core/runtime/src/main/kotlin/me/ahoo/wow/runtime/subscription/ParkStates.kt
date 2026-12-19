@@ -45,8 +45,11 @@ internal class ParkStates(
     parked: Map<AggregateRef, ParkedAggregate>,
     ordinalOf: (ParkedAggregate) -> Long,
     watermark: Long = 0L,
-    /** Told of each aggregate whose parking is resolved here, under the worker's monitor ([ResolutionMarks]). */
-    private val resolvedHere: (AggregateRef) -> Unit = {},
+    /**
+     * Told of each aggregate whose parking is resolved here, with that parking's failure time when this worker resolved
+     * it in the ledger (null when unknown), under the worker's monitor ([ResolutionMarks]).
+     */
+    private val resolvedHere: (AggregateRef, Long?) -> Unit = { _, _ -> },
 ) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
@@ -130,7 +133,7 @@ internal class ParkStates(
     }
 
     /** Clears [held]'s aggregate, only while its state is still the one read. */
-    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state).also { if (it) resolvedHere(held.ref) }
+    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state).also { if (it) resolvedHere(held.ref, null) }
 
     /**
      * Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry already handled: a resolved retry, or an
@@ -290,10 +293,13 @@ internal class ParkStates(
         }
     }
 
-    /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it. */
-    fun resolved(ref: AggregateRef) {
+    /**
+     * [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it, the parking of [failedAt] when
+     * known.
+     */
+    fun resolved(ref: AggregateRef, failedAt: Long? = null) {
         states.remove(ref)
-        resolvedHere(ref)
+        resolvedHere(ref, failedAt)
     }
 
     /**
@@ -312,11 +318,11 @@ internal class ParkStates(
      * Ends the skip of [ref] ([skipping]): the aggregate is no longer parked when its ledger entry was [resolved], and
      * is parked as it was when the ledger write failed. Only one skip of it runs at a time, so the skip is this one.
      */
-    fun skipped(ref: AggregateRef, resolved: Boolean) {
+    fun skipped(ref: AggregateRef, resolved: Boolean, failedAt: Long? = null) {
         val parked = (states[ref] as? State.Skipping ?: return).parked
         if (resolved || parked == null) {
             states.remove(ref)
-            resolvedHere(ref)
+            resolvedHere(ref, failedAt)
         } else {
             states[ref] = parked
         }

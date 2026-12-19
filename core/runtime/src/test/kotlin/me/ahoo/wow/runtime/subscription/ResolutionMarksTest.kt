@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
@@ -22,23 +23,45 @@ class ResolutionMarksTest {
     private val id = SubscriptionId("shop", "marked")
     private val marks = ResolutionMarks()
 
+    private fun parking(id: String, failedAt: Long = 10) =
+        ParkedAggregate(this.id, cart(id), 0, 1, "failed", failedAt)
+
     @Test
     fun `a resolution after a read's mark fences a park from it, one before does not`() {
         marks.reading { first ->
             marks.resolved(id, cart("x"))
             marks.reading { second ->
-                marks.resolvedSince(id, cart("x"), first).assert().isTrue()
-                marks.resolvedSince(id, cart("x"), second).assert().isFalse()
-                marks.resolvedSince(id, cart("y"), first).assert().isFalse()
+                marks.resolvedSince(parking("x"), first).assert().isTrue()
+                marks.resolvedSince(parking("x"), second).assert().isFalse()
+                marks.resolvedSince(parking("y"), first).assert().isFalse()
+                marks.resolvedSince(parking("x"), null).assert().isFalse()
             }
+        }
+    }
+
+    @Test
+    fun `a resolution of a known parking fences it and earlier ones, never one that failed after it`() {
+        marks.reading { mark ->
+            marks.resolved(id, cart("x"), failedAt = 10)
+            marks.resolvedSince(parking("x", failedAt = 9), mark).assert().isTrue()
+            marks.resolvedSince(parking("x", failedAt = 10), mark).assert().isTrue()
+            // Parked anew after the resolution (#9781's deriving park): applied.
+            marks.resolvedSince(parking("x", failedAt = 11), mark).assert().isFalse()
+            marks.resolved(id, cart("x"), failedAt = 12)
+            marks.resolvedSince(parking("x", failedAt = 11), mark).assert().isTrue()
+            // A resolution of an unknown parking fences every one.
+            marks.resolved(id, cart("x"))
+            marks.resolvedSince(parking("x", failedAt = 99), mark).assert().isTrue()
+            marks.resolved(id, cart("x"), failedAt = 1)
+            marks.resolvedSince(parking("x", failedAt = 99), mark).assert().isTrue()
         }
     }
 
     @Test
     fun `nothing is marked while no read is open, and the marks are dropped once none is`() {
         marks.resolved(id, cart("x"))
-        marks.reading { mark -> marks.resolvedSince(id, cart("x"), mark - 1).assert().isFalse() }
+        marks.reading { mark -> marks.resolvedSince(parking("x"), mark - 1).assert().isFalse() }
         marks.reading { marks.resolved(id, cart("x")) }
-        marks.reading { mark -> marks.resolvedSince(id, cart("x"), mark - 1).assert().isFalse() }
+        marks.reading { mark -> marks.resolvedSince(parking("x"), mark - 1).assert().isFalse() }
     }
 }
