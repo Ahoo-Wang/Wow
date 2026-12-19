@@ -353,7 +353,7 @@ class BaselinesTest {
             warn = { warnings += it },
         )
         val expectedNote = "Schema generator revision changed from $otherRevision to ${SchemaIntrospector.REVISION}: " +
-            "recorded baseline.json comparing only what goes by name with the earlier generator revision's, not the " +
+            "recorded baseline.json comparing what goes by name with the earlier generator revision's, not its \$defs " +
             "schemas; review the diff."
         warnings.assert().containsExactly(expectedNote)
         recordReport.readText().assert().contains(
@@ -436,6 +436,17 @@ class BaselinesTest {
             recordOver(earlier, built, flags = true)
             Baseline.read(baseline).generatorRevision.assert().describedAs(case).isEqualTo(SchemaIntrospector.REVISION)
         }
+        // A command timers stored, which the baseline no longer schedules, removed: unreadable, as on one revision.
+        Baseline.of(BASELINE, 10, generatorRevision = SchemaIntrospector.REVISION + 1)
+            .copy(storedCommands = mapOf("shop.cart.AddItem" to StoredCommand())).write(baseline)
+        ManifestJson.write(
+            BASELINE.cart { it.copyWith(commands = it.commands - ADD_ITEM) }
+                .copyWith(service = ServiceInfo("shop-service", "10.2.0")),
+            current,
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(current, baseline, allowBreaking = true, report = report, owner = owner)
+        }.message.orEmpty().assert().contains("leave the service's own stored history unreadable", "AddItem")
         // Another generator's schemas are not compared: a field's type changed is recorded, as on main.
         val retyped = BASELINE.copyWith(
             defs = BASELINE.defs + ("shop.ItemAdded" to schema("productId" to mapOf("type" to "integer"))),

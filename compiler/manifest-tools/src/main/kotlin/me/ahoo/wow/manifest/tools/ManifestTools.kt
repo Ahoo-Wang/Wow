@@ -357,8 +357,8 @@ object ManifestTools {
     /**
      * Records the service's [manifest] as its [baseline], what [checkCompatibility] compares with: the Manifest without
      * its service's version, on the compatibility line of its major and with [SchemaIntrospector.REVISION]. When the
-     * existing baseline was recorded by another schema generator revision, re-records it without comparing against the
-     * earlier revision and tells [warn] and [report]. Refuses to record a breaking change against the existing baseline
+     * existing baseline was recorded by another schema generator revision, re-records it comparing what goes by name
+     * with the earlier revision's, not its `$defs` schemas, refusing as below, and tells [warn] and [report]. Refuses to record a breaking change against the existing baseline
      * within its line ([Baseline.allowsBreaking]) unless [allowBreaking] (`-Pwow.manifest.allowBreaking`), which
      * [report] then records with the changes. Refuses to record a change that leaves the service's own stored history
      * unreadable ([ChangeKind.UNREADABLE]), on any version, unless [discardHistory] (`-Pwow.manifest.discardHistory`),

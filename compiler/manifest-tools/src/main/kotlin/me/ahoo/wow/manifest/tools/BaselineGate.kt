@@ -210,15 +210,15 @@ internal object BaselineGate {
     }
 
     /**
-     * This baseline with no schema to compare: each `$defs` entry the empty schema, and no removed-field tombstone or
-     * stored command, which hold schemas. Across a change of the schema generator's revision the two sides' schemas
-     * are two generators', so only what goes by name is compared: contexts and aggregates, events, their aliases and
-     * revisions, commands, scheduled commands and subscriptions (#9835).
+     * This baseline with no `$defs` schema to compare: each entry the empty schema; the removed-field tombstones go,
+     * which hold schemas alone; each stored command keeps its entry, which says by name that timers store the command,
+     * without the fields it compares. Across a change of the schema generator's revision the two sides' schemas are two
+     * generators', so what goes by name is compared, and what a `$defs` schema holds is not (#9835).
      */
     private fun Baseline.byName(): Baseline = copy(
         manifest = manifest.copyWith(defs = manifest.defs.mapValues { emptyMap<String, Any?>() }),
         eventTombstones = emptyMap(),
-        storedCommands = emptyMap(),
+        storedCommands = storedCommands.mapValues { StoredCommand() },
     )
 
     private fun compareForRecord(
@@ -322,8 +322,8 @@ internal object BaselineGate {
     private fun revisionChangedNote(existing: Baseline?, recorded: Baseline, baseline: String): String? {
         if (existing == null || existing.generatorRevision == recorded.generatorRevision) return null
         return "Schema generator revision changed from ${existing.generatorRevision} to " +
-            "${recorded.generatorRevision}: recorded $baseline comparing only what goes by name with the earlier " +
-            "generator revision's, not the schemas; review the diff."
+            "${recorded.generatorRevision}: recorded $baseline comparing what goes by name with the earlier " +
+            "generator revision's, not its \$defs schemas; review the diff."
     }
 
     private fun compareForGate(
