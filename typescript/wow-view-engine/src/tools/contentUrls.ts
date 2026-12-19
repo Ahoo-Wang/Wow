@@ -163,6 +163,31 @@ export function clickUrlProblem(
     : 'a {{field}} in it changes where it leads';
 }
 
+/**
+ * Why `path` may not be handed to the host's router, or `null` when it may:
+ * a path inside the application, starting with a single `/`, with no
+ * scheme, no backslash, no control character and no leading or trailing
+ * space.
+ */
+export function inAppPathProblem(path: string): string | null {
+  if (!path.startsWith('/') || path.startsWith('//')) {
+    return 'it does not start with a single "/"';
+  }
+  if (path.includes('\\')) return 'it holds a backslash';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(path)) {
+    return 'it holds a control character';
+  }
+  if (path !== path.trim()) return 'it starts or ends with a space';
+  let url: URL;
+  try {
+    url = new URL(path, IN_APP_BASE);
+  } catch {
+    return 'it is not a path';
+  }
+  return url.origin === IN_APP_ORIGIN ? null : 'it leaves the application';
+}
+
 // --- markdown ---------------------------------------------------------------
 
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;

@@ -24,6 +24,7 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
+import { inAppPathProblem } from './contentUrls.js';
 import { handleOpenAdHoc } from './exploreAdHoc.js';
 import { handleAnalysisDrillAction } from './exploreDrill.js';
 import { EXPORT_CSV_SHRINK_STEPS, handleExportCsv } from './exploreExport.js';
@@ -127,7 +128,11 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
         instanceId: { type: 'string' },
         dashboardId: { type: 'string' },
         tabId: { type: 'string' },
-        path: { type: 'string' },
+        path: {
+          type: 'string',
+          description:
+            'A path inside this application, starting with a single "/"; never a URL with a scheme or a host.',
+        },
       },
     },
     export: {
@@ -183,6 +188,18 @@ async function handleNavigationAction(
         hint: 'Pass navigation with { path }, { definitionId, instanceId }, { definitionId, dashboardId }, or { instanceId }.',
       },
     );
+  }
+  if (typeof nav.path === 'string') {
+    const problem = inAppPathProblem(nav.path);
+    if (problem !== null) {
+      return toolError(
+        'invalid_arguments',
+        `navigation.path "${nav.path}" was refused: ${problem}.`,
+        {
+          hint: 'navigation.path takes only a path inside this application, starting with a single "/" (such as /orders); to open a saved view or a dashboard pass { definitionId, instanceId } or { definitionId, dashboardId } instead.',
+        },
+      );
+    }
   }
   const hostCtx = deps.registry.getHostContext();
   const resolvedSurface = deps.registry.resolveSurface(targetId);

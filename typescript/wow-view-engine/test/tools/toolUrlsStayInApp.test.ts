@@ -15,7 +15,8 @@
  * No tool takes a URL from its arguments to a place the host did not allow:
  * every URL `dashboard_control` writes into a panel is a path inside the
  * application or a `#fragment`, or an http(s) URL on an origin the host
- * listed in `allowedContentOrigins`. Each refused row was accepted before the rule.
+ * listed in `allowedContentOrigins`; `view_explore`'s `navigation.path` is a
+ * path inside the application. Each refused row was accepted before the rule.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -303,5 +304,36 @@ describe('allowedContentOrigins takes origins only', () => {
         }),
       ).toMatchObject({ ok: true });
     }
+  });
+});
+
+describe('view_explore navigates only to a path inside the application', () => {
+  it.each([
+    'https://evil.example/',
+    '//evil.example',
+    '/\\evil.example',
+    'javascript:alert(1)',
+    'orders',
+    ' /orders',
+    '/orders\n',
+    '/orders\u0085',
+  ])('refuses %j and never calls the router', async path => {
+    const { run, go } = await boardTools([ALLOWED]);
+    const out = await run('view_explore', {
+      action: 'navigate',
+      navigation: { path },
+    });
+    expect(out.code).toBe('invalid_arguments');
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it.each(['/orders/all', '/orders?x=1#y'])('goes to %j', async path => {
+    const { run, go } = await boardTools();
+    const out = await run('view_explore', {
+      action: 'navigate',
+      navigation: { path },
+    });
+    expect(out).toMatchObject({ ok: true, navigatedTo: path });
+    expect(go).toHaveBeenCalledWith(path);
   });
 });
