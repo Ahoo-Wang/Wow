@@ -14,6 +14,7 @@
 package me.ahoo.wow.test
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRequest
@@ -173,6 +174,12 @@ class HandlerStateSpecTest {
 
     data class Wrapped(val sealed: Sealed)
 
+    /** An event written as one string, which no creator reads back. */
+    class Opaque {
+        @get:JsonValue
+        val value: String get() = "opaque"
+    }
+
     @Test
     fun `an event that does not survive its JSON should fail the spec, naming the event and the member (#9863)`() {
         val any = ProcessorBinding.project<Any>("AnyView", "onAny", null) { _, _ -> }
@@ -182,6 +189,66 @@ class HandlerStateSpecTest {
             }
         }
         failure.message.assert().contains(Wrapped::class.java.name, "at sealed", "decoded from its JSON")
+    }
+
+    /** An event and a view of untyped values: their JSON keeps a number's value, not its class. */
+    data class Counted(val counts: Map<String, Any>)
+
+    data class CountView(val counts: Map<String, Any>)
+
+    @Test
+    fun `an untyped number no given model is of should be read back as its JSON text reads (#9863)`() {
+        // A node reads another context's stream from its text, where 5 is an Int and 0.1 the decimal written.
+        val read = CopyOnWriteArrayList<Any>()
+        val view = ProcessorBinding.project("Counts", "on", CountView::class.java) { event: StateEvent<CountView>, _ ->
+            read.addAll(event.state.counts.values)
+            event.events.filterIsInstance<Counted>().forEach { read.addAll(it.counts.values) }
+        }
+        val counts = mapOf<String, Any>("long" to 5L, "float" to 0.1f)
+        projectionSpec(listOf(view)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), CountView(counts), Counted(counts)))
+        }
+        read.map { it.javaClass.simpleName to it.toString() }.assert().containsExactly(
+            "Integer" to "5",
+            "BigDecimal" to "0.1",
+            "Integer" to "5",
+            "BigDecimal" to "0.1",
+        )
+    }
+
+    /** A state whose JSON cannot be written: a member that throws. */
+    class Exploding {
+        val boom: Int get() = error("not written")
+    }
+
+    private val sealedModel: AggregateModel<Order> = aggregate("shop", "sealed") {
+        initial { Order(it.id) }
+        evolve<Placed> { }
+        evolve<Wrapped> { }
+    }
+
+    @Test
+    fun `a state, a declared event or a whole event that does not survive its JSON should fail the spec (#9863)`() {
+        val any = ProcessorBinding.project<Any>("AnyView", "onAny", null) { _, _ -> }
+        // A state that cannot be written: named, not handed to the handler as its own failure.
+        assertThrows<AssertionError> {
+            projectionSpec(listOf(any)) {
+                whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), Exploding(), Paid(1)))
+            }
+        }.message.assert().contains("The state ${Exploding::class.java.name}", "at boom")
+        // An event its aggregate's model declares, decoded by the model.
+        assertThrows<AssertionError> {
+            projectionSpec(listOf(any)) {
+                givenAggregate(sealedModel, "sealed-1", Placed(1))
+                whenEvent(stateEvent(sealedModel.type.ref(DEFAULT_TENANT, "sealed-2"), null, Wrapped(Sealed("x"))))
+            }
+        }.message.assert().contains("The event ${Wrapped::class.java.name}", "at sealed")
+        // The event itself, not one of its members.
+        assertThrows<AssertionError> {
+            projectionSpec(listOf(any)) {
+                whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), null, Opaque()))
+            }
+        }.message.assert().contains("The event ${Opaque::class.java.name}", "at (the event)")
     }
 
     data class Reserve(val orderId: String, val quantity: Int)
