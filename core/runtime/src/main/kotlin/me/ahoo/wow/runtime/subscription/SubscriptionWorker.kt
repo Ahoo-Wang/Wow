@@ -776,7 +776,7 @@ internal class SubscriptionWorker(
             return
         }
         synchronized(this) {
-            if (mark != null && marks.resolvedSince(subscription.id, entry.ref, mark)) return
+            if (marks.resolvedSince(subscription.id, entry.ref, mark)) return
             parking.park(entry.ref, source.ordinalOf(entry), entry)
         }
     }
@@ -956,7 +956,7 @@ internal class SubscriptionWorker(
 
     /**
      * Answers the retries and skips still queued as stopped here, a retry [RetryOutcome.NOT_HERE] and a skip false, as
-     * [retry] and [skip] promise: their lanes were cancelled by a stop, and the caller ([ParkedOps]) leaves the request
+     * [retry] and [skip] promise: their lanes were cancelled by a stop, and the caller ([me.ahoo.wow.runtime.node.ParkedOps]) leaves the request
      * for the partition's next owner (#9783). The observation a run started for an entry still queued, which it did
      * not finish, ends with the stop's cancellation, as the run's own do.
      */
@@ -968,8 +968,7 @@ internal class SubscriptionWorker(
         }
         cleared.forEach {
             when (it) {
-                is LaneItem.Retry -> it.result.complete(RetryOutcome.NOT_HERE)
-                is LaneItem.Skip -> it.result.complete(false)
+                is LaneItem.Action -> it.answerStopped()
                 is LaneItem.Live -> it.observation?.abandoned()
             }
         }

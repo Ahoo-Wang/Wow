@@ -136,8 +136,11 @@ internal class DerivingPark(
         if (!placed) {
             return true
         }
-        val stored = runtime.ledger.parked(subscription, source) ?: entry
-        if (!runtime.parkedExternally(stored)) {
+        // Read and parked in this node's worker under the runtime's marks: a parking an operator resolved since it was
+        // placed is not parked in memory again (#9781).
+        val (read, elsewhere) = runtime.parkedStanding(subscription, source)
+        val stored = read ?: entry
+        if (elsewhere) {
             notifyOwner(stored)
         }
         synchronized(attempts) { attempts[key] = retries + 1 }

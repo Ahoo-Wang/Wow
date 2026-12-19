@@ -55,10 +55,13 @@ internal class ResolutionMarks {
         if (open > 0) marks[subscription to ref] = ++sequence
     }
 
-    /** Whether [subscription]'s worker resolved [ref]'s parking after the read that took [mark] began. */
+    /**
+     * Whether [subscription]'s worker resolved [ref]'s parking after the read that took [mark] began; false for no
+     * [mark], a park no ledger read of this runtime gave.
+     */
     @Synchronized
-    fun resolvedSince(subscription: SubscriptionId, ref: AggregateRef, mark: Long): Boolean =
-        (marks[subscription to ref] ?: return false) > mark
+    fun resolvedSince(subscription: SubscriptionId, ref: AggregateRef, mark: Long?): Boolean =
+        mark != null && (marks[subscription to ref] ?: return false) > mark
 
     /** Runs [read] with a mark taken before it ([begin]), ending it after. */
     inline fun <T> reading(read: (mark: Long) -> T): T {

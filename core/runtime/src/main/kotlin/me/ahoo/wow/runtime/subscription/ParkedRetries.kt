@@ -105,7 +105,9 @@ internal class ParkedRetries(
                     val page = ledger.due(subscription, partitions, now, after)
                     val (run, rest) = page.partition { runsNow(it, now) }
                     if (run.isNotEmpty()) {
-                        run.zip(workersOf(run)).forEach { (entry, worker) -> worker?.let { dispatch(scope, it, entry) } }
+                        run.zip(workersOf(run)).forEach { (entry, worker) ->
+                            worker?.let { dispatch(scope, it, entry) }
+                        }
                     }
                     val unscheduled = rest.filter { it.nextAttemptAt == null && it.subscription to it.ref !in running }
                     if (unscheduled.isNotEmpty()) {

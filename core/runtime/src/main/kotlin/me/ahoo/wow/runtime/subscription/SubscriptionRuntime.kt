@@ -147,6 +147,7 @@ class SubscriptionRuntime internal constructor(
     )
 
     private val lifecycle = Mutex()
+
     /** The parkings this runtime's workers resolve while a ledger read that may park one in memory is open (#9781). */
     private val marks = ResolutionMarks()
 
@@ -503,6 +504,25 @@ class SubscriptionRuntime internal constructor(
         val worker = running?.workers?.get(entry.subscription.name to entry.partition) ?: return false
         worker.parkedExternally(entry)
         return true
+    }
+
+    /**
+     * Reads [ref]'s standing entry under [subscription] from the ledger, after a writer parked it, and tells the worker
+     * running its partition here, if any, to hold [ref]'s later live entries back: [parkedExternally] fenced by the read
+     * (#9781), so a parking this node's worker resolved since, or before the read found nothing, is never parked in its
+     * memory again.
+     *
+     * @return the entry read, null when the parking was resolved meanwhile; and whether another node runs that
+     * worker, which is then to be told (#8940).
+     */
+    internal suspend fun parkedStanding(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+    ): Pair<ParkedAggregate?, Boolean> = marks.reading { mark ->
+        val stored = ledger.parked(subscription, ref) ?: return@reading null to false
+        val worker = running?.workers?.get(stored.subscription.name to stored.partition)
+        worker?.parkedExternally(stored, mark)
+        stored to (worker == null)
     }
 
     /**
