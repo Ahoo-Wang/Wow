@@ -298,6 +298,12 @@ internal class StoreCheckedCheckpoints(
     private val keys: ImportedKeys? = null,
 ) : CheckpointRepository {
     suspend fun admit(): StoreCheckedCheckpoints = apply {
+        // Forgotten before the checkpoints name this run's stores: a run stopped between the two finds them still
+        // naming the other target, and forgets them again.
+        val recorded = inner.load().stores
+        if (restart && recorded != null && recorded.target != stores.target) {
+            keys?.clear()
+        }
         var adopted = false
         var restartedFrom: StoreIdentities? = null
         inner.update { stored ->
@@ -315,9 +321,6 @@ internal class StoreCheckedCheckpoints(
             }
         }
         val restarted = restartedFrom != null
-        if (restartedFrom?.target != null && restartedFrom?.target != stores.target) {
-            keys?.clear()
-        }
         if (adopted) {
             report(
                 "WARNING $where name no stores (an earlier version of the tool wrote them): they are taken as made " +
@@ -349,7 +352,8 @@ internal class StoreCheckedCheckpoints(
 
     private fun refusal(recorded: StoreIdentities): MigrationException {
         val changed = listOfNotNull(
-            "the 9.x source".takeIf { recorded.source != stores.source },
+            "the 9.x source (its mapped event collections or the compensation's)"
+                .takeIf { recorded.source != stores.source },
             "the V10 target".takeIf { recorded.target != stores.target },
         ).joinToString(" and ")
         return MigrationException(

@@ -76,7 +76,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
             run(command.first(), "--config", config, *command.drop(1).toTypedArray())
                 .assert().describedAs(command.joinToString(" ")).isEqualTo(MigrateData.FAILED)
             printedSince(start).assert().describedAs(command.joinToString(" "))
-                .contains("were made against other stores than this run's: the 9.x source differ")
+                .contains("were made against other stores than this run's: the 9.x source (its mapped event")
                 .doesNotContain("the V10 target")
         }
         stored().assert().isEqualTo(before)
@@ -128,7 +128,7 @@ internal class MigrateDataStoresTest : MigrateDataFixtures() {
         val start = printed.length
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         printedSince(start).assert()
-            .contains("The checkpoints target:example were made against other stores than this run's: the 9.x source")
+            .contains("The checkpoints target:example were made against other stores than this run's: the 9.x")
     }
 
     @Test

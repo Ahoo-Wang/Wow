@@ -284,6 +284,19 @@ class TargetCheckpointStoreTest {
             backend.table.write("example", 0, ImportCheckpoints.EMPTY, emptyMap()).assert().isTrue()
             backend.table.identity().assert().describedAs(backend.name).isEqualTo(identity)
         }
+        // A restart against another target forgets every key of its name, fenced, and no other name's.
+        listOf(postgres(), mongo()).forEach { backend ->
+            val key = ImportedKey("order_no", "shop", "t1", "order-no", "NO-1", "order", "t1", "o-1")
+            backend.table.addKeys("example", listOf(key, key.copy(key = "NO-2")), admit = {})
+            backend.table.addKeys("other", listOf(key), admit = {})
+            backend.table.removeAllKeys("example", admit = {})
+            backend.table.keys("example", "order_no", null, 10).assert().describedAs(backend.name).isEmpty()
+            backend.table.keys("other", "order_no", null, 10).map { it.key }.assert().containsExactly(key)
+            assertThrows<MigrationException> {
+                backend.table.removeAllKeys("other") { throw MigrationException("fenced") }
+            }
+            backend.table.keys("other", "order_no", null, 10).assert().describedAs(backend.name).hasSize(1)
+        }
         postgres().table.identity().assert().isNotEqualTo(postgres().table.identity())
         mongo().table.identity().assert().isNotEqualTo(mongo().table.identity())
     }
