@@ -27,11 +27,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
-import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
-import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -75,21 +73,6 @@ class DatasetRollbackSpec {
         whenCommand(PublishDataset) { expectEventTypes(DatasetPublished::class) }
     }
 
-    /** The orders with their phone confidential now, where version 1 was published with it shown in part. */
-    private fun confidentialOrders(): SourceState = DatasetFixtures.analyst(
-        "orders",
-        ORDERS.columns,
-        tenant = "tenant",
-        owner = "owner",
-        sensitivity = listOf(
-            FieldSensitivity("tenant"),
-            FieldSensitivity("owner"),
-            FieldSensitivity("phone", SensitivityLevel.CONFIDENTIAL),
-            FieldSensitivity("member_id"),
-            FieldSensitivity("region"),
-        ),
-    )
-
     @Test
     fun `a rollback to a version over a source an access policy now governs should be refused`() = spec {
         publishedOnce()
@@ -115,7 +98,7 @@ class DatasetRollbackSpec {
     fun `a rollback to a version whose values are more protected now should publish it as they are protected now`() =
         spec {
             publishedOnce()
-            catalog[ORDERS_ID] = confidentialOrders()
+            catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
             whenCommand(RecompileDataset) { expectEventTypes(DatasetPublished::class) }
             whenCommand(RollbackDataset(1)) {
                 expectEventTypes(DatasetPublished::class)
@@ -173,7 +156,7 @@ class DatasetRollbackSpec {
                 title = "Unpublished WIP Title",
             ),
         )
-        catalog[ORDERS_ID] = confidentialOrders()
+        catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
         whenCommand(RollbackDataset(1)) {
             expectEventTypes(DatasetPublished::class)
             expectState {

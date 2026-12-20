@@ -299,6 +299,8 @@ Choose by what a mistake costs. Something lost, such as cancelling or refunding:
 
 A `confirm`'s words may hold `{count}`, `{value}` and `{record}`: one record's name where the definition gives rows one (`record.rowName`), else its key. A form's fields are `text`, `number` or `boolean`, or options, required unless `required: false`. A field's `check(value)` says what the service would refuse, such as a negative count, under the field before anything is sent; hold it to the service's own rule.
 
+**A command runs on the records its dialog was opened over.** The view may read itself again while the dialog is open; `run` still receives the record as the reader saw it, so a version it sends is the one the reader answered for, and the service refuses it when the record has moved on. A record whose newest read no longer takes the action is not sent.
+
 When the service refuses what was typed anyway, `run` throws [`ActionInputError`](../../reference/typescript/wow-view-engine/host#api-ActionInputError) with the reason and the fields it names. The form comes back with what was typed, each named field marked and the keyboard on the first, so the reader corrects it instead of typing it all again.
 
 ## Bulk runs {#bulk}

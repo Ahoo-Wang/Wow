@@ -23,7 +23,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/analytics-catalog.dataset.ApproveDatasetPublication",
         "creation" : "none",
-        "produces" : [ "DatasetPublished" ],
+        "produces" : [ "DatasetDistributionConfigured", "DatasetPublished" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/dataset/{id}/approve-dataset-publication"
@@ -82,7 +82,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/analytics-catalog.dataset.PublishDataset",
         "creation" : "none",
-        "produces" : [ "DatasetPublicationRequested", "DatasetPublished" ],
+        "produces" : [ "DatasetDistributionConfigured", "DatasetPublicationRequested", "DatasetPublished" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/dataset/{id}/publish-dataset"
@@ -93,7 +93,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/analytics-catalog.dataset.RecompileDataset",
         "creation" : "none",
-        "produces" : [ "DatasetNeedsRevision", "DatasetPublished", "DatasetRevisionCleared" ],
+        "produces" : [ "DatasetDistributionConfigured", "DatasetNeedsRevision", "DatasetPublished", "DatasetRevisionCleared" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/dataset/{id}/recompile-dataset"
@@ -138,7 +138,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/analytics-catalog.dataset.RollbackDataset",
         "creation" : "none",
-        "produces" : [ "DatasetPublicationRequested", "DatasetPublished", "DatasetRolledBack" ],
+        "produces" : [ "DatasetDistributionConfigured", "DatasetPublicationRequested", "DatasetPublished", "DatasetRolledBack" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/dataset/{id}/rollback-dataset"

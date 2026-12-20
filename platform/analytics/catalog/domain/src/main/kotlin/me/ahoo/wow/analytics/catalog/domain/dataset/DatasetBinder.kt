@@ -152,8 +152,13 @@ internal object DatasetBinder {
         val warehouses = aliases.values.map { it.state.connection to it.state.engine }.distinct()
         if (warehouses.size > 1) problems += "A dataset reads one warehouse only, not $warehouses."
         val subject = aliases[definition.subject]
-        if (subject == null && definition.sources.none { it.alias == definition.subject }) {
-            problems += "The subject ${definition.subject} is not an alias of the sources."
+        if (definition.sources.none { it.alias == definition.subject }) {
+            // A rollup has an alias too, but only a join reads its groups: its rows are no subject's.
+            problems += if (definition.rollups.any { it.alias == definition.subject }) {
+                "The subject ${definition.subject} is a rollup: the subject is one of the sources, which a rollup joins."
+            } else {
+                "The subject ${definition.subject} is not an alias of the sources."
+            }
             // Every join and reference is read from the subject on: without it, nothing else can be checked.
             return Result.Invalid(problems, forbidden)
         }

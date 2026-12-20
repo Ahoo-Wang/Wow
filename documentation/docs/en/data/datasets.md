@@ -22,7 +22,7 @@ A service's own datasets inherit the same protection, from the service's own Man
 
 ## Define a dataset
 
-A definition names the sources under aliases, the joins that bring them in, the columns, the filters and the subject, the source whose tenant, owner and space each row takes. Orders with their customers' names:
+A definition names the sources under aliases, the joins that bring them in, the columns, the filters and the subject, the source whose tenant, owner and space each row takes. The subject is one of the definition's `sources`; a rollup is joined to it and is refused as the subject. Orders with their customers' names:
 
 <!-- sample: fragment -->
 
@@ -78,6 +78,7 @@ The catalog checks a definition against the catalog when it is drafted or revise
 | `PublishDataset` | Publishes the definition as the next version |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | Decide a publication that needs an approver |
 | `RollbackDataset` | Serves an earlier version again when its definition compiles today as it was published, its view created again if it was dropped; otherwise publishes that definition as the next version, or asks an approver as a publication would. A definition that no longer compiles is refused |
+| `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | Pin a published version to a channel (`stable`, `canary`) or to one application. Another version than the current one is pinned only when its definition compiles today, reads its sources as it did, and protects no value more than the version does |
 | `RetireDataset` | Stops the queries; the views are dropped after the retention, 7 days by default, and publishing again before then brings the dataset back |
 
 A publication needs an approver when it computes from sensitive values, filters or joins on them, or lowers a protection, and every publication does with `wow.analytics.catalog.require-publication-approval`; `require-source-approval` makes every source wait for `ApproveSource` before a dataset reads it. Both switches are off by default.
@@ -87,6 +88,8 @@ A publication needs an approver when it computes from sensitive values, filters 
 A change to a source recompiles every published dataset that reads it. A dataset that compiles to the same columns, the same names and types, is published as its next version by itself: a stricter mask, another rendering. Anything else marks it `NEEDS_REVISION`: a column that would change, a definition that no longer compiles, or a publication that would now need an approver.
 
 A dataset that needs revision goes on serving its published version as long as that version's view still gives the columns it was published with. Once it no longer does, its queries are answered 409 `wow.query.dataset-unavailable` until a revision is published or the sources come back; the problems are recorded in the dataset's state.
+
+The versions its channels and applications are pinned to are held to the sources too, at each change of a source one of them reads and at each publication. When the same definition would now protect a value more, or read or scope the rows otherwise, or reads a source the catalog may not read, the pin moves to the version the dataset serves; the dataset's history shows it as `DatasetDistributionConfigured`. A pin stays while its definition does not compile for now, such as while a source is under review, and while the dataset serves no version. To pin the earlier definition again, switch the dataset back to it (`RollbackDataset`), which publishes it as it is protected now, and pin the version that gives. A pin set before 10.0.0 is checked at the same moments, and at the next `PublishDataset`.
 
 ## Query a dataset
 
