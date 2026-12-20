@@ -27,6 +27,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.api.lifecycle.OwnerTransferred
 import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.lifecycle.TransferSpace
@@ -253,32 +254,50 @@ class KernelScopeTest {
             .isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
     }
 
+    /** [log] whose read of the stream before the transfer, version 1 alone, is [served] instead; every load is whole. */
+    private fun servingBefore(served: () -> Flow<EventStreamRecord>) = object : EventLog by log {
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            if (fromVersion == 1 && toVersion == 1) served() else log.read(ref, fromVersion, toVersion)
+    }
+
     /** What a transfer's retry is checked on is read from the log: a read that fails never answers a refusal. */
     @Test
     fun `a transfer's retry whose check cannot be read is unknown, and an unavailable store is thrown`(): Unit = runTest {
         created()
         send(TransferOwner("bob"), owned, requestId = "to-bob").committed()
-        var failure: Throwable = IllegalStateException("unreadable")
-        val failing = object : EventLog by log {
-            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
-                flow { throw failure }
-        }
-        send(TransferOwner("bob"), owned, "to-bob", kernel = Kernel(failing, codec)).assert()
+        val unreadable = Kernel(servingBefore { flow { error("unreadable") } }, codec)
+        send(TransferOwner("bob"), owned, "to-bob", kernel = unreadable).assert()
             .isInstanceOf(CommandOutcome.Unknown::class.java)
-        failure = StorageUnavailableException("down")
-        assertThrows<StorageUnavailableException> {
-            send(TransferOwner("bob"), owned, "to-bob", kernel = Kernel(failing, codec))
-        }
+        val down = Kernel(servingBefore { flow { throw StorageUnavailableException("down") } }, codec)
+        assertThrows<StorageUnavailableException> { send(TransferOwner("bob"), owned, "to-bob", kernel = down) }
         // A stream the log no longer holds leaves nothing to check the retry on.
-        val missing = object : EventLog by log {
-            override fun read(
-                ref: AggregateRef,
-                fromVersion: Int,
-                toVersion: Int
-            ): Flow<EventStreamRecord> = emptyFlow()
-        }
-        send(TransferOwner("bob"), owned, "to-bob", kernel = Kernel(missing, codec)).rejection().assert()
+        val missing = Kernel(servingBefore { emptyFlow() }, codec)
+        send(TransferOwner("bob"), owned, "to-bob", kernel = missing).rejection().assert()
             .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+    }
+
+    /** A creation may hand its aggregate over only within its creator's reach, which is then what its retry is checked on. */
+    @Test
+    fun `a creation that transfers its aggregate answers no one who does not reach it`(): Unit = runTest {
+        val model = aggregate<CartState>("example", "gift") {
+            initial { CartState(it.id) }
+            decide<CreateCart>(Creation.REQUIRED) { _, command ->
+                Decision.events(CartCreated(command.owner), OwnerTransferred("bob"))
+            }
+            evolve<CartCreated> { owner = it.owner }
+        }
+        val gift = model.type.ref("tenant", "gift-1")
+        suspend fun create(scope: Scope): CommandOutcome =
+            kernel.execute(model, Command("c-${sequence++}", "create", gift, CreateCart("ahoo"), scope = scope))
+
+        create(owned).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+        // An employee, who acts as no owner, creates it for another.
+        val employee = Scope(spaceId = "space-a")
+        create(employee).committed().stream.scope.assert().isEqualTo(Scope("bob", "space-a"))
+        create(employee).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+        listOf(Scope("mallory", "space-a"), Scope("bob", "space-x")).forEach { scope ->
+            create(scope).rejection().assert().describedAs("$scope").isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
     }
 
     @Test
