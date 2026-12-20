@@ -346,6 +346,26 @@ describe('an outcome nobody knows', () => {
     });
   });
 
+  it('reads a client’s wow.command.unknown problem as unknown, not failed', async () => {
+    const { result } = renderHook(() => useActionRunner());
+    const run = gated();
+    // The Wow client's rejection of a command it got no answer for (503).
+    const lost = Object.assign(new Error('Command outcome unknown'), {
+      problem: {
+        status: 503,
+        title: 'Command outcome unknown',
+        code: 'wow.command.unknown',
+        detail: 'The command’s answer was lost.',
+      },
+    });
+    act(() => result.current.run(selection(['a']), run.command));
+    await run.settle('a', lost);
+    expect(result.current.outcome?.unknown.map(each => each.key)).toEqual([
+      'a',
+    ]);
+    expect(result.current.outcome?.failed).toEqual([]);
+  });
+
   it('tells the host nothing of an action’s own refusal', async () => {
     const onError = vi.fn();
     const { result } = renderHook(() => useActionRunner({ onError }));

@@ -17,7 +17,8 @@ import { ViewHost } from "@ahoo-wang/wow-view-engine/ui";
 import { useI18n } from "@/i18n.tsx";
 import { consoleBindings } from "@/views/bindings.ts";
 import { engineMessages } from "@/views/messages.ts";
-import { useServices } from "./services.tsx";
+import { isOperator } from "@/services/caller.ts";
+import { useCaller, useServices } from "./services.tsx";
 import { COLOR_MODE_STORAGE_KEY } from "./ThemeMenu.tsx";
 
 /** Wow's blue, the console's brand over the engine's default look. */
@@ -31,7 +32,13 @@ const BRAND = "oklch(0.546 0.245 262.881)";
 export function OpsHost({ children }: { children: ReactNode }) {
   const { engine, commands } = useServices();
   const { locale } = useI18n();
-  const bindings = useMemo(() => consoleBindings(commands), [commands]);
+  // The one question both pages ask: whether this caller may act on the
+  // entries (the topology page's removal asks it too).
+  const operator = isOperator(useCaller());
+  const bindings = useMemo(
+    () => consoleBindings(commands, () => operator),
+    [commands, operator],
+  );
   return (
     <ViewHost
       engine={engine}

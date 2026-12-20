@@ -43,14 +43,18 @@ export function parkedPath(view: string | null): string {
 /**
  * The console's resources as it binds them (host-integration.md 4.2, 5):
  * the parked entries' page, how one is read, and the operator's actions,
- * which the engine places on every record view over them.
+ * which the engine places on every record view over them, offered only when
+ * `mayAct` says the caller may act.
  */
-export function consoleBindings(commands: ParkedCommands) {
+export function consoleBindings(
+  commands: ParkedCommands,
+  mayAct: () => boolean,
+) {
   return [
     bind(PARKED, {
       route: parkedPath,
       detail: parkedDetail,
-      actions: parkedActions(commands),
+      actions: parkedActions(commands, mayAct),
     }),
     // The overview has one board, the home page's; the console keeps no
     // boards of its own to open another in.
