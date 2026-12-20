@@ -222,6 +222,10 @@ export interface RecordAction {
    * loses the network after sending has an outcome nobody knows, and the
    * reader, told to check, may press again.
    *
+   * `row` is the record as it was pressed, also when the view has read it
+   * again while the dialog was open: a version it carries is the one the
+   * reader answered for.
+   *
    * `options.signal` aborts when the engine stops waiting — past `timeout`,
    * or when the reader stops the run — so a command not yet sent can be
    * cancelled; one already sent has the outcome the server gives it.
@@ -473,15 +477,35 @@ interface ActionSplit {
 }
 
 /**
+ * What one action says of a record a press names: asked of the record as it
+ * was pressed, which is the one `run` is handed, and of the newest read of
+ * it where the view holds another since. Either refuses it.
+ */
+function pressedState(
+  action: RecordAction,
+  row: RecordRow,
+  newest: RecordRow | undefined,
+  context: ActionContext,
+): ActionState {
+  const state = actionState(action, row, context);
+  return !state.available || newest === undefined || newest === row
+    ? state
+    : actionState(action, newest, context);
+}
+
+/**
  * `keys` split by whether each takes the action now — a record the engine
  * does not hold is refused (`UNSEEN`), since its state is not known and
- * `run` is handed the record.
+ * `run` is handed the record. Where `rowOf` gives the records as they were
+ * pressed, `newestOf` gives what the view has read of them since, and a
+ * record either of the two refuses is refused.
  */
 export function splitFor(
   action: RecordAction,
   keys: readonly RecordKey[],
   rowOf: (key: RecordKey) => RecordRow | undefined,
   context: ActionContext,
+  newestOf: (key: RecordKey) => RecordRow | undefined = () => undefined,
 ): ActionSplit {
   const able: RecordKey[] = [];
   const refused: ActionRefusal[] = [];
@@ -491,7 +515,7 @@ export function splitFor(
       refused.push({ key, reason: UNSEEN });
       continue;
     }
-    const state = actionState(action, row, context);
+    const state = pressedState(action, row, newestOf(key), context);
     if (state.available) able.push(key);
     else refused.push({ key, reason: state.reason ?? UNAVAILABLE });
   }
@@ -604,7 +628,9 @@ export function isActionInputError(error: unknown): error is ActionInputError {
 /**
  * Sends one record the command as the engine does: asked again at the
  * moment it goes (the state may have changed since it was picked), and
- * refused with the reason rather than sent where it no longer takes it.
+ * refused with the reason rather than sent where it no longer takes it. `row`
+ * is the record as it was pressed, the one `run` is handed; `newest` is what
+ * the view has read of it since, asked as well but never sent in its place.
  */
 export async function runOne(
   action: RecordAction,
@@ -612,9 +638,10 @@ export async function runOne(
   input: ActionInput,
   now: Date,
   options: { signal: AbortSignal },
+  newest?: RecordRow,
 ): Promise<unknown> {
   if (!row) throw new ActionRefusedError(UNSEEN);
-  const state = actionState(action, row, { now, input });
+  const state = pressedState(action, row, newest, { now, input });
   if (!state.available)
     throw new ActionRefusedError(state.reason ?? UNAVAILABLE);
   return action.run(row, input, options);
