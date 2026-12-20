@@ -21,6 +21,8 @@ import {
 } from 'react';
 import type {
   AnalysisViewConfig,
+  DataViewDefinition,
+  FieldDefinition,
   FieldOption,
   RecordViewConfig,
 } from '../model/index.js';
@@ -279,6 +281,14 @@ function resolveEntityChipLabel(
   return undefined;
 }
 
+/** Whether a field's values come masked: by its sensitivity, or by the dataset's access. */
+function masked(definition: DataViewDefinition, field: FieldDefinition) {
+  return (
+    Boolean(field.sensitivity?.mask) ||
+    definition.access?.maskedColumns?.includes(field.name) === true
+  );
+}
+
 function EntityChipCell({
   cell,
   remote,
@@ -323,7 +333,8 @@ function useBoundRecord(
               const field = definition.fields.find(
                 entry => entry.name === cell.column.field,
               );
-              if (field?.reference) {
+              // A masked value is no id: there is nothing to look up or link.
+              if (field?.reference && !masked(definition, field)) {
                 const key = `${field.reference.contextName}.${field.reference.aggregateName}`;
                 const entity = entities.get(key);
                 if (entity?.renderChip) {
