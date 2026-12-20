@@ -259,6 +259,21 @@ describe('OutputStore', () => {
       expect(fs.fileExistsSync('/output/refund/types.ts')).toBe(false);
     });
 
+    it('keeps a stale file of the last run to which a byte order mark was added, as edited by hand', async () => {
+      const target = project();
+      await commitOnce(target, 'export type A = 1;');
+      const fs = target.getFileSystem();
+      const edited = '\uFEFF' + fs.readFileSync('/output/models/types.ts');
+      fs.writeFileSync('/output/models/types.ts', edited);
+
+      const store = OutputStore.open(target, '/output');
+      store.claim('other/types.ts').addStatements('export type B = 2;');
+      store.forgetStale();
+      await store.commit();
+
+      expect(fs.readFileSync('/output/models/types.ts')).toBe(edited);
+    });
+
     it('keeps a file at a pending path that holds none of the recorded bytes, as edited by hand', async () => {
       const target = project();
       await commitOnce(target, 'export type A = 1;');
@@ -423,6 +438,7 @@ describe('OutputStore', () => {
       ['no files', '{"version":1}'],
       ['files as an array', '{"version":1,"files":[]}'],
       ['pending as an array', '{"version":1,"files":{},"pending":[]}'],
+      ['pending as null', '{"version":1,"files":{},"pending":null}'],
       ['JSON that is not an object', 'null'],
     ])('fails with an output error on a manifest with %s', (_, text) => {
       const error = openWith(text);
@@ -430,7 +446,7 @@ describe('OutputStore', () => {
       expect(error).toBeInstanceOf(GeneratorError);
       expect((error as GeneratorError).kind).toBe('output');
       expect((error as GeneratorError).message).toBe(
-        `Invalid generation manifest /output/${GENERATION_MANIFEST}: expected "version": 1 and a "files" object. Restore it from version control, or delete it; without it this run cannot remove the stale files of the last run.`,
+        `Invalid generation manifest /output/${GENERATION_MANIFEST}: expected "version": 1, a "files" object and, when present, a "pending" object. Restore it from version control, or delete it; without it this run cannot remove the stale files of the last run.`,
       );
     });
 

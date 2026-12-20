@@ -69,6 +69,8 @@ export class OutputStore {
     private readonly previous: ReadonlyMap<string, readonly string[]>,
     /** The manifest's `files`, the last complete run's, by absolute path. */
     private readonly recorded: ReadonlyMap<string, string>,
+    /** The manifest's `pending`, what stopped runs may have written, by absolute path. */
+    private readonly pending: ReadonlyMap<string, readonly string[]>,
   ) {}
 
   /**
@@ -95,6 +97,7 @@ export class OutputStore {
     const manifestPath = join(outputDir, GENERATION_MANIFEST);
     const previous = new Map<string, string[]>();
     const recorded = new Map<string, string>();
+    const pending = new Map<string, string[]>();
     if (fs.fileExistsSync(manifestPath)) {
       const manifest = readManifest(
         manifestPath,
@@ -124,7 +127,11 @@ export class OutputStore {
         recorded.set(entry(path, [hash]), hash as string);
       }
       for (const [path, hashes] of Object.entries(manifest.pending ?? {})) {
-        entry(path, Array.isArray(hashes) ? hashes : []);
+        const fileName = entry(path, Array.isArray(hashes) ? hashes : []);
+        pending.set(fileName, [
+          ...(pending.get(fileName) ?? []),
+          ...(hashes as string[]),
+        ]);
       }
     }
     // Looked up by the files the project holds, not by path: where the file
@@ -135,7 +142,14 @@ export class OutputStore {
     for (const file of project.getSourceFiles()) {
       if (leaving.has(file.getFilePath())) file.forget();
     }
-    return new OutputStore(project, outputPath, outputDir, previous, recorded);
+    return new OutputStore(
+      project,
+      outputPath,
+      outputDir,
+      previous,
+      recorded,
+      pending,
+    );
   }
 
   /** The files this run writes, by absolute path. */
@@ -172,8 +186,8 @@ export class OutputStore {
    * not export them; {@link commit} removes them. Nothing on disk changes.
    */
   forgetStale(): void {
-    for (const [path, hashes] of this.previous) {
-      if (!this.written.has(path) && this.isUnchanged(path, hashes)) {
+    for (const path of this.previous.keys()) {
+      if (!this.written.has(path) && this.isUnchanged(path)) {
         this.stale.add(path);
       }
     }
@@ -214,7 +228,7 @@ export class OutputStore {
       if (
         !this.written.has(path) &&
         written.has(path.toLowerCase()) &&
-        this.isUnchanged(path, this.previous.get(path)!)
+        this.isUnchanged(path)
       ) {
         await attempt('delete', path, () => fs.delete(path));
         this.stale.delete(path);
@@ -231,10 +245,7 @@ export class OutputStore {
     });
     signal?.throwIfAborted();
     for (const path of this.stale) {
-      if (
-        !this.written.has(path) &&
-        this.isUnchanged(path, this.previous.get(path)!)
-      ) {
+      if (!this.written.has(path) && this.isUnchanged(path)) {
         await attempt('delete', path, () => fs.delete(path));
         await this.removeEmptied(dirname(path));
       }
@@ -401,9 +412,12 @@ export class OutputStore {
    * Tells whether a file of the last run, or of a stopped run it records as
    * pending, is still as the generator wrote it: present, inside the output
    * directory once links are followed, and of one of the hashes the manifest
-   * records for it. A byte order mark the writing kept is not a change.
+   * records for it. A byte order mark is not a change of a file a stopped
+   * run wrote, as the writing keeps one the file had and `pending` holds the
+   * hash of the text without it; to a file of `files`, recorded as written,
+   * it is an edit.
    */
-  private isUnchanged(path: string, hashes: readonly string[]): boolean {
+  private isUnchanged(path: string): boolean {
     const fs = this.project.getFileSystem();
     if (!fs.fileExistsSync(path)) return false;
     assertWithinOutputDir(
@@ -412,8 +426,9 @@ export class OutputStore {
     );
     const text = fs.readFileSync(path);
     return (
-      hashes.includes(fileHash(text)) ||
-      (text.startsWith('\uFEFF') && hashes.includes(fileHash(text.slice(1))))
+      (this.previous.get(path) ?? []).includes(fileHash(text)) ||
+      (text.startsWith('\uFEFF') &&
+        (this.pending.get(path) ?? []).includes(fileHash(text.slice(1))))
     );
   }
 }
@@ -459,7 +474,7 @@ function readManifest(
   ) {
     throw new GeneratorError(
       'output',
-      `Invalid generation manifest ${manifestPath}: expected "version": ${MANIFEST_VERSION} and a "files" object. Restore it from version control, or ${remedy}.`,
+      `Invalid generation manifest ${manifestPath}: expected "version": ${MANIFEST_VERSION}, a "files" object and, when present, a "pending" object. Restore it from version control, or ${remedy}.`,
     );
   }
   return manifest;
