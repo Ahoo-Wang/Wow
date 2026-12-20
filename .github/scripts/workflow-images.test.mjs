@@ -602,16 +602,26 @@ test("ci.yml's image-platforms job proves the images image-deploy.yml's push job
   assert.doesNotMatch(proof.body, /--push|type=registry|docker\/login-action/);
   // Every Dockerfile the release pushes is built here too, before any registry is published to (#9988), and a
   // change to one, its base image's bump included, turns the proof on.
-  const contexts = [...push.body.matchAll(/^\s+context: ([\w./-]+)$/gm)].map(
-    ([, context]) => context,
-  );
+  // Each context with the project the release unpacks there, the name its Dockerfile copies.
+  const contexts = [
+    ...push.body.matchAll(/^\s+project: ([\w-]+)\n\s+context: ([\w./-]+)$/gm),
+  ].map(([, project, context]) => ({ project, context }));
   assert.equal(contexts.length, 5, 'the release pushes five images');
-  for (const context of contexts) {
+  for (const { project, context } of contexts) {
     assert.ok(
-      proof.body.includes(`            ${context}:`),
-      `the proof does not build ${context}`,
+      proof.body.includes(`            ${context}:${project}`),
+      `the proof does not build ${context} as ${project}`,
     );
-    assert.ok(scopes([`${context}/Dockerfile`]).imagePlatforms, context);
+    assert.match(
+      readFileSync(`${ROOT}/${context}/Dockerfile`, 'utf8'),
+      new RegExp(`^ARG APP_NAME=${project}$`, 'm'),
+      `${context}/Dockerfile copies another project than the release unpacks`,
+    );
+    for (const file of ['Dockerfile', '.dockerignore'])
+      assert.ok(
+        scopes([`${context}/${file}`]).imagePlatforms,
+        `${context}/${file}`,
+      );
   }
 });
 

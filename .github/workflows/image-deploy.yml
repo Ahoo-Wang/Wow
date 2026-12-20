@@ -219,9 +219,10 @@ jobs:
           node-version: 24.24.0
           package-manager-cache: false
 
-      # A version, once pushed, is never replaced by other bytes (#8453). Check
-      # the console images anonymously before installing pnpm so a re-run that
-      # only finishes copies builds nothing.
+      # A version, once pushed, is never replaced by other bytes (#8453):
+      # console-registries read the registries, and pnpm is set up only when a
+      # console image is missing, so a re-run that only finishes copies builds
+      # nothing.
       - name: Set up pnpm
         if: needs.console-registries.outputs.consoles == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

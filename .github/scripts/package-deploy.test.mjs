@@ -378,6 +378,13 @@ test('the image push reads the registries first, reuses preflight distributions,
   )?.[1];
   assert.ok(consoleRead, 'console-registries does not read the registries');
   assert.match(consoleRead, /^ {8}id: registries$/m);
+  // Both: with one of them alone the read goes back to anonymous.
+  for (const secret of ['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'])
+    assert.match(
+      consoleRead,
+      new RegExp(`^ {10}${secret}: \\$\\{\\{ secrets\\.${secret} \\}\\}$`, 'm'),
+      secret,
+    );
   assert.match(
     consoleRead,
     /node \.github\/scripts\/registry-push\.mjs image "\$image" --version "\$VERSION"/,
