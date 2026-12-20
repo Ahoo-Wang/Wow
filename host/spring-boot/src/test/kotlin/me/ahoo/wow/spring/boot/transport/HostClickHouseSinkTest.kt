@@ -170,15 +170,23 @@ class HostClickHouseSinkTest {
                 )
             }
         }
-        // The settings it reads pass the check, and reach the Sink as on main.
+        // An unknown key's value is never printed: it may be a secret.
+        failureOf("wow.aggregates.[example.account].sinks.clickhouse.histroy.enabled=s3cr3t").let {
+            it.value.assert().isNull()
+            it.message.assert().doesNotContain("s3cr3t")
+        }
+        // A declared setting is read at start, and refused under the key it was written at.
+        failureOf("wow.aggregates.[example.account].sinks.clickhouse.history.enabled=maybe").key.assert()
+            .isEqualTo("wow.aggregates.[example.account].sinks.clickhouse.history.enabled")
+        // The settings it reads pass the check and the node starts, as on main.
         runner.withPropertyValues(
             ENABLED,
             "wow.clickhouse.endpoint=http://127.0.0.1:1",
-            "wow.aggregates.[example.account].sinks.clickhouse.history.enabled=false",
+            "wow.aggregates.[example.account].sinks.clickhouse.history.enabled=TRUE",
             "wow.aggregates.[example.account].sinks.clickhouse.history.ttl=30d",
         ).run { context ->
-            generateSequence(context.startupFailure) { it.cause }.filterIsInstance<WowConfigurationException>()
-                .filter { it.key.startsWith("wow.aggregates.") }.toList().assert().isEmpty()
+            context.startupFailure.assert()
+                .describedAs(generateSequence(context.startupFailure) { it.cause }.lastOrNull().toString()).isNull()
         }
     }
 

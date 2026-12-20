@@ -251,7 +251,10 @@ class ClickHouseSinkProvider : SinkProvider {
         private fun aggregates(config: SinkConfig): Map<AggregateType, AggregateSinkOptions> =
             histories(config, config.settings.options(AGGREGATES)).mapValues { (type, history) ->
                 AggregateSinkOptions(
-                    history = history["enabled"]?.toBooleanStrict() ?: true,
+                    history = history["enabled"]?.let {
+                        val key = "${config.key}.${AGGREGATES.key}.${type.context}.${type.name}.history.enabled"
+                        HISTORY_ENABLED.parse(it, key)
+                    } ?: true,
                     historyTtl = history["ttl"]?.let {
                         val key = "${config.key}.${AGGREGATES.key}.${type.context}.${type.name}.history.ttl"
                         HISTORY_TTL.parse(it, key)

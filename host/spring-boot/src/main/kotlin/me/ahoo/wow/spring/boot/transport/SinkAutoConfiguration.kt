@@ -184,20 +184,34 @@ class SinkAutoConfiguration {
                         "Name one of the node's Sinks (${providers.keys.sorted().joinToString().ifEmpty { "none" }}), " +
                             "or add the module of that Sink.",
                     ) { "No Sink of this node is of the type $type, so nothing reads $prefix." }
-                    val declared = provider.aggregateOptions.map { it.key }
+                    // A Sink that reads them through its `aggregates` map and declares none, as before #9806, is
+                    // given every key there unchecked.
+                    if (provider.aggregateOptions.isEmpty() &&
+                        provider.options.any { it.isMap && it.key == AGGREGATES_OPTION }
+                    ) {
+                        return@forEach
+                    }
+                    val declared = provider.aggregateOptions.associateBy { it.key }
                     settings.keys.sorted().forEach { key ->
+                        val option = declared[key]
+                        // Its value is not printed: a misspelt key may hold a secret.
                         configCheck(
-                            key in declared,
+                            option != null,
                             "$prefix.$key",
-                            settings[key],
+                            null,
                             "Fix its spelling: the Sink $type reads ${
-                                declared.sorted().joinToString().ifEmpty { "no setting" }
+                                declared.keys.sorted().joinToString().ifEmpty { "no setting" }
                             } of an aggregate type.",
                         ) { "The Sink $type reads no setting $key of an aggregate type." }
+                        // A declared setting is read at start, and refused under the key it was written at.
+                        settings[key]?.takeIf { it.isNotBlank() }?.let { option.parse(it, "$prefix.$key") }
                     }
                 }
             }
         }
+
+        /** The map option under which a Sink provider is given its per-aggregate settings. */
+        private const val AGGREGATES_OPTION = "aggregates"
 
         /** The option of a Sink's DDL, `wow.ddl` unless `wow.<type>.ddl` sets its own. */
         private const val DDL = "ddl"
