@@ -39,7 +39,11 @@ import {
   QuickTable,
   scopeEquals,
 } from '../src/ui/embed.js';
-import { normalizeScopeFilter } from '../src/ui/embed/scopeFilter.js';
+import {
+  normalizeScopeFilter,
+  unknownScopeFields,
+  type QuickScopeFilter,
+} from '../src/ui/embed/scopeFilter.js';
 import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 import {
   INSTANT,
@@ -232,7 +236,7 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
       <QuickAnalysis
         fetcher={fetcher}
         dataset="retail.sales"
-        scopeFilter={{ channel: 'online', ignored: undefined }}
+        scopeFilter={{ channel: 'online' }}
       />,
     );
 
@@ -241,6 +245,75 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
     });
     expect(JSON.stringify(queries[0]!.body)).toContain('"channel"');
     expect(JSON.stringify(queries[0]!.body)).toContain('"online"');
+  });
+
+  it.each([
+    ['QuickAnalysis', QuickAnalysis, { channel: undefined }],
+    ['QuickTable', QuickTable, { channel: undefined }],
+    ['QuickTable', QuickTable, { channel: 'online', amount: undefined }],
+    [
+      'QuickTable',
+      QuickTable,
+      { field: 'channel', operator: FilterOperator.EQ, value: undefined },
+    ],
+    [
+      'QuickTable',
+      QuickTable,
+      {
+        op: 'and',
+        children: [
+          {
+            op: 'or',
+            children: [
+              {
+                field: 'channel',
+                operator: FilterOperator.EQ,
+                value: undefined,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  ])(
+    '%s queries nothing while a value of its scope is not known, and says which (%#)',
+    async (_name, Quick, scopeFilter) => {
+      const queries: unknown[] = [];
+      const fetcher = createDatasetFetcher((_path, body) => queries.push(body));
+      const at = (scope: unknown) => (
+        <Quick
+          fetcher={fetcher}
+          dataset="retail.sales"
+          scopeFilter={scope as QuickScopeFilter}
+        />
+      );
+      const { rerender, container } = render(at(scopeFilter));
+      const waiting = () =>
+        container.querySelector('[data-slot="embed-scope-waiting"]');
+      await waitFor(() => expect(waiting()).not.toBeNull());
+      expect(waiting()!.getAttribute('role')).toBe('status');
+      expect(waiting()!.textContent).toMatch(/Waiting for the page to set: \S/);
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(queries).toEqual([]);
+
+      rerender(at({ channel: 'online' }));
+      await waitFor(() => expect(queries.length).toBeGreaterThan(0));
+      expect(waiting()).toBeNull();
+      expect(
+        queries.every(body => JSON.stringify(body).includes('"online"')),
+      ).toBe(true);
+    },
+  );
+
+  it('asks only of a value that is given as not known', () => {
+    for (const known of [
+      null,
+      {},
+      { channel: null },
+      { field: 'channel', operator: FilterOperator.IS_NULL },
+      { op: 'and', children: [] },
+    ])
+      expect(unknownScopeFields(known as QuickScopeFilter | null)).toEqual([]);
   });
 
   it('QuickTable normalizes a FilterLeaf scopeFilter before querying', async () => {

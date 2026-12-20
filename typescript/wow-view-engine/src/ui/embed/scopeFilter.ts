@@ -24,8 +24,11 @@ import {
  * `<QuickTable />`):
  * - a full {@link FilterTree} (`{ op: 'and', children: [...] }`),
  * - a single {@link FilterLeaf} (`{ field, operator, value }`), or
- * - a plain field-to-value equality map (`{ customer_id: 'C-1' }`, skipping
- *   entries whose value is `undefined`).
+ * - a plain field-to-value equality map (`{ customer_id: 'C-1' }`).
+ *
+ * A value that is `undefined` is not known yet (a customer the page is still
+ * loading): the embed queries nothing until it is. To narrow by nothing,
+ * leave the field out.
  */
 export type QuickScopeFilter =
   FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;
@@ -64,6 +67,31 @@ function isFilterLeaf(input: QuickScopeFilter): input is FilterLeaf {
     keys.length === 3 &&
     keys.every(key => key === 'field' || key === 'operator' || key === 'value')
   );
+}
+
+/**
+ * The fields of `input` whose value is given as `undefined`: the scope is not
+ * known yet, and the view over it would be wider than the page says.
+ */
+export function unknownScopeFields(
+  input: QuickScopeFilter | null | undefined,
+): readonly string[] {
+  if (!input) return [];
+  if (isFilterTree(input))
+    return [
+      ...new Set(
+        input.children.flatMap(node =>
+          unknownScopeFields(node as QuickScopeFilter),
+        ),
+      ),
+    ];
+  if (typeof (input as Partial<FilterLeaf>).operator === 'string')
+    return 'value' in input && input.value === undefined
+      ? [(input as FilterLeaf).field]
+      : [];
+  return Object.entries(input)
+    .filter(([, value]) => value === undefined)
+    .map(([field]) => field);
 }
 
 /**

@@ -747,7 +747,8 @@ src/
       optionMerge.ts          — `merged`: an adjustment laid onto an option object by object and series by series, as the library merges one
     embed/                    — What the two embeds share, and the data view's bodies (D22)
       options.ts              — The tiers (`EmbedInteraction`, `DashboardEmbedInteraction`), `EmbedSize`, and `EmbedBaseProps` — what both embeds take, with `resolveEmbedColorMode` mapping `'host'` to surface inheritance
-      scopeFilter.ts          — `QuickScopeFilter`, `scopeEquals`, and `normalizeScopeFilter` normalizing shorthand equality records, single leaves, or full trees for L1 dataset embeds
+      scopeFilter.ts          — `QuickScopeFilter`, `scopeEquals`, and `normalizeScopeFilter` normalizing shorthand equality records, single leaves, or full trees for L1 dataset embeds; `unknownScopeFields`, the fields whose value is not known yet
+      ScopeWaiting.tsx        — What a quick embed draws while its scope is not known: the fields it waits for, and no query
       EmbedFrame.tsx          — The surface both embeds draw on (`data-embed-size`), the moment it opens, said as well as drawn, what can go wrong opening one — unopenable, another kind, a refused narrowing — said by the one kind it draws (`SurfaceKind`), the auto-refresh switch, and one render boundary
       EmbedHead.tsx           — An embed's first row, only when it has something in it: the title at the host's heading level and the controls on the right; `OpenInWorkbench`; `EmbedExpand`, 「铺满屏幕」 on the embed's own surface (`useViewExpansion`)
       EmbeddedRecord.tsx      — A record view embedded: the rows, the read-only applied band and the search at its end, the export in the head; header sort, pages and — where the host asks — a record's read-only detail (G20) in the interactive tier
