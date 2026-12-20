@@ -164,6 +164,15 @@ function errorResult(
   return merged as ToolJsonObject;
 }
 
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof (value as PromiseLike<T>).then === 'function'
+  );
+}
+
 function formatPlanFailure<Plan>(
   outcome: Extract<ConfirmedPlanOutcome<Plan>, { readonly ok: false }>,
 ): ToolJsonObject {
@@ -211,37 +220,48 @@ export function defineConfirmedTool<
     risk: spec.risk,
     confirm: 'user',
     parameters: spec.parameters,
-    precheck: async (args, ctx) => {
+    precheck: (args, ctx) => {
       if (spec.precheck) return spec.precheck(args, ctx);
       const signal = ctx?.signal ?? new AbortController().signal;
-      const outcome = await spec.plan(args, { signal }, 'precheck');
-      return outcome.ok
-        ? { allowed: true }
-        : { allowed: false, reason: outcome.message };
+      const toDecision = (
+        outcome: ConfirmedPlanOutcome<Plan>,
+      ): ToolConfirmDecision =>
+        outcome.ok
+          ? { allowed: true }
+          : { allowed: false, reason: outcome.message };
+      const planned = spec.plan(args, { signal }, 'precheck');
+      return isPromiseLike(planned)
+        ? planned.then(toDecision)
+        : toDecision(planned);
     },
-    confirmation: async (args, ctx): Promise<ToolConfirmationPrompt> => {
-      const outcome = await spec.plan(args, ctx, 'confirmation');
-      if (!outcome.ok) {
-        return spec.unavailablePrompt(
-          outcome.unavailableReason ?? outcome.message,
-          args,
-          outcome.details,
+    confirmation: (args, ctx) => {
+      const finish = (
+        outcome: ConfirmedPlanOutcome<Plan>,
+      ): ToolConfirmationPrompt => {
+        if (!outcome.ok) {
+          return spec.unavailablePrompt(
+            outcome.unavailableReason ?? outcome.message,
+            args,
+            outcome.details,
+          );
+        }
+        const callKey = optionalSnapshotKeyOf(ctx);
+        const key = callKey ?? spec.fallbackKey(args, outcome.plan, ctx);
+        if (callKey === undefined) trackNoCallKey(args, key);
+        const epoch = spec.callerEpochOf?.(outcome.plan);
+        snapshots.put(
+          key,
+          {
+            frozen: spec.freeze(outcome.plan),
+            shownAt: now(),
+            ...(epoch !== undefined ? { callerEpoch: epoch } : {}),
+          },
+          ctx.signal,
         );
-      }
-      const callKey = optionalSnapshotKeyOf(ctx);
-      const key = callKey ?? spec.fallbackKey(args, outcome.plan, ctx);
-      if (callKey === undefined) trackNoCallKey(args, key);
-      const epoch = spec.callerEpochOf?.(outcome.plan);
-      snapshots.put(
-        key,
-        {
-          frozen: spec.freeze(outcome.plan),
-          shownAt: now(),
-          ...(epoch !== undefined ? { callerEpoch: epoch } : {}),
-        },
-        ctx.signal,
-      );
-      return spec.prompt(outcome.plan, args);
+        return spec.prompt(outcome.plan, args);
+      };
+      const planned = spec.plan(args, ctx, 'confirmation');
+      return isPromiseLike(planned) ? planned.then(finish) : finish(planned);
     },
     discardConfirmation: (args, ctx) => {
       const callKey = optionalSnapshotKeyOf(ctx);

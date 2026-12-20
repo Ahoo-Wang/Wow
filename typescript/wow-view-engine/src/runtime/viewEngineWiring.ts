@@ -43,7 +43,10 @@ import { readReferences } from './publish.js';
 import { ViewOpening } from './viewOpening.js';
 
 /** Assembles the internal collaborators owned by a `ViewEngine`. */
-export function assembleEngine(options: ViewEngineOptions) {
+export function assembleEngine(
+  options: ViewEngineOptions,
+  readPreferences: (definitionId: string) => Promise<ViewPreferences>,
+) {
   const environment = options.environment ?? defaultRuntimeEnvironment();
   const store = reportingStore(options.store, environment);
   const kinds = options.kinds ?? builtinFieldKindRegistry;
@@ -82,8 +85,7 @@ export function assembleEngine(options: ViewEngineOptions) {
     },
     notePreferences: (definitionId, preferences) =>
       preferenceCache.note(definitionId, preferences),
-    readPreferences: (definitionId): Promise<ViewPreferences> =>
-      preferenceCache.read(definitionId, {}),
+    readPreferences,
     holders: id => runtimes.holders(id),
     referenceOf: readReferences(summaries, store, registry),
     noteChange: change => changes.emit(change),

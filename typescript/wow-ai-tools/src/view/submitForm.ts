@@ -356,12 +356,14 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
               hint: 'Programmatic form submission is disabled by host policy; ask the user to submit manually.',
             },
           ),
-    plan: async (
+    plan: (
       args,
       _ctx,
       phase,
       byCall,
-    ): Promise<ConfirmedPlanOutcome<ResolvedSubmitPlan>> => {
+    ):
+      | ConfirmedPlanOutcome<ResolvedSubmitPlan>
+      | Promise<ConfirmedPlanOutcome<ResolvedSubmitPlan>> => {
       const explicitFormId =
         typeof args.formId === 'string' ? args.formId : undefined;
       const formId =
@@ -426,43 +428,45 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         };
       }
 
-      const gate = await evaluateSubmitGates(handle, deps.policy);
-      if (!gate.ok) {
+      return (async (): Promise<ConfirmedPlanOutcome<ResolvedSubmitPlan>> => {
+        const gate = await evaluateSubmitGates(handle, deps.policy);
+        if (!gate.ok) {
+          return {
+            ok: false,
+            code: gate.code,
+            message: gate.reason,
+            error: toolError(gate.code, gate.reason, {
+              hint: gate.hint,
+              ...(gate.extra ?? {}),
+            }),
+          };
+        }
+        // Read again after the gates' awaits: what is checked against the
+        // prompt is what the form holds when it is sent.
+        const currentSnap = handle.snapshot();
+        if (sentOf(currentSnap) !== sentOf(gate.snapshot)) {
+          return {
+            ok: false,
+            code: 'stale_confirmation',
+            message:
+              'Form draft values changed while the submission was being checked. Please re-inspect and confirm again.',
+            hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
+          };
+        }
+        const shown = shownSubmit(currentSnap, locale, summaryOf(args));
+        if (!shown.ok) {
+          return {
+            ok: false,
+            code: shown.code,
+            message: shown.message,
+            hint: 'Ask the user to review and submit this form manually in the UI.',
+          };
+        }
         return {
-          ok: false,
-          code: gate.code,
-          message: gate.reason,
-          error: toolError(gate.code, gate.reason, {
-            hint: gate.hint,
-            ...(gate.extra ?? {}),
-          }),
+          ok: true,
+          plan: { handle, snapshot: currentSnap, shown: shown.shown },
         };
-      }
-      // Read again after the gates' awaits: what is checked against the
-      // prompt is what the form holds when it is sent.
-      const currentSnap = handle.snapshot();
-      if (sentOf(currentSnap) !== sentOf(gate.snapshot)) {
-        return {
-          ok: false,
-          code: 'stale_confirmation',
-          message:
-            'Form draft values changed while the submission was being checked. Please re-inspect and confirm again.',
-          hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
-        };
-      }
-      const shown = shownSubmit(currentSnap, locale, summaryOf(args));
-      if (!shown.ok) {
-        return {
-          ok: false,
-          code: shown.code,
-          message: shown.message,
-          hint: 'Ask the user to review and submit this form manually in the UI.',
-        };
-      }
-      return {
-        ok: true,
-        plan: { handle, snapshot: currentSnap, shown: shown.shown },
-      };
+      })();
     },
     fallbackKey: (_args, plan) => `submit#${plan.shown.sent}`,
     freeze: plan => ({

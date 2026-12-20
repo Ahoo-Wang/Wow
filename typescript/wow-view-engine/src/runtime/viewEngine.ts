@@ -109,7 +109,9 @@ export class ViewEngine {
   private _callerEpoch = 0;
 
   constructor(options: ViewEngineOptions) {
-    this.internals = assembleEngine(options);
+    this.internals = assembleEngine(options, definitionId =>
+      this.preferences(definitionId),
+    );
     this.store = this.internals.store;
     this.environment = this.internals.environment;
     this.kinds = this.internals.kinds;
