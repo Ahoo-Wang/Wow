@@ -13,6 +13,7 @@
 
 import {
   CommandResultStatus,
+  FrameworkErrorCodes,
   formatHop,
   type CommandResult,
   type Hop,
@@ -20,7 +21,10 @@ import {
 } from "@ahoo-wang/wow-client";
 import { EshopBasketContract } from "@/generated/basket/eshop-basket";
 import { EshopInventoryContract } from "@/generated/inventory/eshop-inventory";
-import { EshopOrderingContract } from "@/generated/ordering/eshop-ordering";
+import {
+  EshopOrderingContract,
+  type OrderState,
+} from "@/generated/ordering/eshop-ordering";
 import { EshopPaymentContract } from "@/generated/payment/eshop-payment";
 import type { ShopClients } from "./clients";
 
@@ -128,7 +132,21 @@ export interface CheckoutProgress {
    * `onPaymentSucceeded`), naming the hops that will not come as `pending`.
    */
   readonly ended?: CommandResult;
+  /**
+   * The order's state, read once the stream is over short of the paid order:
+   * only the order says whether it was cancelled. Absent while the stream
+   * runs, when it paid the order, and when the read failed.
+   */
+  readonly order?: Pick<OrderState, "status" | "cancelReason">;
   readonly done: boolean;
+}
+
+/**
+ * Whether the wait ran out of time (`wow.wait.timeout`): the stream's last
+ * result says so, while the order's chain goes on.
+ */
+export function timedOut(progress: CheckoutProgress): boolean {
+  return progress.failure?.error?.code === FrameworkErrorCodes.WAIT_TIMEOUT;
 }
 
 /** Whether `result` is of `hop`: the same stage, context and subscription. */
@@ -208,12 +226,21 @@ export function orderIdOf(result: CommandResult): string | undefined {
  * `onProgress` gets each hop's result as it arrives. An admission refusal
  * (an empty basket, say) rejects with its problem (a `WowProblemError`); a hop that does
  * not succeed ends the progress with its result as the `failure`, and a chain
- * that ends before its plan does with its last result as `ended`.
+ * that ends before its plan does with its last result as `ended`. Neither
+ * says what became of the order (a wait that timed out, a hop that failed,
+ * leave it going on or where it was), so a stream over short of the paid
+ * order is followed by a read of the order's state.
+ *
+ * A stream lost after its head rejects with `wow.command.unknown`: whether
+ * the checkout committed is unknown, and checking out again with the request
+ * id the rejection carries (`requestIdOf(error)`, passed as `requestId`) is
+ * answered as the duplicate of a checkout that did commit.
  */
 export async function checkout(
   clients: ShopClients,
   onProgress: (progress: CheckoutProgress) => void,
   signal?: AbortSignal,
+  requestId?: string,
 ): Promise<CheckoutProgress> {
   const stream = await clients.basket.basket.commands.checkoutBasketOwnStream(
     {},
@@ -221,6 +248,7 @@ export async function checkout(
       wait: WaitPlan.of(...CHECKOUT_TO_PAID.map((step) => step.hop)),
       timeout: CHECKOUT_TIMEOUT,
       signal,
+      ...(requestId === undefined ? {} : { requestId }),
     },
   );
   const results: CommandResult[] = [];
@@ -261,6 +289,23 @@ export async function checkout(
   }
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  const over = { ...progress, done: true };
+  if (progress.orderId !== undefined && !isPaid(over)) {
+    const order = await clients.ordering.order.state
+      .get(progress.orderId, { signal })
+      .catch(() => undefined);
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    if (order)
+      progress = {
+        ...progress,
+        order: {
+          status: order.state.status,
+          cancelReason: order.state.cancelReason,
+        },
+      };
   }
   progress = { ...progress, done: true };
   onProgress(progress);

@@ -44,7 +44,7 @@ async function submit(
 const ORDER_NUMBER = /^SO-\d{6}-\d+$/;
 
 /** The number of the order the checkout card's outcome (the status that reads [outcome]) names. */
-async function orderNumberOf(page: Page, outcome: string): Promise<string> {
+async function orderNumberOf(page: Page, outcome: string | RegExp): Promise<string> {
   const link = page.getByRole("status").filter({ hasText: outcome }).getByRole("link");
   await expect(link).toHaveText(ORDER_NUMBER);
   return (await link.textContent()) ?? "";
@@ -166,7 +166,21 @@ test("the shop end to end: catalog, basket, checkout to payment, orders, shippin
     await page.getByRole("button", { name: "Check out" }).click();
     await expect(page.locator('[data-state="failed"]')).toHaveCount(1, { timeout: 45_000 });
     await expect(page.getByRole("alert")).toBeVisible();
-    shortOrder = await orderNumberOf(page, "was cancelled");
+    // The outcome is said from the order's state read right after the stream,
+    // which may come before the process cancels the order: its page says so.
+    shortOrder = await orderNumberOf(page, /Order SO-\d/);
+    await page.getByRole("link", { name: shortOrder, exact: true }).click();
+    await expect
+      .poll(
+        async () => {
+          await page.reload();
+          return page.getByTestId("order-status").textContent();
+        },
+        { timeout: 30_000 },
+      )
+      .toBe("CANCELLED");
+    // Back where the next step starts: the order's page links its list too.
+    await page.goto(web("/"));
   });
 
   await test.step("a buyer reads only its own orders", async () => {

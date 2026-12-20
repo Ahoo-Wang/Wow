@@ -104,3 +104,52 @@ export function money(amount: string | number): string {
   if (isStringNumericLiteral(trimmed)) return USD.format(trimmed);
   return USD.format(Number(trimmed));
 }
+
+/** A decimal as whole units of `10^-scale`, or `null` for text that is not one. */
+function decimalOf(amount: string | number): { units: bigint; scale: number } | null {
+  const text = String(amount).trim();
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match || (match[2] === "" && (match[3] ?? "") === "")) return null;
+  const [, sign, whole, fraction = "", exponent = "0"] = match;
+  let digits = `${whole}${fraction}`;
+  let scale = fraction.length - Number(exponent);
+  if (scale < 0) {
+    digits += "0".repeat(-scale);
+    scale = 0;
+  }
+  const units = BigInt(digits === "" ? "0" : digits);
+  return { units: sign === "-" ? -units : units, scale };
+}
+
+/** `amount` as exact decimal text. */
+function decimalText({ units, scale }: { units: bigint; scale: number }): string {
+  const negative = units < 0n;
+  const digits = (negative ? -units : units).toString().padStart(scale + 1, "0");
+  const whole = digits.slice(0, digits.length - scale);
+  const fraction = scale === 0 ? "" : `.${digits.slice(digits.length - scale)}`;
+  return `${negative ? "-" : ""}${whole}${fraction}`;
+}
+
+/**
+ * The sum of `amounts`, each a decimal's exact text times its quantity, as
+ * exact decimal text for {@link money}: money is never computed in doubles
+ * (a price of 1.115 times 3 is 3.345, which a double holds as 3.3449…).
+ * `NaN` when one of them is not a decimal.
+ */
+export function moneySum(
+  amounts: readonly { amount: string | number; times?: number }[],
+): string {
+  let units = 0n;
+  let scale = 0;
+  for (const { amount, times = 1 } of amounts) {
+    const decimal = decimalOf(amount);
+    if (!decimal || !Number.isSafeInteger(times)) return "NaN";
+    const term = decimal.units * BigInt(times);
+    if (decimal.scale > scale) {
+      units *= 10n ** BigInt(decimal.scale - scale);
+      scale = decimal.scale;
+    }
+    units += term * 10n ** BigInt(scale - decimal.scale);
+  }
+  return decimalText({ units, scale });
+}

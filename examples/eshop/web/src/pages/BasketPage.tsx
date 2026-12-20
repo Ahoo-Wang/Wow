@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { requestIdOf } from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
 import { Button } from "@/components/ui/button";
@@ -45,7 +46,7 @@ import { nameOf, useProductNames } from "@/shop/catalog";
 import { checkout, type CheckoutProgress } from "@/shop/checkout";
 import { ProblemAlert } from "@/shop/problems";
 import { useSession } from "@/shop/session";
-import { money, useLoad, useTitle } from "@/shop/useLoad";
+import { money, moneySum, useLoad, useTitle } from "@/shop/useLoad";
 import { CheckoutSteps } from "./CheckoutSteps";
 
 /** The buyer's basket: its items, their quantities, and the checkout with its progress. */
@@ -64,6 +65,9 @@ export function BasketPage() {
   );
   const [problem, setProblem] = useState<unknown>();
   const [progress, setProgress] = useState<CheckoutProgress>();
+  // The request id of a checkout whose outcome is unknown: its stream was
+  // lost after hops were reached, so the checkout may have committed.
+  const [unknownCheckout, setUnknownCheckout] = useState<string>();
   const [sending, setSending] = useState(false);
   // A change is held from its press until the basket read after it shows it:
   // each control sends a quantity computed from the row it is in.
@@ -116,26 +120,43 @@ export function BasketPage() {
     );
   }
 
-  function checkOut() {
+  /**
+   * Checks the basket out; `requestId`, a checkout's whose outcome is
+   * unknown, sends it again as the same request, answered as the duplicate
+   * of the first if that one committed.
+   */
+  function checkOut(requestId?: string) {
     if (busy) return;
     checkoutController.current?.abort();
     const controller = new AbortController();
     checkoutController.current = controller;
     const { signal } = controller;
     setProgress({ results: [], done: false });
+    setUnknownCheckout(undefined);
+    let reached: CheckoutProgress | undefined;
     return act(async () => {
       try {
         await checkout(
           clients,
           (next) => {
+            reached = next;
             if (!signal.aborted) setProgress(next);
           },
           signal,
+          requestId,
         );
       } catch (error) {
         if (signal.aborted) return;
-        // Refused at admission: no hop was reached.
-        setProgress(undefined);
+        const sent = requestIdOf(error);
+        if (reached === undefined || sent === undefined) {
+          // Refused at admission: no hop was reached.
+          setProgress(undefined);
+        } else {
+          // Hops were reached and then the stream was lost: what was
+          // reached stays, and the same request can be sent again.
+          setProgress({ ...reached, done: true });
+          setUnknownCheckout(sent);
+        }
         throw error;
       } finally {
         if (checkoutController.current === controller) {
@@ -240,7 +261,11 @@ export function BasketPage() {
                           </div>
                         </TableCell>
                         <TableCell className="text-right">
-                          {money(Number(item.unitPrice) * item.quantity)}
+                          {money(
+                            moneySum([
+                              { amount: item.unitPrice, times: item.quantity },
+                            ]),
+                          )}
                         </TableCell>
                         <TableCell>
                           <Button
@@ -267,9 +292,11 @@ export function BasketPage() {
                     </TableCell>
                     <TableCell className="text-right" data-testid="total">
                       {money(
-                        items.reduce(
-                          (sum, item) => sum + Number(item.unitPrice) * item.quantity,
-                          0,
+                        moneySum(
+                          items.map((item) => ({
+                            amount: item.unitPrice,
+                            times: item.quantity,
+                          })),
                         ),
                       )}
                     </TableCell>
@@ -282,7 +309,7 @@ export function BasketPage() {
           <CardFooter className="gap-2">
             {/* Disabled on an empty basket; busy, it keeps its focus and does nothing. */}
             <Button
-              onClick={checkOut}
+              onClick={() => checkOut()}
               disabled={items.length === 0}
               aria-disabled={busy}
             >
@@ -291,6 +318,15 @@ export function BasketPage() {
               )}
               Check out
             </Button>
+            {unknownCheckout !== undefined && (
+              <Button
+                variant="outline"
+                onClick={() => checkOut(unknownCheckout)}
+                aria-disabled={busy}
+              >
+                Check out again as the same request
+              </Button>
+            )}
           </CardFooter>
         </Card>
       )}
