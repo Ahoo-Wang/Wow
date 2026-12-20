@@ -73,6 +73,7 @@ class DatasetMinimumGroupTest {
         storage(InMemoryDatasetStorage.binding("daily"))
         listOf("tenant_id", "order_id").forEach { field(it) { types(QueryValueType.STRING) } }
         field("amount") { types(QueryValueType.INTEGER) }
+        field("discount") { types(QueryValueType.INTEGER) }
         field("placed_at") {
             types(QueryValueType.INTEGER)
             temporalEpoch()
@@ -87,15 +88,16 @@ class DatasetMinimumGroupTest {
     private fun derived(expression: DerivedExpression, alias: String = "derived") =
         AggregationMetric.Derived(alias, expression)
 
-    /** One record of 900 on the first day, two of 10 on the second. */
+    /** One record of 900 on the first day, two of 10 on the second, one of which has a discount of 3. */
     private fun gateway(minGroupCount: Int?): DatasetQueryGateway =
         gateway { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }
 
     private fun gateway(policy: DatasetPolicyResolver): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
             val rows = listOf(0L to 900, DAY to 10, DAY to 10).mapIndexed { index, (at, amount) ->
+                val discount = if (index == 1) ""","discount":3""" else ""
                 WowJson.mapper.readTree(
-                    """{"tenant_id":"t1","order_id":"o$index","placed_at":$at,"amount":$amount}""",
+                    """{"tenant_id":"t1","order_id":"o$index","placed_at":$at,"amount":$amount$discount}""",
                 ) as ObjectNode
             }
             put("daily", rows)
@@ -184,6 +186,18 @@ class DatasetMinimumGroupTest {
     }
 
     @Test
+    fun `a group where a metric's input holds a value on fewer records than the minimum is hidden`(): Unit = runTest {
+        // The second day holds two records, one with a discount: its sum, or a value computed from it, is that one's.
+        val discount = AggregationExpression.Field(QueryField("discount"))
+        listOf(discount, AggregationExpression.Field(QueryField("amount")).add(discount)).forEach { input ->
+            val sum = AggregationMetric.Numeric(AggregationFunction.SUM, input, "discount")
+            val query = AggregationQuery(groupBy = listOf(day), metrics = listOf(sum), sort = listOf(byDay))
+            gateway(minGroupCount = 2).aggregate(query, ann).toList().assert().describedAs("$input").isEmpty()
+            gateway(minGroupCount = 1).aggregate(query, ann).toList().assert().describedAs("$input").hasSize(2)
+        }
+    }
+
+    @Test
     fun `a metric's filter that no record of a group meets, or enough of them, keeps the group`(): Unit = runTest {
         val tens = AggregationMetric.Numeric(
             AggregationFunction.SUM,
@@ -223,6 +237,10 @@ class DatasetMinimumGroupTest {
             val rows = gateway(minGroupCount = 2).aggregate(query(EqualFilter(QueryField("amount"), 10)), ann).toList()
             rows.map { it["n"].asInt() }.assert().containsExactly(2)
             rows.single().propertyNames().toList().assert().containsExactlyInAnyOrder("day", "n", "sum")
+            // The declared count is the filter's: added are only the group's count and that of the sum's inputs.
+            val plan = enforceKAnonymity(query(EqualFilter(QueryField("amount"), 10)), 2)
+            plan.filteredCountAliases.assert().contains("n")
+            plan.stripAliases.assert().hasSize(2)
         }
 
     @Test
@@ -236,7 +254,7 @@ class DatasetMinimumGroupTest {
                 gateway(minGroupCount = 2).aggregate(query, ann).toList()
             }
             refused.code.assert().isEqualTo(QueryErrorCodes.INVALID_REQUEST)
-            refused.message.assert().contains("count")
+            refused.message.assert().contains("fewer metrics, or fewer distinct metric filters and inputs")
             gateway(minGroupCount = null).aggregate(query, ann).toList().assert().hasSize(2)
         }
 

@@ -216,6 +216,13 @@ class DatasetPolicyValidationTest {
         reusedPlan.stripAliases.assert().isEmpty()
         reusedPlan.query.metrics.size.assert().isEqualTo(1)
         reusedPlan.query.having.assert().isNotNull()
+        // A caller's AND keeps its depth: its operands sit beside the minimum's, not one level below them.
+        val anded = AggregationQuery(
+            groupBy = existingQuery.groupBy,
+            metrics = existingQuery.metrics,
+            having = HavingExpression.and(HavingExpression.gt("_k_count", 0L), HavingExpression.lt("_k_count", 9L)),
+        )
+        (enforceKAnonymity(anded, 3).query.having as HavingExpression.And).operands.assert().hasSize(3)
 
         val filteredCountQuery = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms.of(QueryField("channel"), "ch")),
@@ -239,7 +246,9 @@ class DatasetPolicyValidationTest {
         )
         val ungroupedPlan = enforceKAnonymity(ungroupedQuery, 3)
         ungroupedPlan.countAlias.assert().isEqualTo("_k_count")
-        ungroupedPlan.stripAliases.assert().containsExactly("_k_count")
+        ungroupedPlan.stripAliases.assert().containsExactly("_k_count", "_k_count_1")
+        // The sum is computed from the records that hold an amount: those are counted too.
+        ungroupedPlan.filteredCountAliases.assert().containsExactly("_k_count_1")
         ungroupedPlan.query.having.assert().isNull()
 
         val maxMetrics = (1..AggregationQuery.MAX_METRICS).map { idx ->

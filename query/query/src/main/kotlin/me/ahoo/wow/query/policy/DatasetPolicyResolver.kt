@@ -61,9 +61,12 @@ enum class ColumnAction(val severity: Int) {
  *   [SensitivityLevel.CONFIDENTIAL] lineage to plaintext.
  * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`) for `AGGREGATION` and `COUNT`. Above
  *   1 it also refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), which are computed from every group,
- *   the hidden ones among them, and hides a group where a metric's own filter holds from 1 to the minimum less 1 of its
- *   records. It counts the rows aggregated: with `elements` those are elements, so one record of as many elements
- *   passes it; and `MIN`, `MAX`, `ANY`, `FIRST` and `LAST` answer one record's value out of a group however large.
+ *   the hidden ones among them, and hides a group where a metric is computed from 1 to the minimum less 1 of its
+ *   records: those its own filter holds whose fields it reads hold a value. What it leaves: it counts the rows
+ *   aggregated, so with `elements` it counts elements and one record of as many elements passes it; `MIN`, `MAX`,
+ *   `ANY`, `FIRST`, `LAST` and a `PERCENTILE` near 0 or 100 answer one record's value out of a group however large; a
+ *   division by zero counts the record it leaves empty; and two metrics, or two queries, whose filters differ by one
+ *   record answer that record by their difference. A policy that must stop these denies the columns or the metrics.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */
