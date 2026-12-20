@@ -176,6 +176,23 @@ describe('sourceFailure', () => {
     });
   });
 
+  it('never shows the message of an exchange that got no response, which names its URL (#9903)', async () => {
+    const timedOut = Object.assign(
+      new Error(
+        'Request timeout of 30000ms exceeded for POST https://example.test/orders/query?tenant=t-1',
+      ),
+      { exchange: { response: undefined, extractResult: vi.fn() } },
+    );
+
+    const failure = await sourceFailure(timedOut);
+
+    expect(failure.reason).not.toContain('example.test');
+    expect(failure.unreachable).toBe(true);
+    expect(queryFailureIssue(failure, withItems(), FILTER).code).toBe(
+      'runtime.query.unreachable',
+    );
+  });
+
   it('has no violation where the service named no rule', async () => {
     // A budget rejection: text only. So is a binding error without a code.
     const budget = rejected(
