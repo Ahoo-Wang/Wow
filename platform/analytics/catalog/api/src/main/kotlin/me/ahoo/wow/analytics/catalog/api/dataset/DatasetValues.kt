@@ -19,8 +19,8 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  * What a wide table is made of (-2): catalog [sources], each under an alias, the [joins]
  * that bring every source but the [subject] in, the [columns] it shows, and the [filters] its rows pass.
  *
- * - The [subject] is the principal source: its tenant, owner and space columns are the dataset's scope, as
- *   `tenant_id`, `owner_id` and `space_id`.
+ * - The [subject] is the principal source, one of [sources] and never a rollup: its tenant, owner and space columns
+ *   are the dataset's scope, as `tenant_id`, `owner_id` and `space_id`.
  * - Every join keys on the tenant: one of its keys pairs the tenant columns of the two sides, unless the joined
  *   source is a shared dimension (tenantless), declared and approved as such.
  * - A reference to a source's column is `<alias>.<column>`, or `<alias>.<column>.<path>` for a value inside a JSON

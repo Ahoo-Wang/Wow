@@ -496,6 +496,37 @@ class DatasetUnnestAndRollupTest {
     }
 
     @Test
+    fun `a rollup as the subject is refused as a problem of the definition`() {
+        val rollup = DatasetRollup(
+            alias = "pay",
+            sourceId = paymentId,
+            groupBy = listOf(
+                DatasetRollupKey("tenant_id", "pay.tenant_id"),
+                DatasetRollupKey("order_id", "pay.order_id"),
+            ),
+            metrics = listOf(DatasetRollupMetric("amount", DatasetRollupFunction.SUM, from = "pay.paid_amount")),
+        )
+        val sources = mapOf(orderId to orderSource(), paymentId to paymentSource())
+        for (definition in listOf(emptyList(), listOf(DatasetSource("o", orderId)))) {
+            val compiled = DatasetCompiler.compile(
+                DatasetDefinition(
+                    sources = definition,
+                    subject = "pay",
+                    rollups = listOf(rollup),
+                    columns = listOf(DatasetColumn("order_id", from = "pay.order_id")),
+                ),
+                sources,
+                "shop",
+                "paid",
+                1,
+            )
+            (compiled as DatasetCompilation.Invalid).problems.assert().contains(
+                "The subject pay is a rollup: the subject is one of the sources, which a rollup joins.",
+            )
+        }
+    }
+
+    @Test
     fun `invalid semantic and enumValues declarations fail closed`() {
         val sources = mapOf(orderId to orderSource())
         val badSemantics = DatasetCompiler.compile(
