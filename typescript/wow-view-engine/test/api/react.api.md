@@ -241,6 +241,7 @@ export interface AnalysisEditorController extends QuestionEditing {
     denseAllowed: boolean;
     dismissDrop(): void;
     dropped: DropNotice | null;
+    editNow(gesture: () => void): boolean;
     elementFields(index: number): FieldDefinition[];
     elementLabel(index: number): string;
     elements: AnalysisElement[];

@@ -20,6 +20,7 @@ import {
   ComparisonOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -415,6 +416,91 @@ describe('keeping only some of the groups', () => {
     );
     await waitFor(() => expect('having' in json(draft(engine))).toBe(false));
     expect(document.querySelector('[data-slot="having-note"]')).toBeNull();
+  });
+
+  /**
+   * A row whose value is cleared stays in its place, so what is typed next
+   * lands in that row and not in the one that would have moved up (#9954);
+   * and an edit from outside — a revert — starts the rows over.
+   */
+  it('keeps a cleared row in its place, so typing edits that row', async () => {
+    const { engine } = await open({
+      having: {
+        type: HavingExpressionType.AND,
+        operands: [
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'amount',
+            operator: ComparisonOperator.GT,
+            value: 100,
+          },
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'orders',
+            operator: ComparisonOperator.GT,
+            value: 5,
+          },
+        ],
+      },
+    });
+    const value = (at: number) =>
+      within(rows()[at]).getByLabelText(
+        defaultMessages['label.analysis.having-value'],
+      ) as HTMLInputElement;
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const box = value(0);
+
+    type(box, '');
+    await waitFor(() =>
+      expect(draft(engine).having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'orders',
+        operator: ComparisonOperator.GT,
+        value: 5,
+      }),
+    );
+    // The first row is still the total's, empty, and the same box.
+    expect(value(0)).toBe(box);
+    expect(value(0).value).toBe('');
+    expect(value(1).value).toBe('5');
+
+    type(value(0), '200');
+    await waitFor(() =>
+      expect(draft(engine).having).toEqual({
+        type: HavingExpressionType.AND,
+        operands: [
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'amount',
+            operator: ComparisonOperator.GT,
+            value: 200,
+          },
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'orders',
+            operator: ComparisonOperator.GT,
+            value: 5,
+          },
+        ],
+      }),
+    );
+
+    // A half-made row, then the having set from elsewhere: the rows are
+    // the config's again.
+    fireEvent.click(addRow()!);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    act(() =>
+      engine.openRuntimes()[0].edit({
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: ComparisonOperator.LT,
+          value: 9,
+        },
+      } as Partial<AnalysisViewConfig>),
+    );
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(value(0).value).toBe('9');
   });
 
   /**
@@ -978,15 +1064,15 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
     expect(avgBox.value).toBe(PAST);
     expect(avgBox.readOnly).toBe(true);
 
-    // Clearing via Backspace moves the unfinished row to pending (after stored rows)
-    // with an editable number box while leaving the remaining stored row untouched.
+    // Clearing via Backspace leaves the unfinished row in its place (#9954),
+    // with an editable number box, and the remaining stored row untouched.
     await user.click(decimalBox);
     await user.keyboard('{Backspace}');
     await waitFor(() => {
-      const kept = within(rows()[0]).getByLabelText(
+      const cleared = within(rows()[0]).getByLabelText(
         defaultMessages['label.analysis.having-value'],
       ) as HTMLInputElement;
-      const cleared = within(rows()[1]).getByLabelText(
+      const kept = within(rows()[1]).getByLabelText(
         defaultMessages['label.analysis.having-value'],
       ) as HTMLInputElement;
       expect(kept.value).toBe(PAST);
@@ -1003,12 +1089,12 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
 
     // Clearing the remaining stored row leaves it editable and removes `having` from draft.
     await user.click(
-      within(rows()[0]).getByRole('button', { name: `Remove ${PAST}` }),
+      within(rows()[1]).getByRole('button', { name: `Remove ${PAST}` }),
     );
     await waitFor(() => expect('having' in json(draft(engine))).toBe(false));
     expect(
       (
-        within(rows()[0]).getByLabelText(
+        within(rows()[1]).getByLabelText(
           defaultMessages['label.analysis.having-value'],
         ) as HTMLInputElement
       ).readOnly,

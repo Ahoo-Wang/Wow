@@ -16,8 +16,10 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   AggregationExpressionType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1294,6 +1296,42 @@ describe('what the chart options change on screen', () => {
         screen.getByRole('table').querySelector('tfoot')?.textContent,
       ).toContain('40'),
     );
+  });
+});
+
+describe('the totals switch beside edits waiting for Apply (#9951)', () => {
+  it('joins them rather than running them', async () => {
+    const { user, queries, engine, draft } = await open(
+      {
+        type: 'bar',
+        cartesian: { x: 'warehouse', series: [{ metric: 'orders' }] },
+      },
+      { layout: 'table' },
+    );
+    await user.click(gear('Table'));
+    // A condition typed and not applied: Apply was never pressed.
+    act(() =>
+      engine.openRuntimes()[0]!.edit({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' },
+          ],
+        },
+      } as Partial<AnalysisViewConfig>),
+    );
+    const ran = queries();
+
+    fireEvent.click(
+      within(panel()!).getByRole('checkbox', { name: 'Totals row' }),
+    );
+
+    await waitFor(() => expect(draft().table?.totals).toBe(true));
+    expect(queries()).toBe(ran);
+    const applied = engine.openRuntimes()[0]!.getSnapshot()
+      .applied as AnalysisViewConfig;
+    expect(applied.table?.totals).not.toBe(true);
+    expect(JSON.stringify(applied.filter)).not.toContain('CN');
   });
 });
 

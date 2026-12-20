@@ -98,6 +98,23 @@ export function defaultGroup(
   );
 }
 
+/**
+ * `next`, a metric a swap built afresh (a change of summary), with what the
+ * analyst set on the card it replaces: its display name and its own
+ * condition, which count under an average exactly as under a sum (#9953).
+ */
+export function keepingOwn(
+  next: AnalysisMetric,
+  previous: AnalysisMetric,
+): AnalysisMetric {
+  const label = previous.label === undefined ? {} : { label: previous.label };
+  const filter =
+    'filter' in previous && previous.filter !== undefined
+      ? { filter: previous.filter }
+      : {};
+  return { ...next, ...label, ...filter };
+}
+
 /** The metric a field picked on the tray starts as: the first way it can be measured. */
 export function defaultMetric(
   field: AnalysisFieldOption,

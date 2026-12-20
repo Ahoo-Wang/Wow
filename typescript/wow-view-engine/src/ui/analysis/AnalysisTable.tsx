@@ -14,7 +14,6 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import { cn } from 'cn';
 import { columnTitle } from '../kit/display.js';
-import { formatNumber } from '../kit/numbers.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import {
   moveStop,
@@ -38,6 +37,7 @@ import { stickyBand, stickyPort } from '../record/sticky.js';
 import { onlyWhereText } from '../kit/summary.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import type { AnalysisProjection } from '../../analysis/index.js';
+import { totalsHidden } from './totalsScope.js';
 import { analysisCellValue } from '../../analysis/chartRows.js';
 import {
   isApproximate,
@@ -230,26 +230,7 @@ export function AnalysisTable({
   if (view.rows.length === 0) return <AnalysisEmpty />;
 
   // What the totals hold that no row shows (`totals-hidden` below).
-  const count = (value: number) =>
-    formatNumber(value, undefined, display.locale);
-  const hidden = [
-    ...(view.truncated
-      ? [
-          messages.label('label.analysis.totals-hidden.cut', {
-            limit: count(view.rows.length),
-          }),
-        ]
-      : view.atLimit !== undefined
-        ? [
-            messages.label('label.analysis.totals-hidden.maybe-cut', {
-              limit: count(view.atLimit),
-            }),
-          ]
-        : []),
-    ...(view.narrowed
-      ? [messages.label('label.analysis.totals-hidden.kept')]
-      : []),
-  ];
+  const hidden = totalsHidden(view, messages, display.locale);
 
   /**
    * What a header says about its column beyond its name, in its tooltip and

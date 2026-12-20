@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -25,6 +25,7 @@ import {
   TimeUnit,
   AggregationExpressionOperator,
   DerivedExpressionType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
@@ -794,6 +795,67 @@ describe('the analysis workbench over mixed currencies', () => {
     expect(await screen.findByText('¥100.00')).toBeTruthy();
     expect(screen.getByText('$5.00')).toBeTruthy();
     expect(screen.queryByText('Mixed currencies')).toBeNull();
+  });
+
+  it('groups by currency without running edits that wait for Apply (#9951)', async () => {
+    const from = source();
+    const engine = new ViewEngine({
+      resources: resourcesOf([moneyDefinition()], () => from),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'by-warehouse',
+            definitionId: 'orders',
+            title: 'By warehouse',
+            scope: 'personal',
+            revision: '1',
+            config: sumConfig({ layout: 'table' }),
+          },
+        ],
+      }),
+    });
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="by-warehouse"
+        viewKinds={['analysis']}
+        locale="en-US"
+      />,
+    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="analysis-currency"]'),
+      ).not.toBeNull(),
+    );
+    const runtime = engine.openRuntimes()[0]!;
+    // A condition typed and not applied.
+    act(() =>
+      runtime.edit({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
+          ],
+        },
+      }),
+    );
+    const ran = vi.mocked(from.aggregate).mock.calls.length;
+
+    await user.click(screen.getByRole('button', { name: 'Group by Currency' }));
+
+    await waitFor(() =>
+      expect(
+        (runtime.getSnapshot().draft as AnalysisViewConfig).groups.map(
+          group => group.field,
+        ),
+      ).toContain('currency'),
+    );
+    expect(vi.mocked(from.aggregate).mock.calls.length).toBe(ran);
+    const applied = runtime.getSnapshot().applied as AnalysisViewConfig;
+    expect(applied.groups.map(group => group.field)).not.toContain('currency');
+    expect(JSON.stringify(applied.filter)).not.toContain('EU');
   });
 });
 

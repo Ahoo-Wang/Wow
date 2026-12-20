@@ -1617,7 +1617,7 @@ function csvFields(line: string): string[] {
  * offers no scope; the file, caught on its way to the browser, is the table's
  * reading of the same result — checked against the table itself once the
  * layout is switched to it: groups first, the headers and cells as the table
- * prints them, the first two groups only, 「合计」 last.
+ * prints them, the first two groups only, 「合计」 last, with its scope.
  */
 export const ExportReadsTheTable: Story = {
   ...DisplayExportData,
@@ -1679,7 +1679,15 @@ export const ExportReadsTheTable: Story = {
       ...headers.filter(name => name !== '仓库'),
     ]);
     const totals = rows.at(-1) ?? [];
-    await expect(totals[0]).toBe(zhCN['label.summary.total']);
+    // 「合计」 with what it covers and what the two rows leave out, as the
+    // table says them under the word (#9956).
+    await expect(totals[0]).toBe(
+      [
+        zhCN['label.summary.total'],
+        zhCN['label.analysis.totals-scope'],
+        formatMessage(zhCN, 'label.analysis.totals-hidden.cut', { limit: '2' }),
+      ].join(' · '),
+    );
     for (const [index, name] of header.entries()) {
       await expect(rows.slice(0, -1).map(row => row[index])).toEqual(
         readColumn(table, name),

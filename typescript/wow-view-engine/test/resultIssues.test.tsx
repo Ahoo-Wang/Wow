@@ -31,6 +31,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   type AnalysisViewConfig,
+  type ChartSpec,
   type DataViewConfig,
   type ProjectedView,
   type RecordData,
@@ -213,6 +214,62 @@ describe('the findings a result carries', () => {
       grouped(4),
     );
     expect(data.issues.map(found => found.severity)).toEqual(['warning']);
+  });
+
+  /**
+   * Every chart the kernel draws as a whole of its rows (`shareRefusals`'
+   * families) is short over a cut result, ranked or not: a waterfall's
+   * closing total, a treemap's areas, a stack's height (#9894). Bars side by
+   * side compare and keep the ranking's silence.
+   */
+  it.each([
+    [
+      'treemap',
+      { type: 'treemap', treemap: { category: 'warehouse', value: 'orders' } },
+    ],
+    [
+      'waterfall',
+      { type: 'waterfall', waterfall: { x: 'warehouse', value: 'orders' } },
+    ],
+    [
+      'stacked bars',
+      {
+        type: 'bar',
+        cartesian: {
+          x: 'warehouse',
+          series: [{ metric: 'orders', stack: 'all' }],
+        },
+      },
+    ],
+  ] as const)('still warns about a ranked %s', async (_name, chart) => {
+    const data = await ran(
+      analysisConfig({
+        limit: 2,
+        sort: [{ alias: 'orders', direction: SortDirection.DESC }],
+        layout: 'chart',
+        chart: chart as ChartSpec,
+      }),
+      grouped(4),
+    );
+    expect(data.issues.map(found => [found.code, found.severity])).toEqual([
+      ['analysis.result.more-groups', 'warning'],
+    ]);
+  });
+
+  it('says nothing about ranked bars side by side', async () => {
+    const data = await ran(
+      analysisConfig({
+        limit: 2,
+        sort: [{ alias: 'orders', direction: SortDirection.DESC }],
+        layout: 'chart',
+        chart: {
+          type: 'bar',
+          cartesian: { x: 'warehouse', series: [{ metric: 'orders' }] },
+        },
+      }),
+      grouped(4),
+    );
+    expect(data.issues).toEqual([]);
   });
 
   /**

@@ -64,6 +64,7 @@ import {
 import {
   conditionOf,
   fieldOfMetric,
+  keepingOwn,
   metricFallbackName,
   metricReference,
 } from './editing.js';
@@ -243,11 +244,14 @@ export function MetricCard({
               onChange={next =>
                 analysis.replaceMetric(
                   index,
-                  withOrder(
-                    metricOfSummary(field, next, metric.alias),
+                  keepingOwn(
+                    withOrder(
+                      metricOfSummary(field, next, metric.alias),
+                      metric,
+                      times,
+                      analysis.elements.length > 0,
+                    ),
                     metric,
-                    times,
-                    analysis.elements.length > 0,
                   ),
                 )
               }

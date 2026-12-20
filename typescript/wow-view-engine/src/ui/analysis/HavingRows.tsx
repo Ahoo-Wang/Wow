@@ -56,11 +56,33 @@ import { useListFocus } from './listFocus.js';
  */
 export function useHaving(analysis: AnalysisEditorController) {
   const messages = useViewMessages();
-  // Rows the config cannot hold yet — no value — live here; the config
-  // holds the complete ones. The key ties the local rows to the config's,
-  // so a revert or an applied change starts the editor over.
+  // The editor's own rows, each in its place under an id of its own, the
+  // ones being filled in (no value) among them; the config holds the
+  // complete ones. A row whose value is cleared stays where it is, so the
+  // box being typed in stays the row's (#9954). When the config's rows are
+  // no longer the complete ones here — a revert, an applied change, an
+  // edit from elsewhere — the editor starts over from the config.
   const stored = analysis.having;
-  const [pending, setPending] = useState<HavingRow[]>([]);
+  const [local, setLocal] = useState<KeyedRow[]>([]);
+  // The rows are plain JSON, each built in the same key order as the
+  // config's (`havingRows`), so their texts compare them.
+  const inStep =
+    stored !== null &&
+    JSON.stringify(stored) ===
+      JSON.stringify(
+        local
+          .filter(row => row.value !== null)
+          .map(row => ({
+            metric: row.metric,
+            operator: row.operator,
+            value: row.value,
+          })),
+      );
+  // Ids past every one held, so a row started over is a new row and keeps
+  // nothing of the box that stood in its place.
+  const nextId = Math.max(-1, ...local.map(row => row.id)) + 1;
+  if (stored !== null && !inStep)
+    setLocal(stored.map((row, at) => ({ ...row, id: nextId + at })));
   // A row taken out leaves the keyboard on the row that took its place, or
   // on the way to add one once the last one goes (`listFocus.ts`). The list
   // is the result slot, which stays when the block goes with its last row.
@@ -87,17 +109,16 @@ export function useHaving(analysis: AnalysisEditorController) {
   // (`withoutDangling`): one on a metric that can no longer keep a group —
   // removed, or become a sample value or a moment — is gone, rather than
   // written out on its value into a having admission refuses.
-  const rows =
-    stored === null
+  const rows: KeyedRow[] =
+    stored === null || !inStep
       ? []
-      : [
-          ...stored,
-          ...pending.filter(row =>
+      : local.filter(
+          row =>
+            row.value !== null ||
             keepable.some(entry => entry.value === row.metric),
-          ),
-        ];
-  const write = (next: HavingRow[]) => {
-    setPending(next.filter(row => row.value === null));
+        );
+  const write = (next: KeyedRow[]) => {
+    setLocal(next);
     analysis.setHaving(withHavingRows(next));
   };
   const first = keepable[0];
@@ -121,11 +142,15 @@ export function useHaving(analysis: AnalysisEditorController) {
                 metric: first.value,
                 operator: ComparisonOperators.GT,
                 value: null,
+                id: nextId,
               },
             ])
         : undefined,
   };
 }
+
+/** A row as the editor holds it: the same row under the same id while it lives. */
+type KeyedRow = HavingRow & { id: number };
 
 type Having = ReturnType<typeof useHaving>;
 
@@ -211,7 +236,7 @@ export function HavingRows({
           // thing it is and never which row it belongs to. The row is
           // therefore a named group, numbered as the analyst counts.
           <EditorCard
-            key={index}
+            key={row.id}
             data-slot="having-row"
             role="group"
             aria-label={messages.label('label.analysis.having-row', {

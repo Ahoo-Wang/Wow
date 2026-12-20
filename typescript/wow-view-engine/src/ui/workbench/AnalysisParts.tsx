@@ -362,9 +362,10 @@ export function AnalysisParts({
       focus,
       result,
       totals: analysis.totals,
+      // A press that asks for the totals row runs it, unless other edits
+      // wait for Apply: then it joins them (#9951).
       onTotals: on => {
-        analysis.setTotals(on);
-        analysis.submit();
+        analysis.editNow(() => analysis.setTotals(on));
       },
       onChange: next => analysis.updateChart(next),
       windows: analysis.windows,

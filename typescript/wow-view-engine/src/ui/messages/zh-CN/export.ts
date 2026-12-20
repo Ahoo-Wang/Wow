@@ -54,6 +54,8 @@ export const exportZhCN = {
   'label.export.groups-one': '1 组',
   'label.export.groups-first': '前 {count} 组（后面还有组，不在文件里）',
   'label.export.groups-first-one': '第 1 组（后面还有组，不在文件里）',
+  'label.export.groups-maybe-first': '前 {count} 组（可能还有组，不在文件里）',
+  'label.export.groups-maybe-first-one': '第 1 组（可能还有组，不在文件里）',
   'label.export.whole': '1 行：范围内的全部记录',
   'label.export.and-totals': '{rows}，末行是合计',
   'label.export.done-analysis': '已导出：{rows}',

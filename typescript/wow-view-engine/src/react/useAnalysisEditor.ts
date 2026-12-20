@@ -261,6 +261,14 @@ export interface AnalysisEditorController extends QuestionEditing {
    * (`useAnalysisResult`) keeps. Whether it ran is returned.
    */
   sortNow(sort: AnalysisSort[]): boolean;
+  /**
+   * Makes `gesture`'s edit and runs it now — unless something else in the
+   * draft was already waiting for Apply, which `sortNow`'s rule keeps for
+   * Apply: the edit then joins it and the pending dot shows. For a control
+   * whose press asks for a result (the totals switch, 「按币种分组」) and
+   * is not the analyst's Apply (#9951). Whether it ran is returned.
+   */
+  editNow(gesture: () => void): boolean;
   setLimit(limit: number): void;
   /** A redraw of the same rows, never a run; nor does it count as pending. */
   setLayout(layout: AnalysisViewConfig['layout']): void;
@@ -572,6 +580,18 @@ export function useAnalysisEditor(
         const others = pendingBesides({ draft, applied, issues }, { sort });
         runtime.edit({ sort });
         if (others) return false;
+        runtime.apply();
+        return true;
+      },
+      [runtime],
+    ),
+    editNow: useCallback(
+      (gesture: () => void) => {
+        if (!runtime) return false;
+        const { draft, applied, issues } = runtime.getSnapshot();
+        const waiting = comparePending(draft, applied, issues).pending;
+        gesture();
+        if (waiting) return false;
         runtime.apply();
         return true;
       },

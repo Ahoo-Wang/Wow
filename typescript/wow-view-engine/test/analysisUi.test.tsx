@@ -124,6 +124,7 @@ describe('useAnalysisEditor', () => {
       result.current.submit();
     }).not.toThrow();
     expect(result.current.sortNow([])).toBe(false);
+    expect(result.current.editNow(() => {})).toBe(false);
   });
 
   it('offers only what the capability declares', async () => {
