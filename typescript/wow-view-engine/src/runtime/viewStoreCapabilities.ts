@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import { isSystemInstanceId, type ViewScope } from '../model/index.js';
+import {
+  isSystemInstanceId,
+  ViewStoreError,
+  type ViewScope,
+} from '../model/index.js';
 import type {
   InstancePermissions,
   ReadOptions,
@@ -175,7 +179,10 @@ export function viewPermissionsFromCapabilities(
 /**
  * Probes `GET ${basePath ?? ''}/view-store/capabilities` with `fetcher`,
  * returning `{ available: false, ... }` cleanly on `404` or `501` so hosts can
- * fall back to local or ephemeral storage.
+ * fall back to local or ephemeral storage. Any other failure, and an answer
+ * that is no capabilities, says nothing about whether the store is there: it
+ * is thrown, as a {@link ViewStoreError}, so nobody falls back over a server
+ * that was busy or refused the caller.
  */
 export async function probeRemoteViewStoreCapabilities(
   fetcher: HttpFetcherLike,
@@ -202,12 +209,21 @@ export async function probeRemoteViewStoreCapabilities(
     return UNAVAILABLE_CAPABILITIES;
   }
   if (!response.ok) {
-    return UNAVAILABLE_CAPABILITIES;
+    throw new ViewStoreError(
+      response.status === 401 || response.status === 403
+        ? 'FORBIDDEN'
+        : 'UNAVAILABLE',
+      `The view store's capabilities could not be read: HTTP ${response.status}.`,
+    );
   }
   const body =
     (await response.json()) as Partial<ViewStoreCapabilitiesSnapshot>;
-  if (typeof body?.available !== 'boolean' || !body.audiences) {
-    return UNAVAILABLE_CAPABILITIES;
+  if (body?.available === false) return UNAVAILABLE_CAPABILITIES;
+  if (body?.available !== true || !body.audiences) {
+    throw new ViewStoreError(
+      'UNAVAILABLE',
+      "The view store's capabilities could not be read: the answer is not one.",
+    );
   }
   return body as ViewStoreCapabilitiesSnapshot;
 }

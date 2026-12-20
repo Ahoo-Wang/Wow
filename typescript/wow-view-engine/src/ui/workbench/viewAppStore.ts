@@ -18,9 +18,9 @@
  * `auto` asks the remote store what it can do first. Every read and write
  * waits for that answer and goes to the store it chose; a question that gets
  * no answer fails the read or the write that waited on it, and is asked again
- * by the next. A store the host gave is that store from the start: a probe
- * that finds it unavailable is a failure `ready()` reports, never a reason to
- * keep the views somewhere else.
+ * by the next. A store the host gave is never replaced: a server that has none
+ * fails `ready()` and every call alike, and is no reason to keep the views
+ * somewhere else.
  */
 
 import {
@@ -75,7 +75,7 @@ const NO_WRITES: InstancePermissions = Object.freeze({
   changeAudience: false,
 });
 
-/** Until the store is known, nothing may be written to it. */
+/** Until the store is known, or while it is not there, nothing may be written. */
 const UNDECIDED: ViewPermissions = Object.freeze({
   createPersonal: false,
   createShared: false,
@@ -327,9 +327,11 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
 }
 
 /**
- * A store the host gave: the app's from the start. What its server lets the
- * caller do is asked by `ready()`, which fails where the server has no such
- * store, and holds once answered.
+ * A store the host gave: the app's, whatever its server answers. What the
+ * server lets the caller do is asked first, by `ready()` or by the first call
+ * of the store: a server that has no such store fails them all, until one
+ * asking finds it; one that could not be asked leaves it to the store's own
+ * answers, and is asked again by the next.
  */
 function givenStore(
   given: CapabilityAwareViewStore,
@@ -348,25 +350,80 @@ function givenStore(
       dispose,
     };
   const { store, scopeOf } = scopesSeen(given);
-  let permissions = (definitionId: string): ViewPermissions =>
+  const none = () => UNDECIDED;
+  const ofHost = (definitionId: string): ViewPermissions =>
     given.permissions?.(definitionId) ?? ALLOW_ALL;
+  let permissions: (definitionId: string) => ViewPermissions = none;
+  let absent = false;
+  let decided: DecidedStore | null = null;
+  const decide = askedOnce(async (): Promise<DecidedStore> => {
+    if (decided) return decided;
+    let capabilities: ViewStoreCapabilitiesSnapshot;
+    try {
+      capabilities = await given.capabilities!({ signal: disposed });
+    } catch (error) {
+      if (!absent) permissions = ofHost;
+      throw error;
+    }
+    absent = !capabilities.available;
+    permissions = absent
+      ? none
+      : permissionsUnder(given, capabilities, scopeOf);
+    if (absent)
+      throw new ViewStoreError(
+        'UNAVAILABLE',
+        'The view store given to createWowViewApp is not available on its server.',
+      );
+    return (decided = { store: asking, tier, capabilities });
+  });
+  const asked = async (options?: ReadOptions): Promise<ViewStore> => {
+    try {
+      await decide(options);
+    } catch (error) {
+      if (absent || options?.signal?.aborted) throw error;
+    }
+    return store;
+  };
   const asking: ViewStore = {
-    ...store,
+    ...(store.local ? { local: true } : {}),
+    ...callsOver(asked),
+    ...(store.changeAudience
+      ? {
+          changeAudience: async (id, audience, revision, options) => {
+            await asked(options);
+            return store.changeAudience!(id, audience, revision, options);
+          },
+        }
+      : {}),
     permissions: definitionId => permissions(definitionId),
   };
+  return { store: asking, decide, dispose };
+}
+
+/** Every read and write of a store, each made on the one `chosen` answers. */
+function callsOver(
+  chosen: (options?: ReadOptions) => Promise<ViewStore>,
+): Omit<ViewStore, 'local' | 'permissions' | 'changeAudience'> {
   return {
-    store: asking,
-    decide: askedOnce(async () => {
-      const capabilities = await given.capabilities!({ signal: disposed });
-      if (!capabilities.available)
-        throw new ViewStoreError(
-          'UNAVAILABLE',
-          'The view store given to createWowViewApp is not available on its server.',
-        );
-      permissions = permissionsUnder(given, capabilities, scopeOf);
-      return { store: asking, tier, capabilities };
-    }),
-    dispose,
+    list: async (definitionId, options) =>
+      (await chosen(options)).list(definitionId, options),
+    get: async (id, options) => (await chosen(options)).get(id, options),
+    create: async (input, options) =>
+      (await chosen(options)).create(input, options),
+    save: async (id, config, revision, options) =>
+      (await chosen(options)).save(id, config, revision, options),
+    rename: async (id, title, revision, options) =>
+      (await chosen(options)).rename(id, title, revision, options),
+    delete: async (id, revision, options) =>
+      (await chosen(options)).delete(id, revision, options),
+    getPreferences: async (definitionId, options) =>
+      (await chosen(options)).getPreferences(definitionId, options),
+    setPreferences: async (definitionId, preferences, options) =>
+      (await chosen(options)).setPreferences(
+        definitionId,
+        preferences,
+        options,
+      ),
   };
 }
 
@@ -394,25 +451,7 @@ function chosenStore(
         decided === null
           ? UNDECIDED
           : (decided.store.permissions?.(definitionId) ?? ALLOW_ALL),
-      list: async (definitionId, options) =>
-        (await chosen(options)).list(definitionId, options),
-      get: async (id, options) => (await chosen(options)).get(id, options),
-      create: async (input, options) =>
-        (await chosen(options)).create(input, options),
-      save: async (id, config, revision, options) =>
-        (await chosen(options)).save(id, config, revision, options),
-      rename: async (id, title, revision, options) =>
-        (await chosen(options)).rename(id, title, revision, options),
-      delete: async (id, revision, options) =>
-        (await chosen(options)).delete(id, revision, options),
-      getPreferences: async (definitionId, options) =>
-        (await chosen(options)).getPreferences(definitionId, options),
-      setPreferences: async (definitionId, preferences, options) =>
-        (await chosen(options)).setPreferences(
-          definitionId,
-          preferences,
-          options,
-        ),
+      ...callsOver(chosen),
     },
   };
 }
