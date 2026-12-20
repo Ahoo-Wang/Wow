@@ -162,6 +162,10 @@ export function viewPermissionsFromCapabilities(
           changeAudience: false,
         };
       }
+      // An id whose audience the resolver does not know is not offered
+      // anything (#9887); without a resolver, the engine judges each
+      // instance by the audience it holds (`instanceAbilities`).
+      if (resolveScope !== undefined) return READ_ONLY_INSTANCE;
       return {
         save: personal.save || shared.save || system.edit,
         rename: personal.rename || shared.rename || system.edit,

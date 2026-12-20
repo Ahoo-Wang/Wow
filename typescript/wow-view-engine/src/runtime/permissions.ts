@@ -111,6 +111,10 @@ interface InstanceAbilities extends Required<InstancePermissions> {
  * scope, because it reads a summary or an instance — is the one that refuses
  * it for certain.
  *
+ * A shared view's save, rename, delete and move are the shared writer's
+ * (`createShared`) whatever the store says of its id, as a system view's
+ * are `editSystem`'s: an answer by id need not know the audience.
+ *
  * `changeAudience` answers for the move the manager offers — to the other
  * audience — so it asks the store's `changeAudience` (silence allows it, as
  * everywhere) **and** the create permission of the audience the view goes
@@ -137,6 +141,12 @@ export function instanceAbilities(
     };
   }
   const granted = permissions.instance(summary.id);
+  // A shared view is written only by who may write shared views (#9887): a
+  // store's answer for an id may not know the id's audience.
+  const writes =
+    summary.scope === undefined || audienceOf(summary.scope) !== 'shared'
+      ? true
+      : permissions.createShared;
   const into =
     summary.scope === undefined
       ? true
@@ -144,10 +154,10 @@ export function instanceAbilities(
         ? permissions.createShared
         : permissions.createPersonal;
   return {
-    save: granted.save,
-    rename: granted.rename,
-    delete: granted.delete,
-    changeAudience: granted.changeAudience !== false && into,
+    save: granted.save && writes,
+    rename: granted.rename && writes,
+    delete: granted.delete && writes,
+    changeAudience: granted.changeAudience !== false && into && writes,
     readOnly: false,
   };
 }
