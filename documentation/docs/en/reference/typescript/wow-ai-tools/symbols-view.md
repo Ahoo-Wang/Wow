@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-ai-tools/view exports, generated from it
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools/view` exports — 64 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/view.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools/view` exports — 80 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/view.api.md). This index is English only.
 
 ::: v-pre
 
@@ -42,6 +42,13 @@ Every name `@ahoo-wang/wow-ai-tools/view` exports — 64 — with its kind and t
 | `FormSubmitResult` | type | Structured outcome returned by `FormToolHandle.submit`. | — |
 | `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
 | `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
+| `ProjectViewOptions` | interface | Options controlling `projectRecordView`, `projectAnalysisView`, and `projectForAssistant`. | — |
+| `ProjectedAnalysisElement` | interface | Assistant-safe projection of an analysis element filter summary. | — |
+| `ProjectedAnalysisView` | interface | Assistant-safe projection of an analysis view's question, title, and filter summaries, with withheld metric filters and `having` operands replaced by `WithheldToken`. | — |
+| `ProjectedDashboardFilter` | interface | Assistant-safe projection of a single dashboard filter's value and hiding metadata. | — |
+| `ProjectedDashboardView` | interface | Assistant-safe projection of a dashboard's filters, values, and fixed scope. | — |
+| `ProjectedRecordView` | interface | Assistant-safe projection of a record view's query state, title, and filter summaries. | — |
+| `ProjectedViewSnapshot` | type | Canonical `O(1)` assistant-safe projection of any active view surface (`record`, `analysis`, or `dashboard`). | — |
 | `RecordDetailBridge` | interface | Bridge to a record surface's slide-over detail drawer. | — |
 | `RecordInspectOutput` | interface | Record surface output returned by `view_inspect`. | — |
 | `RecordInspectPaging` | type | Paging metadata returned in `view_inspect` for record views. | — |
@@ -62,6 +69,9 @@ Every name `@ahoo-wang/wow-ai-tools/view` exports — 64 — with its kind and t
 | `ViewInspectViewEntry` | interface | Saved or system view summary entry included in `view_inspect` responses. | — |
 | `ViewManagePolicy` | interface | Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). | — |
 | `ViewToolRegistry` | interface | Registry tracking active view surfaces and open command/action forms. | — |
+| `WithheldToken` | interface | Opaque placeholder token standing for a withheld condition value in projected tool payloads (`question.metrics`, `question.having`, schema metrics). | — |
+| `Withholds` | type | Predicate deciding whether a field's values are withheld from the assistant. | — |
+| `WithholdsPath` | type | Predicate deciding whether a qualified field path is withheld. | — |
 | `WorkbenchActionDescriptor` | interface | Normalized descriptor of a record surface action, including its disabled reason. | — |
 | `WorkbenchActionPlace` | type | Location where a workbench action is offered. | — |
 | `WorkbenchActionProvider` | interface | Host-provided action adapter exposing custom and declared actions on a record surface. | — |
@@ -78,6 +88,12 @@ Every name `@ahoo-wang/wow-ai-tools/view` exports — 64 — with its kind and t
 | `createViewEngineTools` | function | Builds the headless, framework-neutral `wow-view-engine` toolset for the active `ViewToolRegistry`. | — |
 | `createViewToolRegistry` | function | Creates a headless `ViewToolRegistry` that tracks mounted view surfaces (`record`, `analysis`, `dashboard`) and open forms with React StrictMode-safe token-guarded unregistration. | — |
 | `isSensitiveFieldName` | function | Returns `true` when a field name or path matches sensitive secret or credential naming heuristics. | — |
+| `isWithheldToken` | function | Type guard recognizing a `WithheldToken` marker on a condition object. | — |
+| `projectAnalysisView` | function | Projects an `AnalysisViewRuntime` into a `ProjectedAnalysisView`. | — |
+| `projectDashboardView` | function | Projects a `DashboardRuntime` into a `ProjectedDashboardView`. | — |
+| `projectForAssistant` | function | Projects any active surface binding (`record`, `analysis`, or `dashboard`) into a `ProjectedViewSnapshot` at the single assistant-facing boundary. | — |
+| `projectRecordView` | function | Projects a `RecordViewRuntime` into a `ProjectedRecordView`. | — |
 | `redactSensitiveValues` | function | Recursively converts a value into `ToolJsonValue` while redacting keys matching sensitive naming heuristics or optional `sensitivePaths`. | — |
+| `withheldSafeError` | function | Executes an async source read and sanitizes thrown errors whenever the active view or dashboard may have sent a withheld value in the query, so a backend error message cannot echo withheld filter values to the assistant. | — |
 
 :::

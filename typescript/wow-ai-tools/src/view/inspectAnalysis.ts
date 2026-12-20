@@ -15,7 +15,6 @@ import type { ToolJsonObject } from '../core/contract.js';
 import { CHART_TYPES } from '@ahoo-wang/wow-view-engine/spi';
 import { WindowFunctions } from './wire.js';
 import type { FieldDefinition, TextResolver } from '@ahoo-wang/wow-view-engine';
-import { describeFilter } from '@ahoo-wang/wow-view-engine/spi';
 import {
   analysisScope,
   fitCharts,
@@ -31,6 +30,7 @@ import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { chartInsightsShown } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { projectAnalysisView } from './projectedView.js';
 import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
@@ -144,6 +144,8 @@ export interface BuildAnalysisInspectOptions {
   readonly include: ReadonlySet<string>;
   readonly rowLimit: number;
   readonly resolver: TextResolver;
+  /** Fields carrying board-withheld scope values (`withheldOnPanel`). */
+  readonly withheldScope?: ReadonlySet<string>;
 }
 
 /** Builds a polymorphic `AnalysisInspectOutput` snapshot for an `AnalysisViewRuntime`. */
@@ -153,6 +155,7 @@ export function buildAnalysisInspect({
   include,
   rowLimit,
   resolver,
+  withheldScope,
 }: BuildAnalysisInspectOptions): AnalysisInspectOutput {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
@@ -170,40 +173,16 @@ export function buildAnalysisInspect({
   const resultView =
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
-  const appliedFilterSummary = describeFilter(
-    def.fields,
-    snap.applied.filter,
-    runtime.kinds,
-  ).map(item => item.text);
-  const lockedScopeFilterSummary = runtime.scopeFilter
-    ? describeFilter(def.fields, runtime.scopeFilter, runtime.kinds).map(
-        item => item.text,
-      )
-    : [];
-
-  const elementsSummary = (draft.elements ?? []).map((element, index) => {
-    const elFields = scope?.elements[index]
-      ? [...scope.elements[index].fields.values()]
-      : [];
-    return {
-      path: element.path,
-      filterSummary: element.filter
-        ? describeFilter(elFields, element.filter, runtime.kinds).map(
-            item => item.text,
-          )
-        : [],
-    };
-  });
-
+  const projected = projectAnalysisView(runtime, { withheldScope });
   const unavailable = runtime.unavailable();
 
   const question = toToolJsonObject({
-    elements: elementsSummary,
-    appliedFilterSummary,
-    lockedScopeFilterSummary,
+    elements: projected.elements,
+    appliedFilterSummary: projected.appliedFilterSummary,
+    lockedScopeFilterSummary: projected.lockedScopeFilterSummary,
     groups: draft.groups,
-    metrics: draft.metrics,
-    having: draft.having ?? null,
+    metrics: projected.metrics,
+    having: projected.having,
     top: draft.top ?? null,
     sort: draft.sort.map(item => ({
       alias: item.alias,
@@ -281,7 +260,7 @@ export function buildAnalysisInspect({
       }
     : undefined;
 
-  const insights =
+  const drawn =
     include.has('insights') && resultView?.chart
       ? chartInsightsShown(
           resultView.chart,
@@ -289,6 +268,8 @@ export function buildAnalysisInspect({
           analysisFieldsByAlias,
         )
       : undefined;
+  const insights =
+    drawn?.period && withheldScope?.size ? { ...drawn, period: null } : drawn;
 
   const drawnIssues = drawnResultIssues(snap);
   const result =
@@ -297,7 +278,7 @@ export function buildAnalysisInspect({
           columns: resultView.columns.map(col =>
             toToolJsonObject({
               alias: col.alias,
-              label: col.label,
+              label: projected.maskLabel(col.label),
               role: col.role,
               approximate: col.approximate,
             }),

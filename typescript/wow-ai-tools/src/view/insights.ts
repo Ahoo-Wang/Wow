@@ -24,6 +24,7 @@ import type {
 import { stageValue } from '@ahoo-wang/wow-view-engine/spi';
 import { stepValue } from '@ahoo-wang/wow-view-engine/spi';
 import { isSensitiveFieldDefinition } from './redact.js';
+import { maskMetricLabel } from './withheldConditions.js';
 import { toToolJson, toToolJsonObject } from './text.js';
 
 const MAX_ITEMS = 10;
@@ -36,7 +37,7 @@ function extractCartesianInsights(chart: CartesianData): ToolJsonObject {
     timeline: chart.timeline ?? false,
     series: chart.series.slice(0, MAX_ITEMS).map(series => ({
       key: series.key,
-      label: series.label,
+      label: maskMetricLabel(series.label),
       metric: series.metric,
       other: series.other ?? false,
     })),
@@ -116,10 +117,11 @@ export function extractChartInsights(
         largestDropIndex: chart.largestDrop ?? null,
         largestDropStage:
           chart.largestDrop !== undefined
-            ? (chart.stages[chart.largestDrop]?.label ?? null)
+            ? maskMetricLabel(chart.stages[chart.largestDrop]?.label ?? '') ||
+              null
             : null,
         stages: chart.stages.slice(0, MAX_ITEMS).map(stage => ({
-          label: stage.label,
+          label: maskMetricLabel(stage.label),
           value: stageValue(stage),
           conversion: stage.conversion ?? null,
           share: stage.share ?? null,

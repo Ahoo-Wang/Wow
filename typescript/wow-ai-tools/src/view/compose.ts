@@ -40,9 +40,9 @@ import type {
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { collectDefinitionFields } from './definitionFields.js';
 import { findLookupEngine } from './lookupOptions.js';
 import {
-  collectDefinitionFields,
   RESOLVED_LABELS_SHRINK_STEPS,
   resolveGroupLabelsForDefinition,
 } from './resolveLabels.js';

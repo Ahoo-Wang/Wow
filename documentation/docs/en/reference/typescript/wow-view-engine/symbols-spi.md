@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports — 110 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -30,6 +30,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `DASHBOARD_GRID_COLUMNS` | const | Columns of the dashboard grid. | — |
 | `DateInstant` | interface | The instant a value of this kind names, and what kind of value said it. | — |
 | `DateTimeFilterValue` | type | — | — |
+| `DescribeFilterOptions` | interface | Options for `describeFilter`. | — |
 | `DrillGap` | type | Why a group of this result, which can be named, cannot be followed to the records behind it: its counting unit is an element of an element, and a condition over root documents reaches one level of an array only. | — |
 | `DrilledGroup` | interface | One dimension of a pressed row, and the conditions that select it. | — |
 | `KernelContext` | interface | Everything an execution needs besides the config itself. | — |
@@ -38,6 +39,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `MAX_MARKDOWN_LENGTH` | const | Characters one markdown panel may hold; a config arrives from a store. | — |
 | `MAX_PANEL_LINKS` | const | Links one links panel may hold. | — |
 | `MappedFilter` | interface | A filter carried onto another dataset, and what of it could not be. | — |
+| `MetricFunction` | type | Which summary a metric is, in one token. | — |
 | `PresetDateTimeValue` | interface | A named calendar window, resolved against the evaluation moment. | — |
 | `QueryFailureReporter` | type | Tells the host of one failed query, once the source's answer has been read: the report says the service's problem `code` as it gave it, and which rule a Wow service said the query broke and where (`context.violation`), so it waits for the body. | — |
 | `QueryReadOperation` | type | A query whose failure a query reporter tells; `labels` says its remote. | — |
@@ -50,6 +52,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `analysisScope` | function | — | — |
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |
+| `bindingsOf` | function | A panel's bindings, read as the untrusted thing a stored config is. | — |
 | `boardWidth` | function | The width a config lays its board out at. | — |
 | `callerStays` | function | Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). | — |
 | `choiceOf` | function | The choice an action's form is, or `null` for a form to fill (or none). | — |
@@ -66,6 +69,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `epochUnitOf` | function | The unit this field's epoch numbers count in, where it is not the default milliseconds — `undefined` for milliseconds and for a field that keeps no epoch at all. | — |
 | `expressionFieldsOf` | function | Every field an expression reads, in the order it reads them. | — |
 | `filterTypeOf` | function | The filter type a field kind belongs to, or `null` for a kind outside the six — an array, a metadata handle, one a host added. | — |
+| `filtersOf` | function | The well-formed filters of a config: a stored `fields` is untrusted. | — |
 | `fitChartSlots` | function | Assigns analysis columns to chart slots for a given chart family. | — |
 | `fitCharts` | function | Which chart types can draw a result of this shape, and which one it reads best as (K3). | — |
 | `focusOn` | function | The two follow-up questions that stay analyses: "only this group" narrows the range to the row, "split by" narrows it and asks the same question by another dimension. | — |
@@ -79,6 +83,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `isEmptyFilter` | function | Whether a tree asks nothing: well-formed groups all the way down and not one leaf. | — |
 | `isFilterGroup` | function | Asks what the node actually is rather than whether a property happens to be present: a leaf carrying a stray `children` of the wrong shape would otherwise be walked as a group. | — |
 | `isFilterLeaf` | function | — | — |
+| `isFilterNode` | function | Whether a value is a node at all. | — |
 | `isMaskedColumn` | function | Whether the dataset's `access` masks the column `name`, a joined one included. | — |
 | `isNamedError` | function | Whether `error` is an error of this `name` — the rule every guard of the engine's errors keeps, rather than `instanceof`, which a second install of the package (or a bundle that inlined one) fails. | — |
 | `isPresenceOperator` | function | — | — |
@@ -94,6 +99,8 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `movingWindow` | function | The window a moving average over this config's x runs over. | — |
 | `offeredAt` | function | The actions offered at `place`, in the order declared. | — |
 | `operatorsOf` | function | Operators a field actually offers: its own list narrows its kind's. | — |
+| `panelTab` | function | The tab a panel is read as sitting on: its own when the board has that tab, the first otherwise, and `null` on a board without tabs. | — |
+| `panelsOf` | function | The panels a config holds, read as the untrusted thing a stored config is. | — |
 | `readInstant` | function | The instant one of this kind's values names, or `undefined` when it names none. | — |
 | `refusalsByReason` | function | — | — |
 | `rootSearch` | function | The search a view keeps on hand: the text of the search condition on the tree's root, which is where a search box reads and writes it. | — |
@@ -108,12 +115,15 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `stageValue` | function | A stage's number, or none where nothing measured it (`unmeasured`): the one way the package reads a stage's value, so the placeholder a stage with no number carries is never read as one (#7900). | — |
 | `stepValue` | function | A step's change, or none where nothing measured it (`unmeasured`): the one way the package reads a step's value, so the placeholder a step with no number carries is never read as one (#7900). | — |
 | `switchChartType` | function | Adapts an analysis config when switching to another chart type. | — |
+| `targetFieldOf` | function | The target field a source field is carried onto: the one referencing the same aggregate, else the one of the same name, of the same filter type. | — |
 | `temporalOf` | function | How this field keeps its time: its declaration, or the default. | — |
+| `timeFilterOf` | function | The board's time filter: its one date filter. | — |
 | `validateDataConfig` | function | Admission, dispatched by kind. | — |
 | `validateKanban` | function | The kanban's rules, for a config whose layout is the kanban: it has its half, the lane field is one a kanban can be laid out by, and the lanes it shows are no more than `MAX_KANBAN_LANES`. | — |
 | `valueCandidateField` | function | Resolves the underlying field definition for value candidate lookup. | — |
 | `withRootSearch` | function | Returns a copy of `filter` with its root text-search condition updated. | — |
 | `withScopeFilter` | function | A config as it would run: the scope filter ANDed after its own conditions. | — |
 | `withoutScopeModeWarning` | function | Strips scope-mode warnings from a validation issue list. | — |
+| `wordReferences` | function | A derived metric's text with every reference `metricReferenceText` wrote in it replaced by what `word` makes of its summary, its name and the condition it counts under, when it has one. | — |
 
 :::

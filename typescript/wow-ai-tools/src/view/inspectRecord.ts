@@ -14,12 +14,7 @@
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { columnHidden, columnPinned } from '@ahoo-wang/wow-view-engine/spi';
 import type { RecordKey, TextResolver } from '@ahoo-wang/wow-view-engine';
-import {
-  describeFilter,
-  operatorsOf,
-  rootSearch,
-  searchFieldOf,
-} from '@ahoo-wang/wow-view-engine/spi';
+import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   FieldDefinition,
   RecordViewConfig,
@@ -39,6 +34,7 @@ import type {
 } from './inspectTypes.js';
 import { buildRecordActionsSummary } from './inspectRecordActions.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { projectRecordView } from './projectedView.js';
 import {
   isSensitiveFieldDefinition,
   maskedOrNull,
@@ -257,6 +253,8 @@ export function buildRecordInspect(options: {
   readonly rowLimit: number;
   readonly actionRowKeys?: readonly RecordKey[];
   readonly resolver: TextResolver;
+  /** Fields carrying board-withheld scope values (`withheldOnPanel`). */
+  readonly withheldScope?: ReadonlySet<string>;
 }): RecordInspectOutput {
   const {
     base,
@@ -268,6 +266,7 @@ export function buildRecordInspect(options: {
     rowLimit,
     actionRowKeys,
     resolver,
+    withheldScope,
   } = options;
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
@@ -279,16 +278,9 @@ export function buildRecordInspect(options: {
     snap.result?.data.kind === 'record' ? snap.result.data : null;
   const view = resultRecord?.view ?? null;
 
-  const appliedFilterSummary = describeFilter(
-    def.fields,
-    snap.applied.filter,
-    runtime.kinds,
-  ).map(item => item.text);
-  const lockedScopeFilterSummary = runtime.scopeFilter
-    ? describeFilter(def.fields, runtime.scopeFilter, runtime.kinds).map(
-        item => item.text,
-      )
-    : [];
+  const projected = projectRecordView(runtime, { withheldScope });
+  const appliedFilterSummary = [...projected.appliedFilterSummary];
+  const lockedScopeFilterSummary = [...projected.lockedScopeFilterSummary];
 
   let paging: RecordInspectPaging | null = null;
   if (view) {
@@ -406,10 +398,7 @@ export function buildRecordInspect(options: {
         })
       : undefined;
 
-  const searchField = searchFieldOf(def.fields);
-  const searchText = searchField
-    ? rootSearch(snap.applied.filter, searchField.name) || null
-    : null;
+  const searchText = projected.search;
 
   const output: RecordInspectOutput = {
     ...base,

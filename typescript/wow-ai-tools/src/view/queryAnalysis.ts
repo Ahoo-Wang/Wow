@@ -39,10 +39,7 @@ import { countLeaves, isSimpleTree } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { AnalysisSurfaceBinding } from './types.js';
 import { buildNextFilterWithWarnings } from './normalizeConfig.js';
-import {
-  topValidationHint,
-  validationIssueHint,
-} from './normalizeDateValue.js';
+import { topValidationHint } from './normalizeDateValue.js';
 import { normalizeFilterInput } from './normalizeFilter.js';
 import {
   formatBoundedList,
@@ -52,8 +49,16 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { entryFiltersShapeRefusal } from './filterInputShape.js';
-import { blankConditionRefusal } from './filterShape.js';
+import { blankConditionRefusal, filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '@ahoo-wang/wow-view-engine';
+import { withheldPaths } from './withheldConditions.js';
+import {
+  issuesShown,
+  shownMaskRefusal,
+  unmaskedHavingRefusal,
+  withHeldParts,
+  withheldChanges,
+} from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 function hasAliasedObjects(
@@ -326,7 +331,12 @@ export async function handleAnalysisQuery(
   const snap = runtime.getSnapshot();
   const def = runtime.definition;
   const cap = def.analysis;
-  const analysisArg = isRecordObject(args.analysis) ? args.analysis : null;
+  const withholds = withheldPaths(def);
+  const analysisArg = isRecordObject(args.analysis)
+    ? withHeldParts(args.analysis, snap.draft, withholds)
+    : null;
+  const mask = shownMaskRefusal(withholds, args.filter, analysisArg);
+  if (mask) return mask;
 
   let nextConfig: AnalysisViewConfig = { ...snap.draft };
   let configChanged = false;
@@ -342,11 +352,7 @@ export async function handleAnalysisQuery(
       def.fields,
       runtime.kinds,
     );
-    if (next.refused) {
-      return toolError('invalid_arguments', next.refused, {
-        hint: 'Use op "and", "or" or "nor" for a filter group.',
-      });
-    }
+    if (next.refused) return filterRefusal(next.refused);
     filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
@@ -427,16 +433,7 @@ export async function handleAnalysisQuery(
             chart: nextConfig.chart,
           })
         : null;
-      const issuePayloads = errors.map(found => {
-        const hint = validationIssueHint(found.code, found.params);
-        return {
-          severity: found.severity,
-          code: found.code,
-          path: found.path.join('.'),
-          params: found.params,
-          ...(hint ? { hint } : {}),
-        };
-      });
+      const issuePayloads = issuesShown(errors, nextConfig, withholds);
       const recommendedChart = fits
         ? (CHART_TYPES.find(type => fits[type].recommended === true) ?? null)
         : null;
@@ -461,6 +458,9 @@ export async function handleAnalysisQuery(
         },
       );
     }
+
+    const unmasked = unmaskedHavingRefusal(snap.draft, nextConfig, withholds);
+    if (unmasked) return unmasked;
 
     const prevApplied = snap.applied;
     const prevRows =
@@ -505,6 +505,9 @@ export async function handleAnalysisQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
-    ...(filterWarnings.length > 0 ? { warnings: filterWarnings } : {}),
+    ...withheldChanges(snap.draft, finalState.draft, withholds, {
+      said: filterWarnings,
+      given: [args.filter, args.analysis],
+    }),
   });
 }

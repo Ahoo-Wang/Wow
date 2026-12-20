@@ -36,6 +36,7 @@ import {
   type Resolved,
 } from './manageViewArgs.js';
 import { stableFingerprint } from '../core/snapshots.js';
+import { firstSaveTitle } from './manageViewExec.js';
 import { shownWrite, type ShownWrite } from './manageViewWrite.js';
 
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
@@ -326,9 +327,11 @@ export async function resolveManageEffect(
       const surface = needSurface(entry, action);
       if (!surface.ok) return surface;
       const saved = surface.value.binding.runtime.getSnapshot().saved;
+      const named = firstSaveTitle(surface.value);
       return done({
         runtime: surfaceRuntime(surface.value),
         view: saved ? shown(saved) : null,
+        ...(named === undefined ? {} : { newTitle: named }),
       });
     }
     case 'save_as': {

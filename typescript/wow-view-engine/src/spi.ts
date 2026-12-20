@@ -40,16 +40,32 @@ export {
   splitBy,
 } from './analysis/drill.js';
 export { type ChartShape, fitCharts } from './analysis/fitCharts.js';
+export { wordReferences } from './analysis/formula.js';
 export { stageValue } from './analysis/funnel.js';
 export { limitBounds } from './analysis/limitBounds.js';
-export { type MappedFilter, mapFilterAcross } from './analysis/mapAcross.js';
-export { momentMetrics } from './analysis/metricFormat.js';
+export {
+  type MappedFilter,
+  mapFilterAcross,
+  targetFieldOf,
+} from './analysis/mapAcross.js';
+export { type MetricFunction, momentMetrics } from './analysis/metricFormat.js';
 export { hiddenMetrics } from './analysis/serverLines.js';
 export { foldsSplit } from './analysis/splitOther.js';
 export { stepValue } from './analysis/waterfall.js';
-export { isSafeContentUrl, isViewPanel } from './dashboard/panels.js';
+export { filtersOf } from './dashboard/filters.js';
+export {
+  bindingsOf,
+  isSafeContentUrl,
+  isViewPanel,
+  panelsOf,
+  panelTab,
+} from './dashboard/panels.js';
 export { URL_PLACEHOLDER } from './dashboard/placeholders.js';
-export { describeFilter } from './filter/describe.js';
+export { timeFilterOf } from './dashboard/timeBindings.js';
+export {
+  type DescribeFilterOptions,
+  describeFilter,
+} from './filter/describe.js';
 export { isBlankLeafValue, operatorsOf } from './filter/fieldKind.js';
 export { type DateInstant, readInstant } from './filter/kinds/dateTime.js';
 export { isPresenceOperator } from './filter/kinds/presence.js';
@@ -59,6 +75,7 @@ export {
   isEmptyFilter,
   isFilterGroup,
   isFilterLeaf,
+  isFilterNode,
   isSimpleTree,
 } from './filter/tree.js';
 export {

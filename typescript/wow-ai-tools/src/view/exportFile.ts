@@ -12,15 +12,15 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { describeFilter } from '@ahoo-wang/wow-view-engine/spi';
 import { say } from '@ahoo-wang/wow-view-engine/spi';
-import type {
-  DataViewConfig,
-  FilterTree,
-  TextResolver,
-} from '@ahoo-wang/wow-view-engine';
+import type { DataViewConfig, TextResolver } from '@ahoo-wang/wow-view-engine';
 import type { ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { toolError, toToolJsonObject } from './text.js';
+import {
+  conditionLines,
+  scopeLines,
+  withheldInView,
+} from './withheldConditions.js';
 import type {
   ExportCsvColumn,
   ExportCsvHandler,
@@ -184,18 +184,19 @@ export async function deliverExport(
 export function filterLines(
   runtime: ViewRuntime<DataViewConfig>,
   resolver: TextResolver,
+  withheldScope?: ReadonlySet<string>,
 ): { readonly filters: string[]; readonly scopeFilters: string[] } {
-  const { fields } = runtime.definition;
-  const read = (tree: FilterTree | null) =>
-    tree
-      ? describeFilter(fields, tree, runtime.kinds).map(item =>
-          say(item.text, resolver),
-        )
-      : [];
-  return {
-    filters: read(runtime.getSnapshot().applied.filter),
-    scopeFilters: read(runtime.scopeFilter),
-  };
+  const withholds = withheldInView(runtime.definition);
+  const filters = conditionLines(
+    runtime.definition.fields,
+    runtime.getSnapshot().applied.filter,
+    runtime.kinds,
+    field => withholds(field) || withheldScope?.has(field.name) === true,
+  ).map(line => say(line, resolver));
+  const scopeFilters = scopeLines(runtime, withheldScope).map(line =>
+    say(line, resolver),
+  );
+  return { filters, scopeFilters };
 }
 
 export function titleOf(

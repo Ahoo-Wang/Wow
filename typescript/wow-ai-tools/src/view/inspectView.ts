@@ -42,7 +42,10 @@ import {
 } from './inspectAnalysis.js';
 import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
+import { projectedSurfaceTitle } from './projectedView.js';
 import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
+import { safeViewTitle } from './withheldConditions.js';
+import { withheldOnPanel } from './withheldBoard.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -141,7 +144,7 @@ function buildInspectBase(
     kind: surface.binding.kind,
     definitionId: surface.binding.runtime.definition.id,
     title: resolveText(
-      surface.binding.title ?? surface.binding.runtime.getSnapshot().title,
+      surface.binding.title ?? projectedSurfaceTitle(surface.binding),
       resolver,
     ),
     surfaceRole: surface.binding.surfaceRole,
@@ -172,7 +175,10 @@ function buildInspectBase(
       kind: entry.binding.kind,
       runtimeId: runtime.id,
       definitionId: runtime.definition.id,
-      title: resolveText(entry.binding.title ?? runtimeState.title, resolver),
+      title: resolveText(
+        entry.binding.title ?? projectedSurfaceTitle(entry.binding),
+        resolver,
+      ),
       surfaceRole: entry.binding.surfaceRole,
       instanceId: currentInstanceId,
       dirty: runtimeState.dirty,
@@ -410,12 +416,19 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         return finalizeInspectOutput(raw, maxBytes);
       }
 
+      const board = entry.binding;
       const inspectPanelRuntime = (
         id: string,
         childRuntime: ViewRuntime<DataViewConfig>,
         panelRows: number,
       ): ToolJsonObject => {
         const childState = childRuntime.getSnapshot();
+        const withheldScope = withheldOnPanel(
+          board.runtime,
+          board.engine,
+          id,
+          childRuntime.scopeFilter,
+        );
         const childBase: ViewInspectBase = {
           ok: true,
           targets: [],
@@ -424,7 +437,10 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
             kind: childRuntime.kind,
             runtimeId: childRuntime.id,
             definitionId: childRuntime.definition.id,
-            title: resolveText(childState.title, resolver),
+            title: resolveText(
+              safeViewTitle(childRuntime, board.engine),
+              resolver,
+            ),
             surfaceRole: entry.binding.surfaceRole,
             instanceId: childState.saved?.id ?? null,
             dirty: childState.dirty,
@@ -439,6 +455,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
                 include,
                 rowLimit: panelRows,
                 resolver,
+                withheldScope,
               }) as unknown as ToolJsonObject)
             : (buildAnalysisInspect({
                 base: childBase,
@@ -446,6 +463,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
                 include,
                 rowLimit: panelRows,
                 resolver,
+                withheldScope,
               }) as unknown as ToolJsonObject);
         const withoutTargets = { ...raw };
         delete withoutTargets.targets;

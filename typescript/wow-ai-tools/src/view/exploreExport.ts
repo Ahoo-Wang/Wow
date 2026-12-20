@@ -12,18 +12,9 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import {
-  AggregationGroupTypes,
-  AggregationMetricTypes,
-  DerivedExpressionTypes,
-} from './wire.js';
-import {
-  expressionFieldsOf,
-  groupFieldsOf,
-} from '@ahoo-wang/wow-view-engine/spi';
+import { AggregationGroupTypes, AggregationMetricTypes } from './wire.js';
+import { groupFieldsOf } from '@ahoo-wang/wow-view-engine/spi';
 import type {
-  AnalysisDerivedExpression,
-  AnalysisMetric,
   AnalysisViewConfig,
   DataViewConfig,
   FieldDefinition,
@@ -51,7 +42,13 @@ import {
   titleOf,
   type BuiltExport,
 } from './exportFile.js';
-import { collectDefinitionFields } from './resolveLabels.js';
+import {
+  collectDefinitionFields,
+  collectDerivedMetricRefs,
+  metricSourceFields,
+} from './definitionFields.js';
+import { withheldOnPanel } from './withheldBoard.js';
+import { maskMetricLabel, withheldSafeError } from './withheldConditions.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -100,34 +97,6 @@ function formatCellValue(
   if (typeof value === 'string') return resolveText(value, resolver);
   if (typeof value === 'number') return String(value);
   return JSON.stringify(value);
-}
-
-function collectDerivedMetricRefs(
-  expression: AnalysisDerivedExpression,
-  out: string[],
-): void {
-  if ('metric' in expression && typeof expression.metric === 'string') {
-    out.push(expression.metric);
-    return;
-  }
-  if (expression.type === DerivedExpressionTypes.BINARY) {
-    collectDerivedMetricRefs(expression.left, out);
-    collectDerivedMetricRefs(expression.right, out);
-  }
-}
-
-function metricSourceFields(metric: AnalysisMetric): readonly string[] {
-  const fields: string[] = [];
-  if ('field' in metric) fields.push(metric.field);
-  if ('orderBy' in metric && typeof metric.orderBy === 'string')
-    fields.push(metric.orderBy);
-  if (
-    metric.type !== AggregationMetricTypes.DERIVED &&
-    'expression' in metric
-  ) {
-    fields.push(...expressionFieldsOf(metric.expression));
-  }
-  return fields;
 }
 
 /**
@@ -362,7 +331,15 @@ export async function buildCsvExport(
         .filter(row => selectedSet.has(row.key))
         .map(row => row.data);
     } else {
-      const exported = await recordRuntime.exportRows({ signal });
+      const read = await withheldSafeError(
+        () => recordRuntime.exportRows({ signal }),
+        panelId === undefined
+          ? { view: recordRuntime }
+          : { boardOf: entry.binding.engine },
+        signal,
+      );
+      if ('error' in read) return read.error;
+      const exported = read.value;
       rows = exported.rows;
       truncated = exported.capped;
     }
@@ -393,7 +370,18 @@ export async function buildCsvExport(
       scope,
       maxExportRows: recordRuntime.limits.maxExportRows,
       title: titleOf(entry, recordRuntime, panelId, resolver),
-      ...filterLines(recordRuntime, resolver),
+      ...filterLines(
+        recordRuntime,
+        resolver,
+        entry.binding.kind === 'dashboard' && panelId
+          ? withheldOnPanel(
+              entry.binding.runtime,
+              entry.binding.engine,
+              panelId,
+              recordRuntime.scopeFilter,
+            )
+          : undefined,
+      ),
       filename: exportFilename(
         exportArg?.filename,
         recordRuntime.definition.id,
@@ -421,7 +409,7 @@ export async function buildCsvExport(
   }
   const columns: readonly ExportCsvColumn[] = view.columns.map(col => ({
     field: col.alias,
-    label: resolveText(col.label, resolver),
+    label: resolveText(maskMetricLabel(col.label), resolver),
   }));
   const def = analysisRuntime.definition;
   const appliedScope = def.analysis
@@ -448,7 +436,18 @@ export async function buildCsvExport(
   return {
     kind: 'analysis',
     title: titleOf(entry, analysisRuntime, panelId, resolver),
-    ...filterLines(analysisRuntime, resolver),
+    ...filterLines(
+      analysisRuntime,
+      resolver,
+      entry.binding.kind === 'dashboard' && panelId
+        ? withheldOnPanel(
+            entry.binding.runtime,
+            entry.binding.engine,
+            panelId,
+            analysisRuntime.scopeFilter,
+          )
+        : undefined,
+    ),
     filename: exportFilename(
       exportArg?.filename,
       analysisRuntime.definition.id,

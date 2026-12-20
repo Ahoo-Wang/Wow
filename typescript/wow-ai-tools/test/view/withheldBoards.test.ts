@@ -1,0 +1,281 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+  emptyDashboardConfig,
+  type DashboardRuntime,
+} from '@ahoo-wang/wow-view-engine';
+import type { ToolJsonObject } from '../../src/core/contract.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+  projectForAssistant,
+} from '../../src/view/index.js';
+import { createWithheldEngine, toolCtx } from './withheldFixture.js';
+
+async function openWiredBoard() {
+  const ctx = createWithheldEngine();
+  const { engine, ordersDef, billingDef } = ctx;
+  const savedBoard = await ctx.store.create(
+    {
+      definitionId: 'exec-board',
+      title: 'Exec Board',
+      scope: 'personal',
+      config: {
+        ...emptyDashboardConfig(),
+        fields: [
+          { name: 'secretFilter', label: 'Secret', kind: 'string' },
+          { name: 'regionFilter', label: 'Region', kind: 'string' },
+        ],
+        panels: [
+          {
+            id: 'p-secret',
+            kind: 'view',
+            instanceId: `system:${ordersDef.id}:all`,
+            title: 'Orders Panel',
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+            bindings: [
+              { dashboardField: 'secretFilter', panelField: 'ssn' },
+              { dashboardField: 'regionFilter', panelField: 'region' },
+            ],
+          },
+          {
+            id: 'p-billing',
+            kind: 'view',
+            instanceId: `system:${billingDef.id}:all`,
+            title: 'Billing Panel',
+            layout: { x: 6, y: 0, w: 6, h: 4 },
+            bindings: [
+              { dashboardField: 'secretFilter', panelField: 'ssn' },
+              { dashboardField: 'regionFilter', panelField: 'region' },
+            ],
+          },
+        ],
+      },
+    },
+    { requestId: 'req-board' },
+  );
+  const runtime = (await engine.open(savedBoard.id)) as DashboardRuntime;
+  await runtime.ready();
+  runtime.setFilterValue('secretFilter', ['ssn-vip']);
+  runtime.setFilterValue('regionFilter', ['north']);
+  return { ...ctx, runtime };
+}
+
+describe('withheld dashboard filters, panel hand-over, and wire-losing edit refusals', () => {
+  it('masks withheld dashboard filter values, refuses [REDACTED] writes, and masks panel scope', async () => {
+    const { engine, runtime } = await openWiredBoard();
+    const binding = {
+      kind: 'dashboard' as const,
+      targetId: 'board-1',
+      surfaceRole: 'workbench' as const,
+      engine,
+      runtime,
+      openPanelInWorkbench: vi.fn().mockResolvedValue(true),
+    };
+
+    // Canonical projection masks secretFilter while leaving regionFilter visible
+    const projected = projectForAssistant(binding);
+    expect(projected.kind).toBe('dashboard');
+    if (projected.kind !== 'dashboard') throw new Error('expected dashboard');
+    expect(projected.filterValues.secretFilter).toBe('[REDACTED]');
+    expect(projected.filterValues.regionFilter).toEqual(['north']);
+
+    const registry = createViewToolRegistry({ engine });
+    registry.registerSurface(binding);
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+      allowDashboardDraftEdit: true,
+    });
+    const inspect = tools.find(tool => tool.name === 'view_inspect')!;
+    const dashCtrl = tools.find(tool => tool.name === 'dashboard_control')!;
+
+    // view_inspect masks withheld filter value and omits options
+    const overview = (await inspect.execute(
+      { targetId: 'board-1' },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(overview.ok).toBe(true);
+    const filters = overview.filters as ToolJsonObject[];
+    const secretEntry = filters.find(f => f.name === 'secretFilter')!;
+    const regionEntry = filters.find(f => f.name === 'regionFilter')!;
+    expect(secretEntry.value).toBe('[REDACTED]');
+    expect(typeof secretEntry.withheld).toBe('string');
+    expect(secretEntry.options).toBeUndefined();
+    expect(regionEntry.value).toEqual(['north']);
+
+    // set_filter refuses [REDACTED] on withheld filter
+    const maskedWrite = (await dashCtrl.execute(
+      {
+        targetId: 'board-1',
+        action: 'set_filter',
+        filterName: 'secretFilter',
+        filterValue: ['[REDACTED]'],
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(maskedWrite.ok).toBe(false);
+    expect(maskedWrite.code).toBe('invalid_arguments');
+
+    // set_filter with a real value masks the echoed value and adds a note
+    const realWrite = (await dashCtrl.execute(
+      {
+        targetId: 'board-1',
+        action: 'set_filter',
+        filterName: 'secretFilter',
+        filterValue: ['ssn-std'],
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(realWrite.ok).toBe(true);
+    expect(realWrite.value).toBe('[REDACTED]');
+    expect(typeof realWrite.note).toBe('string');
+
+    // open_panel refuses p-billing because opening it would show secretFilter's value on a non-withheld field
+    const openRefused = (await dashCtrl.execute(
+      {
+        targetId: 'board-1',
+        action: 'open_panel',
+        panelId: 'p-billing',
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(openRefused.ok).toBe(false);
+    expect(openRefused.code).toBe('forbidden');
+    expect(binding.openPanelInWorkbench).not.toHaveBeenCalled();
+
+    // open_panel allows p-secret because ssn is still withheld in secret-orders
+    const openAllowed = (await dashCtrl.execute(
+      {
+        targetId: 'board-1',
+        action: 'open_panel',
+        panelId: 'p-secret',
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(openAllowed.ok).toBe(true);
+  });
+
+  it('refuses draft edits that detach the last withheld wire while a filter holds a value, and allows after clearing', async () => {
+    const { engine, runtime } = await openWiredBoard();
+    const registry = createViewToolRegistry({ engine });
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'board-edit',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+      allowDashboardDraftEdit: true,
+    });
+    const dashCtrl = tools.find(tool => tool.name === 'dashboard_control')!;
+
+    // Removing the only panel with a withheld wire while secretFilter holds a value is refused
+    const removeRefused = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'remove_panel',
+        panelId: 'p-secret',
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(removeRefused.ok).toBe(false);
+    expect(removeRefused.code).toBe('forbidden');
+
+    // Unbinding the withheld wire while secretFilter holds a value is refused
+    const unbindRefused = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'manage_filter',
+        filterSpec: {
+          op: 'unbind',
+          name: 'secretFilter',
+          panelId: 'p-secret',
+        },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(unbindRefused.ok).toBe(false);
+    expect(unbindRefused.code).toBe('forbidden');
+
+    // Retyping the filter while it holds a value is refused
+    const retypeRefused = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'manage_filter',
+        filterSpec: {
+          op: 'retype',
+          name: 'secretFilter',
+          type: 'number',
+        },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(retypeRefused.ok).toBe(false);
+    expect(retypeRefused.code).toBe('forbidden');
+
+    // Passing [REDACTED] as defaultValue is refused
+    const maskedDefault = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'manage_filter',
+        filterSpec: {
+          op: 'update',
+          name: 'secretFilter',
+          defaultValue: ['[REDACTED]'],
+        },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(maskedDefault.ok).toBe(false);
+    expect(maskedDefault.code).toBe('invalid_arguments');
+
+    // Removing p-billing (non-withheld panel) IS allowed because p-secret still holds the withheld wire
+    const removeBilling = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'remove_panel',
+        panelId: 'p-billing',
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(removeBilling.ok).toBe(true);
+
+    // After clearing secretFilter, removing p-secret is allowed
+    const cleared = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'set_filter',
+        filterName: 'secretFilter',
+        filterValue: null,
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(cleared.ok).toBe(true);
+
+    const removeAfterClear = (await dashCtrl.execute(
+      {
+        targetId: 'board-edit',
+        action: 'remove_panel',
+        panelId: 'p-secret',
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(removeAfterClear.ok).toBe(true);
+  });
+});

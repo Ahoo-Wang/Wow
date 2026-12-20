@@ -40,6 +40,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { withheldSafeError } from './withheldConditions.js';
 
 const PAGE_CURSOR_PREFIX = '__fve_page__:';
 const MAX_AVAILABLE_DEFINITIONS = 20;
@@ -55,6 +56,8 @@ export interface DataFieldLookupTarget {
   readonly definition: DataViewDefinition;
   readonly engine: ViewEngine;
   readonly runtime?: ViewRuntime<DataViewConfig>;
+  /** Whether `runtime` is a dashboard panel running under board-supplied filters. */
+  readonly isOnBoard?: boolean;
   readonly words?: TextWords;
   readonly hostWords?: TextWords;
 }
@@ -365,8 +368,14 @@ export async function lookupFromDataField(
   }
 
   const candidateSource = runtime?.valueCandidates(fieldName) ?? null;
-  if (candidateSource) {
-    const found = await candidateSource.search(query, { signal });
+  if (runtime && candidateSource) {
+    const read = await withheldSafeError(
+      () => candidateSource.search(query, { signal }),
+      target.isOnBoard ? { boardOf: engine } : { view: runtime },
+      signal,
+    );
+    if ('error' in read) return read.error;
+    const found = read.value;
     return toToolJsonObject({
       ok: true,
       ...meta,

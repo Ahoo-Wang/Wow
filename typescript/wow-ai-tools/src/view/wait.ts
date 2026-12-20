@@ -20,6 +20,7 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { toolError } from './text.js';
+import { safeViewTitle } from './withheldConditions.js';
 
 /** Options controlling {@link waitForRuntimeQuery}. */
 export interface WaitForQueryOptions {
@@ -147,8 +148,11 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
 function describeSurfaceTarget(item: SurfaceRegistrationEntry) {
   const title =
     item.binding.title ??
-    item.binding.runtime.getSnapshot().saved?.title ??
-    item.binding.runtime.definition.title;
+    (item.binding.runtime.getSnapshot().saved === null
+      ? item.binding.runtime.definition.title
+      : item.binding.kind === 'dashboard'
+        ? item.binding.runtime.getSnapshot().title
+        : safeViewTitle(item.binding.runtime, item.binding.engine));
   return {
     targetId: item.targetId,
     kind: item.binding.kind,
