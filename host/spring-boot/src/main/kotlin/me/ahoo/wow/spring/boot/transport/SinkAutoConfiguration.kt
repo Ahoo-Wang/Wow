@@ -28,6 +28,7 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
@@ -186,11 +187,19 @@ class SinkAutoConfiguration {
                     ) { "No Sink of this node is of the type $type, so nothing reads $prefix." }
                     // A Sink that reads them through its `aggregates` map and declares none, as before #9806, is
                     // given every key there unchecked.
-                    if (provider.aggregateOptions.isEmpty() &&
-                        provider.options.any { it.isMap && it.key == AGGREGATES_OPTION }
-                    ) {
+                    val delivered = provider.options.any {
+                        it.isMap && it.key == AGGREGATES_OPTION && it.scope == ProviderOption.Scope.INSTANCE
+                    }
+                    if (provider.aggregateOptions.isEmpty() && delivered) {
                         return@forEach
                     }
+                    // Declared settings the host could not deliver would be dropped, as #9806's misspellings were.
+                    configCheck(
+                        provider.aggregateOptions.isEmpty() || delivered,
+                        prefix,
+                        null,
+                        "Declare the instance-scope map option `$AGGREGATES_OPTION` in the Sink's options.",
+                    ) { "The Sink $type declares settings of an aggregate type but no option the host gives them to." }
                     val declared = provider.aggregateOptions.associateBy { it.key }
                     settings.keys.sorted().forEach { key ->
                         val option = declared[key]
