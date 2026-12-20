@@ -80,9 +80,8 @@ internal class RouteQuery(private val statuses: ErrorStatuses) {
      * query routes' including cross-tenant reads; whether a route takes several tenants stays the route's to say.
      */
     fun scopeRefusal(request: ServerRequest): Problem? {
-        val lines = request.headers().header(WowHeaders.SCOPE)
-        if (lines.isEmpty()) return null
-        val combined = if (lines.size == 1) lines[0].trim() else lines.joinToString(", ") { it.trim() }
+        val combined = me.ahoo.wow.http.command.RequestHeaders.joinLines(request.headers().header(WowHeaders.SCOPE))
+            ?: return null
         return try {
             ScopeHeader.parseQuery(combined)
             null
