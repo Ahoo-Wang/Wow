@@ -18,6 +18,7 @@ import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
+import org.springframework.http.HttpMethod
 import org.springframework.web.reactive.function.server.HandlerFilterFunction
 import org.springframework.web.reactive.function.server.HandlerFunction
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -69,7 +70,8 @@ internal class PublicRequests(
 
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
         val response = refusal(request)?.let { Mono.just(it.toResponse()) } ?: next.handle(request)
-        return response.map(SecurityHeaders::wrap)
+        val read = request.method() == HttpMethod.GET || request.method() == HttpMethod.HEAD
+        return response.map(if (read) SecurityHeaders::wrapRead else SecurityHeaders::wrap)
     }
 
     /** The problem [request] is refused with, or null when it goes on to its route. */

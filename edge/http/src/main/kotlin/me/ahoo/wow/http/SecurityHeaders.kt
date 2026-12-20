@@ -60,18 +60,35 @@ internal object SecurityHeaders {
 
     /** Wraps [response] so [DEFAULTS] are present in both its [ServerResponse.headers] and the written exchange. */
     fun wrap(response: ServerResponse): ServerResponse =
-        if (response is SecurityHeadersResponse) response else SecurityHeadersResponse(response)
+        if (response is SecurityHeadersResponse) response else SecurityHeadersResponse(response, privateAnswer = false)
+
+    /**
+     * [wrap] of the answer of a read (`GET`, `HEAD`), which a cache may keep by a freshness of its own when no header
+     * says otherwise (RFC 9111, 4.2.2): one that sets no `Cache-Control` is its caller's, [EntityTags.CACHE_CONTROL].
+     */
+    fun wrapRead(response: ServerResponse): ServerResponse = SecurityHeadersResponse(response, privateAnswer = true)
+
+    /** [applyDefaults], and the `Cache-Control` of a [privateAnswer] that sets none. */
+    internal fun applyDefaults(headers: HttpHeaders, privateAnswer: Boolean) {
+        applyDefaults(headers)
+        if (privateAnswer && headers.getFirst(HttpHeaders.CACHE_CONTROL) == null) {
+            headers.set(HttpHeaders.CACHE_CONTROL, EntityTags.CACHE_CONTROL)
+        }
+    }
 }
 
-private class SecurityHeadersResponse(private val delegate: ServerResponse) : ServerResponse by delegate {
+private class SecurityHeadersResponse(
+    private val delegate: ServerResponse,
+    private val privateAnswer: Boolean,
+) : ServerResponse by delegate {
     override fun headers(): HttpHeaders = HttpHeaders().apply {
         addAll(delegate.headers())
-        SecurityHeaders.applyDefaults(this)
+        SecurityHeaders.applyDefaults(this, privateAnswer)
     }
 
     override fun writeTo(exchange: ServerWebExchange, context: ServerResponse.Context): Mono<Void> {
         exchange.response.beforeCommit {
-            SecurityHeaders.applyDefaults(exchange.response.headers)
+            SecurityHeaders.applyDefaults(exchange.response.headers, privateAnswer)
             Mono.empty()
         }
         return delegate.writeTo(exchange, context)

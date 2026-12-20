@@ -33,6 +33,7 @@ import me.ahoo.wow.http.command.CommandHandler
 import me.ahoo.wow.http.command.CommandTarget
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
+import me.ahoo.wow.http.ops.answering
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
@@ -198,7 +199,7 @@ fun wowRoutes(
             }
         }
         if (includeFallback) {
-            contextFallback(manifest, parameters)
+            contextFallback(manifest, parameters, statuses, authenticator)
         }
     }.filter(PublicRequests.of(statuses, options, parameters))
 }
@@ -207,24 +208,36 @@ fun wowRoutes(
  * The 404 fallback routes for every context in [manifest], filtered by [PublicRequests] with [RouteParameters.noRoute].
  * Mount at a lower priority than Spring WebFlux's `RequestMappingHandlerMapping` when calling [wowRoutes] with
  * `includeFallback = false`, so application `@RestController` routes under a context path match first while genuinely
- * unmatched paths still receive 404 `application/problem+json`.
+ * unmatched paths still receive 404 `application/problem+json`. As on every route, the caller is authenticated first,
+ * with [callerResolver]: a request without credentials is 401 whether the context has such a route or not, so which
+ * commands and queries a service has is told to an authenticated caller alone, as its documents are.
  */
 @InternalWowApi
 fun wowFallbackRoutes(
     manifest: Manifest,
+    callerResolver: CallerResolver,
     options: WowHttpOptions = WowHttpOptions(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val parameters = RouteParameters()
-    return wowRouter { contextFallback(manifest, parameters) }
+    val authenticator = Authenticator.public(callerResolver, statuses, options)
+    return wowRouter { contextFallback(manifest, parameters, statuses, authenticator) }
         .filter(PublicRequests.of(statuses, options, parameters))
 }
 
-private fun WowRouterDsl.contextFallback(manifest: Manifest, parameters: RouteParameters) {
+private fun WowRouterDsl.contextFallback(
+    manifest: Manifest,
+    parameters: RouteParameters,
+    statuses: ErrorStatuses,
+    authenticator: Authenticator,
+) {
     manifest.contexts.map { it.name }.distinct().forEach { context ->
         parameters.noRoute("/$context/**")
         path("/$context/**") { request ->
-            Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").toResponse()
+            statuses.answering {
+                authenticator.authenticate(request)
+                Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").toResponse()
+            }
         }
     }
 }

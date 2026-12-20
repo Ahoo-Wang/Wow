@@ -101,10 +101,13 @@ class SecurityHeadersTest {
 
     @Test
     fun `fallback routes and global error handler should emit default security headers`() {
-        val fallback = WebTestClient.bindToRouterFunction(wowFallbackRoutes(cartManifest())).build()
-        val missed = fallback.get().uri("/shop/missing").answer()
+        val fallback = WebTestClient.bindToRouterFunction(wowFallbackRoutes(cartManifest(), headerCallers)).build()
+        val missed = fallback.get().uri("/shop/missing").header("X-User", "alice").answer()
         missed.status.assert().isEqualTo(404)
         missed.headers.assertDefaultSecurityHeaders()
+        missed.headers.getFirst("Cache-Control").assert().isEqualTo("private, no-cache")
+        // Which routes a context has is an authenticated caller's to ask, as the documents that list them.
+        fallback.get().uri("/shop/missing").answer().status.assert().isEqualTo(401)
 
         val appRoutes = coRouter {
             GET("/app/boom") { throw IllegalStateException("internal failure") }

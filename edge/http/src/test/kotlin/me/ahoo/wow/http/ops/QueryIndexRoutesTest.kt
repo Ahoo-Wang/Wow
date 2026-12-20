@@ -56,9 +56,12 @@ class QueryIndexRoutesTest {
         body: String? = """{"aggregate":"shop.cart"}""",
         user: String? = "alice",
         extra: Map<String, String> = emptyMap(),
+        /** Whether the caller acts across tenants: the indexes are every tenant's. */
+        admin: Boolean = true,
     ): Answer =
         post().uri("${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}").headers { headers ->
             user?.let { headers.set("X-User", it) }
+            if (admin) headers.set("X-Admin", "true")
             headers.set("Content-Type", "application/json")
             extra.forEach(headers::set)
         }.let { spec -> if (body == null) spec else spec.bodyValue(body.toByteArray()) }.answer()
@@ -78,6 +81,26 @@ class QueryIndexRoutesTest {
         action.ref.type.assert().isEqualTo(cart)
         action.ref.tenantId.assert().isEqualTo(TENANT)
         action.ref.isAssigned.assert().isFalse()
+    }
+
+    /** As the subscriptions' route: the indexes of a type are every tenant's. */
+    @Test
+    fun `a caller confined to one tenant drops nothing, whatever the authorizer would say`() {
+        val confined = client().drop(admin = false)
+        confined.status.assert().isEqualTo(403)
+        confined.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        confined.body!!["detail"].asString().assert().contains("confined to tenant $TENANT")
+        actions.assert().isEmpty()
+        asked.assert().isEmpty()
+    }
+
+    /** What is wrong with the JSON, as the query routes say it, and not which class of the server's read it. */
+    @Test
+    fun `a body that is not JSON is told so without a class name`() {
+        val refused = client().drop("{")
+        refused.status.assert().isEqualTo(400)
+        refused.body!!["detail"].asString().assert().startsWith("The body is not JSON: ")
+            .doesNotContain("Exception").doesNotContain("jackson")
     }
 
     @Test

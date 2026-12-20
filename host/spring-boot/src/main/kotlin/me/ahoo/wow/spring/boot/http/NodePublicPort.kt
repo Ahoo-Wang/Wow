@@ -308,9 +308,10 @@ internal class NodePublicPort {
     fun wowFallbackHandlerMapping(
         manifest: Manifest,
         options: WowHttpOptions,
+        callers: CallerResolver,
         codecConfigurer: ObjectProvider<ServerCodecConfigurer>,
     ): HandlerMapping {
-        val delegate = RouterFunctionMapping(wowFallbackRoutes(manifest, options)).apply {
+        val delegate = RouterFunctionMapping(wowFallbackRoutes(manifest, callers, options)).apply {
             setMessageReaders(codecConfigurer.getIfAvailable { ServerCodecConfigurer.create() }.readers)
         }
         return object : HandlerMapping, Ordered {

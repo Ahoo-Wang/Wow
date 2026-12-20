@@ -31,12 +31,12 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.kernel.CommandType
-import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
@@ -84,7 +84,9 @@ sealed interface QueryIndexDrop {
  * Like the parked entries' routes ([parkedRoutes]), it authenticates the caller with [callerResolver] (401 otherwise)
  * and has [authorizer] authorize the action as the system action [QueryIndexes.DROP_UNPLANNED] on the aggregate type
  * (a [CommandAction] of no instance, in the caller's tenant and scope), an operational one: without an [authorizer]
- * that decides operational commands it is refused, 403 `wow.auth.forbidden`, never allowed by default. It reads no
+ * that decides operational commands it is refused, 403 `wow.auth.forbidden`, never allowed by default. The indexes are
+ * every tenant's: a caller confined to one tenant ([TenantPolicy.confinedTo]) is refused before the [authorizer] is
+ * asked, 403 `wow.auth.forbidden`, as by the subscriptions' route. It reads no
  * query parameter or `Wow-Scope`. The host registers it only where the stores drop what they manage, under `auto`.
  */
 @InternalWowApi
@@ -127,8 +129,17 @@ private class QueryIndexHandler(
         throw refusal(type, drop as QueryIndexDrop.Unsettled?)
     }
 
-    /** Refuses the drop of [type] unless [authorizer] allows it to [caller]. */
+    /** Refuses the drop of [type] to a [caller] confined to a tenant, and unless [authorizer] allows it. */
     private suspend fun authorize(caller: Caller, type: AggregateType) {
+        TenantPolicy.confinedTo(caller)?.let { tenant ->
+            throw ProblemException(
+                statuses.problemOf(
+                    FrameworkCodes.AUTH_FORBIDDEN,
+                    "The query indexes of $type are every tenant's: a caller confined to tenant $tenant may not drop them.",
+                    type.context,
+                ),
+            )
+        }
         val authorization = authorizer.authorize(caller, actionOf(caller, type))
         if (authorization is Authorization.Denied) {
             throw ProblemException(statuses.problemOf(authorization.code, authorization.message, type.context))
@@ -173,7 +184,7 @@ private class QueryIndexHandler(
         val node = try {
             HttpJson.failures.requestReader.readTree(bytes)
         } catch (malformed: JacksonException) {
-            throw badRequest("The body is not JSON: ${FailureReasons.DEFAULT.reasonOf(malformed)}")
+            throw badRequest("The body is not JSON: ${malformed.originalMessage}")
         }
         if (!node.isObject) {
             throw badRequest("The body is a JSON object.")
