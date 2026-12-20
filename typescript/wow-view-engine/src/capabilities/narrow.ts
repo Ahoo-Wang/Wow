@@ -102,6 +102,21 @@ function renamedDefinition(
     });
   if (definition.timeField !== undefined)
     next.timeField = name(definition.timeField);
+  if (definition.access)
+    next.access = {
+      ...definition.access,
+      ...(definition.access.maskedColumns
+        ? { maskedColumns: definition.access.maskedColumns.map(name) }
+        : {}),
+      ...(definition.access.joinMasks
+        ? {
+            joinMasks: definition.access.joinMasks.map(mask => ({
+              ...mask,
+              columns: mask.columns.map(name),
+            })),
+          }
+        : {}),
+    };
   return next;
 }
 

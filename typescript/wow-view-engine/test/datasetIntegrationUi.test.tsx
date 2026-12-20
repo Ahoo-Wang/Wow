@@ -181,6 +181,8 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
     const detail = app.bindings.find(
       binding => binding.definitionId === 'retail.sales',
     )?.detail;
+    // Left out as registered, whatever the definition an open view still has.
+    expect(detail !== undefined).toBe(sections > 0);
     expect(
       detail?.sections?.({
         row: { key: 'o*', data: { order_id: 'o*' } },
