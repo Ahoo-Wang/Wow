@@ -326,3 +326,93 @@ describe('a filter carried onto another dataset only ever widens', () => {
     expect(out.filter).toEqual({ op: 'and', children: [leaf('a')] });
   });
 });
+
+describe('a filter that cannot be read as written is refused, never cleared', () => {
+  it.each([
+    [
+      'an upper-case operands group',
+      {
+        op: 'NOR',
+        operands: [{ op: 'eq', field: 'status', value: 'CANCELLED' }],
+      },
+      'nor',
+    ],
+    [
+      'a logic operands group',
+      {
+        logic: 'nor',
+        operands: [{ op: 'eq', field: 'status', value: 'CANCELLED' }],
+      },
+      'nor',
+    ],
+    [
+      'a nested upper-case group',
+      { op: 'and', children: [{ op: 'NOR', children: [CANCELLED] }] },
+      'and',
+    ],
+  ])('keeps %s', async (_n, filter, op) => {
+    const { runtime, run } = await setup();
+    const out = await run(filter as ToolJsonObject);
+    expect(out.ok).toBe(true);
+    expect(runtime.getSnapshot().draft.filter.op).toBe(op);
+    expect(JSON.stringify(runtime.getSnapshot().draft.filter)).toContain(
+      'CANCELLED',
+    );
+  });
+
+  it.each([
+    [
+      'an unknown operand',
+      {
+        op: 'and',
+        operands: [{ op: 'not-a-thing', field: 'status', value: 'X' }],
+      },
+    ],
+    [
+      'an unreadable condition',
+      { conditions: [{ op: 'not-a-thing', field: 'status' }] },
+    ],
+    ['conditions that are no list', { conditions: { field: 'status' } }],
+    [
+      'conditions given two ways',
+      { conditions: [CANCELLED], children: [CANCELLED] },
+    ],
+    [
+      'a condition carrying nor',
+      { op: 'nor', field: 'status', operator: 'eq', value: 'CANCELLED' },
+    ],
+  ])('refuses %s, and changes nothing', async (_n, filter) => {
+    const { runtime, run } = await setup();
+    const before = runtime.getSnapshot().draft.filter;
+    const out = await run(filter as ToolJsonObject);
+    expect(out.code).toBe('invalid_arguments');
+    expect(runtime.getSnapshot().draft.filter).toEqual(before);
+  });
+
+  it('reads an in written with value as its list', () => {
+    expect(
+      normalizeFilterInput(
+        { op: 'in', field: 'status', value: ['PAID', 'NEW'] },
+        ordersDefinition().fields,
+      ),
+    ).toMatchObject({
+      children: [{ field: 'status', operator: 'in', value: ['PAID', 'NEW'] }],
+    });
+  });
+
+  it('moves an instant on a day-grain date field by its day', () => {
+    const fields: readonly FieldDefinition[] = [
+      { name: 'day', label: 'Day', kind: 'date' },
+    ];
+    expect(
+      normalizeFilterInput(
+        { op: 'lt', field: 'day', value: '2026-01-31T00:00:00Z' },
+        fields,
+      ),
+    ).toMatchObject({
+      children: [
+        { operator: 'lte', value: { type: 'absolute', from: '2026-01-30' } },
+      ],
+    });
+  });
+});

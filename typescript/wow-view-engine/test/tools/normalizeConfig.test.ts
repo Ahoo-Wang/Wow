@@ -681,9 +681,10 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
         value: { type: 'relative', amount: 30, unit: 'day', direction: 'past' },
       },
     ]);
+    // A condition that cannot be read is said so (null), never dropped.
     expect(
       normalizeQueryCondition({ op: 'unsupported-op', field: 'x' }, FIELDS),
-    ).toEqual([]);
-    expect(normalizeQueryCondition({ invalid: true }, FIELDS)).toEqual([]);
+    ).toBeNull();
+    expect(normalizeQueryCondition({ invalid: true }, FIELDS)).toBeNull();
   });
 });

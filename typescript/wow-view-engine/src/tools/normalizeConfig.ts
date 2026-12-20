@@ -41,12 +41,13 @@ import {
   momentMetrics,
 } from '../analysis/index.js';
 import { defaultRecordConfig } from '../record/index.js';
+import { normalizeFilterInput } from './normalizeFilter.js';
 import {
   groupOperatorOf,
-  normalizeFilterInput,
+  lowerGroupOps,
+  readFilterNodes,
   unknownGroupOp,
-  normalizeQueryCondition,
-} from './normalizeFilter.js';
+} from './filterShape.js';
 import { isRecordObject, normalizeSortDirection } from './text.js';
 
 const LOWER_BOUNDS: ReadonlySet<string> = new Set([
@@ -158,33 +159,16 @@ export function buildNextFilterWithWarnings(
     ? { op: FilterOperators.AND, children: [] }
     : current;
   if (!filterArg) return { filter: base, warnings: [] };
-  // A group keeps its operator; a leaf's `op` is its comparison (#9912).
-  const op = groupOperatorOf(filterArg);
+  // A group keeps its operator, at any depth and in any case, and a part
+  // that cannot be read refuses the filter (#9912).
+  const input = lowerGroupOps(filterArg) as Record<string, unknown>;
+  const op = groupOperatorOf(input);
   if (!op)
-    return { filter: base, warnings: [], refused: unknownGroupOp(filterArg) };
-
-  let nodes: FilterNode[];
-  if (Array.isArray(filterArg.conditions)) {
-    nodes = filterArg.conditions
-      .filter(isRecordObject)
-      .flatMap(item => normalizeQueryCondition(item, fields));
-  } else if (
-    filterArg.conditions === undefined &&
-    typeof filterArg.field === 'string' &&
-    typeof filterArg.operator === 'string'
-  ) {
-    nodes = normalizeQueryCondition(filterArg, fields);
-  } else if (
-    filterArg.conditions === undefined &&
-    (Array.isArray(filterArg.children) ||
-      Array.isArray(filterArg.operands) ||
-      typeof filterArg.field === 'string')
-  ) {
-    const normalized = normalizeFilterInput(filterArg, fields);
-    nodes = isFilterGroup(normalized) ? normalized.children : [];
-  } else {
-    nodes = [];
-  }
+    return { filter: base, warnings: [], refused: unknownGroupOp(input) };
+  const read = readFilterNodes(input, fields);
+  if (typeof read === 'string')
+    return { filter: base, warnings: [], refused: read };
+  const nodes: FilterNode[] = read;
 
   if (filterArg.mode === 'merge') {
     if (base.children.length === 0) {

@@ -32,9 +32,9 @@ import {
   coerceDateBound,
   coerceDateTimeValue,
   isDateField,
-  strictDateBound,
   toReferenceValue,
 } from './normalizeDateValue.js';
+import { strictDateBound } from './strictDateBound.js';
 import { isRecordObject } from './text.js';
 
 const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
@@ -46,29 +46,6 @@ const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
   [FilterOperators.OWNER_ID]: 'ownerId',
   [FilterOperators.SPACE_ID]: 'spaceId',
 };
-
-/**
- * The operator of a filter group given as input, as Wow spells it, in any
- * case: `and` where none is given or the input is a leaf (whose `op` is its
- * comparison), `undefined` for one that is not and, or, nor.
- */
-export function groupOperatorOf(
-  input: Readonly<Record<string, unknown>>,
-): FilterGroupOperator | undefined {
-  if (typeof input.field === 'string') return FilterOperators.AND;
-  const raw = input.op ?? input.logic;
-  if (raw === undefined) return FilterOperators.AND;
-  if (typeof raw !== 'string') return undefined;
-  const op = raw.toLowerCase();
-  return isLogicalOp(op) ? op : undefined;
-}
-
-/** Why a filter group's operator is refused. */
-export function unknownGroupOp(
-  input: Readonly<Record<string, unknown>>,
-): string {
-  return `Filter group operator "${String(input.op ?? input.logic)}" is not one of and, or, nor.`;
-}
 
 function isLogicalOp(op: unknown): op is FilterGroupOperator {
   return (
@@ -254,7 +231,7 @@ function convertFieldExpression(
     op === FilterOperators.NOT_IN ||
     op === FilterOperators.CONTAINS_ALL
   ) {
-    const rawValues = expr.values;
+    const rawValues = expr.values ?? expr.value;
     const refVal =
       field?.kind === 'reference' ? toReferenceValue(rawValues) : null;
     return [makeLeaf(fieldName, op, refVal ?? rawValues ?? [])];
@@ -275,7 +252,7 @@ function convertFieldExpression(
           : FilterOperators.LTE;
       // A date field compares by on-or-before and on-or-after only: a
       // strict bound keeps its meaning by the adjacent one (#9913).
-      const value = strictDateBound(op, expr.value);
+      const value = strictDateBound(op, expr.value, field.kind === 'date');
       if (value === undefined) return null;
       return [
         makeLeaf(
@@ -467,7 +444,7 @@ export function normalizeFilterInput(
 export function normalizeQueryCondition(
   item: Record<string, unknown>,
   fields: readonly FieldDefinition[],
-): FilterNode[] {
+): FilterNode[] | null {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
   if (typeof item.field === 'string' && typeof item.operator === 'string') {
     const fieldName = item.field;
@@ -528,11 +505,10 @@ export function normalizeQueryCondition(
   }
   if (isFilterGroup(item) || isLogicalGroupLike(item)) {
     const normalized = normalizeFilterInput(item, fields);
-    return isFilterGroup(normalized) ? [normalized] : [];
+    return isFilterGroup(normalized) ? [normalized] : null;
   }
   if (typeof item.op === 'string') {
-    const converted = convertExpressionNodes(item, fieldsByName);
-    if (converted !== null) return converted;
+    return convertExpressionNodes(item, fieldsByName);
   }
-  return [];
+  return null;
 }
