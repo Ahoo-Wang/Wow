@@ -17,6 +17,7 @@ import type { ViewEngine } from '../runtime/index.js';
 import { sameCaller } from '../runtime/ledgerFeed.js';
 import type { WriteHandle } from '../runtime/write.js';
 import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
+import { copyWithheld } from './lookupModes.js';
 import { shownTitle } from './shownConditions.js';
 import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
 
@@ -162,7 +163,7 @@ export function firstSaveTitle(
 ): string | undefined {
   if (entry.binding.kind === 'dashboard') return undefined;
   const { runtime } = entry.binding;
-  const title = shownTitle(runtime);
+  const title = shownTitle(runtime, entry.binding.engine);
   return title === runtime.getSnapshot().title ? undefined : title;
 }
 
@@ -188,7 +189,10 @@ async function executeSaveAndCopyActions(
       ok: true,
       action,
       instanceId: saved.id,
-      title: saved.title,
+      title:
+        entry.binding.kind === 'dashboard'
+          ? saved.title
+          : shownTitle(entry.binding.runtime, engine),
       scope: saved.scope,
       revision: saved.revision,
     });
@@ -215,6 +219,8 @@ async function executeSaveAndCopyActions(
       title,
       scope,
     });
+    if (entry.binding.kind === 'dashboard')
+      copyWithheld(engine, entry.binding.runtime, saved.id);
     return toToolJsonObject({
       ok: true,
       action,
@@ -288,6 +294,7 @@ async function executeSaveAndCopyActions(
         title: copyTitle,
         scope,
       });
+      if (opened.kind === 'dashboard') copyWithheld(engine, opened, saved.id);
       return toToolJsonObject({
         ok: true,
         action,
@@ -358,6 +365,7 @@ export async function executeManageAction(
       );
     }
     const saved = await engine.publishAsSystem(instanceId);
+    copyWithheld(engine, instanceId, saved.id);
     return toToolJsonObject({
       ok: true,
       action,

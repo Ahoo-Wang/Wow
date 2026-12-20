@@ -208,6 +208,7 @@ describe('inspectAnalysis alias redaction & topAllowed (#9663 #3, #9664 #4a)', (
       kinds: new Map(),
       scopeFilter: undefined,
       unavailable: () => [],
+      subscribe: () => () => {},
       getSnapshot: () => ({
         draft: appliedConfig,
         applied: appliedConfig,

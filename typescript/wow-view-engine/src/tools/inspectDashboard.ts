@@ -29,10 +29,15 @@ import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
-import { resolveDashboardFilterLookupModes } from './lookupModes.js';
+import {
+  hiddenFilterReason,
+  resolveDashboardFilterLookupModes,
+  withheldFilterReason,
+} from './lookupModes.js';
 import {
   conditionLines,
   shownFilterValues,
+  shownTitle,
   withheldOnBoard,
 } from './shownConditions.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
@@ -356,7 +361,12 @@ export function buildDashboardInspect({
     const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
     // A withheld filter lists none of its wired fields' values, the options
     // they declare included, and the value in force is masked.
-    const withheld = withholds(runtimeField);
+    const withheld = withheldFilterReason(
+      runtimeField,
+      runtime,
+      binding.engine,
+    );
+    const hidden = hiddenFilterReason(runtimeField, runtime, binding.engine);
     const options = withheld
       ? undefined
       : (field.options ?? runtime.wiredOptions(field.name) ?? undefined);
@@ -370,6 +380,7 @@ export function buildDashboardInspect({
       label: field.label,
       type,
       value: values[field.name] ?? null,
+      ...(hidden === null ? {} : { withheld: hidden }),
       required: field.required === true,
       multiple: field.multiple === true,
       lockedByHost: runtime.holdsFilter?.(field.name) === true,
@@ -443,7 +454,11 @@ export function buildDashboardInspect({
         return toToolJsonObject({
           id: panel.id,
           kind: 'view',
-          title: panel.title ?? childSnap?.title ?? panel.id,
+          title:
+            panel.title ??
+            (panelState.runtime
+              ? shownTitle(panelState.runtime, binding.engine)
+              : panel.id),
           tabId: panelState.tab,
           layout: {
             x: panel.layout.x,

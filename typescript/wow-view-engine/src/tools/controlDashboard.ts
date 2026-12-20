@@ -43,6 +43,7 @@ import {
 import { holdsShownMask, maskedDefaultRefusal } from './shownMask.js';
 import {
   hidesFilter,
+  lastWireRefusal,
   maskedPressRefusal,
   openedPanelRefusal,
 } from './withheldOnBoard.js';
@@ -476,6 +477,8 @@ export function createDashboardControlTool(
           hidesFilter(name, binding.runtime, binding.engine),
         );
         if (masked) return masked;
+        const last = lastWireRefusal(binding, action, args);
+        if (last) return last;
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,
           deps.registry.getHostContext().textWords,

@@ -88,7 +88,7 @@ describe.each(WITHHELD)('a condition on a field %s', (_how, definition) => {
     expect((seen.target as ToolJsonObject).title).toBe(definition.title);
   });
 
-  it('holds no value to mask where it asks for none, and leaves the name of a view it does not narrow', async () => {
+  it('holds no value to mask where it asks for none', async () => {
     const { call } = open(
       {
         op: 'and',
@@ -101,7 +101,8 @@ describe.each(WITHHELD)('a condition on a field %s', (_how, definition) => {
     expect(
       (seen.query as { appliedFilterSummary: string[] }).appliedFilterSummary,
     ).toEqual([expect.not.stringContaining(REDACTED_VALUE)]);
-    expect((seen.target as ToolJsonObject).title).toBe('Without a contact');
+    // Nothing says what a name no tool gave is made of: the definition's.
+    expect((seen.target as ToolJsonObject).title).toBe(definition.title);
   });
 
   it('is masked in an analysis: its filter and a metric’s own', async () => {

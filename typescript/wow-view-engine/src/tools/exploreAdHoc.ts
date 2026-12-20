@@ -154,7 +154,7 @@ export async function handleOpenAdHoc(
     typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
       ? adHoc.title.trim()
       : `${def.title} (Ad-hoc)`;
-  titledByTool(config, title);
+  titledByTool(engine, title);
   const basePayload = {
     ok: true,
     action: 'open_ad_hoc',

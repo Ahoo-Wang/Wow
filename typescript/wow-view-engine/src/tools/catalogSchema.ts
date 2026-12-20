@@ -22,6 +22,7 @@ import { operatorsOf } from '../filter/index.js';
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewToolRegistry } from './types.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { shownExpression, withheldPaths } from './shownConditions.js';
 import {
   formatBoundedList,
   resolveText,
@@ -137,7 +138,7 @@ export function describeDataDefinition(
           elements: def.analysis.elements ?? [],
         }
       : null,
-    metrics: def.metrics ?? [],
+    metrics: shownExpression(def.metrics ?? [], withheldPaths(def)),
     access: def.access ?? null,
     fields: def.fields.map(field =>
       describeField(field, def, engine, words, hostWords),

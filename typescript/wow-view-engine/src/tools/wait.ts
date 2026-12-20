@@ -19,6 +19,7 @@ import type {
   SurfaceRegistrationEntry,
   ViewToolRegistry,
 } from './types.js';
+import { shownTitle } from './shownConditions.js';
 import { toolError } from './text.js';
 
 /** Options controlling {@link waitForRuntimeQuery}. */
@@ -147,8 +148,11 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
 function describeSurfaceTarget(item: SurfaceRegistrationEntry) {
   const title =
     item.binding.title ??
-    item.binding.runtime.getSnapshot().saved?.title ??
-    item.binding.runtime.definition.title;
+    (item.binding.runtime.getSnapshot().saved === null
+      ? item.binding.runtime.definition.title
+      : item.binding.kind === 'dashboard'
+        ? item.binding.runtime.getSnapshot().title
+        : shownTitle(item.binding.runtime, item.binding.engine));
   return {
     targetId: item.targetId,
     kind: item.binding.kind,

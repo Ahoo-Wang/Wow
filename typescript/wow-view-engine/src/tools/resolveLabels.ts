@@ -31,6 +31,7 @@ import {
 } from './lookupOptions.js';
 import { isSensitiveFieldDefinition, REDACTED_VALUE } from './redact.js';
 import { resolveText } from './text.js';
+import { collectDefinitionFields } from './definitionFields.js';
 
 /** Default maximum number of unique raw group keys resolved per group column. */
 export const DEFAULT_MAX_RESOLVED_KEYS_PER_GROUP = 50;
@@ -69,21 +70,6 @@ interface ResolvableGroupTarget {
   readonly alias: string;
   readonly fieldName: string;
   readonly fieldDef: FieldDefinition;
-}
-
-/** Recursively collects fields (including dot-qualified nested `elements` fields) into `out`. */
-export function collectDefinitionFields(
-  fields: readonly FieldDefinition[],
-  prefix: string,
-  out: Map<string, FieldDefinition>,
-): void {
-  for (const field of fields) {
-    const qualified = prefix === '' ? field.name : `${prefix}.${field.name}`;
-    out.set(qualified, { ...field, name: qualified });
-    if (field.elements) {
-      collectDefinitionFields(field.elements, qualified, out);
-    }
-  }
 }
 
 function canResolveField(

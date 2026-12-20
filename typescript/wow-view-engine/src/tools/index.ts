@@ -20,6 +20,7 @@ import { createDashboardControlTool } from './controlDashboard.js';
 import { createViewExploreTool } from './exploreView.js';
 import { createFormInspectTool } from './inspectForm.js';
 import { createViewInspectTool } from './inspectView.js';
+import { watchBoards } from './lookupModes.js';
 import { createFieldLookupValuesTool } from './lookupValues.js';
 import { createViewManageTool } from './manageView.js';
 import { createViewExportTool } from './exportView.js';
@@ -70,6 +71,7 @@ const RETURNS_DATA: ReadonlySet<string> = new Set([
 export function createViewEngineTools(
   options: CreateViewEngineToolsOptions,
 ): readonly WowTool[] {
+  watchBoards(options.registry);
   const profile: ToolProfile = options.profile ?? 'operator';
   const locale = resolveViewEngineToolLocale(
     options.locale,

@@ -35,6 +35,7 @@ import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
   conditionLines,
+  everWithheldAliases,
   scopeLines,
   shownHaving,
   shownMetrics,
@@ -208,7 +209,7 @@ export function buildAnalysisInspect({
     lockedScopeFilterSummary,
     groups: draft.groups,
     metrics: shownMetrics(draft.metrics, withholdsPath),
-    having: shownHaving(draft, withholdsPath),
+    having: shownHaving(draft, withholdsPath, everWithheldAliases(runtime)),
     top: draft.top ?? null,
     sort: draft.sort.map(item => ({
       alias: item.alias,

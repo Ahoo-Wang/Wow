@@ -84,6 +84,7 @@ export function withHeldParts(
   analysisArg: Members,
   current: AnalysisViewConfig,
   withholds: WithholdsPath,
+  kept: ReadonlySet<string>,
 ): Record<string, unknown> {
   const { metrics, having } = analysisArg;
   const heldIn = (entries: AnalysisViewConfig['metrics'][number][]) =>
@@ -113,13 +114,29 @@ export function withHeldParts(
       : {}),
     ...(having === undefined
       ? {}
-      : { having: restored(having, taking(heldHaving(current, withholds))) }),
+      : {
+          having: restored(
+            having,
+            taking(heldHaving(current, withholds, kept)),
+          ),
+        }),
   };
 }
 
 const namesOf = (held: readonly HeldCondition[]): string[] => [
   ...new Set(held.map(each => each.name)),
 ];
+
+/** The fields and metrics a call gives a condition of; not one it sends back. */
+function namedIn(given: unknown): ReadonlySet<string> {
+  if (Array.isArray(given)) return new Set(given.flatMap(e => [...namedIn(e)]));
+  if (!isRecordObject(given) || given.withheld === true) return new Set();
+  const { field, metric } = given;
+  return new Set([
+    ...[field, metric].filter(name => typeof name === 'string'),
+    ...namedIn(Object.values(given)),
+  ]);
+}
 
 /** The conditions of `some` that `others` does not hold, each counted once. */
 function beyond(
@@ -142,11 +159,28 @@ export function withheldChanges(
   before: DataViewConfig,
   after: DataViewConfig,
   withholds: WithholdsPath,
-  said: readonly string[],
+  {
+    said,
+    given,
+    kept,
+  }: {
+    readonly said: readonly string[];
+    /** The call's own arguments, for the conditions it names. */
+    readonly given: unknown;
+    readonly kept?: ReadonlySet<string>;
+  },
 ): { readonly note?: string; readonly warnings?: readonly string[] } {
-  const had = heldConditions(before, withholds);
-  const has = heldConditions(after, withholds);
-  const set = namesOf(beyond(has, had));
+  const had = heldConditions(before, withholds, kept);
+  const has = heldConditions(after, withholds, kept);
+  // Said of each the call names: said of those that changed alone, it would
+  // tell whether a value given is the one held.
+  const named = namedIn(given);
+  const set = [
+    ...new Set([
+      ...namesOf(has).filter(name => named.has(name)),
+      ...namesOf(beyond(has, had)),
+    ]),
+  ];
   // One given another value is replaced: it narrows the view all the same.
   const dropped = namesOf(beyond(had, has)).filter(name => !set.includes(name));
   const warnings =

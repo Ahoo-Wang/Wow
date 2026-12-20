@@ -132,7 +132,7 @@ export interface InspectViewDeps {
 function titleOfSurface(binding: SurfaceRegistrationEntry['binding']): string {
   return binding.kind === 'dashboard'
     ? binding.runtime.getSnapshot().title
-    : shownTitle(binding.runtime);
+    : shownTitle(binding.runtime, binding.engine);
 }
 
 function buildInspectBase(
@@ -437,7 +437,10 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
             kind: childRuntime.kind,
             runtimeId: childRuntime.id,
             definitionId: childRuntime.definition.id,
-            title: resolveText(childState.title, resolver),
+            title: resolveText(
+              shownTitle(childRuntime, board.engine),
+              resolver,
+            ),
             surfaceRole: entry.binding.surfaceRole,
             instanceId: childState.saved?.id ?? null,
             dirty: childState.dirty,

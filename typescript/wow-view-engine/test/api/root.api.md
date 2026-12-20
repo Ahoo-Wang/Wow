@@ -4106,7 +4106,6 @@ export interface ViewRuntime<C extends ViewConfig = ViewConfig> {
     readonly kinds: FieldKindRegistry;
     readonly labels: ReferenceLabelReader;
     readonly limits: RuntimeLimits;
-    readonly opened?: C;
     optionSource(remote: string): OptionSource | null;
     refresh(): void;
     readonly refusedScopeFilter: Issue[];

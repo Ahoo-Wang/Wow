@@ -15,11 +15,7 @@ import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import {
   AggregationGroupTypes,
   AggregationMetricTypes,
-  DerivedExpressionTypes,
-  expressionFieldsOf,
   groupFieldsOf,
-  type AnalysisDerivedExpression,
-  type AnalysisMetric,
   type AnalysisViewConfig,
   type DataViewConfig,
   type FieldDefinition,
@@ -47,7 +43,12 @@ import {
   titleOf,
   type BuiltExport,
 } from './exportFile.js';
-import { collectDefinitionFields } from './resolveLabels.js';
+import { guardedRead } from './guardedRead.js';
+import {
+  collectDefinitionFields,
+  collectDerivedMetricRefs,
+  metricSourceFields,
+} from './definitionFields.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -96,36 +97,6 @@ function formatCellValue(
   if (typeof value === 'string') return resolveText(value, resolver);
   if (typeof value === 'number') return String(value);
   return JSON.stringify(value);
-}
-
-/** The metrics a derived metric's expression names. */
-export function collectDerivedMetricRefs(
-  expression: AnalysisDerivedExpression,
-  out: string[],
-): void {
-  if ('metric' in expression && typeof expression.metric === 'string') {
-    out.push(expression.metric);
-    return;
-  }
-  if (expression.type === DerivedExpressionTypes.BINARY) {
-    collectDerivedMetricRefs(expression.left, out);
-    collectDerivedMetricRefs(expression.right, out);
-  }
-}
-
-/** The fields a metric reads its value from; none for a derived one. */
-export function metricSourceFields(metric: AnalysisMetric): readonly string[] {
-  const fields: string[] = [];
-  if ('field' in metric) fields.push(metric.field);
-  if ('orderBy' in metric && typeof metric.orderBy === 'string')
-    fields.push(metric.orderBy);
-  if (
-    metric.type !== AggregationMetricTypes.DERIVED &&
-    'expression' in metric
-  ) {
-    fields.push(...expressionFieldsOf(metric.expression));
-  }
-  return fields;
 }
 
 /**
@@ -360,7 +331,13 @@ export async function buildCsvExport(
         .filter(row => selectedSet.has(row.key))
         .map(row => row.data);
     } else {
-      const exported = await recordRuntime.exportRows({ signal });
+      const read = await guardedRead(
+        () => recordRuntime.exportRows({ signal }),
+        panelId === undefined ? recordRuntime : undefined,
+        signal,
+      );
+      if ('error' in read) return read.error;
+      const exported = read.value;
       rows = exported.rows;
       truncated = exported.capped;
     }

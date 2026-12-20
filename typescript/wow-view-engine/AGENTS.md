@@ -445,6 +445,7 @@ src/
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
     contentUrls.ts            — Where a URL a tool's caller writes may lead (on top of the board's `isSafeContentUrl`): a path inside the application or a `#fragment`, an http(s) URL only on an origin of `allowedContentOrigins` (`contentUrlRuleOf`, which throws for an entry that is no origin); a page click's template judged filled, as a router takes it, and empty where `fillUrl` would open that (what `.` or `..` in a value does, `fillUrl` judges at the press); a markdown note's links read in one place, `markdownLinks`, with the renderer's own parser (`mdast-util-from-markdown`), a markdown panel's only, a note holding a text key's marks refused (the panel says keys away before it parses), a backslash refused in a URL with a scheme since the renderer writes it as `%5C`; `inAppPathProblem` for `view_explore`'s `navigation.path`
+    definitionFields.ts       — The fields of a definition by path, of a metric and of a derived metric's expression
     compose.ts                — `composeWowTools` composition helper sharing `WowCatalogProvider` across view-engine and client tools with deterministic deduplication
     carriedScope.ts           — A scope a drill or an ad-hoc question carries onto another dataset, admitted there as a runtime admits one (`carriedScopeRefusal`, `admittedOn`), or the tool's `forbidden` refusal
     controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
@@ -459,6 +460,7 @@ src/
     exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
     filterInputShape.ts       — A model-written filter's shape at any depth: a group given two ways, naming a field, or with op and logic differing is refused (`filterShapeRefusal`); group operators lowered (`lowerGroupOps`)
     filterShape.ts            — A model-written filter's conditions read whole or refused (`readFilterNodes`, `groupOperatorOf`), and a condition with no value refused (`blankConditionRefusal`)
+    guardedRead.ts            — `guardedRead`: a source's message is not handed on where its query holds a withheld value, for it may repeat it
     heldConditions.ts         — What a `view_query` patch does to conditions whose values are not shown: one sent back marked withheld keeps its value, one set is said to be set, one dropped is named; the issues it is refused with
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
@@ -470,7 +472,7 @@ src/
     inspectTypes.ts           — Polymorphic `view_inspect` output contracts for record, analysis, and dashboard surfaces
     inspectView.ts            — Polymorphic `view_inspect` tool covering record, analysis, and dashboard surfaces with action disabled reasons
     lookupDashboard.ts        — Dashboard global filter option and value-candidate lookup helper delegated by `field_lookup_values`
-    lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters; what is withheld (`isWithheldIn`, `withheldFilterReason`: a board's filter by what it is or was wired to)
+    lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters; what is withheld (`isWithheldIn`), and of a board (`hiddenFilterReason`: a filter's value is shown only while every wire that says what it is can be read and none leads, or led, to a withheld field; `everWithheld`, `watchBoards`)
     lookupOptions.ts          — Shared remote OptionSource pagination, data-field lookup, and registered `DataViewDefinition` lookup helpers delegated by `field_lookup_values`
     lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, definition lookup, and form option search
     manageView.ts             — Fail-closed `view_manage` tool: policy checks, a confirmation that names the saved view acted on as it is stored, and an execute held to the effect it showed
@@ -504,7 +506,7 @@ src/
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
     wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
-    withheldOnBoard.ts        — What `dashboard_control` asks of a board's withheld filters: whether a value is answered, a press names a group, or a panel opened on its own would show one
+    withheldOnBoard.ts        — What `dashboard_control` asks of a board's withheld filters: whether a value is answered, a press names a group, a panel opened on its own would show one, or an edit takes off the last wire that says a stored value is withheld
   testing/                    — The `/testing` entry (D65): an in-memory `ViewSource` with Wow's query semantics, `admit` (host-integration.md 6), `resolveNavigation` (host-integration.md 4) and `actionHarness` (host-integration.md 6), for a host's tests — imports `model`, the `runtime/source` type, `runtime/admission`, `runtime/routes` and `runtime/actions`
     index.ts                  — Entry — `memorySource`, `matches`, `MemorySourceOptions`, each named
     actions.ts                — `actionHarness`: a host's declared actions read by the engine's own rules without a screen — where each is offered, a record's state and reason, a selection's split, what a press asks, the form, when a record flips, and `run` as the engine sends it

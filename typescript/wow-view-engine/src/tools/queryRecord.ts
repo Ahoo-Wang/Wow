@@ -346,6 +346,7 @@ export async function handleRecordQuery(
   const validFields = new Set(def.fields.map(field => field.name));
   const recordArg = isRecordObject(args.record) ? args.record : null;
   const withholds = withheldPaths(def);
+  const searched = { field: searchFieldOf(def.fields)?.name };
   const mask = shownMaskRefusal(withholds, args.filter);
   if (mask) return mask;
 
@@ -536,6 +537,9 @@ export async function handleRecordQuery(
     rowCount,
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
-    ...withheldChanges(snap.draft, finalState.draft, withholds, filterWarnings),
+    ...withheldChanges(snap.draft, finalState.draft, withholds, {
+      said: filterWarnings,
+      given: [args.filter, args.search !== undefined && searched],
+    }),
   });
 }

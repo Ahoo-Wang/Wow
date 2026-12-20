@@ -51,20 +51,20 @@ import type {
   ViewRuntime,
 } from '../runtime/index.js';
 import {
+  collectDefinitionFields,
   collectDerivedMetricRefs,
   metricSourceFields,
-} from './exploreExport.js';
+} from './definitionFields.js';
 import {
   everWithheld,
+  hiddenFilterReason,
   isWithheldIn,
-  withheldFilterReason,
 } from './lookupModes.js';
 import {
   isSensitiveFieldDefinition,
   maskedOrNull,
   REDACTED_VALUE,
 } from './redact.js';
-import { collectDefinitionFields } from './resolveLabels.js';
 import { targetFieldOf } from '../analysis/mapAcross.js';
 import { isRecordObject, toToolJson } from './text.js';
 
@@ -89,14 +89,14 @@ export function withheldPaths(definition: DataViewDefinition): WithholdsPath {
   };
 }
 
-/** What a board withholds: a filter, by the fields it is or was wired to. */
+/** What a board withholds: a filter whose value `hiddenFilterReason` hides. */
 export function withheldOnBoard(
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): Withholds {
   // Known from the moment a tool asks, before an edit takes a wire away.
   everWithheld(runtime, engine);
-  return field => withheldFilterReason(field, runtime, engine) !== null;
+  return field => hiddenFilterReason(field, runtime, engine) !== null;
 }
 
 /**
@@ -115,14 +115,15 @@ export function withheldOnPanel(
   if (panel?.kind !== 'view') return new Set();
   const withholds = withheldOnBoard(runtime, engine);
   const filters = new Map(runtime.fields.map(field => [field.name, field]));
-  return new Set(
-    panel.bindings
+  return new Set([
+    ...(everWithheld(runtime, engine).fields.get(panelId) ?? []),
+    ...panel.bindings
       .filter(binding => {
         const filter = filters.get(binding.dashboardField);
         return filter !== undefined && withholds(filter);
       })
       .map(binding => binding.panelField),
-  );
+  ]);
 }
 
 /**
@@ -177,8 +178,23 @@ export function admitsUnshown(
   target: DataViewDefinition,
 ): (carried: FilterLeaf, leaf: FilterLeaf) => boolean {
   const isShown = shownAcross(source, target);
+  const withheldHere = withheldPaths(source);
+  const withheldThere = withheldPaths(target);
+  // A predicate's conditions name their array, which is another there.
+  const there = (carried: FilterLeaf, leaf: FilterLeaf, path: string) =>
+    path.startsWith(`${leaf.field}.`)
+      ? `${carried.field}${path.slice(leaf.field.length)}`
+      : path;
   return (carried, leaf) =>
-    admits(carried) && (holdsNothing(leaf.value) || !isShown(leaf.field));
+    admits(carried) &&
+    (holdsNothing(leaf.value) || !isShown(leaf.field)) &&
+    leavesIn(
+      leaf.value,
+      path =>
+        source.id !== target.id &&
+        withheldHere(path) &&
+        !withheldThere(there(carried, leaf, path)),
+    ).length === 0;
 }
 
 /** Why the fields a scope could not be carried on refuse it, one a line. */
@@ -188,8 +204,16 @@ export function whyNotCarried(
   source: DataViewDefinition,
   target: DataViewDefinition,
 ): string[] {
+  const isShown = shownAcross(source, target);
+  const withholds = withheldPaths(source);
+  // Of its own, or of a predicate it holds.
   const held = new Set(
-    leavesIn(scope, shownAcross(source, target)).map(leaf => leaf.field),
+    leavesIn(scope, () => true)
+      .filter(
+        leaf =>
+          isShown(leaf.field) || leavesIn(leaf.value, withholds).length > 0,
+      )
+      .map(leaf => leaf.field),
   );
   return unmapped.map(field =>
     held.has(field)
@@ -318,6 +342,35 @@ function shownTree(tree: unknown, withholds: WithholdsPath): ToolJsonValue {
   };
 }
 
+/**
+ * A definition's own metrics as a tool hands them over: in Wow's words, where
+ * a condition names its field beside its operands.
+ */
+export function shownExpression(
+  said: unknown,
+  withholds: WithholdsPath,
+): ToolJsonValue {
+  if (Array.isArray(said))
+    return said.map(each => shownExpression(each, withholds));
+  if (!isRecordObject(said)) return toToolJson(said);
+  const isCondition = typeof said.op === 'string';
+  const hides =
+    isCondition && typeof said.field === 'string' && withholds(said.field);
+  const shown: Record<string, ToolJsonValue> = {};
+  for (const [key, value] of Object.entries(said)) {
+    if (hides && EXPRESSION_OPERANDS.has(key)) shown.withheld = true;
+    else shown[key] = shownExpression(value, withholds);
+  }
+  return shown;
+}
+
+const EXPRESSION_OPERANDS: ReadonlySet<string> = new Set([
+  'value',
+  'values',
+  'lowerBound',
+  'upperBound',
+]);
+
 /** An analysis's metrics as a tool hands them over, their filters masked. */
 export function shownMetrics(
   metrics: readonly object[],
@@ -335,11 +388,13 @@ export function shownMetrics(
 /**
  * Whether the values under an alias of `config` are a withheld field's: a
  * group's or a metric's own field, and those a derived metric is worked out
- * from. An alias the config has not is withheld.
+ * from. An alias the config has not is withheld, and one in `kept` is whatever
+ * it names now (`everWithheldAliases`).
  */
 function withheldAliases(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   withholds: WithholdsPath,
+  kept: ReadonlySet<string> = NONE,
 ): (alias: string) => boolean {
   const metrics = new Map(
     config.metrics.map((metric): [string, AnalysisMetric] => [
@@ -357,7 +412,38 @@ function withheldAliases(
     collectDerivedMetricRefs(metric.expression, refs);
     return refs.some(ref => judge(ref, new Set([...above, alias])));
   };
-  return alias => judge(alias, new Set());
+  return alias => kept.has(alias) || judge(alias, new Set());
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+const seenAliases = new WeakMap<object, Set<string>>();
+
+/**
+ * The metrics of an open analysis seen over a withheld field since a tool first
+ * read it, by alias. A 「只保留」 names its metric by alias alone and keeps its
+ * operand when that alias is given to another, so the alias stays withheld.
+ */
+export function everWithheldAliases(
+  runtime: ViewRuntime<DataViewConfig>,
+): ReadonlySet<string> {
+  const known = seenAliases.get(runtime);
+  if (known) return known;
+  const seen = new Set<string>();
+  const note = () => {
+    const withholds = withheldPaths(runtime.definition);
+    const { draft, applied } = runtime.getSnapshot();
+    for (const config of new Set([draft, applied])) {
+      if (config.kind !== 'analysis') continue;
+      const isWithheld = withheldAliases(config, withholds);
+      for (const { alias } of config.metrics)
+        if (isWithheld(alias)) seen.add(alias);
+    }
+  };
+  seenAliases.set(runtime, seen);
+  note();
+  runtime.subscribe(note);
+  return seen;
 }
 
 /** The operands of a 「只保留」 condition, whichever its type. */
@@ -372,8 +458,9 @@ const OPERANDS: ReadonlySet<string> = new Set([
 export function shownHaving(
   config: Pick<AnalysisViewConfig, 'metrics' | 'having'>,
   withholds: WithholdsPath,
+  kept?: ReadonlySet<string>,
 ): ToolJsonValue {
-  const isWithheld = withheldAliases(config, withholds);
+  const isWithheld = withheldAliases(config, withholds, kept);
   const said = (having: unknown): ToolJsonValue => {
     if (Array.isArray(having)) return having.map(said);
     if (!isRecordObject(having)) return toToolJson(having);
@@ -438,7 +525,7 @@ export function shownParams(
 }
 
 /** The conditions in `tree` that hold a value on a field `asked`, at any depth. */
-function leavesIn(tree: unknown, asked: WithholdsPath): FilterLeaf[] {
+export function leavesIn(tree: unknown, asked: WithholdsPath): FilterLeaf[] {
   if (!isFilterGroup(tree)) return [];
   return tree.children.flatMap(node => {
     if (!isFilterNode(node)) return [];
@@ -454,12 +541,18 @@ export interface HeldCondition {
   readonly condition: object;
 }
 
+const asHeld = (leaf: FilterLeaf): HeldCondition => ({
+  name: leaf.field,
+  condition: leaf,
+});
+
 /** The withheld conditions of a 「只保留」, each by its metric. */
 export function heldHaving(
   config: Pick<AnalysisViewConfig, 'metrics' | 'having'>,
   withholds: WithholdsPath,
+  kept?: ReadonlySet<string>,
 ): HeldCondition[] {
-  const isWithheld = withheldAliases(config, withholds);
+  const isWithheld = withheldAliases(config, withholds, kept);
   const walk = (having: unknown): HeldCondition[] => {
     if (Array.isArray(having)) return having.flatMap(walk);
     if (!isRecordObject(having)) return [];
@@ -476,45 +569,67 @@ export function heldHaving(
 export function heldConditions(
   config: DataViewConfig,
   withholds: WithholdsPath,
+  kept?: ReadonlySet<string>,
 ): HeldCondition[] {
   const trees: unknown[] = [config.filter];
   if (config.kind === 'analysis')
     for (const entry of [...(config.elements ?? []), ...config.metrics])
       if (isRecordObject(entry)) trees.push(entry.filter);
   return [
-    ...trees
-      .flatMap(tree => leavesIn(tree, withholds))
-      .map(leaf => ({ name: leaf.field, condition: leaf })),
-    ...(config.kind === 'analysis' ? heldHaving(config, withholds) : []),
+    ...trees.flatMap(tree => leavesIn(tree, withholds)).map(asHeld),
+    ...(config.kind === 'analysis' ? heldHaving(config, withholds, kept) : []),
   ];
 }
 
-/** The titles the tools gave the views they opened, by the config opened. */
-const givenTitles = new WeakMap<object, string>();
+/** The titles the tools gave the views they opened, by engine. */
+const givenTitles = new WeakMap<ViewEngine, Set<string>>();
 
-/** Keeps the title a tool opens `config` under: it names no withheld value. */
-export function titledByTool(config: object, title: string): void {
-  givenTitles.set(config, title);
+/** Keeps a title a tool opens a view under: it names no withheld value. */
+export function titledByTool(engine: ViewEngine, title: string): void {
+  const given = givenTitles.get(engine) ?? new Set();
+  givenTitles.set(engine, given.add(title));
 }
 
 /**
- * What a view is called to the assistant. One never saved and opened from a
- * group is named by the group (「订单 · 华南」): where what it was opened with
- * narrows it by a withheld value, it goes by its definition's name, whatever
- * has been taken off since; but for a title a tool opened it under.
+ * What a view is called to the assistant. One never saved may be named by the
+ * group it was opened from (「订单 · 华南」), or by the group of a view before
+ * it, and nothing of it says which: where its data withholds any field it goes
+ * by its definition's name, unless a tool gave the title. A saved one goes by
+ * its title, unless that repeats a value the view holds.
  */
-export function shownTitle(runtime: ViewRuntime<DataViewConfig>): string {
+export function shownTitle(
+  runtime: ViewRuntime<DataViewConfig>,
+  engine: ViewEngine,
+): string {
   const { definition, scopeFilter } = runtime;
   const { saved, title, applied } = runtime.getSnapshot();
-  if (saved) return title;
-  const opened = runtime.opened ?? applied;
-  if (givenTitles.get(opened) === title) return title;
   const withholds = withheldPaths(definition);
-  const named = [
-    opened,
-    { ...opened, filter: scopeFilter ?? opened.filter },
-  ].some(config => heldConditions(config, withholds).length > 0);
-  return named ? definition.title : title;
+  if (saved) {
+    const held = [
+      ...heldConditions(applied, withholds),
+      ...leavesIn(scopeFilter, withholds).map(asHeld),
+    ];
+    return saysHeld(title, held) ? definition.title : title;
+  }
+  if (givenTitles.get(engine)?.has(title)) return title;
+  const fields = new Map<string, FieldDefinition>();
+  collectDefinitionFields(definition.fields, '', fields);
+  return [...fields.keys()].some(withholds) ? definition.title : title;
+}
+
+/** Whether `title`, which a person gave or kept, repeats a value held. */
+function saysHeld(title: string, held: readonly HeldCondition[]): boolean {
+  const says = (value: unknown): boolean => {
+    if (typeof value === 'string' || typeof value === 'number')
+      return String(value).trim() !== '' && title.includes(String(value));
+    if (Array.isArray(value)) return value.some(says);
+    return isRecordObject(value) && Object.values(value).some(says);
+  };
+  return held.some(({ condition }) =>
+    Object.entries(condition).some(
+      ([key, value]) => OPERANDS.has(key) && says(value),
+    ),
+  );
 }
 
 /**

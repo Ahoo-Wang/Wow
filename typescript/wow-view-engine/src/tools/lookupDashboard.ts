@@ -29,6 +29,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { guardedRead } from './guardedRead.js';
 
 const MAX_FORM_RESOLVE_LIMIT = 50;
 
@@ -261,7 +262,13 @@ export async function lookupFromDashboardFilter(
   if (mode === 'value_candidates') {
     const candidates = runtime.valueCandidates(filterName);
     if (candidates) {
-      const found = await candidates.search(query, { signal });
+      const read = await guardedRead(
+        () => candidates.search(query, { signal }),
+        undefined,
+        signal,
+      );
+      if ('error' in read) return read.error;
+      const found = read.value;
       return toToolJsonObject({
         ok: true,
         source: 'dashboard_filter',
@@ -348,7 +355,13 @@ export async function lookupFromDashboardFilter(
   }
   const candidates = runtime.valueCandidates(filterName);
   if (candidates) {
-    const found = await candidates.search(query, { signal });
+    const read = await guardedRead(
+      () => candidates.search(query, { signal }),
+      undefined,
+      signal,
+    );
+    if ('error' in read) return read.error;
+    const found = read.value;
     return toToolJsonObject({
       ok: true,
       source: 'dashboard_filter',

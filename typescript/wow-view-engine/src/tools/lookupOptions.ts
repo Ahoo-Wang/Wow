@@ -40,6 +40,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { guardedRead } from './guardedRead.js';
 
 const PAGE_CURSOR_PREFIX = '__fve_page__:';
 const MAX_AVAILABLE_DEFINITIONS = 20;
@@ -366,7 +367,13 @@ export async function lookupFromDataField(
 
   const candidateSource = runtime?.valueCandidates(fieldName) ?? null;
   if (candidateSource) {
-    const found = await candidateSource.search(query, { signal });
+    const read = await guardedRead(
+      () => candidateSource.search(query, { signal }),
+      runtime ?? undefined,
+      signal,
+    );
+    if ('error' in read) return read.error;
+    const found = read.value;
     return toToolJsonObject({
       ok: true,
       ...meta,

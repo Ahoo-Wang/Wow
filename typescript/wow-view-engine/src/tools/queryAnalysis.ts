@@ -57,7 +57,7 @@ import {
   withHeldParts,
   withheldChanges,
 } from './heldConditions.js';
-import { withheldPaths } from './shownConditions.js';
+import { everWithheldAliases, withheldPaths } from './shownConditions.js';
 import { shownMaskRefusal } from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
@@ -332,8 +332,9 @@ export async function handleAnalysisQuery(
   const def = runtime.definition;
   const cap = def.analysis;
   const withholds = withheldPaths(def);
+  const kept = everWithheldAliases(runtime);
   const analysisArg = isRecordObject(args.analysis)
-    ? withHeldParts(args.analysis, snap.draft, withholds)
+    ? withHeldParts(args.analysis, snap.draft, withholds, kept)
     : null;
   const mask = shownMaskRefusal(withholds, args.filter, analysisArg);
   if (mask) return mask;
@@ -502,6 +503,10 @@ export async function handleAnalysisQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
-    ...withheldChanges(snap.draft, finalState.draft, withholds, filterWarnings),
+    ...withheldChanges(snap.draft, finalState.draft, withholds, {
+      said: filterWarnings,
+      given: [args.filter, args.analysis],
+      kept,
+    }),
   });
 }

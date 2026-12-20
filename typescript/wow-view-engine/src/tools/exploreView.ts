@@ -40,6 +40,7 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
+import { openedPanelRefusal } from './withheldOnBoard.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError } from './wait.js';
 
@@ -478,6 +479,10 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
                 : 'Target an analysis view surface via targetId (call view_inspect to see active surfaces and kinds).',
           },
         );
+      }
+      if (entry.binding.kind === 'dashboard' && panelId !== undefined) {
+        const shown = openedPanelRefusal(entry.binding, panelId);
+        if (shown) return shown;
       }
       return handleAnalysisDrillAction(
         entry,

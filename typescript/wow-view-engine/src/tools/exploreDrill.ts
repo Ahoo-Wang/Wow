@@ -343,8 +343,8 @@ async function handleSplitByAction(params: {
       },
     );
   }
-  const title = `${resolveText(shownTitle(analysisRuntime), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
-  titledByTool(patched, title);
+  const title = `${resolveText(shownTitle(analysisRuntime, entry.binding.engine), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  titledByTool(entry.binding.engine, title);
   await entry.binding.explore.follow(patched, title, conditions);
   return toToolJsonObject({
     ok: true,
@@ -500,8 +500,8 @@ export async function handleAnalysisDrillAction(
         },
       );
     }
-    const title = `${resolveText(shownTitle(analysisRuntime), resolver)} (Focused)`;
-    titledByTool(patched, title);
+    const title = `${resolveText(shownTitle(analysisRuntime, entry.binding.engine), resolver)} (Focused)`;
+    titledByTool(entry.binding.engine, title);
     await entry.binding.explore.follow(patched, title, conditions);
     return toToolJsonObject({
       ok: true,
