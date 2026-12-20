@@ -80,10 +80,10 @@ internal object DateOperands {
     fun lower(expression: FilterExpression): FilterExpression = equality(expression) ?: bound(expression) ?: expression
 
     /**
-     * [expression], a comparison on a date field in a metric's own filter, which a backend gets as one comparison and
-     * not as a [lower]ed range, each operand in a form the core and every backend read: one that some of them do not, such
-     * as `2026-02-01T00:00Z`, a lower-case `t`, an offset of hours alone (`+08`) or `T24:00:00Z`, as its instant at UTC,
-     * any other as it was sent.
+     * [expression], a comparison on a date field in a metric's own filter that [lower] leaves as it is (a `between`),
+     * each operand in a form the core and every backend read: one that some of them do not, such as
+     * `2026-02-01T00:00Z`, a lower-case `t`, an offset of hours alone (`+08`) or `T24:00:00Z`, as its instant at UTC,
+     * any other as it was sent. A metric's own filter is [lower]ed as the query's is (#10166).
      */
     fun spelled(expression: FilterExpression): FilterExpression = when (expression) {
         is EqualFilter -> expression.copy(value = read(expression.value))
