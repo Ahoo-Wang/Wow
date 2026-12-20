@@ -205,7 +205,7 @@ export async function lookupFromDashboardFilter(
   if (!fieldDef) {
     return buildMissingDashboardFilterError(runtime, engine, filterName);
   }
-  const withheld = withheldFilterReason(fieldDef, runtime);
+  const withheld = withheldFilterReason(fieldDef, runtime, engine);
   if (withheld !== null) {
     return toolError(
       'forbidden',

@@ -403,21 +403,18 @@ export class FilterValues {
 
   /** See `DashboardRuntime.wiredFields`. */
   fieldsWiredTo(name: string): ReturnType<DashboardRuntime['wiredFields']> {
-    const applied = this.host.applied();
-    // A board whose skeleton does not hold is read as no board (#9145).
-    if (storedShapeIssues(applied).length > 0) return [];
-    return panelsOf(applied).flatMap(panel => {
+    return panelsOf(this.host.applied()).flatMap(panel => {
       if (!isViewPanel(panel)) return [];
-      const definition = this.host.viewOf(panel)?.definition;
-      return bindingsOf(panel).flatMap(entry => {
-        const field =
-          entry.dashboardField === name
-            ? definition?.fields.find(each => each.name === entry.panelField)
-            : undefined;
-        return definition && field
-          ? [{ panelId: panel.id, definition, field }]
-          : [];
-      });
+      const definition = this.host.viewOf(panel)?.definition ?? null;
+      return bindingsOf(panel)
+        .filter(entry => entry.dashboardField === name)
+        .map(entry => ({
+          panelId: panel.id,
+          definition,
+          field:
+            definition?.fields.find(each => each.name === entry.panelField) ??
+            null,
+        }));
     });
   }
 

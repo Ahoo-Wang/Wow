@@ -35,6 +35,8 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { withheldFilterReason } from './lookupModes.js';
+import { maskedOrNull } from './redact.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -174,6 +176,27 @@ function handleSetFilter(
   });
 }
 
+/** The filters' values as a tool shows them: a withheld filter's masked. */
+function heldValuesShown(
+  runtime: DashboardSurfaceBinding['runtime'],
+  engine: DashboardSurfaceBinding['engine'],
+): Record<string, unknown> {
+  const byName = new Map(runtime.fields.map(field => [field.name, field]));
+  return Object.fromEntries(
+    Object.entries(runtime.getSnapshot().filters.values).map(
+      ([name, value]) => {
+        const field = byName.get(name);
+        return [
+          name,
+          field && withheldFilterReason(field, runtime, engine) !== null
+            ? maskedOrNull(value)
+            : value,
+        ];
+      },
+    ),
+  );
+}
+
 function handleSetTimeGrouping(
   runtime: DashboardSurfaceBinding['runtime'],
   args: Readonly<Record<string, unknown>>,
@@ -260,7 +283,7 @@ async function handleReadAction(
     return toToolJsonObject({
       ok: true,
       action,
-      filters: runtime.getSnapshot().filters.values,
+      filters: heldValuesShown(runtime, binding.engine),
     });
   }
   if (action === 'set_time_grouping') {

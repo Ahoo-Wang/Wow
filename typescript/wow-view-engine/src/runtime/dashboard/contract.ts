@@ -219,13 +219,14 @@ export interface DashboardRuntime
   /**
    * The fields a filter is wired to on the applied board, each with the
    * definition it is of: every field `wiredOptions` and `valueCandidates`
-   * read their values from. One of a panel whose view is not known yet is
-   * left out, as they leave it out.
+   * read their values from. A wire that cannot be read is there too, its
+   * `definition` or `field` `null`: the panel's view is not known (not read
+   * yet, or not to be read), or has no such field.
    */
   wiredFields(name: string): readonly {
     panelId: string;
-    definition: DataViewDefinition;
-    field: FieldDefinition;
+    definition: DataViewDefinition | null;
+    field: FieldDefinition | null;
   }[];
   /**
    * A press on one group of a panel whose click sets a filter (D22 I,

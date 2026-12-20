@@ -1068,8 +1068,8 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     spanFilters(panelId: string): DashboardField[];
     wiredFields(name: string): readonly {
         panelId: string;
-        definition: DataViewDefinition;
-        field: FieldDefinition;
+        definition: DataViewDefinition | null;
+        field: FieldDefinition | null;
     }[];
     wiredOptions(name: string): FieldOption[] | null;
 }

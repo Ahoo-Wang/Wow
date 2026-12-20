@@ -25,6 +25,8 @@ import {
 import {
   MemoryViewStore,
   ViewEngine,
+  type DashboardField,
+  type DashboardViewConfig,
   type DataViewDefinition,
   type FieldDefinition,
 } from '../../src/index.js';
@@ -34,6 +36,8 @@ import {
   createViewToolRegistry,
 } from '../../src/tools/index.js';
 import { dashboardConfig, ordersDefinition } from '../fixtures.js';
+
+const OPTIONS = [{ value: '13800001111', label: 'Ms Li, 13800001111' }];
 
 const ROWS = [
   { id: '1', contact: '13800001111', amount: 1 },
@@ -69,7 +73,19 @@ function ordersWith(
   } as DataViewDefinition;
 }
 
-async function board(definition: DataViewDefinition, panelField = 'contact') {
+async function board(
+  definition: DataViewDefinition,
+  panelField = 'contact',
+  {
+    filter = {},
+    config = {},
+    bindings,
+  }: {
+    filter?: Partial<DashboardField>;
+    config?: Partial<DashboardViewConfig>;
+    bindings?: string[];
+  } = {},
+) {
   const engine = new ViewEngine({
     resources: [
       {
@@ -86,30 +102,43 @@ async function board(definition: DataViewDefinition, panelField = 'contact') {
           id: 'board',
           kind: 'dashboard',
           title: 'Board',
-          views: [
-            {
-              id: 'main',
-              title: 'Main',
-              config: dashboardConfig({
-                fields: [{ name: 'who', label: 'Who', kind: 'string' }],
-                panels: [
-                  {
-                    id: 'p1',
-                    kind: 'view',
-                    instanceId: 'system:orders:all',
-                    bindings: [{ dashboardField: 'who', panelField }],
-                    layout: { x: 0, y: 0, w: 6, h: 4 },
-                  },
-                ],
-              }),
-            },
-          ],
         },
       },
     ],
-    store: new MemoryViewStore(),
+    store: new MemoryViewStore({
+      instances: [
+        {
+          id: 'b1',
+          definitionId: 'board',
+          title: 'Main',
+          scope: 'personal',
+          revision: '1',
+          config: dashboardConfig({
+            fields: [{ name: 'who', label: 'Who', kind: 'string', ...filter }],
+            panels: [
+              {
+                id: 'p1',
+                kind: 'view',
+                instanceId: 'system:orders:all',
+                bindings: (bindings ?? [panelField]).map(field => ({
+                  dashboardField: 'who',
+                  panelField: field,
+                })),
+                layout: { x: 0, y: 0, w: 6, h: 4 },
+              },
+            ],
+            ...config,
+          }),
+        },
+      ],
+    }),
+    optionSource: () => ({
+      search: () =>
+        Promise.resolve({ items: [...OPTIONS], nextCursor: null }) as never,
+      resolve: () => Promise.resolve([...OPTIONS]),
+    }),
   });
-  const runtime = await engine.open('system:board:main');
+  const runtime = await engine.open('b1');
   if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
   const registry = createViewToolRegistry();
   registry.registerSurface({
@@ -121,8 +150,11 @@ async function board(definition: DataViewDefinition, panelField = 'contact') {
   });
   await expect
     .poll(() => runtime.wiredFields('who').length, { timeout: 2_000 })
-    .toBe(1);
-  const tools = createViewEngineTools({ registry });
+    .toBe(bindings?.length ?? 1);
+  const tools = createViewEngineTools({
+    registry,
+    allowDashboardDraftEdit: true,
+  });
   const call = async (name: string, args: ToolJsonObject) =>
     (await tools
       .find(tool => tool.name === name)!
@@ -130,6 +162,8 @@ async function board(definition: DataViewDefinition, panelField = 'contact') {
         signal: new AbortController().signal,
       })) as ToolJsonObject;
   return {
+    runtime,
+    call,
     lookup: (args: ToolJsonObject = {}) =>
       call('field_lookup_values', {
         source: 'dashboard_filter',
@@ -142,8 +176,6 @@ async function board(definition: DataViewDefinition, panelField = 'contact') {
     },
   };
 }
-
-const OPTIONS = [{ value: '13800001111', label: 'Ms Li, 13800001111' }];
 
 describe('a lookup of a dashboard filter wired to a withheld field', () => {
   it.each<{
@@ -223,5 +255,81 @@ describe('a lookup of a dashboard filter wired to a withheld field', () => {
       items: OPTIONS,
     });
     expect((await filter()).options).toEqual(OPTIONS);
+  });
+
+  const PII = ordersWith({ sensitivity: { level: 'pii', comparable: true } });
+
+  it('withholds also on a board whose stored shape does not hold', async () => {
+    const { lookup } = await board(PII, 'contact', {
+      config: { columns: 12 } as never,
+    });
+    for (const mode of ['auto', 'value_candidates'])
+      expect(await lookup({ mode })).toMatchObject({ code: 'forbidden' });
+  });
+
+  it('withholds where one field of several it is wired to is withheld', async () => {
+    const { lookup } = await board(PII, 'contact', {
+      bindings: ['warehouse', 'contact'],
+    });
+    expect(await lookup()).toMatchObject({ code: 'forbidden' });
+  });
+
+  describe('a filter with a list of its own', () => {
+    const remote = ordersWith({
+      remote: 'customers',
+      sensitivity: { level: 'pii', comparable: true },
+    });
+    const own = { remote: 'customers', kind: 'reference' } as const;
+
+    it('is withheld once its wire to the sensitive field is gone', async () => {
+      const { lookup, call, runtime } = await board(remote, 'contact', {
+        filter: own,
+      });
+      runtime.setBuilding(true);
+      expect(await lookup()).toMatchObject({ code: 'forbidden' });
+      expect(
+        await call('dashboard_control', {
+          action: 'remove_panel',
+          panelId: 'p1',
+        }),
+      ).toMatchObject({ ok: true });
+      for (const mode of ['auto', 'remote_options'])
+        expect(await lookup({ mode })).toMatchObject({ code: 'forbidden' });
+      expect(
+        await lookup({ mode: 'resolve_ids', ids: ['13800001111'] }),
+      ).toMatchObject({ code: 'forbidden' });
+    });
+
+    it('is withheld while a wire of it cannot be read, its remote or its options', async () => {
+      const plain = ordersWith({ remote: 'customers' });
+      for (const filter of [own, { options: OPTIONS }]) {
+        const { lookup } = await board(plain, 'gone', { filter });
+        expect(await lookup()).toMatchObject({ code: 'forbidden' });
+      }
+    });
+
+    it('answers as before where an ordinary field names the remote', async () => {
+      const { lookup } = await board(
+        ordersWith({ remote: 'customers' }),
+        'contact',
+        { filter: own },
+      );
+      expect(await lookup()).toMatchObject({ ok: true, items: OPTIONS });
+    });
+  });
+
+  it('shows no value a withheld filter holds, and an ordinary one’s as it is', async () => {
+    for (const [definition, shown] of [
+      [PII, '[REDACTED]'],
+      [ordersWith({}), ['13800001111']],
+    ] as const) {
+      const { runtime, filter, call } = await board(definition);
+      runtime.holdFilters({ values: { who: ['13800001111'] } });
+      expect((await filter()).value).toEqual(shown);
+      const cleared = await call('dashboard_control', {
+        action: 'clear_filters',
+      });
+      expect(cleared.filters).toEqual({ who: shown });
+    }
   });
 });

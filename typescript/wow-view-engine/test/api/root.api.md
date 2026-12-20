@@ -1062,8 +1062,8 @@ export interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, Dash
     spanFilters(panelId: string): DashboardField[];
     wiredFields(name: string): readonly {
         panelId: string;
-        definition: DataViewDefinition;
-        field: FieldDefinition;
+        definition: DataViewDefinition | null;
+        field: FieldDefinition | null;
     }[];
     wiredOptions(name: string): FieldOption[] | null;
 }
