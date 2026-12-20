@@ -195,13 +195,15 @@ abstract class DatasetAccessSourcesSpec {
             val groups = QueryField("groups")
             queryWithOrderPredicate("type_mismatch_str_on_int", EqualFilter(level, "not-a-number"))
                 .assert().isEmpty()
-            queryWithOrderPredicate("int_operand_on_int", EqualFilter(level, 2))
+            queryWithOrderPredicate("type_mismatch_bool_on_int", EqualFilter(level, true))
+                .assert().isEmpty()
+            queryWithOrderPredicate("long_operand_on_int", EqualFilter(level, 2L))
                 .assert().containsExactly("o1")
-            queryWithOrderPredicate("null_eq_on_int", EqualFilter(level, null))
+            queryWithOrderPredicate("is_null_on_int", IsNullFilter(level))
                 .assert().containsExactly("o2", "o3")
             queryWithOrderPredicate("contains_all_empty", ContainsAllFilter(groups, emptyList()))
                 .assert().containsExactly("o1", "o2", "o3", "o4")
-            queryWithOrderPredicate("contains_all_null", ContainsAllFilter(groups, listOf(null)))
+            queryWithOrderPredicate("contains_all_type_mismatch", ContainsAllFilter(groups, listOf(1L)))
                 .assert().isEmpty()
         }
     }
@@ -332,72 +334,98 @@ abstract class DatasetAccessSourcesSpec {
 
     private fun fixtureTable(): DatasetTable = DatasetTable.of(
         name = "access_sources_wide",
-        columns = listOf(
-            DatasetColumn.of("id", DatasetColumn.Type.STRING),
-            DatasetColumn.of("tenant_id", DatasetColumn.Type.STRING),
-            DatasetColumn.of("amount", DatasetColumn.Type.INTEGER),
-            DatasetColumn.of("customer_tier", DatasetColumn.Type.STRING, nullable = true),
-            DatasetColumn.of("customer_tags", DatasetColumn.Type.STRING_ARRAY),
-            DatasetColumn.of("__access_o__raw", DatasetColumn.Type.STRING),
-            DatasetColumn.of("__access_o_department", DatasetColumn.Type.STRING, nullable = true),
-            DatasetColumn.of("__access_o_level", DatasetColumn.Type.INTEGER, nullable = true),
-            DatasetColumn.of("__access_o_groups", DatasetColumn.Type.STRING_ARRAY),
-            DatasetColumn.of("__access_c__raw", DatasetColumn.Type.STRING, nullable = true),
-            DatasetColumn.of("__access_c_region", DatasetColumn.Type.STRING, nullable = true),
+        columns = fixtureColumns(),
+        rows = fixtureRows(),
+    )
+
+    private fun fixtureColumns(): List<DatasetColumn> = listOf(
+        DatasetColumn.of("id", DatasetColumn.Type.STRING),
+        DatasetColumn.of("tenant_id", DatasetColumn.Type.STRING),
+        DatasetColumn.of("amount", DatasetColumn.Type.INTEGER),
+        DatasetColumn.of("customer_tier", DatasetColumn.Type.STRING, nullable = true),
+        DatasetColumn.of("customer_tags", DatasetColumn.Type.STRING_ARRAY),
+        DatasetColumn.of("__access_o__raw", DatasetColumn.Type.STRING),
+        DatasetColumn.of("__access_o_department", DatasetColumn.Type.STRING, nullable = true),
+        DatasetColumn.of("__access_o_level", DatasetColumn.Type.INTEGER, nullable = true),
+        DatasetColumn.of("__access_o_groups", DatasetColumn.Type.STRING_ARRAY),
+        DatasetColumn.of("__access_c__raw", DatasetColumn.Type.STRING, nullable = true),
+        DatasetColumn.of("__access_c_region", DatasetColumn.Type.STRING, nullable = true),
+    )
+
+    private fun fixtureRows(): List<Map<String, Any?>> = listOf(
+        fixtureRow(
+            id = "o1",
+            amount = 100L,
+            customerTier = "gold",
+            customerTags = listOf("vip", "east"),
+            orderRaw = """{"department":"sales","level":2,"groups":["g1","g2"]}""",
+            department = "sales",
+            level = 2L,
+            groups = listOf("g1", "g2"),
+            customerRaw = """{"region":"east"}""",
+            region = "east",
         ),
-        rows = listOf(
-            mapOf(
-                "id" to "o1",
-                "tenant_id" to "t1",
-                "amount" to 100L,
-                "customer_tier" to "gold",
-                "customer_tags" to listOf("vip", "east"),
-                "__access_o__raw" to """{"department":"sales","level":2,"groups":["g1","g2"]}""",
-                "__access_o_department" to "sales",
-                "__access_o_level" to 2L,
-                "__access_o_groups" to listOf("g1", "g2"),
-                "__access_c__raw" to """{"region":"east"}""",
-                "__access_c_region" to "east",
-            ),
-            mapOf(
-                "id" to "o2",
-                "tenant_id" to "t1",
-                "amount" to 200L,
-                "customer_tier" to "secret",
-                "customer_tags" to listOf("vip", "west"),
-                "__access_o__raw" to """{"department":"sales","level":null,"groups":["g1"]}""",
-                "__access_o_department" to "sales",
-                "__access_o_level" to null,
-                "__access_o_groups" to listOf("g1"),
-                "__access_c__raw" to """{"region":"west"}""",
-                "__access_c_region" to "west",
-            ),
-            mapOf(
-                "id" to "o3",
-                "tenant_id" to "t1",
-                "amount" to 300L,
-                "customer_tier" to null,
-                "customer_tags" to emptyList<String>(),
-                "__access_o__raw" to """{"department":"sales","groups":[]}""",
-                "__access_o_department" to "sales",
-                "__access_o_level" to null,
-                "__access_o_groups" to emptyList<String>(),
-                "__access_c__raw" to null,
-                "__access_c_region" to null,
-            ),
-            mapOf(
-                "id" to "o4",
-                "tenant_id" to "t1",
-                "amount" to 400L,
-                "customer_tier" to "gold",
-                "customer_tags" to listOf("ops"),
-                "__access_o__raw" to """{"department":"ops","level":1,"groups":["g2"]}""",
-                "__access_o_department" to "ops",
-                "__access_o_level" to 1L,
-                "__access_o_groups" to listOf("g2"),
-                "__access_c__raw" to """{"region":"east"}""",
-                "__access_c_region" to "east",
-            ),
+        fixtureRow(
+            id = "o2",
+            amount = 200L,
+            customerTier = "secret",
+            customerTags = listOf("vip", "west"),
+            orderRaw = """{"department":"sales","level":null,"groups":["g1"]}""",
+            department = "sales",
+            level = null,
+            groups = listOf("g1"),
+            customerRaw = """{"region":"west"}""",
+            region = "west",
         ),
+        fixtureRow(
+            id = "o3",
+            amount = 300L,
+            customerTier = null,
+            customerTags = emptyList(),
+            orderRaw = """{"department":"sales","groups":[]}""",
+            department = "sales",
+            level = null,
+            groups = emptyList(),
+            customerRaw = null,
+            region = null,
+        ),
+        fixtureRow(
+            id = "o4",
+            amount = 400L,
+            customerTier = "gold",
+            customerTags = listOf("ops"),
+            orderRaw = """{"department":"ops","level":1,"groups":["g2"]}""",
+            department = "ops",
+            level = 1L,
+            groups = listOf("g2"),
+            customerRaw = """{"region":"east"}""",
+            region = "east",
+        ),
+    )
+
+    @Suppress("LongParameterList")
+    private fun fixtureRow(
+        id: String,
+        amount: Long,
+        customerTier: String?,
+        customerTags: List<String>,
+        orderRaw: String,
+        department: String,
+        level: Long?,
+        groups: List<String>,
+        customerRaw: String?,
+        region: String?,
+    ): Map<String, Any?> = mapOf(
+        "id" to id,
+        "tenant_id" to "t1",
+        "amount" to amount,
+        "customer_tier" to customerTier,
+        "customer_tags" to customerTags,
+        "__access_o__raw" to orderRaw,
+        "__access_o_department" to department,
+        "__access_o_level" to level,
+        "__access_o_groups" to groups,
+        "__access_c__raw" to customerRaw,
+        "__access_c_region" to region,
     )
 }

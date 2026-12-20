@@ -104,20 +104,6 @@ internal class EffectiveDatasetTest {
             )
             effective.admitQuery(projected)
         }
-        assertThrows<ReadDeniedException> { effective.admitQuery(SingleQuery(MatchAllFilter)) }
-            .message.assert().contains("k-anonymity")
-        assertThrows<ReadDeniedException> { effective.admitQuery(ListQuery(MatchAllFilter)) }
-        assertThrows<ReadDeniedException> {
-            effective.admitQuery(PagedQuery(MatchAllFilter, pagination = Pagination(1, 10)))
-        }
-        assertThrows<ReadDeniedException> { effective.admitQuery(CursorQuery(MatchAllFilter, size = 10)) }
-        effective.admitQuery(CountQuery(MatchAllFilter))
-        effective.admitQuery(
-            AggregationQuery(
-                groupBy = listOf(AggregationGroup.Terms(QueryField("region"), "region")),
-                metrics = listOf(AggregationMetric.Count.of("c")),
-            ),
-        )
         assertThrows<ReadDeniedException> {
             val windowed = AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(QueryField("region"), "region")),
@@ -140,6 +126,26 @@ internal class EffectiveDatasetTest {
         applied["email"].isNull.assert().isTrue()
         applied["id"].asString().assert().isEqualTo("***")
         applied["region"].asString().assert().isEqualTo("EU")
+    }
+
+    @Test
+    fun `EffectiveDataset rejects row-level queries fail-closed under k-anonymity`() {
+        val effective = EffectiveDataset.of(dataset, DatasetPolicyDecision.of(minGroupCount = 5))
+
+        assertThrows<ReadDeniedException> { effective.admitQuery(SingleQuery(MatchAllFilter)) }
+            .message.assert().contains("k-anonymity")
+        assertThrows<ReadDeniedException> { effective.admitQuery(ListQuery(MatchAllFilter)) }
+        assertThrows<ReadDeniedException> {
+            effective.admitQuery(PagedQuery(MatchAllFilter, pagination = Pagination(1, 10)))
+        }
+        assertThrows<ReadDeniedException> { effective.admitQuery(CursorQuery(MatchAllFilter, size = 10)) }
+        effective.admitQuery(CountQuery(MatchAllFilter))
+        effective.admitQuery(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("region"), "region")),
+                metrics = listOf(AggregationMetric.Count.of("c")),
+            ),
+        )
     }
 
     @Test
