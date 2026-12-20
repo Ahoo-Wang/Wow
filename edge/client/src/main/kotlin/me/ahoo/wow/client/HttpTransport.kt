@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
@@ -599,7 +600,38 @@ internal class HttpTransport(
             else -> false
         }
 
-        /** A path segment, percent-encoded. */
-        fun encode(segment: String): String = URLEncoder.encode(segment, Charsets.UTF_8).replace("+", "%20")
+        /** [value] percent-encoded; a path's segment is [segmentOf], which no proxy resolves away. */
+        fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+
+        /**
+         * [value], an aggregate's id or another name a path carries, as one segment of it, percent-encoded. One no
+         * segment carries ([unsendable]) is refused here, 400 `wow.command.malformed` as the service answers such an
+         * id, and nothing is sent.
+         */
+        fun segmentOf(value: String): String {
+            unsendable(value)?.let { refusal ->
+                throw WowProblemException(
+                    FrameworkCodes.COMMAND_MALFORMED,
+                    BAD_REQUEST,
+                    RetryAdvice.NONE,
+                    null,
+                    refusal,
+                )
+            }
+            return encode(value)
+        }
+
+        /**
+         * Why no path carries [value] as a segment, or null when one does: `.`, `..` and an empty one, which no
+         * encoding marks, so that a proxy that normalizes the path resolves them away and sends the request to another
+         * route.
+         */
+        fun unsendable(value: String): String? = when (value) {
+            "" -> "An empty id or name is no path segment: a proxy may resolve it away."
+            ".", ".." -> "'$value' is a relative path segment, which a proxy may resolve away: no path names it."
+            else -> null
+        }
+
+        private const val BAD_REQUEST = 400
     }
 }

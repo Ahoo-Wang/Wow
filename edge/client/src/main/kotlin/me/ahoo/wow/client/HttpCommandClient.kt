@@ -254,7 +254,7 @@ internal class HttpCommandClient(
         val body = if (command is NamedCommand) command.body else command
         val http = PeerRequest(
             context = type.context,
-            path = CommandRoutes.pathOf(route, id?.takeIf { byId }?.let(HttpTransport::encode)),
+            path = CommandRoutes.pathOf(route, id?.takeIf { byId }?.let(HttpTransport::segmentOf)),
             method = route.method,
             caller = caller,
             call = root?.markingDerivedId(request.requestId == null && requestId != null),

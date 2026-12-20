@@ -16,13 +16,17 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.result.FrameworkCodes
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -66,6 +70,24 @@ class HttpQueryDatasetPathEncodingTest {
                 .describedAs(case.label)
                 .isEqualTo(case.expectedRawPath)
         }
+    }
+
+    @Test
+    fun `a name or an id a proxy resolves away is refused, and nothing is sent`() {
+        listOf("shop" to "..", "." to "sales", "shop" to "").forEach { (context, dataset) ->
+            assertThrows<WowProblemException>("$context/$dataset") { HttpQueryApi.datasetPath(context, dataset) }
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+        val box = AggregateType("shop", "box")
+        val boxes = WowClient.service(
+            "reader-service",
+            EndpointResolver.of(mapOf("shop" to peer.base), mapOf("shop" to peer.base)),
+        ).queries.of(Caller.of(tenantId = "t1")).snapshots(box)
+        listOf(".", "..").forEach { id ->
+            assertThrows<WowProblemException>(id) { runBlocking { boxes.state(id) } }
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+        peer.taken.assert().isEmpty()
     }
 
     @Test

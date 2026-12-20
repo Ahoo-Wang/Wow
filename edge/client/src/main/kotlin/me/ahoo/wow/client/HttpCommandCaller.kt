@@ -22,7 +22,11 @@ import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WaitHeader
@@ -136,6 +140,10 @@ class HttpCommandCaller internal constructor(
     @Suppress("TooGenericExceptionCaught") // Whatever fails the exchange is a call that reached no result.
     override suspend fun call(call: OutgoingCall): CommandResult {
         val command = call.command
+        // As the target refuses such an id itself: a rejection, which the saga's @OnRejected takes.
+        command.ref.id.takeIf { command.ref.isAssigned }?.let(HttpTransport::unsendable)?.let { refusal ->
+            return refused(call, refusal)
+        }
         val answer = try {
             transport.exchange(requestOf(call), Exchange.CALL)
         } catch (cancelled: CancellationException) {
@@ -163,6 +171,23 @@ class HttpCommandCaller internal constructor(
         ).exception("The call of ${command.id} to ${command.ref.type.context}")
     }
 
+    /** The result of [call], refused for its aggregate's id before anything was sent. */
+    private fun refused(call: OutgoingCall, refusal: String): CommandResult {
+        val command = call.command
+        val type = command.ref.type
+        return CommandResult.rejected(
+            commandId = command.id,
+            requestId = command.requestId,
+            correlationId = checkNotNull(command.causation).correlationId,
+            ref = command.ref,
+            hop = Hop.accepted(type.context),
+            function = FunctionInfo(FunctionKind.COMMAND, type.context, type.name, call.name),
+            version = null,
+            error = ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, refusal),
+            signalTime = clock(),
+        )
+    }
+
     /** The request of [call]: its command's route, body, request id and expected version, and its root context. */
     internal fun requestOf(call: OutgoingCall): PeerRequest {
         val command = call.command
@@ -176,7 +201,7 @@ class HttpCommandCaller internal constructor(
         }
         return PeerRequest(
             context = ref.type.context,
-            path = CommandRoutes.pathOf(route, ref.id.takeIf { byId }?.let(HttpTransport::encode)),
+            path = CommandRoutes.pathOf(route, ref.id.takeIf { byId }?.let(HttpTransport::segmentOf)),
             method = route.method,
             caller = Caller.ANONYMOUS,
             call = contextOf(call),
