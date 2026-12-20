@@ -36,6 +36,12 @@ class DatasetExposureTest {
         fields = published.fields.map { if (it.name == "phone") it.copy(sensitivity = sensitivity) else it },
     )
 
+    private fun asked(values: String, what: String = "It computes") =
+        published.copy(approvals = listOf("$what from the sensitive values [$values]."))
+
+    private fun String.retyped() = replace("`o`.`amount` AS `amount`", "toString(`o`.`amount`) AS `amount`")
+        .also { check(it != this) }
+
     private class Row(val name: String, val was: DatasetArtifact, val now: DatasetArtifact, val exposes: Boolean)
 
     private fun sensitivity(name: String, was: DatasetSensitivity?, now: DatasetSensitivity?, exposes: Boolean) =
@@ -48,6 +54,12 @@ class DatasetExposureTest {
         Row("another read", published, published.copy(ddl = published.ddl.replace("FINAL", "")), true),
         Row("a field published since", published, published.copy(fields = published.fields + DatasetField("x")), false),
         Row("a new approval", published, published.copy(approvals = listOf("It computes.")), true),
+        Row("a value more to approve", asked("a (DISPLAY)"), asked("a (DISPLAY), b (DISPLAY)"), true),
+        Row("a higher level to approve", asked("a (DISPLAY)"), asked("a (CONFIDENTIAL)"), true),
+        Row("another sentence to approve", asked("a (DISPLAY)"), asked("a (DISPLAY)", "It filters"), true),
+        Row("a value less to approve", asked("a (DISPLAY), b (DISPLAY)"), asked("b (DISPLAY)"), false),
+        Row("a lower level to approve", asked("a.`x, y` (CONFIDENTIAL)"), asked("a.`x, y` (DISPLAY)"), false),
+        Row("a field read as another type", published, published.copy(ddl = published.ddl.retyped()), false),
         Row("an approval gone", published.copy(approvals = listOf("It computes.")), published, false),
         Row("another scope", published, published.copy(scope = DatasetScope(tenant = "other")), true),
         Row("a source governed since", published, published.copy(accessSources = listOf(GOVERNED)), true),

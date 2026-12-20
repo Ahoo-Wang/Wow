@@ -33,10 +33,12 @@ sealed interface DatasetCompilation {
     data class Compiled(val artifact: DatasetArtifact) : DatasetCompilation
 
     /**
-     * Why it does not compile; [forbidden] when it reads a source the catalog may not read at all (a Wow table whose
-     * aggregate an access policy governs), so no version of it is served, whatever its view still gives.
+     * Why it does not compile; [absent] when nothing is wrong but a source gone or under review, or a value its source no
+     * longer has, so a version of it may go on being served. Anything else (a source the catalog may not read at all, a
+     * value too sensitive now for where it is read, a join that no longer keeps the tenants apart) ends that, whatever
+     * its view still gives.
      */
-    data class Invalid(val problems: List<String>, val forbidden: Boolean = false) : DatasetCompilation
+    data class Invalid(val problems: List<String>, val absent: Boolean = false) : DatasetCompilation
 }
 
 /**
@@ -88,7 +90,7 @@ object DatasetCompiler {
         title: String? = null,
         approvedOnly: Boolean = false,
     ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
-        is DatasetBinder.Result.Invalid -> DatasetCompilation.Invalid(bound.problems, bound.forbidden)
+        is DatasetBinder.Result.Invalid -> DatasetCompilation.Invalid(bound.problems, bound.absent)
         is DatasetBinder.Result.Bound ->
             DatasetCompilation.Compiled(compile(bound.dataset, context, name, version, database, title))
     }

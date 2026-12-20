@@ -476,7 +476,8 @@ class DatasetSpec {
                 expectEventTypes(DatasetNeedsRevision::class)
                 expectState {
                     problems.single().assert().contains("Its columns would change")
-                    stillServing.assert().isTrue()
+                    // The member's phone is more protected now than the published version shows it.
+                    stillServing.assert().isFalse()
                     current.assert().isEqualTo(1)
                 }
             }
@@ -524,7 +525,7 @@ class DatasetSpec {
             expectEventTypes(DatasetNeedsRevision::class)
             expectState {
                 problems.single().assert().contains("takes an approver")
-                serving()!!.version.assert().isEqualTo(2)
+                serving().assert().isNull()
             }
         }
     }

@@ -26,9 +26,9 @@ goes to the service that owns it. A retired dataset's views are
 dropped 7 days later. A change of a source recompiles the datasets that read it (`DatasetRecompilation`): what compiles
 with the same columns (names and types) is published as the next version (stricter masking, another rendering); anything
 else (no longer compiling, columns that would change, a new approval) marks the dataset `NEEDS_REVISION`. Its published
-version goes on serving while its view still gives the columns it was published with; once it does not, queries are
-answered 409 `wow.query.dataset-unavailable` ("needs revision"; the problems are in the dataset's state and the log)
-until a revision is published or its sources come back.
+version goes on serving while its view still gives the columns it was published with and it protects no less than its
+definition would today; once either does not hold, queries are answered 409 `wow.query.dataset-unavailable` ("needs
+revision"; the problems are in the dataset's state and the log) until a revision is published or its sources come back.
 
 | Module | Contents |
 | --- | --- |

@@ -100,7 +100,7 @@ internal object DatasetAdvancedBinder {
         sources: Map<String, SourceState?>,
         aliases: MutableMap<String, BoundSource>,
         approvedOnly: Boolean,
-        problems: MutableList<String>,
+        problems: DatasetProblems,
         approvals: MutableList<String>,
         unusable: (String, SourceState?, Boolean) -> String?,
         onForbidden: (SourceState) -> Unit,
@@ -118,7 +118,7 @@ internal object DatasetAdvancedBinder {
                     if (state != null) onForbidden(state)
                     val bad = unusable(rollup.sourceId, state, approvedOnly)
                     if (bad != null) {
-                        problems += bad
+                        problems.absent(bad)
                     } else {
                         val boundSource = BoundSource(rollup.alias, rollup.sourceId, state!!)
                         aliases[rollup.alias] = boundSource
@@ -134,7 +134,7 @@ internal object DatasetAdvancedBinder {
     private fun bindRollupBody(
         rollup: DatasetRollup,
         source: BoundSource,
-        problems: MutableList<String>,
+        problems: DatasetProblems,
         approvals: MutableList<String>,
     ): BoundRollup? {
         val what = "The rollup ${rollup.alias}"
@@ -211,7 +211,7 @@ internal object DatasetAdvancedBinder {
                     ok = false
                 } else {
                     DatasetLineage.problem(source.state, ref)?.let {
-                        problems += "$filterWhat reads $ref: $it"
+                        problems.absent("$filterWhat reads $ref: $it")
                         ok = false
                     }
                 }
@@ -258,7 +258,7 @@ internal object DatasetAdvancedBinder {
         text: String,
         source: BoundSource,
         what: String,
-        problems: MutableList<String>,
+        problems: DatasetProblems,
     ): DatasetExpression.Ref? {
         val expr = try {
             DatasetExpression.parse(text)
@@ -275,7 +275,7 @@ internal object DatasetAdvancedBinder {
             return null
         }
         DatasetLineage.problem(source.state, expr)?.let {
-            problems += "$what reads $expr: $it"
+            problems.absent("$what reads $expr: $it")
             return null
         }
         return expr
@@ -287,7 +287,7 @@ internal object DatasetAdvancedBinder {
         definition: DatasetDefinition,
         aliases: Map<String, BoundSource>,
         rollups: Map<String, BoundRollup>,
-        problems: MutableList<String>,
+        problems: DatasetProblems,
     ): Map<String, BoundUnnest> {
         val bound = linkedMapOf<String, BoundUnnest>()
         unnests.forEach { unnest ->
@@ -310,7 +310,7 @@ internal object DatasetAdvancedBinder {
         aliases: Map<String, BoundSource>,
         rollups: Map<String, BoundRollup>,
         bound: MutableMap<String, BoundUnnest>,
-        problems: MutableList<String>,
+        problems: DatasetProblems,
     ) {
         val what = "The unnest ${unnest.alias}"
         val expr = try {
@@ -342,15 +342,18 @@ internal object DatasetAdvancedBinder {
         val canonicalRef = parentUnnest?.expand(expr) ?: expr
         val col = rootSource.state.columns.firstOrNull { it.name == canonicalRef.column }
         if (col == null) {
-            problems += "$what reads $expr: ${canonicalRef.column} is not a column of ${rootSource.state.database}.${rootSource.state.table}."
+            problems.absent(
+                "$what reads $expr: ${canonicalRef.column} is not a column of " +
+                    "${rootSource.state.database}.${rootSource.state.table}."
+            )
             return
         }
         if (!DatasetLineage.isJsonColumn(col.type)) {
-            problems += "$what reads $expr: ${canonicalRef.column} is ${col.type}, not a JSON column."
+            problems.absent("$what reads $expr: ${canonicalRef.column} is ${col.type}, not a JSON column.")
             return
         }
         DatasetLineage.problem(rootSource.state, canonicalRef)?.let {
-            problems += "$what reads $expr: $it"
+            problems.absent("$what reads $expr: $it")
             return
         }
         val parentPath = if (parentUnnest != null) listOf(expr.column) + expr.path else expr.path
@@ -379,12 +382,17 @@ internal object DatasetAdvancedBinder {
         }
     }
 
+    /** Checks [metrics] against the columns, of which [names] are declared and [boundByName] read something there is. */
     @Suppress("CyclomaticComplexMethod")
     fun validateMetrics(
         metrics: List<DatasetMetric>,
+        names: Set<String>,
         boundByName: Map<String, BoundColumn>,
-        problems: MutableList<String>,
+        problems: DatasetProblems,
     ) {
+        fun unbound(field: String, problem: String) {
+            if (field in names) problems.absent(problem) else problems += problem
+        }
         val seen = HashSet<String>()
         metrics.forEach { metric ->
             val what = "The metric ${metric.name}"
@@ -409,7 +417,7 @@ internal object DatasetAdvancedBinder {
                 } else {
                     val col = boundByName[field]
                     when {
-                        col == null -> problems += "$what references unknown column [$field]."
+                        col == null -> unbound(field, "$what references unknown column [$field].")
                         col.sensitivity != null ->
                             problems += "$what cannot aggregate sensitive column [$field]."
                     }
@@ -426,7 +434,8 @@ internal object DatasetAdvancedBinder {
             metric.filter?.let { filter ->
                 val col = boundByName[filter.field]
                 when {
-                    col == null -> problems += "$what filter references unknown column [${filter.field}]."
+                    col == null ->
+                        unbound(filter.field, "$what filter references unknown column [${filter.field}].")
                     col.sensitivity != null ->
                         problems += "$what filter cannot reference sensitive column [${filter.field}]."
                 }
