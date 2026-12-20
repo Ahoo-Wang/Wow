@@ -339,7 +339,7 @@ src/
     datasetResources.ts       — `DatasetResources` (D85, D93): an engine's datasets kept in step with one service's directory or several — registered, registered again on a new version, removed when no longer listed; an id two catalogs list is the first one's, the other reported (`DatasetRefresh.duplicates`, `onDuplicate`), a catalog that cannot be read keeps what it served (`onCatalogError`); `refresh` answers what it found (`DatasetRefresh`)
     datasetActions.ts         — `datasetReferenceActions` (D623/D624 §6.4): groups `GET {actionsPath}` reference commands by target aggregate entity and merges typed `CommandClient` overrides by command name
     datasetCatalogCache.ts    — Fetcher-scoped `/wow/dataset` directory cache (`listDatasetsCached`, `resolveDatasetEntry`, `invalidateDatasetDirectoryCache`) preserving authoritative federated BFF routes across sibling L1 widgets
-    viewStoreCapabilities.ts  — `ViewStoreCapabilitiesSnapshot` wire contract, `viewPermissionsFromCapabilities`, `probeRemoteViewStoreCapabilities` (404/501 fallback), and `permissionsForRolePreset` (`viewer` | `analyst` | `admin`)
+    viewStoreCapabilities.ts  — `ViewStoreCapabilitiesSnapshot` wire contract, `viewPermissionsFromCapabilities`, `probeRemoteViewStoreCapabilities` (404 and 501 are no store, any other failure is thrown), and `permissionsForRolePreset` (`viewer` | `analyst` | `admin`)
     dashboardRuntime.ts       — `DashboardViewRuntime`: the parts in `dashboard/` assembled over one `RuntimeStore` and one clock — admission, the state and the timer wired, and the panels kept in line through `PanelSync` (`dashboard/panelSync.ts`), which lines the references, the child runtimes and what the filters hold up with the config; only the tab on screen runs (`showTab`)
     definitions.ts            — The definition registry: judged once, refused at the point of use
     capabilities.ts           — `SourceCapabilities`: the descriptor cache one engine holds, read before a view over a source first runs (`prepareFor`), checked again on a refresh and on the page coming back; each definition narrowed once per version and its findings reported once (`effective`), refused where the descriptor contradicts it; the limits per source; who runs on a source, told when its descriptor changes (`watch`)
@@ -1027,7 +1027,8 @@ src/
       DatasetFieldGuide.tsx   — Plain-language field, access-scope, and semantic metric glossary dialog for a dataset
       DatasetPlazaCard.tsx    — Data Plaza card, discovery toolbar (topic pills, favorites toggle, search), and loading skeleton grid
       DatasetSwitcher.tsx     — Searchable popover dataset switcher with zero-jargon titles, descriptions, topic grouping, keyboard navigation, and non-overlapping checkmark slot
-      viewApp.ts              — `createWowViewApp`: one-stop L2 factory assembling `ViewEngine`, dataset directory discovery, tiered `ViewStore` with remote capability probe/fallback, and entity bindings
+      viewApp.ts              — `createWowViewApp`: one-stop L2 factory assembling `ViewEngine`, dataset directory discovery, the app's store and entity bindings; `ready()` shared, asked again after it failed
+      viewAppStore.ts         — Which store an app keeps its views in (`appStoreOf`): decided once, every call waiting for it; a given store never replaced, the browser standing in only where a server says it has none; permissions by each view's audience
       RefreshControl.tsx      — Refresh now, and the auto-refresh cadence menu, as one split button
       ResultToolbar.tsx       — Selection, bulk slot, layout, columns, refresh
       SaveActions.tsx         — The split save button group: save in place, and the menu of the other ways to save

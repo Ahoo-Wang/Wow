@@ -240,9 +240,13 @@ export function useViewList(
     };
   }, [engine, definitionId, key]);
 
+  // Asked again at each answer, a failed one too: which store an app keeps
+  // its views in, and what its server allows, may be known only by then
+  // (`createWowViewApp`).
   const permissions = useMemo(
     () => engine.permissions(definitionId),
-    [engine, definitionId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `list`: above
+    [engine, definitionId, list],
   );
   const reload = useCallback(
     (options?: ViewListRefreshOptions) =>
