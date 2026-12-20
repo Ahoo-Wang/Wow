@@ -36,7 +36,6 @@ import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.spi.config.configCheck
-import me.ahoo.wow.spi.json.WowJson
 import org.springframework.context.SmartLifecycle
 import java.io.IOException
 import java.net.URI
@@ -48,12 +47,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
-
-/** Result of fetching `GET /analytics-catalog/publications`. */
-internal sealed interface CatalogFeedResult {
-    data object NotModified : CatalogFeedResult
-    data class Updated(val feed: CatalogDatasetPublications.Feed, val etag: String?) : CatalogFeedResult
-}
 
 /** HTTP transport abstraction for polling the analytics catalog publication feed. */
 internal fun interface CatalogFeedClient {
@@ -143,9 +136,9 @@ internal class HttpCatalogFeedClient(
         when (val status = response.statusCode()) {
             HTTP_NOT_MODIFIED -> CatalogFeedResult.NotModified
             HTTP_OK -> {
-                val feed = WowJson.mapper.readValue(response.body(), CatalogDatasetPublications.Feed::class.java)
+                val read = CatalogFeedReading.read(response.body())
                 val etag = response.headers().firstValue("ETag").orElse(null)
-                CatalogFeedResult.Updated(feed, etag)
+                CatalogFeedResult.Updated(read.feed, etag, read.unread)
             }
             else -> throw IOException("Analytics catalog publication feed [$uri] returned HTTP $status.")
         }
@@ -204,6 +197,9 @@ class HostDatasetCatalogSubscriber internal constructor(
 
     // Why each of [applied] refused for its protection is: served unavailable, or not at all, as long as it is applied.
     private val withheld = HashMap<AggregateType, String>()
+
+    // The names served unavailable for a publication this node could not read, none of them applied (#10158).
+    private val unreadable = HashSet<AggregateType>()
 
     // Whether the LKG snapshot misses what was applied last: written again at the next sync.
     private var unsaved = false
@@ -286,7 +282,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             return@withLock 0
         }
         val updated = result as CatalogFeedResult.Updated
-        val changes = applyFeed(updated.feed, full = full)
+        val changes = applyFeed(updated.feed, updated.unread, full = full)
         cursor = maxOf(cursor, updated.feed.cursor)
         lastEtag = updated.etag
         if (full) lastFullSync = now
@@ -309,9 +305,17 @@ class HostDatasetCatalogSubscriber internal constructor(
         cursor = maxOf(cursor, snapshot.cursor)
     }
 
-    private fun applyFeed(feed: CatalogDatasetPublications.Feed, full: Boolean): Int {
+    private fun applyFeed(
+        feed: CatalogDatasetPublications.Feed,
+        unread: List<UnreadPublication>,
+        full: Boolean,
+    ): Int {
         var changes = 0
         val seen = HashSet<AggregateType>()
+        unread.forEach { publication ->
+            seen += publication.name
+            if (refuseUnread(publication)) changes++
+        }
         for (descriptor in feed.datasets) {
             val name = descriptor.aggregateType
             if (descriptor.status == CatalogDatasetPublications.STATUS_RETIRED) {
@@ -322,7 +326,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             if (applyDescriptor(descriptor)) changes++
         }
         if (full) {
-            val vanished = applied.keys.filter { it !in seen }
+            val vanished = (applied.keys + unreadable).filter { it !in seen }
             vanished.forEach { name -> if (removeCatalogDataset(name)) changes++ }
             if (refusedByName.keys.retainAll(seen + applied.keys)) publishRefused()
         }
@@ -386,8 +390,39 @@ class HostDatasetCatalogSubscriber internal constructor(
         }
         applied[name] = descriptor
         withheld.remove(name)
+        unreadable.remove(name)
         if (refusedByName.remove(name) != null) publishRefused()
         return true
+    }
+
+    /**
+     * Refuses [publication], which this node could not read (#10158): it is listed, and its name is served unavailable,
+     * as one whose protection the node cannot read is, since what was served under it may protect less than the
+     * publication asks for. Nothing of it is applied, so a publication the node reads, the one before it included,
+     * serves the name again. A file's dataset the catalog does not replace stays served.
+     */
+    private fun refuseUnread(publication: UnreadPublication): Boolean {
+        val name = publication.name
+        refuse(name, IllegalArgumentException("its publication does not read: ${publication.reason}"))
+        if (name in fileDatasets && options.precedence != DatasetPrecedence.CATALOG_FIRST) return false
+        applied.remove(name)
+        withheld.remove(name)
+        unreadable += name
+        unsaved = true
+        if (datasets[name]?.unavailable == UNREADABLE_PUBLICATION) return false
+        val dataset = datasets[name]?.withUnavailable(UNREADABLE_PUBLICATION)
+            ?: CatalogDatasetPublications.toUnavailableDataset(
+                CatalogDatasetPublications.Descriptor("${name.context}.${name.name}", name.context, name.name),
+                UNREADABLE_PUBLICATION,
+            )
+        return try {
+            datasets.put(dataset)
+            true
+        } catch (refused: IllegalArgumentException) {
+            drop(name, refused)
+        } catch (refused: IllegalStateException) {
+            drop(name, refused)
+        }
     }
 
     /**
@@ -437,7 +472,7 @@ class HostDatasetCatalogSubscriber internal constructor(
 
     private fun removeCatalogDataset(name: AggregateType): Boolean {
         withheld.remove(name)
-        if (applied.remove(name) == null) {
+        if (applied.remove(name) == null && !unreadable.remove(name)) {
             if (refusedByName.remove(name) != null) publishRefused()
             return false
         }
@@ -545,6 +580,9 @@ class HostDatasetCatalogSubscriber internal constructor(
 
         /** Why a dataset whose publication this node cannot read the protection of is unavailable. */
         const val UNREADABLE_PROTECTION: String = "this node cannot read its protection"
+
+        /** Why a dataset whose publication this node could not read is unavailable (#10158). */
+        const val UNREADABLE_PUBLICATION: String = "this node cannot read its publication"
 
         private const val MIN_BACKOFF_MS: Long = 10L
         private const val MAX_SSE_RECONNECT_DELAY_MS: Long = 30_000L

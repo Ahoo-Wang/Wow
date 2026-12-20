@@ -1,0 +1,95 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spring.boot.query
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications
+import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+
+/** Result of fetching `GET /analytics-catalog/publications`. */
+internal sealed interface CatalogFeedResult {
+    data object NotModified : CatalogFeedResult
+    data class Updated(
+        val feed: CatalogDatasetPublications.Feed,
+        val etag: String?,
+        val unread: List<UnreadPublication> = emptyList(),
+    ) : CatalogFeedResult
+}
+
+/** A publication of the catalog's feed this node could not read: the dataset it names, and why (#10158). */
+internal data class UnreadPublication(val name: AggregateType, val reason: String)
+
+/**
+ * The catalog's publication feed, each publication read on its own (#10158): one that does not read as a descriptor
+ * (a value of another type, a `null` where the catalog writes none) is kept by the dataset it names, to be refused
+ * under that name, and the rest of the feed goes on. One that names no dataset (a blank or missing context or dataset)
+ * is logged and left out. What the feed says of itself (its channel and cursor) is read as a whole, as before.
+ */
+internal object CatalogFeedReading {
+    private val logger = KotlinLogging.logger {}
+
+    /** A feed of the publications that read, and those that did not. */
+    data class Read(val feed: CatalogDatasetPublications.Feed, val unread: List<UnreadPublication>)
+
+    fun read(body: ByteArray): Read {
+        val root = WowJson.mapper.readTree(body)
+        check(root is ObjectNode) { "The analytics catalog's publication feed is no JSON object." }
+        val publications = root.get(DATASETS)
+        val envelope = root.deepCopy().apply { remove(DATASETS) }
+        val feed = WowJson.mapper.treeToValue(envelope, CatalogDatasetPublications.Feed::class.java)
+        val readable = ArrayList<CatalogDatasetPublications.Descriptor>()
+        val unread = ArrayList<UnreadPublication>()
+        publications?.takeIf { it.isArray }?.forEach { publication ->
+            val name = nameOf(publication)
+            if (name == null) {
+                logger.warn { "A publication of the analytics catalog's feed names no dataset; it is left out." }
+                return@forEach
+            }
+            when (val read = descriptorOf(publication)) {
+                is CatalogDatasetPublications.Descriptor -> readable += read
+                else -> unread += UnreadPublication(name, read.toString())
+            }
+        }
+        return Read(feed.copy(datasets = readable), unread)
+    }
+
+    /** The dataset [publication] names: its context and its dataset, each a string that is not blank. */
+    private fun nameOf(publication: JsonNode): AggregateType? {
+        fun part(field: String): String? =
+            publication.get(field)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
+        val context = part("context") ?: return null
+        val dataset = part("dataset") ?: return null
+        return runCatching { AggregateType(context, dataset) }.getOrNull()
+    }
+
+    /** [publication] as a descriptor, or why it is none. */
+    private fun descriptorOf(publication: JsonNode): Any = try {
+        when {
+            holdsNullItem(publication) -> "a list of it holds null"
+            else -> WowJson.mapper.treeToValue(publication, CatalogDatasetPublications.Descriptor::class.java)
+        }
+    } catch (unreadable: JacksonException) {
+        unreadable.originalMessage ?: unreadable.toString()
+    }
+
+    /** Whether a list at any depth of [node] holds `null`, which the catalog never writes and no descriptor reads. */
+    private fun holdsNullItem(node: JsonNode): Boolean =
+        node.isArray && node.any { it.isNull } || node.isContainer && node.any(::holdsNullItem)
+
+    private const val DATASETS = "datasets"
+}
