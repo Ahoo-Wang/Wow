@@ -118,6 +118,11 @@ describe('the time beside the calendar', () => {
     expect(document.activeElement).toBe(box('From time hour'));
     expect(box('To time hour')).toBeTruthy();
     expect(day.changes).toEqual([]);
+
+    // Folded again with no time typed: nothing to write.
+    await user.click(screen.getByRole('button', { name: 'Remove time' }));
+    expect(day.changes).toEqual([]);
+    expect(screen.getByText('Whole day')).toBeTruthy();
   });
 
   it('types 09:05 to the minute, moving on from the hour by itself', async () => {
@@ -227,6 +232,27 @@ describe('the time beside the calendar', () => {
     expect(
       document.querySelector('[data-slot="date-time-status"]')?.textContent,
     ).toBe('Time removed: whole days');
+  });
+
+  it('removes both times in one press while both are set (#9958)', async () => {
+    const user = userEvent.setup();
+    const day = editor({ input: 'dateRange', range: true, withTime: true }, {
+      type: 'absolute',
+      from: '2026-09-16T09:00',
+      to: '2026-09-20T18:45',
+    } as never);
+    await user.click(screen.getByRole('button', { name: /^Signed: / }));
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Remove time' }),
+    );
+
+    expect(day.last()).toEqual({
+      type: 'absolute',
+      from: '2026-09-16',
+      to: '2026-09-20',
+    });
+    expect(screen.getByText('Whole day')).toBeTruthy();
   });
 
   it('waits for a day before a time of day can be given', async () => {

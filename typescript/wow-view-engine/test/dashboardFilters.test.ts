@@ -258,6 +258,24 @@ describe('what the filters hold', () => {
   });
 });
 
+describe("a one-day filter's condition (#9922)", () => {
+  it('closes a day written without its end on that same day', () => {
+    const day: DashboardField = { ...CREATED, oneDay: true };
+    expect(
+      filterCondition(day, { type: 'absolute', from: '2026-09-21' }, kinds),
+    ).toMatchObject({
+      field: 'created',
+      operator: FilterOperator.BETWEEN,
+      value: { type: 'absolute', from: '2026-09-21', to: '2026-09-21' },
+    });
+    // A filter that is not one-day keeps an open start as it was written.
+    expect(
+      filterCondition(CREATED, { type: 'absolute', from: '2026-09-21' }, kinds)
+        ?.value,
+    ).toEqual({ type: 'absolute', from: '2026-09-21' });
+  });
+});
+
 describe('the condition one panel runs under', () => {
   const board = dashboardConfig({
     fields: [REGION, CREATED, { name: 'paid', label: 'Paid', kind: 'boolean' }],

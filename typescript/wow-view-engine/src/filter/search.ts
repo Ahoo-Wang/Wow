@@ -23,6 +23,7 @@ import type { FieldKindRegistry } from './fieldKind.js';
 import {
   composedSidesOf,
   isFilterGroup,
+  isFilterLeaf,
   isNegation,
   markComposedSides,
   sameFilterTree,
@@ -39,7 +40,7 @@ import {
 export function rootSearch(tree: FilterTree, field: string): string {
   if (tree.op !== FilterOperators.AND) return '';
   const leaf = tree.children.find(
-    (node): node is FilterLeaf => isLeaf(node) && node.field === field,
+    (node): node is FilterLeaf => isFilterLeaf(node) && node.field === field,
   );
   return leaf && typeof leaf.value === 'string' ? leaf.value : '';
 }
@@ -318,9 +319,7 @@ function asAndRoot(tree: FilterTree): FilterTree {
 }
 
 function searchAt(root: FilterTree, field: string): number {
-  return root.children.findIndex(node => isLeaf(node) && node.field === field);
-}
-
-function isLeaf(node: FilterNode): node is FilterLeaf {
-  return 'field' in node;
+  return root.children.findIndex(
+    node => isFilterLeaf(node) && node.field === field,
+  );
 }
