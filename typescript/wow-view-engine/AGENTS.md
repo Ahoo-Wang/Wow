@@ -501,7 +501,6 @@ src/
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
     wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
-    withheldFilters.ts        — A board's withheld filters: their values masked, and an edit that would show one taken back (`keepingWithheld`)
   testing/                    — The `/testing` entry (D65): an in-memory `ViewSource` with Wow's query semantics, `admit` (host-integration.md 6), `resolveNavigation` (host-integration.md 4) and `actionHarness` (host-integration.md 6), for a host's tests — imports `model`, the `runtime/source` type, `runtime/admission`, `runtime/routes` and `runtime/actions`
     index.ts                  — Entry — `memorySource`, `matches`, `MemorySourceOptions`, each named
     actions.ts                — `actionHarness`: a host's declared actions read by the engine's own rules without a screen — where each is offered, a record's state and reason, a selection's split, what a press asks, the form, when a record flips, and `run` as the engine sends it

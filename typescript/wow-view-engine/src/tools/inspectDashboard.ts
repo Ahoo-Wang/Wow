@@ -29,7 +29,7 @@ import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
-import { fixedScopeShown } from './withheldFilters.js';
+import { describeFilter } from '../filter/index.js';
 import {
   resolveDashboardFilterLookupModes,
   withheldFilterReason,
@@ -39,7 +39,6 @@ import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
 import {
   isSensitiveFieldDefinition,
-  maskedOrNull,
   qualifiedFields,
   REDACTED_VALUE,
   redactRecordCells,
@@ -353,8 +352,8 @@ export function buildDashboardInspect({
     const value = snap.filters.values[field.name] ?? null;
     const fromPanel = snap.filters.from?.[field.name] ?? null;
     const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
-    // A withheld filter shows none of its wired fields' values: not one it
-    // holds (a press sets it to a group's), nor the options they declare.
+    // A withheld filter lists none of its wired fields' values, the options
+    // they declare included. The value in force is shown, as a view's is.
     const withheld =
       withheldFilterReason(runtimeField, runtime, binding.engine) !== null;
     const options = withheld
@@ -369,7 +368,7 @@ export function buildDashboardInspect({
       name: field.name,
       label: field.label,
       type,
-      value: withheld ? maskedOrNull(value) : toToolJson(value),
+      value: toToolJson(value),
       required: field.required === true,
       multiple: field.multiple === true,
       lockedByHost: runtime.holdsFilter?.(field.name) === true,
@@ -383,7 +382,11 @@ export function buildDashboardInspect({
     });
   });
 
-  const fixedScopeSummary = fixedScopeShown(runtime, binding.engine);
+  const fixedScopeSummary = describeFilter(
+    runtime.fields,
+    draft.fixed,
+    runtime.kinds,
+  ).map(item => item.text);
 
   const includeData = include.has('data');
   const panels = include.has('panels')

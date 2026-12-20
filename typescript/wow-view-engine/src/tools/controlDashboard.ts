@@ -35,7 +35,6 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { heldValuesShown, keepingWithheld } from './withheldFilters.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -261,7 +260,7 @@ async function handleReadAction(
     return toToolJsonObject({
       ok: true,
       action,
-      filters: heldValuesShown(runtime, binding.engine),
+      filters: runtime.getSnapshot().filters.values,
     });
   }
   if (action === 'set_time_grouping') {
@@ -426,13 +425,11 @@ export function createDashboardControlTool(
           binding.engine,
         );
         return resolveJsonText(
-          keepingWithheld(binding, () =>
-            handleDraftEdit(
-              binding,
-              action,
-              args,
-              deps.contentUrls ?? IN_APP_ONLY,
-            ),
+          handleDraftEdit(
+            binding,
+            action,
+            args,
+            deps.contentUrls ?? IN_APP_ONLY,
           ),
           resolver,
         );
