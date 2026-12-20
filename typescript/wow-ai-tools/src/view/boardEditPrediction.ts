@@ -23,11 +23,15 @@ import type {
   DashboardRuntimeState,
   DashboardViewConfig,
   DashboardViewPanel,
+  DataViewDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  filterTypeOf,
   filtersOf,
   isViewPanel,
   panelTab,
+  withTimeBindings,
+  type PanelTime,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { isRecordObject } from './text.js';
 
@@ -51,7 +55,6 @@ const KEEPS_WIRES: ReadonlySet<string> = new Set([
   'manage_tab:add',
   'manage_tab:rename',
   'manage_tab:move',
-  'manage_filter:add',
   'manage_filter:rename',
   'manage_filter:update',
 ]);
@@ -59,6 +62,7 @@ const KEEPS_WIRES: ReadonlySet<string> = new Set([
 /** Edits that may take a wire off, each predicted by `predictNextDraft`. */
 const MOVES_WIRES: ReadonlySet<string> = new Set([
   'remove_panel',
+  'manage_filter:add',
   'update_panel',
   'manage_tab:remove',
   'manage_filter:retype',
@@ -87,6 +91,7 @@ export function predictEdit(
   draft: DashboardViewConfig,
   action: string,
   args: ToolJsonObject,
+  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
 ): DashboardViewConfig | 'unknown' {
   const key = editKey(action, args);
   if (KEEPS_WIRES.has(key)) return draft;
@@ -95,7 +100,40 @@ export function predictEdit(
   if (action === 'update_panel' && typeof spec?.instanceId !== 'string') {
     return draft;
   }
-  return predictNextDraft(draft, action, args) ?? 'unknown';
+  const next = predictNextDraft(draft, action, args);
+  if (next === null) return 'unknown';
+  // The time filter's own wires, read again as the engine reads every board
+  // it commits: a second date filter takes them all off, a new view its own.
+  return next === draft
+    ? draft
+    : withTimeBindings(next, timeOfPanel(definitionOf));
+}
+
+/**
+ * What a panel's view says of time, as the engine reads it (`panelTime`):
+ * a system view's own time field where it names one, else its definition's;
+ * `undefined` for a view whose definition is not known, which the engine
+ * wires once it is.
+ */
+function timeOfPanel(
+  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
+): PanelTime {
+  return panel => {
+    const definition = definitionOf(panel);
+    if (!definition) return undefined;
+    const parts = panel.instanceId?.split(':') ?? [];
+    const own =
+      panel.owned === undefined &&
+      parts.length === 3 &&
+      parts[0] === 'system' &&
+      parts[1] === definition.id
+        ? definition.views?.find(view => view.id === parts[2])?.timeField
+        : undefined;
+    const name = own === undefined ? definition.timeField : own;
+    if (name === undefined) return undefined;
+    if (name === null) return null;
+    return definition.fields.find(field => field.name === name) ?? null;
+  };
 }
 
 /**
@@ -137,7 +175,8 @@ function predictNextDraft(
             id: panel.id,
             kind: 'view',
             layout: panel.layout,
-            bindings: panel.bindings,
+            // A wire made from the old view goes with it, as in the engine.
+            bindings: panel.bindings.filter(wire => wire.derived !== true),
             ...(panel.tab !== undefined ? { tab: panel.tab } : {}),
             ...(panel.title !== undefined ? { title: panel.title } : {}),
             ...(panel.ignoresTime !== undefined
@@ -156,6 +195,7 @@ function predictNextDraft(
     if (spec.op === 'add') {
       const type = typeof spec.type === 'string' ? spec.type : 'text';
       const kind = FILTER_TYPE_KIND[type] ?? 'string';
+      // Only its type counts here: a second date filter unwires the first.
       const synthetic: DashboardField = {
         name: '__predicted_filter__',
         label: 'Filter',
@@ -166,13 +206,21 @@ function predictNextDraft(
     const name = typeof spec.name === 'string' ? spec.name : '';
     if (!name) return null;
     if (spec.op === 'unbind' && typeof spec.panelId === 'string') {
+      // A panel unwired by hand from a date filter reads whole from then on.
+      const dated =
+        filterTypeOf(
+          filtersOf(draft).find(field => field.name === name)?.kind,
+        ) === 'date';
       return {
         ...draft,
         panels: draft.panels.map(panel =>
-          panel.id === spec.panelId && isViewPanel(panel)
+          panel.id === spec.panelId &&
+          isViewPanel(panel) &&
+          panel.bindings.some(b => b.dashboardField === name)
             ? {
                 ...panel,
                 bindings: panel.bindings.filter(b => b.dashboardField !== name),
+                ...(dated ? { ignoresTime: true as const } : {}),
               }
             : panel,
         ),

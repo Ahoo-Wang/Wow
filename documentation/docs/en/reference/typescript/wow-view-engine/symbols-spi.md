@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 110 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports — 112 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -40,6 +40,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 110 — with its kind an
 | `MAX_PANEL_LINKS` | const | Links one links panel may hold. | — |
 | `MappedFilter` | interface | A filter carried onto another dataset, and what of it could not be. | — |
 | `MetricFunction` | type | Which summary a metric is, in one token. | — |
+| `PanelTime` | type | What a panel's view says of time: the field its records happen at, `null` for a view read whole, `undefined` where it says nothing — a view not known yet, or a definition that declares no time field, whose wires are all the author's. | — |
 | `PresetDateTimeValue` | interface | A named calendar window, resolved against the evaluation moment. | — |
 | `QueryFailureReporter` | type | Tells the host of one failed query, once the source's answer has been read: the report says the service's problem `code` as it gave it, and which rule a Wow service said the query broke and where (`context.violation`), so it waits for the body. | — |
 | `QueryReadOperation` | type | A query whose failure a query reporter tells; `labels` says its remote. | — |
@@ -123,6 +124,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 110 — with its kind an
 | `valueCandidateField` | function | Resolves the underlying field definition for value candidate lookup. | — |
 | `withRootSearch` | function | Returns a copy of `filter` with its root text-search condition updated. | — |
 | `withScopeFilter` | function | A config as it would run: the scope filter ANDed after its own conditions. | — |
+| `withTimeBindings` | function | The board with its time filter wired to every data panel it reaches on its own through `timeOf` (`auto` and `derived`), and every wire derived before that no longer follows taken off: one whose view says otherwise now or is not known, one on a panel that reads whole, and every one while the board has no single date filter. | — |
 | `withoutScopeModeWarning` | function | Strips scope-mode warnings from a validation issue list. | — |
 | `wordReferences` | function | A derived metric's text with every reference `metricReferenceText` wrote in it replaced by what `word` makes of its summary, its name and the condition it counts under, when it has one. | — |
 
