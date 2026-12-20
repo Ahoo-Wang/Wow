@@ -456,7 +456,8 @@ test('a count of codecov.yml not written right after its flag throws (#9980)', (
 
 test('the runs are read to the last page GitHub answers, ten (#9980)', async () => {
   const pages = [];
-  for await (const _ of readRuns({
+  let runs = 0;
+  for await (const run of readRuns({
     repository: 'Ahoo-Wang/Wow',
     before: Date.parse('2026-12-13T00:00:00Z'),
     api: async url => {
@@ -464,8 +465,12 @@ test('the runs are read to the last page GitHub answers, ten (#9980)', async () 
       return { workflow_runs: Array.from({ length: 100 }, () => ({})) };
     },
     sleep: async () => {},
-  }));
+  })) {
+    assert.ok(run);
+    runs += 1;
+  }
   assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.equal(runs, 1000);
 });
 
 test('the job fails when no nightly can be compared with (#9980)', async () => {
