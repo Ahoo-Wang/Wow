@@ -93,7 +93,7 @@ fun accessResolveRoutes(
         context.aggregates.map { AggregateType(context.name, it.name) to it }
     }.toMap()
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
-    val problems = FailureProblems.of(manifest, statuses)
+    val problems = FailureProblems.of(manifest, statuses, emptyList())
     val handler = AccessResolveHandler(
         aggregates = aggregates,
         access = access,
