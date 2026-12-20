@@ -186,6 +186,14 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 - **重新生成客户端与 OpenAPI。** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成所有 TypeScript 客户端，并重新构建对端 api 模块，在编译期捕获契约变化（例如保留的聚合名或结果包装形状）。
 - **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin、Java 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
 
+### 分析目录 {#the-analytics-catalog}
+
+10.0.0 按源现在要求的保护来约束数据集，因此可能停止提供预发布版所提供的内容（[源改变时](../data/datasets#when-a-source-changes)）。升级之前先查看：
+
+- **由访问策略决定行的表。** `SELECT database, table, writer, access FROM <database>.wow_catalog FINAL WHERE access != 'default'` 找出分析人员的源不能描述的表。`access` 为空说明写入的节点没有查询引擎：每个其 Sink 为分析目录供数的节点都要运行查询引擎（[wow_catalog](./clickhouse#wow-catalog)）。
+- **需要修订的数据集。** 如果已发布版本的保护低于同一个定义今天会给出的保护，从它读取的源下一次改变起，查询以 409 `wow.query.dataset-unavailable` 回答，而预发布版会继续提供它。请修订并发布控制台在 _Needs revision_ 中列出的数据集。
+- **固定的版本。** 通道或应用固定到较早的版本时，如果那个版本的保护更低，或它的定义在本版本中以别的方式读取源，固定会移到数据集正在提供的版本。要再次固定较早的定义，先把数据集切回它（`RollbackDataset`），再固定由此得到的版本。
+
 ### 客户端、配置与部署 {#clients-configuration-and-deployment}
 
 - **客户端与服务一起升级。** 将 Kotlin（`wow-client`）、TypeScript（`@ahoo-wang/wow-client`）与对端调用方与被调用服务同步升级，确保 HTTP problem 格式、请求头与查询响应一致（[HTTP API](../reference/http)、[安全](./security)）。
