@@ -561,6 +561,30 @@ async function getGcpAccessToken() {
   return data.access_token;
 }
 
+/** How long one list read may take before it counts as unanswered. */
+const READ_TIMEOUT_MS = 15_000;
+
+/**
+ * A GET of the lists the caps and the drain are decided on, tried again (after each of `config.readRetryDelaysMs`,
+ * 1 s then 3 s) while it answers 5xx or 429 or does not answer within READ_TIMEOUT_MS: one gateway error must not stop
+ * every launch, as a single read of a run's jobs often meets one (#8296). The last answer is returned as it is, and a
+ * read that never answered throws, so the caller still fails closed on a lasting failure.
+ */
+export async function fetchRead(config, url, headers) {
+  const delays = config.readRetryDelaysMs ?? [1_000, 3_000];
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    } catch (err) {
+      if (attempt >= delays.length) throw err;
+    }
+    if (res && (res.ok || (res.status < 500 && res.status !== 429))) return res;
+    if (attempt >= delays.length) return res;
+    await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+  }
+}
+
 /**
  * List currently active ephemeral CI runner VMs (name + profile label) across configured zones, each zone to its
  * last page. The caps are checked against this count, so one that is not whole is none: null when a zone does not
@@ -575,9 +599,7 @@ async function listActiveRunners(config, gcpToken) {
         `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
         `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}` +
         (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${gcpToken}` },
-      });
+      const res = await fetchRead(config, url, { Authorization: `Bearer ${gcpToken}` });
       if (!res.ok) throw new Error(`${zone}: HTTP ${res.status}`);
       const data = await res.json();
       for (const vm of data.items ?? []) {
@@ -595,8 +617,10 @@ async function listActiveRunners(config, gcpToken) {
   try {
     await Promise.all(config.runnerZones.map(listZone));
   } catch (err) {
-    console.warn(
-      `The active runners could not be counted (${err.message}); launching none until the next reconcile`,
+    console.error(
+      `The active runners could not be counted (${err.message}); launching none until the next reconcile. ` +
+        'A zone that keeps failing (an outage, or a name in GCP_RUNNER_ZONES that does not exist) stops every ' +
+        'launch: correct or remove it.',
     );
     return null;
   }
@@ -676,6 +700,8 @@ export function selectIdleOrphanCandidates(
 }
 
 const GITHUB_PAGE = 100;
+/** A run's jobs, 30 a page: a page of 100 of a large run straddles GitHub's gateway timeout (#8296). */
+const JOBS_PAGE = 30;
 const JOB_READS_AT_ONCE = 10;
 
 /**
@@ -685,20 +711,18 @@ const JOB_READS_AT_ONCE = 10;
  */
 async function listRunsWithJobs(config, ghToken, statuses) {
   const base = `https://api.github.com/repos/${config.allowedRepository}/actions/runs`;
-  const readAll = async (url, key) => {
+  const readAll = async (url, key, pageSize = GITHUB_PAGE) => {
     const all = [];
     for (let page = 1; ; page++) {
-      const res = await fetch(`${url}per_page=${GITHUB_PAGE}&page=${page}`, {
-        headers: {
-          Authorization: `Bearer ${ghToken}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'wow-gcp-ci-dispatcher',
-        },
+      const res = await fetchRead(config, `${url}per_page=${pageSize}&page=${page}`, {
+        Authorization: `Bearer ${ghToken}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'wow-gcp-ci-dispatcher',
       });
       if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
       const items = (await res.json())[key] ?? [];
       all.push(...items);
-      if (items.length < GITHUB_PAGE) return all;
+      if (items.length < pageSize) return all;
     }
   };
   try {
@@ -718,14 +742,14 @@ async function listRunsWithJobs(config, ghToken, statuses) {
         ...(await Promise.all(
           pending.splice(0, JOB_READS_AT_ONCE).map(async run => ({
             run,
-            jobs: await readAll(`${base}/${run.id}/jobs?`, 'jobs'),
+            jobs: await readAll(`${base}/${run.id}/jobs?`, 'jobs', JOBS_PAGE),
           })),
         )),
       );
     }
     return result;
   } catch (err) {
-    console.warn(`The workflow runs could not be read whole: ${err.message}`);
+    console.error(`The workflow runs could not be read whole: ${err.message}; launching none this time`);
     return null;
   }
 }

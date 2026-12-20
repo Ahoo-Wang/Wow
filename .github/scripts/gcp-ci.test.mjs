@@ -1391,6 +1391,7 @@ async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
     reconcileInvokerSaEmail: 'reconcile@wow-ci.iam.gserviceaccount.com',
     budgetDisableThreshold: 0.9,
     maxConcurrentRunners: 4,
+    readRetryDelaysMs: [0, 0],
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const post = async (path, headers, body) => {
@@ -1530,6 +1531,28 @@ test('the drain reads every run and job, the oldest first, and launches nothing 
       dispatcher.launched.map(name => name.replace(/-[0-9a-f]{6}$/, '')),
       ['wow-ci-job-1001', 'wow-ci-job-2001'],
     );
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('a list read that fails once is tried again, and one that keeps failing still launches nothing (#9983)', async () => {
+  const fails = { zone: 1, jobs: 1 };
+  const dispatcher = await dispatcherOver({
+    zones: zone =>
+      zone === 'us-central1-b' && fails.zone-- > 0 ? 503 : { items: [] },
+    runs: (status, page) =>
+      status === 'queued' && page === 1 ? [TRUSTED_RUN(1)] : [],
+    jobs: () => (fails.jobs-- > 0 ? 502 : [queuedJob(11)]),
+  });
+  try {
+    // One gateway error of a zone and of a run's jobs: each read is tried again, and the job gets its machine.
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 1);
+    assert.equal(dispatcher.launched.length, 1);
+    // A run whose jobs cannot be read could hold a busy machine: none is counted idle, nothing is launched.
+    fails.jobs = 1_000;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 0);
+    assert.equal(dispatcher.launched.length, 1);
   } finally {
     await dispatcher.close();
   }
