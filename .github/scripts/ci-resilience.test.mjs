@@ -258,11 +258,14 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
       [
         'ARG BASE=registry.example/jdk:25@sha256:def',
         'ARG OTHER="registry.example/tool:2" NONE',
+        'ARG GONE=registry.example/gone:1',
+        'ARG GONE',
         'FROM registry.example/base:1@sha256:abc AS base',
         'FROM base AS build',
         'FROM --platform=$BUILDPLATFORM ${BASE}',
         'FROM $OTHER',
         'FROM ${NONE}',
+        'FROM ${GONE}',
         'ARG LATE=registry.example/late:1',
         'FROM ${LATE}',
         'FROM scratch',
@@ -307,8 +310,8 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
       };
     };
     // Two resets, then each real base once. A reference made of a global ARG (one before the first FROM) is its
-    // default, which is what the build uses (no --build-arg is passed); a stage name, an ARG with no default, one
-    // declared after a FROM (not global) and scratch are left to the build.
+    // default, which is what the build uses (no --build-arg is passed); a stage name, an ARG with no default (or
+    // declared again without one), one declared after a FROM (not global) and scratch are left to the build.
     const twice = run(2);
     assert.deepEqual(
       { status: twice.status, pulls: twice.pulls },
@@ -357,15 +360,15 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
       { failed: unread.status !== 0, pulls: unread.pulls },
       { failed: true, pulls: [] },
     );
-    // Each reference once in a run: the eight images share one base, and a pull of a local image still asks the
-    // registry.
-    assert.deepEqual(
-      run(0, [
-        join(ROOT, 'deploy/eshop-catalog/Dockerfile'),
-        join(ROOT, 'platform/ops/ops-server/Dockerfile'),
-      ]).pulls,
-      [`pull -q ${eshopBase}`],
+    // Each reference once in a run, over every Dockerfile IMAGES builds: the eight images share one base, and a pull
+    // of a local image still asks the registry.
+    const dockerfiles = [
+      ...cluster.matchAll(/^ {2}"[^|"]+\|([^|"]+)\|([^|"]*)"$/gm),
+    ].map(([, context, dockerfile]) =>
+      join(ROOT, dockerfile || `${context}/Dockerfile`),
     );
+    assert.equal(dockerfiles.length, 8, 'cluster.sh builds eight images');
+    assert.deepEqual(run(0, dockerfiles).pulls, [`pull -q ${eshopBase}`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

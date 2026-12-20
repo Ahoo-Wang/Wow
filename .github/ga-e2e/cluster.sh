@@ -99,7 +99,8 @@ agent() {
 # The base images a Dockerfile builds from, pulled first with a few tries: a registry that resets one connection
 # failed the whole night's build (#10071), where the jars above are fetched with retries. A reference made of a
 # global ARG (one declared before the first FROM) is read as its default, which is what the build uses: no
-# --build-arg is passed here. A stage name, an ARG with no such default and `scratch` are left to the build.
+# --build-arg is passed here. A stage name, a reference it cannot resolve that way (an ARG with no default, or
+# declared again without one; `${NAME:-x}`; a default made of another ARG) and `scratch` are left to the build.
 pull_bases() {
   local file=$1 base attempt bases refs
   # shellcheck disable=SC2016 # an awk program: its $ are awk's
@@ -109,7 +110,7 @@ pull_bases() {
         value = substr($i, eq + 1)
         gsub(/^["\047]|["\047]$/, "", value)
         arg[substr($i, 1, eq - 1)] = value
-      }
+      } else delete arg[$i]
     }
     toupper($1) == "FROM" {
       from = 1
