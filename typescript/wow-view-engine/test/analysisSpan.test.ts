@@ -121,6 +121,26 @@ describe('drillSpan', () => {
     ]);
   });
 
+  it("reads wall-clock day keys on the group's clock, as a press on one day does (#9907)", () => {
+    const drilled = span({ day: '2026-09-18' }, { day: '2026-09-19' });
+    expect(drilled?.[0].value).toBe('2026-09-18');
+    expect(bounds(drilled?.[0].conditions)).toEqual({
+      from: at('2026-09-18T00:00:00', SHANGHAI),
+      to: at('2026-09-20T00:00:00', SHANGHAI) - 1,
+    });
+    // West of UTC too, whichever end was pressed first.
+    const west = span(
+      { day: '2026-09-19T00:00' },
+      { day: '2026-09-18T00:00' },
+      [DAYS],
+      NEW_YORK,
+    );
+    expect(bounds(west?.[0].conditions)).toEqual({
+      from: at('2026-09-18T00:00:00', NEW_YORK),
+      to: at('2026-09-20T00:00:00', NEW_YORK) - 1,
+    });
+  });
+
   it('is as long as the calendar says across a daylight-saving change', () => {
     // New York springs forward on 2026-03-08: three days of 71 hours.
     const spring = span(
