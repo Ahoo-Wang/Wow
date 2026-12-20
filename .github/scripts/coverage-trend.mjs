@@ -218,6 +218,9 @@ export async function* readRuns({
   }
 }
 
+/** A codecov.yml that does not name its flags' counts in a way they can be read. */
+export class CountsUnreadable extends Error {}
+
 /**
  * The sessions per flag the codecov.yml of commit `sha` asks for: what a
  * complete report of that commit holds, whatever today's shards are.
@@ -226,9 +229,16 @@ export async function buildsOf({ repository, sha, api, sleep, log }) {
   const { content } = await retrying(api, { sleep, log })(
     `https://api.github.com/repos/${repository}/contents/codecov.yml?ref=${sha}`,
   );
-  const builds = afterNBuilds(Buffer.from(content, 'base64').toString('utf8'));
+  let builds;
+  try {
+    builds = afterNBuilds(Buffer.from(content, 'base64').toString('utf8'));
+  } catch (error) {
+    throw new CountsUnreadable(`codecov.yml of ${sha}: ${error.message}`);
+  }
   if (Object.keys(builds).length === 0)
-    throw new Error(`codecov.yml of ${sha} names no flag's after_n_builds`);
+    throw new CountsUnreadable(
+      `codecov.yml of ${sha} names no flag's after_n_builds`,
+    );
   return builds;
 }
 
@@ -276,8 +286,10 @@ export async function weekOld(runs, at, hasReport) {
  * The base of the week's comparison (`weekOld`): the newest nightly of `runs`
  * a week before `at`, never `head` itself, whose Codecov report is complete by
  * the sessions its own commit's codecov.yml asks for (`buildsOf`). A commit
- * whose codecov.yml cannot be read, or does not name its counts plainly, is
- * passed over with a line saying why.
+ * that has no codecov.yml (404), or one whose counts do not parse, is passed
+ * over with a warning; any other failure to read it (an outage past the
+ * retries, a refused token) fails the search, as a Codecov failure does: a
+ * base moved a week back would compare the wrong week.
  */
 export async function findBase({
   runs,
@@ -296,7 +308,9 @@ export async function findBase({
     try {
       builds = await buildsOf({ repository, sha, api, sleep, log });
     } catch (error) {
-      log(`${sha} is passed over as a base: ${error.message}`);
+      if (error?.status !== 404 && !(error instanceof CountsUnreadable))
+        throw error;
+      log(`::warning::${sha} is passed over as a base: ${error.message}`);
       return false;
     }
     return hasCompleteReport({ sha, uploadsOf, totalsWithSessionsOf, builds });
@@ -438,7 +452,7 @@ if (
   });
   if (!base) {
     console.error(
-      '::error::no nightly of a week ago has a complete Codecov report, so nothing can be compared: see why the uploads of the nightlies before it are missing',
+      '::error::no nightly of a week ago has a complete Codecov report, so nothing can be compared: see the nightlies passed over above, and why the uploads of the others are missing',
     );
     process.exit(1);
   }

@@ -21,6 +21,7 @@ import {
   buildJobGuardScript,
   buildStartupScript,
   cachePolicyForJob,
+  fetchRead,
   countActiveForLabel,
   countBootingByLabel,
   createGitHubAppJwt,
@@ -886,6 +887,11 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
       0,
     );
     assert.notEqual(dispatch(''), 0);
+    // A workflow file whose name holds '@' is its own file, not ci.yml.
+    assert.notEqual(
+      dispatch('Ahoo-Wang/Wow/.github/workflows/ci.yml@evil.yml@refs/heads/x'),
+      0,
+    );
     // A VM bound to no workflow file (a path the dispatcher did not get) runs nothing.
     const unbound = buildJobGuardScript({
       allowedRepository: 'Ahoo-Wang/Wow',
@@ -1380,6 +1386,8 @@ async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
     if (u.pathname.endsWith('/generate-jitconfig'))
       return answer({ encoded_jit_config: 'JIT' });
     const jobsOf = /\/actions\/runs\/(\d+)\/jobs$/.exec(u.pathname);
+    // A run's jobs are read 30 a page (#8296): another page size is refused here.
+    if (jobsOf && u.searchParams.get('per_page') !== '30') return answer(400);
     if (jobsOf) return listed('jobs', jobs(Number(jobsOf[1]), page));
     if (u.pathname.endsWith('/actions/runs'))
       return listed('workflow_runs', runs(u.searchParams.get('status'), page));
@@ -1560,8 +1568,9 @@ test('the drain reads every run and job, the oldest first, and launches nothing 
 });
 
 test('a list read that fails once is tried again, and one that keeps failing still launches nothing (#9983)', async () => {
-  const fails = { zone: 1, jobs: 1 };
+  const fails = { zone: 2, jobs: 1 };
   const dispatcher = await dispatcherOver({
+    // The zone fails twice: once in the reaper's count, once in the drain's, which is tried again.
     zones: zone =>
       zone === 'us-central1-b' && fails.zone-- > 0 ? 503 : { items: [] },
     runs: (status, page) =>
@@ -1620,6 +1629,74 @@ test('the reaper deletes no machine while it cannot read which ones are busy (#9
     assert.equal(JSON.parse((await dispatcher.reconcile()).text).reaped, 1);
   } finally {
     await dispatcher.close();
+  }
+});
+
+test('fetchRead tries a 5xx, a 429 or no answer again, and returns any other answer at once (#9983)', async () => {
+  const realFetch = globalThis.fetch;
+  const run = async answers => {
+    const asked = [];
+    globalThis.fetch = async (url, init) => {
+      asked.push(init.signal instanceof AbortSignal);
+      const next = answers.shift();
+      if (next === 'hang')
+        return new Promise((_, reject) =>
+          init.signal.addEventListener('abort', () =>
+            reject(init.signal.reason),
+          ),
+        );
+      if (next instanceof Error) throw next;
+      return new Response('{}', { status: next });
+    };
+    try {
+      const res = await fetchRead(
+        { readRetryDelaysMs: [0, 0], readTimeoutMs: 20 },
+        'https://api.github.com/x',
+        {},
+      );
+      return {
+        status: res.status,
+        tries: asked.length,
+        bounded: asked.every(Boolean),
+      };
+    } catch (err) {
+      return { thrown: err.name, tries: asked.length };
+    }
+  };
+  try {
+    assert.deepEqual(await run([429, 200]), {
+      status: 200,
+      tries: 2,
+      bounded: true,
+    });
+    assert.deepEqual(await run([new TypeError('fetch failed'), 502, 200]), {
+      status: 200,
+      tries: 3,
+      bounded: true,
+    });
+    assert.deepEqual(await run(['hang', 200]), {
+      status: 200,
+      tries: 2,
+      bounded: true,
+    });
+    // Three failures: the last answer, or the last failure, is the caller's to refuse on.
+    assert.deepEqual(await run([503, 503, 503]), {
+      status: 503,
+      tries: 3,
+      bounded: true,
+    });
+    assert.deepEqual(
+      await run([new TypeError('a'), new TypeError('b'), new TypeError('c')]),
+      { thrown: 'TypeError', tries: 3 },
+    );
+    // A 4xx other than 429 is an answer: not tried again.
+    assert.deepEqual(await run([404]), {
+      status: 404,
+      tries: 1,
+      bounded: true,
+    });
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });
 

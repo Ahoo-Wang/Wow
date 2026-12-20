@@ -41,7 +41,9 @@ export const AFTER_N_BUILDS = {
  * The `after_n_builds` of each flag a codecov.yml (`text`) counts sessions for.
  * Each count must follow its flag's `- name:` line: a count written another way
  * (a quoted name, a comment or a key between them) throws, rather than leave
- * its flag out of what a complete report holds.
+ * its flag out of what a complete report holds. So does an `after_n_builds`
+ * Codecov reads elsewhere (`comment:`, `codecov.notify:`): one there must be
+ * told apart here first.
  */
 export function afterNBuilds(text) {
   const counts = [

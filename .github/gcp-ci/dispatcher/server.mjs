@@ -103,8 +103,7 @@ export const RUNNER_PROFILES = {
 /**
  * Workflow files permitted to read the VPC-internal Gradle Build Cache (#8472 / #8481:
  * release, deploy, and documentation-publish workflows NEVER receive cache URLs). Named by
- * path, as the job guard checks them: a run's `name` follows its `run-name`, which a job's
- * `GITHUB_WORKFLOW` does not.
+ * path, as the job guard checks them: any workflow file may claim a name, only one has a path.
  */
 export const CACHE_READ_WORKFLOW_PATHS = new Set([
   '.github/workflows/ci.yml',
@@ -331,11 +330,12 @@ if [ "$CACHE_PUSH" = "true" ]; then
     exit 1
   fi
 else
-  # The job's workflow file, from \`owner/repo/<path>@<ref>\`: a file of another repository is no path here.
+  # The job's workflow file, from \`owner/repo/<path>@refs/<ref>\`: a file of another repository is no path here,
+  # and the path ends where its ref starts, whatever '@' a file name holds.
   WORKFLOW_REF="\${GITHUB_WORKFLOW_REF:-}"
   WORKFLOW_PATH=""
   case "$WORKFLOW_REF" in
-    "$ALLOWED_REPO/"*@*) WORKFLOW_PATH="\${WORKFLOW_REF#"$ALLOWED_REPO/"}"; WORKFLOW_PATH="\${WORKFLOW_PATH%%@*}" ;;
+    "$ALLOWED_REPO/"*@refs/*) WORKFLOW_PATH="\${WORKFLOW_REF#"$ALLOWED_REPO/"}"; WORKFLOW_PATH="\${WORKFLOW_PATH%%@refs/*}" ;;
   esac
   if [ "$HAS_CACHE_READ" = "true" ]; then
     case "$WORKFLOW_PATH" in
@@ -572,15 +572,17 @@ const READ_TIMEOUT_MS = 15_000;
  */
 export async function fetchRead(config, url, headers) {
   const delays = config.readRetryDelaysMs ?? [1_000, 3_000];
+  const timeoutMs = config.readTimeoutMs ?? READ_TIMEOUT_MS;
   for (let attempt = 0; ; attempt++) {
     let res;
     try {
-      res = await fetch(url, { headers, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       if (attempt >= delays.length) throw err;
     }
     if (res && (res.ok || (res.status < 500 && res.status !== 429))) return res;
     if (attempt >= delays.length) return res;
+    await res?.body?.cancel();
     await new Promise(resolve => setTimeout(resolve, delays[attempt]));
   }
 }

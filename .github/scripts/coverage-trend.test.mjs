@@ -366,7 +366,8 @@ test('the base is judged by its own codecov.yml, is never the head, and a commit
     '- name: integration',
     "- name: 'integration'",
   );
-  const files = { head: codecov, quoted, older };
+  // The head's report is complete too: only its being the head keeps it out.
+  const files = { head: older, quoted, older };
   const builds = { ...AFTER_N_BUILDS, integration: 4 };
   const at = Date.parse('2026-12-20T00:00:00Z');
   const run = head_sha => ({ head_sha, created_at: '2026-12-01T00:00:00Z' });
@@ -401,11 +402,35 @@ test('the base is judged by its own codecov.yml, is never the head, and a commit
   });
   assert.equal(base?.head_sha, 'older');
   assert.equal(logged.length, 2, logged.join('\n'));
-  assert.match(logged[0], /^missing is passed over/);
+  assert.match(logged[0], /^::warning::missing is passed over/);
   assert.match(
     logged[1],
-    /^quoted is passed over as a base: codecov.yml names \d+ after_n_builds/,
+    /^::warning::quoted is passed over as a base: codecov.yml of quoted: codecov.yml names \d+ after_n_builds/,
   );
+});
+
+test('a codecov.yml that cannot be read for an outage ends the search: no older week is compared instead (#9980)', async () => {
+  const searched = [];
+  await assert.rejects(
+    findBase({
+      runs: [
+        { head_sha: 'new', created_at: '2026-12-01T00:00:00Z' },
+        { head_sha: 'old', created_at: '2026-11-30T00:00:00Z' },
+      ],
+      at: Date.parse('2026-12-20T00:00:00Z'),
+      head: 'head',
+      repository: 'Ahoo-Wang/Wow',
+      api: async url => {
+        searched.push(new URL(url).searchParams.get('ref'));
+        throw Object.assign(new Error('HTTP 503'), { status: 503 });
+      },
+      uploadsOf: async () => [],
+      totalsWithSessionsOf: async () => ({}),
+      sleep: async () => {},
+    }),
+    /HTTP 503/,
+  );
+  assert.ok(!searched.includes('old'), searched.join());
 });
 
 test('a count of codecov.yml not written right after its flag throws (#9980)', () => {
