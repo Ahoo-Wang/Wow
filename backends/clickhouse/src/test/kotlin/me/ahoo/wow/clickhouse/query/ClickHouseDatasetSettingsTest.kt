@@ -46,6 +46,37 @@ class ClickHouseDatasetSettingsTest {
         refusal("group_by_overflow_mode", "any").assert().contains("[group_by_overflow_mode]").doesNotContain("=any")
     }
 
+    /** #9827: a setting that caps, shifts or filters a result, or changes what IN means, answers it in part. */
+    @Test
+    fun `a setting that changes what a query answers is refused at other than its default`() {
+        mapOf(
+            "limit" to "1000",
+            "offset" to "10",
+            "skip_unavailable_shards" to "1",
+            "additional_table_filters" to "{'sales': 'region = 1'}",
+            "additional_result_filter" to "x != 2",
+            "distributed_group_by_no_merge" to "1",
+            "transform_null_in" to "true",
+        ).forEach { (name, value) ->
+            refusal(name, value).assert().contains("[$name]").contains("leave it out or at its default")
+                .doesNotContain(value)
+        }
+    }
+
+    @Test
+    fun `a setting that changes what a query answers stays at its default`() {
+        val settings = mapOf(
+            "limit" to "0",
+            "offset" to "0",
+            "skip_unavailable_shards" to "false",
+            "additional_table_filters" to "{}",
+            "additional_result_filter" to "",
+            "distributed_group_by_no_merge" to "0",
+            "transform_null_in" to " 0 ",
+        )
+        ClickHouseDatasetOptions(settings = settings).settings.assert().isEqualTo(settings)
+    }
+
     @Test
     fun `limits that fail a query, and the overflow modes that fail it, stay the host's`() {
         val settings = mapOf(
