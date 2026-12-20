@@ -1558,6 +1558,48 @@ test('a list read that fails once is tried again, and one that keeps failing sti
   }
 });
 
+test('a drain that cannot count its runners again before a launch launches nothing (#9983)', async () => {
+  // The zones answer until the drain has read the jobs, then fail: the count taken before each launch is unknown.
+  let jobsRead = false;
+  const dispatcher = await dispatcherOver({
+    zones: () => (jobsRead ? 503 : { items: [] }),
+    runs: (status, page) =>
+      status === 'queued' && page === 1 ? [TRUSTED_RUN(1)] : [],
+    jobs: () => {
+      jobsRead = true;
+      return [queuedJob(11), queuedJob(12)];
+    },
+  });
+  try {
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 0);
+    assert.deepEqual(dispatcher.launched, []);
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('the reaper deletes no machine while it cannot read which ones are busy (#9983)', async () => {
+  const aged = {
+    ...vm('wow-ci-job-7'),
+    creationTimestamp: new Date(Date.now() - 3_600_000).toISOString(),
+  };
+  let failing = true;
+  const dispatcher = await dispatcherOver({
+    zones: zone => ({ items: zone === 'us-central1-a' ? [aged] : [] }),
+    runs: () => (failing ? 502 : []),
+  });
+  try {
+    const unread = await dispatcher.reconcile();
+    assert.equal(unread.status, 200);
+    assert.equal(JSON.parse(unread.text).reaped, 0);
+    // Once the runs are read, and the machine is busy with none of their jobs, it is reaped.
+    failing = false;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).reaped, 1);
+  } finally {
+    await dispatcher.close();
+  }
+});
+
 test('isGlobalOrRegionQuotaError distinguishes global/region-wide limits from per-family CPU quotas', () => {
   assert.equal(
     isGlobalOrRegionQuotaError(

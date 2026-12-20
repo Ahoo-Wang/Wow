@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   AFTER_N_BUILDS,
+  afterNBuilds,
   reportComplete,
   reportState,
 } from './codecov-report.mjs';
@@ -22,6 +23,7 @@ import {
   hasCompleteReport,
   OVERALL_DROP,
   buildsOf,
+  findBase,
   readRuns,
   readTotals,
   table,
@@ -348,6 +350,81 @@ test("an older report is complete by its own commit's codecov.yml, whatever toda
     }),
     /names no flag's after_n_builds/,
   );
+});
+
+test('the base is judged by its own codecov.yml, is never the head, and a commit whose counts cannot be read is passed over (#9980)', async () => {
+  const codecov = readFileSync(
+    new URL('../../codecov.yml', import.meta.url),
+    'utf8',
+  );
+  // Four integration shards then, five now: complete only by its own codecov.yml.
+  const older = codecov.replace(
+    /(- name: integration\n\s+after_n_builds: )\d+/,
+    '$14',
+  );
+  const quoted = codecov.replace('- name: integration', "- name: 'integration'");
+  const files = { head: codecov, quoted, older };
+  const builds = { ...AFTER_N_BUILDS, integration: 4 };
+  const at = Date.parse('2026-12-20T00:00:00Z');
+  const run = head_sha => ({ head_sha, created_at: '2026-12-01T00:00:00Z' });
+  const logged = [];
+  const base = await findBase({
+    runs: ['head', 'missing', 'quoted', 'older'].map(run),
+    at,
+    head: 'head',
+    repository: 'Ahoo-Wang/Wow',
+    api: async url => {
+      const sha = new URL(url).searchParams.get('ref');
+      if (!files[sha]) throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      return { content: Buffer.from(files[sha]).toString('base64') };
+    },
+    // Every commit holds the sessions of four integration shards.
+    uploadsOf: async () =>
+      Object.entries(builds).flatMap(([flag, sessions]) =>
+        Array.from({ length: sessions }, (_, i) => ({
+          flags: [flag],
+          upload_type: 'uploaded',
+          state: 'merged',
+          name: `${flag}-${i}`,
+        })),
+      ),
+    totalsWithSessionsOf: async (_, flag) => ({ coverage: 85, sessions: builds[flag] }),
+    sleep: async () => {},
+    log: line => logged.push(line),
+  });
+  assert.equal(base?.head_sha, 'older');
+  assert.equal(logged.length, 2, logged.join('\n'));
+  assert.match(logged[0], /^missing is passed over/);
+  assert.match(logged[1], /^quoted is passed over as a base: codecov.yml names \d+ after_n_builds/);
+});
+
+test('a count of codecov.yml not written right after its flag throws (#9980)', () => {
+  const codecov = readFileSync(
+    new URL('../../codecov.yml', import.meta.url),
+    'utf8',
+  );
+  assert.deepEqual(afterNBuilds(codecov), AFTER_N_BUILDS);
+  for (const changed of [
+    codecov.replace('- name: integration', "- name: 'integration'"),
+    codecov.replace('- name: integration\n', '- name: integration\n        # shards\n'),
+  ]) {
+    assert.notEqual(changed, codecov);
+    assert.throws(() => afterNBuilds(changed), /names \d+ after_n_builds/);
+  }
+});
+
+test('the runs are read to the last page GitHub answers, ten (#9980)', async () => {
+  const pages = [];
+  for await (const _ of readRuns({
+    repository: 'Ahoo-Wang/Wow',
+    before: Date.parse('2026-12-13T00:00:00Z'),
+    api: async url => {
+      pages.push(Number(new URL(url).searchParams.get('page')));
+      return { workflow_runs: Array.from({ length: 100 }, () => ({})) };
+    },
+    sleep: async () => {},
+  }));
+  assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });
 
 test('the job fails when no nightly can be compared with (#9980)', async () => {

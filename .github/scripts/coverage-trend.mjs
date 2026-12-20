@@ -273,6 +273,37 @@ export async function weekOld(runs, at, hasReport) {
 }
 
 /**
+ * The base of the week's comparison (`weekOld`): the newest nightly of `runs`
+ * a week before `at`, never `head` itself, whose Codecov report is complete by
+ * the sessions its own commit's codecov.yml asks for (`buildsOf`). A commit
+ * whose codecov.yml cannot be read, or does not name its counts plainly, is
+ * passed over with a line saying why.
+ */
+export async function findBase({
+  runs,
+  at,
+  head,
+  repository,
+  api,
+  uploadsOf,
+  totalsWithSessionsOf,
+  sleep,
+  log = () => {},
+}) {
+  return weekOld(runs, at, async sha => {
+    if (sha === head) return false;
+    let builds;
+    try {
+      builds = await buildsOf({ repository, sha, api, sleep, log });
+    } catch (error) {
+      log(`${sha} is passed over as a base: ${error.message}`);
+      return false;
+    }
+    return hasCompleteReport({ sha, uploadsOf, totalsWithSessionsOf, builds });
+  });
+}
+
+/**
  * The week's comparison of `head` with `base`, each total read through
  * `retrying` (`sleep` waits between the tries). The `unanswered` flags of the
  * head (the wait could not check them) are not read, nor is the head's
@@ -394,21 +425,17 @@ if (
     sleep,
     log,
   });
-  const readUploads = retrying(uploadsOf, { sleep, log });
-  const base = await weekOld(runs, at, async sha =>
-    hasCompleteReport({
-      sha,
-      uploadsOf: readUploads,
-      totalsWithSessionsOf,
-      builds: await buildsOf({
-        repository: GITHUB_REPOSITORY,
-        sha,
-        api,
-        sleep,
-        log,
-      }),
-    }),
-  );
+  const base = await findBase({
+    runs,
+    at,
+    head: HEAD_SHA,
+    repository: GITHUB_REPOSITORY,
+    api,
+    uploadsOf: retrying(uploadsOf, { sleep, log }),
+    totalsWithSessionsOf,
+    sleep,
+    log,
+  });
   if (!base) {
     console.error(
       '::error::no nightly of a week ago has a complete Codecov report, so nothing can be compared: see why the uploads of the nightlies before it are missing',

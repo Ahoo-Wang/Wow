@@ -37,13 +37,24 @@ export const AFTER_N_BUILDS = {
   'typescript-wow-view-store': 1,
 };
 
-/** The `after_n_builds` of each flag a codecov.yml (`text`) counts sessions for. */
+/**
+ * The `after_n_builds` of each flag a codecov.yml (`text`) counts sessions for.
+ * Each count must follow its flag's `- name:` line: a count written another way
+ * (a quoted name, a comment or a key between them) throws, rather than leave
+ * its flag out of what a complete report holds.
+ */
 export function afterNBuilds(text) {
-  return Object.fromEntries(
-    [...text.matchAll(/- name: ([\w-]+)\n\s+after_n_builds: (\d+)/g)].map(
-      ([, flag, builds]) => [flag, Number(builds)],
-    ),
-  );
+  const counts = [
+    ...text.matchAll(/- name: ([\w-]+)\n\s+after_n_builds: (\d+)/g),
+  ].map(([, flag, builds]) => [flag, Number(builds)]);
+  const named = text
+    .split('\n')
+    .filter(line => /^\s*after_n_builds:/.test(line)).length;
+  if (named !== counts.length)
+    throw new Error(
+      `codecov.yml names ${named} after_n_builds, ${counts.length} of them right after a flag's name`,
+    );
+  return Object.fromEntries(counts);
 }
 
 /** A session's name without Codecov's carry-forward prefix (`CF[2] - `). */
