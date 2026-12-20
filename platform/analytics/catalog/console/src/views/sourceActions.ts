@@ -19,10 +19,9 @@ import {
 import { ADMIN_ROLE, APPROVER_ROLE } from "@/services/caller.ts";
 import type { CatalogCommands } from "./catalogCommands.ts";
 import {
+  decided,
   firstRefusal,
   holds,
-  idOf,
-  said,
   stateOf,
   UNKNOWN_ROLES,
   type CallerRoles,
@@ -93,10 +92,15 @@ function analyst(row: RecordRow): true | string {
   return stateOf(row).kind === "WOW" ? t.wowTable : true;
 }
 
+/** The values whose lower protection an approver has not yet accepted. */
+function pendingOf(row: RecordRow): readonly string[] {
+  const pending = stateOf(row).pending;
+  return Array.isArray(pending) ? (pending as string[]) : [];
+}
+
 /** Whether a Wow table's row lowered a protection an approver has not yet accepted. */
 function lowered(row: RecordRow): true | string {
-  const pending = stateOf(row).pending;
-  return Array.isArray(pending) && pending.length > 0 ? true : t.nothingPending;
+  return pendingOf(row).length > 0 ? true : t.nothingPending;
 }
 
 /**
@@ -127,7 +131,7 @@ export function sourceActions(
           return stateOf(row).status === "DRAFT" ? true : t.notDraft;
         }),
       confirm: { title: t.markReviewedConfirm, body: t.markReviewedBody },
-      run: (row) => said(commands.markReviewed(idOf(row))),
+      run: (row) => decided(row, commands.markReviewed),
     },
     {
       id: "approve",
@@ -138,7 +142,7 @@ export function sourceActions(
           return stateOf(row).approved === true ? t.alreadyApproved : true;
         }),
       confirm: { title: t.approveConfirm, body: t.approveBody },
-      run: (row) => said(commands.approveSource(idOf(row))),
+      run: (row) => decided(row, commands.approveSource),
     },
     {
       id: "approveLower",
@@ -154,7 +158,10 @@ export function sourceActions(
         body: t.approveLowerBody,
         tone: "danger",
       },
-      run: (row) => said(commands.approveSensitivityChange(idOf(row))),
+      run: (row) =>
+        decided(row, (id, seen) =>
+          commands.approveSensitivityChange(id, pendingOf(row), seen),
+        ),
     },
   ]);
 }
