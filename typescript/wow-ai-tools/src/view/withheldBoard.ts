@@ -40,6 +40,7 @@ import {
   withholdsAnywhere,
 } from './lookupModes.js';
 import { predictEdit, valuesAfter } from './boardEditPrediction.js';
+import { panelTimeField } from './panelTimeField.js';
 import { maskedOrNull } from './redact.js';
 import { formatBoundedList, toolError, toToolJson } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
@@ -221,8 +222,11 @@ function saidOf(
 ) {
   const field = filtersOf(board).find(each => each.name === name);
   const own = field ? ownWithheldReason(field, engine) : null;
-  const wires = wiresOf(name, board, panel =>
-    resolvePanelDefinition(panel, runtime, engine),
+  const wires = wiresOf(
+    name,
+    board,
+    panel => resolvePanelDefinition(panel, runtime, engine),
+    panelTimeField(runtime),
   );
   const isMarked = withholdsAnywhere(engine);
   return {
@@ -346,13 +350,12 @@ export function lostWireRefusal(
     return anySpeakingRefusal(binding, before);
   }
 
-  const nextDraft = predictEdit(
-    before.draft,
-    action,
-    args,
-    panel => resolvePanelDefinition(panel, runtime, engine),
-    before.saved?.config.kind === 'dashboard' ? before.saved.config : null,
-  );
+  const nextDraft = predictEdit(before.draft, action, args, {
+    definitionOf: panel => resolvePanelDefinition(panel, runtime, engine),
+    timeOf: panelTimeField(runtime),
+    saved:
+      before.saved?.config.kind === 'dashboard' ? before.saved.config : null,
+  });
   if (nextDraft === 'unknown') return anySpeakingRefusal(binding, before);
   if (nextDraft === before.draft) return undefined;
   const nextFilters = valuesAfter(before, nextDraft);

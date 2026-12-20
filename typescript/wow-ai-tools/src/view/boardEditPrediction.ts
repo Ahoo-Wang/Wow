@@ -25,6 +25,7 @@ import type {
   DashboardViewConfig,
   DashboardViewPanel,
   DataViewDefinition,
+  FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import {
   filterTypeOf,
@@ -33,7 +34,6 @@ import {
   panelsOf,
   panelTab,
   withTimeBindings,
-  type PanelTime,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { isRecordObject } from './text.js';
 
@@ -115,6 +115,21 @@ function editKey(action: string, args: ToolJsonObject): string {
   return `${action}:${isRecordObject(spec) && typeof spec.op === 'string' ? spec.op : ''}`;
 }
 
+/** How the board an edit leaves is read, as the engine reads it. */
+export interface BoardReading {
+  /** The definition of a panel's data, where it is known. */
+  readonly definitionOf: (
+    panel: DashboardViewPanel,
+  ) => DataViewDefinition | null;
+  /** The field the time filter reaches a panel at on its own (`panelTimeField`). */
+  readonly timeOf: (
+    panel: DashboardViewPanel,
+    definition: DataViewDefinition | null,
+  ) => FieldDefinition | null | undefined;
+  /** The saved board a revert goes back to. */
+  readonly saved: DashboardViewConfig | null;
+}
+
 /**
  * The board an edit leaves: unchanged where it is listed as taking no wire
  * off, predicted where it is listed as moving one, and unknown otherwise, so
@@ -124,12 +139,11 @@ export function predictEdit(
   draft: DashboardViewConfig,
   action: string,
   args: ToolJsonObject,
-  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
-  saved: DashboardViewConfig | null,
+  reading: BoardReading,
 ): DashboardViewConfig | 'unknown' {
   if (rejectedByHandler(action, args)) return draft;
   // A revert leaves the board as saved, as the engine reads it.
-  if (action === 'revert') return saved ?? 'unknown';
+  if (action === 'revert') return reading.saved ?? 'unknown';
   const key = editKey(action, args);
   if (KEEPS_WIRES.has(key)) return draft;
   if (!MOVES_WIRES.has(key)) return 'unknown';
@@ -137,14 +151,16 @@ export function predictEdit(
   if (action === 'update_panel' && typeof spec?.instanceId !== 'string') {
     return draft;
   }
-  if (leftAsItIs(draft, action, args, definitionOf)) return draft;
+  if (leftAsItIs(draft, action, args, reading.definitionOf)) return draft;
   const next = predictNextDraft(draft, action, args);
   if (next === null) return 'unknown';
   // The time filter's own wires, read again as the engine reads every board
   // it commits: a second date filter takes them all off, a new view its own.
   return next === draft
     ? draft
-    : withTimeBindings(next, timeOfPanel(definitionOf));
+    : withTimeBindings(next, panel =>
+        reading.timeOf(panel, reading.definitionOf(panel)),
+      );
 }
 
 /**
@@ -175,33 +191,6 @@ function leftAsItIs(
   return type === null
     ? filter.kind !== target.kind
     : type !== filterTypeOf(target.kind);
-}
-
-/**
- * What a panel's view says of time, as the engine reads it (`panelTime`):
- * a system view's own time field where it names one, else its definition's;
- * `undefined` for a view whose definition is not known, which the engine
- * wires once it is.
- */
-function timeOfPanel(
-  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
-): PanelTime {
-  return panel => {
-    const definition = definitionOf(panel);
-    if (!definition) return undefined;
-    const parts = panel.instanceId?.split(':') ?? [];
-    const own =
-      panel.owned === undefined &&
-      parts.length === 3 &&
-      parts[0] === 'system' &&
-      parts[1] === definition.id
-        ? definition.views?.find(view => view.id === parts[2])?.timeField
-        : undefined;
-    const name = own === undefined ? definition.timeField : own;
-    if (name === undefined) return undefined;
-    if (name === null) return null;
-    return definition.fields.find(field => field.name === name) ?? null;
-  };
 }
 
 /**

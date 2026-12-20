@@ -173,3 +173,42 @@ describe('an edit of a tool that moves a wire the time filter has on its own', (
     ).toMatchObject({ bindings: [{ panelField: 'born' }] });
   });
 });
+
+describe('the time filter on a panel whose view the engine has not opened', () => {
+  it('is not taken to reach a view the definition does not declare', async () => {
+    const { call } = await openBoard(
+      {
+        ...board(),
+        panels: [
+          { ...panel('p1'), instanceId: 'system:orders:gone' },
+          panel('p2', { born: 'when' }),
+          panel('p3', { createdAt: 'when' }),
+        ],
+      } as Partial<DashboardViewConfig>,
+      timed(),
+    );
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain('1987');
+    expect(
+      await call(
+        'dashboard_control',
+        filter({ op: 'unbind', name: 'when', panelId: 'p2' }),
+      ),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain('1987');
+  });
+
+  it('is withheld until the view a panel is given is read', async () => {
+    const { call } = await opened();
+    const [edit, seen] = await Promise.all([
+      call('dashboard_control', {
+        action: 'update_panel',
+        panelId: 'p1',
+        panelSpec: { instanceId: 'system:orders:mine' },
+      }),
+      call('view_inspect'),
+    ]);
+    expect(edit).toMatchObject({ ok: true });
+    expect(JSON.stringify(seen)).not.toContain('1987');
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain('1987');
+  });
+});
