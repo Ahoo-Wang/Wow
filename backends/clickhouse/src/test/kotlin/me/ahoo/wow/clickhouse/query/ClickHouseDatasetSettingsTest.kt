@@ -98,6 +98,13 @@ class ClickHouseDatasetSettingsTest {
         ClickHouseDatasetOptions(settings = upper).settings.assert().isEqualTo(upper)
     }
 
+    /** A dataset setting is free text (#7640), so what prints the options names it without its value (#10094). */
+    @Test
+    fun `the options print the names of the settings and not their values`() {
+        ClickHouseDatasetOptions(settings = mapOf("workload" to "s3cret")).toString().assert()
+            .contains("settings=[workload]").doesNotContain("s3cret")
+    }
+
     /** The operations page of each language lists the settings accepted, all of them and no other. */
     @Test
     fun `the operations pages list the settings accepted`() {

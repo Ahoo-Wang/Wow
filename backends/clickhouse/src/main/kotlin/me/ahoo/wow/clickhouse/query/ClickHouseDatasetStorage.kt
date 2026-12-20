@@ -122,7 +122,7 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "ClickHouseDatasetOptions(database=$database, metadataTtl=$metadataTtl, settings=$settings, " +
+        "ClickHouseDatasetOptions(database=$database, metadataTtl=$metadataTtl, settings=${settings.keys}, " +
             "maxOffsetWindow=$maxOffsetWindow)"
 
     private fun valueFields(): List<Any?> = listOf(database, metadataTtl, settings, maxOffsetWindow)
