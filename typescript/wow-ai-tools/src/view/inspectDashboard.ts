@@ -437,7 +437,11 @@ export function buildDashboardInspect({
           kind: 'view',
           title:
             panel.title !== undefined
-              ? safePanelTitle(panel.title, panelState.runtime)
+              ? safePanelTitle(panel.title, panelState.runtime, {
+                  panel,
+                  board: binding.runtime,
+                  engine: binding.engine,
+                })
               : panelState.runtime
                 ? safeViewTitle(panelState.runtime, binding.engine)
                 : panel.id,

@@ -107,3 +107,26 @@ describe('a panel whose own view holds a withheld condition', () => {
     expect(JSON.stringify(answers)).not.toContain(PHONE);
   });
 });
+
+describe('the title of a panel whose view is not running', () => {
+  it('says no value its own view holds', async () => {
+    const tabs = [
+      { id: 't1', title: 'One' },
+      { id: 't2', title: 'Two' },
+    ];
+    const { runtime, call } = await openBoard(
+      board(
+        [
+          owned('p1', { tab: 't1' }),
+          owned('p2', { tab: 't2', title: `Calls to ${PHONE}` }),
+        ],
+        { tabs },
+      ),
+      definition(),
+    );
+    expect(runtime.panelRuntime('p2')).toBeNull();
+    const seen = JSON.stringify(await call('view_inspect'));
+    expect(seen).toContain('"p2"');
+    expect(seen).not.toContain(PHONE);
+  });
+});

@@ -14,12 +14,14 @@
 /** What a view's title may say to the assistant, where its data withholds a field. */
 
 import type {
+  DashboardRuntime,
+  DashboardViewPanel,
   DataViewConfig,
   DataViewDefinition,
   ViewEngine,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { withholdsAny } from './lookupModes.js';
+import { resolvePanelDefinition, withholdsAny } from './lookupModes.js';
 import { isRecordObject } from './text.js';
 import {
   asHeld,
@@ -127,13 +129,32 @@ export function safeViewTitle(
 
 /**
  * Returns a board panel's own title safe to show to the assistant: the
- * title of the view it shows where it echoes a value that view holds.
+ * title of the view it shows where it echoes a value that view holds. A
+ * panel whose view is not running is judged by the view the board owns;
+ * one it does not own, by whether its data withholds a field at all, and
+ * one whose data is not known yet is named by its id.
  */
 export function safePanelTitle(
   title: string,
   runtime: ViewRuntime<DataViewConfig> | null | undefined,
+  idle: {
+    readonly panel: DashboardViewPanel;
+    readonly board: DashboardRuntime;
+    readonly engine: ViewEngine;
+  },
 ): string {
-  return runtime && saysHeld(title, heldIn(runtime), runtime.definition)
-    ? runtime.definition.title
-    : title;
+  if (runtime) {
+    return saysHeld(title, heldIn(runtime), runtime.definition)
+      ? runtime.definition.title
+      : title;
+  }
+  const { panel, board, engine } = idle;
+  const definition = resolvePanelDefinition(panel, board, engine);
+  if (!definition) return panel.id;
+  const config = panel.owned?.config;
+  if (config === undefined) {
+    return withholdsAny(definition) ? definition.title : title;
+  }
+  const held = heldConditions(config, withheldPaths(definition));
+  return saysHeld(title, held, definition) ? definition.title : title;
 }
