@@ -115,4 +115,67 @@ export const answer: Promise<${summary}[]> = routes.summarize('PAID', { total: '
       );
     },
   );
+
+  // A type with read-only and write-only properties is named apart at input
+  // and at read, and a route imports each by the name its position gives it.
+  it('imports the input and read names of a non-ASCII type and a non-ASCII query parameter type', async () => {
+    const { read } = await generateCompiling(
+      {
+        format: 1,
+        contexts: [
+          {
+            name: 'probe',
+            aggregates: [],
+            routes: [
+              {
+                name: 'summarize',
+                route: { method: 'POST', path: '/probe/summaries/{status}' },
+                parameters: [
+                  {
+                    name: 'status',
+                    in: 'path',
+                    schema: { $ref: '#/$defs/shop.状态' },
+                    required: true,
+                  },
+                  {
+                    name: 'filter',
+                    in: 'query',
+                    schema: { $ref: '#/$defs/shop.Größe' },
+                    required: false,
+                  },
+                ],
+                request: { $ref: '#/$defs/shop.Bestellübersicht' },
+                response: { $ref: '#/$defs/shop.Bestellübersicht' },
+              },
+            ],
+          },
+        ],
+        $defs: {
+          'shop.Bestellübersicht': {
+            type: 'object',
+            properties: {
+              id: { type: 'string', readOnly: true },
+              secret: { type: 'string', writeOnly: true },
+              total: { type: 'string' },
+            },
+            required: ['total'],
+          },
+          'shop.状态': { type: 'string', enum: ['OPEN'] },
+          'shop.Größe': { type: 'string', enum: ['S', 'M'] },
+        },
+      },
+      `import type { BestellübersichtRead } from './out/probe/types.js';
+import type { ProbeRoutes } from './out/probe/routes.js';
+declare const routes: ProbeRoutes;
+export const answer: Promise<BestellübersichtRead> = routes.summarize('OPEN', { total: '1', secret: 's' }, { filter: 'S' });
+`,
+    );
+    const routes = read('probe/routes.ts');
+    expect(routes).toContain(
+      "import type { BestellübersichtInput, BestellübersichtRead, Größe, 状态 } from './types.js';",
+    );
+    expect(routes).toContain(
+      'summarize(status: 状态, body: BestellübersichtInput, query?: { readonly filter?: Größe; }, options?: ServiceRouteOptions): Promise<BestellübersichtRead>',
+    );
+  });
 });

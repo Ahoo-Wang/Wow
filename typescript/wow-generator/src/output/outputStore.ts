@@ -46,9 +46,10 @@ export const MANIFEST_VERSION = 1;
  * manifest gains `pending`, each path the run writes with the hash it will
  * write, beside the last run's `files`. A run that stops part way (Ctrl-C, a
  * file that cannot be written) leaves that record, so the next run takes
- * every file the stopped run may have written as the generator's: it
- * rewrites it, or removes it when it is still as written, and `--check`
- * reports it.
+ * every file the stopped run wrote whole as the generator's: it rewrites it,
+ * or removes it when it is still as written, and `--check` reports it. A file
+ * whose write was cut short holds none of the recorded hashes, so a run that
+ * no longer generates it keeps it as edited by hand.
  */
 export class OutputStore {
   /** The files this run writes, by absolute path. */
@@ -207,7 +208,8 @@ export class OutputStore {
    *
    * @param signal - Stops the run after the files are written: nothing is
    * removed and the manifest keeps the last run's files with this run's as
-   * pending, so the next run takes them as the generator's
+   * pending, so the next run takes the files it wrote whole as the
+   * generator's
    * @throws GeneratorError (`output`) when writing or removing a file fails;
    * the signal's reason when it was aborted
    */

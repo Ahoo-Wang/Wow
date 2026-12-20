@@ -288,6 +288,42 @@ describe('OutputStore', () => {
       );
     });
 
+    it('records a run that adds a file before its first write, with the file pending', async () => {
+      const target = project();
+      await commitOnce(target, 'export type A = 1;');
+      const fs = target.getFileSystem();
+      const last = JSON.parse(
+        fs.readFileSync(`/output/${GENERATION_MANIFEST}`),
+      );
+      const writes: [string, string][] = [];
+      const writeFile = fs.writeFile.bind(fs);
+      fs.writeFile = async (path, text) => {
+        writes.push([path, text]);
+        await writeFile(path, text);
+      };
+      const store = OutputStore.open(target, '/output');
+      store.claim('models/types.ts').addStatements('export type A = 1;');
+      store.claim('refund/types.ts').addStatements('export type R = 1;');
+      store.forgetStale();
+
+      await store.commit();
+
+      expect(writes.map(([path]) => path)).toEqual([
+        `/output/${GENERATION_MANIFEST}.partial`,
+        '/output/models/types.ts',
+        '/output/refund/types.ts',
+        `/output/${GENERATION_MANIFEST}.partial`,
+      ]);
+      const record = JSON.parse(writes[0][1]);
+      expect(record.files).toEqual(last.files);
+      expect(Object.keys(record.pending)).toEqual(['refund/types.ts']);
+      expect(
+        JSON.parse(fs.readFileSync(`/output/${GENERATION_MANIFEST}`)).files[
+          'refund/types.ts'
+        ],
+      ).toEqual(record.pending['refund/types.ts'][0]);
+    });
+
     it('writes no pending record when it writes only what the last run recorded', async () => {
       const target = project();
       await commitOnce(target, 'export type A = 1;');
