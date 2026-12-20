@@ -610,6 +610,108 @@ test('the jdk-saturation suites take closed-loop samples alone, ABBA, and judge 
   assert.match(report, /## Saturation samples \(closed loop\)/);
 });
 
+test('saturation samples at the ceiling are lower bounds, and a generator-bound one names no winner (#9979)', () => {
+  const arms = [{ id: 'jdk21' }, { id: 'jdk25' }];
+  const high = [3900, 3800, 3950, 3850];
+  const low = [3300, 3400, 3350, 3380];
+  // Every search of an arm found its peak with [found].
+  const sampled = (first, second, found21 = {}, found25 = {}) => ({
+    name: 'jdk-e1-pg-saturation',
+    kind: 'paired',
+    arms,
+    runs: [],
+    saturations: {
+      jdk21: first.map(throughput => ({
+        status: 'ok',
+        throughput,
+        ...found21,
+      })),
+      jdk25: second.map(throughput => ({
+        status: 'ok',
+        throughput,
+        ...found25,
+      })),
+    },
+  });
+  const capped = { capped: true };
+  const driven = { capped: false, generatorCores: 1.2, generatorCpus: 2 };
+  const bound = { capped: true, generatorCores: 1.9, generatorCpus: 2 };
+  for (const [suite, verdict, mark] of [
+    [sampled(high, low, driven, driven), 'jdk21 higher', ''],
+    // The higher arm's peak at the ceiling: it is at least that high, so it is higher all the same.
+    [sampled(high, low, capped, driven), 'jdk21 higher', '≤'],
+    [sampled(low, high, driven, capped), 'jdk25 higher', '≥'],
+    // The lower arm's: how high it goes is not known.
+    [sampled(high, low, driven, capped), 'undetermined (a lower bound)', '≥'],
+    [sampled(low, high, capped, driven), 'undetermined (an upper bound)', '≤'],
+    [
+      sampled(high, low, capped, capped),
+      'undetermined (both lower bounds)',
+      '~',
+    ],
+  ]) {
+    const samples = saturationSamples(suite);
+    assert.equal(samples.verdict, verdict);
+    assert.equal(samples.range.bound, mark);
+  }
+  // The generator at 1.9 of its 2 CPUs: the searches measured it, so the row has no ratio and no range.
+  const generator = sampled(high, low, bound, driven);
+  const samples = saturationSamples(generator);
+  assert.equal(samples.verdict, GENERATOR_BOUND);
+  assert.equal(samples.median, undefined);
+  assert.equal(samples.range, undefined);
+  assert.match(
+    renderReport([generator], {}),
+    /\| - \| - \| \d+\.\d% \| invalid: generator-bound \|/,
+  );
+  assert.match(
+    renderReport([sampled(high, low, driven, capped)], {}),
+    /\| ≥ 0\.\d+–0\.\d+ \| \d+\.\d% \| undetermined \(a lower bound\) \|/,
+  );
+});
+
+test("an arm's saturation keeps its searches' ceiling and their busiest generator (#9979)", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  const benchPath = join(dir, 'bench.sh');
+  // JDK 21's third search is the generator's: 1.9 of its 2 cores, at the ceiling.
+  writeFileSync(
+    benchPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const opt = name => process.argv.find(a => a.startsWith('--' + name + '='))?.split('=').slice(1).join('=');
+const third = opt('label').endsWith('jdk21-3');
+fs.mkdirSync(opt('out'), { recursive: true });
+fs.writeFileSync(opt('out') + '/saturation.json', JSON.stringify({ saturationThroughput: 3900, saturationConcurrency: third ? 2048 : 512, generatorCores: third ? 1.9 : 1.1, availableProcessors: 2 }));
+`,
+  );
+  chmodSync(benchPath, 0o755);
+  const suite = runSuite('jdk-e1-pg-saturation', {
+    benchPath,
+    out: join(dir, 'out'),
+    warmUp: 1,
+    measure: 5,
+    repeats: 1,
+    fraction: 0.8,
+    env: {
+      JAVA_HOME_21_X64: fakeJdk(dir, '21.0.9+10-LTS'),
+      JAVA_HOME_25_X64: fakeJdk(dir, '25.0.1+8-LTS'),
+    },
+  });
+  assert.deepEqual(suite.saturation.jdk21, {
+    status: 'ok',
+    throughput: 3900,
+    samples: 4,
+    capped: true,
+    generatorCores: 1.9,
+    generatorCpus: 2,
+  });
+  assert.equal(suite.saturation.jdk25.generatorCores, 1.1);
+  assert.equal(suite.saturation.jdk25.capped, false);
+  // The significance row's own check fires on the aggregate.
+  assert.equal(saturationRatioBound(suite), true);
+  assert.equal(saturationSamples(suite).verdict, GENERATOR_BOUND);
+});
+
 test('a four-round suite runs no drift round: its median already outvotes one disagreeing run', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   // The fake's r1-head runs 10% slow, so an arm drifts whatever the repeats.
@@ -2213,6 +2315,45 @@ fs.writeFileSync(opt('out') + '/component.json', JSON.stringify({ scenario: opt(
   assert.doesNotMatch(report, /NaN/);
 });
 
+test('a component run whose commands failed is a failed run with its failures named, never a cheaper head (#9871)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  const benchPath = join(dir, 'bench.sh');
+  // The head's commands fail before the store, so each costs less; its E3 run exits 1 with them, its E1 run 0, as a
+  // ComponentBench from before the exit status does.
+  writeFileSync(
+    benchPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const opt = name => args.find(a => a.startsWith('--' + name + '='))?.split('=').slice(1).join('=');
+const base = opt('install');
+fs.mkdirSync(opt('out'), { recursive: true });
+fs.writeFileSync(opt('out') + '/component.json', JSON.stringify({ scenario: opt('scenario'), throughput: 1000, failed: base ? {} : { REJECTED: 20000 }, storeRoundTripsPerOp: base ? 4.5 : 0, allocatedBytesPerOp: 1000 }));
+process.exit(!base && opt('scenario') === 'E3' ? 1 : 0);
+`,
+  );
+  chmodSync(benchPath, 0o755);
+  const suite = runSuite('component-pg', {
+    benchPath,
+    out: join(dir, 'out'),
+    warmUp: 1,
+    measure: 5,
+    repeats: 1,
+    fraction: 0.8,
+    dataset: '1k',
+    installs: { base: '/b' },
+  });
+  assert.equal(suite.failures, 3);
+  for (const run of suite.runs)
+    assert.equal(run.status, run.arm === 'base' ? 'ok' : 'failed', run.name);
+  const report = renderReport([suite]);
+  assert.match(report, /\| component-pg@1k \| E1 \| head \| \*\*failed\*\* \|/);
+  assert.match(
+    report,
+    /e1-head \| counts \| \*\*commands failed\*\* \| REJECTED 20000 of 20000: its counts are no result/,
+  );
+});
+
 test('a cold suite runs at a million accounts whatever the job says', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   const benchPath = fakeBench(dir);
@@ -3110,6 +3251,31 @@ test('sustainableStep takes the most a step did within the p99 limit and with no
   );
 });
 
+test('the saturation point of a merged sweep is its best step within 1% failed, not a faster one past it (#9871)', () => {
+  const step = (concurrency, throughput, failed) => ({
+    concurrency,
+    throughput,
+    ok: throughput * 10,
+    errors: failed > 0 ? { 'http-429': failed } : {},
+    generatorCores: concurrency / 1024,
+  });
+  const parts = last => [
+    { steps: [step(512, 15_000, 0)], availableProcessors: 4 },
+    { steps: [step(1024, 20_000, 400), last], availableProcessors: 4 },
+  ];
+  const past = mergeSaturations(parts(step(2048, 21_000, 6_500)));
+  assert.equal(past.saturationThroughput, 20_000);
+  assert.equal(past.saturationConcurrency, 1024);
+  assert.equal(past.generatorCores, 1);
+  assert.equal(past.steps.length, 3);
+  // The sweep's top step is past the peak, so the peak is no lower bound.
+  assert.equal(sweepOf(past).peak.lowerBound, false);
+  const within = mergeSaturations(parts(step(2048, 21_000, 2_000)));
+  assert.equal(within.saturationThroughput, 21_000);
+  const none = mergeSaturations([{ steps: [step(1, 10, 50)] }]);
+  assert.equal(none.saturationThroughput, undefined);
+});
+
 test('mergeSaturations joins a sweep and the steps past its cap, peak and all', () => {
   const merged = mergeSaturations([
     {
@@ -3782,6 +3948,44 @@ test("metrics read PostgreSQL's WAL bytes, the servers' collection time and thei
     [bare.walBytesPerOp, bare.gcShare, bare.rssMaxMb],
     [undefined, undefined, undefined],
   );
+});
+
+test("a clean run's costs are per operation of the seconds each was read over, from its start edge on (#9871)", () => {
+  // 100/s for 40 s measured; the edge read 5 s before, so each delta holds 45 s of work: 2 commits, 500 WAL bytes,
+  // 1,000 bytes allocated an operation, and a collector busy 2% of the time.
+  const clean = (process, postgres) =>
+    metrics({
+      load: { measureSeconds: 40 },
+      results: { throughput: 100, ok: 4000, failed: 0, latencyMs: {} },
+      resources: {
+        seconds: 40,
+        processes: {
+          'node-1': {
+            averageCores: 1,
+            allocatedBytes: 4_500_000,
+            gc: { delta: { GCT: 0.92 } },
+            ...process,
+          },
+        },
+        stores: {
+          postgres: {
+            ...postgres,
+            delta: { xact_commit: 9000, wal_bytes: 2_250_000 },
+          },
+        },
+      },
+    });
+  // Nothing is sent after the phase: the second the end edge takes adds no operation, but is time collected over.
+  const m = clean(
+    { fromSecond: -5, toSecond: 41 },
+    { fromSecond: -5, toSecond: 40.5 },
+  );
+  assert.deepEqual(
+    [m.commitsPerOp, m.walBytesPerOp, m.allocatedBytesPerOp, m.gcShare],
+    [2, 500, 1000, 0.02],
+  );
+  // A result from before the spans were recorded keeps the measured phase's operations.
+  assert.equal(clean({}, {}).commitsPerOp, 2.25);
 });
 
 test("a session whose store lost an event makes its arm's numbers not comparable", () => {

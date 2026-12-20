@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { operationsOver } from './bench-common.mjs';
 
 const SESSION = /^(\d+)-([^-]+)-(.+)$/;
 
@@ -30,7 +31,7 @@ const STORE_COUNTERS = {
   mongo: ['insert', 'query', 'update', 'command'],
 };
 
-/** A fixed-rate run's metrics: per operation unless named otherwise. */
+/** A fixed-rate run's metrics: per operation of the span each was read over unless named otherwise. */
 export function runMetrics(result) {
   const results = result.results;
   const resources = result.resources;
@@ -42,10 +43,11 @@ export function runMetrics(result) {
     'p99 ms': results.latencyMs.p99,
   };
   for (const [name, node] of Object.entries(resources.processes ?? {})) {
+    const own = operationsOver(result, node, ops);
     if (node.cpuSeconds != null)
-      metrics[`${name} CPU ms`] = (node.cpuSeconds * 1000) / ops;
+      metrics[`${name} CPU ms`] = (node.cpuSeconds * 1000) / own;
     if (node.allocatedBytes != null)
-      metrics[`${name} KB allocated`] = node.allocatedBytes / ops / 1024;
+      metrics[`${name} KB allocated`] = node.allocatedBytes / own / 1024;
   }
   for (const [name, container] of Object.entries(resources.containers ?? {})) {
     const short = name.split('-').at(-1);
@@ -58,7 +60,8 @@ export function runMetrics(result) {
     for (const counter of counters) {
       if (counter in sampled.after && counter in sampled.before) {
         metrics[`${store} ${counter}`] =
-          (sampled.after[counter] - sampled.before[counter]) / ops;
+          (sampled.after[counter] - sampled.before[counter]) /
+          operationsOver(result, sampled, ops);
       }
     }
   }
