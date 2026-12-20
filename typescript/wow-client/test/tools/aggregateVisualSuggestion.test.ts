@@ -443,7 +443,7 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
     ).toEqual({ op: 'and', children: [] });
   });
 
-  it('translates temporal filters (epoch ms/s, ISO date, formatted date, event-time role, calendar presets, recent-days, element-match, and element/metric filters)', async () => {
+  it('translates temporal filters (epoch ms/s, ISO date, formatted date, event-time role, element-match, and element/metric filters)', async () => {
     const agg = setupAggTool();
     const signal = new AbortController().signal;
 
@@ -474,8 +474,6 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
             { op: 'lte', field: 'state.orderDate', value: '2026-09-30' },
             { op: 'gte', field: 'state.formattedDate', value: '2026-09-01' },
             { op: 'gte', field: 'eventTime', value: ms1 },
-            { op: 'this-month', field: 'state.createdAt' },
-            { op: 'recent-days', field: 'state.createdAt', days: 7 },
             { op: 'before-now', field: 'state.createdAt', offset: 'PT0S' },
             {
               op: 'element-match',
@@ -604,20 +602,10 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
     });
     expect(children[8]).toEqual({
       field: 'state.createdAt',
-      operator: 'between',
-      value: { type: 'preset', preset: 'thisMonth' },
-    });
-    expect(children[9]).toEqual({
-      field: 'state.createdAt',
-      operator: 'between',
-      value: { type: 'relative', amount: 7, unit: 'day', direction: 'past' },
-    });
-    expect(children[10]).toEqual({
-      field: 'state.createdAt',
       operator: 'before-now',
       value: null,
     });
-    expect(children[11]).toEqual({
+    expect(children[9]).toEqual({
       field: 'state.items',
       operator: 'element-match',
       value: {
@@ -714,6 +702,26 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       'a strict bound on a day',
       { op: 'gt', field: 'state.createdAt', value: '2026-09-01' },
     ],
+    ['a calendar window', { op: 'this-month', field: 'state.createdAt' }],
+    ['recent days', { op: 'recent-days', field: 'state.createdAt', days: 7 }],
+    [
+      'before-now with an offset',
+      { op: 'before-now', field: 'state.createdAt', offset: '-PT30M' },
+    ],
+    [
+      'after-now with an offset',
+      { op: 'after-now', field: 'state.createdAt', offset: 'P1D' },
+    ],
+    [
+      'a day on a field of instants',
+      { op: 'lte', field: 'state.createdAt', value: '2026-09-30' },
+    ],
+    [
+      'a wall time on a field of instants',
+      { op: 'gt', field: 'state.createdAt', value: '2026-09-01T10:00:00' },
+    ],
+    ['nor over match-all', { op: 'nor', operands: [{ op: 'match-all' }] }],
+    ['or over match-all', { op: 'or', operands: [PAID, { op: 'match-all' }] }],
     [
       'an untranslatable predicate under or',
       { op: 'or', operands: [PAID, { op: 'search', query: 'acme' }] },
@@ -755,4 +763,34 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       ],
     });
   });
+
+  it.each([
+    ['gt', '2026-09-01', 'gte', '2026-09-02'],
+    ['lt', '2026-03-01', 'lte', '2026-02-28'],
+  ])(
+    'moves %s %s on a field of days to %s %s',
+    async (op, value, operator, from) => {
+      const agg = setupAggTool();
+      const out = (await agg.execute(
+        {
+          target: TARGET,
+          filter: { op, field: 'state.orderDate', value },
+          metrics: [{ type: 'count', alias: 'cnt' }],
+        },
+        { signal: new AbortController().signal },
+      )) as Record<string, unknown>;
+      const cfg = (out.visualSuggestion as Record<string, unknown>)
+        .suggestedAnalysisConfig as Record<string, unknown>;
+      expect(cfg.filter).toEqual({
+        op: 'and',
+        children: [
+          {
+            field: 'state.orderDate',
+            operator,
+            value: { type: 'absolute', from },
+          },
+        ],
+      });
+    },
+  );
 });

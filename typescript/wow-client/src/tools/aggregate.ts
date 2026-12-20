@@ -495,28 +495,63 @@ const PRESENCE_FILTER_OPS: ReadonlySet<string> = new Set([
 function temporalInfoOf(fieldDesc: FieldDescriptor | undefined): {
   readonly temporal: boolean;
   readonly isSeconds: boolean;
+  /** Whether the field holds instants (an epoch, an event time). */
+  readonly instant: boolean;
+  /** Whether the field holds days (the store's date type). */
+  readonly days: boolean;
 } {
-  if (!fieldDesc) return { temporal: false, isSeconds: false };
+  const none = { temporal: false, isSeconds: false, instant: false };
+  if (!fieldDesc) return { ...none, days: false };
   const semType = fieldDesc.semantic?.type;
   if (
     semType === QuerySemanticTypes.TEMPORAL_DATE ||
     semType === QuerySemanticTypes.TEMPORAL_FORMATTED
   ) {
-    return { temporal: true, isSeconds: false };
+    return {
+      ...none,
+      temporal: true,
+      days: semType === QuerySemanticTypes.TEMPORAL_DATE,
+    };
   }
   if (semType === QuerySemanticTypes.TEMPORAL_EPOCH) {
     return {
       temporal: true,
       isSeconds: fieldDesc.semantic?.timeUnit === TimeUnit.SECONDS,
+      instant: true,
+      days: false,
     };
   }
   if (
     fieldDesc.role === QueryFieldRoles.EVENT_TIME ||
     fieldDesc.role === QueryFieldRoles.FIRST_EVENT_TIME
   ) {
-    return { temporal: true, isSeconds: false };
+    return { temporal: true, isSeconds: false, instant: true, days: false };
   }
-  return { temporal: false, isSeconds: false };
+  return { ...none, days: false };
+}
+
+/** A day written alone, `yyyy-MM-dd`. */
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** An instant written with its offset, which every reader reads alike. */
+const EXACT_INSTANT = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/**
+ * Whether a view reads `bound` on a field as the service read it: on a
+ * field of instants only an instant with its offset is (a day or a wall
+ * time is read in the viewer's zone, the service's may differ).
+ */
+function sameBound(bound: string, instant: boolean): boolean {
+  return !instant || EXACT_INSTANT.test(bound);
+}
+
+/** Whether an ISO-8601 duration is zero (`PT0S`, `P0D`, `-PT0S`). */
+function isZeroDuration(text: unknown): boolean {
+  return (
+    typeof text === 'string' &&
+    /^[+-]?P(?:T)?(?:0+[YMWDHS]|T0+[HMS])*$/i.test(text) &&
+    !/[1-9]/.test(text)
+  );
 }
 
 function toIsoDateBound(raw: unknown, isSeconds: boolean): string | null {
@@ -563,6 +598,9 @@ function convertFilterNode(
     for (const operand of expr.operands) {
       const converted = convertFilterNode(operand, lookup, descriptor, scope);
       if (converted === null) return null;
+      // No condition (match-all, the active deletion default) is a
+      // condition under or and nor: everything, or nothing.
+      if (converted.length === 0 && expr.op !== FilterOperator.AND) return null;
       for (const node of converted) {
         if (
           expr.op === FilterOperator.AND &&
@@ -650,40 +688,39 @@ function convertFilterNode(
 
   const field = expr.field;
   const fieldDesc = lookup.resolve(field, scope);
-  const { temporal, isSeconds } = temporalInfoOf(fieldDesc);
+  const { temporal, isSeconds, instant, days } = temporalInfoOf(fieldDesc);
   const isEnum = Array.isArray(fieldDesc?.enum) && fieldDesc.enum.length > 0;
 
+  if (
+    (expr.op === FilterOperator.BEFORE_NOW ||
+      expr.op === FilterOperator.AFTER_NOW) &&
+    (!isZeroDuration(expr.offset) ||
+      ('timeZone' in expr && expr.timeZone !== undefined))
+  ) {
+    // The view's before-now and after-now are at now itself.
+    return null;
+  }
   if (PRESENCE_FILTER_OPS.has(expr.op)) {
     return [{ field, operator: expr.op, value: null }];
   }
-  const calendarPreset = ownValue(CALENDAR_OP_TO_PRESET, expr.op);
-  if (calendarPreset !== undefined) {
-    return [
-      {
-        field,
-        operator: FilterOperator.BETWEEN,
-        value: { type: 'preset', preset: calendarPreset },
-      },
-    ];
-  }
-  if (expr.op === FilterOperator.RECENT_DAYS) {
-    return [
-      {
-        field,
-        operator: FilterOperator.BETWEEN,
-        value: {
-          type: 'relative',
-          amount: expr.days,
-          unit: 'day',
-          direction: 'past',
-        },
-      },
-    ];
+  // A calendar window or recent days is read in the query's zone, or UTC,
+  // and a view's window in the viewer's: no view value holds the zone.
+  if (
+    ownValue(CALENDAR_OP_TO_PRESET, expr.op) !== undefined ||
+    expr.op === FilterOperator.RECENT_DAYS
+  ) {
+    return null;
   }
   if (expr.op === FilterOperator.BETWEEN) {
     if (temporal) {
       const from = toIsoDateBound(expr.lowerBound, isSeconds);
       const to = toIsoDateBound(expr.upperBound, isSeconds);
+      if (
+        (from !== null && !sameBound(from, instant)) ||
+        (to !== null && !sameBound(to, instant))
+      ) {
+        return null;
+      }
       if (from !== null && to !== null) {
         return [
           {
@@ -736,6 +773,7 @@ function convertFilterNode(
     }
     if (temporal && expr.op === FilterOperator.EQ) {
       const bound = toIsoDateBound(expr.value, isSeconds);
+      if (bound !== null && !sameBound(bound, instant)) return null;
       if (bound !== null) {
         return [
           {
@@ -756,14 +794,19 @@ function convertFilterNode(
   ) {
     if (temporal) {
       const inclusive = toIsoDateBound(expr.value, isSeconds);
+      if (inclusive !== null && !sameBound(inclusive, instant)) return null;
       // A view compares a date by on-or-after and on-or-before only: a
-      // strict bound is the next instant the field can hold, or none.
+      // strict bound is the next value the field can hold, or none.
       const bound =
         inclusive === null ||
         expr.op === FilterOperator.GTE ||
         expr.op === FilterOperator.LTE
           ? inclusive
-          : nextInstant(inclusive, expr.op === FilterOperator.GT, isSeconds);
+          : nextBound(inclusive, expr.op === FilterOperator.GT, {
+              isSeconds,
+              instant,
+              days,
+            });
       if (inclusive !== null && bound === null) return null;
       if (bound !== null) {
         const mappedOp =
@@ -792,20 +835,28 @@ function convertFilterNode(
 }
 
 /**
- * The instant next after (`later`) or before an instant, one step of the
- * field's unit away; `null` for a bound written as a day, whose instant
- * depends on a time zone the view may not share.
+ * The value next after (`later`) or before a bound, one step of the field
+ * away: the adjacent day on a field of days, the adjacent millisecond or
+ * second on a field of instants; `null` where no step is the same on every
+ * reader (a day on a field of instants, any bound on another field).
  */
-function nextInstant(
+function nextBound(
   bound: string,
   later: boolean,
-  isSeconds: boolean,
+  field: {
+    readonly isSeconds: boolean;
+    readonly instant: boolean;
+    readonly days: boolean;
+  },
 ): string | null {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(bound)) return null;
-  const at = Date.parse(bound);
-  if (Number.isNaN(at)) return null;
-  const step = isSeconds ? 1000 : 1;
-  return new Date(at + (later ? step : -step)).toISOString();
+  if (field.days && DAY_ONLY.test(bound)) {
+    const day = new Date(`${bound}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() + (later ? 1 : -1));
+    return day.toISOString().slice(0, 10);
+  }
+  if (!field.instant || !EXACT_INSTANT.test(bound)) return null;
+  const step = field.isSeconds ? 1000 : 1;
+  return new Date(Date.parse(bound) + (later ? step : -step)).toISOString();
 }
 
 function toFilterTree(
@@ -1384,7 +1435,7 @@ export function createWowAggregateTool(
             }
             if (args.suggestChart !== false && visualSuggestion === undefined) {
               warnings.push(
-                'No chart is suggested: the filter holds a condition an analysis view cannot express with the same meaning (match-none, search, an id or tenant filter, a case-insensitive comparison, or a strict bound on a day), so a chart of it would show other numbers than these rows.',
+                'No chart is suggested: the filter holds a condition an analysis view cannot hold to the same meaning (for example match-none, search, an id, tenant, owner or space filter, a calendar window or an offset from now, a case-insensitive comparison, or a time written without its offset), so a chart of it would show other numbers than these rows.',
               );
             }
             return {
