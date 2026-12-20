@@ -461,6 +461,8 @@ export type ToolApprovalRunResult = {
     readonly confirmedAt?: number;
     readonly prompt: ToolConfirmationPrompt | null;
     readonly output: ToolJsonValue;
+    readonly ok: boolean;
+    readonly errorCode?: string;
 } | {
     readonly status: 'refused';
     readonly refusedBy: 'host' | 'precheck' | 'user' | 'expired' | 'aborted';

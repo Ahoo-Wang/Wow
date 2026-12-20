@@ -97,7 +97,11 @@ export interface ToolApprovalPolicy<
  */
 export type ToolApprovalRunResult =
   | {
-      /** Indicates the tool executed and produced a JSON payload. */
+      /**
+       * `tool.execute` ran and produced a JSON payload. Whether the tool
+       * reported success is `ok`: a tool's own refusal at execute time
+       * comes back here with `ok: false`.
+       */
       readonly status: 'executed';
       /** Effective risk classification resolved before execution. */
       readonly risk: ToolRisk;
@@ -109,6 +113,16 @@ export type ToolApprovalRunResult =
       readonly prompt: ToolConfirmationPrompt | null;
       /** Raw JSON payload returned by `tool.execute`. */
       readonly output: ToolJsonValue;
+      /**
+       * Whether the tool reported success, read from the output as
+       * `inspectWowToolResult` reads it. `ok: false` is a refusal before
+       * anything was sent (`forbidden`, `stale_confirmation`, ...) or a
+       * failure after a command was sent (a wait that timed out, a failed
+       * result), which may have been applied: `errorCode` tells which.
+       */
+      readonly ok: boolean;
+      /** The tool's own error code, when `ok` is `false`. */
+      readonly errorCode?: string;
     }
   | {
       /** Indicates execution stopped before `tool.execute` ran. */
@@ -248,19 +262,23 @@ export async function runWowToolWithApproval<
   let currentApproval: ToolApprovalOutcome | null = null;
 
   const finishExecuted = (
-    result: Extract<ToolApprovalRunResult, { readonly status: 'executed' }>,
+    ran: Omit<
+      Extract<ToolApprovalRunResult, { readonly status: 'executed' }>,
+      'ok' | 'errorCode'
+    >,
   ): ToolApprovalRunResult => {
-    if (observer !== undefined) {
-      const inspected = inspectWowToolResult(tool.name, result.output);
-      safeObserve(observer, now, startedAt, {
-        toolName: tool.name,
-        risk: result.risk,
-        approval: result.approval,
-        ok: inspected.ok,
-        ...(inspected.ok ? {} : { errorCode: inspected.code }),
-      });
-    }
-    return result;
+    // A tool's own refusal at execute time is not a success (#9880).
+    const inspected = inspectWowToolResult(tool.name, ran.output);
+    const outcome = inspected.ok
+      ? { ok: true }
+      : { ok: false, errorCode: inspected.code };
+    safeObserve(observer, now, startedAt, {
+      toolName: tool.name,
+      risk: ran.risk,
+      approval: ran.approval,
+      ...outcome,
+    });
+    return { ...ran, ...outcome };
   };
 
   const finishRefused = (

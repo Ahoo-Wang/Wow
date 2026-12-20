@@ -122,7 +122,7 @@ const RICH_DESCRIPTOR: QueryModelDescriptor = {
       nullable: false,
       semantic: { type: 'temporal-epoch', timeUnit: 'seconds' },
       project: true,
-      filter: { operators: ['gte', 'lte', 'between'] },
+      filter: { operators: ['gt', 'gte', 'lte', 'between'] },
       sort: { paged: true, cursor: true },
       aliases: [],
     },
@@ -404,13 +404,13 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
       ],
     });
 
-    // 4. Deletion fallback when descriptor has no role: 'deleted' field & non-field filter (match-none)
+    // 4. Deletion fallback when descriptor has no role: 'deleted' field
     const noDeletedAgg = setupAggTool(TEST_DESCRIPTOR);
     const delFallbackRes = (await noDeletedAgg.execute(
       {
         target: TARGET,
         deletion: 'all',
-        filter: { op: 'match-none' },
+        filter: { op: 'match-all' },
         metrics: [{ type: 'count', alias: 'cnt' }],
       },
       { signal },
@@ -443,7 +443,7 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
     ).toEqual({ op: 'and', children: [] });
   });
 
-  it('translates temporal filters (epoch ms/s, ISO date, formatted date, event-time role, calendar presets, recent-days, element-match, and element/metric filters)', async () => {
+  it('translates temporal filters (epoch ms/s, ISO date, formatted date, event-time role, element-match, and element/metric filters)', async () => {
     const agg = setupAggTool();
     const signal = new AbortController().signal;
 
@@ -470,19 +470,17 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
               value: String(sec1 + 3600),
             },
             { op: 'eq', field: 'state.orderDate', value: '2026-09-17' },
-            { op: 'gt', field: 'state.orderDate', value: '2026-09-01' },
-            { op: 'lt', field: 'state.orderDate', value: '2026-09-30' },
+            { op: 'gte', field: 'state.orderDate', value: '2026-09-01' },
+            { op: 'lte', field: 'state.orderDate', value: '2026-09-30' },
             { op: 'gte', field: 'state.formattedDate', value: '2026-09-01' },
             { op: 'gte', field: 'eventTime', value: ms1 },
-            { op: 'this-month', field: 'state.createdAt' },
-            { op: 'recent-days', field: 'state.createdAt', days: 7 },
             { op: 'before-now', field: 'state.createdAt', offset: 'PT0S' },
             {
               op: 'element-match',
               field: 'state.items',
               predicate: { op: 'starts-with', field: 'sku', value: 'SKU-' },
             },
-            // Unparseable date bound & unhandled field operator fall back gracefully
+            // An unparseable date bound is passed on as written
             { op: 'gte', field: 'state.orderDate', value: '   ' },
             { op: 'eq', field: 'state.orderDate', value: 'not-a-date' },
             { op: 'gte', field: 'state.orderDate', value: true },
@@ -494,11 +492,6 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
             },
             { op: 'gte', field: 'state.createdAt', value: 1e20 },
             { op: 'gte', field: 'state.createdAt', value: '99999999999999999' },
-            {
-              op: 'earlier-days',
-              field: 'state.createdAt',
-              days: 30,
-            },
           ],
         },
         elements: [
@@ -609,20 +602,10 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
     });
     expect(children[8]).toEqual({
       field: 'state.createdAt',
-      operator: 'between',
-      value: { type: 'preset', preset: 'thisMonth' },
-    });
-    expect(children[9]).toEqual({
-      field: 'state.createdAt',
-      operator: 'between',
-      value: { type: 'relative', amount: 7, unit: 'day', direction: 'past' },
-    });
-    expect(children[10]).toEqual({
-      field: 'state.createdAt',
       operator: 'before-now',
       value: null,
     });
-    expect(children[11]).toEqual({
+    expect(children[9]).toEqual({
       field: 'state.items',
       operator: 'element-match',
       value: {
@@ -684,5 +667,179 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
     )) as Record<string, unknown>;
     expect(badElemRes.ok).toBe(false);
     expect(badElemRes.code).toBe('validation_failed');
+  });
+});
+
+describe('#9878 a suggested chart has the filter that ran, or is left out', () => {
+  const PAID = { op: 'eq', field: 'state.status', value: 'PAID' };
+  const at = '2026-09-01T10:00:00.000Z';
+  const ms = Date.parse(at);
+
+  it.each([
+    ['match-none', { op: 'match-none' }],
+    [
+      'a search',
+      { op: 'and', operands: [PAID, { op: 'search', query: 'acme' }] },
+    ],
+    [
+      'an id filter',
+      { op: 'and', operands: [PAID, { op: 'id', value: 'c1' }] },
+    ],
+    [
+      'earlier-days',
+      { op: 'earlier-days', field: 'state.createdAt', days: 30 },
+    ],
+    [
+      'a case-insensitive comparison',
+      {
+        op: 'eq',
+        field: 'state.name',
+        value: 'acme',
+        stringComparison: 'case-insensitive',
+      },
+    ],
+    [
+      'a strict bound on a day',
+      { op: 'gt', field: 'state.createdAt', value: '2026-09-01' },
+    ],
+    ['a calendar window', { op: 'this-month', field: 'state.createdAt' }],
+    ['recent days', { op: 'recent-days', field: 'state.createdAt', days: 7 }],
+    [
+      'before-now with an offset',
+      { op: 'before-now', field: 'state.createdAt', offset: '-PT30M' },
+    ],
+    [
+      'after-now with an offset',
+      { op: 'after-now', field: 'state.createdAt', offset: 'P1D' },
+    ],
+    [
+      'a day on a field of instants',
+      { op: 'lte', field: 'state.createdAt', value: '2026-09-30' },
+    ],
+    [
+      'a wall time on a field of instants',
+      { op: 'gt', field: 'state.createdAt', value: '2026-09-01T10:00:00' },
+    ],
+    ['nor over match-all', { op: 'nor', operands: [{ op: 'match-all' }] }],
+    [
+      'an element-match over a part it cannot hold',
+      {
+        op: 'element-match',
+        field: 'state.items',
+        predicate: { op: 'match-none' },
+      },
+    ],
+    [
+      'a range of days on a field of instants',
+      {
+        op: 'between',
+        field: 'state.createdAt',
+        lowerBound: '2026-09-01',
+        upperBound: '2026-09-30',
+      },
+    ],
+    [
+      'an equal day on a field of instants',
+      { op: 'eq', field: 'state.createdAt', value: '2026-09-17' },
+    ],
+    ['or over match-all', { op: 'or', operands: [PAID, { op: 'match-all' }] }],
+    [
+      'an untranslatable predicate under or',
+      { op: 'or', operands: [PAID, { op: 'search', query: 'acme' }] },
+    ],
+  ])('leaves out the chart for %s, and says why', async (_n, filter) => {
+    const agg = setupAggTool();
+    const out = (await agg.execute(
+      { target: TARGET, filter, metrics: [{ type: 'count', alias: 'cnt' }] },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(out.visualSuggestion).toBeUndefined();
+    expect(JSON.stringify(out.warnings)).toContain('No chart is suggested');
+  });
+
+  it.each([
+    ['gt', 'gte', new Date(ms + 1).toISOString()],
+    ['lt', 'lte', new Date(ms - 1).toISOString()],
+  ])('keeps %s on an instant strict', async (op, operator, from) => {
+    const agg = setupAggTool();
+    const out = (await agg.execute(
+      {
+        target: TARGET,
+        filter: { op, field: 'state.createdAt', value: ms },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    const cfg = (out.visualSuggestion as Record<string, unknown>)
+      .suggestedAnalysisConfig as Record<string, unknown>;
+    expect(cfg.filter).toEqual({
+      op: 'and',
+      children: [
+        {
+          field: 'state.createdAt',
+          operator,
+          value: { type: 'absolute', from },
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ['gt', '2026-09-01', 'gte', '2026-09-02'],
+    ['lt', '2026-03-01', 'lte', '2026-02-28'],
+  ])(
+    'moves %s %s on a field of days to %s %s',
+    async (op, value, operator, from) => {
+      const agg = setupAggTool();
+      const out = (await agg.execute(
+        {
+          target: TARGET,
+          filter: { op, field: 'state.orderDate', value },
+          metrics: [{ type: 'count', alias: 'cnt' }],
+        },
+        { signal: new AbortController().signal },
+      )) as Record<string, unknown>;
+      const cfg = (out.visualSuggestion as Record<string, unknown>)
+        .suggestedAnalysisConfig as Record<string, unknown>;
+      expect(cfg.filter).toEqual({
+        op: 'and',
+        children: [
+          {
+            field: 'state.orderDate',
+            operator,
+            value: { type: 'absolute', from },
+          },
+        ],
+      });
+    },
+  );
+
+  it('keeps gt on an epoch of seconds strict by one second', async () => {
+    const agg = setupAggTool();
+    const sec = Date.UTC(2026, 8, 1) / 1000;
+    const out = (await agg.execute(
+      {
+        target: TARGET,
+        filter: { op: 'gt', field: 'state.epochSeconds', value: sec },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    const cfg = (out.visualSuggestion as Record<string, unknown>)
+      .suggestedAnalysisConfig as Record<string, unknown>;
+    expect(cfg.filter).toEqual({
+      op: 'and',
+      children: [
+        {
+          field: 'state.epochSeconds',
+          operator: 'gte',
+          value: {
+            type: 'absolute',
+            from: new Date((sec + 1) * 1000).toISOString(),
+          },
+        },
+      ],
+    });
   });
 });
