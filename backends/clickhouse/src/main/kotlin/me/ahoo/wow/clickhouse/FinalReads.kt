@@ -1,0 +1,40 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.clickhouse
+
+import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
+
+/**
+ * What a read with `FINAL` answers never depends on the server's or the user's profile: each read sends these settings.
+ *
+ * - [MERGE]: the faster forms of `FINAL`, off. They leave out of the merge rows that a condition, or another partition,
+ *   rules out, and a row left out may be the one that replaces a row read: the replaced row is then answered as the
+ *   current one. (`optimize_move_to_prewhere_if_final` was seen to answer none at the minimum version; it is kept off
+ *   with the others.) A later version reads skipping indexes exactly under `FINAL`, by a setting the minimum version
+ *   ([ClickHouseServerVersion.MIN_VERSION]) does not know; such a read is answered without them.
+ * - [WHOLE]: a read over a limit fails. With another overflow mode it would end early, and `FINAL` merge what was read.
+ * - The query cache, off: it answers the rows of before a change until its time to live ends.
+ */
+internal object FinalReads {
+    private val MERGE: Map<String, String> = listOf(
+        "use_skip_indexes_if_final",
+        "do_not_merge_across_partitions_select_final",
+        "optimize_move_to_prewhere_if_final",
+    ).associateWith { "0" }
+
+    private val WHOLE: Map<String, String> =
+        (ClickHouseDatasetOptions.OVERFLOW_MODES + "timeout_overflow_mode").associateWith { ClickHouseDatasetOptions.THROW }
+
+    val SETTINGS: Map<String, String> = MERGE + WHOLE + ("use_query_cache" to "0")
+}

@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
@@ -271,12 +272,13 @@ internal class ClientStatements(
         private val STATE_COLUMNS_SQL: String =
             ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { ClickHouseSql.identifier(it.name) }
 
-        private val STATE_QUERY_SETTINGS: QuerySettings = QuerySettings()
+        internal val STATE_QUERY_SETTINGS: QuerySettings = QuerySettings()
             .setFormat(ClickHouseFormat.JSONEachRow)
             .serverSetting("output_format_json_quote_64bit_integers", "0")
             .serverSetting("date_time_output_format", "simple")
             .serverSetting("http_write_exception_in_output_format", "0")
             .serverSetting("cancel_http_readonly_queries_on_client_close", "1")
+            .apply { FinalReads.SETTINGS.forEach { (name, value) -> serverSetting(name, value) } }
 
         /** Parameterized `SELECT ... FINAL` statement reading [ClickHouseSinkSchema.STATE_COLUMNS] for [refs]. */
         internal fun stateRowsQuery(
