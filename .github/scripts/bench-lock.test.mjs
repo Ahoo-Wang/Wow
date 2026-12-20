@@ -308,3 +308,27 @@ test("component, and inspect without --reuse, refuse while another batch holds t
   assert.doesNotMatch(reused.stderr, /is held by/, 'it reads a session');
   other.kill();
 });
+
+test("a lock is its owner's again by its name and its pid: another live batch of the same name is refused, a gone one's is taken over (#9872)", () => {
+  const lock = fresh();
+  const other = spawn('sleep', ['30']);
+  bash(lock, `lock_take nightly ${other.pid} ""`);
+  const second = bash(lock, 'lock_take nightly $$ ""');
+  assert.equal(second.status, 1);
+  assert.match(
+    second.stderr,
+    new RegExp(`held by nightly \\(pid ${other.pid}, `),
+  );
+  // A step of the holder's own, under its pid, takes it again.
+  const own = bash(
+    lock,
+    'rm -rf "$LOCK_DIR"; lock_take nightly $$ ""; bash -c "echo \\$\\$; sleep 1" | { read -r pid; lock_take nightly "$pid" ""; } && echo again',
+  );
+  assert.equal(own.stdout.trim(), 'again', own.stderr);
+  const gone = fresh();
+  bash(gone, `lock_take nightly ${gonePid()} ""`);
+  const over = bash(gone, `lock_take nightly ${other.pid} ""`);
+  assert.equal(over.status, 0);
+  assert.match(holder(gone), new RegExp(`^owner=nightly\npid=${other.pid}\n`));
+  other.kill();
+});

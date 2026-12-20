@@ -167,8 +167,8 @@ lock_mutex() {
   return 1
 }
 
-# Takes the lock for owner $1 and pid $2, once: 0 when taken (or already this owner's), 1 while another live owner
-# holds it, or another taker is taking a dead owner's over (LOCK_MUTEX_PID names it). A lock whose pid is gone is
+# Takes the lock for owner $1 and pid $2, once: 0 when taken (or already this owner's: its name, and its pid or one that
+# descends from it, since two batches may have one name), 1 while another live owner holds it, or another taker is taking a dead owner's over (LOCK_MUTEX_PID names it). A lock whose pid is gone is
 # taken over; a lock whose holder is not written yet is never, since its taker is writing it.
 lock_try() {
   LOCK_MUTEX_PID=""
@@ -179,7 +179,7 @@ lock_try() {
   local holder pid
   holder=$(lock_field owner)
   pid=$(lock_field pid)
-  if [ "$holder" = "$1" ]; then return 0; fi
+  if [ "$holder" = "$1" ] && lock_alive "$pid" && lock_pid_descends "$2" "$pid"; then return 0; fi
   if [ -n "$pid" ] && ! lock_alive "$pid"; then
     # The take-over under the mutex (lock_mutex): its one holder reads the lock again, and only while it is still the
     # dead one replaces it; the other takers lose. A live lock is never moved, and a taker without the lock can only
