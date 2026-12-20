@@ -27,26 +27,26 @@ import org.junit.jupiter.api.Test
 class DatasetAccessSqlTest {
     private val aggregate = AggregateType("shop", "order")
 
+    private fun source(
+        alias: String,
+        role: DatasetAccessSourceRole = DatasetAccessSourceRole.PRIMARY,
+        mode: DatasetJoinAccessMode = DatasetJoinAccessMode.RESTRICT,
+        allowUnmatched: Boolean = false,
+    ): QueryDatasetAccessSource = QueryDatasetAccessSource(
+        alias = alias,
+        aggregate = aggregate,
+        role = role,
+        mode = mode,
+        allowUnmatched = allowUnmatched,
+        accessColumnPrefix = "__access_${alias}_",
+        rawAccessColumn = "__access_${alias}__raw",
+    )
+
     @Test
     fun `isMaskSource identifies LEFT with MASK_COLUMNS only`() {
-        val masked = QueryDatasetAccessSource(
-            alias = "c",
-            aggregate = aggregate,
-            role = DatasetAccessSourceRole.LEFT,
-            mode = DatasetJoinAccessMode.MASK_COLUMNS,
-        )
-        val leftRestrict = QueryDatasetAccessSource(
-            alias = "c",
-            aggregate = aggregate,
-            role = DatasetAccessSourceRole.LEFT,
-            mode = DatasetJoinAccessMode.RESTRICT,
-        )
-        val primary = QueryDatasetAccessSource(
-            alias = "o",
-            aggregate = aggregate,
-            role = DatasetAccessSourceRole.PRIMARY,
-            mode = DatasetJoinAccessMode.RESTRICT,
-        )
+        val masked = source("c", role = DatasetAccessSourceRole.LEFT, mode = DatasetJoinAccessMode.MASK_COLUMNS)
+        val leftRestrict = source("c", role = DatasetAccessSourceRole.LEFT, mode = DatasetJoinAccessMode.RESTRICT)
+        val primary = source("o", role = DatasetAccessSourceRole.PRIMARY, mode = DatasetJoinAccessMode.RESTRICT)
         DatasetAccessSql.isMaskSource(masked).assert().isTrue()
         DatasetAccessSql.isMaskSource(leftRestrict).assert().isFalse()
         DatasetAccessSql.isMaskSource(primary).assert().isFalse()
@@ -118,23 +118,9 @@ class DatasetAccessSqlTest {
 
     @Test
     fun `rowConditionOf covers LEFT allowUnmatched, LEFT restrict, PRIMARY and missingAccessColumn`() {
-        val leftAllow = QueryDatasetAccessSource(
-            alias = "c",
-            aggregate = aggregate,
-            role = DatasetAccessSourceRole.LEFT,
-            allowUnmatched = true,
-        )
-        val leftStrict = QueryDatasetAccessSource(
-            alias = "c",
-            aggregate = aggregate,
-            role = DatasetAccessSourceRole.LEFT,
-            allowUnmatched = false,
-        )
-        val primary = QueryDatasetAccessSource(
-            alias = "o",
-            aggregate = aggregate,
-            role = DatasetAccessSourceRole.PRIMARY,
-        )
+        val leftAllow = source("c", role = DatasetAccessSourceRole.LEFT, allowUnmatched = true)
+        val leftStrict = source("c", role = DatasetAccessSourceRole.LEFT, allowUnmatched = false)
+        val primary = source("o", role = DatasetAccessSourceRole.PRIMARY)
         val pred = EqualFilter(QueryField("owner"), "u1")
 
         DatasetAccessSql.rowConditionOf(leftAllow, MatchAllFilter, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
