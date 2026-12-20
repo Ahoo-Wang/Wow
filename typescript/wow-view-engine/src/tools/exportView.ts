@@ -21,6 +21,7 @@ import {
   type WowTool,
 } from '@ahoo-wang/wow-client/dsl';
 import { buildCsvExport, isBuiltExport } from './exploreExport.js';
+import { isClosedKanbanEntry } from './inspectRecord.js';
 import {
   deliverExport,
   exportPayloadOf,
@@ -226,6 +227,18 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
             typeof resolved.error.message === 'string'
               ? resolved.error.message
               : 'No view to export.',
+        };
+      }
+      if (
+        isClosedKanbanEntry(
+          resolved.entry,
+          typeof args.panelId === 'string' ? args.panelId : undefined,
+        )
+      ) {
+        return {
+          allowed: false,
+          reason:
+            'This record view is a kanban over a sensitive lane field; its rows are not exported by the tools.',
         };
       }
       if (

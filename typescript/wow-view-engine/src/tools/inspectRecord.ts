@@ -28,7 +28,10 @@ import type { FieldDefinition } from '../model/index.js';
 import type { SummaryRow } from '../record/summaries.js';
 import type { RecordActions } from '../runtime/actions.js';
 import type { RecordViewRuntime } from '../runtime/index.js';
-import type { RecordSurfaceBinding } from './types.js';
+import type {
+  RecordSurfaceBinding,
+  SurfaceRegistrationEntry,
+} from './types.js';
 import type {
   RecordInspectOutput,
   RecordInspectPaging,
@@ -161,6 +164,27 @@ export function closedKanbanRefusal(binding: RecordSurfaceBinding):
       'This record view is a kanban over a sensitive lane field; the tools run no action on its rows.',
     hint: 'Ask the user to run the action in the interface, or switch the view to a table or card layout first.',
   };
+}
+
+/**
+ * Whether the record view an export of `entry` (or its dashboard panel
+ * `panelId`) would read is a kanban over a sensitive lane field.
+ */
+export function isClosedKanbanEntry(
+  entry: SurfaceRegistrationEntry,
+  panelId: string | undefined,
+): boolean {
+  const runtime =
+    entry.binding.kind === 'record'
+      ? entry.binding.runtime
+      : entry.binding.kind === 'dashboard' && panelId
+        ? entry.binding.runtime.panelRuntime(panelId)
+        : null;
+  if (runtime?.kind !== 'record') return false;
+  return isSensitiveKanban(
+    runtime.getSnapshot().applied,
+    qualifiedFields(runtime.definition.fields),
+  );
 }
 
 /** What a tool says in place of the lanes and rows of a sensitive kanban. */

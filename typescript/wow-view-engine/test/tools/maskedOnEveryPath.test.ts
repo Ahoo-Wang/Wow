@@ -427,6 +427,7 @@ describe('the tools lay out no kanban by a sensitive field', () => {
       registry,
       profile: 'full',
       actionPolicy: { enabled: true, allowedActions: ['note'] },
+      onExportCsv: () => true,
     });
     const run = async (name: string, args: ToolJsonObject) =>
       (await tools
@@ -509,6 +510,12 @@ describe('the tools lay out no kanban by a sensitive field', () => {
       },
     });
     expect(out.code).toBe('forbidden');
+  });
+
+  it('view_export asks to export no row of a sensitive kanban', async () => {
+    const { precheck } = await surface('kanban');
+    const decision = await precheck('view_export', { targetId: 'rec' });
+    expect(decision).toEqual(expect.objectContaining({ allowed: false }));
   });
 
   it('view_explore exports no row of a sensitive kanban', async () => {

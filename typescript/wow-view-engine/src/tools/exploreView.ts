@@ -38,8 +38,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { isSensitiveKanban } from './inspectRecord.js';
-import { qualifiedFields } from './redact.js';
+import { isClosedKanbanEntry } from './inspectRecord.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError } from './wait.js';
 
@@ -157,24 +156,6 @@ export interface ExploreViewDeps {
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
   readonly onExportCsv?: ExportCsvHandler;
-}
-
-/** Whether the record runtime `export_csv` would read is a sensitive kanban. */
-function sensitiveKanbanOf(
-  entry: SurfaceRegistrationEntry,
-  panelId: string | undefined,
-): boolean {
-  const runtime =
-    entry.binding.kind === 'record'
-      ? entry.binding.runtime
-      : entry.binding.kind === 'dashboard' && panelId
-        ? entry.binding.runtime.panelRuntime(panelId)
-        : null;
-  if (runtime?.kind !== 'record') return false;
-  return isSensitiveKanban(
-    runtime.getSnapshot().applied,
-    qualifiedFields(runtime.definition.fields),
-  );
 }
 
 function resolveAnalysisRuntime(
@@ -430,7 +411,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         return toToolJsonObject({ ok: true, action: 'to_dashboard' });
       }
 
-      if (action === 'export_csv' && sensitiveKanbanOf(entry, panelId)) {
+      if (action === 'export_csv' && isClosedKanbanEntry(entry, panelId)) {
         return toolError(
           'forbidden',
           'This record view is a kanban over a sensitive lane field; its rows are not exported by the tools.',
