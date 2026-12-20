@@ -610,7 +610,8 @@ abba_host ${JSON.stringify(file)} 'a||'`,
   const foreign = (command, arms = '') => {
     const result = harnessAbba(
       repo,
-      `printf '%s\n' ${JSON.stringify(`101 250.0 ${command}`)} | abba_foreign ${JSON.stringify(arms)} ${JSON.stringify(`${repo}/.claude/worktrees/one\n${repo}/.claude/worktrees/two`)}`,
+      // The worktrees one a line, as abba_nested_worktrees gives them.
+      `printf '%s\n' ${JSON.stringify(`101 250.0 ${command}`)} | abba_foreign ${JSON.stringify(arms)} '${repo}/.claude/worktrees/one\n${repo}/.claude/worktrees/two'`,
     );
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.split('\t')[0];
