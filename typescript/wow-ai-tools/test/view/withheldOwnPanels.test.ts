@@ -23,7 +23,7 @@ import type {
   FilterNode,
   RecordViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { analysisConfig, recordConfig } from '../fixtures.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 import { is, openBoard, orders, PHONE } from './withheldOrdersFixture.js';
 
 const pii = { level: 'pii', comparable: true } as const;
@@ -265,6 +265,44 @@ describe('the title of a panel a withheld filter narrows through a shown field',
         timeout: 2_000,
       })
       .toContain(PHONE);
+    const seen = JSON.stringify(await call('view_inspect'));
+    expect(seen).toContain('"p2"');
+    expect(seen).not.toContain(PHONE);
+  });
+});
+
+describe('the title of a panel not running that a withheld filter narrows', () => {
+  it('says no value of that filter', async () => {
+    const tabs = [
+      { id: 't1', title: 'One' },
+      { id: 't2', title: 'Two' },
+    ];
+    const { runtime, call } = await openBoard(
+      board(
+        [
+          {
+            ...calls('p1', { tab: 't1' }),
+            instanceId: 'system:orders:all',
+            bindings: [{ dashboardField: 'who', panelField: 'contact' }],
+          },
+          {
+            ...calls('p2', { tab: 't2' }),
+            instanceId: 'system:plain:all',
+            title: `Stock at ${PHONE}`,
+            bindings: [{ dashboardField: 'who', panelField: 'warehouse' }],
+          },
+        ],
+        {
+          tabs,
+          fields: [
+            { name: 'who', label: 'Who', kind: 'string', default: [PHONE] },
+          ],
+        },
+      ),
+      definition(),
+      [ordersDefinition({ id: 'plain', title: 'Plain' })],
+    );
+    expect(runtime.panelRuntime('p2')).toBeNull();
     const seen = JSON.stringify(await call('view_inspect'));
     expect(seen).toContain('"p2"');
     expect(seen).not.toContain(PHONE);

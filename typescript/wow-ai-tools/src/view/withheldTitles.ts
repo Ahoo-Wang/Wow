@@ -165,10 +165,25 @@ export function safePanelTitle(
   }
   const definition = resolvePanelDefinition(panel, board, engine);
   if (!definition) return panel.id;
+  // What the board hands the panel where it is withheld on the board.
+  const handed = board.handOver?.(panel.id) ?? null;
+  const onBoard = withheldOnPanel(
+    board,
+    engine,
+    panel.id,
+    handed?.scopeFilter,
+    handed?.filter,
+  );
+  const fromBoard = [handed?.scopeFilter, handed?.filter].flatMap(tree =>
+    leavesIn(tree, path => onBoard.has(path)).map(asHeld),
+  );
   const config = panel.owned?.config;
-  if (config === undefined) {
-    return withholdsAny(definition) ? definition.title : title;
-  }
-  const held = heldConditions(config, withheldPaths(definition));
+  if (config === undefined && withholdsAny(definition)) return definition.title;
+  const held = [
+    ...(config === undefined
+      ? []
+      : heldConditions(config, withheldPaths(definition))),
+    ...fromBoard,
+  ];
   return saysHeld(title, held, definition) ? definition.title : title;
 }
