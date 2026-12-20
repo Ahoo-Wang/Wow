@@ -131,11 +131,17 @@ pull_bases() {
     */* | *:* | *@*) ;;
     *) continue ;;
     esac
+    # Once a run: the images share their base, and a pull of a local image still asks the registry.
+    case " ${PULLED_BASES:-} " in
+    *" $base "*) continue ;;
+    esac
     for attempt in 1 2 3; do
       if docker pull -q "$base" >/dev/null; then
+        PULLED_BASES="${PULLED_BASES:-} $base"
         break
       fi
       if [ "$attempt" = 3 ]; then
+        log "pull $base failed 3 times"
         return 1
       fi
       log "pull $base failed (attempt $attempt); trying again"

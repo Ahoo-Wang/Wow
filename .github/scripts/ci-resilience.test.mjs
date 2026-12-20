@@ -282,7 +282,7 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
         'bash',
         [
           '-c',
-          `set -euo pipefail\nlog() { :; }\n${pullBases}\n` +
+          `set -euo pipefail\nlog() { echo "$*"; }\n${pullBases}\n` +
             files.map(file => `pull_bases "${file}"`).join('\n'),
         ],
         {
@@ -299,22 +299,27 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
       return {
         status: result.status,
         pulls: readFileSync(join(dir, 'pulls'), 'utf8').trim().split('\n'),
+        log: result.stdout,
       };
     };
     // Two resets, then each real base once. A reference made of a global ARG (one before the first FROM) is its
     // default, which is what the build uses (no --build-arg is passed); a stage name, an ARG with no default, one
     // declared after a FROM (not global) and scratch are left to the build.
-    assert.deepEqual(run(2), {
-      status: 0,
-      pulls: [
-        'pull -q registry.example/base:1@sha256:abc',
-        'pull -q registry.example/base:1@sha256:abc',
-        'pull -q registry.example/base:1@sha256:abc',
-        'pull -q registry.example/jdk:25@sha256:def',
-        'pull -q registry.example/tool:2',
-        'pull -q eclipse-temurin:25',
-      ],
-    });
+    const twice = run(2);
+    assert.deepEqual(
+      { status: twice.status, pulls: twice.pulls },
+      {
+        status: 0,
+        pulls: [
+          'pull -q registry.example/base:1@sha256:abc',
+          'pull -q registry.example/base:1@sha256:abc',
+          'pull -q registry.example/base:1@sha256:abc',
+          'pull -q registry.example/jdk:25@sha256:def',
+          'pull -q registry.example/tool:2',
+          'pull -q eclipse-temurin:25',
+        ],
+      },
+    );
     // The eShop images build FROM ${BASE_IMAGE}: their base is pulled too, and before any of them is built.
     const eshop = readFileSync(
       join(ROOT, 'deploy/eshop-catalog/Dockerfile'),
@@ -329,8 +334,22 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
       run(0, [join(ROOT, 'deploy/eshop-catalog/Dockerfile')]).pulls,
       [`pull -q ${eshopBase}`],
     );
-    // Three: the build is not tried on a base that never came.
-    assert.equal(run(3).status, 1);
+    // Three: the build is not tried on a base that never came, and the log names it.
+    const failed = run(3);
+    assert.equal(failed.status, 1);
+    assert.match(
+      failed.log,
+      /pull registry\.example\/base:1@sha256:abc failed 3 times/,
+    );
+    // Each reference once in a run: the eight images share one base, and a pull of a local image still asks the
+    // registry.
+    assert.deepEqual(
+      run(0, [
+        join(ROOT, 'deploy/eshop-catalog/Dockerfile'),
+        join(ROOT, 'platform/ops/ops-server/Dockerfile'),
+      ]).pulls,
+      [`pull -q ${eshopBase}`],
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
