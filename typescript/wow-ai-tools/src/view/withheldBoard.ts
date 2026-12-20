@@ -257,6 +257,7 @@ const UNDO_MAY_DROP_WIRE = new Set([
 const REDO_MAY_DROP_WIRE = new Set([
   'removePanel',
   'removeTab',
+  'bindPanel',
   'unbindPanels',
   'replacePanelView',
   'referToSaved',

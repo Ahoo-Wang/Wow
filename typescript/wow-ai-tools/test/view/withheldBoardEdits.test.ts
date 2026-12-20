@@ -295,6 +295,23 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     expect(runtime.redo()).toMatchObject({ command: 'unbindPanels' });
   });
 
+  it('does not make a bind again once the filter holds a value', async () => {
+    const { runtime, call } = await openBoard(
+      board([panel('p1', { contact: 'who' })], { fields: [text('who')] }),
+    );
+    expect(
+      await call('dashboard_control', bind('p1', 'warehouse')),
+    ).toMatchObject({ ok: true });
+    expect(await call('dashboard_control', { action: 'undo' })).toMatchObject({
+      ok: true,
+    });
+    runtime.setFilterValue('who', [PHONE]);
+    expect(await call('dashboard_control', { action: 'redo' })).toMatchObject({
+      code: 'forbidden',
+    });
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
+  });
+
   it('leaves the next filter of its name nothing it held', async () => {
     const { runtime, call } = await openBoard(
       board([panel('p1', { contact: 'filter-1', warehouse: 'where' })], {
