@@ -147,6 +147,50 @@ function mockFetcher(
 }
 
 describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
+  it.each([
+    { name: 'a reference', masked: [], sections: 1 },
+    { name: 'a masked reference', masked: ['order_id'], sections: 0 },
+  ])('asks the state of $name: $sections', async ({ masked, sections }) => {
+    const { fetcher } = mockFetcher(url =>
+      url.endsWith('/wow/dataset')
+        ? jsonResponse({
+            datasets: [
+              {
+                name: 'retail.sales',
+                context: 'retail',
+                dataset: 'sales',
+                path: '/wow/dataset/retail/sales/query',
+                actionsPath: '/wow/dataset/retail/sales/actions',
+                version: 'sha256:sales-1',
+              },
+            ],
+          })
+        : jsonResponse(
+            retailDescriptor({
+              access: { scoped: true, maskedColumns: masked },
+            }),
+          ),
+    );
+    const app = createWowViewApp({
+      fetcher,
+      datasets: true,
+      store: 'ephemeral',
+      entities: [bindEntity('order.order', { detail: 'auto-state' })],
+    });
+    await app.ready();
+    const detail = app.bindings.find(
+      binding => binding.definitionId === 'retail.sales',
+    )?.detail;
+    expect(
+      detail?.sections?.({
+        row: { key: 'o*', data: { order_id: 'o*' } },
+        complete: true,
+        runtime: {} as never,
+        refresh: () => {},
+      }) ?? [],
+    ).toHaveLength(sections);
+  });
+
   it('probes remote capabilities, falls back cleanly on 404/501, and wires ViewHost app/rolePreset/height/tokenSource/entities/cellRenderers', async () => {
     const descriptor = retailDescriptor({
       access: { scoped: true, maskedColumns: ['channel'] },

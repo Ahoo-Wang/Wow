@@ -254,13 +254,16 @@ export function measureColumns(
 }
 
 /** How the values of a field show, for a column that holds them. */
-export function valueOf(field: FieldDefinition) {
+export function valueOf(
+  field: FieldDefinition,
+  access: DataViewDefinition['access'],
+) {
   const timeUnit = epochUnitOf(field);
   return {
     kind: field.kind,
     cell: field.cell ?? field.kind,
     ...(field.options ? { options: field.options } : {}),
-    ...labelRemoteOf(field),
+    ...labelRemoteOf(field, access),
     ...(timeUnit ? { timeUnit } : {}),
   };
 }

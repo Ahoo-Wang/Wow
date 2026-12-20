@@ -11,10 +11,11 @@
  * limitations under the License.
  */
 
-import type {
-  DataViewConfig,
-  DataViewDefinition,
-  FieldDefinition,
+import {
+  isMaskedColumn,
+  type DataViewConfig,
+  type DataViewDefinition,
+  type FieldDefinition,
 } from '../model/index.js';
 import { valueCandidateField } from '../analysis/index.js';
 import type {
@@ -57,12 +58,7 @@ export function isMaskedFieldInDefinition(
   definition: DataViewDefinition,
   fieldName: string,
 ): boolean {
-  if (definition.access?.maskedColumns?.includes(fieldName)) return true;
-  return (
-    definition.access?.joinMasks?.some(mask =>
-      mask.columns.includes(fieldName),
-    ) === true
-  );
+  return isMaskedColumn(fieldName, definition.access);
 }
 
 /**

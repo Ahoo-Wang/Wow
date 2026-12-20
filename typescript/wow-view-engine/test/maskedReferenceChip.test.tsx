@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-/** A reference field's chip is drawn over an id, never over a masked value. */
+/**
+ * A masked value is no id: no chip is drawn over it and no name is asked for
+ * it, however the mask is known.
+ */
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,10 +22,14 @@ import {
   MemoryViewStore,
   ViewEngine,
   type DataViewDefinition,
+  type RecordViewRuntime,
 } from '../src/index.js';
+import type { FieldDescriptor } from '@ahoo-wang/wow-client/dsl';
+import { detailSections, projectRecord } from '../src/record/index.js';
 import { memorySource } from '../src/testing/index.js';
 import { DataWorkbench, ViewHost, bindEntity } from '../src/ui/index.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
+import { ordersDescriptor, read } from './fixtures/descriptor.js';
 
 afterEach(cleanup);
 
@@ -31,6 +38,8 @@ describe('an entity’s chip on a reference field', () => {
     name: string;
     sensitivity?: { level: string; comparable: boolean; mask?: string };
     access?: DataViewDefinition['access'];
+    /** What the source's own description says of the field. */
+    described?: FieldDescriptor['sensitivity'];
     chip: boolean;
   }>([
     { name: 'a plain reference', chip: true },
@@ -44,7 +53,20 @@ describe('an entity’s chip on a reference field', () => {
       access: { scoped: true, maskedColumns: ['warehouse'] },
       chip: false,
     },
-  ])('$name: $chip', async ({ sensitivity, access, chip }) => {
+    {
+      name: 'one masked where its dataset is joined',
+      access: {
+        scoped: true,
+        joinMasks: [{ source: 'wms.w', columns: ['warehouse'] }],
+      },
+      chip: false,
+    },
+    {
+      name: 'one the source describes as masked',
+      described: { level: 'display', comparable: false, mask: 'keep' } as never,
+      chip: false,
+    },
+  ])('$name: $chip', async ({ sensitivity, access, described, chip }) => {
     const base = ordersDefinition();
     const definition: DataViewDefinition = {
       ...base,
@@ -62,20 +84,42 @@ describe('an entity’s chip on a reference field', () => {
         field.name === 'warehouse'
           ? {
               ...field,
+              kind: 'reference',
+              remote: 'warehouses',
               reference: { contextName: 'wms', aggregateName: 'warehouse' },
               ...(sensitivity ? { sensitivity } : {}),
             }
           : field,
       ),
     };
+    const source = memorySource([{ id: 'o-1', warehouse: 'C*', amount: 1 }]);
+    const descriptor = ordersDescriptor();
+    const resolve = vi.fn(async (ids: readonly (string | number)[]) =>
+      ids.map(value => ({ value, label: `NAME-${value}` })),
+    );
     const engine = new ViewEngine({
       resources: [
         {
           definition,
-          source: memorySource([{ id: 'o-1', warehouse: 'C*', amount: 1 }]),
+          source: described
+            ? Object.assign(source, {
+                describe: () =>
+                  Promise.resolve(
+                    read({
+                      ...descriptor,
+                      fields: descriptor.fields.map(field =>
+                        field.path === 'warehouse'
+                          ? { ...field, sensitivity: described }
+                          : field,
+                      ),
+                    }),
+                  ),
+              })
+            : source,
         },
       ],
       store: new MemoryViewStore(),
+      optionSource: () => ({ search: async () => [], resolve }) as never,
     });
     const renderChip = vi.fn((id: string) => <a href={`/w/${id}`}>{id}</a>);
     render(
@@ -88,5 +132,30 @@ describe('an entity’s chip on a reference field', () => {
     );
     expect((await screen.findAllByText('C*')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('link', { name: 'C*' }) !== null).toBe(chip);
+
+    // The table's cell, the record read whole, a card, a group and an export
+    // ask no name by it either.
+    const view = engine.openRuntimes()[0] as RecordViewRuntime;
+    await view.fetchRecord('o-1');
+    await view.exportRows();
+    const { columns, card } = projectRecord(
+      view.definition,
+      recordConfig({
+        table: { columns: [{ field: 'warehouse' }] },
+        card: { title: 'warehouse', fields: ['warehouse'] },
+      }),
+      { list: [], total: 0, exact: true },
+    );
+    const named = [
+      columns[0].remote,
+      card.titleField?.remote,
+      card.fields[0].remote,
+      detailSections(view.definition)
+        .flatMap(section => section.fields)
+        .find(field => field.field === 'warehouse')?.remote,
+    ];
+    expect(named).toEqual(named.map(() => (chip ? 'warehouses' : undefined)));
+    expect(resolve.mock.calls.length > 0).toBe(chip);
+    expect(screen.queryByText('NAME-C*')).toBeNull();
   });
 });

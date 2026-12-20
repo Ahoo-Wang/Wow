@@ -13,6 +13,7 @@
 
 import {
   labelRemoteOf,
+  type DataViewDefinition,
   readsAsNames,
   type FieldDefinition,
   type FilterLeaf,
@@ -81,11 +82,15 @@ export function idsOf(
 
 /**
  * Every reference field of a definition that names a remote, by its path:
- * what a record read whole (`fetchRecord`) shows of it.
+ * what a record read whole (`fetchRecord`) shows of it; none whose values
+ * come masked.
  */
-export function fieldHolders(fields: readonly FieldDefinition[]): Holder[] {
+export function fieldHolders({
+  fields,
+  access,
+}: Pick<DataViewDefinition, 'fields' | 'access'>): Holder[] {
   return fields.flatMap(field => {
-    const { remote } = labelRemoteOf(field);
+    const { remote } = labelRemoteOf(field, access);
     return remote ? [{ remote, path: field.name }] : [];
   });
 }
