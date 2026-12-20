@@ -287,6 +287,29 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
         }
     }
 
+    /**
+     * The stored body says nothing of whether the record read holds the path: `o1` v3 stores `OrderPaid` at revision 1
+     * without `amount`, and a reader sees it upgraded, with it.
+     */
+    @Test
+    fun `whether a body field an upgraded event declares is there is not asked of the stored body`() = blocking {
+        val amount = QueryField("body.amount")
+        val fixture = given()
+        listOf(
+            ExistsFilter(amount),
+            NotExistsFilter(amount),
+            IsNullFilter(amount),
+            IsNotNullFilter(amount),
+            EqualFilter(amount, null),
+            NotEqualFilter(amount, null),
+        ).forEach { presence ->
+            rejected(QueryErrorCodes.UNSUPPORTED_CAPABILITY) { fixture.list(ListQuery(events(presence))) }
+        }
+        // A path of events at revision 1 alone still takes them, as it takes a comparison.
+        fixture.keys(events(ExistsFilter(QueryField("body.sku")))).assert().containsExactly("o1@2", "o2@2")
+        Unit
+    }
+
     // A body path means that path in the events that declare it, at a revision this node knows
 
     @Test

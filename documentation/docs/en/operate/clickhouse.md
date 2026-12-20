@@ -126,7 +126,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
-    `state_numbers` Map(String, String) CODEC(ZSTD(1))
+    `state_numbers` Map(String, String) CODEC(ZSTD(1)),
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(commit_time)
@@ -156,6 +157,9 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_is_stamp` Bool,
+    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -168,7 +172,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
     `paid` Bool MATERIALIZED JSONExtract(state, 'paid', 'Bool') COMMENT 'wow:9239a7d46de01f6e',
     `state_version` Int64 MATERIALIZED JSONExtract(state, 'version', 'Int64') COMMENT 'wow:4e0c748d3474d842'
 )
-ENGINE = ReplacingMergeTree(version)
+ENGINE = ReplacingMergeTree(replacing_order)
 ORDER BY (tenant_id, aggregate_id)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
@@ -199,7 +203,7 @@ SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` TO `default`.`shop__order__state` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
 FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
@@ -220,7 +224,7 @@ The sorting key is a row's identity: a row with the same key as an earlier one r
 | Table | Engine | Partitioned by | Sorting key |
 | --- | --- | --- | --- |
 | `_state_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version)` |
-| `_state` | `ReplacingMergeTree(version)`: the highest version of a key stays | none | `(tenant_id, aggregate_id)` |
+| `_state` | `ReplacingMergeTree(replacing_order)`: the highest version of a key stays, and of one version's rows the newest access attributes | none | `(tenant_id, aggregate_id)` |
 | `_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version, event_index)` |
 | `wow_catalog` | `ReplacingMergeTree(written_at)` | none | `(database, table, fingerprint)` |
 
@@ -228,7 +232,7 @@ An imported history keeps its original commit times, so its commits land in the 
 
 Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N`, `wow.clickhouse.sink.deduplication-window`. `...history.ttl` adds `TTL toDateTime(commit_time) + toIntervalSecond(<seconds>)` to `_state_events` and `_events`. Without the history there are `_state` and `_state_flat` alone.
 
-**`_state_events` and `_state`**, one row per commit; `_state` has every column but `headers` and `events`:
+**`_state_events` and `_state`**, one row per commit; `_state` has every column but `headers` and `events`, and `access_is_stamp` besides:
 
 | Column | Holds |
 | --- | --- |
@@ -245,11 +249,14 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
 | `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of its schema; empty for an aggregate that publishes no state |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads decimals from |
+| `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes, and in one of `_state_events` written before the column was added |
+| `access_is_stamp` | Whether a later stamp, the access walk's, wrote the row's attributes over the commit's own; `_state` only |
 
 **`_events`**, one row per event: `event_index` (the event's place in its commit, from 1), `event_name`, `event_revision` and `body`, the event's data, with the commit's `id`, `tenant_id`, `aggregate_id`, `version`, `command_id`, `request_id`, `command_type`, `commit_time`, `owner_id`, `space_id`, `correlation_id` and `causation_id`.
 
 **The computed columns of `_state`.** After its stored columns, `_state` has columns ClickHouse computes from them when a row is inserted (`MATERIALIZED`): no insert sets them, and `SELECT *` leaves them out, so name them. Each one's comment keeps a fingerprint of its type and expression (`wow:<fingerprint>`). They are:
 
+- **`replacing_order`**, read from `version`, `access_as_of` and `access_is_stamp`: which of an aggregate's rows stays when ClickHouse merges them. The newest commit's; of one commit's rows, the one whose access attributes are of the newest version; of those, a stamp's over the commit's own; of two stamps as of one version, the one inserted last. So attributes of an earlier version never replace newer ones, whatever order the inserts arrive in.
 - **an access column per access attribute**, `access_<name>`, read from `access`: the built-in `owner` and `space` first, `Nullable(String)`, then each the aggregate declares, `Nullable(String)`, `Nullable(Int64)` or `Nullable(Bool)` by the attribute's type, or `Array(String)`, `Array(Int64)` or `Array(Bool)` for a multiple one. A row without the attribute has `NULL`, or an empty array. A declared attribute is never named `owner` or `space`, so no two columns share a name. A dataset bound to the aggregate reads its access policy's restriction from these columns ([Datasets](../guide/datasets)).
 - **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (a decimal from `state_numbers`).
 
@@ -290,7 +297,24 @@ The sink does not use ClickHouse's `async_insert`, and does not need it: it batc
 
 `wow.clickhouse.ddl` decides what the sink does with its tables before its first write, and again from time to time: `auto` (the default) creates what is missing and validates the rest; `validate` only checks; `none` does neither. A table dropped or altered fails the writes, which the subscription retries, until it is as the sink expects.
 
-Every table and view the sink keeps says the format of the sink's tables in its comment, `wow-sink-format:1`. A table or view the sink expects is the sink's when it exists, has at least the columns above, each of its type, in any order, and says that format: other columns, an operator's own (stored, `MATERIALIZED` or `ALIAS`) or a later version's within the format, are no reason. Otherwise the sink refuses to write, naming each one and what is wrong with it (`<table> is not of format 1`, `<table> has no <column> <type>`, `<table> has <column> <type>, not <type>`). A table is the sink's only when it also keeps its rows as the sink's does: its engine (`ReplacingMergeTree`, with `version` for `_state`; a `Replicated…` or `Shared…` one is the same engine), its `ORDER BY` and its `PARTITION BY` (`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`), since a read with `FINAL` counts otherwise under another; a `Distributed` table is checked by the local table it names, on the node the sink reaches. A materialized view (`_state_mv`, `_events_mv`) is the sink's only when its engine is `MaterializedView`, its `TO` clause targets `_state` or `_events` (resolved to the local table when the table is `Distributed`), and its `SELECT` matches the sink's definition (`<view> is a View, where the Sink makes a MaterializedView`, `<view> writes to …, where the Sink writes to …`, `<view> selects (…), where the Sink selects (…)`). `auto` creates what is missing with the comment; of a table that exists, it adds only a column Wow adds within the format, with its default (`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`; 10.0 has none), and the computed columns below, and `validate` names those statements. A table of another format, or one that lacks another column of the format or has one of another type, is refused under every mode and left as it is. The tables hold nothing the log does not: drop them, and a new generation of the sink fills them again ([Rebuild the warehouse](#rebuild-the-warehouse)). `none` checks nothing before a write, but no write loses a value without a word: every insert sets `input_format_skip_unknown_fields=0` and `input_format_json_ignore_unknown_keys_in_named_tuple=0`, so a field the table has no column for, or no element of its named tuple, refuses the insert, naming the field; the subscription retries it and parks the aggregate in the end. The parked entry's reason names ClickHouse's error code, `com.clickhouse.client.api.ServerException: clickhouse server error code 117`, never the field, since ClickHouse's message may go on to quote the row; the field is in the node's warning of the park, `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`, whose exception is ClickHouse's message. A column the sink does not write, an operator's own, takes its default.
+Every table and view the sink keeps says the format of the sink's tables in its comment, `wow-sink-format:1`. A table or view the sink expects is the sink's when it exists, has at least the columns above, each of its type, in any order, and says that format: other columns, an operator's own (stored, `MATERIALIZED` or `ALIAS`) or a later version's within the format, are no reason. Otherwise the sink refuses to write, naming each one and what is wrong with it (`<table> is not of format 1`, `<table> has no <column> <type>`, `<table> has <column> <type>, not <type>`). A table is the sink's only when it also keeps its rows as the sink's does: its engine (`ReplacingMergeTree`, with `replacing_order` for `_state`; a `Replicated…` or `Shared…` one is the same engine), its `ORDER BY` and its `PARTITION BY` (`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`), since a read with `FINAL` counts otherwise under another; a `Distributed` table is checked by the local table it names, on the node the sink reaches. A materialized view (`_state_mv`, `_events_mv`) is the sink's only when its engine is `MaterializedView`, its `TO` clause targets `_state` or `_events` (resolved to the local table when the table is `Distributed`), and its `SELECT` matches the sink's definition (`<view> is a View, where the Sink makes a MaterializedView`, `<view> writes to …, where the Sink writes to …`, `<view> selects (…), where the Sink selects (…)`). `auto` creates what is missing with the comment; of a table that exists, it adds only a column Wow adds within the format, with its default (`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`; in 10.0, `access_as_of` of `_state_events`), and the computed columns below, and `validate` names those statements. A table of another format, or one that lacks another column of the format or has one of another type, is refused under every mode and left as it is. The tables hold nothing the log does not: drop them, and a new generation of the sink fills them again ([Rebuild the warehouse](#rebuild-the-warehouse)). `none` checks nothing before a write, but no write loses a value without a word: every insert sets `input_format_skip_unknown_fields=0` and `input_format_json_ignore_unknown_keys_in_named_tuple=0`, so a field the table has no column for, or no element of its named tuple, refuses the insert, naming the field; the subscription retries it and parks the aggregate in the end. The parked entry's reason names ClickHouse's error code, `com.clickhouse.client.api.ServerException: clickhouse server error code 117`, never the field, since ClickHouse's message may go on to quote the row; the field is in the node's warning of the park, `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`, whose exception is ClickHouse's message. A column the sink does not write, an operator's own, takes its default.
+
+A `_state` a 10.0 pre-release created is a `ReplacingMergeTree(version)`, and ClickHouse cannot change a table's engine: the sink refuses to write it (`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`), and the datasets that read it stay as they were until it is rebuilt. Plan the rebuild with the upgrade: with every node of the earlier version stopped, drop the aggregate's `_state` and `_state_mv`, or all of its tables and views, and raise the sink's generation, which fills them again from the log ([Rebuild the warehouse](#rebuild-the-warehouse)). Until the replay has caught up, a dataset that reads `_state`, or whose rows an access policy restricts by it, answers fewer rows, never more. Under `ddl: validate`, and on a cluster, the sink creates nothing: with the nodes stopped, drop all of the aggregate's tables and views and create them from [the DDL](#the-columns-and-the-ddl). Under `ddl: none` the inserts are refused instead, since the table has no `access_as_of`.
+
+For every aggregate of a database at once, with the nodes stopped and before the first node of the new version starts, this writes the statements to run, the views first:
+
+```sql
+SELECT concat('DROP ', if(engine = 'MaterializedView', 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
+FROM system.tables
+WHERE database = '<db>' AND startsWith(comment, 'wow-sink-format:1')
+  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv'))
+ORDER BY engine = 'MaterializedView' DESC, name
+FORMAT TSVRaw
+```
+
+Raising the generation is the only supported way to fill `_state` again. Do not fill it from `_state_events`: the history keeps what each commit was written with, while an access walk or a later change stamps the current state alone, and a history with a TTL has lost its oldest commits. The replay reads the log, whose streams hold the attributes as stamped.
+
+A node that meets a `_state` of the earlier engine starts and serves: it logs a warning that the preparation of that sink failed, with the refusal above, and every write of that aggregate type's sink fails the same way. The subscription retries such a write and parks its aggregate in the end, one after another, so do not leave it so: the history lags too, since the write that fails is the one to `_state_events`. Nothing is lost for good: the raised generation writes every commit again, and the former one's parked entries are skipped.
 
 A `wow_catalog` a 10.0 pre-release created without `declared_paths` is recreated with the upgrade: the sink does not alter it, and the analytics catalog refuses to read it. Drop it, and the sink creates it again. The tables a 10.0 beta wrote are under a release candidate's names ([Upgrade from a release candidate](#upgrade-from-a-release-candidate)), and an event's data is `payload` there, where it is `body`: rebuild rather than rename them, since the sink refuses them renamed, naming the column (`<ctx>__<agg>__events has no body String`, and the history's `events` of another type). Under `ddl: none`, which checks nothing, the inserts into them are refused instead.
 
@@ -309,17 +333,9 @@ A release candidate's sink named an aggregate's tables `<ctx>_<agg>_<suffix>`, t
 - **Settings of the sink's subscriptions** follow their name: `wow.subscriptions.[<context>.wow.clickhouse-sink.<aggregate>]` becomes `wow.subscriptions.[<context>.wow.clickhouse-sink@2.<aggregate>]`. A key left under the old name names a subscription the node no longer runs, and refuses its start.
 - **Under `ddl: validate` or `none`, and on a cluster**, the sink creates nothing: create the new tables and views before the upgrade, from [the DDL](#the-columns-and-the-ddl) with the new names, or the sink refuses its writes (under `none`, ClickHouse refuses the inserts) and retries them until they exist. On a cluster, drop the old `_local` tables with their `Distributed` tables once the new ones are filled.
 
-Before its first check, a sink under `auto` or `validate` warns once of the tables and views it finds under its aggregate's old names with the sink's format in their comment, naming both ways out: `The ClickHouse tables of <context>.<aggregate> in <db> are left under the names a release candidate's Sink gave them: …`. Drop them once the new tables are filled again. Until then, a dataset over an old table is held to what it holds as over the table of its new name, and reads its rows as they were at the upgrade.
+Before its first check, a sink under `auto` or `validate` warns once of the tables and views it finds under its aggregate's old names with the sink's format in their comment, naming the way out: `The ClickHouse tables of <context>.<aggregate> in <db> are left under the names a release candidate's Sink gave them: …`. Drop them once the new tables are filled again. Until then, a dataset over an old table is held to what it holds as over the table of its new name, and reads its rows as they were at the upgrade.
 
-To keep the rows without the replay, rename the tables. This holds for the tables a sink created on one node, not for a cluster's tables written by hand: there a `Distributed` table names its local table in its engine, and a replicated table keeps the path in Keeper it was created with, which a rename does not move to the new name. On a cluster, rebuild.
-
-1. Stop every node.
-2. Drop each aggregate's views, which hold no rows and name the tables they read and fill: `DROP VIEW <db>.<ctx>_<agg>_state_mv`, then `<ctx>_<agg>_events_mv` and `<ctx>_<agg>_state_flat`.
-3. If an upgraded node already created the new tables and views, drop the new views (`__state_mv`, `__events_mv`, `__state_flat`), then the new tables: what they hold, the log holds.
-4. Rename its tables: `RENAME TABLE <db>.<ctx>_<agg>_state_events TO <db>.<ctx>__<agg>__state_events, <db>.<ctx>_<agg>_state TO <db>.<ctx>__<agg>__state, <db>.<ctx>_<agg>_events TO <db>.<ctx>__<agg>__events`, or `_state` alone without the history.
-5. Set `wow.clickhouse.sink.generation` to the generation that wrote them, 1 unless it was raised, and start the nodes.
-
-The sink then resumes that generation's checkpoints into the renamed tables, and under `ddl: auto` creates the views again over them (under `validate`, create them from [the DDL](#the-columns-and-the-ddl)). Every row written before reads under the new names, and the next commit lands once. Leave the generation where it is set. A later [rebuild](#rebuild-the-warehouse) raises it above every generation that ran: to 3 if a node of this version ran with its default 2, whose checkpoints stay and would otherwise be resumed into the emptied tables.
+The old tables cannot be kept by renaming them: a release candidate's `_state` is a `ReplacingMergeTree(version)`, which the sink refuses ([Schema management](#schema-management)), so the new tables are filled from the log.
 
 ### When the state schema changes
 
@@ -328,7 +344,7 @@ The sink then resumes that generation's checkpoints into the renamed tables, and
 - **A property or an access attribute added.** `auto` adds its column, `ALTER TABLE <db>.<ctx>__<agg>__state ADD COLUMN IF NOT EXISTS <column> <type> MATERIALIZED <expression> COMMENT 'wow:<fingerprint>' AFTER <the column before it>`, before the flat view selects it. This changes metadata only: a part written before is computed when it is read, until a merge rewrites it, which `_state`'s merges do as rows are written. To compute it in every part at once, run `ALTER TABLE <db>.<ctx>__<agg>__state MATERIALIZE COLUMN <column>`, a mutation, which is optional. With `validate`, the sink refuses to write and names the statements that add the columns. An older writer finds a column it does not compute, and writes on.
 - **A property's type changed** (a field that became nullable, a decimal of another scale, a string that became a number). The column is of another definition, and ClickHouse cannot change it without rewriting every row: the sink refuses to write, naming the column, its type and the one this version computes. A type change cannot roll: the older writers keep writing until they are replaced; then drop the tables and raise the sink's generation ([Rebuild the warehouse](#rebuild-the-warehouse)).
 - **A property removed.** Its column stays, and is still computed on every insert, until you drop it: `ALTER TABLE <db>.<ctx>__<agg>__state DROP COLUMN <column>`, once no writer computes it.
-- **An access attribute declared later** has its column at once, but a row keeps the attributes it was written with: an aggregate's newest row has no value of it until its next commit.
+- **An access attribute declared later** has its column at once, but a row keeps the attributes it was written with: an aggregate's newest row has no value of it until the access walk of the new version stamps it, once the last node of the earlier version has stopped ([Replay](./replay#access-attributes)), or until its next commit.
 
 On a cluster, a column is added to the local tables and to the Distributed one, the two statements the sink cannot run itself:
 
@@ -376,7 +392,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTE
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
-    `state_numbers` Map(String, String) CODEC(ZSTD(1))
+    `state_numbers` Map(String, String) CODEC(ZSTD(1)),
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
 PARTITION BY toYYYYMM(commit_time)
@@ -407,6 +424,9 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_is_stamp` Bool,
+    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -419,7 +439,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `paid` Bool MATERIALIZED JSONExtract(state, 'paid', 'Bool') COMMENT 'wow:9239a7d46de01f6e',
     `state_version` Int64 MATERIALIZED JSONExtract(state, 'version', 'Int64') COMMENT 'wow:4e0c748d3474d842'
 )
-ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}', version)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}', replacing_order)
 ORDER BY (tenant_id, aggregate_id)
 SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
@@ -468,7 +488,7 @@ COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__state_local` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
 FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 
@@ -519,9 +539,11 @@ Wow 9.x's BI sync also created a table of commands, `<ctx>_<agg>_command`, fille
 
 The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), its events' revisions, whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's), and the sub-paths the state and event schemas declare inside its JSON document columns (`declared_paths`, `{key}` for a typed map's values; open objects declare no sub-paths below themselves). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read no table whose aggregate has a policy, and bind no sub-path of a Wow table's document column that `declared_paths` does not declare. A failed write to it is logged and never fails the sink.
 
+**A node whose sink feeds the analytics catalog runs a query engine.** Only a node with one knows the service's access policies: a sink on a node without it leaves `access` empty, which reads as a policy's, so no dataset of the catalog reads a table only such nodes write. With a query engine the row says `default` or `policy`.
+
 ## Datasets
 
-A service declares datasets over its tables (`META-INF/wow/dataset/<context>.<dataset>.json`), which the node queries in ClickHouse: the ordering's sales dataset over its orders. `wow.clickhouse.query.enabled` serves them, on by default; `wow.clickhouse.query.settings.<name>` sets the ClickHouse settings every dataset query runs under, such as `max_memory_usage`. Only the resource settings listed below are accepted, none of which changes what a query answers; another one, whatever its value, is refused: the node does not start, and the failure names the setting. The execution time is not among them: it comes from each query's budget. A query over a limit fails instead of answering part of the result, whether the limit is set here or in the profile of the ClickHouse user; the reads of a table's columns run under the limits too. A performance setting that changes no answer belongs in the settings profile of the ClickHouse user, which the server's administrator holds. `wow.query.dataset.max-concurrent` bounds how many run at once, so analytics queries cannot take a warehouse the sink is writing to.
+A service declares datasets over its tables (`META-INF/wow/dataset/<context>.<dataset>.json`), which the node queries in ClickHouse: the ordering's sales dataset over its orders. `wow.clickhouse.query.enabled` serves them, on by default; `wow.clickhouse.query.settings.<name>` sets the ClickHouse settings every dataset query runs under, such as `max_memory_usage`. Only the resource settings listed below are accepted, none of which changes what a query answers; another one, whatever its value, is refused: the node does not start, and the failure names the setting. The execution time is not among them: it comes from each query's budget. A query over a limit fails instead of answering part of the result, whether the limit is set here or in the profile of the ClickHouse user; the reads of a table's columns run under the limits too. A performance setting that changes no answer belongs in the settings profile of the ClickHouse user, which the server's administrator holds. Some settings let a read with `FINAL` answer a row that was replaced: those that leave rows out of the merge (`use_skip_indexes_if_final`, `do_not_merge_across_partitions_select_final`, `optimize_move_to_prewhere_if_final`), an overflow mode other than `throw`, and `use_query_cache`. The dataset queries and the sink's reads of `_state` send each at its safe value whatever the profile says, so the user must be allowed to change them, and on a cluster the shards' user too. A `FINAL` read then uses no skipping index. `wow.query.dataset.max-concurrent` bounds how many run at once, so analytics queries cannot take a warehouse the sink is writing to.
 
 The settings a dataset query may run under:
 
@@ -539,4 +561,4 @@ The sink is a subscription with checkpoints of its own, so the warehouse is neve
 2. Raise `wow.clickhouse.sink.generation` above every generation that ran: by one, 2 by default.
 3. Roll the nodes.
 
-The sink then runs as new subscriptions, `wow.clickhouse-sink@<n>.<aggregate>`, one for every stream it writes, and writes each from the beginning of the log; under `ddl: auto` it creates its tables again before its first insert. Only raise the generation: a lower one resumes that generation's checkpoints, and what was dropped is not written again. While the nodes roll, the old generation and the new one both write, which the tables absorb as they absorb a replay: their `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each commit once. Raised without dropping the tables, the new generation writes every commit again, and the tables merge the second copy away: a read with `FINAL`, as the flat views read, counts each commit and event once at once, while a read of a table without `FINAL` may count one twice until ClickHouse merges its parts. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised.
+The sink then runs as new subscriptions, `wow.clickhouse-sink@<n>.<aggregate>`, one for every stream it writes, and writes each from the beginning of the log; under `ddl: auto` it creates its tables again before its first insert. Only raise the generation: a lower one resumes that generation's checkpoints, and what was dropped is not written again. While the nodes roll, the old generation and the new one both write, which the tables absorb as they absorb a replay: their `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each commit once. Raised without dropping the tables, the new generation writes every commit again, and the tables merge the second copy away. That does not refresh a row of `_state` the access walk stamped, which stays over its commit's row written again, state and flat columns included: to fill `_state` anew, drop it and `_state_mv` first. Of the history, a read with `FINAL`, as the flat views read, counts each commit and event once at once, while a read of a table without `FINAL` may count one twice until ClickHouse merges its parts. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised.

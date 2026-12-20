@@ -90,6 +90,8 @@ export class SourceCapabilities {
   >();
   /** Stops listening for the page coming back; `null` while nothing listens. */
   private stopListening: (() => void) | null = null;
+  /** Whoever is asking: another object once `forgetCaller` was called. */
+  private asking: object = {};
   /** Who runs on each source, told when its descriptor changes. */
   private readonly watchers = new Map<string, Set<() => void>>();
   /** The `number` fields each source reads exactly (#9015). */
@@ -168,6 +170,12 @@ export class SourceCapabilities {
     }
   }
 
+  /** Asks each source again at its next opening: another caller is asking. */
+  forgetCaller(): void {
+    this.asking = {};
+    this.cache.askAgain();
+  }
+
   /**
    * Starts reading a source's descriptor without waiting, for a view made
    * from nothing (`create`), which cannot wait: it runs on what is held,
@@ -236,7 +244,10 @@ export class SourceCapabilities {
   async recheck(source: string, code: string | undefined): Promise<boolean> {
     const before = this.cache.current(source)?.version;
     if (before === undefined) return false;
+    const { asking } = this;
     await this.cache.revalidate(source, true);
+    // The answer was an earlier caller's and is dropped; nothing disagrees.
+    if (this.asking !== asking) return false;
     const after = this.cache.current(source)?.version;
     if (after !== before) return true;
     this.host.report(

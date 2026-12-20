@@ -429,6 +429,34 @@ describe('RecordCards on its own', () => {
     expect(screen.getByText('o-1')).toBeDefined();
   });
 
+  it.each([
+    ['/photos/1.png', true],
+    ['https://cdn.example/1.png', true],
+    ['data:image/png;base64,iVBORw0KGgo=', true],
+    ['//tracker.example/p.gif', false],
+    ['javascript:alert(1)', false],
+    ['data:text/html,<p>x</p>', false],
+    ['java\u0000script:x', false],
+    ['', false],
+    [42, false],
+  ])('draws a card’s image at %j: %s', (photo, drawn) => {
+    const { container } = render(
+      <RecordCards
+        table={twoColumnTable({
+          card: { title: 'warehouse', fields: [], image: 'photo', perRow: 2 },
+          rows: [{ key: 'o-1', data: { warehouse: 'CN', photo } }],
+        })}
+      />,
+    );
+    const image = container.querySelector('img');
+    expect(image?.getAttribute('src') ?? null).toBe(drawn ? photo : null);
+    if (drawn) {
+      // A picture of the data's choosing learns nothing of the page.
+      expect(image?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(image?.getAttribute('loading')).toBe('lazy');
+    }
+  });
+
   /**
    * A card is not the table narrowed. Rendering `table.columns` showed the
    * column list under a title nobody configured, so every card setting a user

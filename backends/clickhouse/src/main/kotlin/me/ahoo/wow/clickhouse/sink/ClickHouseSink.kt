@@ -358,8 +358,9 @@ class ClickHouseSink internal constructor(
         }
         statements.execute(ClickHouseCatalog.ddl(schema.database))
         addCatalogColumns()
-        schema.ddl.forEach { statements.execute(it) }
+        // Before the views are created: a view selects the columns a table made before them lacks.
         addStored()
+        schema.ddl.forEach { statements.execute(it) }
         addComputed()
         changeTtl()
         val lineage = lineage()

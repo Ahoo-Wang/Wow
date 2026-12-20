@@ -85,6 +85,11 @@ describe('a field the definition names by an alias', () => {
     const declared: DataViewDefinition = {
       ...ordersDefinition(),
       fieldGroups: [{ id: 'money', label: 'Money', fields: ['amount'] }],
+      access: {
+        scoped: true,
+        maskedColumns: ['amount'],
+        joinMasks: [{ source: 'wms.w', columns: ['amount'] }],
+      },
     };
     const { definition, findings } = narrowDefinition(
       declared,
@@ -100,6 +105,11 @@ describe('a field the definition names by an alias', () => {
     ]);
     expect(definition.fields[3].label).toBe('Amount');
     expect(definition.fieldGroups?.[0].fields).toEqual(['total']);
+    expect(definition.access).toEqual({
+      scoped: true,
+      maskedColumns: ['total'],
+      joinMasks: [{ source: 'wms.w', columns: ['total'] }],
+    });
     expect(definition.analysis?.fields.map(entry => entry.field)).toEqual([
       'warehouse',
       'total',

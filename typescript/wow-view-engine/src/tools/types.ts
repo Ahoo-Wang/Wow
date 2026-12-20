@@ -232,7 +232,13 @@ export interface SurfaceBindingBase {
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Optional provider listing presets and saved views for this surface's definition. */
   readonly listViews?: () => readonly ViewInstanceSummary[];
-  /** Optional callback switching the active view, respecting leave guards by default. */
+  /**
+   * Optional callback switching the active view. A view with unsaved changes
+   * is not left (`blockedBy: 'dirty'`), unless the caller passes
+   * `forceDiscardDirty`, which throws the reader's changes away without
+   * asking them: only a caller that has asked the reader passes it. The
+   * built-in tools never do.
+   */
   readonly switchView?: (
     instanceId: string,
     options?: { readonly forceDiscardDirty?: boolean },

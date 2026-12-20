@@ -248,7 +248,7 @@ class GovernedDatasetAccessTest {
         val reservedRes = DatasetBinder.bind(reservedCol, sources()) as DatasetBinder.Result.Invalid
         reservedRes.problems.joinToString(" ").assert().contains("__access_")
 
-        // Governed source missing physical access columns fails closed with forbidden = true.
+        // Governed source missing physical access columns fails closed: that is no absence.
         val missingCols = mapOf(
             ordersId to governedSource("shop__order__state", "shop", "order", includeAccessColumns = false),
         )
@@ -260,7 +260,7 @@ class GovernedDatasetAccessTest {
             ),
             missingCols,
         ) as DatasetBinder.Result.Invalid
-        missingRes.forbidden.assert().isTrue()
+        missingRes.absent.assert().isFalse()
     }
 
     @Test

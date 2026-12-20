@@ -102,6 +102,21 @@ function renamedDefinition(
     });
   if (definition.timeField !== undefined)
     next.timeField = name(definition.timeField);
+  if (definition.access)
+    next.access = {
+      ...definition.access,
+      ...(definition.access.maskedColumns
+        ? { maskedColumns: definition.access.maskedColumns.map(name) }
+        : {}),
+      ...(definition.access.joinMasks
+        ? {
+            joinMasks: definition.access.joinMasks.map(mask => ({
+              ...mask,
+              columns: mask.columns.map(name),
+            })),
+          }
+        : {}),
+    };
   return next;
 }
 
@@ -113,6 +128,33 @@ function constrained(
   return descriptor.constraints
     .filter(constraint => constraint.type === type && constraint.fields)
     .map(constraint => [...(constraint.fields ?? [])]);
+}
+
+/**
+ * What `access` masks by the definition or by the live description: a column
+ * either of them masks comes masked. The definition's own where the
+ * description masks nothing.
+ */
+function maskedOnEitherSide(
+  declared: DataViewDefinition['access'],
+  live: DataViewDefinition['access'],
+): DataViewDefinition['access'] {
+  if (!live?.maskedColumns?.length && !live?.joinMasks?.length) return declared;
+  const columns = new Set([
+    ...(declared?.maskedColumns ?? []),
+    ...(live.maskedColumns ?? []),
+  ]);
+  const joins = new Map(
+    [...(declared?.joinMasks ?? []), ...(live.joinMasks ?? [])].map(mask => [
+      JSON.stringify(mask),
+      mask,
+    ]),
+  );
+  return {
+    ...(declared ?? live),
+    ...(columns.size > 0 ? { maskedColumns: [...columns] } : {}),
+    ...(joins.size > 0 ? { joinMasks: [...joins.values()] } : {}),
+  };
 }
 
 /** A definition as one deployment admits it, and what was taken away. */
@@ -180,6 +222,8 @@ export function narrowDefinition(
     const analysis = narrowAnalysis(declared.analysis, descriptor, findings);
     next = analysis ? { ...next, analysis } : without(next, 'analysis');
   }
+  const access = maskedOnEitherSide(declared.access, descriptor.access);
+  if (access) next.access = access;
   next.narrowing = {
     version: descriptor.version,
     findings,

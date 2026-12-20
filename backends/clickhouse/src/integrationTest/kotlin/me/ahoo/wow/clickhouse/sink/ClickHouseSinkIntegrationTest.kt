@@ -217,7 +217,8 @@ class ClickHouseSinkIntegrationTest {
             val state = sink.schema.expected.single { it.name == "shop__order__state" }
             statements.columns(database, "shop__order__state").assert()
                 .isEqualTo(
-                    state.columns.orEmpty() + state.computed.map { ClickHouseColumn(it.name, it.type, it.comment) },
+                    state.columns.orEmpty().map { it.copy(added = null) } +
+                        state.computed.map { ClickHouseColumn(it.name, it.type, it.comment) },
                 )
         }
 

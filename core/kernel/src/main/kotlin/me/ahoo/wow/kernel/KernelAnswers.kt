@@ -104,11 +104,10 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  * A retry comes from a caller who could change the aggregate ([reach]), so the answer is given only to such a
  * caller: one who could not, reusing or guessing another caller's request id, is answered as if the aggregate did not
  * exist ([notFound]) and learns neither the stream nor which command committed it, so this check comes before the
- * command types are compared. By the default rule, the caller is checked on the aggregate as it was before the
- * stream, but the stream records only its scope after; the two differ only in a part the stream's own events
- * transferred, and that part is not checked: retrying a transfer is still answered though the caller no longer holds
- * the aggregate. Under an access policy, the caller is answered if it may read the aggregate by the attributes the
- * stream records ([CommandReach.retries]). A derived command is answered whatever its scope: its retry is the server
+ * command types are compared. By the default rule, the caller is checked on [before], the aggregate's scope before the
+ * stream ([transferred]): retrying a transfer is still answered though the caller no longer holds the aggregate, and
+ * no one else's command that names its request id is. Under an access policy, the caller is answered if it may read the
+ * aggregate by the attributes the stream records, its owner and space those before it ([CommandReach.retries]). A derived command is answered whatever its scope: its retry is the server
  * handling the same commit again, not a caller.
  *
  * A request id is one request on one aggregate: [existing] on another aggregate than [command]'s is a request id
@@ -120,25 +119,26 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  */
 internal fun duplicate(
     existing: EventStreamRecord,
+    before: Scope,
     command: Command<*>,
     commandType: CommandType,
     reach: CommandReach,
     codec: EventCodec,
-): CommandOutcome {
-    val names = existing.events.mapTo(HashSet()) { it.name }
-    val before = Scope(
-        if (Lifecycle.OWNER_TRANSFERRED in names) command.scope.ownerId else existing.scope.ownerId,
-        if (Lifecycle.SPACE_TRANSFERRED in names) command.scope.spaceId else existing.scope.spaceId,
+): CommandOutcome = when {
+    !reach.retries(existing, before, codec) -> notFound(command)
+    existing.ref != command.ref && !command.assigned -> rejected(
+        FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+        "Request ${existing.requestId} was already used on another aggregate.",
     )
-    return when {
-        !reach.retries(existing, before, codec) -> notFound(command)
-        existing.ref != command.ref && !command.assigned -> rejected(
-            FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
-            "Request ${existing.requestId} was already used on another aggregate.",
-        )
-        else -> settled(existing, commandType)
-    }
+    else -> settled(existing, commandType)
 }
+
+/**
+ * Whether [stream]'s own events transferred its aggregate's owner or space: the one case in which the scope it records,
+ * its aggregate's after it, is not the scope before it.
+ */
+internal fun transferred(stream: EventStreamRecord): Boolean =
+    stream.events.any { it.name == Lifecycle.OWNER_TRANSFERRED || it.name == Lifecycle.SPACE_TRANSFERRED }
 
 /**
  * Refuses [command], decided on its aggregate at [version], once decided when the aggregate it leaves, in [scope]

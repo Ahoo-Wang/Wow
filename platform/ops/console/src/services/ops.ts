@@ -25,7 +25,7 @@ import {
   parkedSource,
 } from "@/views/engine.ts";
 import { parkedCommands, type ParkedCommands } from "@/views/parkedCommands.ts";
-import { CallerStore, callerHeaders } from "./caller.ts";
+import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
 import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
 import { withCoSec } from "./cosec.ts";
 
@@ -69,14 +69,16 @@ export function createOpsServices(
   const store = config.viewStore.enabled
     ? createOpsViewStore(fetcher, callers.get, config.viewStore.basePath)
     : undefined;
+  const engine = createOpsEngine({
+    source: parkedSource(fetcher),
+    ...(store ? { store } : {}),
+  });
+  forgetOnChange(callers, engine);
   return {
     callers,
     fetcher,
     commands: parkedCommands(fetcher),
-    engine: createOpsEngine({
-      source: parkedSource(fetcher),
-      ...(store ? { store } : {}),
-    }),
+    engine,
     history: historySource(fetcher),
     topology: topologyService(fetcher),
   };

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { StrictMode, useState } from 'react';
+import { StrictMode, useState, type ReactNode } from 'react';
 import {
   cleanup,
   fireEvent,
@@ -29,6 +29,7 @@ import {
   useScopedToolRegistry,
 } from '../../src/react/index.js';
 import { memorySource } from '../../src/testing/index.js';
+import { ViewHost } from '../../src/ui/index.js';
 import {
   ToolSurfaceScope as EntryToolSurfaceScope,
   createViewToolRegistry,
@@ -381,4 +382,92 @@ describe('ToolSurfaceScope & useScopedToolRegistry (#9712)', () => {
     expect(observed).toEqual([null, null, registry, registry, null, null]);
     unmount();
   });
+});
+
+describe('a registry given inside a ToolSurfaceScope', () => {
+  function Surface({
+    binding,
+    registry,
+  }: {
+    binding: RecordSurfaceBinding;
+    registry?: ViewToolRegistry;
+  }) {
+    useRegisterSurface(binding, registry);
+    useRegisterForm(useState(() => makeFormHandle('form'))[0], registry);
+    return null;
+  }
+
+  it.each<{
+    name: string;
+    tree: (
+      registry: ViewToolRegistry,
+      surface: (registry?: ViewToolRegistry) => ReactNode,
+    ) => ReactNode;
+  }>([
+    { name: 'passed to the hooks', tree: (own, surface) => surface(own) },
+    {
+      name: 'passed to a ViewHost',
+      tree: (own, surface) => (
+        <ViewHost toolRegistry={own}>{surface()}</ViewHost>
+      ),
+    },
+    {
+      name: 'provided by the context',
+      tree: (own, surface) => (
+        <ToolRegistryContext.Provider value={own}>
+          {surface()}
+        </ToolRegistryContext.Provider>
+      ),
+    },
+    {
+      name: 'under an active scope within',
+      tree: (own, surface) => (
+        <ToolSurfaceScope active>{surface(own)}</ToolSurfaceScope>
+      ),
+    },
+  ])('registers nothing while inactive: $name', ({ tree }) => {
+    const engine = makeEngine();
+    const registry = createViewToolRegistry();
+    const binding = makeRecordBinding(engine, 'kept');
+    const view = (active: boolean) => (
+      <ToolSurfaceScope active={active}>
+        {tree(registry, own => (
+          <Surface binding={binding} registry={own} />
+        ))}
+      </ToolSurfaceScope>
+    );
+    const { rerender } = render(view(false));
+    expect(registry.getSnapshot().surfaces).toEqual([]);
+    expect(registry.getSnapshot().forms).toEqual([]);
+    rerender(view(true));
+    expect(registry.getSnapshot().surfaces).toHaveLength(1);
+    expect(registry.getSnapshot().forms).toHaveLength(1);
+    rerender(view(false));
+    expect(registry.getSnapshot().surfaces).toEqual([]);
+    expect(registry.getSnapshot().forms).toEqual([]);
+  });
+});
+
+it('gives no registry inside an inactive scope, nor below a host given none', () => {
+  const registry = createViewToolRegistry();
+  const seen: unknown[] = [];
+  function Reads() {
+    seen.push(useScopedToolRegistry(true));
+    return null;
+  }
+  render(
+    <ToolSurfaceScope active={false}>
+      <ToolRegistryContext.Provider value={registry}>
+        <Reads />
+      </ToolRegistryContext.Provider>
+    </ToolSurfaceScope>,
+  );
+  render(
+    <ToolRegistryContext.Provider value={registry}>
+      <ViewHost toolRegistry={null as never}>
+        <Reads />
+      </ViewHost>
+    </ToolRegistryContext.Provider>,
+  );
+  expect(seen).toEqual([null, null]);
 });

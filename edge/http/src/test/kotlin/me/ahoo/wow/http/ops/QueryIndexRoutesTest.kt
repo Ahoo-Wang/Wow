@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.Answer
+import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
@@ -56,9 +57,12 @@ class QueryIndexRoutesTest {
         body: String? = """{"aggregate":"shop.cart"}""",
         user: String? = "alice",
         extra: Map<String, String> = emptyMap(),
+        /** Whether the caller acts across tenants: the indexes are every tenant's. */
+        admin: Boolean = true,
     ): Answer =
         post().uri("${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}").headers { headers ->
             user?.let { headers.set("X-User", it) }
+            if (admin) headers.set("X-Admin", "true")
             headers.set("Content-Type", "application/json")
             extra.forEach(headers::set)
         }.let { spec -> if (body == null) spec else spec.bodyValue(body.toByteArray()) }.answer()
@@ -78,6 +82,24 @@ class QueryIndexRoutesTest {
         action.ref.type.assert().isEqualTo(cart)
         action.ref.tenantId.assert().isEqualTo(TENANT)
         action.ref.isAssigned.assert().isFalse()
+    }
+
+    /** As the subscriptions' route: the indexes of a type are every tenant's. */
+    @Test
+    fun `a caller confined to one tenant drops nothing, whatever the authorizer would say`() {
+        val confined = client().drop(admin = false)
+        confined.status.assert().isEqualTo(403)
+        confined.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        confined.body!!["detail"].asString().assert().contains("confined to tenant $TENANT")
+        actions.assert().isEmpty()
+        asked.assert().isEmpty()
+    }
+
+    /** Where the JSON is wrong, as the query routes say it: no class of the server's, and none of the body's text. */
+    @Test
+    fun `a body that is not JSON is told where, without a class name or its own text`() {
+        NOT_JSON.mapValues { (body, _) -> client().drop(body).body!!["detail"].asString().removePrefix("The body ") }
+            .assert().isEqualTo(NOT_JSON)
     }
 
     @Test

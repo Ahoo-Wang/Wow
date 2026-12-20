@@ -273,8 +273,9 @@ enum class DatasetStatus {
     RETIRED,
 
     /**
-     * Its published version no longer compiles against the catalog, since a source changed: queries are answered
-     * `wow.query.dataset-unavailable` until a revision is published or the sources come back (-2).
+     * Its published version cannot be published again as it is, since a source changed: it goes on serving or is
+     * answered `wow.query.dataset-unavailable`, as [DatasetNeedsRevision] says, until a revision is published or the
+     * sources come back (-2).
      */
     NEEDS_REVISION,
 }

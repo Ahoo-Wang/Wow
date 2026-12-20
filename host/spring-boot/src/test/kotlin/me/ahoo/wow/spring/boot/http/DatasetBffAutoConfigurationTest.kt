@@ -51,6 +51,54 @@ class DatasetBffAutoConfigurationTest {
         }
     }
 
+    /** A request's CoSec-Identity goes to an upstream only when a CoSec gateway in front of this host wrote it. */
+    @Test
+    fun `the identity header should be relayed behind a gateway alone, by the directory and the proxy`() {
+        val identities = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/wow/dataset") { exchange ->
+                exchange.use {
+                    identities += it.requestHeaders.getFirst("CoSec-Identity") ?: "none"
+                    val body = """{"datasets":[]}""".toByteArray()
+                    it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    it.sendResponseHeaders(200, body.size.toLong())
+                    it.responseBody.write(body)
+                }
+            }
+            start()
+        }
+        try {
+            mapOf(
+                "cosec.pipeline.mode=gateway" to "id-1",
+                "cosec.pipeline.caller=forwarded-identity" to "id-1",
+                "cosec.pipeline.mode=enforce" to "none",
+                "cosec.enabled=true" to "none",
+                "cosec.enabled=false" to "none",
+                // The operator's own statement, as a host without CoSec makes it.
+                "wow.peer.forwarded-headers=Authorization, cosec-identity" to "id-1",
+            ).forEach { (mode, expected) ->
+                identities.clear()
+                runner.withPropertyValues(
+                    "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:${server.address.port}",
+                    mode,
+                ).run { context ->
+                    @Suppress("UNCHECKED_CAST")
+                    val routes = context.getBean(
+                        DatasetBffAutoConfiguration.BFF_ROUTES_BEAN,
+                        RouterFunction::class.java,
+                    ) as RouterFunction<ServerResponse>
+                    val client = WebTestClient.bindToRouterFunction(routes).build()
+                    listOf("/wow/dataset", "/api/datasets/ordering/wow/dataset/shop/orders/query").forEach { path ->
+                        client.get().uri(path).header("CoSec-Identity", "id-1").exchange().expectStatus().isOk
+                    }
+                }
+                identities.assert().describedAs(mode).containsExactly(expected, expected)
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
     private fun startUpstreamServer(observedAuth: CopyOnWriteArrayList<String>): HttpServer =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/wow/dataset") { exchange ->

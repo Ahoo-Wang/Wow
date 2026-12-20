@@ -102,6 +102,7 @@ export function createWowClientTools(
 }
 
 export {
+  asksForApproval,
   resolveToolRisk,
   runWowToolWithApproval,
   type ToolApprovalPolicy,

@@ -476,20 +476,22 @@ class DatasetSpec {
             whenCommand(RecompileDataset) {
                 expectEventTypes(DatasetNeedsRevision::class)
                 expectState {
-                    problems.single().assert().contains("Its columns would change")
-                    stillServing.assert().isTrue()
+                    problems.first().assert().contains("Its columns would change")
+                    // The member's phone is more protected now than the published version shows it, which ends the serving.
+                    problems.last().assert().isEqualTo("The field member_phone is more protected now.")
+                    stillServing.assert().isFalse()
                     current.assert().isEqualTo(1)
                 }
             }
             warehouse.described = null
             whenCommand(RecompileDataset) {
-                expectState { problems.single().assert().contains("cannot describe") }
+                expectState { problems.first().assert().contains("cannot describe") }
             }
             warehouse.described = MemoryDatasetWarehouse.COLUMNS
             warehouse.failing = "no privileges"
             whenCommand(RecompileDataset) {
                 expectEventTypes(DatasetNeedsRevision::class)
-                expectState { problems.single().assert().contains("no privileges") }
+                expectState { problems.first().assert().contains("no privileges") }
             }
             warehouse.failing = null
             whenCommand(RecompileDataset) {
@@ -524,8 +526,8 @@ class DatasetSpec {
         whenCommand(RecompileDataset) {
             expectEventTypes(DatasetNeedsRevision::class)
             expectState {
-                problems.single().assert().contains("takes an approver")
-                serving()!!.version.assert().isEqualTo(2)
+                problems.first().assert().contains("takes an approver")
+                serving().assert().isNull()
             }
         }
     }

@@ -21,6 +21,7 @@
  * third-party AI SDK dependencies.
  */
 export {
+  asksForApproval,
   createWowCatalogProvider,
   createWowClientTools,
   formatWowToolError,

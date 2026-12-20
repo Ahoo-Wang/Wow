@@ -1263,6 +1263,7 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     holdFilters(held: HeldFilters | null): Issue[];
     holdsFilter?(name: string): boolean;
     holdsTimeGrouping?(): boolean;
+    panelDefinition(panelId: string): DataViewDefinition | null;
     panelRuntime(panelId: string): ViewRuntime<DataViewConfig> | null;
     preload(instanceId: string): Promise<void>;
     pressed(panelId: string, row: RecordData): boolean;
@@ -1277,6 +1278,11 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     setRefreshInterval(interval: number | null): void;
     showTab(tabId: string | null): void;
     spanFilters(panelId: string): DashboardField[];
+    wiredFields(name: string): readonly {
+        panelId: string;
+        definition: DataViewDefinition | null;
+        field: FieldDefinition | null;
+    }[];
     wiredOptions(name: string): FieldOption[] | null;
 }
 
@@ -1440,6 +1446,7 @@ interface DatasetResource {
 // @public
 class DatasetResources {
     constructor(engine: DatasetRegistrar, init: DatasetResourcesOptions);
+    forgetCaller(): void;
     refresh(options?: ReadOptions): Promise<DatasetRefresh>;
     get resources(): readonly DatasetResource[];
 }
@@ -3470,6 +3477,7 @@ interface RecordCardField {
     kind?: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     // (undocumented)
@@ -3517,6 +3525,7 @@ interface RecordColumnView {
     kind: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -4597,6 +4606,7 @@ class ViewEngine {
     dispose(): void;
     // (undocumented)
     readonly environment: RuntimeEnvironment;
+    forgetCaller(): void;
     instance(id: string, options?: ReadOptions): Promise<ViewInstanceSummary>;
     invalidateLabels(remote?: string, ids?: Iterable<string | number>): void;
     // (undocumented)

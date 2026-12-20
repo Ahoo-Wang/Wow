@@ -147,6 +147,31 @@ describe('ReferenceLabels puts a view ahead of an export', () => {
   });
 });
 
+describe('ReferenceLabels.forget', () => {
+  it('sends none of the queued lookups it calls off, and tells once', async () => {
+    const source = held();
+    const labels = new ReferenceLabels({
+      optionSource: () => source.options,
+      failed: () => {},
+      batch: 1,
+      concurrency: 1,
+    });
+    const wants = [1, 2, 3, 4].map(id =>
+      labels.want('customers', [id]).catch(() => undefined),
+    );
+    expect(source.asked).toEqual([[1]]);
+    const told = vi.fn();
+    labels.subscribe(told);
+    labels.forget(new Error('another caller'));
+    await Promise.all(wants);
+    expect(source.asked).toEqual([[1]]);
+    expect(told).toHaveBeenCalledTimes(1);
+    // Its slot is free again.
+    void labels.want('customers', [5]);
+    expect(source.asked).toEqual([[1], [5]]);
+  });
+});
+
 describe('ReferenceLabels never lets a source hold a slot', () => {
   it('frees the slot the moment its last caller leaves, and drops the late answer', async () => {
     const customers = held();

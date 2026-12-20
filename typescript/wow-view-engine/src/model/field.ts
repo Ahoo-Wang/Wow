@@ -14,6 +14,7 @@
 import type {
   AggregationFunction,
   AggregationMetricType,
+  DatasetAccessDescriptor,
   SearchMode,
   StringComparison,
 } from '@ahoo-wang/wow-client/dsl';
@@ -334,11 +335,40 @@ export function summaryFunctionsOf(
 }
 
 /**
- * The remote a field's values are read as names from: a `reference`
- * field's `remote`, as a projection part; nothing for any other field.
+ * Whether a field's values come masked: by its sensitivity, or by what the
+ * dataset's `access` masks of its own columns or of a joined dataset's. A
+ * masked value is no id and no name: nothing is looked up by it.
  */
-export function labelRemoteOf(field: FieldDefinition): { remote?: string } {
-  return field.kind === 'reference' && field.remote
+export function isMaskedField(
+  field: Pick<FieldDefinition, 'name' | 'sensitivity'>,
+  access: DatasetAccessDescriptor | undefined,
+): boolean {
+  return Boolean(field.sensitivity?.mask) || isMaskedColumn(field.name, access);
+}
+
+/** Whether the dataset's `access` masks the column `name`, a joined one included. */
+export function isMaskedColumn(
+  name: string,
+  access: DatasetAccessDescriptor | undefined,
+): boolean {
+  return (
+    access?.maskedColumns?.includes(name) === true ||
+    access?.joinMasks?.some(mask => mask.columns.includes(name)) === true
+  );
+}
+
+/**
+ * The remote a field's values are read as names from: a `reference`
+ * field's `remote`, as a projection part; nothing for any other field, nor
+ * for one whose values come masked (`isMaskedField`).
+ */
+export function labelRemoteOf(
+  field: FieldDefinition,
+  access: DatasetAccessDescriptor | undefined,
+): { remote?: string } {
+  return field.kind === 'reference' &&
+    field.remote &&
+    !isMaskedField(field, access)
     ? { remote: field.remote }
     : {};
 }

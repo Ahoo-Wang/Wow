@@ -33,9 +33,9 @@ import type { WritePayload } from './write.js';
 
 export class PreferenceCache {
   private readonly store: ViewStore;
-  private readonly cache = new Map<string, ViewPreferences>();
+  private cache = new Map<string, ViewPreferences>();
   /** Which read of a definition's preferences may still be applied (`Generations`). */
-  private readonly generations = new Generations<string>();
+  private generations = new Generations<string>();
 
   constructor(store: ViewStore) {
     this.store = store;
@@ -52,16 +52,25 @@ export class PreferenceCache {
     definitionId: string,
     options: ReadOptions = {},
   ): Promise<ViewPreferences> {
-    return this.generations.run(definitionId, async ticket => {
+    // What a read lands in is what it was issued for: `forget` leaves both
+    // behind, so an earlier caller's answer is never a later one's.
+    const { cache, generations } = this;
+    return generations.run(definitionId, async ticket => {
       const preferences = await this.store.getPreferences(
         definitionId,
         options,
       );
-      const newer = this.cache.get(definitionId);
-      if (!this.generations.admit(ticket) && newer) return newer;
-      this.cache.set(definitionId, preferences);
+      const newer = cache.get(definitionId);
+      if (!generations.admit(ticket) && newer) return newer;
+      cache.set(definitionId, preferences);
       return preferences;
     });
+  }
+
+  /** Forgets every preference read, those still on their way included. */
+  forget(): void {
+    this.cache = new Map();
+    this.generations = new Generations();
   }
 
   /** Remembers preferences a write has just confirmed. */
@@ -110,14 +119,20 @@ export function resolveDefault(
   return orderSummaries(summaries, preferences)[0]?.id ?? null;
 }
 
+/** Hands one write to the ledger, for the caller its command began under. */
+type Dispatch = (payload: WritePayload) => Promise<unknown>;
+
 /** What `PreferenceCommands` writes with: the engine's own parts. */
 export interface PreferenceCommandsParts {
   readonly cache: PreferenceCache;
   readonly guard: PermissionGuard;
   /** The definition's permissions, as `ViewEngine.permissions` answers. */
   permissions(definitionId: string): ViewPermissions;
-  /** Hands a write to the engine's ledger, which settles its outcome. */
-  dispatch(payload: WritePayload): Promise<unknown>;
+  /**
+   * The way a command that begins now hands its write to the engine's
+   * ledger, which settles its outcome (`WriteLedger.begin`).
+   */
+  begin(): Dispatch;
 }
 
 /**
@@ -135,11 +150,17 @@ export interface PreferenceCommandsParts {
  */
 export class PreferenceCommands {
   /** Each definition's reader write while it is out. */
-  private readonly own = new Map<string, Promise<unknown>>();
+  private own = new Map<string, Promise<unknown>>();
   /** Each definition's quiet changes, the last one queued. */
-  private readonly quiet = new Map<string, Promise<unknown>>();
+  private quiet = new Map<string, Promise<unknown>>();
 
   constructor(private readonly parts: PreferenceCommandsParts) {}
+
+  /** Waits for none of the writes out: they are an earlier caller's. */
+  forget(): void {
+    this.own = new Map();
+    this.quiet = new Map();
+  }
 
   /** See `ViewEngine.reorder`. */
   async reorder(
@@ -150,8 +171,9 @@ export class PreferenceCommands {
       this.parts.permissions(definitionId).reorder,
       'view.preferences.reorder-forbidden',
     );
+    const write = this.begin();
     const current = await this.current(definitionId);
-    return this.write(definitionId, { ...current, order });
+    return write(definitionId, { ...current, order });
   }
 
   /** See `ViewEngine.setDefault`. */
@@ -163,8 +185,9 @@ export class PreferenceCommands {
       this.parts.permissions(definitionId).setDefault,
       'view.preferences.default-forbidden',
     );
+    const write = this.begin();
     const current = await this.current(definitionId);
-    return this.write(definitionId, {
+    return write(definitionId, {
       ...current,
       defaultInstanceId: instanceId,
     });
@@ -175,8 +198,9 @@ export class PreferenceCommands {
     definitionId: string,
     autoRun: boolean,
   ): Promise<ViewPreferences> {
+    const write = this.begin();
     const current = await this.current(definitionId);
-    return this.write(definitionId, { ...current, autoRun });
+    return write(definitionId, { ...current, autoRun });
   }
 
   /**
@@ -190,10 +214,11 @@ export class PreferenceCommands {
     change: (current: ViewPreferences) => ViewPreferences | null,
   ): Promise<void> {
     const before = [this.own.get(definitionId), this.quiet.get(definitionId)];
+    const dispatch = this.parts.begin();
     const run = (async () => {
       await Promise.all(before.map(settled));
       const next = change(await this.parts.cache.current(definitionId));
-      if (next) await this.dispatch(definitionId, next);
+      if (next) await dispatch(preferencesOf(definitionId, next));
     })();
     hold(this.quiet, definitionId, run);
     return run;
@@ -205,24 +230,28 @@ export class PreferenceCommands {
     return this.parts.cache.current(definitionId);
   }
 
-  /** A reader's preferences write, dispatched through the ledger. */
-  private write(
-    definitionId: string,
-    next: ViewPreferences,
-  ): Promise<ViewPreferences> {
-    const written = this.dispatch(definitionId, next);
-    hold(this.own, definitionId, written);
-    return written;
-  }
-
-  private async dispatch(
-    definitionId: string,
-    next: ViewPreferences,
-  ): Promise<ViewPreferences> {
-    const payload: WritePayload = { action: 'preferences', definitionId, next };
-    return (await this.parts.dispatch(payload)) as ViewPreferences;
+  /**
+   * A reader's preferences write, dispatched through the ledger: for the
+   * caller its command began under, and kept among that caller's.
+   */
+  private begin() {
+    const { own } = this;
+    const dispatch = this.parts.begin();
+    return (
+      definitionId: string,
+      next: ViewPreferences,
+    ): Promise<ViewPreferences> => {
+      const written = dispatch(preferencesOf(definitionId, next));
+      hold(own, definitionId, written);
+      return written as Promise<ViewPreferences>;
+    };
   }
 }
+
+const preferencesOf = (
+  definitionId: string,
+  next: ViewPreferences,
+): WritePayload => ({ action: 'preferences', definitionId, next });
 
 /** Keeps `promise` under `key` while it is the last one put there. */
 function hold(

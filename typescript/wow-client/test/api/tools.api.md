@@ -40,6 +40,9 @@ interface AggregateManifest {
 }
 
 // @public
+export function asksForApproval(tool: Pick<WowTool, 'safety' | 'confirm' | 'risk'>): boolean;
+
+// @public
 const BY: unique symbol;
 
 // @public

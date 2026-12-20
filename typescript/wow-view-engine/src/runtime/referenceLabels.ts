@@ -306,6 +306,20 @@ export class ReferenceLabels implements ReferenceLabelReader {
     this.changed();
   }
 
+  /**
+   * Forgets every name, and calls off every request: one in flight was
+   * asked for who was asking then, and its answer is not read as current.
+   */
+  forget(reason: unknown): void {
+    const asked = new Set(
+      [...this.asked.values()].flatMap(inFlight => [...inFlight.values()]),
+    );
+    // What waits for a slot goes first, so letting one go sends none of it.
+    for (const each of this.queue.splice(0)) each.begin = undefined;
+    for (const each of asked) this.drop(each, reason);
+    this.invalidate();
+  }
+
   /** Told after every change to what an id reads as. */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -456,15 +470,20 @@ export class ReferenceLabels implements ReferenceLabelReader {
    * nothing.
    */
   private callOff(asked: Asked, reason: unknown): void {
-    asked.done = true;
-    asked.controller.abort(reason);
     if (asked.begin) {
       asked.begin = undefined;
       this.queue.splice(this.queue.indexOf(asked), 1);
     }
+    this.drop(asked, reason);
+    this.changed();
+  }
+
+  /** Aborts `asked`, lets its ids go, and gives its slot back. */
+  private drop(asked: Asked, reason: unknown): void {
+    asked.done = true;
+    asked.controller.abort(reason);
     this.letGo(asked);
     asked.release();
-    this.changed();
   }
 
   private letGo(asked: Asked): void {

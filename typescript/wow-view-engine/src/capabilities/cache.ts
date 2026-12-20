@@ -123,6 +123,17 @@ export class DescriptorCache {
     for (const key of this.entries.keys()) void this.revalidate(key);
   }
 
+  /**
+   * Has every source asked again at its next opening, which waits for the
+   * answer as a first one does: a read that failed was refused to whoever
+   * was asking then, and one on its way is theirs, so neither answers for
+   * the next caller. What is held stays, and is kept where nothing changed.
+   */
+  askAgain(): void {
+    for (const [key, entry] of this.entries)
+      this.entries.set(key, { ...entry, checkedAt: null, inflight: null });
+  }
+
   private stale(entry: Entry): boolean {
     if (entry.checkedAt === null) return true;
     const maxAge = this.options.maxAge ?? DESCRIPTOR_MAX_AGE_MS;
@@ -154,13 +165,15 @@ export class DescriptorCache {
   private async read(key: string, entry: Entry): Promise<void> {
     try {
       const answer = await entry.describe(entry.descriptor?.version);
+      // Asked for an earlier caller (`askAgain`): the source is asked again.
+      if (this.entries.get(key) !== entry) return;
       if (answer.notModified) return;
       const before = entry.descriptor?.version;
       entry.descriptor = answer.descriptor;
       if (answer.descriptor.version !== before)
         this.options.changed?.(key, answer.descriptor);
     } catch (error) {
-      this.options.failed?.(key, error);
+      if (this.entries.get(key) === entry) this.options.failed?.(key, error);
     }
   }
 }

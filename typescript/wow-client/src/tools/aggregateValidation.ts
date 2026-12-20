@@ -33,7 +33,7 @@ import {
   type FieldLookup,
   isPlainObject,
 } from './descriptorValidation.js';
-import { isSensitiveKey } from './redact.js';
+import { isSensitiveKey } from './sensitiveKey.js';
 import { ownValue } from './ownKeys.js';
 
 const ELEMENT_ALLOWED_KEYS: readonly string[] = ['path', 'filter'];

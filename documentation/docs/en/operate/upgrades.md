@@ -186,6 +186,14 @@ Rebuild every module against 10.0.0 and refresh all generated contract artifacts
 - **Regenerate clients and OpenAPI.** Regenerate every TypeScript client with the matching `@ahoo-wang/wow-generator` and rebuild peer api modules so contract changes (such as reserved aggregate names or result wrapper shapes) are caught at compile time.
 - **Follow compiler and test feedback.** Resolve any Kotlin, Java or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
 
+### The analytics catalog {#the-analytics-catalog}
+
+10.0.0 holds a dataset to the protection its sources ask for now, which can end what a pre-release served ([When a source changes](../data/datasets#when-a-source-changes)). Look before the upgrade:
+
+- **Tables an access policy governs.** `SELECT database, table, writer, access FROM <database>.wow_catalog FINAL WHERE access != 'default'` finds the tables no analyst's source may describe. An empty `access` is a node without a query engine: run one on every node whose sink feeds the catalog ([wow_catalog](./clickhouse#wow-catalog)).
+- **Datasets that need revision.** One whose published version protects less than its definition would today, or whose definition this release refuses, is answered 409 `wow.query.dataset-unavailable` from the next change of a source it reads, where a pre-release went on serving it. Revise and publish those the console lists under _Needs revision_.
+- **Pinned versions.** A channel or an application pinned to an earlier version moves to the version the dataset serves when the earlier one protects less, or its definition reads its sources otherwise in this release. To pin the earlier definition again, switch the dataset back to it (`RollbackDataset`) and pin the version that gives.
+
 ### Clients, configuration and deployment {#clients-configuration-and-deployment}
 
 - **Upgrade clients with their services.** Upgrade Kotlin (`wow-client`), TypeScript (`@ahoo-wang/wow-client`) and peer callers together with the services they call so HTTP problem formats, headers and query responses match ([HTTP API](../reference/http), [Security](./security)).

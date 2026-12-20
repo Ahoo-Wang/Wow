@@ -12,7 +12,8 @@
  */
 
 import { listenerSet } from './listeners.js';
-import type { WriteState } from './write.js';
+import { issue } from '../filter/index.js';
+import { ViewCommandError, type WriteState } from './write.js';
 
 /** How a pending write was settled in the ledger (#8179). */
 export type SettledWriteOutcome = 'landed' | 'abandoned' | 'resolved';
@@ -50,6 +51,8 @@ export class LedgerFeed {
       SettledWriteOutcome
     > = new Map(),
     private readonly owners: ReadonlyMap<string, unknown> = new Map(),
+    /** Whose writes these are now; another object after `WriteLedger.forget`. */
+    readonly caller: () => object = () => writes,
   ) {
     LEDGERS.set(writes, this);
   }
@@ -168,4 +171,29 @@ export function ledgerOf(engine: {
   pendingWrites(): ReadonlyMap<string, WriteState>;
 }): LedgerFeed | undefined {
   return LEDGERS.get(engine.pendingWrites());
+}
+
+/** The refusal of a command whose caller is no longer the one asking. */
+export const callerChanged = (): ViewCommandError =>
+  new ViewCommandError(issue('view.write.caller-changed', []));
+
+/** Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). */
+export function callerStays(
+  engine: Parameters<typeof ledgerOf>[0],
+): () => boolean {
+  const ledger = ledgerOf(engine);
+  const caller = ledger?.caller();
+  return () => ledger?.caller() === caller;
+}
+
+/**
+ * `callerStays` for a command that reaches `engine` only later — one queued
+ * behind another, or one that opens a view first: the check it makes just
+ * before, refused once another is asking.
+ */
+export function sameCaller(engine: Parameters<typeof ledgerOf>[0]): () => void {
+  const stays = callerStays(engine);
+  return () => {
+    if (!stays()) throw callerChanged();
+  };
 }

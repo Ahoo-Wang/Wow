@@ -17,6 +17,7 @@ import type {
 } from './dsl/descriptor.js';
 import { textNumbersFromDescriptor } from './descriptorNumbers.js';
 import type { TextNumbers } from './exactJson.js';
+import { servicePath } from './datasetPath.js';
 import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
 import {
@@ -201,7 +202,7 @@ export class DatasetClient {
     entry: Pick<DatasetEntry, 'path'>,
     textNumbers?: TextNumbers,
   ): QueryModelClient<R, FIELDS> {
-    const path = authoritativePath(entry.path);
+    const path = servicePath(entry.path, 'Dataset entry path');
     return textNumbers === undefined
       ? new DescribedQueryClient<R, FIELDS>(path, this.options)
       : new QueryModelClient<R, FIELDS>(path, this.options, textNumbers);
@@ -240,13 +241,6 @@ export class DatasetClient {
       client: raw.withDescriptor(described.descriptor),
     };
   }
-}
-
-function authoritativePath(path: string): string {
-  if (typeof path !== 'string' || path.trim() === '') {
-    throw new TypeError('Dataset entry path must be a non-empty string.');
-  }
-  return path;
 }
 
 const DATASET_LIST_FIELDS: readonly ShapeField[] = [
