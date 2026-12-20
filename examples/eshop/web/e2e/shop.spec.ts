@@ -179,6 +179,8 @@ test("the shop end to end: catalog, basket, checkout to payment, orders, shippin
         { timeout: 30_000 },
       )
       .toBe("CANCELLED");
+    // Back where the next step starts: the order's page links its list too.
+    await page.goto(web("/"));
   });
 
   await test.step("a buyer reads only its own orders", async () => {
