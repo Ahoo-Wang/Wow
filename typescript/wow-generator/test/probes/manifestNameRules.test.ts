@@ -336,7 +336,7 @@ describe("an aggregate's descriptor", () => {
     const kdoc = readFileSync(
       join(
         PACKAGE_ROOT,
-        '../../compiler/manifest-tools/src/main/kotlin/me/ahoo/wow/manifest/tools/ContractSources.kt',
+        '../../compiler/manifest-tools/src/main/kotlin/me/ahoo/wow/manifest/tools/codegen/ContractSources.kt',
       ),
       'utf8',
     ).replace(/\n\s*\*\s*/g, ' ');
