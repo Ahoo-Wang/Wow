@@ -25,7 +25,10 @@ import {
   ViewEngine,
   type DataViewDefinition,
   type FieldDefinition,
+  type RecordViewConfig,
 } from '../src/index.js';
+import { switchLayout } from '../src/react/recordLayout.js';
+import type { RecordViewRuntime } from '../src/runtime/index.js';
 import {
   defaultKanbanSpec,
   isLaneField,
@@ -191,5 +194,70 @@ describe('the doors a kanban over a withheld field had to the assistant are clos
   it('a drill into such a definition lays out its default kanban by a lane field that is not withheld', () => {
     const def = definition([TIER, STAGE]);
     expect(defaultKanbanSpec(def)).toEqual({ lane: 'stage' });
+  });
+});
+
+describe('a definition whose every lane field is withheld', () => {
+  function engineOf(layouts: readonly ('table' | 'kanban')[]) {
+    const def: DataViewDefinition = {
+      ...definition([TIER]),
+      record: { rowKey: 'id', paging: 'paged', layouts: [...layouts] },
+    };
+    return new ViewEngine({
+      resources: [{ definition: def, source: memorySource([]) }],
+      store: new MemoryViewStore(),
+    });
+  }
+
+  it('is admitted with a warning where its default layout is not the kanban', () => {
+    const engine = engineOf(['table', 'kanban']);
+    const issues = engine.definitionIssues('orders');
+    expect(issues).toEqual([
+      expect.objectContaining({
+        code: 'definition.record.kanban-lane-withheld',
+        severity: 'warning',
+        params: { fields: 'tier' },
+      }),
+    ]);
+    engine.dispose();
+  });
+
+  it('is refused where the kanban is its default layout', () => {
+    const engine = engineOf(['kanban', 'table']);
+    expect(engine.definitionIssues('orders')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'definition.record.kanban-lane-withheld',
+          severity: 'error',
+        }),
+      ]),
+    );
+    engine.dispose();
+  });
+});
+
+describe('switching a view to the kanban', () => {
+  it('replaces a stored lane that is withheld by the default lane', async () => {
+    const def: DataViewDefinition = {
+      ...definition([TIER, STAGE]),
+      views: [
+        {
+          id: 'all',
+          title: 'All',
+          config: recordConfig({ layout: 'table', kanban: { lane: 'tier' } }),
+        },
+      ],
+    };
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: memorySource([]) }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    const patches: Partial<RecordViewConfig>[] = [];
+    switchLayout(runtime, 'kanban', patch => patches.push(patch));
+    expect(patches[0]?.kanban?.lane).toBe('stage');
+    engine.dispose();
   });
 });

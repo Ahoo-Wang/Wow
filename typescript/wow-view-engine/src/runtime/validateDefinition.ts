@@ -17,6 +17,7 @@ import {
   SYSTEM_INSTANCE_ID_SEPARATOR,
   TEMPORAL_FIELD_KIND_IDS,
   isFieldlessKind,
+  isWithheldField,
   type AnalysisCapability,
   type DataViewDefinition,
   type FieldDefinition,
@@ -214,13 +215,30 @@ function validateRecordCapability(definition: DataViewDefinition): Issue[] {
     );
   // A kanban is laid out by an enum's options (D83); with no such field it
   // has no lane to draw, and no default config to build.
+  // A field withheld from the assistant is no lane: where every field the
+  // kanban could be laid out by is one, the kanban is not to be had, which
+  // stops the definition only where its first layout, its default, is it.
   if (
     capability.layouts.includes('kanban') &&
     laneFields(definition).length === 0
-  )
-    issues.push(
-      issue('definition.record.kanban-no-lane', ['record', 'layouts']),
+  ) {
+    const withheld = definition.fields.filter(
+      field =>
+        field.kind === 'enum' &&
+        (field.options?.length ?? 0) > 0 &&
+        isWithheldField(field),
     );
+    issues.push(
+      withheld.length === 0
+        ? issue('definition.record.kanban-no-lane', ['record', 'layouts'])
+        : issue(
+            'definition.record.kanban-lane-withheld',
+            ['record', 'layouts'],
+            { fields: withheld.map(field => field.name).join(', ') },
+            capability.layouts[0] === 'kanban' ? 'error' : 'warning',
+          ),
+    );
+  }
   const rowKey = definition.fields.find(
     field => field.name === capability.rowKey,
   );

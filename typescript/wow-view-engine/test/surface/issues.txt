@@ -1,4 +1,4 @@
-# Issue codes — 537.
+# Issue codes — 538.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -314,6 +314,7 @@ definition.fieldGroup.field-unknown
 definition.fieldGroup.invalid
 definition.id.separator
 definition.option.undescribed
+definition.record.kanban-lane-withheld
 definition.record.kanban-no-lane
 definition.record.layouts-empty
 definition.record.max-sort-fields-invalid

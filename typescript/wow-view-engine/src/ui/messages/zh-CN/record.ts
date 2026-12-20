@@ -227,7 +227,7 @@ export const recordZhCN = {
   'record.kanban.invalid': '看板视图的设置读不出来。',
   'record.kanban.missing': '看板视图还没有分栏字段。',
   'record.kanban.lane-sensitive':
-    '「{field}」是敏感字段：它的值不给助手看，而看板的分栏会显示它。',
+    '「{field}」是敏感字段，它的值被遮掩；按它分栏的看板会显示每条记录的值。',
   'record.kanban.lane-not-enum': '「{field}」没有选项，不能用来分栏。',
   'record.kanban.too-many-lanes':
     '看板视图显示了 {count} 栏，最多 {max} 栏，请收起几栏。',

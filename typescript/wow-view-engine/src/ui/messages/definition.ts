@@ -82,6 +82,8 @@ export const definitionMessages = {
   'definition.field.name-invalid': '{field} is not a usable field name.',
   'definition.id.separator': 'A definition id cannot contain {separator}.',
   'definition.record.layouts-empty': 'The record capability offers no layout.',
+  'definition.record.kanban-lane-withheld':
+    "Every field the kanban could be laid out by is sensitive ({fields}); a board would show each record's masked value, so no kanban is offered.",
   'definition.record.kanban-no-lane':
     'The kanban layout needs an enum field with options to lay lanes out by.',
   'definition.record.max-window-invalid':
