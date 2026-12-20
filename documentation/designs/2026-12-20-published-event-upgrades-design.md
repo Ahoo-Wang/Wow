@@ -1,6 +1,6 @@
 # 类型化消费者读发布事件的旧 revision
 
-日期：2026-12-20。基线：`origin/main` `01f32015aa`（`10.0.0-rc.32` 之后）。状态：草案，待用户批准；批准前不写代码。决定：[D634](decisions.md)（改 D621 ①）。议题：#7644，承 #7604。上位文档：[01 领域编程模型](01-programming-model.md) §8、[04 订阅与等待](04-subscriptions.md)、[08 数据协议](08-data-protocols.md)。
+日期：2026-12-20。基线：`origin/main` `01f32015aa`（`10.0.0-rc.32` 之后）。状态：已采纳（用户 2026-12-20 批准，含 §9 的四点），待实施。决定：[D635](decisions.md)（改 D621 ①）。议题：#7644，承 #7604。上位文档：[01 领域编程模型](01-programming-model.md) §8、[04 订阅与等待](04-subscriptions.md)、[08 数据协议](08-data-protocols.md)。
 
 范围：另一个上下文的类型化处理函数（`E` 或 `StateTypedEvent<S, E>`）读发布流里低于其契约 revision 的事件。不在范围内：高于契约的 revision（§4.3）、记录所带状态的旧形状（§7）、由 Manifest 生成的消费者（§6.3）。
 
@@ -60,7 +60,7 @@ data class OrderShipped(val orderId: String, val carrier: String) {
 
 消费者那里的输入是**发布出去的**正文，不是存储的正文，两者有三点不同。文档把它们写成规则：
 
-- **脱敏后的值**：`@Sensitive` 的值已是掩码，只写（write-only）属性已被删去。升级函数不得依赖这些值，也不得在它们缺失时抛出。它若从敏感值推导新字段，生产者先升级后脱敏、消费者先脱敏后升级，结果会不同。
+- **脱敏后的值**：`@Sensitive` 的值已是掩码，只写（write-only）属性已被删去。升级函数不得依赖这些值，也不得在它们缺失时抛出。它若从敏感值推导新字段，生产者先升级后脱敏、消费者先脱敏后升级，结果会不同。测试 DSL 为此给生产者一项检查：对一条旧记录，先脱敏再升级，须与先升级再脱敏得到同一正文（§8 的第二个 PR）。
 - **公开**：函数成为 api 的公共表面。改它的含义，就改了消费者对旧记录的读法，直到消费者换 jar 才生效。
 - **纯函数**：与今天相同。抛出则该聚合在该订阅停放，原因里写事件名、起始 revision 与函数所在的类，不写值。
 
@@ -141,7 +141,7 @@ ProcessorBinding.project<Any>(…) { … }
 | 变化 | 今天 | 之后 |
 | --- | --- | --- |
 | revision 1 → 2，`1→2` 随行 | 通过 | 通过 |
-| revision 1 → 2，`1→2` 留在领域模块 | 通过 | 拒绝，指明把哪个函数移到哪个伴生对象 |
+| revision 1 → 2，`1→2` 留在领域模块 | 通过 | 拒绝，指明把哪个函数移到哪个事件的伴生对象 |
 | revision 2（下限 2）→ 3，`2→3` 随行 | 通过 | 通过，下限仍是 2 |
 | revision 不变，随行函数被删或移回领域模块 | 通过 | 拒绝：先前能读的历史不再可读 |
 | 事件与基线相同 | 通过 | 通过，无论有没有随行函数 |
@@ -167,7 +167,7 @@ revision 2 alone.
 
 - **声明式升级**：把改名、默认值、移动等步骤写成数据放进契约，由任何语言执行，使由 Manifest 生成的消费者也能读旧 revision。它改变契约所含的内容，需要自己的决定。
 - **状态的旧形状**：记录所带的状态按发布时的形状解码，升级链只管事件。处理函数不读 `state` 就不受影响（状态在首次读取时才解码）；读了而形状不合，仍如今天停放。
-- **消费者测试 DSL 里的旧 revision 记录**：函数由生产者的 `givenRecords` 测试覆盖，消费者一侧暂无入口。
+- **消费者测试 DSL 里的旧 revision 记录**：函数由生产者的测试覆盖（`givenRecords` 与 §3.2 的脱敏检查），消费者一侧暂无入口。
 - **未密封的事件父类型**的链绑定。
 
 ## 8. 拆分与次序
@@ -177,14 +177,14 @@ revision 2 alone.
 | PR | 内容 | 失败在前的测试 |
 | --- | --- | --- |
 | 1. 编译器：事件类自带的升级函数 | 领域模块绑定类路径上事件类的随行 `@Upgrade`；§3.1 的错误；`@Upgrade`、`@Revision` 的文档；移动 `ViewUpgrades` | 事件在依赖里、升级在其伴生对象里的模块今天编译失败（“has no @Upgrade”） |
-| 2. 消费者：绑定与执行 | `ProcessorBinding.upgrading`、生成代码、`PeerEvents`、停放原因；`published-streams`、`event-evolution`、`upgrades`、`troubleshooting` 中英文页与技能文档 | 矩阵 `revision`、`rename-and-revision`、`sensitive-added` 三行在 `consumer-first`、`rolling-consumer-n1`、`from-beginning` 三列由 `PARKS_FOR_GOOD` 变为 `DELIVERED`；另有重试与两个订阅读同一条记录、提交内两种 revision、部分链、升级函数抛出 |
+| 2. 消费者：绑定与执行 | `ProcessorBinding.upgrading`、生成代码、`PeerEvents`、停放原因；测试 DSL 中生产者一侧的检查：随行升级对旧记录的发布形式（脱敏、删去只写属性）所得，等于对升级后的存储形式脱敏；升级页的“把已有的升级移到事件的伴生对象”一节；`published-streams`、`event-evolution`、`upgrades`、`troubleshooting` 中英文页与技能文档 | 矩阵 `revision`、`rename-and-revision`、`sensitive-added` 三行在 `consumer-first`、`rolling-consumer-n1`、`from-beginning` 三列由 `PARKS_FOR_GOOD` 变为 `DELIVERED`；另有重试与两个订阅读同一条记录、提交内两种 revision、部分链、升级函数抛出 |
 | 3. 门禁 | 下限资源、基线键、§6.2 的规则、§6.3 的报告；`manifest` 中英文页 | §6.2 的表，第二、四行在 `main` 上通过 |
 
 次序的理由：2 需要 1 的读法；3 在 2 之前会要求生产者做一件尚无效果的事。#7644 由第三个 PR 关闭。
 
 待第一个 PR 的首个提交证实的假设：KSP 能从类路径的类读出伴生对象函数上 `@Upgrade` 的两个参数。编译器今天已从类路径的类读 `@Revision` 与 `@Name`，也已列出伴生对象的声明；若函数注解读不出，退路是由 api 模块声明函数的清单，届时先改本文再写代码。
 
-## 9. 需要批准的几点
+## 9. 已批准的几点
 
 1. 随行升级函数的家是事件类的伴生对象（或 Java 静态方法），不是 api 模块里的任意顶层函数。
 2. 取整个流的处理函数维持得到 `PublishedEvent`。

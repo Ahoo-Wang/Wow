@@ -464,7 +464,7 @@
   }, {
     "name" : "wow.clickhouse.query.settings",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "description" : "Server settings every dataset query runs under, such as max_memory_usage; the execution time comes from each query's budget (wow.query.budgets.http.timeout), not from here.",
+    "description" : "Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout).",
     "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider"
   }, {
     "name" : "wow.clickhouse.sink.batch-size",
