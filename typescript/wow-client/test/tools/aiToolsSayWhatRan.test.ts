@@ -22,11 +22,8 @@ import {
   type ToolJsonObject,
 } from '../../src/dsl.js';
 import { createWowClientTools } from '../../src/tools/index.js';
-import {
-  isSensitiveKey,
-  REDACTED_VALUE,
-  redactToolValue,
-} from '../../src/tools/redact.js';
+import { isSensitiveKey } from '../../src/tools/sensitiveKey.js';
+import { REDACTED_VALUE, redactToolValue } from '../../src/tools/redact.js';
 import { runWowToolWithApproval } from '../../src/tools.js';
 import type { WowTool } from '../../src/dsl/toolContract.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';

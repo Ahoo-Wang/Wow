@@ -12,6 +12,7 @@
  */
 
 import type { ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
+import { isSensitiveKey } from './sensitiveKey.js';
 
 /** Maximum recursion depth permitted during sensitive value redaction. */
 export const MAX_REDACT_DEPTH = 24;
@@ -21,31 +22,6 @@ const PROTOTYPE_POLLUTION_KEYS = new Set([
   'constructor',
   'prototype',
 ]);
-
-const SENSITIVE_WORDS = new Set([
-  'password',
-  'passwords',
-  'passwd',
-  'pwd',
-  'passphrase',
-  'passcode',
-  'secret',
-  'secrets',
-  'secretvalue',
-  'accesssecret',
-  'clientsecret',
-  'apikey',
-  'privatekey',
-  'token',
-  'tokens',
-  'accesstoken',
-  'refreshtoken',
-  'credential',
-  'credentials',
-  'authorization',
-]);
-
-const SENSITIVE_WORD_PAIRS = new Set(['api:key', 'private:key']);
 
 /** Placeholder returned in place of redacted sensitive cell values. */
 export const REDACTED_VALUE = '[REDACTED]';
@@ -82,30 +58,12 @@ export function splitPathSegments(path: string): string[] {
   return segments;
 }
 
-function splitIdentifierWords(segment: string): string[] {
-  return segment
-    .replace(/([a-z])([A-Z0-9])/g, '$1 $2')
-    .replace(/([0-9])([a-zA-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-}
-
-/** Returns `true` when one normalized path segment matches secret/credential naming heuristics. */
+/**
+ * Returns `true` when one normalized path segment names a credential, by the
+ * rule wow-client's tools withhold by (`isSensitiveKey`).
+ */
 export function isSensitiveSegmentName(segment: string): boolean {
-  const words = splitIdentifierWords(segment);
-  for (let i = 0; i < words.length; i += 1) {
-    const word = words[i];
-    if (SENSITIVE_WORDS.has(word)) return true;
-    if (
-      i + 1 < words.length &&
-      SENSITIVE_WORD_PAIRS.has(`${word}:${words[i + 1]}`)
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return isSensitiveKey(segment);
 }
 
 /** Compiles raw dot/bracket path strings into normalized segment arrays. */

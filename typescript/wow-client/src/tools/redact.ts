@@ -14,6 +14,7 @@
 import type { ToolJsonObject, ToolJsonValue } from '../dsl/toolContract.js';
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
 import { SensitivityLevel } from '../dsl/fieldDescriptor.js';
+import { isSensitiveKey } from './sensitiveKey.js';
 import { setOwnKey } from './ownKeys.js';
 
 /** Replacement marker written in place of redacted sensitive values. */
@@ -29,82 +30,6 @@ export const FORBIDDEN_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
   'targetScope',
   'space',
 ]);
-
-/** What a credential's key holds somewhere, in any case. */
-const CREDENTIAL_TEXT =
-  /confidential|password|passwd|passphrase|passcode|pwd|secret|token|credential|authorization/;
-
-/** A credential named by two words, joined or run together in any way. */
-const CREDENTIAL_PAIR = /(?:api|private)[-_. ]?key/i;
-
-/** English words that hold one of those and name no credential. */
-const ORDINARY_WORDS =
-  /secretar(?:y|ies|ial)|confidentialit(?:y|ies)|tokeni[sz](?:e|ed|er|ers|ation)/g;
-
-/** Words after `token` that make a key a count of tokens, not one. */
-const COUNTING_AFTER: ReadonlySet<string> = new Set([
-  'budget',
-  'count',
-  'counts',
-  'limit',
-  'limits',
-  'remaining',
-  'size',
-  'total',
-  'usage',
-  'used',
-]);
-
-/** Words before `tokens` that make a key a count of tokens, not a list. */
-const COUNTING_BEFORE: ReadonlySet<string> = new Set([
-  'cached',
-  'completion',
-  'input',
-  'max',
-  'min',
-  'output',
-  'prompt',
-  'reasoning',
-  'remaining',
-  'total',
-  'used',
-]);
-
-/** A key's words: split on camel case, digits, `_`, `-`, `.` and spaces. */
-function wordsOf(key: string): string[] {
-  return key
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .split(/[^A-Za-z]+/)
-    .filter(word => word !== '')
-    .map(word => word.toLowerCase());
-}
-
-/**
- * Whether a property name names a credential. A key holding confidential,
- * password, passwd, passphrase, passcode, pwd, secret, token, credential,
- * authorization, api key or private key anywhere does (`accesstoken`,
- * `clientSecrets`, `dbpassword`, `apiKeys`), save where that text is only
- * part of an ordinary word (`secretary`, `confidentiality`, `tokenizer`) or
- * a count of tokens: `token` before a counting word (`tokenCount`), or
- * `tokens` after or before one (`inputTokens`, `max_tokens`). A credential
- * is never returned by its name being taken for an ordinary word (#9879).
- */
-export function isSensitiveKey(key: string): boolean {
-  if (CREDENTIAL_PAIR.test(key)) return true;
-  const words = wordsOf(key);
-  return words.some((word, at) => {
-    const rest = word.replace(ORDINARY_WORDS, ' ');
-    if (!CREDENTIAL_TEXT.test(rest)) return false;
-    const before = words[at - 1] ?? '';
-    const after = words[at + 1] ?? '';
-    if (rest === 'token' && COUNTING_AFTER.has(after)) return false;
-    return !(
-      rest === 'tokens' &&
-      (COUNTING_BEFORE.has(before) || COUNTING_AFTER.has(after))
-    );
-  });
-}
 
 /**
  * Scans `args` for forbidden LLM override keys (`headers`, `targetTenant`,
@@ -144,30 +69,84 @@ export function confidentialPathsOf(
   return paths;
 }
 
+/** The members an entry says its name under, beside its `value`. */
+const NAME_MEMBERS = ['name', 'key', 'field'] as const;
+
+/** Whether `name` is a name, not prose, and names a credential. */
+function namesCredential(name: ToolJsonValue | undefined): boolean {
+  return typeof name === 'string' && !/\s/.test(name) && isSensitiveKey(name);
+}
+
+/** Whether `value` is a map written as a list of `[key, value]`. */
+function isEntryList(value: readonly ToolJsonValue[]): boolean {
+  return (
+    value.length > 0 &&
+    value.every(
+      item =>
+        Array.isArray(item) && item.length === 2 && typeof item[0] === 'string',
+    )
+  );
+}
+
+/**
+ * Whether `text` is JSON that holds something to redact. Such a string is
+ * withheld whole: written back, its numbers could read other than they did.
+ */
+function holdsWithheldJson(
+  text: string,
+  confidentialPaths: ReadonlySet<string> | undefined,
+  currentPath: string,
+): boolean {
+  if (!/^\s*[[{]/.test(text)) return false;
+  try {
+    const parsed = JSON.parse(text) as ToolJsonValue;
+    const redacted = redactToolValue(parsed, confidentialPaths, currentPath);
+    return JSON.stringify(redacted) !== JSON.stringify(parsed);
+  } catch {
+    // Not JSON: text, shown as it is.
+    return false;
+  }
+}
+
 /**
  * Recursively redacts sensitive keys and descriptor-declared confidential field
- * paths from `value`.
+ * paths from `value`: an object's members, the `value` of an entry whose
+ * `name`, `key` or `field` is sensitive, the pairs of a map written as a list,
+ * and a string holding JSON with any of them.
  */
 export function redactToolValue(
   value: ToolJsonValue,
   confidentialPaths?: ReadonlySet<string>,
   currentPath = '',
 ): ToolJsonValue {
+  if (typeof value === 'string')
+    return holdsWithheldJson(value, confidentialPaths, currentPath)
+      ? REDACTED_VALUE
+      : value;
   if (value === null || typeof value !== 'object') {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(item =>
-      redactToolValue(item, confidentialPaths, currentPath),
+    const entries = isEntryList(value);
+    return value.map((item: ToolJsonValue) =>
+      entries &&
+      Array.isArray(item) &&
+      item[1] !== null &&
+      namesCredential(item[0])
+        ? [item[0], REDACTED_VALUE]
+        : redactToolValue(item, confidentialPaths, currentPath),
     );
   }
   const obj = value as ToolJsonObject;
+  const namesOne = NAME_MEMBERS.some(member => namesCredential(obj[member]));
   const result: Record<string, ToolJsonValue> = {};
   for (const [key, entry] of Object.entries(obj)) {
     const childPath = currentPath === '' ? key : `${currentPath}.${key}`;
     if (
       entry !== null &&
-      (isSensitiveKey(key) || confidentialPaths?.has(childPath) === true)
+      (isSensitiveKey(key) ||
+        (namesOne && key === 'value') ||
+        confidentialPaths?.has(childPath) === true)
     ) {
       setOwnKey(result, key, REDACTED_VALUE);
     } else {

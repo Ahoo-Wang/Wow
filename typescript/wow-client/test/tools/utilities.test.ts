@@ -31,10 +31,10 @@ import {
   validateProjection,
   validateSortList,
 } from '../../src/tools/descriptorValidation.js';
+import { isSensitiveKey } from '../../src/tools/sensitiveKey.js';
 import {
   confidentialPathsOf,
   findForbiddenOverrideKeys,
-  isSensitiveKey,
   REDACTED_VALUE,
   redactToolValue,
 } from '../../src/tools/redact.js';

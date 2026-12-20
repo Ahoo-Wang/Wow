@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -268,6 +274,41 @@ async function bundleAndVerifyConsumerApp(
     rmSync(scratch, { recursive: true, force: true });
   }
 }
+
+describe('the names the registry withholds by', () => {
+  it('are wow-client’s: the rule is the same file', () => {
+    const rule = (path: string) =>
+      readFileSync(resolve(PACKAGE_ROOT, path), 'utf8');
+    expect(rule('src/tool-registry/sensitiveKey.ts')).toBe(
+      rule('../wow-client/src/tools/sensitiveKey.ts'),
+    );
+  });
+
+  it.each([
+    'apiKeys',
+    'privateKeys',
+    'passphrases',
+    'doorPasscodes',
+    'passWord',
+    'dbpassword',
+    'clientsecrets',
+    'accesstokens',
+    'proxyauthorization',
+    'confidentialNote',
+    'connection.apiKeys',
+  ])('withholds %s, as wow-client’s tools do', name => {
+    expect(isSensitiveFieldName(name)).toBe(true);
+    const key = name.slice(name.lastIndexOf('.') + 1);
+    expect(redactSensitiveValues({ [key]: 'x' })).not.toEqual({ [key]: 'x' });
+  });
+
+  it.each(['secretary', 'maxTokens', 'tokenCount', 'customerName'])(
+    'shows %s',
+    name => {
+      expect(isSensitiveFieldName(name)).toBe(false);
+    },
+  );
+});
 
 describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
   it('shares exact singleton references with /react and /tools for every runtime export', () => {
