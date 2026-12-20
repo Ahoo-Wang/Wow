@@ -67,7 +67,7 @@ class QueryDatasetScope @InternalWowApi constructor(
      * callers read it; not the platform tenant ([Caller.PLATFORM_TENANT]).
      */
     val tenantless: Boolean = false,
-    /** The aggregate whose access policy decides the rows a caller reads; null for none. */
+    /** The aggregate whose access policy decides the rows a caller reads, beside the [accessSources]'; null for none. */
     val access: QueryDatasetAccess? = null,
     /** Governed aggregate sources participating in a compiled wide-table dataset; empty for none. */
     val accessSources: List<QueryDatasetAccessSource> = emptyList(),

@@ -39,6 +39,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
@@ -544,6 +545,28 @@ class DatasetSpec {
                 serving().assert().isNull()
             }
         }
+    }
+
+    @Test
+    fun `a published dataset whose analyst's source an untrusted row says a policy governs should stop serving`() = spec {
+        drafted()
+        givenCommands(PublishDataset)
+        val refusal = "The wow_catalog row of intruder says the access policy of shop.region decides the rows."
+        catalog[REGIONS_ID] = DatasetFixtures.analyst(
+            "regions",
+            DatasetFixtures.REGIONS.columns,
+            sensitivity = DatasetFixtures.REGIONS.sensitivity,
+            tenantless = true,
+        ).apply { onSourcing(WowEnrichmentRefused(listOf(refusal))) }
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetNeedsRevision::class)
+            expectState {
+                problems.single().assert().contains(refusal)
+                serving().assert().isNull()
+            }
+        }
+        catalog[REGIONS_ID] = DatasetFixtures.REGIONS
+        whenCommand(RecompileDataset) { expectEvents(DatasetRevisionCleared(1)) }
     }
 
     @Test

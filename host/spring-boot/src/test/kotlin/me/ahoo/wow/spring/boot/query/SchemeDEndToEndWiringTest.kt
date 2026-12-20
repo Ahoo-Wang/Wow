@@ -596,7 +596,7 @@ class SchemeDEndToEndWiringTest {
 /**
  * [adapter]'s facts, declaring that the storage reads a dataset's governed sources per alias, as ClickHouse and
  * PostgreSQL do: these tests' stand-in backend captures the restrictions a store would run, where the in-memory
- * storage, which runs none of them, declares no dataset access for such a dataset (#9819).
+ * storage, which runs none of them, declares that it reads no governed source (#9819).
  */
 @OptIn(InternalWowApi::class)
 internal fun readingGovernedSources(adapter: QueryStorageAdapter): QueryStorageAdapter = object : QueryStorageAdapter {
