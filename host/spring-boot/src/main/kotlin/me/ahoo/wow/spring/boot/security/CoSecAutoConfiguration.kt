@@ -121,11 +121,14 @@ class CoSecAutoConfiguration {
     )
 
     /**
-     * Preserves an incoming `CoSec-Identity` header in [me.ahoo.wow.client.ForwardedHeaders] while CoSec is active so
-     * Layer 2 `AccessResolveClient` calls forward full end-user identity credentials to owning services.
+     * Behind a CoSec gateway (`cosec.pipeline.mode=gateway`), keeps the `CoSec-Identity` of a request in
+     * [me.ahoo.wow.client.ForwardedHeaders], so `AccessResolveClient` calls carry the identity the gateway verified to
+     * the owning services. Where CoSec decides the requests itself (`enforce`, its default), no gateway writes the
+     * header, and the service forwards none: whoever a request is of is what its credential says.
      */
     @Bean
     @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(COSEC_PIPELINE_MODE, havingValue = "gateway")
     @InternalWowApi
     fun wowCoSecIdentityForwardedFilter(): WebFilter = ForwardedHeadersFilter(listOf(CoSecIdentity.HEADER))
 

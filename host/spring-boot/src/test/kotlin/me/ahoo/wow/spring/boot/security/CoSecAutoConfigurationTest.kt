@@ -45,6 +45,7 @@ import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.SpringApplication
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration
@@ -54,6 +55,7 @@ import org.springframework.boot.test.context.assertj.AssertableApplicationContex
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 @ExtendWith(OutputCaptureExtension::class)
@@ -122,6 +124,28 @@ class CoSecAutoConfigurationTest {
         runner.withPropertyValues("wow.cosec.cross-scope.roles=admin", "cosec.enabled=false").run { context ->
             context.getBeansOfType(PlatformRoles::class.java).assert().isEmpty()
         }
+    }
+
+    /** A request's `CoSec-Identity` goes to a peer only where a gateway wrote it; where CoSec decides here, a client did. */
+    @Test
+    fun `the identity header is forwarded to peers behind a gateway alone`() {
+        val filter = "wowCoSecIdentityForwardedFilter"
+        runner.withPropertyValues("cosec.pipeline.mode=gateway").run { context ->
+            context.containsBean(filter).assert().isTrue()
+        }
+        listOf("cosec.enabled=true", "cosec.pipeline.mode=enforce").forEach { mode ->
+            runner.withPropertyValues(mode).run { context ->
+                context.containsBean(filter).assert().describedAs(mode).isFalse()
+            }
+        }
+        runner.withPropertyValues("cosec.pipeline.mode=gateway", "cosec.enabled=false").run { context ->
+            context.containsBean(filter).assert().isFalse()
+        }
+        // The mode as wow.cosec.mode names it.
+        runner.withInitializer { context ->
+            TestPropertyValues.of("wow.cosec.mode=gateway").applyTo(context)
+            CoSecModeEnvironmentPostProcessor().postProcessEnvironment(context.environment, SpringApplication())
+        }.run { context -> context.containsBean(filter).assert().isTrue() }
     }
 
     @Test
