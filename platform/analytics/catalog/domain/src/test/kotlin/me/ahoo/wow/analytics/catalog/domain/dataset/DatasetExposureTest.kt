@@ -18,6 +18,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
@@ -45,6 +46,7 @@ class DatasetExposureTest {
         Row("a new approval", published, published.copy(approvals = listOf("It computes.")), true),
         Row("an approval gone", published.copy(approvals = listOf("It computes.")), published, false),
         Row("another scope", published, published.copy(scope = DatasetScope(tenant = "other")), true),
+        Row("a source governed since", published, published.copy(accessSources = listOf(GOVERNED)), true),
         sensitivity("marked since", null, DatasetSensitivity(DISPLAY), true),
         sensitivity("marked without a level", null, DatasetSensitivity(), false),
         sensitivity("a higher level", DatasetSensitivity(DISPLAY), DatasetSensitivity(CONFIDENTIAL), true),
@@ -63,4 +65,8 @@ class DatasetExposureTest {
                     .isEqualTo(row.exposes)
             }
         }
+
+    private companion object {
+        val GOVERNED = PublishedDatasetAccessSource(alias = "m", context = "shop", aggregate = "member")
+    }
 }
