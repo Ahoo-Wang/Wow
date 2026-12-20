@@ -104,13 +104,28 @@ jobs:
           persist-credentials: false
       - name: Check the shards of the check and integration matrices
         run: node .github/scripts/integration-shards.mjs
+      # A pull request is scoped by the rules its base commit has, beside its
+      # own: its own turn jobs on, and only the base's turn one off. Rules it
+      # narrows narrow the runs after its merge. The base's copy reads the pull
+      # request's modules and shards, so a change of how they are written goes
+      # in after a pull request that teaches ci-scope.mjs to read it.
+      - name: Take the rules of the base commit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git worktree add --quiet --detach "$RUNNER_TEMP/base" "$BASE_SHA"
       - id: scope
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           EVENT_NAME: ${{ github.event_name }}
           FORCE_FULL_SHARDS: ${{ vars.WOW_GCP_FULL_SHARDS }}
-        run: node .github/scripts/ci-scope.mjs
+          RULES: ${{ github.event_name == 'pull_request' && format('{0}/base', runner.temp) || github.workspace }}
+          HEAD_ROOT: ${{ github.event_name == 'pull_request' && github.workspace || '' }}
+        # No output would skip every job, and ci-gate pass.
+        run: |
+          node "$RULES/.github/scripts/ci-scope.mjs"
+          grep -q '^jvm=' "$GITHUB_OUTPUT"
       - name: Select runners for this event
         id: runner
         env:
@@ -497,6 +512,35 @@ jobs:
         if: failure() && hashFiles('gradlew') != ''
         run: .github/scripts/gradle-forget-missing.sh
 
+  # Every run, whatever its scope: the tests of the CI scripts. They hold more
+  # than the scripts: that no pull request's job has a secret or a write token,
+  # that no `pull_request_target` job writes a title into a shell, the labels
+  # and release notes, the self-hosted runners' dispatcher, the recorded
+  # benchmark noise. They read files all over the repository, so no list of
+  # paths says when they are needed; they take about a minute, with Node and
+  # the runner's own git, bash, Python and Java, and install no package.
+  ci-scripts:
+    name: CI scripts
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.24.0
+      # One of them runs the Gradle wrapper, whose distribution the cache holds.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Test the CI scripts and what they hold
+        run: npm run --silent test:ci-scripts
+
   # Every pull request: tracked files follow the canonical locations of the
   # documentation governance page, the documentation's code samples equal the
   # sources they show and import only published names, the English and Chinese
@@ -542,8 +586,6 @@ jobs:
         with:
           node-version: 24.24.0
           cache: pnpm
-      - name: Check CI scripts
-        run: pnpm test:ci-scripts
       # Build output under typescript/ must never be tracked.
       - name: Reject tracked build output
         run: |
@@ -2143,6 +2185,7 @@ jobs:
         check,
         architecture,
         integration,
+        ci-scripts,
         docs-layout,
         quality,
         unit,
