@@ -157,6 +157,7 @@ export function TimeCharts({
       option={option}
       onClick={onClick}
       chunk="time"
+      notes={notes}
       legend={
         notes.length > 0 || at === undefined || key === undefined
           ? chartNotes(notes, `${data.type}-notes`, key)

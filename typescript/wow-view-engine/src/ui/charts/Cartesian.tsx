@@ -295,6 +295,7 @@ export function Cartesian({
       onBrush={onBrush || undefined}
       zoomFor={zoomFor ?? data}
       legendEntries={listed ? legend : undefined}
+      notes={notes}
       legend={
         at && {
           at,

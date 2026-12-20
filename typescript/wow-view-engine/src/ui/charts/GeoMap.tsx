@@ -140,6 +140,7 @@ export function GeoMap({
       option={option}
       onClick={onClick}
       chunk="geo"
+      notes={notes}
       legend={chartNotes(notes, 'map-notes')}
       data={{
         'data-chart': 'map',

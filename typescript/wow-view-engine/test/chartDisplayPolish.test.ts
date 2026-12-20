@@ -504,6 +504,27 @@ describe('a chart as a picture (Q58)', () => {
     expect(all.height).toBeGreaterThan(one.height);
   });
 
+  it('draws the chart’s notes under the range, a long one wrapped whole (#9937)', () => {
+    const note = 'A note that runs on '.repeat(12).trim();
+    const plain = headElements({ title: 'T', range: 'R' }, [], THEME, 640);
+    const noted = headElements({ title: 'T', range: 'R' }, [], THEME, 640, [
+      note,
+      'Shares of the groups shown',
+    ]);
+    const texts = noted.elements
+      .map(element => (element as { style?: { text?: string } }).style?.text)
+      .filter((text): text is string => text !== undefined);
+    expect(texts).toContain('Shares of the groups shown');
+    // Every word of the long note is drawn, over more than one line.
+    const lines = texts.slice(
+      texts.indexOf('R') + 1,
+      texts.indexOf('Shares of the groups shown'),
+    );
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join(' ')).toBe(note);
+    expect(noted.height).toBeGreaterThan(plain.height + 40);
+  });
+
   it('parses whatever quotes the page’s font stack is written in', () => {
     const theme = pictureTheme({
       ...THEME,
