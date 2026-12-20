@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
 import java.time.LocalTime
 
 /** A code a state holds, which its class checks: the probe's sample text is none, so the probe builds no state of it. */
@@ -103,6 +105,31 @@ class UpBridged(val code: UpCode, count: Int = 0) {
     }
 }
 
+/** A count a getter of its name writes and the builder reads back by another, in a state the probe cannot build. */
+@JsonDeserialize(builder = UpBuiltCount.Builder::class)
+class UpBuiltCount(val code: UpCode) {
+    @Transient
+    var count: Int = 0
+        private set
+    val total: Int get() = count
+
+    fun inc() {
+        count++
+    }
+
+    @JsonPOJOBuilder
+    class Builder {
+        private lateinit var code: UpCode
+        private var total = 0
+
+        fun withCode(value: UpCode): Builder = apply { code = value }
+
+        fun withTotal(value: Int): Builder = apply { total = value }
+
+        fun build(): UpBuiltCount = UpBuiltCount(code).also { it.count = total }
+    }
+}
+
 /** A code a creator stores normalized (#9841): a snapshot reads back what the creator makes of what it holds. */
 class UpNormalized(code: String = "abc") {
     private var normalized: String = code.uppercase()
@@ -163,12 +190,11 @@ class UnprobedStateMembersTest {
     }
 
     @Test
-    fun `a member a getter writes under its name and nothing reads back is a known miss where the build cannot probe`() {
-        // Lost, as a round trip would show; no property of Jackson's owns the field, but one is written under its name.
-        val state = JavaTransientCount(UpCode("ABC")).apply { inc() }
-        snapshotOf(state).count.assert().isEqualTo(0)
+    fun `a transient field a builder may set, in a state the probe cannot build, is accepted`() {
+        val state = UpBuiltCount(UpCode("ABC")).apply { inc() }
+        snapshotOf(state).count.assert().isEqualTo(state.count)
 
-        UnheldStateMembers.problems("s", JavaTransientCount::class.java, WrittenModels()).assert().isEmpty()
+        UnheldStateMembers.problems("s", UpBuiltCount::class.java, WrittenModels()).assert().isEmpty()
     }
 
     @Test
@@ -218,6 +244,10 @@ class UnprobedStateMembersTest {
             Row(UpTicket::class.java, "phase", "UNPROBED") {
                 val state = UpTicket(UpCode("ABC")).apply { pay(1) }
                 state.phase() to snapshotOf(state).phase()
+            },
+            Row(JavaTransientCount::class.java, "count", "UNREAD") {
+                val state = JavaTransientCount(UpCode("ABC")).apply { inc() }
+                state.count to snapshotOf(state).count
             },
         )
     }

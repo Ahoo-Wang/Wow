@@ -215,6 +215,10 @@ class UnreadEventMemberSitesTest {
             Row(UsUnbuiltNoted(UpCode("ABC")).apply { note = "kept" }, "note", "UNREAD") {
                 (it as UsUnbuiltNoted).note
             },
+            // #10027's shape, held by an event.
+            Row(JavaTransientCount(UpCode("ABC")).apply { inc() }, "count", "UNREAD") {
+                (it as JavaTransientCount).count
+            },
         )
     }
 }

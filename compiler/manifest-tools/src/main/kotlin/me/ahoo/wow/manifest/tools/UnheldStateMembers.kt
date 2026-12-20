@@ -21,6 +21,7 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
+import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
@@ -285,6 +286,7 @@ internal object UnheldStateMembers {
                 explicitlyIgnored,
                 member.transientField,
                 isReadOnlyMarked(reading, writes, reads, names, member.accessors),
+                writtenFromTransient = isTransient(member) && !isReadByBuilder(reading, reads),
                 unreached = isUnreached(reading, writes, reads, member, definitionNames),
             )
         }
@@ -315,12 +317,13 @@ internal object UnheldStateMembers {
         explicitlyIgnored: Boolean,
         transientField: Boolean,
         readOnlyMarked: Boolean,
+        writtenFromTransient: Boolean,
         unreached: Boolean,
     ): Why? = when {
         hasBridge -> null
         ignoredType -> Why.IGNORED_TYPE
         excluded -> Why.EXCLUDED
-        isWritten && (readOnlyMarked || explicitlyIgnored) -> Why.UNREAD
+        isWritten && (readOnlyMarked || explicitlyIgnored || writtenFromTransient) -> Why.UNREAD
         !isWritten && explicitlyIgnored -> Why.IGNORED
         transientField -> Why.TRANSIENT
         // Nothing Jackson writes or reads reaches it, whatever value the class holds: lost, probed or not. One written
@@ -342,7 +345,15 @@ internal object UnheldStateMembers {
         definitionNames: Set<String>,
     ): Boolean = definitionNames.isEmpty() &&
         (writes.findProperties() + reads.findProperties()).none { it.internalName == member.name } &&
-        attempt { reading.annotationIntrospector.findPOJOBuilder(reading.config, reads.classInfo) } == null
+        !isReadByBuilder(reading, reads)
+
+    /** Whether the class of [reads] is read through a builder, which may set any member. */
+    private fun isReadByBuilder(reading: DeserializationContext, reads: BeanDescription): Boolean =
+        attempt { reading.annotationIntrospector.findPOJOBuilder(reading.config, reads.classInfo) } != null
+
+    /** Whether [member]'s field is transient, which Jackson never reads into, though a getter of its name writes it. */
+    private fun isTransient(member: Assignable): Boolean =
+        member.accessors.any { it is Field && Modifier.isTransient(it.modifiers) }
 
     private fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
         val annotated = reading.config.classIntrospectorInstance()
