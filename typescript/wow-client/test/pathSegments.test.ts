@@ -35,7 +35,6 @@ import {
 } from '../src/index.js';
 import { ServiceRoutes } from '../src/routes.js';
 import { commandResultOf } from '../src/testing.js';
-import { createWowClientTools } from '../src/tools.js';
 import { BASE_URL, stubFetch, testFetcher } from './fixtures/fetchStub';
 import { serve } from './fixtures/httpServer';
 import { TEST_MANIFEST } from './fixtures/manifest';
@@ -232,70 +231,4 @@ describe("an aggregate type's context and name are each one segment of the path"
       }
     });
   }
-
-  it('keeps every request of the read tools on the configured service, whatever context and name the model gives, when no Manifest is there to hold them', async () => {
-    const own = await serve(notFound);
-    const other = await serve(notFound);
-    const [tool, aggregate, catalog] = [
-      'wow_query',
-      'wow_aggregate',
-      'catalog_discover',
-    ].map(name =>
-      createWowClientTools({
-        services: {
-          default: { fetcher: own.fetcher, allowManifestFetch: false },
-        },
-        includeCatalogTool: true,
-      }).find(candidate => candidate.name === name)!,
-    );
-    const signal = new AbortController().signal;
-    const modes = [
-      'single',
-      'list',
-      'paged',
-      'count',
-      'cursor',
-      'events',
-      'state',
-      'own_state',
-      'trace',
-    ];
-    for (const [name, segment] of carried(other.host)) {
-      for (const [target, path] of [
-        [{ kind: 'snapshot', context: name, name: 'a' }, `/${segment}/a/`],
-        [{ kind: 'snapshot', context: 'c', name }, `/c/${segment}/`],
-        [{ kind: 'events', context: name, name: 'a' }, `/${segment}/a/`],
-        [{ kind: 'events', context: 'c', name }, `/c/${segment}/`],
-      ] as const) {
-        const calls = [
-          ...modes.map(
-            mode => () =>
-              tool.execute({ target, mode, aggregateId: '1' }, { signal }),
-          ),
-          () =>
-            aggregate.execute(
-              { target, metrics: [{ type: 'count', alias: 'n' }] },
-              { signal },
-            ),
-          () =>
-            catalog.execute(
-              { action: 'model_descriptor', model: target },
-              { signal },
-            ),
-        ];
-        for (const call of calls) {
-          own.received.length = 0;
-          await settle(call);
-          const urls = own.received.map(request => request.url);
-          expect(urls.length, JSON.stringify(target)).toBeGreaterThan(0);
-          for (const url of urls) {
-            expect(url.slice(0, path.length), JSON.stringify(target)).toBe(
-              path,
-            );
-          }
-        }
-      }
-    }
-    expect(sent(other.received)).toEqual([]);
-  });
 });

@@ -27,18 +27,17 @@ import type {
   RecordData,
   RecordKey,
   RecordViewConfig,
-  ViewInstance,
-  ViewMessages,
+  ViewInstanceSummary,
 } from '../model/index.js';
+import type { RecordActions } from '../runtime/actions.js';
 import type {
   AnalysisViewRuntime,
   DashboardRuntime,
-  RecordActions,
   RecordViewRuntime,
   ViewEngine,
   ViewNavigation,
-  ViewRouter,
 } from '../runtime/index.js';
+import type { ViewRouter } from '../runtime/routes.js';
 import type { RecordActionsController } from './useRecordActions.js';
 
 /** Placement role of a mounted view surface. */
@@ -63,11 +62,9 @@ export interface SurfaceHostContextData {
   /** Active view router, when the host provides one. */
   readonly router?: ViewRouter;
   /** Optional host text wording overrides. */
-  readonly textWords?: ViewMessages;
+  readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Optional provider listing available host datasets. */
-  readonly listDatasets?: () =>
-    | Promise<readonly SurfaceHostDatasetSummary[]>
-    | readonly SurfaceHostDatasetSummary[];
+  readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
 }
 
 /** Result of switching the active view inside a workbench. */
@@ -132,9 +129,9 @@ export interface MountedSurfaceBase {
   /** Engine backing this surface. */
   readonly engine: ViewEngine;
   /** Optional wording overrides for this surface. */
-  readonly textWords?: ViewMessages;
+  readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Lists saved views available on this workbench. */
-  readonly listViews?: () => readonly ViewInstance[];
+  readonly listViews?: () => readonly ViewInstanceSummary[];
   /** Switches this workbench to `targetInstanceId`. */
   readonly switchView?: (
     targetInstanceId: string,
@@ -179,7 +176,7 @@ export interface MountedDashboardSurface extends MountedSurfaceBase {
   /** Optional callback opening a dashboard panel inside a full workbench. */
   readonly openPanelInWorkbench?: (
     panelId: string,
-  ) => Promise<{ readonly ok: boolean; readonly message?: string }> | void;
+  ) => Promise<boolean> | boolean;
 }
 
 /** Discriminated union of all mounted view surfaces reported to {@link ViewSurfaceHost}. */
