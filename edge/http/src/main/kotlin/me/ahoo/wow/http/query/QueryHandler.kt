@@ -201,8 +201,8 @@ internal class QueryHandler(
      * optionally filtered by `?tag=<tag>`, with content `ETag` / `If-None-Match` (304) and `Cache-Control: private, no-cache`.
      */
     suspend fun listDatasets(request: ServerRequest): ServerResponse = answering(null) {
-        val tagFilter = datasetTagParameter(request)
         val caller = authenticator.authenticate(request)
+        val tagFilter = datasetTagParameter(request)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
         Negotiation.checkAcceptable(request, alsoEventStream = false)
@@ -267,8 +267,10 @@ internal class QueryHandler(
             )
 
     /** A dataset path that names no dataset: 404 `wow.query.dataset-not-found`. */
-    suspend fun noDataset(request: ServerRequest): ServerResponse =
+    suspend fun noDataset(request: ServerRequest): ServerResponse = answering(null) {
+        authenticator.authenticate(request)
         statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset at ${request.path()}.").respond()
+    }
 
     /** The query of [request]'s body and whether it streams, once the body and response type are negotiated. */
     private suspend fun bodyAndStream(request: ServerRequest): Pair<QueryBody, Boolean> {

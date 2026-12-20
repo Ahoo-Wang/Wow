@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.http.caller
 
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
+import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import org.springframework.web.reactive.function.server.ServerRequest
 
@@ -42,6 +46,10 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * `system:`, in any letter case) is refused with 403 `wow.auth.forbidden` too, naming the rule
  * ([Caller.reservedSubjectRefusal], #7364): a resolver's caller never passes for a service or a component of the
  * framework's.
+ *
+ * What the public port's filter refuses of a request by its route ([PublicRequests.heldFor]) is refused here, once the
+ * caller is known, so that a request without credentials is answered 401 on every path. So is a [resolver] that fails
+ * answered alike on every path of a context, by [failed], whatever its route makes of a failure of its own.
  */
 internal class Authenticator(
     private val resolver: CallerResolver,
@@ -52,15 +60,26 @@ internal class Authenticator(
     private val platformRoles: PlatformRoles = PlatformRoles.NONE,
     /** The header that selects the caller's own space ([WowHttpOptions.spaceHeader]). */
     private val spaceHeader: String = WowHeaders.SPACE,
+    /** The problem of a [resolver] that fails, the same on every route; null leaves the failure to the route. */
+    private val failed: ((Throwable) -> Problem)? = null,
 ) {
     suspend fun authenticate(request: ServerRequest): Caller {
-        val caller = resolver.resolve(request) ?: throw ProblemException(
+        val caller = resolve(request) ?: throw ProblemException(
             statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "The request carries no credentials accepted here."),
         )
-        forbidden(request, caller)?.let { detail ->
-            throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail))
-        }
+        val refusal = forbidden(request, caller)?.let { statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, it) }
+            ?: PublicRequests.heldFor(request)
+        refusal?.let { throw ProblemException(it) }
         return caller
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Whatever fails an application's resolver is answered by its problem.
+    private suspend fun resolve(request: ServerRequest): Caller? = try {
+        resolver.resolve(request)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        throw failed?.let { ProblemException(it(failure)) } ?: failure
     }
 
     /** Why [caller] may not make [request] here, or null when it may. */
@@ -78,9 +97,22 @@ internal class Authenticator(
     }
 
     companion object {
-        /** An authenticator of the public port's routes, with [options]'s platform roles and space header. */
-        fun public(resolver: CallerResolver, statuses: ErrorStatuses, options: WowHttpOptions): Authenticator =
-            Authenticator(resolver, statuses, platformRoles = options.platformRoles, spaceHeader = options.spaceHeader)
+        /**
+         * An authenticator of the public port's routes, with [options]'s platform roles and space header, answering a
+         * resolver that fails by [problems].
+         */
+        fun public(
+            resolver: CallerResolver,
+            statuses: ErrorStatuses,
+            options: WowHttpOptions,
+            problems: FailureProblems? = null,
+        ): Authenticator = Authenticator(
+            resolver,
+            statuses,
+            platformRoles = options.platformRoles,
+            spaceHeader = options.spaceHeader,
+            failed = problems?.let { known -> { failure -> known.problemOf(failure) } },
+        )
     }
 }
 

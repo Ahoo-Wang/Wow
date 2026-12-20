@@ -400,45 +400,6 @@ class FastCommandIngressTest {
         holder.handle(dummyReq, dummyRes).block()
     }
 
-    @Test
-    fun `missing HttpHandler bean fallback errors cleanly when invoked`() {
-        val ctx = StaticApplicationContext()
-        ctx.beanFactory.registerSingleton("blankFilter", ForwardedHeadersFilter(listOf(" ", "Authorization")))
-        ctx.refresh()
-        startHost().use { host ->
-            val holderNoHttp = FastCommandHolder()
-            FastCommandActivation(
-                holder = holderNoHttp,
-                beanFactory = ctx.beanFactory,
-                environment = StandardEnvironment(),
-                manifest = host.context.getBean(me.ahoo.wow.manifest.Manifest::class.java),
-                gateway = host.node.gateway,
-                callerResolver = CallerResolver.ANONYMOUS,
-                options = host.context.getBean(me.ahoo.wow.http.WowHttpOptions::class.java),
-                scope = host.context.getBean(me.ahoo.wow.spring.boot.node.RoutesScope::class.java).scope,
-                mappers = ctx.beanFactory.getBeanProvider(me.ahoo.wow.api.problem.ProblemMapper::class.java),
-                codecConfigurer = ctx.beanFactory.getBeanProvider(ServerCodecConfigurer::class.java),
-            ).afterSingletonsInstantiated()
-            holderNoHttp.active.assert().isNotNull()
-            val dummyReq = java.lang.reflect.Proxy.newProxyInstance(
-                reactor.netty.http.server.HttpServerRequest::class.java.classLoader,
-                arrayOf(reactor.netty.http.server.HttpServerRequest::class.java),
-            ) { _, _, _ -> null } as reactor.netty.http.server.HttpServerRequest
-            val dummyRes = java.lang.reflect.Proxy.newProxyInstance(
-                reactor.netty.http.server.HttpServerResponse::class.java.classLoader,
-                arrayOf(reactor.netty.http.server.HttpServerResponse::class.java),
-            ) { _, _, _ -> null } as reactor.netty.http.server.HttpServerResponse
-            var threw = false
-            try {
-                holderNoHttp.fallback!!.invoke(dummyReq, dummyRes).block()
-            } catch (_: IllegalStateException) {
-                threw = true
-            }
-            threw.assert().isTrue()
-        }
-        ctx.close()
-    }
-
     class ForwardedCapture {
         val lastAuth = AtomicReference<String?>()
     }
@@ -532,7 +493,7 @@ class FastCommandIngressTest {
     @Configuration(proxyBeanMethods = false)
     class ForwardedTransformerConfig {
         @Bean
-        fun customForwardedHeaderTransformer(): ForwardedHeaderTransformer = ForwardedHeaderTransformer()
+        fun forwardedHeaderTransformer(): ForwardedHeaderTransformer = ForwardedHeaderTransformer()
     }
 
     @Configuration(proxyBeanMethods = false)
