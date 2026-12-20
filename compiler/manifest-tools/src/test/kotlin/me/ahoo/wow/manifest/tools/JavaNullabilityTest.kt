@@ -15,6 +15,8 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.schema.Requiredness
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

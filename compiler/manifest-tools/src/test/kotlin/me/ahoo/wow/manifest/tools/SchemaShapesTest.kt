@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.schema.MalformedSchemaException
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 

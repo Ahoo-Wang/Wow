@@ -21,6 +21,7 @@ import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import tools.jackson.core.TokenStreamLocation
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder

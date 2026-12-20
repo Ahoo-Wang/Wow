@@ -27,6 +27,7 @@ import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -77,6 +78,7 @@ import kotlin.time.TimeSource
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class HandoffOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
     val gapWait: Duration = 1.seconds,
@@ -91,17 +93,6 @@ class HandoffOptions @InternalWowApi constructor(
         require(!scheduledProbes.isNegative()) { "The scheduled probes last zero or more." }
         require(backstopInterval >= probeInterval) { "The backstop reads no more often than the probe." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is HandoffOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "HandoffOptions(capacity=$capacity, gapWait=$gapWait, probeInterval=$probeInterval, " +
-            "scheduledProbes=$scheduledProbes, backstopInterval=$backstopInterval)"
-
-    private fun valueFields(): List<Any?> = listOf(capacity, gapWait, probeInterval, scheduledProbes, backstopInterval)
 
     /** These options with [scheduledProbes] in place of their own. */
     @InternalWowApi

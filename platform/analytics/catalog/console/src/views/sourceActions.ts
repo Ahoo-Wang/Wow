@@ -27,7 +27,7 @@ import {
   UNKNOWN_ROLES,
   type CallerRoles,
 } from "./actionSupport.ts";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The words of the actions on a source, per language. */
 export const SOURCE_ACTION_WORDS = {

@@ -93,24 +93,25 @@ Beyond the six:
 - `testing` (the `/testing` entry, D65) imports `model`, and `runtime` only as a **type-only import of `runtime/source`** (the `ViewSource` it answers) and by value `runtime/admission` (`admit`), `runtime/routes` (`resolveNavigation`) and `runtime/actions` (what `actionHarness` reads), the engine's own run without an engine (`VALUE_PORTS` in `test/architecture.test.ts`); nothing imports `testing`. Its semantics are held to Wow's `FilterSemantics` matrix and the query TCK's aggregation cases (`test/testingFilterSemantics.test.ts`, `test/testingAggregationTck.test.ts`): a change there on the server is copied here
 - `react-router` (the `/react-router` entry, host-integration.md 4.2) imports `runtime` only as a **type-only import of `runtime/routes`** (the `ViewRouter` it returns), and `react` and `react-router` alone; nothing imports it, `ui` included, so `react-router` stays an optional peer only that entry loads (`scripts/verify-package.mjs` checks the built entries)
 - The folders under `src/ui` import each other **one way only**, down the table `UI_FOLDERS` in `test/architecture.test.ts`, in three tiers: `components`, `lib`, `theme`, `messages` under all and importing none; `kit` over them and under every feature folder — the shared building blocks (buttons, popups, the toolbar, focus, the drag vocabulary, the words, the surface), depending on no feature; the feature folders (`record`, `charts`, `sort`, `manage` at the bottom; `columns` over `record`; `filter` over `record`; `actions` over `filter` and `record`; `analysis` over `charts`, `filter`, `record`, `sort`; `workbench` over those and `columns`, `manage`; `dashboard` over `workbench`; `embed` on top). The ui root keeps only the `/ui` entry, the shells and the host's own pieces (`UI_ROOT`), and **no file under a folder imports the root**. A helper two folders share lives below both — in `kit` or in the folder that owns it — never in a feature folder the other one draws
-- Third-party landing spots are fixed by `HEADLESS_DEPENDENCIES` in `test/architecture.test.ts`, and a dependency or peer the manifest carries that this list does not name is **UI-only**: `@ahoo-wang/wow-client` only at the root entry and in `model`, `filter`, `record`, `analysis`, `capabilities`, `runtime`, `testing` (not `dashboard`, not `store`), and only its `/dsl` entry but for one exception, `newRequestId` from the root entry in `runtime/requestId.ts`, so the engine's request ids are the client's UUIDv7 and the engine keeps no generator of its own (`test/architecture.test.ts` holds that file and that name exactly); `dayjs` in `filter`, `record`, `analysis`, `runtime`, `ui`, `testing`; `dequal` in `runtime` alone; `mdast-util-from-markdown` in `tools` alone, the CommonMark parser `react-markdown` renders a markdown panel with, so a tool checks the links that panel draws (granted by the owner, 2026-12-19); `culori` in `analysis` and `ui`; `mingo` in `testing` alone, as an optional peer (`peerDependenciesMeta`), in `devDependencies` for the package's own tests and build (D65). UI-only is therefore all the rest — direct dependencies `@dnd-kit/dom`, `@dnd-kit/react`, `@tanstack/react-virtual`, `class-variance-authority`, `cn`, `react-day-picker`, `react-grid-layout`, `react-markdown`, `echarts`, plus optional peers `@base-ui/react`, `lucide-react`, `react-error-boundary` (in `devDependencies` for tests and build, #9490, so headless and `/react`-only consumers do not install them and `/ui` hosts share one copy) — while `react` / `react-dom` are optional peers and reach `react` and `ui`. Optional only for this package's manifest: the remaining UI-only direct dependencies (`@tanstack/react-virtual`, `react-day-picker`, `react-grid-layout`, `react-markdown`) still declare React a required peer, so installing the engine for the root entry alone still pulls React in (pnpm, npm) or warns; the READMEs say so. There is no table library: D16-1 declined `@tanstack/react-table`; TanStack Virtual draws a long analysis result's rows (D44). A new React dependency cannot reach a headless layer without being listed explicitly in the test
+- Third-party landing spots are fixed by `HEADLESS_DEPENDENCIES` in `test/architecture.test.ts`, and a dependency or peer the manifest carries that this list does not name is **UI-only**: `@ahoo-wang/wow-client` only at the root entry and in `model`, `filter`, `record`, `analysis`, `capabilities`, `runtime`, `testing` (not `dashboard`, not `store`), and only its `/dsl` entry but for one exception, `newRequestId` from the root entry in `runtime/requestId.ts`, so the engine's request ids are the client's UUIDv7 and the engine keeps no generator of its own (`test/architecture.test.ts` holds that file and that name exactly); `dayjs` in `filter`, `record`, `analysis`, `runtime`, `ui`, `testing`; `dequal` in `runtime` alone; `culori` in `analysis` and `ui`; `mingo` in `testing` alone, as an optional peer (`peerDependenciesMeta`), in `devDependencies` for the package's own tests and build (D65). UI-only is therefore all the rest — direct dependencies `@dnd-kit/dom`, `@dnd-kit/react`, `@tanstack/react-virtual`, `class-variance-authority`, `cn`, `react-day-picker`, `react-grid-layout`, `react-markdown`, `echarts`, plus optional peers `@base-ui/react`, `lucide-react`, `react-error-boundary` (in `devDependencies` for tests and build, #9490, so headless and `/react`-only consumers do not install them and `/ui` hosts share one copy) — while `react` / `react-dom` are optional peers and reach `react` and `ui`. Optional only for this package's manifest: the remaining UI-only direct dependencies (`@tanstack/react-virtual`, `react-day-picker`, `react-grid-layout`, `react-markdown`) still declare React a required peer, so installing the engine for the root entry alone still pulls React in (pnpm, npm) or warns; the READMEs say so. There is no table library: D16-1 declined `@tanstack/react-table`; TanStack Virtual draws a long analysis result's rows (D44). A new React dependency cannot reach a headless layer without being listed explicitly in the test
 - **No value-import cycle within a folder** (R2-94): the files of one folder import each other by value one way only; a helper two of them share goes into a leaf file beside them, and a component that draws the one drawing it takes it as a prop (`ConditionPill`'s `Group`). `import type` is free. A cycle that is genuinely needed goes in `ALLOWED_FOLDER_CYCLES` in `test/architecture.test.ts` with its reason; the list is empty
 - **Deprecated Wow APIs are banned.** Import nothing wow-client marks `@deprecated` (it marks nothing today, and no test holds this yet). The query protocol is `FilterExpression` and the query bodies `ListQuery`, `PagedQuery`, `SingleQuery` and `CursorQuery`
 - Wow must be imported from its root entry, by name, so every binding can be checked
 
 Package entries:
 
-| Entry                        | Contents                                                                                       |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- |
-| `@ahoo-wang/wow-view-engine` | `model`, the four kernels, `runtime`'s public face, the `ViewStore` port, `MemoryViewStore`    |
-| `/react`                     | Hooks and headless controllers                                                                 |
-| `/ui`                        | Default components, views and workbenches                                                      |
-| `/testing`                   | `memorySource`, `matches`, `admit`, `resolveNavigation`, `actionHarness`: a host's tests (D65) |
-| `/react-router`              | `useReactRouter`: React Router as `ViewHost`'s router port; React Router an optional peer      |
-| `/styles.css`                | Theme, imported explicitly, customised through `--fve-*` / `--fve-dark-*` on the host          |
-| `/themes.css`                | Presets, optional: only `--fve-*` assignments on `:where([data-fve-preset='…'])`               |
-| `/themes/<name>.css`         | One preset alone, the same block `themes.css` holds for it                                     |
-| `/shadcn-bridge.css`         | Optional: a host's shadcn tokens read into `--fve-*` while no preset is named                  |
+| Entry                        | Contents                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `@ahoo-wang/wow-view-engine` | `model`, the four kernels, `runtime`'s public face, the `ViewStore` port, `MemoryViewStore`         |
+| `/react`                     | Hooks and headless controllers                                                                      |
+| `/spi`                       | Experimental headless extension primitives for companion packages such as `@ahoo-wang/wow-ai-tools` |
+| `/ui`                        | Default components, views and workbenches                                                           |
+| `/testing`                   | `memorySource`, `matches`, `admit`, `resolveNavigation`, `actionHarness`: a host's tests (D65)      |
+| `/react-router`              | `useReactRouter`: React Router as `ViewHost`'s router port; React Router an optional peer           |
+| `/styles.css`                | Theme, imported explicitly, customised through `--fve-*` / `--fve-dark-*` on the host               |
+| `/themes.css`                | Presets, optional: only `--fve-*` assignments on `:where([data-fve-preset='…'])`                    |
+| `/themes/<name>.css`         | One preset alone, the same block `themes.css` holds for it                                          |
+| `/shadcn-bridge.css`         | Optional: a host's shadcn tokens read into `--fve-*` while no preset is named                       |
 
 ## Project Structure
 
@@ -119,6 +120,7 @@ Every source file is listed; `test/agentsStructure.test.ts` fails when one is ad
 ```
 src/
   index.ts                    — Root entry — model, four kernels, runtime, store port
+  spi.ts                      — Headless SPI entry (`/spi`) exposing experimental internal primitives for companion packages
   styles.ts                   — Build entry that carries styles.css into dist
   styles.css                  — Theme; consumers import it explicitly. The entry: the layers, the libraries' imports, one `@import` a part of `styles/` in the order their rules were written as one file, and what Tailwind scans; Tailwind inlines the parts, so one `styles.css` ships. Read whole through `scripts/styles.mjs` (`stylesSource`)
   embed.css                   — Standalone embed stylesheet paired with `/ui/embed`: same layers, tokens, and scoped component styles as `styles.css`, without `react-grid-layout` or dashboard-grid rules
@@ -392,6 +394,7 @@ src/
     valueCandidates.ts        — `ValueCandidateSources`: one `ValueCandidateSource` per offered field, compiled through the analysis kernel under the injected scope, answers kept for the life of the view and narrowed in hand where the source has nothing to add
     viewChanges.ts            — The change notifications a list of views subscribes to (D15)
     viewEngine.ts             — ViewEngine — the command surface: admission, then one dispatch over `resources` (host-integration.md 3.1); what the host registered held as `Resources`, its members handed on
+    viewEngineWiring.ts       — Internal collaborator assembly (`assembleEngine`) and runtime list/save helpers used by `ViewEngine`
     viewOpening.ts            — ViewOpening: a view opened — a saved or code-declared one read (`readInstance`) and opened on its sources, its tab and its filters, a dashboard once its references are in — or made from nothing (`create`); `ViewEngine.open` and `create` hand on to it
     viewEngineOptions.ts      — What a host builds the engine from (`ViewEngineOptions`, `ViewResource`) and what its list answers (`ViewListing`)
     resources.ts              — `Resources`, which the engine holds (internal, not exported): what the host registered — the definition registry, each resource's source by its definition's key and wording editor by its id, the options, the words keys are checked against, where findings go
@@ -437,70 +440,6 @@ src/
     localStorageSnapshot.ts   — `localStorageSnapshot(key)`: its snapshot in `localStorage` for development and single-user hosts — a refused write fails, tabs merge by revision or conflict, a `storage` event reloads
     ViewStore.ts              — The only port a backend must satisfy: eight methods and the optional `changeAudience`
     index.ts                  — Persistence is one port with eight methods
-  tools/                      — Headless AI tool registry and framework-neutral view/form tools (`/tools`); free of React and DOM
-    actionInput.ts            — What `view_run_action`'s arguments name: the row keys and place; what a declared action runs with (`pressInput`: a move by its lane alone, an option of its field or of its own form where the field declares none; a choice by one of its declared options, `chooseOption`; an argument the action does not run with refused), what a host's action takes (`hostPressInput`: no choice, a move's lane held to its field); `rowKeysProblem`: every row key a record loaded on screen, each once; `askedBy`: the question the declared action asks, which the confirmation shows
-    actionPlan.ts             — Policy validation, target row resolution, and availability checks preparing execution plans for `view_run_action`
-    boardScope.ts             — What a board holds that is not its reader's (a held filter, its fixed scope) and how it narrows an ad hoc question (`boardHolds`, `boardScopeOnto`)
-    budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
-    catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
-    catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
-    contentUrls.ts            — Where a URL a tool's caller writes may lead (on top of the board's `isSafeContentUrl`): a path inside the application or a `#fragment`, an http(s) URL only on an origin of `allowedContentOrigins` (`contentUrlRuleOf`, which throws for an entry that is no origin); a page click's template judged filled, as a router takes it, and empty where `fillUrl` would open that (what `.` or `..` in a value does, `fillUrl` judges at the press); a markdown note's links read in one place, `markdownLinks`, with the renderer's own parser (`mdast-util-from-markdown`), a markdown panel's only, a note holding a text key's marks refused (the panel says keys away before it parses), a backslash refused in a URL with a scheme since the renderer writes it as `%5C`; `inAppPathProblem` for `view_explore`'s `navigation.path`
-    compose.ts                — `composeWowTools` composition helper sharing `WowCatalogProvider` across view-engine and client tools with deterministic deduplication
-    carriedScope.ts           — A scope a drill or an ad-hoc question carries onto another dataset, admitted there as a runtime admits one (`carriedScopeRefusal`, `admittedOn`), or the tool's `forbidden` refusal
-    controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
-    controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
-    controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel` and layout validators delegated by `controlDashboardDraft`, and `validatePanelSpecUrls`, every URL of a `panelSpec` held to `contentUrls.ts`
-    controlDashboardSchema.ts — Action lists and JSON parameter schema builder delegated by `controlDashboard`
-    exploreAdHoc.ts           — Ad-hoc record and analysis view validation, workbench navigation, and headless execution with optional label resolution for `view_explore`
-    exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
-    exploreExport.ts          — Builds the formula-neutralized, redacted CSV of a view or dashboard panel; `view_explore`'s `export_csv` preview of it
-    exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and a CSV export preview (never a file)
-    exportFile.ts             — A built export: its sanitised file name, the view and filters it shows, the payload handed to `onExportCsv` and what became of it
-    exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
-    filterInputShape.ts       — A model-written filter's shape at any depth: a group given two ways, naming a field, or with op and logic differing is refused (`filterShapeRefusal`); group operators lowered (`lowerGroupOps`)
-    filterShape.ts            — A model-written filter's conditions read whole or refused (`readFilterNodes`, `groupOperatorOf`), and a condition with no value refused (`blankConditionRefusal`)
-    index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
-    insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
-    inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
-    inspectDashboard.ts       — Dashboard surface inspector returning tabs, global filters, fixed scope, time grouping, panels, and single-panel drill-in
-    inspectForm.ts            — `form_inspect` tool inspecting open command and action forms with secret redaction and accurate `hasValue` reporting
-    inspectRecord.ts          — Record surface inspector building paging, summaries, kanban lanes, redacted rows, detail, and action summaries
-    inspectRecordActions.ts   — Record action eligibility and refusal-reason summary helpers for `view_inspect`
-    inspectTypes.ts           — Polymorphic `view_inspect` output contracts for record, analysis, and dashboard surfaces
-    inspectView.ts            — Polymorphic `view_inspect` tool covering record, analysis, and dashboard surfaces with action disabled reasons
-    lookupDashboard.ts        — Dashboard global filter option and value-candidate lookup helper delegated by `field_lookup_values`
-    lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters
-    lookupOptions.ts          — Shared remote OptionSource pagination, data-field lookup, and registered `DataViewDefinition` lookup helpers delegated by `field_lookup_values`
-    lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, definition lookup, and form option search
-    manageView.ts             — Fail-closed `view_manage` tool: policy checks, a confirmation that names the saved view acted on as it is stored, and an execute held to the effect it showed
-    manageViewArgs.ts         — How `view_manage` reads its arguments: ids given empty refused, titles without the engine's text marks, audiences, and the refusal it answers
-    manageViewConfirm.ts      — What a `view_manage` call does, resolved before it is confirmed: the saved views it reads through `ViewEngine.instance` (and the store, for a write that reads it), the arguments that change its effect, the pending write of the view it targets; the arguments `execute` runs with
-    manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
-    manageViewFacts.ts        — The facts a `view_manage` confirmation shows of a resolved effect, and whether it is destructive (it drops or moves work, or writes over a shared or system view or board)
-    manageViewPolicy.ts       — The policy held to what a resolved `view_manage` effect writes: the stored audience of the view it renames, deletes or moves, of the board it adds to, what a pending write sends again; a default set to another definition's view refused
-    manageViewWrite.ts        — A pending write as `resolve_conflict` shows it: what a retry or an overwrite sends, and what the store holds now
-    normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
-    normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
-    normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion
-    nullCondition.ts          — `nullCondition`: eq/ne written with null read as is-null/is-not-null
-    ownedPanelFilters.ts      — The filters of a view a tool writes into a panel, read as `view_query` reads them or refused (`readOwnedPanel`)
-    prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
-    queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
-    queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`
-    queryView.ts              — Polymorphic `view_query` tool for record and analysis queries preserving locked scope filters and leave guards
-    redact.ts                 — Sensitive field redaction honoring field sensitivity metadata, secret form inputs, and key heuristics
-    registry.ts               — `createViewToolRegistry` managing role-prioritized surface resolution, focus timestamps, and LIFO form stacks
-    resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
-    runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
-    snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
-    strictDateBound.ts        — `strictDateBound`: a strict date bound (gt, lt) as the inclusive bound of the same meaning, or refused
-    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and an execute held to the very submission its confirmation showed
-    submitFormShown.ts        — What a `form_submit` confirmation shows and binds: every value the submission sends, whole, the model's note as a labelled line, a 16 KiB bound
-    text.ts                   — Marked text key localization, sort direction normalization, JSON sanitization, and structured tool error builders
-    unsavedWork.ts            — The user's unsaved work no tool discards: dirty surfaces and forms, the `blocked_dirty` refusals of a reset, revert or navigation away, the hint to ask the user
-    titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
-    types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
-    wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
   testing/                    — The `/testing` entry (D65): an in-memory `ViewSource` with Wow's query semantics, `admit` (host-integration.md 6), `resolveNavigation` (host-integration.md 4) and `actionHarness` (host-integration.md 6), for a host's tests — imports `model`, the `runtime/source` type, `runtime/admission`, `runtime/routes` and `runtime/actions`
     index.ts                  — Entry — `memorySource`, `matches`, `MemorySourceOptions`, each named
     actions.ts                — `actionHarness`: a host's declared actions read by the engine's own rules without a screen — where each is offered, a record's state and reason, a selection's split, what a press asks, the form, when a record flips, and `run` as the engine sends it
@@ -512,13 +451,6 @@ src/
     values.ts                 — Reading a document: a dotted path, an instant, the one number of a value, MongoDB's order of values
   react-router/                — The `/react-router` entry (host-integration.md 4.2): the router port's adapter; React Router an optional peer only it loads
     index.ts                  — Entry — `useReactRouter`, React Router's location and `navigate` as a `ViewRouter`
-  tool-registry/              — The lightweight `/tool-registry` entry (#9655, #9712): `createViewToolRegistry`, `ToolRegistryContext`, `ToolSurfaceScope`, `useScopedToolRegistry`, `useToolRegistry`, `useRegisterForm`, detail/capability bridge hooks, and zero-dependency security/fingerprint primitives with zero ViewEngine/UI/tool-builder runtime imports
-    context.ts                — Singleton `ToolRegistryContext`, `ToolSurfaceScope`, `useScopedToolRegistry`, `useToolRegistry`, and `useRegisterForm` shared by `/tool-registry`, `/react`, and `/ui`
-    detailBridge.ts           — Host detail-drawer bridge hooks (`useRecordDetailBridge`, `useReportRecordDetail`) and declarative surface capability overlay hook (`useAttachSurfaceCapabilities`) shared by `/tool-registry` and `/react`
-    index.ts                  — Entry — `createViewToolRegistry`, `ToolRegistryContext`, `ToolSurfaceScope`, `useScopedToolRegistry`, `useToolRegistry`, `useRegisterForm`, detail/capability bridge hooks, security/fingerprint primitives, and pure registry type contracts
-    registry.ts               — Zero-dependency `createViewToolRegistry` managing role-prioritized surface resolution, focus timestamps, and LIFO form stacks shared by `/tool-registry` and `/tools`
-    security.ts               — Zero-dependency sensitive-field detection (`isSensitiveFieldName`), recursive redaction (`redactSensitiveValues`), and deterministic FNV-1a fingerprinting (`computeStableFingerprint`) shared by `/tool-registry` and `/tools`
-    sensitiveKey.ts           — The rule a credential is named by (`isSensitiveKey`): a copy of wow-client's `tools/sensitiveKey.ts`, held to it by `test/tools/toolRegistryEntry.test.tsx`, since this entry loads no wow-client code
   react/                      — Headless hooks and controllers; never imports ui
     actions.ts                — The three slots a host fills beside its declared actions — global, bulk, row — the escape hatch; a row's and a selection's context carry the surface's `run` and `busy`
     actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after; and, for the engine alone (`KeyedActionRunner.isFor`), whether its command is for a record
@@ -540,11 +472,9 @@ src/
     actionFieldOptions.ts     — `useActionFieldOptions`: resolves `ActionFormField.optionsFor` per pending dialog opening (sync or async with `AbortSignal`, retry and stale selection pruning, UI-38)
     useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
-    pendingActionForm.ts      — Internal `FormToolHandle` factory bridging `RecordActionsController.pending` forms, dynamic `optionsFor`, validation, prefill (through `fillInput`, never over the reader's `edited` fields), and confirmation
     pressedRecords.ts         — The records of a pressed action: as they were pressed (what `run` is handed), and the newest read of each, asked again at its turn (`useNewestRecords`, #9963)
     readerInput.ts            — The dialog's `setInput` (the reader's entry, counted in `edited`) and `fillInput` (a fill for the reader, never over an edited field)
-    toolRegistry.ts           — React context and StrictMode-safe hooks registering mounted workbenches, dashboards, surfaces, and pending action forms into a `ViewToolRegistry`
-    detailBridge.ts           — Host detail-drawer bridge hooks (`useRecordDetailBridge`, `useReportRecordDetail`) and declarative surface capability overlay hook (`useAttachSurfaceCapabilities`)
+    surfaceHost.ts            — AI-agnostic UI surface lifecycle observer port (`ViewSurfaceHost`, `ViewSurfaceHostContext`, `SurfaceScope`, `useSurfaceHost`, `useRegisterMountedSurface`, `useRegisterMountedActionController`) for host extensions
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)
     useReferenceLabels.ts     — `useReferenceLabels`: the version of what reference ids read as (`ViewRuntime.labels`, D354), followed so a reader draws again as names arrive
     referenceNames.ts         — A filter's reference items stored as their bare id, named from the engine's cache before a pill describes them (`namedReferences`, `useReferenceNamer`)

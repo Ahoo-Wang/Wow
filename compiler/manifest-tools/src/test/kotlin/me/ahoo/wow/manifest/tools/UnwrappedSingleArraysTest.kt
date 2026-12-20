@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonFormat
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

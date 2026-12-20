@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.reservation
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import kotlin.time.Duration
 
@@ -177,6 +178,7 @@ interface ReservationStore {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class ReservationScope @InternalWowApi constructor(
     val type: AggregateType,
     val tenantId: String,
@@ -197,15 +199,6 @@ class ReservationScope @InternalWowApi constructor(
         tenantId: String = this.tenantId,
         namespace: String = this.namespace,
     ): ReservationScope = ReservationScope(type, tenantId, namespace)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ReservationScope && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ReservationScope(type=$type, tenantId=$tenantId, namespace=$namespace)"
-
-    private fun valueFields(): List<Any?> = listOf(type, tenantId, namespace)
 
     companion object {
         /**
@@ -239,6 +232,7 @@ class ReservationScope @InternalWowApi constructor(
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Reservation @InternalWowApi constructor(
     val scope: ReservationScope,
     val key: String,
@@ -288,16 +282,9 @@ class Reservation @InternalWowApi constructor(
         version: Int = this.version,
     ): Reservation = Reservation(scope, key, owner, expiresAt, holds, version)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Reservation && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The reserved key is domain data (an email, a user name): left out, named by its scope's namespace alone (#8125).
     override fun toString(): String =
         "Reservation(scope=$scope, owner=$owner, expiresAt=$expiresAt, holds=$holds, version=$version)"
-
-    private fun valueFields(): List<Any?> = listOf(scope, key, owner, expiresAt, holds, version)
 
     companion object {
         /** A Reservation of the given fields; parameters added later come last, with a default. */
@@ -402,16 +389,8 @@ sealed interface ConfirmOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Taken @InternalWowApi constructor(val by: Reservation) : ConfirmOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Taken && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Taken(by=$by)"
-
-        private fun valueFields(): List<Any?> = listOf(by)
-
         companion object {
             /** A Taken of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -428,21 +407,15 @@ sealed interface ConfirmOutcome {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class ReservationKey @InternalWowApi constructor(val namespace: String, val key: String, val system: Boolean = false) {
     init {
         require(namespace.isNotBlank()) { "A reservation needs a namespace." }
         require(key.isNotEmpty()) { "A reservation needs a key." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ReservationKey && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The reserved key is domain data (an email, a user name): named by its namespace alone, never its value (#8125).
     override fun toString(): String = "ReservationKey(namespace=$namespace, system=$system)"
-
-    private fun valueFields(): List<Any?> = listOf(namespace, key, system)
 
     companion object {
         /** A ReservationKey of the given fields; parameters added later come last, with a default. */

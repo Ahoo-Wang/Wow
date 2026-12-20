@@ -300,8 +300,11 @@ class WalkRun(
         )
     }
 
-    /** [rate] deposits a second over the warm-up and the measured window, open loop; the measured ones' latencies. */
-    private suspend fun deposits(client: CommandClient): Map<String, Any?> {
+    /**
+     * [rate] deposits a second over the warm-up and the measured window, open loop; the measured ones' latencies, each
+     * from when it was due, so one that waited for a permit or a thread shows the wait.
+     */
+    internal suspend fun deposits(client: CommandClient): Map<String, Any?> {
         val latencies = ConcurrentLinkedQueue<Pair<Int, Long>>()
         val failures = ConcurrentHashMap<String, LongAdder>()
         val permits = Semaphore(IN_FLIGHT)
@@ -316,7 +319,7 @@ class WalkRun(
                 permits.acquire()
                 launch {
                     try {
-                        deposit(client, index)?.let { (latency, failure) ->
+                        deposit(client, index, due)?.let { (latency, failure) ->
                             latencies += index to latency
                             failure?.let { failures.computeIfAbsent(it) { LongAdder() }.increment() }
                         }
@@ -353,21 +356,20 @@ class WalkRun(
         }
 
     /**
-     * Deposit [index], to the account it falls on: its latency and why it failed, or null when it is of the warm-up.
+     * Deposit [index], to the account it falls on: its latency from when it was [due] and why it failed, or null when it is of the warm-up.
      */
-    private suspend fun deposit(client: CommandClient, index: Int): Pair<Long, String?>? {
+    private suspend fun deposit(client: CommandClient, index: Int, due: Long): Pair<Long, String?>? {
         val ref = ACCOUNT_TYPE.ref(
             TENANT,
             targets?.let { it[(index * PRIME) % it.size] } ?: accountId((index * PRIME) % aggregates),
         )
-        val sent = System.nanoTime()
         val outcome = runCatching {
             client.wait(CommandRequest.builder(ref, Deposit(1)).wait(WaitPlan.COMMITTED).build())
         }
         if (index < rate * warmUpSeconds) return null
         val failure = outcome.exceptionOrNull()?.javaClass?.simpleName
             ?: outcome.getOrNull()?.takeIf { it.status != CommandResult.Status.SUCCEEDED }?.status?.name
-        return (System.nanoTime() - sent) to failure
+        return (System.nanoTime() - due) to failure
     }
 
     /** The accounts the deposits go to; null for every one. */

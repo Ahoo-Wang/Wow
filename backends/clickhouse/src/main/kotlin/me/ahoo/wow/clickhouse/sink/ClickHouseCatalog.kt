@@ -162,9 +162,11 @@ object ClickHouseCatalog {
     /** The constraint that a row's [WRITER] is the account that inserts it. */
     const val WRITER_CONSTRAINT: String = "writer_is_the_account"
 
-    private const val WRITER_COLUMN = "String MATERIALIZED currentUser()"
+    private const val WRITER_COLUMN =
+        "String ${ClickHouseCatalogProtocol.MATERIALIZED} ${ClickHouseCatalogProtocol.WRITER_EXPRESSION}"
 
-    private const val WRITER_CHECK = "CONSTRAINT $WRITER_CONSTRAINT CHECK $WRITER = currentUser()"
+    private const val WRITER_CHECK =
+        "CONSTRAINT $WRITER_CONSTRAINT CHECK $WRITER = ${ClickHouseCatalogProtocol.WRITER_EXPRESSION}"
 
     /** Additive columns introduced within format 1 that [ddl] creates and upgrades add with `ADD COLUMN IF NOT EXISTS`. */
     val ADDITIVE_COLUMNS: List<ClickHouseColumn> = listOf(

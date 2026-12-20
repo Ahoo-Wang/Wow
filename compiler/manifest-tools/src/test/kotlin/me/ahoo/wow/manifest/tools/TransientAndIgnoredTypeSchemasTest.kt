@@ -18,6 +18,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.codegen.StateFields
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode

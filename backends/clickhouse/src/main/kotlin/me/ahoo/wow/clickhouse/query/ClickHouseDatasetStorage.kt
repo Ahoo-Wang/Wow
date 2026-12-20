@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.query.dataset.QueryDataset
 import java.time.Duration
 
@@ -72,6 +73,7 @@ internal data class ClickHouseDatasetStorage(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class ClickHouseDatasetOptions @InternalWowApi constructor(
     /** The database of a dataset whose `table` names none: `wow.clickhouse.database`, as the Sink writes there. */
     val database: String = "default",
@@ -119,16 +121,9 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
         }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ClickHouseDatasetOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "ClickHouseDatasetOptions(database=$database, metadataTtl=$metadataTtl, settings=${settings.keys}, " +
             "maxOffsetWindow=$maxOffsetWindow)"
-
-    private fun valueFields(): List<Any?> = listOf(database, metadataTtl, settings, maxOffsetWindow)
 
     companion object {
         /** The default maximum offset page window (`offset + limit`). */

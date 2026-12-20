@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.CommandType
@@ -75,6 +76,7 @@ interface CommandTransformer {
  * command runs in (the caller's, or the one the request targets) are only read: the command that runs keeps the
  * request id and the caller, and its tenant is decided again for its own type, which may fix another.
  */
+@Poko
 class CommandInput @InternalWowApi constructor(
     val type: CommandType,
     val body: Any,
@@ -84,16 +86,9 @@ class CommandInput @InternalWowApi constructor(
     val caller: Caller,
     val tenantId: String = caller.tenantId,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandInput && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandInput(" +
         "type=$type, aggregateId=$aggregateId, headers=$headers, requestId=$requestId, caller=$caller, tenantId=$tenantId)"
-
-    private fun valueFields(): List<Any?> = listOf(type, body, aggregateId, headers, requestId, caller, tenantId)
 
     /** This CommandInput with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -130,6 +125,7 @@ class CommandInput @InternalWowApi constructor(
  * for [type] as for a request of that type ([CommandTransformer]). A null [aggregateId] is allowed only for a command
  * that creates its aggregate, whose id the gateway then generates.
  */
+@Poko
 class CommandTarget @InternalWowApi constructor(
     val type: CommandType,
     val body: Any,
@@ -143,16 +139,9 @@ class CommandTarget @InternalWowApi constructor(
         require(reserved == null) { "Header $reserved is reserved: a transformer may not add it." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandTarget && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandTarget(" +
         "type=$type, aggregateId=$aggregateId, headers=$headers)"
-
-    private fun valueFields(): List<Any?> = listOf(type, body, aggregateId, headers)
 
     companion object {
         /** A CommandTarget of the given fields; parameters added later come last, with a default. */

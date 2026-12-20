@@ -91,6 +91,7 @@ const COUNT = 'count';
  * elements is not a root field and is never offered: its values would be
  * counted over records, not over the elements a predicate tests.
  */
+/** Resolves the underlying field definition for value candidate lookup. */
 export function valueCandidateField(
   definition: DataViewDefinition,
   name: string,

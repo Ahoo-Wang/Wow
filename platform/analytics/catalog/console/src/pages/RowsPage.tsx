@@ -18,7 +18,7 @@ import { Info } from "lucide-react";
 import { CallerGate } from "@/app/CallerGate.tsx";
 import { useServed } from "@/app/served.tsx";
 import { useServing } from "@/app/services.tsx";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey } from "@/services/caller.ts";
 import { DATASET_PARAM, VIEW_PARAM } from "@/views/bindings.ts";

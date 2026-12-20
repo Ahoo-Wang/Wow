@@ -14,9 +14,9 @@
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type OpsCaller } from "./caller.ts";
-import { noRefresh } from "./cosec.ts";
+import { noRefresh } from "@ahoo-wang/wow-console-kit";
 import { createOpsServices } from "./ops.ts";
-import { accessToken } from "./testing.ts";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
 /** The ops service, answering every request with `status` (and `body`). */

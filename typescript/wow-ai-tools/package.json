@@ -1,0 +1,116 @@
+{
+  "name": "@ahoo-wang/wow-ai-tools",
+  "version": "10.0.0-rc.32",
+  "description": "Protocol-neutral AI tools for Wow (https://github.com/Ahoo-Wang/Wow): headless client tools over Manifests/queries/commands/routes, lightweight view tool registry and React hooks, and view-engine assistant tools.",
+  "keywords": [
+    "wow",
+    "wow-ai-tools",
+    "ai",
+    "tools",
+    "mcp",
+    "cqrs",
+    "event-sourcing",
+    "view-engine",
+    "typescript"
+  ],
+  "author": "Ahoo-Wang",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-ai-tools#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ahoo-Wang/Wow.git",
+    "directory": "typescript/wow-ai-tools"
+  },
+  "bugs": {
+    "url": "https://github.com/Ahoo-Wang/Wow/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "module": "./dist/index.es.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.es.js",
+      "default": "./dist/index.es.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.es.js",
+      "default": "./dist/client.es.js"
+    },
+    "./registry": {
+      "types": "./dist/registry.d.ts",
+      "import": "./dist/registry.es.js",
+      "default": "./dist/registry.es.js"
+    },
+    "./view": {
+      "types": "./dist/view.d.ts",
+      "import": "./dist/view.es.js",
+      "default": "./dist/view.es.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.zh-CN.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "vite build && pnpm test:package",
+    "test:package": "node scripts/verify-package.mjs",
+    "test": "vitest run --coverage && pnpm test:type && pnpm test:api",
+    "test:no-coverage": "vitest run --coverage.enabled=false && pnpm test:type && pnpm test:api",
+    "test:type": "tsc --noEmit -p tsconfig.headless.json && tsc --noEmit -p test/tsconfig.types.json",
+    "test:api": "node scripts/api-report.mjs",
+    "lint": "eslint . --fix",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "mdast-util-from-markdown": "catalog:"
+  },
+  "peerDependencies": {
+    "@ahoo-wang/wow-client": "workspace:~",
+    "@ahoo-wang/wow-view-engine": "workspace:~",
+    "react": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@ahoo-wang/wow-view-engine": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@ahoo-wang/fetcher": "catalog:",
+    "@ahoo-wang/fetcher-eventstream": "catalog:",
+    "@ahoo-wang/wow-client": "workspace:~",
+    "@ahoo-wang/wow-view-engine": "workspace:~",
+    "@eslint/js": "catalog:",
+    "@microsoft/api-extractor": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "eslint-plugin-react-hooks": "catalog:",
+    "globals": "catalog:",
+    "jsdom": "catalog:",
+    "mingo": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-markdown": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:",
+    "unplugin-dts": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

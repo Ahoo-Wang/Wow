@@ -125,7 +125,8 @@ export function failedQueries(measured) {
 
 /**
  * A `measure` suite's tables: per query, each arm's p50, p95 and p99 (the median of its runs'), its A/A band (the
- * spread of its runs' p50s), the second arm's p50 against the first's, and ClickHouse's work for one query.
+ * spread of its runs' p50s), the second arm's p50 against the first's, and ClickHouse's work for one query. The ratio
+ * is judged by the larger arm's band, and only when each arm has two good runs: with fewer nothing measured the noise.
  */
 export function measureTables(suite) {
   const [a, b] = suite.arms.map(arm => arm.id);
@@ -164,7 +165,16 @@ export function measureTables(suite) {
     const first = of(a, shape, 'p50');
     const second = of(b, shape, 'p50');
     const ratio = med(second) / med(first);
-    const band = Math.max(spread(first), spread(second));
+    const band =
+      first.length >= 2 && second.length >= 2
+        ? Math.max(spread(first), spread(second))
+        : undefined;
+    const within =
+      band === undefined
+        ? 'undetermined (fewer than two good runs an arm)'
+        : Math.abs(ratio - 1) <= band
+          ? 'yes: no conclusion'
+          : 'no';
     const clickhouse = arm => {
       const work = ok
         .filter(run => run.arm === arm)
@@ -174,7 +184,7 @@ export function measureTables(suite) {
       return `${num(m('durationMs'), 0)} ms, ${num(m('readRows'), 0)}, ${num(m('readBytes'), 0)}, ${num(m('memory'), 0)}`;
     };
     lines.push(
-      `| ${shape} | ${Number.isFinite(ratio) ? `×${num(ratio, 2)}` : '-'} | ${Number.isFinite(ratio) ? (Math.abs(ratio - 1) <= band ? 'yes: no conclusion' : 'no') : '-'} | ${clickhouse(a)} | ${clickhouse(b)} |`,
+      `| ${shape} | ${Number.isFinite(ratio) ? `×${num(ratio, 2)}` : '-'} | ${Number.isFinite(ratio) ? within : '-'} | ${clickhouse(a)} | ${clickhouse(b)} |`,
     );
   }
   return lines;

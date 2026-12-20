@@ -23,6 +23,8 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import java.io.File
 
 /** The releases of #8960's tests: a stored body that holds a holder's `payment` as the generator writes it. */

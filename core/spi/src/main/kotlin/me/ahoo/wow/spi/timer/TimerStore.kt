@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.timer
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
@@ -113,21 +114,13 @@ interface TimerStore {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class TimerChange @InternalWowApi constructor(val loaded: Timer, val next: Timer) {
     init {
         require(next.id == loaded.id && next.owner == loaded.owner && next.key == loaded.key) {
             "A change keeps its timer: ${loaded.id} cannot become ${next.id}."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TimerChange && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "TimerChange(loaded=$loaded, next=$next)"
-
-    private fun valueFields(): List<Any?> = listOf(loaded, next)
 
     companion object {
         /** A TimerChange of the given fields; parameters added later come last, with a default. */

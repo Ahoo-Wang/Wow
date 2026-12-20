@@ -22,8 +22,11 @@ import {
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewDestination, ViewRouter } from '../runtime/routes.js';
 import type { ViewRolePreset } from '../runtime/viewStoreCapabilities.js';
-import { ToolRegistryContext, useToolRegistry } from '../react/toolRegistry.js';
-import type { ViewToolRegistry } from '../tools/types.js';
+import {
+  useSurfaceHost,
+  type ViewSurfaceHost,
+  ViewSurfaceHostContext,
+} from '../react/surfaceHost.js';
 import {
   routerNavigate,
   useAddressedDetail,
@@ -127,11 +130,11 @@ export interface ViewHostProps {
   /** `localStorage` key remembering the reader's chosen color mode. */
   rememberColorMode?: string;
   /**
-   * Optional headless tool registry cascading to nested workbenches, embeds,
-   * dashboards, and action dialogs so embedded AI assistants can inspect and
-   * control mounted views.
+   * Optional surface host observer cascading to nested workbenches, embeds,
+   * dashboards, and action dialogs (used by host extensions such as
+   * `@ahoo-wang/wow-ai-tools`).
    */
-  toolRegistry?: ViewToolRegistry;
+  surfaceHost?: ViewSurfaceHost;
   children: ReactNode;
 }
 
@@ -166,11 +169,11 @@ export function ViewHost({
   brand,
   colorMode,
   rememberColorMode,
-  toolRegistry,
+  surfaceHost,
   children,
 }: ViewHostProps) {
   const outer = useHosted();
-  const activeToolRegistry = useToolRegistry(toolRegistry);
+  const activeSurfaceHost = useSurfaceHost(surfaceHost);
   const detail = useAddressedDetail(own);
   const engine = ownEngine ?? app?.engine;
   // Read again whenever the app's change: a dataset found after the host
@@ -204,13 +207,13 @@ export function ViewHost({
   );
   useHostTheme(!outer, tokenSource, preset, brand);
   useEffect(() => {
-    if (!activeToolRegistry) return;
-    activeToolRegistry.setHostContext({
+    if (!activeSurfaceHost) return;
+    activeSurfaceHost.setHostContext({
       ...(engine ? { engine } : {}),
       ...(own ? { router: own } : {}),
       ...(messages ? { textWords: messages } : {}),
     });
-  }, [activeToolRegistry, engine, own, messages]);
+  }, [activeSurfaceHost, engine, own, messages]);
   const content = (
     <ViewEngineProvider
       engine={engine}
@@ -238,11 +241,11 @@ export function ViewHost({
       </ColorModeHost>
     </ViewEngineProvider>
   );
-  if (toolRegistry === undefined) return content;
+  if (surfaceHost === undefined) return content;
   return (
-    <ToolRegistryContext.Provider value={toolRegistry && activeToolRegistry}>
+    <ViewSurfaceHostContext.Provider value={surfaceHost && activeSurfaceHost}>
       {content}
-    </ToolRegistryContext.Provider>
+    </ViewSurfaceHostContext.Provider>
   );
 }
 

@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * One page of a paged query's results, and the total across every page.
@@ -30,6 +31,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * val uncounted = PagedList.of(total = null, list = page)
  * ```
  */
+@Poko
 class PagedList<out T> @InternalWowApi constructor(
     val total: Long?,
     val list: List<T>,
@@ -73,13 +75,6 @@ class PagedList<out T> @InternalWowApi constructor(
         exact: Boolean = this.exact,
     ): PagedList<T> = PagedList(total, list, exact)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PagedList<*> && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The rows counted, never shown: they hold the domain's data.
     override fun toString(): String = "PagedList(total=$total, size=${list.size}, exact=$exact)"
-
-    private fun valueFields(): List<Any?> = listOf(total, list, exact)
 }

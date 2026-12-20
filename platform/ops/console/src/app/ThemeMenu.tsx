@@ -11,67 +11,22 @@
  * limitations under the License.
  */
 
-import { Monitor, Moon, Sun } from "lucide-react";
-import { useColorMode, type ColorMode } from "@ahoo-wang/wow-view-engine/ui";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { useI18n, type Message } from "@/i18n.tsx";
+import { ConsoleThemeMenu } from "@ahoo-wang/wow-console-kit/app";
+import { useI18n } from "@/i18n.tsx";
 
 export const COLOR_MODE_STORAGE_KEY = "wow-ops-console.color-mode";
 
-const MODES: readonly {
-  value: ColorMode;
-  label: Message;
-  Icon: typeof Sun;
-}[] = [
-  { value: "light", label: "themeLight", Icon: Sun },
-  { value: "dark", label: "themeDark", Icon: Moon },
-  { value: "system", label: "themeSystem", Icon: Monitor },
-];
-
 /** Switches the console between light, dark and the system's colour mode. */
 export function ThemeMenu() {
-  const { mode, setMode } = useColorMode();
   const { t } = useI18n();
-  if (mode === "host") return null;
-  const ActiveIcon = mode === "light" ? Sun : mode === "dark" ? Moon : Monitor;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t("theme")}
-            title={t("theme")}
-          />
-        }
-      >
-        <ActiveIcon aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuRadioGroup
-          value={mode}
-          onValueChange={(value) => {
-            if (value === "light" || value === "dark" || value === "system")
-              setMode(value);
-          }}
-        >
-          {MODES.map(({ value, label, Icon }) => (
-            <DropdownMenuRadioItem key={value} value={value} closeOnClick>
-              <Icon aria-hidden="true" />
-              {t(label)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ConsoleThemeMenu
+      labels={{
+        theme: t("theme"),
+        light: t("themeLight"),
+        dark: t("themeDark"),
+        system: t("themeSystem"),
+      }}
+    />
   );
 }

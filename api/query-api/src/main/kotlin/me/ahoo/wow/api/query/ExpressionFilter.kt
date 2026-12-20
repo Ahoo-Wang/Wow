@@ -14,12 +14,14 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * Compares a computed [expression], for example the hours from `paidAt` to `shippedAt`, with [value]. A record whose
  * expression has no value (an operand is absent, or a division by zero) does not match, whatever the [comparison].
  * The expression is evaluated per record and cannot use an index, so the operator is expensive.
  */
+@Poko
 class ExpressionFilter @InternalWowApi constructor(
     val expression: AggregationExpression,
     val comparison: ComparisonOperator,
@@ -41,14 +43,7 @@ class ExpressionFilter @InternalWowApi constructor(
         value: Double = this.value,
     ): ExpressionFilter = ExpressionFilter(expression, comparison, value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ExpressionFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "ExpressionFilter(expression=$expression, comparison=$comparison)"
-
-    private fun valueFields(): List<Any?> = listOf(expression, comparison, value)
 
     companion object {
         /** A [ExpressionFilter] of the given values. */

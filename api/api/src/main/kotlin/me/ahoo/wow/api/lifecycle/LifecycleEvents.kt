@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.lifecycle
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The aggregate was deleted ([DeleteAggregate]).
@@ -50,19 +51,11 @@ class AggregateRestored {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class OwnerTransferred @InternalWowApi constructor(val ownerId: String) {
     init {
         require(ownerId.isNotBlank()) { "An owner id is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is OwnerTransferred && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "OwnerTransferred(ownerId=$ownerId)"
-
-    private fun valueFields(): List<Any?> = listOf(ownerId)
 
     companion object {
         /** An OwnerTransferred of the given fields; parameters added later come last, with a default. */
@@ -76,19 +69,11 @@ class OwnerTransferred @InternalWowApi constructor(val ownerId: String) {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class SpaceTransferred @InternalWowApi constructor(val spaceId: String) {
     init {
         require(spaceId.isNotBlank()) { "A space id is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SpaceTransferred && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "SpaceTransferred(spaceId=$spaceId)"
-
-    private fun valueFields(): List<Any?> = listOf(spaceId)
 
     companion object {
         /** A SpaceTransferred of the given fields; parameters added later come last, with a default. */

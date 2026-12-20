@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot.openapi
 
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
@@ -29,15 +30,8 @@ import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
  * so Swagger UI's Authorize sets those a request needs and sends them together; the anonymous caller, and an application's own resolver, declare none. An application with a resolver of its own declares how it
  * authenticates by a bean of this type, which replaces the host's.
  */
+@Poko
 class WowOpenApiSecurity(val schemes: Map<String, OpenApiSecurityScheme>) {
-    override fun equals(
-        other: Any?
-    ): Boolean = this === other || other is WowOpenApiSecurity && schemes == other.schemes
-
-    override fun hashCode(): Int = schemes.hashCode()
-
-    override fun toString(): String = "WowOpenApiSecurity(schemes=$schemes)"
-
     companion object {
         /** No security scheme: the anonymous caller's routes. */
         val NONE: WowOpenApiSecurity = WowOpenApiSecurity(emptyMap())

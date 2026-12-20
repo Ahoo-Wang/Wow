@@ -15,6 +15,7 @@ package me.ahoo.wow.api.lifecycle
 
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * Marks the aggregate deleted ([AggregateDeleted]). A deleted aggregate refuses every command but [RestoreAggregate];
@@ -51,19 +52,11 @@ class RestoreAggregate {
 
 /** Gives the aggregate to the owner [ownerId], the owner part of its scope; see [OwnerTransferred]. */
 @Description("Gives the aggregate to the owner ownerId.")
+@Poko
 class TransferOwner @InternalWowApi constructor(val ownerId: String) {
     init {
         require(ownerId.isNotBlank()) { "An owner id is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TransferOwner && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "TransferOwner(ownerId=$ownerId)"
-
-    private fun valueFields(): List<Any?> = listOf(ownerId)
 
     companion object {
         /** A TransferOwner of the given fields; parameters added later come last, with a default. */
@@ -74,19 +67,11 @@ class TransferOwner @InternalWowApi constructor(val ownerId: String) {
 
 /** Moves the aggregate to the space [spaceId], the space part of its scope; see [SpaceTransferred]. */
 @Description("Moves the aggregate to the space spaceId.")
+@Poko
 class TransferSpace @InternalWowApi constructor(val spaceId: String) {
     init {
         require(spaceId.isNotBlank()) { "A space id is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TransferSpace && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "TransferSpace(spaceId=$spaceId)"
-
-    private fun valueFields(): List<Any?> = listOf(spaceId)
 
     companion object {
         /** A TransferSpace of the given fields; parameters added later come last, with a default. */

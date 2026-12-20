@@ -56,6 +56,7 @@ test('each TypeScript package uploads under its own flag alone, which the status
     match => match[1],
   );
   assert.deepEqual(packages.sort(), [
+    'typescript-wow-ai-tools',
     'typescript-wow-client',
     'typescript-wow-generator',
     'typescript-wow-react',
@@ -156,6 +157,7 @@ test('the coverage job uploads each check shard, integration shard and package a
       'wow-generator',
       'wow-view-store',
       'wow-view-engine',
+      'wow-ai-tools',
     ].map(name => ({ flag: `typescript-${name}`, name: `typescript-${name}` })),
   ];
   assert.deepEqual(sessions, expected);
@@ -202,6 +204,7 @@ const INTEGRATION = [
   'integration-platform',
 ];
 const PACKAGES = [
+  'wow-ai-tools',
   'wow-client',
   'wow-generator',
   'wow-react',

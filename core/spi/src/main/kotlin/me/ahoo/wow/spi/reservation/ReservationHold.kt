@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.reservation
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
@@ -25,21 +26,13 @@ import me.ahoo.wow.api.annotation.WowSpi
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class ReservationAttempt @InternalWowApi constructor(val id: String, val requestId: String, val version: Int) {
     init {
         require(id.isNotBlank()) { "A reservation attempt's id is not blank." }
         require(requestId.isNotBlank()) { "A reservation attempt's request id is not blank." }
         require(version > ReservationStore.UNVERSIONED) { "An attempt commits at version 1 or later, not $version." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ReservationAttempt && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ReservationAttempt(id=$id, requestId=$requestId, version=$version)"
-
-    private fun valueFields(): List<Any?> = listOf(id, requestId, version)
 
     companion object {
         /** A ReservationAttempt of the given fields; parameters added later come last, with a default. */
@@ -57,16 +50,8 @@ class ReservationAttempt @InternalWowApi constructor(val id: String, val request
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class ReservationHold @InternalWowApi constructor(val attempt: ReservationAttempt, val expiresAt: Long) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ReservationHold && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ReservationHold(attempt=$attempt, expiresAt=$expiresAt)"
-
-    private fun valueFields(): List<Any?> = listOf(attempt, expiresAt)
-
     companion object {
         /** A ReservationHold of the given fields; parameters added later come last, with a default. */
         @JvmStatic

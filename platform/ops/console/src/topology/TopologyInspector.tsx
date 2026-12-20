@@ -13,7 +13,7 @@
 
 import { memo, useState } from "react";
 import { Link } from "react-router";
-import { Button } from "@/components/ui/button";
+import { Button } from "@ahoo-wang/wow-console-kit/ui";
 import { PARKED_PATH } from "@/views/bindings.ts";
 import {
   groupProcessors,

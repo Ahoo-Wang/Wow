@@ -77,18 +77,27 @@ The list is generated from the packages' sources, with the entry each is importe
 
 | Declaration | Kind | Entry |
 | --- | --- | --- |
-| `createWowCatalogProvider` | function | `@ahoo-wang/wow-client/tools` |
-| `createWowClientTools` | function | `@ahoo-wang/wow-client/tools` |
-| `CreateWowClientToolsOptions` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowAggregateOutput` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowCatalogAccessSubject` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowCatalogDegradedItem` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowCatalogProviderOptions` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowModelTarget` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowQueryOutput` | interface | `@ahoo-wang/wow-client/tools` |
-| `WowVisualSuggestion` | interface | `@ahoo-wang/wow-client/tools` |
-| `composeWowTools` | function | `@ahoo-wang/wow-view-engine/tools` |
-| `ComposeWowToolsOptions` | interface | `@ahoo-wang/wow-view-engine/tools` |
+| `createWowCatalogProvider` | function | `@ahoo-wang/wow-ai-tools/client` |
+| `createWowClientTools` | function | `@ahoo-wang/wow-ai-tools/client` |
+| `CreateWowClientToolsOptions` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowAggregateOutput` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowCatalogAccessSubject` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowCatalogDegradedItem` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowCatalogProviderOptions` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowModelTarget` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowQueryOutput` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `WowVisualSuggestion` | interface | `@ahoo-wang/wow-ai-tools/client` |
+| `composeWowTools` | function | `@ahoo-wang/wow-ai-tools/view` |
+| `ComposeWowToolsOptions` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `isWithheldToken` | function | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedAnalysisElement` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedAnalysisView` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedDashboardFilter` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedDashboardView` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedRecordView` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedViewSnapshot` | type | `@ahoo-wang/wow-ai-tools/view` |
+| `projectForAssistant` | function | `@ahoo-wang/wow-ai-tools/view` |
+| `WithheldToken` | interface | `@ahoo-wang/wow-ai-tools/view` |
 
 <!-- experimental:end -->
 

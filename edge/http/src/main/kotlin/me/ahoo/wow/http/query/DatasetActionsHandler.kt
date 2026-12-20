@@ -31,10 +31,10 @@ import me.ahoo.wow.http.revealedFor
 import me.ahoo.wow.http.vouchedFor
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryTargets
-import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.policy.DeniedColumns
+import me.ahoo.wow.query.policy.EffectiveDataset
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -66,9 +66,9 @@ internal class DatasetActionsHandler(
 ) {
     suspend fun actions(request: ServerRequest, name: AggregateType): ServerResponse = answering(name.context) {
         val caller = caller(request, name)
-        val (dataset, denied) = authorizedDataset(name, caller)
+        val effective = authorizedDataset(name, caller)
         Negotiation.checkAcceptable(request, alsoEventStream = false)
-        val discovered = provider.actionsOf(dataset, caller.caller)?.without(denied)
+        val discovered = provider.actionsOf(effective.dataset, caller.caller)?.without(effective.denied)
             ?: throw notFound("No reference actions are served for dataset $name.", name.context)
         val tag = "\"${discovered.version}\""
         if (request.headers().header(HttpHeaders.IF_NONE_MATCH).any { QueryHandler.matches(it, tag) }) {
@@ -81,14 +81,14 @@ internal class DatasetActionsHandler(
     suspend fun send(request: ServerRequest, name: AggregateType, field: String, command: String): ServerResponse =
         answering(name.context) {
             val caller = caller(request, name)
-            val (dataset, denied) = authorizedDataset(name, caller)
+            val effective = authorizedDataset(name, caller)
             Negotiation.checkJsonBody(request, "A dataset row action")
             Negotiation.checkAcceptable(request, alsoEventStream = false)
             val (target, body) = parseActionRequest(request.awaitBytesOrNull(), name.context)
-            if (field in denied) throw notAReference(field, dataset)
+            if (field in effective.denied) throw notAReference(field, effective.dataset)
             val call = DatasetActionCall(
                 caller = caller.caller,
-                dataset = dataset,
+                dataset = effective.dataset,
                 field = field,
                 command = command,
                 target = target,
@@ -107,19 +107,19 @@ internal class DatasetActionsHandler(
     suspend fun readState(request: ServerRequest, name: AggregateType, field: String): ServerResponse =
         answering(name.context) {
             val caller = caller(request, name)
-            val (dataset, denied) = authorizedDataset(name, caller)
+            val effective = authorizedDataset(name, caller)
             Negotiation.checkAcceptable(request, alsoEventStream = false)
             val target = parseStateTarget(request, name.context)
             val ifNoneMatch = request.headers().firstHeader(HttpHeaders.IF_NONE_MATCH)?.trim()
                 ?.takeIf { it.isNotEmpty() }
             val call = DatasetStatePreviewCall(
                 caller = caller.caller,
-                dataset = dataset,
+                dataset = effective.dataset,
                 field = field,
                 target = target,
                 ifNoneMatch = ifNoneMatch,
             )
-            val preview = call.takeUnless { field in denied }?.let { provider.readState(it) }
+            val preview = call.takeUnless { field in effective.denied }?.let { provider.readState(it) }
                 ?: throw notFound("No state preview is available for [$field] on dataset $name.", name.context)
             val tag = preview.eTag?.let(::quotedTag)
             val tagMatched = tag != null && ifNoneMatch != null && QueryHandler.matches(ifNoneMatch, tag)
@@ -140,23 +140,19 @@ internal class DatasetActionsHandler(
             .vouchedFor(request)
     }
 
-    /** The dataset [name] serves [caller], with the columns its policy denies that caller: no answer here names one. */
-    private suspend fun authorizedDataset(
-        name: AggregateType,
-        caller: QueryCaller,
-    ): Pair<QueryDataset, DeniedColumns> {
+    /** The caller-scoped [EffectiveDataset] [name] serves [caller]: no answer here names a denied column. */
+    private suspend fun authorizedDataset(name: AggregateType, caller: QueryCaller): EffectiveDataset {
         val gateway = queries.datasets[name]?.takeIf { queries.datasetVisibility.visible(it.dataset, caller) }
             ?: throw ProblemException(
                 statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset $name is served.", name.context),
             )
-        val denied = gateway.deniedColumns(caller) ?: throw ProblemException(
+        return gateway.effectiveDataset(caller) ?: throw ProblemException(
             statuses.problemOf(
                 FrameworkCodes.AUTH_FORBIDDEN,
                 "Not authorized to access dataset $name.",
-                name.context
+                name.context,
             ),
         )
-        return gateway.dataset to denied
     }
 
     /** These actions without those on a column of [denied], and without the name of a tenant column among them. */

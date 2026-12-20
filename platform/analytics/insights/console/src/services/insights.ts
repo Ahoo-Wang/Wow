@@ -18,7 +18,7 @@ import {
   type WowViewApp,
 } from "@ahoo-wang/wow-view-engine/ui/workbench";
 import { WowDatasetWordings, WowViewStore } from "@ahoo-wang/wow-view-store";
-import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
+import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "@ahoo-wang/wow-console-kit";
 
 export const INSIGHTS_DASHBOARD_ID = "insights.boards";
 

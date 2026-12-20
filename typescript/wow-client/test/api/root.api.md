@@ -469,6 +469,13 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
 }
 
 // @public
+export interface CommandRequestPreview {
+    readonly body?: object;
+    readonly method: 'POST' | 'DELETE';
+    readonly target: string;
+}
+
+// @public
 export interface CommandResult<R = Record<string, unknown>> {
     readonly chainEnded?: boolean;
     // (undocumented)
@@ -1690,6 +1697,9 @@ export interface Positioned<T> {
     readonly position?: string;
     readonly row: T;
 }
+
+// @public
+export function previewCommandRequest(client: WowClientOptions, command: CommandManifest, request: CommandRequest): CommandRequestPreview;
 
 // @public
 export interface Problem {

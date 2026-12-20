@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.ledger.Ledger
@@ -56,6 +57,7 @@ import kotlin.time.Duration.Companion.seconds
  * through its command topic, scanning the ledger every [interval]. [automatic] publishes only while that command topic
  * exists on the broker: the ops service creates it, so it exists once ops is deployed.
  */
+@Poko
 class LedgerPublishing @InternalWowApi constructor(
     val context: String = Ledger.OPS_CONTEXT,
     val interval: Duration = DEFAULT_INTERVAL,
@@ -65,15 +67,6 @@ class LedgerPublishing @InternalWowApi constructor(
         require(context.isNotBlank()) { "The ledger is published to a context." }
         require(interval.isPositive()) { "The ledger is scanned at a positive interval." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LedgerPublishing && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "LedgerPublishing(context=$context, interval=$interval, automatic=$automatic)"
-
-    private fun valueFields(): List<Any?> = listOf(context, interval, automatic)
 
     companion object {
         /** A LedgerPublishing of the given fields; parameters added later come last, with a default. */

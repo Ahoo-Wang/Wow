@@ -50,8 +50,7 @@ const viewEngineReference: DefaultTheme.SidebarItem[] = [
                 items: [
                     {text: 'Root entry', link: 'symbols'},
                     {text: '/react', link: 'symbols-react'},
-                    {text: '/tools', link: 'symbols-tools'},
-                    {text: '/tool-registry', link: 'symbols-tool-registry'},
+                    {text: '/spi', link: 'symbols-spi'},
                     {text: '/ui', link: 'symbols-ui'},
                     {text: '/testing', link: 'symbols-testing'},
                     {text: '/react-router', link: 'symbols-react-router'},
@@ -100,7 +99,17 @@ const typescriptEn: DefaultTheme.SidebarItem[] = [
             {text: '/errors', link: 'symbols-errors'},
             {text: '/routes', link: 'symbols-routes'},
             {text: '/testing', link: 'symbols-testing'},
-            {text: '/tools', link: 'symbols-tools'},
+        ],
+    },
+    {
+        base: '/reference/typescript/wow-ai-tools/',
+        text: 'wow-ai-tools',
+        collapsed: true,
+        items: [
+            {text: 'Root entry', link: 'symbols'},
+            {text: '/client', link: 'symbols-client'},
+            {text: '/registry', link: 'symbols-registry'},
+            {text: '/view', link: 'symbols-view'},
         ],
     },
     {

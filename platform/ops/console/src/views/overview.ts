@@ -33,7 +33,7 @@ import {
   status,
   STATUS_COLORS,
 } from "./parked.ts";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The overview's definition: a board owns no data, only its system board. */
 export const OVERVIEW = "ops-overview";

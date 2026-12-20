@@ -12,7 +12,7 @@ first, naming every breaking pull request.
   plugins are `id("me.ahoo.wow")`, `id("me.ahoo.wow.api")` and `id("me.ahoo.wow.service")` of `version "VERSION"`, resolved from Maven Central (add `mavenCentral()` to
   `pluginManagement.repositories`).
 - **npm**: `npm install @ahoo-wang/wow-client@VERSION`, `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine`,
-  `@ahoo-wang/wow-view-store`, `@ahoo-wang/wow-react`; under the `latest` dist-tag when VERSION is the latest line,
+  `@ahoo-wang/wow-view-store`, `@ahoo-wang/wow-react`, `@ahoo-wang/wow-ai-tools`; under the `latest` dist-tag when VERSION is the latest line,
   under `release-LINE` when it is a patch to an older line.
 - **Docker**, tags `VERSION` and `LINE`, and `latest` when VERSION is the latest line, pushed by `image-deploy.yml`:
   `ahoowang/wow-ops-server`, `ahoowang/wow-view-store-server`, `ahoowang/wow-analytics-catalog-server`,

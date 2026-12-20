@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The result of a [CountQuery].
@@ -21,6 +22,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * @property count The number of matches; when [exact] is `false`, the limit the count stopped at.
  * @property exact Whether [count] is every match; `false` reads as "at least [count]" (shown as `1000+`).
  */
+@Poko
 class CountResult @InternalWowApi constructor(
     val count: Long,
     val exact: Boolean,
@@ -30,15 +32,6 @@ class CountResult @InternalWowApi constructor(
             "count must not be negative."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CountResult && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "CountResult(count=$count, exact=$exact)"
-
-    private fun valueFields(): List<Any?> = listOf(count, exact)
 
     companion object {
         /** A [CountResult] of the given values. */

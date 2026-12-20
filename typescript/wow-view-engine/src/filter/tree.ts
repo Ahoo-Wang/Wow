@@ -531,6 +531,7 @@ function sameValue(left: unknown, right: unknown, budget: number): boolean {
   return true;
 }
 
+/** Counts the leaf conditions in a filter tree. */
 export function countLeaves(tree: FilterTree): number {
   let leaves = 0;
   for (const { node } of walkFilter(tree)) if (isFilterLeaf(node)) leaves += 1;

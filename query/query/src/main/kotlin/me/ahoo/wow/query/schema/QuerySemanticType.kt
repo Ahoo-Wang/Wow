@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAccessor
@@ -41,18 +42,11 @@ interface QuerySemanticType {
  */
 sealed interface Temporal : QuerySemanticType {
     data object Date : Temporal
+
+    @Poko
     class Epoch @InternalWowApi constructor(
         val timeUnit: TimeUnit = TimeUnit.MILLISECONDS,
     ) : Temporal {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Epoch && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Epoch(timeUnit=$timeUnit)"
-
-        private fun valueFields(): List<Any?> = listOf(timeUnit)
-
         companion object {
             /** A [Epoch] of the given values. */
             @JvmStatic
@@ -60,6 +54,8 @@ sealed interface Temporal : QuerySemanticType {
             fun of(timeUnit: TimeUnit = TimeUnit.MILLISECONDS): Epoch = Epoch(timeUnit)
         }
     }
+
+    @Poko
     class Formatted @InternalWowApi constructor(
         val pattern: String,
     ) : Temporal {
@@ -82,15 +78,6 @@ sealed interface Temporal : QuerySemanticType {
 
         /** [moment] written in [pattern]. */
         internal fun format(moment: TemporalAccessor): String = formatter.format(moment)
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Formatted && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Formatted(pattern=$pattern)"
-
-        private fun valueFields(): List<Any?> = listOf(pattern)
 
         companion object {
             /** A [Formatted] of the given values. */
