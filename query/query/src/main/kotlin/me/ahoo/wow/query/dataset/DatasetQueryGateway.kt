@@ -221,11 +221,10 @@ class DefaultDatasetQueryGateway private constructor(
         return flowUnder(query, block = { delegate.aggregate(query, caller) }) { row ->
             val plan = kAnonymity
             val minK = decision.minGroupCount?.takeIf { it > 1 }?.toLong()
-            val count = plan?.countAlias?.let { row.get(it)?.asLong() }
-            if (minK != null && count != null && count < minK) {
+            if (minK != null && plan != null && plan.hides(row, minK)) {
                 null
             } else {
-                plan?.stripAlias?.let(row::remove)
+                plan?.stripAliases?.forEach(row::remove)
                 row
             }
         }
