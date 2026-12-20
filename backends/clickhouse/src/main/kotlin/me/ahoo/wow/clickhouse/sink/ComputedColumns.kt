@@ -47,6 +47,25 @@ data class ComputedColumn(val name: String, val type: String, val expression: St
 }
 
 /**
+ * What decides which of an aggregate's rows `_state` keeps, the version column of its `ReplacingMergeTree`: the row of
+ * the highest commit `version`; of one commit's, the one whose access attributes are of the highest version
+ * (`access_as_of`); of those, an access stamp's (`access_is_stamp`) over the commit's own, which may have been read
+ * before the stamp; and of two stamps as of one version, the one inserted last, as a stamp of the same version
+ * writes the attributes again. But for those two, the rows of one commit may arrive in any order. A commit's row that
+ * is written again, a replay's, does not replace a stamp's either: to fill `_state` anew, drop it first. A version is an `Int`, so the three fit 64 bits.
+ */
+internal object ReplacingOrder {
+    const val NAME: String = "replacing_order"
+
+    val COLUMN: ComputedColumn = ComputedColumn(
+        NAME,
+        "UInt64",
+        "bitOr(bitShiftLeft(toUInt64(version), 32), " +
+            "bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp)))",
+    )
+}
+
+/**
  * The access columns of `_state`: one per access attribute, `access_<name>`, read from the stored `access` (the
  * attributes as JSON text) when a row is inserted: the built-in `owner` and `space` first, strings every aggregate has
  * ([BUILT_IN]), then each the Manifest declares. A declared attribute's name is never a built-in one's

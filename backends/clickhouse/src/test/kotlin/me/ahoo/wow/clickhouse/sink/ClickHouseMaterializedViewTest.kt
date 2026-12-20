@@ -214,7 +214,7 @@ class ClickHouseMaterializedViewTest {
             "`default`.`shop__order__state_events_local`",
         )
         statements.engines[schema.state] = distributedEngine(
-            "version",
+            "replacing_order",
             "tenant_id, aggregate_id",
             "",
             "`default`.`shop__order__state_local`",

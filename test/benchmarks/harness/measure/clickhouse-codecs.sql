@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS `default`.`transfer__account__state_events`
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
-    `state_numbers` Map(String, String) CODEC(ZSTD(1))
+    `state_numbers` Map(String, String) CODEC(ZSTD(1)),
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(commit_time)

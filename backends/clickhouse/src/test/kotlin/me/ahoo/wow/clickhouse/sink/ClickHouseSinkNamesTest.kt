@@ -157,19 +157,8 @@ class ClickHouseSinkNamesTest {
                 .contains("a Sink generation above the one that wrote them")
                 .contains("2 by default")
                 .contains("then drop them")
-                .contains(
-                    "stop every node, drop the views `default`.`shop_order_state_flat`, " +
-                        "`default`.`shop_order_state_mv`, `default`.`shop_order_events_mv`, drop the new views and " +
-                        "then the new tables if a node created them",
-                )
-                .contains(
-                    "RENAME TABLE `default`.`shop_order_state_events` TO `default`.`shop__order__state_events`, " +
-                        "`default`.`shop_order_state` TO `default`.`shop__order__state`, " +
-                        "`default`.`shop_order_events` TO `default`.`shop__order__events`,",
-                )
                 .contains("Under ddl validate or none, the Sink creates nothing: create the new tables and views")
-                .contains("raises the generation above every one that ran, 3 if this version ran with its default")
-                .contains("set the generation to the one that wrote them (1 unless it was raised)")
+                .doesNotContain("RENAME")
         }
 
     @Test
@@ -269,7 +258,7 @@ class ClickHouseSinkNamesTest {
     }
 
     @Test
-    fun `shared prefix former tables without catalog confirmation should not warn or suggest RENAME TABLE (#8990)`() =
+    fun `shared prefix former tables without catalog confirmation should not warn (#8990)`() =
         runTest {
             val first = AggregateType("a-b", "c")
             val second = AggregateType("a", "b-c")
@@ -288,7 +277,7 @@ class ClickHouseSinkNamesTest {
                 secondSink.write(listOf(recordOf(type = second)))
             }.assert().isEmpty()
 
-            // Under ddl=validate, neither aggregate warns or offers a dangerous RENAME TABLE for shared tables.
+            // Under ddl=validate, neither aggregate warns of the shared tables.
             val validateStatements = RecordingStatements().apply {
                 ClickHouseSinkSchema.formerNamesOf(first).keys.forEach { former ->
                     tables["default.$former"] = emptyList()
@@ -330,15 +319,12 @@ class ClickHouseSinkNamesTest {
         val firstWarnings = warningsOf { firstSink.write(listOf(recordOf(type = first))) }
         firstWarnings.single().assert()
             .contains("a-b.c")
-            .contains("RENAME TABLE `default`.`a_b_c_state_events` TO `default`.`a_b__c__state_events`")
-            .contains(
-                "drop the views `default`.`a_b_c_state_flat`, " +
-                    "`default`.`a_b_c_state_mv`, `default`.`a_b_c_events_mv`",
-            )
+            .contains("a_b_c_state_events, a_b_c_state, a_b_c_events, a_b_c_state_flat")
+            .contains("then drop them").doesNotContain("is also a former name")
     }
 
     @Test
-    fun `shared suffix former tables should not warn for the other aggregate and should omit RENAME TABLE when unconfirmed (#8990)`() =
+    fun `shared suffix former tables should not warn for the other aggregate and should name it when unconfirmed (#8990)`() =
         runTest {
             val order = AggregateType("shop", "order")
             val orderState = AggregateType("shop", "order_state")
@@ -350,7 +336,7 @@ class ClickHouseSinkNamesTest {
             }
 
             // Without wow_catalog: order_state sees only the shared shop_order_state_events -> no warning;
-            // order sees its unambiguous tables plus the unconfirmed shared table -> warns without RENAME TABLE.
+            // order sees its unambiguous tables plus the unconfirmed shared table -> warns naming the other aggregate.
             val sinks = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(ddl = Ddl.AUTO))
             val orderSink = sinks.sinkOf(order.context, order.name).also { statements.create(it.schema) }
             val orderStateSink = sinks.sinkOf(orderState.context, orderState.name).also { statements.create(it.schema) }
@@ -361,11 +347,10 @@ class ClickHouseSinkNamesTest {
             orderWarnings.single().assert()
                 .contains("shop_order_state, shop_order_events")
                 .contains("shop_order_state_events is also a former name of shop.order_state")
-                .contains("do not rename the old tables by hand")
-                .doesNotContain("RENAME TABLE")
+                .contains("drop it only once the new tables of each are filled")
 
             // With wow_catalog confirming shop_order_state_events belongs to shop.order (role state_events):
-            // order_state still gets no warning (wrong aggregate and wrong role); order gets full RENAME TABLE.
+            // order_state still gets no warning (wrong aggregate and wrong role); order is warned of all.
             statements.catalogOwners["default.shop_order_state_events"] =
                 CatalogOwner(order, CatalogEntries.STATE_EVENTS)
             val confirmedSinks = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(ddl = Ddl.AUTO))
@@ -376,7 +361,8 @@ class ClickHouseSinkNamesTest {
                 confirmedSinks.sinkOf(order.context, order.name).write(listOf(recordOf(type = order)))
             }
             confirmedOrderWarnings.single().assert()
-                .contains("RENAME TABLE `default`.`shop_order_state_events` TO `default`.`shop__order__state_events`")
+                .contains("shop_order_state_events, shop_order_state, shop_order_events")
+                .doesNotContain("is also a former name")
         }
 
     @Test

@@ -74,8 +74,11 @@ class ClickHouseSinkAccessStampTest {
 
             val written = WowJson.mapper.readTree(body.trim()) as ObjectNode
             written.get("access").stringValue().assert().isEqualTo(AccessValues.text(updatedAccess))
+            written.get("access_as_of").intValue().assert().isEqualTo(2)
+            written.get("access_is_stamp").booleanValue().assert().isTrue()
             // Every other stored column is preserved verbatim.
-            ClickHouseSinkSchema.STATE_COLUMNS.map { it.name }.filterNot { it == "access" }.forEach { column ->
+            val stamped = setOf("access", "access_as_of", "access_is_stamp")
+            ClickHouseSinkSchema.STATE_COLUMNS.map { it.name }.filterNot(stamped::contains).forEach { column ->
                 written.get(column).assert().isEqualTo(original.get(column))
             }
         }
@@ -90,12 +93,12 @@ class ClickHouseSinkAccessStampTest {
             statements.seedState(
                 "default",
                 "shop__order__state",
-                stateRowOf(id = "converged", version = 2, access = unchangedAccess),
+                stateRowOf(id = "converged", version = 2, access = unchangedAccess).stampedAsOf(2),
             )
             // Reordered JSON keys with identical normalized values must also be treated as converged.
             val reordered = stateRowOf(id = "reordered", version = 2).apply {
                 put("access", """{"department":"legal","space":null,"owner":"owner-1"}""")
-            }
+            }.stampedAsOf(2)
             statements.seedState("default", "shop__order__state", reordered)
             statements.seedState("default", "shop__order__state", stateRowOf(id = "stale", version = 2))
 
@@ -115,6 +118,42 @@ class ClickHouseSinkAccessStampTest {
             row.get("aggregate_id").stringValue().assert().isEqualTo("stale")
             row.get("access").stringValue().assert().isEqualTo(AccessValues.text(unchangedAccess))
         }
+
+    /** #9825: each row keeps the version its attributes are of, and a stamp as of an earlier one passes over it. */
+    @Test
+    fun `a stamp as of an earlier version than the row's attributes is passed over`(): Unit = runTest {
+        val sink = sinks().sinkOf("shop", "order")
+        val ref = ORDER.ref("tenant-1", "order-1")
+        val newer = mapOf("owner" to "owner-1", "space" to null, "region" to "EU")
+        val older = mapOf("owner" to "owner-1", "space" to null, "region" to "US")
+        statements.seedState("default", "shop__order__state", stateRowOf(version = 5))
+
+        sink.stamp(ref, newer, asOf = 9, from = 1, until = 10).assert().isEqualTo(1)
+        sink.stamp(ref, older, asOf = 7, from = 1, until = 8).assert().isEqualTo(0)
+
+        val row = WowJson.mapper.readTree(statements.inserts.single().second.trim()) as ObjectNode
+        row.get("access").stringValue().assert().isEqualTo(AccessValues.text(newer))
+        row.get("access_as_of").intValue().assert().isEqualTo(9)
+    }
+
+    /** The row says which version its attributes are of and that a stamp wrote it, even when they are the same. */
+    @Test
+    fun `a commit's row that holds the stamp's attributes is written as stamped once`(): Unit = runTest {
+        val sink = sinks().sinkOf("shop", "order")
+        val ref = ORDER.ref("tenant-1", "order-1")
+        val access = mapOf("owner" to "owner-1", "space" to null, "department" to "sales")
+        statements.seedState("default", "shop__order__state", stateRowOf(version = 2, access = access))
+
+        sink.stamp(ref, access, asOf = 2, from = 1, until = 3).assert().isEqualTo(1)
+        sink.stamp(ref, access, asOf = 2, from = 1, until = 3).assert().isEqualTo(0)
+        // The same attributes as of a later version still raise the row's.
+        sink.stamp(ref, access, asOf = 4, from = 1, until = 5).assert().isEqualTo(1)
+        val written = statements.inserts.map { WowJson.mapper.readTree(it.second.trim()) }
+        written.map { it.get("access_as_of").intValue() }.assert().containsExactly(2, 4)
+    }
+
+    private fun ObjectNode.stampedAsOf(version: Int): ObjectNode =
+        put("access_as_of", version).put("access_is_stamp", true)
 
     @Test
     fun `oscillations A to B to A produce distinct monotonic stamp tokens so deduplication never drops a revert`(): Unit =
@@ -192,7 +231,7 @@ class ClickHouseSinkAccessStampTest {
         rows.forEach { statements.seedState("default", "shop__order__state", it) }
 
         val updated = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
-        val sampleRow = rows[0].deepCopy().apply { put("access", AccessValues.text(updated)) }
+        val sampleRow = rows[0].deepCopy().apply { put("access", AccessValues.text(updated)) }.stampedAsOf(1)
         val sampleBytes = WowJson.mapper.writeValueAsBytes(sampleRow).size + 1
         val sink = sinks(
             ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 2, maxBatchBytes = sampleBytes * 2 + 16),
