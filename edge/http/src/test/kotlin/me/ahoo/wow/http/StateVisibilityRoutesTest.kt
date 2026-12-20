@@ -77,7 +77,10 @@ class StateVisibilityRoutesTest {
         val tenantLevel = mapOf("X-Tenant-Level" to "true")
         node.http.get("/shop/cart/c-one/state", user, tenantLevel).status.assert().isEqualTo(200)
         node.http.get("/shop/cart/c-one/state?version=1", user, tenantLevel).status.assert().isEqualTo(200)
-        node.http.get("/shop/cart/c-one/state/trace", user, tenantLevel).status.assert().isEqualTo(200)
+        val trace = node.http.get("/shop/cart/c-one/state/trace", user, tenantLevel)
+        trace.status.assert().isEqualTo(200)
+        // A trace is its caller's, as every read of the public port is: no shared cache keeps it.
+        trace.headers.getFirst("Cache-Control").assert().isEqualTo("private, no-cache")
         node.http.get("/shop/cart/c-one/state?minVersion=1", user, tenantLevel).status.assert().isEqualTo(200)
 
         node.http.streamsRead.set(0)

@@ -450,8 +450,16 @@ internal class ServiceRouteHandling(
             }
             return read as T? ?: throw MalformedRouteRequestException(
                 name,
-                "The $what $name is '$value', which does not read as a ${type.simpleName}.",
+                "The $what $name is '$value', which is not ${readAs(type)}.",
             )
+        }
+
+        /** What a parameter of [type] may be, in the words of its schema: never the name of a class of the server's. */
+        private fun readAs(type: KClass<*>): String = when (type) {
+            Int::class, Long::class -> "a whole number of its range"
+            Double::class -> "a number"
+            Boolean::class -> "true or false"
+            else -> "one of ${type.java.enumConstants.orEmpty().joinToString { (it as Enum<*>).name }}"
         }
     }
 

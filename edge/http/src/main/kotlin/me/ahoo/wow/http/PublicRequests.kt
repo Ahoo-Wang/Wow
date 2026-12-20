@@ -69,7 +69,8 @@ internal class PublicRequests(
 
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
         val response = refusal(request)?.let { Mono.just(it.toResponse()) } ?: next.handle(request)
-        return response.map(SecurityHeaders::wrap)
+        val read = SecurityHeaders.isRead(request.method())
+        return response.map(if (read) SecurityHeaders::wrapRead else SecurityHeaders::wrap)
     }
 
     /** The problem [request] is refused with, or null when it goes on to its route. */

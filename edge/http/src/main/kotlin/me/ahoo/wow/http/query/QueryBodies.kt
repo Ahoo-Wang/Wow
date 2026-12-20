@@ -20,12 +20,12 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.http.problem.where
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.json.JsonReadFailures
 import tools.jackson.core.JacksonException
-import tools.jackson.core.exc.StreamReadException
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
@@ -101,9 +101,8 @@ internal object QueryBodies {
                 invalid,
             )
         }
-        val at = (invalid as? StreamReadException)?.location?.let { " (line ${it.lineNr}, column ${it.columnNr})" }
         throw QueryRequestException(
-            "Request body is not valid JSON${at.orEmpty()}.",
+            "Request body is not valid JSON${invalid.where()}.",
             QueryErrorCodes.INVALID_JSON,
             cause = invalid,
         )
