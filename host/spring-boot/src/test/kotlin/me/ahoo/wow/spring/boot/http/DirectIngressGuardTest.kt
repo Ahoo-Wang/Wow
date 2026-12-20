@@ -21,6 +21,7 @@ import me.ahoo.wow.spring.boot.HostTestApp
 import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.FactoryBean
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.webflux.autoconfigure.WebHttpHandlerBuilderCustomizer
 import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Bean
@@ -44,6 +45,7 @@ import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.server.WebExceptionHandler
 import org.springframework.web.server.WebFilter
 import org.springframework.web.server.WebFilterChain
+import org.springframework.web.server.WebHandler
 import org.springframework.web.server.adapter.WebHttpHandlerBuilder
 import org.springframework.web.server.handler.ResponseStatusExceptionHandler
 import reactor.core.publisher.Mono
@@ -65,6 +67,8 @@ class DirectIngressGuardTest {
             PrototypeFilter::class.java,
             FactoryFilter::class.java,
             OwnHttpHandler::class.java,
+            WrappedDispatcher::class.java,
+            WrappedRouterMapping::class.java,
             RouterMappingInFront::class.java,
             PrototypeMappingInFront::class.java,
             OwnHandlerAdapter::class.java,
@@ -161,6 +165,37 @@ class DirectIngressGuardTest {
             return HttpHandler { request, response ->
                 response.headers.set(SEEN, "yes")
                 built.handle(request, response)
+            }
+        }
+    }
+
+    /** Puts a handler of its own around a bean of WebFlux's, the innermost layer of the chain or the routes' mapping. */
+    private class Wrapping(private val name: String, private val wrap: (Any) -> Any) : BeanPostProcessor {
+        override fun postProcessAfterInitialization(bean: Any, beanName: String): Any =
+            if (beanName == name) wrap(bean) else bean
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class WrappedDispatcher {
+        @Bean
+        fun wrappingDispatcher(): BeanPostProcessor = Wrapping("webHandler") { own ->
+            WebHandler { exchange ->
+                exchange.response.headers.set(SEEN, "yes")
+                (own as WebHandler).handle(exchange)
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class WrappedRouterMapping {
+        @Bean
+        fun wrappingMapping(): BeanPostProcessor = Wrapping("routerFunctionMapping") { own ->
+            object : HandlerMapping, Ordered {
+                override fun getOrder(): Int = (own as Ordered).order
+                override fun getHandler(exchange: ServerWebExchange): Mono<Any> {
+                    exchange.response.headers.set(SEEN, "yes")
+                    return (own as HandlerMapping).getHandler(exchange)
+                }
             }
         }
     }
