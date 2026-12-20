@@ -188,6 +188,17 @@ describe("the CoSec sign-in", () => {
     expect(store.get()).toBeNull();
   });
 
+  it("keeps no caller of headers where a token is in force at the start", async () => {
+    new CallerStore(localStorage).set(ALICE);
+    const token = accessToken({ sub: "bob" });
+    new TokenStorage().signIn({ accessToken: token, refreshToken: token });
+    expect(new CallerStore(localStorage, new TokenStorage()).get()).toMatchObject(
+      { user: "bob" },
+    );
+    new TokenStorage().signOut();
+    expect(new CallerStore(localStorage, new TokenStorage()).get()).toBeNull();
+  });
+
   it("refuses a token that is not one, or has expired, and keeps the caller", () => {
     const store = new CallerStore(null, new TokenStorage());
     store.set(ALICE);

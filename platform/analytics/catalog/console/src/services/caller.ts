@@ -160,6 +160,7 @@ export class CallerStore {
   ) {
     this.headers = readCaller(this.read());
     this.caller = this.current();
+    if (this.caller?.via === "cosec") this.keep(null);
     // The token is shared with other tabs and CoSec front ends, and the
     // requests read it from storage: who the console says is calling follows
     // a sign-in or sign-out made there.
@@ -244,7 +245,7 @@ export class CallerStore {
     const next = this.current();
     if (sameCaller(next, this.caller)) return;
     // A token signed in with ends a caller of headers, here as where it was.
-    if (next?.via === "cosec") this.headers = null;
+    if (next?.via === "cosec") this.keep(null);
     // A token let go once it ran out (the client drops one it cannot
     // refresh) is said to have expired; another tab's sign-out says nothing.
     if (next) this.why = null;
