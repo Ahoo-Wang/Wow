@@ -514,9 +514,17 @@ export function lostWireRefusal(
     ...filtersOf(before.draft).map(field => field.name),
     ...leavesIn(before.draft.fixed, () => true).map(leaf => leaf.field),
   ]);
+  // A filter the edit removes holds no value after it.
+  const kept = new Set(filtersOf(nextDraft).map(field => field.name));
+  const nextFilters = {
+    ...before.filters,
+    values: Object.fromEntries(
+      Object.entries(before.filters.values).filter(([name]) => kept.has(name)),
+    ),
+  };
   for (const name of names) {
     const hadHeld = heldOf(name, before.draft, before.filters);
-    const staysHeld = heldOf(name, nextDraft, before.filters);
+    const staysHeld = heldOf(name, nextDraft, nextFilters);
     if (!hadHeld || !staysHeld) continue;
     const was = saidOf(name, before.draft, runtime, engine);
     const left = saidOf(name, nextDraft, runtime, engine);
