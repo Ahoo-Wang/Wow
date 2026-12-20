@@ -97,7 +97,11 @@ export interface ToolApprovalPolicy<
  */
 export type ToolApprovalRunResult =
   | {
-      /** Indicates the tool executed and produced a JSON payload. */
+      /**
+       * `tool.execute` ran and produced a JSON payload. Whether the tool
+       * reported success is `ok`: a tool's own refusal at execute time
+       * comes back here with `ok: false`.
+       */
       readonly status: 'executed';
       /** Effective risk classification resolved before execution. */
       readonly risk: ToolRisk;
@@ -110,10 +114,11 @@ export type ToolApprovalRunResult =
       /** Raw JSON payload returned by `tool.execute`. */
       readonly output: ToolJsonValue;
       /**
-       * Whether the tool reported success: `false` when it refused or failed
-       * at execute time (`{ ok: false, code }`), so `executed` with `ok:
-       * false` sent nothing the tool did not report. Read from the output as
-       * `inspectWowToolResult` reads it.
+       * Whether the tool reported success, read from the output as
+       * `inspectWowToolResult` reads it. `ok: false` is a refusal before
+       * anything was sent (`forbidden`, `stale_confirmation`, ...) or a
+       * failure after a command was sent (a wait that timed out, a failed
+       * result), which may have been applied: `errorCode` tells which.
        */
       readonly ok: boolean;
       /** The tool's own error code, when `ok` is `false`. */
