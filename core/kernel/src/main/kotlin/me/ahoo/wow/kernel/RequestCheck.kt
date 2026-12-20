@@ -61,6 +61,9 @@ internal class RequestCheck(
     val reach: CommandReach,
     private val commandType: CommandType,
     private val codec: EventCodec,
+    /** Where the state before a transferring stream is replayed from, at most [maxReplay] streams ([stateBefore]). */
+    private val history: StateHistory,
+    private val maxReplay: Int,
 ) {
     /** Whether the decide function and its after hooks do no I/O ([DecideFunction.Sync], [AfterFunction.Sync]). */
     val pure = decider is DecideFunction.Sync &&
@@ -182,16 +185,23 @@ internal class RequestCheck(
     /**
      * The answer to the command when [existing] committed its request: a duplicate, or a refusal. A retry of a stream
      * that transferred its aggregate ([transferred]) reads the one before it, whose scope is what its caller is checked
-     * on; a read that fails with a non-fatal failure other than [StorageUnavailableException] answers
-     * [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when non-null.
+     * on; under an access policy, the state before it, replayed ([stateBefore]), which its caller must read as well. A
+     * read or replay that fails with a non-fatal failure other than [StorageUnavailableException] (a replay past
+     * [maxReplay] among them) answers [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when
+     * non-null.
      */
     suspend fun duplicateOf(existing: EventStreamRecord, suppress: Throwable? = null): CommandOutcome {
+        var replayed: CachedState? = null
         // A creation leaves its aggregate within its creator's reach, transferred or not ([leaves]): its scope after it.
         val before = if (reach.trusted || existing.version == 1 || !transferred(existing)) {
             existing.scope
         } else {
             try {
-                scopeBefore(existing) ?: return notFound(command)
+                if (reach.governed) {
+                    (stateBefore(existing) ?: return notFound(command)).also { replayed = it }.scope
+                } else {
+                    scopeBefore(existing) ?: return notFound(command)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unavailable: StorageUnavailableException) {
@@ -204,7 +214,22 @@ internal class RequestCheck(
                 return unknownLookup(readFailure, suppress)
             }
         }
-        return duplicate(existing, before, command, commandType, reach, codec)
+        return duplicate(existing, before, command, commandType, reach, codec, replayed)
+    }
+
+    /**
+     * The state [existing]'s aggregate had before it, replayed from the log, at most [maxReplay] streams: null when the
+     * log does not hold it. A later stamp of the stream before rewrites the attributes it records, so they are no
+     * account of that state; the replay is.
+     */
+    private suspend fun stateBefore(existing: EventStreamRecord): CachedState? {
+        @Suppress("UNCHECKED_CAST") // The model of [existing]'s aggregate type, whatever its state class.
+        val typed = model as AggregateModel<Any>
+        val before = history.stateAt(typed, existing.ref, existing.version - 1, snapshot = null, maxReplay)
+        if (before == null) {
+            logger.warn { "The log holds ${existing.ref}@${existing.version} and not the streams before it." }
+        }
+        return before
     }
 
     /**
@@ -342,10 +367,11 @@ internal class RequestCheck(
 internal class RequestChecks(
     private val log: EventLog,
     private val states: StateCache,
-    /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up after each load. */
-    private val recentRequests: Int,
+    /** Its [KernelOptions.recentRequests] and [KernelOptions.maxReplay]. */
+    private val options: KernelOptions,
     private val policies: WritePolicies,
     private val codec: EventCodec,
+    private val history: StateHistory,
 ) {
     /** The check of [command], of [commandType], which [decider] of [model] decides, run under [lease]. */
     fun of(
@@ -357,7 +383,7 @@ internal class RequestChecks(
     ): RequestCheck = RequestCheck(
         log,
         states,
-        recentRequests,
+        options.recentRequests,
         model,
         decider,
         command,
@@ -365,6 +391,8 @@ internal class RequestChecks(
         CommandReach(model, policies.of(model.type), command),
         commandType,
         codec,
+        history,
+        options.maxReplay,
     )
 }
 

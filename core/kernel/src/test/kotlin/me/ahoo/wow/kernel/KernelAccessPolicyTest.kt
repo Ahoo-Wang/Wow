@@ -26,6 +26,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -57,6 +58,8 @@ class KernelAccessPolicyTest {
 
     data class Moved(val department: String)
 
+    data class Relocate(val space: String, val department: String)
+
     data class Share(val subject: String)
 
     data class Shared(val subject: String)
@@ -70,6 +73,7 @@ class KernelAccessPolicyTest {
         decide<Write>(Creation.REQUIRED) { _, body -> Decision.events(Written(body.department, body.level)) }
         decide<Retitle> { _, body -> Decision.events(Retitled(body.title)) }
         decide<Move> { _, body -> Decision.events(Moved(body.department)) }
+        decide<Relocate> { _, body -> Decision.events(SpaceTransferred.of(body.space), Moved(body.department)) }
         decide<Share> { _, body -> Decision.events(Shared(body.subject)) }
         evolve<Written> {
             department = it.department
@@ -240,6 +244,36 @@ class KernelAccessPolicyTest {
             send(Write("sales"), carol, requestId = "closed").rejected().rejection.code.assert()
                 .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         }
+
+    @Test
+    fun `a retried stream that moved the document is answered to a caller who may read it before and after`(): Unit =
+        runTest {
+            val both = caller("alice", "sales", "hr")
+            send(Write("sales"), both).committed()
+            val moved = send(Relocate("b", "hr"), both, requestId = "move").committed()
+            // Carol may read the document as it is now, never as it was: she is told nothing of the stream.
+            send(Relocate("b", "hr"), carol, requestId = "move").rejected().rejection.code.assert()
+                .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            send(Relocate("b", "hr"), both, requestId = "move").assert()
+                .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        }
+
+    @Test
+    fun `a retried stream that moved the document further back than a replay reaches is unknown`(): Unit = runTest {
+        val both = caller("alice", "sales", "hr")
+        send(Write("sales"), both).committed()
+        send(Retitle("plan"), both).committed()
+        send(Relocate("b", "hr"), both, requestId = "move").committed()
+        // The state before the move is two streams away, one more than this kernel replays.
+        val short = Kernel(
+            log,
+            EventCodec(),
+            options = KernelOptions(maxReplay = 1),
+            policies = { if (it == model.type) policy else null },
+        )
+        short.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).assert()
+            .isInstanceOf(CommandOutcome.Unknown::class.java)
+    }
 
     @Test
     fun `a comparison of an attribute the aggregate does not have denies, isNull included, as its queries read it`():
