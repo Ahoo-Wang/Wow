@@ -217,6 +217,14 @@ class ClickHouseAccessWalkIntegrationTest {
         // A newer commit's row always does.
         sink.write(listOf(recordOf(id = "order-3", version = 3, access = us)))
         departmentOf("order-3").assert().isEqualTo("us")
+        // And over a stamp as of a later version than its own, the highest one a commit can have included.
+        sink.stamp(ORDER.ref("tenant-1", "order-3"), eu, asOf = Int.MAX_VALUE, from = 1, until = Int.MAX_VALUE)
+            .assert().isEqualTo(1)
+        departmentOf("order-3").assert().isEqualTo("eu")
+        sink.write(listOf(recordOf(id = "order-3", version = 4, access = sales)))
+        departmentOf("order-3").assert().isEqualTo("sales")
+        sink.write(listOf(recordOf(id = "order-3", version = Int.MAX_VALUE, access = us)))
+        departmentOf("order-3").assert().isEqualTo("us")
     }
 
     @Test

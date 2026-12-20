@@ -65,8 +65,8 @@ If a snapshot table/collection/index was dropped while `wow_snapshot_table` stil
 
 Adding/removing `@Access` attributes or raising `@AggregateRoot(accessRevision = n)` (when derivation logic changes without changing attribute names/types) triggers a background **access walk** once the last node of the previous access schema stops.
 
-- **Ordering:** The walk waits until `wow.access` and any stamping Sink (such as an Elasticsearch events index) have checkpointed past the walk's heads, then stamps the log, all snapshot stores, and the Elasticsearch events index aggregate by aggregate.
-- **ClickHouse is not walked.** After the access walk logs `The access walk of <type> is completed: <n> aggregates stamped.`, drop the ClickHouse sink's tables and raise the sink's generation to refill from the stamped log.
+- **Ordering:** The walk waits until `wow.access` and any stamping Sink (an Elasticsearch events index, a ClickHouse sink) have checkpointed past the walk's heads, then stamps the log, all snapshot stores, the Elasticsearch events index, and ClickHouse's `_state` aggregate by aggregate.
+- **ClickHouse's `_state` is walked too**, so the datasets over it follow the walk and no rebuild is needed after it; the rows of `_state_events` and `_events` keep what they were written with.
 - **Pacing & tuning:**
   - Defaults: `wow.access.walk-share` (`0.25`), `wow.access.walk-rate` (`500` aggregates/s), `wow.access.walk-batch` (`100`).
   - Automatically backs off (halving down to 1/8 of `walk-share`) under write pressure when the store's adaptive query bound is active (disabled if `wow.query.max-concurrent` is fixed).

@@ -82,10 +82,6 @@ class ClickHouseSinkEngineTest {
                 // The base table's columns ended with the one left out.
                 .replace("CODEC(ZSTD(1)),\n)", "CODEC(ZSTD(1))\n)")
         }.forEach(::execute)
-        execute(
-            "INSERT INTO $database.${schema.stateEvents} (id, tenant_id, aggregate_id, version, access) " +
-                "VALUES ('order-9', 'tenant-1', 'order-9', 1, '{}')",
-        )
         listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
             refusal(ddl).assert().contains(
                 "shop__order__state is a ReplacingMergeTree(version), where the Sink makes a " +
@@ -102,6 +98,12 @@ class ClickHouseSinkEngineTest {
         statements.columns(database, schema.stateEvents).map { it.name }.assert().contains("access_as_of")
         statements.stateRows(database, schema.state, listOf(recordOf().ref)).single()
             .get("access_as_of").intValue().assert().isEqualTo(1)
+
+        // Dropped once more, they are filled by the replay of a commit the history's deduplication window still holds.
+        execute("DROP VIEW $database.${schema.stateView}")
+        execute("DROP TABLE $database.${schema.state}")
+        sinks().sinkOf("shop", "order").write(listOf(recordOf()))
+        statements.stateRows(database, schema.state, listOf(recordOf().ref)).assert().hasSize(1)
     }
 
     @Test
