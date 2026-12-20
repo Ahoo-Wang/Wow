@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -187,7 +188,8 @@ internal class ClickHouseExecutor(
         .setFormat(ClickHouseFormat.JSONEachRow)
         .setQueryId(queryId)
         .apply {
-            val all = OUTPUT_SETTINGS + settings + OVERFLOW_SETTINGS + DATE_SETTINGS + timeoutSettings(timeout)
+            val all = OUTPUT_SETTINGS + settings + OVERFLOW_SETTINGS + FinalReads.SETTINGS + DATE_SETTINGS +
+                timeoutSettings(timeout)
             all.forEach { (name, value) -> serverSetting(name, value) }
             networkTimeoutMillis(timeout)?.let { setNetworkTimeout(it, ChronoUnit.MILLIS) }
         }

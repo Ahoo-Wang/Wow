@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.query
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -27,7 +28,40 @@ class ClickHouseDatasetSettingsServerTest {
     fun `every setting accepted is a setting of the server`(): Unit = runBlocking {
         ClickHouseExecutor(client).all(ClickHouseStatement("SELECT name FROM system.settings"))
             .map { it.get("name").stringValue() }
-            .assert().containsAll(ClickHouseDatasetOptions.RESOURCE_SETTINGS)
+            .assert().containsAll(ClickHouseDatasetOptions.RESOURCE_SETTINGS).containsAll(FinalReads.SETTINGS.keys)
+    }
+
+    /** The application's client asks for the faster forms: a row replaced in another part is answered by none. */
+    @Test
+    fun `a read with FINAL answers no replaced row whatever its client asks for`(): Unit = runBlocking {
+        val table = "${ClickHouseContainers.DATABASE}.final_reads"
+        ClickHouseContainers.execute("DROP TABLE IF EXISTS $table")
+        ClickHouseContainers.execute(
+            "CREATE TABLE $table (id String, month UInt8, status String, version UInt32, " +
+                "INDEX status_set status TYPE set(0) GRANULARITY 1) " +
+                "ENGINE = ReplacingMergeTree(version) PARTITION BY month ORDER BY id",
+        )
+        ClickHouseContainers.execute("SYSTEM STOP MERGES $table")
+        // Each replaced in another part: the first in its own partition, the second in the next.
+        ClickHouseContainers.execute("INSERT INTO $table VALUES ('same', 1, 'open', 1)")
+        ClickHouseContainers.execute("INSERT INTO $table VALUES ('same', 1, 'closed', 2)")
+        ClickHouseContainers.execute("INSERT INTO $table VALUES ('moved', 1, 'open', 1)")
+        ClickHouseContainers.execute("INSERT INTO $table VALUES ('moved', 2, 'closed', 2)")
+        val open = "SELECT id FROM $table FINAL WHERE status = 'open' ORDER BY id"
+        val all = "SELECT status FROM $table FINAL ORDER BY status"
+
+        val container = WowContainers.clickHouse
+        val client = Client.Builder().addEndpoint(container.httpUrl).setUsername(container.username)
+            .setPassword(container.password)
+        FinalReads.SETTINGS.keys.forEach { client.serverSetting(it, "1") }
+        client.build().use { faster ->
+            faster.queryAll(open).map { it.getString("id") }.assert().isNotEmpty()
+            faster.queryAll(all).map { it.getString("status") }.assert().contains("open")
+            val executor = ClickHouseExecutor(faster)
+            executor.all(ClickHouseStatement(open)).assert().isEmpty()
+            executor.all(ClickHouseStatement(all)).map { it.get("status").stringValue() }.assert()
+                .containsExactly("closed", "closed")
+        }
     }
 
     /** The application's client asks for part of the groups of a query over a limit: the statement's own mode wins. */
