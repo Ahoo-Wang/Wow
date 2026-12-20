@@ -333,6 +333,38 @@ describe('the way a run went, over a period nothing measured', () => {
     expect(await said(card([10, 20, 30, null]))).toContain('rising overall');
   });
 
+  it('leaves the period under way out of a card’s sentence (#9939)', async () => {
+    const { container } = draw(
+      {
+        type: 'metric',
+        value: 10000,
+        period: {
+          at: '2026-01-03T00:00:00.000Z',
+          unit: 'day',
+          skipped: '2026-01-04T00:00:00.000Z',
+        },
+        trend: [
+          { x: '2026-01-01T00:00:00.000Z', value: 9000 },
+          { x: '2026-01-02T00:00:00.000Z', value: 9500 },
+          { x: '2026-01-03T00:00:00.000Z', value: 10000 },
+          { x: '2026-01-04T00:00:00.000Z', value: 800 },
+        ],
+      },
+      {
+        type: 'metric',
+        metric: { metric: 'sum', trend: { x: 'day' } },
+      },
+    );
+    const text = await waitFor(() => {
+      const said = sentence(container);
+      expect(said).not.toBe('');
+      return said;
+    });
+    expect(text).toContain('rising overall');
+    expect(text).not.toContain('800');
+    expect(text).toContain('not over yet');
+  });
+
   it('says why a card read as the whole has no number over some of the groups', async () => {
     const card = (wholeUnknown: boolean) =>
       draw(
