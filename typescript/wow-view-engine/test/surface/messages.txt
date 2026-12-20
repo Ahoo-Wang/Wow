@@ -1,4 +1,4 @@
-# Message keys — 2314.
+# Message keys — 2316.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -649,6 +649,7 @@ label.card.title-field
 label.chart.add-reference-band
 label.chart.add-reference-line
 label.chart.add-series
+label.chart.add-stage
 label.chart.against
 label.chart.against.gap.not-measured
 label.chart.against.gap.unsupported
@@ -969,6 +970,7 @@ label.chart.sparkline
 label.chart.stacked
 label.chart.stacked-alone
 label.chart.stage-name
+label.chart.stages-unplaced
 label.chart.statistic.average
 label.chart.statistic.caption
 label.chart.statistic.median

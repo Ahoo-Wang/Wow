@@ -2454,6 +2454,8 @@ const enCatalogue: {
     'label.chart.target-value': string;
     'label.chart.slot.stage-order': string;
     'label.chart.remove-stage': string;
+    'label.chart.stages-unplaced': string;
+    'label.chart.add-stage': string;
     'label.chart.compare-mode': string;
     'label.chart.compare.delta': string;
     'label.chart.compare.percent': string;

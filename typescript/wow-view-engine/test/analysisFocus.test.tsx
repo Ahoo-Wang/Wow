@@ -671,10 +671,28 @@ describe('the options panel keeps the keyboard on the list it moved', () => {
       }),
     );
 
+    // The funnel draws SHIPPED and PAID; PENDING is listed apart as not
+    // drawn, with a way to add it back rather than a remove that does
+    // nothing (#9955).
+    await waitFor(() => expect(stages()).toEqual(['SHIPPED', 'PAID']));
+    expect(cards('stage-card')[0]!.contains(active())).toBe(true);
+    const unplaced = () =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-slot="unplaced-stage"]',
+        ),
+      ].map(card => card.getAttribute('data-stage'));
+    expect(unplaced()).toEqual(['PENDING']);
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: label('label.chart.add-stage').replace('{name}', 'PENDING'),
+      }),
+    );
     await waitFor(() =>
       expect(stages()).toEqual(['SHIPPED', 'PAID', 'PENDING']),
     );
-    expect(cards('stage-card')[0]!.contains(active())).toBe(true);
+    expect(unplaced()).toEqual([]);
   });
 
   /** A series taken out leaves the keyboard on the one under it. */

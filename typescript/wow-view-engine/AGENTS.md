@@ -642,6 +642,7 @@ src/
       MetricCard.tsx          — One metric card: field and summary (the six ways Wow measures a field as one list), a percentile's number, the record count
       MetricCondition.tsx     — Conditions edited in place under a tray card (D20 屏 H): the funnel, the block of the range's own pills, the 「只算 …」 line at rest; a metric's and an expansion level's
       OrderedCards.tsx        — A list of the options panel whose order is the chart's meaning (a funnel's stages, a hierarchy's levels): each card led by the shared `DragHandle`, one provider, one voice for where a row landed
+      UnplacedStages.tsx      — The values of a funnel's stage dimension its order leaves out: listed apart as not drawn, each with an add (#9955)
       SeriesList.tsx          — The data page's 系列 slot: one row per metric drawn, carried by the shared handle into the order the analyst wants (`cartesian.series`, and nothing else about a series)
       RangeSlot.tsx           — The tray's first slot: the condition panel under a heading that holds the tree's simple/advanced switch
       ResultSlot.tsx          — The tray's 「结果」 step: which groups are kept (「只保留」), their order and 「前 N 组」, each under a visible label; the N — a blank is the starting N, text out of range stays in the box, marked, and never reaches the draft

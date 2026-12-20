@@ -85,6 +85,8 @@ export const chartZhCN = {
   'label.chart.target-value': '目标值',
   'label.chart.slot.stage-order': '阶段顺序',
   'label.chart.remove-stage': '移除阶段 {name}',
+  'label.chart.stages-unplaced': '未绘制',
+  'label.chart.add-stage': '添加阶段 {name}',
   'label.chart.compare-mode': '比较方式',
   'label.chart.compare.delta': '差值',
   'label.chart.compare.percent': '百分比',
