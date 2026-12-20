@@ -38,6 +38,7 @@ import {
 } from '../model/index.js';
 import { emptyFilter, isPlainObject } from '../filter/index.js';
 import { filtersOf as fieldsOf, isOneDayValue } from './filters.js';
+import { filterFields } from '../filter/index.js';
 import { freshId, isViewPanel } from './panels.js';
 import { unbindPanels } from './wiring.js';
 
@@ -59,7 +60,8 @@ export function addFilter(
   const fields = fieldsOf(config);
   if (fields.length >= MAX_DASHBOARD_FILTERS) return null;
   const name = freshId(
-    fields.map(field => field.name),
+    // Nor one the fixed scope still names: it would be about this filter.
+    [...fields.map(field => field.name), ...filterFields(config.fixed)],
     'filter',
   );
   const field: DashboardField = {

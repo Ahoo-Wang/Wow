@@ -17,15 +17,34 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type { DashboardViewConfig, FilterNode } from '../../src/index.js';
+import {
+  AggregationDateUnit,
+  AggregationExpressionOperator,
+  DerivedExpressionType,
+  AggregationGroupType,
+  type ToolJsonObject,
+} from '@ahoo-wang/wow-client/dsl';
+import type {
+  AnalysisViewConfig,
+  DashboardViewConfig,
+  DataViewDefinition,
+  FilterNode,
+} from '../../src/index.js';
 import { REDACTED_VALUE } from '../../src/tools/redact.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/tools/index.js';
-import { ordersDefinition } from '../fixtures.js';
-import { engineOf, is, openBoard, orders, PHONE } from './withheldFixture.js';
+import { shownHaving, withheldPaths } from '../../src/tools/shownConditions.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
+import {
+  engineOf,
+  is,
+  openBoard,
+  orders,
+  PHONE,
+  toolsOver,
+} from './withheldFixture.js';
 
 const text = (name: string, value?: string) => ({
   name,
@@ -134,7 +153,7 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
     expect(refused.message).toContain('"who"');
     expect(JSON.stringify(refused)).not.toContain(PHONE);
-    expect(refused.hint).toContain('ask the user');
+    expect(refused.hint).toMatch(/ask the user/i);
     // Tried on a rehearsal: the board and its history are as they were.
     expect(runtime.getSnapshot()).toBe(before);
     const seen = await call('view_inspect');
@@ -186,14 +205,73 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
   });
 
-  it('says of a wire that cannot be read that it cannot be read yet', async () => {
-    const { call } = await openBoard(
-      board([panel('p1', { contact: 'who' }, GONE)]),
+  it('says of a wire that cannot be read whether it may be yet', async () => {
+    const refusal = async (view: string) => {
+      const { call } = await openBoard(
+        board([panel('p1', { contact: 'who' }, { view })]),
+      );
+      return call('dashboard_control', unbind('p1'));
+    };
+    const gone = await refusal('gone');
+    expect(gone.message).toContain('cannot be read:');
+    expect(gone.message).not.toContain('to a withheld field');
+    expect(gone.hint).not.toContain('view_inspect');
+    // Its data may be registered later.
+    const late = await refusal('system:late:all');
+    expect(late.message).toContain('cannot be read yet');
+    expect(late.hint).toContain('view_inspect');
+  });
+
+  it('offers no clearing of what a tool cannot clear', async () => {
+    const own = {
+      ...text('who'),
+      options: [{ value: PHONE, label: 'Alice' }],
+    };
+    for (const held of [
+      { fields: [own] },
+      { fields: [text('who')], fixed: is('who', PHONE) },
+    ]) {
+      const { call } = await openBoard(
+        board([panel('p1', { contact: 'who' })], held),
+      );
+      for (const edit of [
+        unbind('p1'),
+        { action: 'remove_panel', panelId: 'p1' },
+      ]) {
+        const refused = await call('dashboard_control', edit);
+        expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
+        expect(refused.hint).not.toContain('Clear the filter');
+      }
+      const seen = await call('view_inspect');
+      expect(JSON.stringify(seen)).not.toContain('Alice');
+      expect(JSON.stringify(seen)).not.toContain(PHONE);
+    }
+  });
+
+  it('gives a new filter no name the fixed scope still holds', async () => {
+    const { runtime, call } = await openBoard(
+      board([panel('p1', {})], {
+        fields: [],
+        fixed: is('filter-1', PHONE),
+      }),
     );
-    const refused = await call('dashboard_control', unbind('p1'));
-    expect(refused.message).toContain('cannot be read yet');
-    expect(refused.message).not.toContain('to a withheld field');
-    expect(refused.hint).toContain('view_inspect');
+    const added = await call('dashboard_control', {
+      action: 'manage_filter',
+      filterSpec: { op: 'add', label: 'Next' },
+    });
+    expect(added.filterName).toBe('filter-2');
+    expect(runtime.getSnapshot().draft.fields).toHaveLength(1);
+  });
+
+  it('reads a stored filter whose name is none as none', async () => {
+    const { call } = await openBoard(
+      board([panel('p1', { contact: 'who' })], {
+        fields: [{ ...text('who', PHONE) }, { ...text('x'), name: 7 }, null],
+      }),
+    );
+    expect(await call('dashboard_control', unbind('p1'))).toMatchObject({
+      code: 'forbidden',
+    });
   });
 
   it('goes by what an undo or a redo leaves, not by its name', async () => {
@@ -427,5 +505,181 @@ describe('what a board handed a panel', () => {
       if (isShown) await expect(asked).rejects.toThrow('no:');
       else expect(JSON.stringify(await asked)).not.toContain(PHONE);
     }
+  });
+});
+
+describe('what else says the value a filter holds', () => {
+  const pii = { level: 'pii', comparable: true } as const;
+  const DAY = {
+    type: 'absolute',
+    from: '1987-03-04T00:00:00.000Z',
+    to: '1987-03-04T23:59:59.999Z',
+  };
+  /** Orders by the time they were made, or by a withheld birthday. */
+  const timed = (id: string, timeField: string): DataViewDefinition => {
+    const base = orders({});
+    return {
+      ...base,
+      id,
+      timeField,
+      fields: [
+        ...base.fields,
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+        { name: 'born', label: 'Born', kind: 'datetime', sensitivity: pii },
+      ],
+      analysis: {
+        ...base.analysis!,
+        fields: [
+          ...base.analysis!.fields,
+          {
+            field: 'createdAt',
+            groups: [AggregationGroupType.DATE_HISTOGRAM],
+            functions: [],
+            dateUnits: [AggregationDateUnit.DAY],
+          },
+        ],
+      },
+    } as DataViewDefinition;
+  };
+  const when = { name: 'when', label: 'When', kind: 'datetime', default: DAY };
+
+  it('is not the filter of a trend card that reads the day its board holds', async () => {
+    const card = analysisConfig({
+      filter: {
+        op: 'and',
+        children: [
+          {
+            field: 'createdAt',
+            operator: 'between',
+            value: { type: 'relative', amount: 7, unit: 'day' },
+          },
+        ],
+      },
+      groups: [
+        {
+          alias: 'day',
+          field: 'createdAt',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.DAY,
+        },
+      ],
+      chart: {
+        type: 'metric',
+        metric: { metric: 'orders', trend: { x: 'day' } },
+      },
+    } as unknown as Partial<AnalysisViewConfig>);
+    const { runtime, call } = await openBoard(
+      board(
+        [
+          panel('p1', { born: 'when' }),
+          {
+            ...panel('p2', { createdAt: 'when' }),
+            instanceId: undefined,
+            owned: { definitionId: 'orders', config: card },
+          },
+        ],
+        { fields: [when] },
+      ),
+      timed('orders', 'createdAt'),
+    );
+    runtime.apply();
+    await expect
+      .poll(() => runtime.panelRuntime('p2')?.getSnapshot().query.status, {
+        timeout: 2_000,
+      })
+      .toBe('success');
+    const seen = await call('view_inspect', {
+      panelId: 'p2',
+      include: ['data', 'insights', 'filters'],
+    });
+    expect(JSON.stringify(seen)).not.toContain('1987');
+    expect(JSON.stringify(seen)).toContain(`Created between ${REDACTED_VALUE}`);
+  });
+
+  it('is withheld while a panel its time filter will reach is not known', async () => {
+    const { call } = await openBoard(
+      board(
+        [
+          panel('p1', {}),
+          {
+            ...panel('p2', {}),
+            instanceId: undefined,
+            owned: {
+              definitionId: 'late',
+              config: recordConfig(),
+            },
+          },
+        ],
+        { fields: [when] },
+      ),
+      timed('orders', 'createdAt'),
+    );
+    const seen = await call('view_inspect');
+    expect(JSON.stringify(seen)).not.toContain('1987');
+    expect(
+      await call('dashboard_control', {
+        action: 'remove_panel',
+        panelId: 'p2',
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+  });
+
+  it('is not the name of a metric worked out from one it narrows', async () => {
+    const base = orders({ sensitivity: pii });
+    const engine = engineOf({
+      ...base,
+      analysis: { ...base.analysis!, expressions: true },
+    });
+    const runtime = engine.create('orders', {
+      title: 'Share',
+      audience: 'personal',
+      config: analysisConfig({
+        metrics: [
+          { type: 'count', alias: 'theirs', filter: is('contact', PHONE) },
+          { type: 'count', alias: 'n' },
+          {
+            type: 'derived',
+            alias: 'share',
+            expression: {
+              type: DerivedExpressionType.BINARY,
+              operator: AggregationExpressionOperator.DIVIDE,
+              left: {
+                type: DerivedExpressionType.METRIC_REF,
+                metric: 'theirs',
+              },
+              right: { type: DerivedExpressionType.METRIC_REF, metric: 'n' },
+            },
+          },
+        ],
+      } as unknown as Partial<AnalysisViewConfig>),
+    });
+    expect(runtime.getSnapshot().issues).toEqual([]);
+    runtime.apply();
+    await expect
+      .poll(() => runtime.getSnapshot().query.status, { timeout: 2_000 })
+      .toBe('success');
+    const call = toolsOver(engine, runtime);
+    const answers = [
+      await call('view_inspect', { include: ['data', 'insights'] }),
+      await call('view_explore', { action: 'export_csv' }),
+    ];
+    expect(answers[1]).toMatchObject({ ok: true });
+    expect(JSON.stringify(answers)).not.toContain(PHONE);
+    expect(JSON.stringify(answers)).toContain('with a condition');
+  });
+
+  it('is withheld by any of two metrics stored under one alias', () => {
+    const withholds = withheldPaths(orders({ sensitivity: pii }));
+    const shown = shownHaving(
+      {
+        metrics: [
+          { type: 'any', alias: 'x', field: 'contact' },
+          { type: 'count', alias: 'x' },
+        ],
+        having: { type: 'condition', metric: 'x', operator: 'gt', value: 7 },
+      } as unknown as AnalysisViewConfig,
+      withholds,
+    );
+    expect(shown).toMatchObject({ withheld: true });
   });
 });

@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { bindingsOf, isViewPanel, panelsOf } from '../dashboard/index.js';
+import {
+  bindingsOf,
+  isViewPanel,
+  panelsOf,
+  timeFilterOf,
+} from '../dashboard/index.js';
+import { rehearsalOf } from '../runtime/index.js';
 import {
   isMaskedColumn,
   type DashboardViewConfig,
@@ -188,6 +194,11 @@ export interface FilterWire {
   readonly isRead: boolean;
   /** Why the field it leads to is withheld; `null` for one shown or not read. */
   readonly withheld: string | null;
+  /**
+   * Whether the board makes the wire itself once the panel's view is known
+   * (`withTimeBindings`): nothing of it is stored, or says to what field.
+   */
+  readonly isToCome?: boolean;
 }
 
 /** The wires of the filter `name` on `board`, whose views `definitionOf` says. */
@@ -196,27 +207,42 @@ export function wiresOf(
   board: DashboardViewConfig,
   definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
 ): readonly FilterWire[] {
+  const isTime = timeFilterOf(board)?.name === name;
   return panelsOf(board).flatMap(panel => {
     if (!isViewPanel(panel)) return [];
-    return bindingsOf(panel)
-      .filter(binding => binding.dashboardField === name)
-      .map(({ panelField }): FilterWire => {
-        const definition = definitionOf(panel);
-        const field = definition?.fields.find(each => each.name === panelField);
-        return {
+    const definition = definitionOf(panel);
+    const bound = bindingsOf(panel).filter(
+      binding => binding.dashboardField === name,
+    );
+    const keyOf = (panelField: string | null) =>
+      JSON.stringify([
+        panel.id,
+        panel.owned?.definitionId,
+        panel.instanceId,
+        panelField,
+      ]);
+    if (isTime && bound.length === 0 && !definition && !panel.ignoresTime)
+      return [
+        {
           panelId: panel.id,
-          key: JSON.stringify([
-            panel.id,
-            panel.owned?.definitionId,
-            panel.instanceId,
-            panelField,
-          ]),
+          key: keyOf(null),
           panel,
-          isRead: field !== undefined,
-          withheld:
-            definition && field ? withheldFieldReason(definition, field) : null,
-        };
-      });
+          isRead: false,
+          withheld: null,
+          isToCome: true,
+        },
+      ];
+    return bound.map(({ panelField }): FilterWire => {
+      const field = definition?.fields.find(each => each.name === panelField);
+      return {
+        panelId: panel.id,
+        key: keyOf(panelField),
+        panel,
+        isRead: field !== undefined,
+        withheld:
+          definition && field ? withheldFieldReason(definition, field) : null,
+      };
+    });
   });
 }
 
@@ -258,18 +284,15 @@ function wiresShown(
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): readonly (readonly FilterWire[])[] {
-  const shown = panelsOf(runtime.getSnapshot().applied).filter(isViewPanel);
-  const definitionOf = (panel: DashboardViewPanel) => {
-    if (panel.owned) {
-      const owned = engine.definitions.get(panel.owned.definitionId);
-      return owned?.kind === 'data' ? owned : null;
-    }
-    const same = shown.find(
-      each => !each.owned && each.instanceId === panel.instanceId,
-    );
-    return same ? runtime.panelDefinition(same.id) : null;
-  };
-  return shownBoards(runtime).map(board => wiresOf(name, board, definitionOf));
+  const board = rehearsalOf(runtime);
+  return shownBoards(runtime).map(shown =>
+    wiresOf(name, shown, panel => board.definitionOf(panel)).filter(
+      wire =>
+        !wire.isToCome ||
+        withholdsAnywhere(engine) ||
+        board.awaitsDefinition(wire.panel),
+    ),
+  );
 }
 
 /**

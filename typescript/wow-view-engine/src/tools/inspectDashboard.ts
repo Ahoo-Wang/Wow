@@ -34,7 +34,7 @@ import {
   resolveDashboardFilterLookupModes,
   withheldFilterReason,
 } from './lookupModes.js';
-import { conditionLines, shownTitle } from './shownConditions.js';
+import { conditionLines, shownLabel, shownTitle } from './shownConditions.js';
 import { shownFilterValues, withheldOnBoard } from './withheldOnBoard.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
@@ -153,7 +153,7 @@ function summarizeLoadedPanel(
         kind: 'analysis',
         chartType: 'funnel',
         stages: chart.stages.slice(0, MAX_PANEL_SLICES).map(stage => ({
-          label: stage.label,
+          label: shownLabel(stage.label),
           value: stageValue(stage),
           conversion: stage.conversion ?? null,
         })),

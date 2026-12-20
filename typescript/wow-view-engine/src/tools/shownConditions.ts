@@ -52,6 +52,7 @@ import {
 } from './definitionFields.js';
 import { isWithheldIn, withholdsAny } from './lookupModes.js';
 import { isSensitiveFieldDefinition, REDACTED_VALUE } from './redact.js';
+import { wordReferences } from '../analysis/formula.js';
 import { targetFieldOf } from '../analysis/mapAcross.js';
 import { isRecordObject, toToolJson } from './text.js';
 
@@ -315,6 +316,20 @@ export function shownMetrics(
   });
 }
 
+/**
+ * A column's or a series' name as a tool hands it over. One worked out from
+ * other metrics names each, and the value its own condition keeps with it
+ * (`metricReferenceText`): that it has a condition is said here, and what the
+ * condition is, by the metric's own filter (`shownMetrics`).
+ */
+export function shownLabel(label: string): string {
+  return wordReferences(label, (fn, named, condition) =>
+    [`${fn}(${named}`, ...(condition ? ['with a condition'] : [])]
+      .join(', ')
+      .concat(')'),
+  );
+}
+
 /** The entries of a stored list that are read at all: what is no list has none. */
 export function entriesOf<T>(list: readonly T[] | undefined): T[] {
   return Array.isArray(list) ? (list.filter(isRecordObject) as T[]) : [];
@@ -330,22 +345,24 @@ export function withheldAliases(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   withholds: WithholdsPath,
 ): (alias: string) => boolean {
-  const metrics = new Map(
-    entriesOf(config.metrics).map((metric): [string, AnalysisMetric] => [
-      metric.alias,
-      metric,
-    ]),
-  );
+  const metrics = entriesOf(config.metrics);
   const judge = (alias: string, above: ReadonlySet<string>): boolean => {
-    const metric = metrics.get(alias);
-    if (!metric || above.has(alias)) return true;
+    const named = metrics.filter(metric => metric.alias === alias);
+    if (named.length === 0 || above.has(alias)) return true;
     if (isSensitiveFieldDefinition(undefined, alias)) return true;
+    // Two of one alias are refused before they run, and read as stored.
+    return named.some(metric => judgeOne(metric, above));
+  };
+  const judgeOne = (
+    metric: AnalysisMetric,
+    above: ReadonlySet<string>,
+  ): boolean => {
     if (metric.type !== AggregationMetricTypes.DERIVED)
       return metricSourceFields(metric).some(withholds);
     if (!isRecordObject(metric.expression)) return true;
     const refs: string[] = [];
     collectDerivedMetricRefs(metric.expression, refs);
-    return refs.some(ref => judge(ref, new Set([...above, alias])));
+    return refs.some(ref => judge(ref, new Set([...above, metric.alias])));
   };
   return alias => judge(alias, new Set());
 }

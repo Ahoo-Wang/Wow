@@ -154,7 +154,6 @@ export async function handleOpenAdHoc(
     typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
       ? adHoc.title.trim()
       : `${def.title} (Ad-hoc)`;
-  titledByTool(engine, title);
   const basePayload = {
     ok: true,
     action: 'open_ad_hoc',
@@ -173,6 +172,8 @@ export async function handleOpenAdHoc(
     });
 
   if (adHoc.showInWorkbench !== false) {
+    // Of a view that is shown: one only computed gives no view its name.
+    titledByTool(engine, title);
     if (
       entry !== null &&
       activeDefId === defId &&

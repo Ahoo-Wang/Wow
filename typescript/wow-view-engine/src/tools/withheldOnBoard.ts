@@ -20,7 +20,12 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
-import { bindingsOf, isViewPanel, panelsOf } from '../dashboard/index.js';
+import {
+  bindingsOf,
+  filtersOf,
+  isViewPanel,
+  panelsOf,
+} from '../dashboard/index.js';
 import { isFilterGroup, isFilterNode } from '../filter/index.js';
 import type {
   DashboardViewConfig,
@@ -46,7 +51,6 @@ import {
 } from './lookupModes.js';
 import { maskedOrNull } from './redact.js';
 import {
-  entriesOf,
   holdsNothing,
   leavesIn,
   withheldPaths,
@@ -252,18 +256,25 @@ export type DraftBinding = Omit<DashboardSurfaceBinding, 'runtime'> & {
   readonly runtime: EditableBoard;
 };
 
-/** Whether a board holds a value of the filter: the reader's, its default or the fixed scope. */
-function holdsValue(
+/**
+ * What a board holds of a filter: what a tool can clear (the reader's value,
+ * the default), or what it cannot (the fixed scope, the filter's own list of
+ * values); `null` for nothing.
+ */
+function heldOf(
   name: string,
-  { fields, fixed }: DashboardViewConfig,
+  board: DashboardViewConfig,
   filters: DashboardRuntimeState['filters'],
-): boolean {
-  const stored = entriesOf(fields).find(each => each.name === name)?.default;
-  return (
-    !holdsNothing(stored) ||
-    !holdsNothing(filters.values[name]) ||
-    leavesIn(fixed, field => field === name).length > 0
-  );
+): 'clearable' | 'kept' | null {
+  const field = filtersOf(board).find(each => each.name === name);
+  if (
+    !holdsNothing(field?.options) ||
+    leavesIn(board.fixed, at => at === name).length > 0
+  )
+    return 'kept';
+  return holdsNothing(field?.default) && holdsNothing(filters.values[name])
+    ? null
+    : 'clearable';
 }
 
 /** What says that a filter's value is withheld, on one board. */
@@ -273,7 +284,7 @@ function saidOf(
   rehearsal: BoardRehearsal,
   engine: ViewEngine,
 ) {
-  const field = entriesOf(board.fields).find(each => each.name === name);
+  const field = filtersOf(board).find(each => each.name === name);
   const own = field ? ownWithheldReason(field, engine) : null;
   const wires = wiresOf(name, board, panel => rehearsal.definitionOf(panel));
   // Where nothing is withheld, a wire that cannot be read says nothing,
@@ -312,19 +323,22 @@ export function lostWireRefusal(
   const after = rehearsal.getSnapshot();
   for (const board of ['draft', 'applied'] as const) {
     const names = new Set([
-      ...entriesOf(before[board].fields).map(field => field.name),
+      ...filtersOf(before[board]).map(field => field.name),
       ...leavesIn(before[board].fixed, () => true).map(leaf => leaf.field),
     ]);
     for (const name of names) {
-      if (
-        !holdsValue(name, before[board], before.filters) ||
-        !holdsValue(name, after[board], after.filters)
-      )
-        continue;
+      const stays = heldOf(name, after[board], after.filters);
+      if (!stays || !heldOf(name, before[board], before.filters)) continue;
       const was = saidOf(name, before[board], rehearsal, engine);
       const left = saidOf(name, after[board], rehearsal, engine);
       const lost = was.speaking.find(wire => !left.keys.has(wire.key));
-      if (lost && !left.isWithheld) return lostWire(name, lost);
+      if (!lost || left.isWithheld) continue;
+      const isGone = before.panels.some(
+        ({ id, issues }) =>
+          id === lost.panelId &&
+          issues.some(found => found.code === 'dashboard.panel.unavailable'),
+      );
+      return lostWire(name, lost, { isGone, canClear: stays === 'clearable' });
     }
   }
   return undefined;
@@ -336,18 +350,33 @@ function lostWire(
     panelId,
     isRead,
   }: { readonly panelId: string | null; readonly isRead: boolean },
+  {
+    isGone,
+    canClear,
+  }: { readonly isGone: boolean; readonly canClear: boolean },
 ): ToolJsonObject {
+  const holds = `Dashboard filter "${name}" holds a value`;
+  const unread = isGone ? 'cannot be read' : 'cannot be read yet';
   const said =
     panelId === null
-      ? `Dashboard filter "${name}" is withheld by what it declares`
+      ? `${holds} that is withheld by what the filter declares`
       : isRead
-        ? `Dashboard filter "${name}" holds a value, and is wired in panel "${panelId}" to a withheld field`
-        : `Dashboard filter "${name}" holds a value, and its wire in panel "${panelId}" cannot be read yet`;
+        ? `${holds}, and is wired in panel "${panelId}" to a withheld field`
+        : `${holds}, and its wire in panel "${panelId}" ${unread}`;
   return toolError(
     'forbidden',
     `${said}: after this edit nothing would say whether the value may be shown.`,
     {
-      hint: `${isRead ? '' : 'Read the board again with view_inspect once the panel has loaded. '}Clear the filter first (set_filter with filterValue: null, and manage_filter update with defaultValue: null), or ask the user to make this change in the interface.`,
+      hint: [
+        ...(isRead || isGone
+          ? []
+          : [
+              'Read the board again with view_inspect once the panel has loaded.',
+            ]),
+        canClear
+          ? 'Clear the filter first (set_filter with filterValue: null, and manage_filter update with defaultValue: null), or ask the user to make this change in the interface.'
+          : 'Ask the user to make this change in the interface.',
+      ].join(' '),
     },
   );
 }

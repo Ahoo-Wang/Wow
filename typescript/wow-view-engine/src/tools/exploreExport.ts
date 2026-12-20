@@ -44,6 +44,7 @@ import {
   type BuiltExport,
 } from './exportFile.js';
 import { guardedRead } from './guardedRead.js';
+import { shownLabel } from './shownConditions.js';
 import {
   collectDefinitionFields,
   collectDerivedMetricRefs,
@@ -398,7 +399,7 @@ export async function buildCsvExport(
   }
   const columns: readonly ExportCsvColumn[] = view.columns.map(col => ({
     field: col.alias,
-    label: resolveText(col.label, resolver),
+    label: resolveText(shownLabel(col.label), resolver),
   }));
   const def = analysisRuntime.definition;
   const appliedScope = def.analysis

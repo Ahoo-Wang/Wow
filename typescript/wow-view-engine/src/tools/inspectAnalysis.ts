@@ -37,6 +37,7 @@ import {
   conditionLines,
   scopeLines,
   shownHaving,
+  shownLabel,
   shownMetrics,
   withheldInView,
   withheldPaths,
@@ -186,7 +187,14 @@ export function buildAnalysisInspect({
     tree: FilterTree | null | undefined,
     fields: readonly FieldDefinition[] = def.fields,
   ) => conditionLines(fields, tree, runtime.kinds, withholds);
-  const appliedFilterSummary = linesOf(snap.applied.filter);
+  // A trend card reads its own dates as of the period its board holds
+  // (`panelAnchor`), so they say that period.
+  const appliedFilterSummary = conditionLines(
+    def.fields,
+    snap.applied.filter,
+    runtime.kinds,
+    field => withholds(field) || withheldScope?.has(field.name) === true,
+  );
   const lockedScopeFilterSummary = scopeLines(runtime, withheldScope);
   const withholdsPath = withheldPaths(def);
 
@@ -286,7 +294,7 @@ export function buildAnalysisInspect({
       }
     : undefined;
 
-  const insights =
+  const drawn =
     include.has('insights') && resultView?.chart
       ? chartInsightsShown(
           resultView.chart,
@@ -294,6 +302,9 @@ export function buildAnalysisInspect({
           analysisFieldsByAlias,
         )
       : undefined;
+  // The period an anchored card reads is the one its board holds.
+  const insights =
+    drawn?.period && withheldScope?.size ? { ...drawn, period: null } : drawn;
 
   const drawnIssues = drawnResultIssues(snap);
   const result =
@@ -302,7 +313,7 @@ export function buildAnalysisInspect({
           columns: resultView.columns.map(col =>
             toToolJsonObject({
               alias: col.alias,
-              label: col.label,
+              label: shownLabel(col.label),
               role: col.role,
               approximate: col.approximate,
             }),
