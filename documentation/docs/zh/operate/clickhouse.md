@@ -521,7 +521,7 @@ Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，
 
 ## 数据集 {#datasets}
 
-服务在它的表之上声明数据集（`META-INF/wow/dataset/<context>.<dataset>.json`），节点在 ClickHouse 中查询它们：例如 ordering 基于它的订单的销售数据集。`wow.clickhouse.query.enabled` 提供它们，默认打开；`wow.clickhouse.query.settings.<name>` 设置每个数据集查询运行时的 ClickHouse 设置，例如 `max_memory_usage`。只接受下面列出的资源设置，因为其他设置都可能改变查询的答案；列表之外的设置，无论取值是什么都会被拒绝：节点不会启动，失败信息会指出是哪个设置。执行时间不在其中，它来自每个查询的预算。超出限制的查询会失败，而不是返回部分结果。不改变答案的性能设置应放在 ClickHouse 用户的 settings profile 中，由服务端的管理者负责。`wow.query.dataset.max-concurrent` 限制同时运行的数量，这样分析查询就不会占满 Sink 正在写入的数仓。
+服务在它的表之上声明数据集（`META-INF/wow/dataset/<context>.<dataset>.json`），节点在 ClickHouse 中查询它们：例如 ordering 基于它的订单的销售数据集。`wow.clickhouse.query.enabled` 提供它们，默认打开；`wow.clickhouse.query.settings.<name>` 设置每个数据集查询运行时的 ClickHouse 设置，例如 `max_memory_usage`。只接受下面列出的资源设置，它们都不改变查询的答案；列表之外的设置，无论取值是什么都会被拒绝：节点不会启动，失败信息会指出是哪个设置。执行时间不在其中，它来自每个查询的预算。超出限制的查询会失败，而不是返回部分结果，无论限制设置在这里还是在 ClickHouse 用户的 profile 中；读取表的列也在这些限制之下运行。不改变答案的性能设置应放在 ClickHouse 用户的 settings profile 中，由服务端的管理者负责。`wow.query.dataset.max-concurrent` 限制同时运行的数量，这样分析查询就不会占满 Sink 正在写入的数仓。
 
 数据集查询可以使用的设置：
 

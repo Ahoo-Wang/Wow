@@ -148,11 +148,12 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
             ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
         )
 
-        /** The server settings every dataset statement runs under. */
+        /** The resource settings every dataset statement runs under ([ClickHouseDatasetOptions.settings]). */
         val SETTINGS: ProviderOption<Map<String, String>> = ProviderOption.map(
             "query.settings",
-            "server settings every dataset query runs under, such as max_memory_usage; the execution time comes from " +
-                "each query's budget (wow.query.budgets.http.timeout), not from here.",
+            "resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page " +
+                "lists; any other is refused, and the execution time comes from each query's budget " +
+                "(wow.query.budgets.http.timeout).",
         )
     }
 }

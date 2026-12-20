@@ -71,6 +71,13 @@ class ClickHouseDatasetSettingsTest {
         refusal("custom", "s3cret").assert().doesNotContain("s3cret")
     }
 
+    @Test
+    fun `the execution time is refused by the setting's name`() {
+        listOf("max_execution_time" to "5", "timeout_overflow_mode" to "throw").forEach { (name, value) ->
+            refusal(name, value).assert().contains("[$name]").contains("each query's budget")
+        }
+    }
+
     /** The default of a setting that is not listed is refused as any value of it is: leaving it out says the same. */
     @Test
     fun `a setting that is not listed is refused at its default`() {
@@ -80,7 +87,7 @@ class ClickHouseDatasetSettingsTest {
 
     @Test
     fun `an overflow mode that answers part of a result is refused`() {
-        ClickHouseDatasetOptions.RESOURCE_SETTINGS.filter { "overflow_mode" in it }.onEach { name ->
+        ClickHouseDatasetOptions.OVERFLOW_MODES.onEach { name ->
             refusal(name, "break").assert().describedAs(name)
                 .contains("[$name]").contains("set it to [throw] or leave it out").doesNotContain("break")
         }.assert().hasSize(9)

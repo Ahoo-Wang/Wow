@@ -82,7 +82,8 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
      * a query over such a limit rather than truncating it. Only the listed settings are accepted: the
      * memory, rows, bytes, threads, network and concurrent queries one may use (ClickHouse's operations page names
      * each, and so does a refusal), none of which changes what a query answers; an `..._overflow_mode` among them
-     * only as `throw`, since any other answers part of a result as if it were all of it. Any other setting is refused
+     * only as `throw`, since any other answers part of a result as if it were all of it; every statement sends each
+     * as `throw`, so that a limit fails its query whatever the ClickHouse user's profile says. Any other setting is refused
      * whatever its value, the execution time included, which comes from each query's budget
      * (`AdmittedQuery.timeout`).
      */
@@ -99,16 +100,18 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
         require(database.isNotBlank()) { "database must not be blank." }
         require(!metadataTtl.isNegative) { "metadataTtl must not be negative." }
         require(maxOffsetWindow == null || maxOffsetWindow >= 1) { "maxOffsetWindow must be greater than 0." }
-        require(settings.keys.none { it in ClickHouseExecutor.timeoutSettings(Duration.ofSeconds(1)).keys }) {
-            "The execution time comes from each query's budget, not from settings."
-        }
         settings.forEach { (name, value) ->
             // No refusal shows the value: a dataset setting is free text, which the start's log never prints (#7640).
+            require(name !in ClickHouseExecutor.timeoutSettings(Duration.ofSeconds(1)).keys) {
+                "ClickHouse setting [$name] is left out of the dataset settings: the execution time comes from each " +
+                    "query's budget."
+            }
             require(name in RESOURCE_SETTINGS) {
                 "ClickHouse setting [$name] is not a resource limit a dataset query may run under, and another setting " +
-                    "can change what the query answers: leave it out. The settings accepted are $RESOURCE_SETTINGS."
+                    "can change what the query answers: leave it out, or, when it changes no answer, set it in the " +
+                    "settings profile of the ClickHouse user. The settings accepted are $RESOURCE_SETTINGS."
             }
-            require(!name.contains(OVERFLOW_MODE) || value.equals(THROW, ignoreCase = true)) {
+            require(name !in OVERFLOW_MODES || value.equals(THROW, ignoreCase = true)) {
                 "ClickHouse setting [$name], set to other than [$THROW], answers a query over its limit with part of " +
                     "the result as if it were all of it: set it to [$THROW] or leave it out, so the query fails " +
                     "instead."
@@ -131,8 +134,7 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
         /** The default maximum offset page window (`offset + limit`). */
         const val DEFAULT_MAX_OFFSET_WINDOW: Int = 10_000
 
-        private const val OVERFLOW_MODE = "_overflow_mode"
-        private const val THROW = "throw"
+        internal const val THROW: String = "throw"
 
         /**
          * The server settings a dataset's statements may run under: what a query may use of the server, whose excess
@@ -201,5 +203,8 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
             "priority",
             "workload",
         )
+
+        /** The settings of [RESOURCE_SETTINGS] that say what a query over a limit does, only ever [THROW]. */
+        internal val OVERFLOW_MODES: Set<String> = RESOURCE_SETTINGS.filterTo(linkedSetOf()) { "_overflow_mode" in it }
     }
 }
