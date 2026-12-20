@@ -208,6 +208,18 @@ export interface QuoteRequest {
 
 
 /**
+ * Remove a brand
+ * - key: `eshop-catalog.brand.RemoveBrand`
+ */
+export type RemoveBrand = Record<string, never>;
+
+/**
+ * Remove a category
+ * - key: `eshop-catalog.category.RemoveCategory`
+ */
+export type RemoveCategory = Record<string, never>;
+
+/**
  * Rename a brand
  * - key: `eshop-catalog.brand.RenameBrand`
  */
@@ -224,6 +236,18 @@ export interface RenameCategory {
   name: string;
 }
 
+
+/**
+ * Restore a removed brand
+ * - key: `eshop-catalog.brand.RestoreBrand`
+ */
+export type RestoreBrand = Record<string, never>;
+
+/**
+ * Restore a removed category
+ * - key: `eshop-catalog.category.RestoreCategory`
+ */
+export type RestoreCategory = Record<string, never>;
 
 /**
  * Update a product

@@ -4,6 +4,12 @@ spring:
 server:
   port: 8085
 wow:
+  # A refund the gateway does not make is parked for an operator, never retried on its own later: a dispute may have
+  # returned the money meanwhile, and a retry would return it twice.
+  subscriptions:
+    "[eshop-payment.PaymentGatewaySaga.onPaymentRefunded]":
+      parked:
+        max-retries: 0
   # One node, its data in memory, for trying the service out. The `mongo` profile serves it from MongoDB, the `postgres`
   # profile from PostgreSQL; the `kafka` profile connects it to the other contexts; without it, the node on this machine
   # keeps its topics in its JVM (wow.transport), where the ordering does not see the commands its sagas send.
@@ -70,9 +76,11 @@ wow:
   cosec:
     mode: gateway
     # An employee is a tenant-level caller: no owner, so it reaches every aggregate of the tenant. Any
-    # other principal is a buyer, an owner-level caller that reaches its own.
+    # other principal is a buyer, an owner-level caller that reaches its own. The payment gateway's own principal is
+    # tenant-level too, since its chargeback callback names the payment of any buyer: PaymentAuthorization keeps it to
+    # the callback, and the CoSec gateway's documents should let it call no other route, the reads included.
     tenant-level:
-      roles: employee
+      roles: employee,payment-gateway
 # endregion
 ---
 # region redis

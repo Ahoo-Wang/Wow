@@ -16,11 +16,13 @@ package me.ahoo.wow.example.eshop.payment.domain.payment
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.FailPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentChargedBack
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 import me.ahoo.wow.test.AggregateSpec
@@ -116,6 +118,28 @@ class PaymentSpec {
             }
         }
     }
+
+    @Test
+    fun `a dispute should be recorded once, on a payment the shop refunded too, and leave nothing to refund`() =
+        paymentSpec {
+            val dispute = RecordChargeback("dispute-7", "Fraud")
+            given(PaymentRequested(ORDER, AMOUNT))
+            whenCommand(dispute) { expectRejected(Payment.Rejections.WRONG_STATUS) }
+            given(PaymentSucceeded(TRANSACTION))
+            fork("the shop refunded it") {
+                given(PaymentRefunded(REFUSED))
+                whenCommand(dispute) { expectEvents(PaymentChargedBack("dispute-7", "Fraud")) }
+            }
+            whenCommand(dispute) {
+                expectEvents(PaymentChargedBack("dispute-7", "Fraud"))
+                expectState {
+                    status.assert().isEqualTo(PaymentStatus.REFUNDED)
+                    disputeId.assert().isEqualTo("dispute-7")
+                }
+            }
+            whenCommand(dispute) { expectUnchanged() }
+            whenCommand(RefundPayment(REFUSED)) { expectUnchanged() }
+        }
 
     @Test
     fun `a requested payment should not be refunded`() {

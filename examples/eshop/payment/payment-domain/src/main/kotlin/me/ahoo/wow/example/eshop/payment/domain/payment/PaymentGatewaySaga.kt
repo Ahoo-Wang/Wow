@@ -25,11 +25,12 @@ import me.ahoo.wow.cocache.api.StateViewUnavailableException
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
 import me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.FailPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested
 
 /**
  * Charges the [gateway] for each requested payment and records its answer on the payment: [ConfirmPayment] when it
- * approves, [FailPayment] when it declines.
+ * approves, [FailPayment] when it declines. A refunded payment it returns through the [gateway].
  *
  * The classic eShop's `PaymentProcessor` is an event handler that calls the gateway; here it is a saga, since a
  * processor that sends commands is a saga, and a reactor cannot send one. The charge is the saga's outside call: its
@@ -60,6 +61,22 @@ class PaymentGatewaySaga(
             is GatewayOutcome.Approved -> ConfirmPayment(outcome.transactionId).toCommandRequest(event.ref.id)
             is GatewayOutcome.Declined -> FailPayment(outcome.reason).toCommandRequest(event.ref.id)
         }
+    }
+
+    /**
+     * Returns a refunded payment's money through the gateway, once per refund: the call's `invocationKey` again. What a
+     * dispute took back is another event, which returns nothing. A refund parked here waits for an operator (the
+     * service turns its automatic retries off), who skips it when a dispute took the money back meanwhile.
+     */
+    @OnEvent
+    suspend fun onPaymentRefunded(
+        event: StateTypedEvent<PaymentState, PaymentRefunded>,
+        context: SagaContext,
+    ) {
+        val refunded = event.event
+        val payment = event.state
+        val transactionId = checkNotNull(payment.transactionId) { "Only a payment the gateway charged is refunded." }
+        gateway.refund(event.ref.id, transactionId, payment.amount, refunded.reason, context.invocationKey)
     }
 
     // region read-order

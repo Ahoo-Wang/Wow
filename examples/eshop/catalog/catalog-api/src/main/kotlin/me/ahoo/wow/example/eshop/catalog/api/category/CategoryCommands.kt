@@ -25,3 +25,11 @@ data class CreateCategory(@field:NotBlank val name: String)
 /** Renames the category; the new name is unique too. */
 @Summary("Rename a category")
 data class RenameCategory(@field:NotBlank val name: String)
+
+/** Deletes the category and gives its name up, so that another category may take it; [RestoreCategory] takes both back. */
+@Summary("Remove a category")
+data object RemoveCategory
+
+/** Restores a removed category with its name, unless another category took the name meanwhile. */
+@Summary("Restore a removed category")
+data object RestoreCategory

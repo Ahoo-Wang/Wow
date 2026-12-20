@@ -14,16 +14,16 @@
 package me.ahoo.wow.example.eshop.payment.domain.payment
 
 import me.ahoo.wow.api.annotation.MountedCommand
-import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 
 /**
  * The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with
  * their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the
- * payment server's transformer turns it into the `RefundPayment` of the payment [merchantReference] names (the
+ * payment server's transformer turns it into the `RecordChargeback` of the payment [merchantReference] names (the
  * gateway knows a payment by the reference it was charged under, the payment's id), and keeps [disputeId] in the
- * command's headers, so the payment's event stream says which dispute refunded it.
+ * command's headers, so the payment's event stream says which dispute it was.
  */
-@MountedCommand(aggregate = "payment", transformsTo = [RefundPayment::class])
+@MountedCommand(aggregate = "payment", transformsTo = [RecordChargeback::class])
 data class ChargebackNotified(
     val merchantReference: String,
     val disputeId: String,

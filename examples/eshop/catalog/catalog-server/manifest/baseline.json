@@ -33,6 +33,17 @@
         } ],
         "description" : "Create a brand"
       }, {
+        "name" : "RemoveBrand",
+        "aliases" : [ ],
+        "schema" : "#/$defs/eshop-catalog.brand.RemoveBrand",
+        "creation" : "none",
+        "produces" : [ "wow.lifecycle.AggregateDeleted" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/eshop-catalog/brand/{id}/remove-brand"
+        } ],
+        "description" : "Remove a brand"
+      }, {
         "name" : "RenameBrand",
         "aliases" : [ ],
         "schema" : "#/$defs/eshop-catalog.brand.RenameBrand",
@@ -44,25 +55,16 @@
         } ],
         "description" : "Rename a brand"
       }, {
-        "name" : "wow.lifecycle.DeleteAggregate",
+        "name" : "RestoreBrand",
         "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.DeleteAggregate",
+        "schema" : "#/$defs/eshop-catalog.brand.RestoreBrand",
         "creation" : "none",
-        "routes" : [ {
-          "method" : "DELETE",
-          "path" : "/eshop-catalog/brand/{id}"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.lifecycle.RestoreAggregate",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.RestoreAggregate",
-        "creation" : "none",
+        "produces" : [ "wow.lifecycle.AggregateRestored" ],
         "routes" : [ {
           "method" : "POST",
-          "path" : "/eshop-catalog/brand/{id}/wow.lifecycle.restore-aggregate"
+          "path" : "/eshop-catalog/brand/{id}/restore-brand"
         } ],
-        "system" : true
+        "description" : "Restore a removed brand"
       }, {
         "name" : "wow.lifecycle.TransferSpace",
         "aliases" : [ ],
@@ -142,6 +144,17 @@
         } ],
         "description" : "Create a category"
       }, {
+        "name" : "RemoveCategory",
+        "aliases" : [ ],
+        "schema" : "#/$defs/eshop-catalog.category.RemoveCategory",
+        "creation" : "none",
+        "produces" : [ "wow.lifecycle.AggregateDeleted" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/eshop-catalog/category/{id}/remove-category"
+        } ],
+        "description" : "Remove a category"
+      }, {
         "name" : "RenameCategory",
         "aliases" : [ ],
         "schema" : "#/$defs/eshop-catalog.category.RenameCategory",
@@ -153,25 +166,16 @@
         } ],
         "description" : "Rename a category"
       }, {
-        "name" : "wow.lifecycle.DeleteAggregate",
+        "name" : "RestoreCategory",
         "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.DeleteAggregate",
+        "schema" : "#/$defs/eshop-catalog.category.RestoreCategory",
         "creation" : "none",
-        "routes" : [ {
-          "method" : "DELETE",
-          "path" : "/eshop-catalog/category/{id}"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.lifecycle.RestoreAggregate",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.RestoreAggregate",
-        "creation" : "none",
+        "produces" : [ "wow.lifecycle.AggregateRestored" ],
         "routes" : [ {
           "method" : "POST",
-          "path" : "/eshop-catalog/category/{id}/wow.lifecycle.restore-aggregate"
+          "path" : "/eshop-catalog/category/{id}/restore-category"
         } ],
-        "system" : true
+        "description" : "Restore a removed category"
       }, {
         "name" : "wow.lifecycle.TransferSpace",
         "aliases" : [ ],
@@ -874,6 +878,11 @@
       "title" : "Create a brand",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand"
     },
+    "eshop-catalog.brand.RemoveBrand" : {
+      "type" : "object",
+      "title" : "Remove a brand",
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RemoveBrand"
+    },
     "eshop-catalog.brand.RenameBrand" : {
       "type" : "object",
       "properties" : {
@@ -885,6 +894,11 @@
       "required" : [ "name" ],
       "title" : "Rename a brand",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand"
+    },
+    "eshop-catalog.brand.RestoreBrand" : {
+      "type" : "object",
+      "title" : "Restore a removed brand",
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RestoreBrand"
     },
     "eshop-catalog.category" : {
       "type" : "object",
@@ -930,6 +944,11 @@
       "title" : "Create a category",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory"
     },
+    "eshop-catalog.category.RemoveCategory" : {
+      "type" : "object",
+      "title" : "Remove a category",
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RemoveCategory"
+    },
     "eshop-catalog.category.RenameCategory" : {
       "type" : "object",
       "properties" : {
@@ -941,6 +960,11 @@
       "required" : [ "name" ],
       "title" : "Rename a category",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory"
+    },
+    "eshop-catalog.category.RestoreCategory" : {
+      "type" : "object",
+      "title" : "Restore a removed category",
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RestoreCategory"
     },
     "eshop-catalog.product" : {
       "type" : "object",

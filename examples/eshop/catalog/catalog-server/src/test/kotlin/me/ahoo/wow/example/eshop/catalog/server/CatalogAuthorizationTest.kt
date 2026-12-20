@@ -34,13 +34,14 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
+import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.junit.jupiter.api.Test
 
 /** The catalog's authorizer: who changes the catalog, and who sends Wow's operational commands. */
 class CatalogAuthorizationTest {
     /** The service's authorizers as its node asks them: the operational one, then the domain one. */
-    private val authorizer: CommandAuthorizer = CatalogAuthorization().run {
-        CommandAuthorizer.allOf(listOf(catalogOperators(), catalogAuthorizer()))
+    private fun authorizer(development: DevelopmentMode): CommandAuthorizer = CatalogAuthorization().run {
+        CommandAuthorizer.allOf(listOf(catalogOperators(), catalogAuthorizer(development)))
     }
     private val type = AggregateType("eshop-catalog", "brand")
 
@@ -65,11 +66,14 @@ class CatalogAuthorizationTest {
     )
 
     /** Who is allowed each command: every caller acting in its own scope, on an aggregate of its tenant. */
-    private fun allowed(): Map<String, Set<String>> = commands.mapValues { (_, command) ->
-        callers.filter { (_, caller) ->
-            val action = CommandAction.of(command, type.ref("acme", "a-1"), caller.scope, Creation.NONE)
-            runBlocking { authorizer.authorize(caller, action) } is Authorization.Allowed
-        }.keys
+    private fun allowed(development: DevelopmentMode = DEVELOPMENT): Map<String, Set<String>> {
+        val authorizer = authorizer(development)
+        return commands.mapValues { (_, command) ->
+            callers.filter { (_, caller) ->
+                val action = CommandAction.of(command, type.ref("acme", "a-1"), caller.scope, Creation.NONE)
+                runBlocking { authorizer.authorize(caller, action) } is Authorization.Allowed
+            }.keys
+        }
     }
 
     @Test
@@ -86,5 +90,15 @@ class CatalogAuthorizationTest {
                 "ledger-read" to setOf("employee", "service"),
             ),
         )
+    }
+
+    /** Behind CoSec, say: a request no credential proved is no caller, and one that reaches the service changes nothing. */
+    @Test
+    fun `outside development an anonymous caller is refused every command, and everyone else as in development`() {
+        allowed(DevelopmentMode(reason = null)).assert().isEqualTo(allowed().mapValues { it.value - "anonymous" })
+    }
+
+    private companion object {
+        val DEVELOPMENT = DevelopmentMode("the profile dev", listOf("dev"))
     }
 }
