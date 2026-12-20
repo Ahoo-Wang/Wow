@@ -50,7 +50,7 @@ function commands() {
 
 describe("the operator's actions", () => {
   it("offer retry in the row and the rest behind its menu, everywhere", () => {
-    const harness = actionHarness(parkedActions(commands()), ROWS);
+    const harness = actionHarness(parkedActions(commands(), () => true), ROWS);
     expect(harness.ids).toEqual([
       "retry",
       "skip",
@@ -61,8 +61,21 @@ describe("the operator's actions", () => {
       expect(harness.at(place)).toEqual(harness.ids);
   });
 
+  it("are not offered to a caller who may not act, nor while that is unknown (#9965)", () => {
+    let mayAct = false;
+    const harness = actionHarness(
+      parkedActions(commands(), () => mayAct),
+      ROWS,
+    );
+    for (const id of harness.ids)
+      expect(harness.state(id, "exhausted").hidden).toBe(true);
+    mayAct = true;
+    for (const id of harness.ids)
+      expect(harness.state(id, "exhausted").hidden).toBe(false);
+  });
+
   it("take no resolved entry: nothing is parked to act on", () => {
-    const harness = actionHarness(parkedActions(commands()), ROWS);
+    const harness = actionHarness(parkedActions(commands(), () => true), ROWS);
     for (const id of harness.ids) {
       expect(harness.state(id, "exhausted").available).toBe(true);
       expect(
@@ -83,7 +96,7 @@ describe("the operator's actions", () => {
       data: { aggregateId: "unnamed", state: { status: "exhausted" } },
     } as RecordRow;
     const sent = commands();
-    const harness = actionHarness(parkedActions(sent), [...ROWS, unnamed]);
+    const harness = actionHarness(parkedActions(sent, () => true), [...ROWS, unnamed]);
     expect(harness.state("skip", "unnamed")).toMatchObject({
       available: false,
       reason: text("parkedActions.noParking"),
@@ -102,7 +115,7 @@ describe("the operator's actions", () => {
   });
 
   it("do not mark an entry as it is marked already", () => {
-    const harness = actionHarness(parkedActions(commands()), ROWS);
+    const harness = actionHarness(parkedActions(commands(), () => true), ROWS);
     expect(
       harness.choice("markRecoverable")?.map((option) => option.value),
     ).toEqual(["recoverable", "unrecoverable", "unknown"]);
@@ -122,7 +135,7 @@ describe("the operator's actions", () => {
   });
 
   it("ask first, an unrecoverable mark and a skip as the dangerous ones", () => {
-    const harness = actionHarness(parkedActions(commands()), ROWS);
+    const harness = actionHarness(parkedActions(commands(), () => true), ROWS);
     expect(harness.asks("retry", "row").asks).toBe(true);
     expect(
       harness.asks("markRecoverable", "row", { recoverable: "unrecoverable" })
@@ -142,7 +155,7 @@ describe("the operator's actions", () => {
 
   it("send each command for the entry, with what the form says", async () => {
     const sent = commands();
-    const harness = actionHarness(parkedActions(sent), ROWS);
+    const harness = actionHarness(parkedActions(sent, () => true), ROWS);
     await harness.run("retry", "exhausted", { reason: " back " });
     await harness.run("skip", "exhausted", { reason: "" });
     await harness.run("markRecoverable", "exhausted", {
@@ -188,7 +201,7 @@ describe("the operator's actions", () => {
         code: "wow.auth.forbidden",
       }),
     );
-    const harness = actionHarness(parkedActions(sent), ROWS);
+    const harness = actionHarness(parkedActions(sent, () => true), ROWS);
     await expect(harness.run("retry", "exhausted")).rejects.toThrow(
       "victor may not wow.ledger.RetryParked: it needs ops.operator. (wow.auth.forbidden)",
     );
@@ -210,7 +223,7 @@ describe("the retry spec of the form", () => {
 
 describe("what the console checks before the service would refuse it", () => {
   it("refuses what the service refuses, in the form, and only that", () => {
-    const apply = parkedActions(commands()).find(
+    const apply = parkedActions(commands(), () => true).find(
       (action) => action.id === "applyRetrySpec",
     )!;
     const { maxRetries, initialBackoff, claimTtl } = apply.form!;
@@ -251,7 +264,7 @@ describe("what the console checks before the service would refuse it", () => {
         ],
       }),
     );
-    const harness = actionHarness(parkedActions(sent), ROWS);
+    const harness = actionHarness(parkedActions(sent, () => true), ROWS);
     const refused = await harness
       .run("applyRetrySpec", "exhausted", { maxRetries: 1 })
       .catch((error: unknown) => error);
@@ -264,7 +277,7 @@ describe("what the console checks before the service would refuse it", () => {
   });
 
   it("says an action was sent to the owning service, not done: the service runs it", () => {
-    for (const action of parkedActions(commands()))
+    for (const action of parkedActions(commands(), () => true))
       expect(action.done).toBe(text("parkedActions.sent"));
   });
 });

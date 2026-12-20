@@ -221,11 +221,20 @@ async function said<T>(command: Promise<T>): Promise<T> {
  * reports its outcome; the service keeps the last word (an entry resolved
  * meanwhile is refused with `ops.parked.resolved`, a caller without
  * `ops.operator` with `wow.auth.forbidden`).
+ *
+ * `mayAct` is whether the caller may act on the entries at all, asked as the
+ * topology page asks it for removal ({@link isOperator}): when not, or not
+ * known, no action is offered.
  */
-export function parkedActions(commands: ParkedCommands): RecordActions {
+export function parkedActions(
+  commands: ParkedCommands,
+  mayAct: () => boolean,
+): RecordActions {
+  const hidden = () => !mayAct();
   return actions([
     {
       id: "retry",
+      hidden,
       label: t.retry,
       primary: true,
       available: parked,
@@ -239,6 +248,7 @@ export function parkedActions(commands: ParkedCommands): RecordActions {
     },
     {
       id: "skip",
+      hidden,
       label: t.skip,
       tone: "danger",
       available: skippable,
@@ -252,6 +262,7 @@ export function parkedActions(commands: ParkedCommands): RecordActions {
     },
     {
       id: "markRecoverable",
+      hidden,
       label: t.markRecoverable,
       form: { recoverable: { label: t.markAs, options: RECOVERABILITY } },
       available: (row, { input }) => {
@@ -281,6 +292,7 @@ export function parkedActions(commands: ParkedCommands): RecordActions {
     },
     {
       id: "applyRetrySpec",
+      hidden,
       label: t.applyRetrySpec,
       available: parked,
       form: {
