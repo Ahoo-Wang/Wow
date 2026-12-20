@@ -20,12 +20,17 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ElementMatchFilter
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
 import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.AggregateManifest
@@ -45,7 +50,10 @@ class EventsUpgradedBodyPathsTest {
     private val type = AggregateType("shop", "cart")
     private val events = QueryField("events")
 
-    private fun schema(body: Map<String, Any?>): QueryModelSchema = runBlocking {
+    private fun schema(body: Map<String, Any?>): QueryModelSchema = schema("Priced" to (2 to body))
+
+    /** The schema of the events whose bodies are [bodies], by name, each at its revision. */
+    private fun schema(vararg bodies: Pair<String, Pair<Int, Map<String, Any?>>>): QueryModelSchema = runBlocking {
         val manifest = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -54,14 +62,15 @@ class EventsUpgradedBodyPathsTest {
                         AggregateManifest(
                             "cart",
                             state = StateManifest(Manifest.schemaRef("Cart")),
-                            events = listOf(
-                                EventManifest("Priced", revision = 2, schema = Manifest.schemaRef("Priced")),
-                            ),
+                            events = bodies.map { (name, body) ->
+                                EventManifest(name, revision = body.first, schema = Manifest.schemaRef(name))
+                            },
                         ),
                     ),
                 ),
             ),
-            defs = mapOf("Cart" to mapOf("type" to "object"), "Priced" to mapOf("type" to "object") + body),
+            defs = mapOf("Cart" to mapOf("type" to "object")) +
+                bodies.associate { (name, body) -> name to mapOf("type" to "object") + body.second },
         )
         val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
@@ -108,6 +117,67 @@ class EventsUpgradedBodyPathsTest {
         }
         refused(priced, IsEmptyFilter(QueryField("body.tags")))
         refused(keyed, ExistsFilter(QueryField("body.anything")))
+    }
+
+    private fun props(vararg of: Pair<String, Map<String, Any?>>) = mapOf(
+        "type" to "object",
+        "properties" to of.toMap()
+    )
+
+    private fun keyed(values: Map<String, Any?>) = mapOf("type" to "object", "additionalProperties" to values)
+
+    private val text = mapOf("type" to "string")
+
+    private fun paths(first: Map<String, Any?>, upgraded: Map<String, Any?>) =
+        schema("Added" to (1 to first), "Priced" to (2 to upgraded))
+
+    private fun admitted(schema: QueryModelSchema, path: String) {
+        val filter = EqualFilter(QueryField(path), "x")
+        QueryAdmission.Trusted.count(CountQuery(ElementMatchFilter(events, filter)), schema)
+    }
+
+    /** One rule says which events declare a path, whichever way their bodies reach it (#10131). */
+    @Test
+    fun `a path an upgraded event reaches through a map or an open value should be refused, and any other answered`() {
+        val named = props("m" to props("foo" to text, "bar" to text), "own" to text)
+        val nested = props("m" to keyed(props("a" to text)), "own" to text)
+        class Row(
+            val first: Map<String, Any?>,
+            val upgraded: Map<String, Any?>,
+            val refused: String,
+            val answered: String
+        )
+        listOf(
+            Row(named, props("m" to keyed(text)), "body.m.foo", "body.own"),
+            Row(named, keyed(text), "body.own", "body.m.foo"),
+            Row(named, props("m" to mapOf("description" to "any")), "body.m.foo", "body.own"),
+            Row(named, props("m" to mapOf("type" to "array", "items" to keyed(text))), "body.m.foo", "body.own"),
+            Row(nested, props("m" to props("foo" to props("a" to text))), "body.m.foo.a", "body.own"),
+            Row(nested, props("m" to keyed(props("a" to text))), "body.m.foo.a", "body.own"),
+            Row(named, props("m" to props("foo" to text)), "body.m.foo", "body.m.bar"),
+        ).forEach { row ->
+            val schema = paths(row.first, row.upgraded)
+            val path = QueryField(row.refused)
+            listOf(EqualFilter(path, "x"), ExistsFilter(path), NotExistsFilter(path)).forEach { refused(schema, it) }
+            admitted(schema, row.answered)
+        }
+    }
+
+    @Test
+    fun `a path of events at revision 1 alone should take every comparison, beside an upgraded event of other paths`() {
+        val prices = props("expiryDate" to mapOf("type" to "integer"), "costSource" to text)
+        val date = QueryField("body.expiryDate")
+        val compared = AndFilter(
+            listOf(
+                EqualFilter(QueryField("body.costSource"), "MANUAL"),
+                BetweenFilter(date, 1, 2),
+                GreaterThanOrEqualFilter(date, 1),
+                LessThanOrEqualFilter(date, 2),
+            ),
+        )
+        listOf(schema("Costed" to (1 to prices)), paths(prices, props("note" to text))).forEach { schema ->
+            QueryAdmission.Trusted.count(CountQuery(ElementMatchFilter(events, compared)), schema)
+        }
     }
 
     @Test
