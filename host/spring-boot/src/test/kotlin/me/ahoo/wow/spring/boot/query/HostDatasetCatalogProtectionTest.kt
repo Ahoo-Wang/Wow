@@ -1,0 +1,234 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(InternalWowApi::class)
+
+package me.ahoo.wow.spring.boot.query
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetChange
+import me.ahoo.wow.query.dataset.QueryDatasetListener
+import me.ahoo.wow.query.dataset.QueryDatasets
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/**
+ * A publication whose protection this node cannot read is served unavailable, whatever was served under its name; any
+ * other refusal leaves the version served before it.
+ */
+class HostDatasetCatalogProtectionTest {
+    private fun fileDataset(name: String, title: String = "From File"): QueryDataset =
+        QueryDataset.of(AggregateType("shop", name)) {
+            tenant("tenant_id")
+            title(title)
+            field("tenant_id") {}
+        }
+
+    private fun simpleDescriptor(dataset: String, status: String = "PUBLISHED"): CatalogDatasetPublications.Descriptor =
+        CatalogDatasetPublications.Descriptor(
+            name = "shop.$dataset",
+            context = "shop",
+            dataset = dataset,
+            schema = CatalogDatasetPublications.Schema(
+                mapOf("tenant_id" to CatalogDatasetPublications.Field(kind = "scalar", types = listOf("string"))),
+            ),
+            scope = CatalogDatasetPublications.Scope(tenant = "tenant_id"),
+            status = status,
+        )
+
+    private fun unreadable(title: String? = null) = simpleDescriptor("orders").copy(
+        title = title,
+        catalogVersion = 2,
+        accessSources = listOf(
+            CatalogDatasetPublications.AccessSource(
+                "o",
+                "shop",
+                "order",
+                policyMode = "declarative",
+                policyRule = "{}"
+            ),
+        ),
+    )
+
+    private val orders = AggregateType("shop", "orders")
+
+    private fun following(
+        datasets: QueryDatasets,
+        vararg publications: CatalogDatasetPublications.Descriptor,
+        lkg: Path? = null,
+        precedence: DatasetPrecedence = DatasetPrecedence.FILE_FIRST,
+    ): HostDatasetCatalogSubscriber {
+        val feeds = ArrayDeque(publications.toList())
+        return HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(endpoint = "http://catalog", lkgPath = lkg, precedence = precedence),
+            client = CatalogFeedClient { since, _ ->
+                val next = feeds.removeFirstOrNull() ?: throw IOException("unreachable")
+                val feed = CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOf(next))
+                CatalogFeedResult.Updated(feed, null)
+            },
+        )
+    }
+
+    @Test
+    fun `a publication whose protection cannot be read is served unavailable until one it can read (#10127)`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        val datasets = QueryDatasets()
+        val readable = simpleDescriptor("orders")
+        val subscriber =
+            following(datasets, readable, unreadable(), unreadable(), readable, readable, unreadable(), lkg = lkg)
+        subscriber.sync()
+        datasets[orders]!!.unavailable.assert().isNull()
+        // The same unreadable publication at the next sync stays refused and unavailable.
+        repeat(2) {
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isEqualTo("this node cannot read its protection")
+            subscriber.refused.keys.assert().containsExactly(orders)
+        }
+        repeat(2) {
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isNull()
+            subscriber.refused.assert().isEmpty()
+        }
+        subscriber.sync()
+
+        // A restart without the catalog: the snapshot holds the publication, refused again, and no version before it.
+        val restarted = QueryDatasets()
+        val offline = following(restarted, lkg = lkg)
+        offline.initialSync()
+        offline.servingLkg.assert().isTrue()
+        restarted[orders]!!.unavailable.assert().isEqualTo("this node cannot read its protection")
+        offline.refused.keys.assert().containsExactly(orders)
+    }
+
+    @Test
+    fun `a withheld dataset keeps its own refusal after another, leaves with a full feed, and its snapshot is written again`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val datasets = QueryDatasets()
+        val unnamed = simpleDescriptor("orders").copy(catalogVersion = 3, identity = "undeclared")
+        val feeds = ArrayDeque(listOf(unreadable(), unnamed, unreadable(), UNMODIFIED, null))
+        val parent = tempDir.resolve("lkg")
+        java.nio.file.Files.writeString(parent, "a file where the directory goes")
+        val lkg = parent.resolve("lkg.json")
+        val subscriber = HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(
+                endpoint = "http://catalog",
+                lkgPath = lkg,
+                reconcileInterval = Duration.ofMinutes(5)
+            ),
+            client = CatalogFeedClient { since, _ ->
+                val next = feeds.removeFirst()
+                if (next === UNMODIFIED) return@CatalogFeedClient CatalogFeedResult.NotModified
+                val feed = CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOfNotNull(next))
+                CatalogFeedResult.Updated(feed, null)
+            },
+            clock = clock,
+        )
+        subscriber.sync()
+        val reason = subscriber.refused.getValue(orders)
+        subscriber.sync()
+        subscriber.refused.getValue(orders).assert().contains("undeclared")
+        datasets[orders]!!.unavailable.assert().isNotNull()
+        // No change, but the snapshot misses the publication: it is written once it can be.
+        subscriber.sync()
+        subscriber.refused.getValue(orders).assert().isEqualTo(reason)
+        java.nio.file.Files.delete(parent)
+        subscriber.sync()
+        java.nio.file.Files.readString(lkg).assert().contains("shop.orders")
+        now += Duration.ofMinutes(6).toMillis()
+        subscriber.sync()
+        datasets[orders].assert().isNull()
+        subscriber.refused.assert().isEmpty()
+    }
+
+    private var now = 1_000L
+    private val clock = object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = this
+        override fun instant(): Instant = Instant.ofEpochMilli(now)
+    }
+
+    @Test
+    fun `under catalog-first an unreadable publication withholds the file's dataset, and its end gives it back`(): Unit =
+        runBlocking {
+            val datasets = QueryDatasets(listOf(fileDataset("orders", "From File")))
+            val retired = simpleDescriptor("orders", status = "RETIRED")
+            val subscriber =
+                following(datasets, unreadable(), retired, precedence = DatasetPrecedence.CATALOG_FIRST)
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isNotNull()
+            subscriber.sync()
+            datasets[orders]!!.title.assert().isEqualTo("From File")
+            datasets[orders]!!.unavailable.assert().isNull()
+            subscriber.refused.assert().isEmpty()
+        }
+
+    @Test
+    fun `any other refusal leaves the version served before, and an unavailable dataset a listener refuses is not served`() {
+        for (refusal in listOf<(String) -> Throwable>(::IllegalArgumentException, ::IllegalStateException)) {
+            val datasets = QueryDatasets()
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun validate(change: QueryDatasetChange) {
+                        val unservable = change.dataset.title == "unservable" || change.dataset.unavailable != null
+                        if (unservable && change !is QueryDatasetChange.Removed) {
+                            throw refusal("No backend serves it.")
+                        }
+                    }
+
+                    override fun apply(change: QueryDatasetChange) = Unit
+                },
+            )
+            val unservable = simpleDescriptor("orders").copy(title = "unservable", catalogVersion = 2)
+            val unnamed = simpleDescriptor("orders").copy(catalogVersion = 3, identity = "undeclared")
+            val readable = simpleDescriptor("orders")
+            val subscriber = following(datasets, readable, unservable, unnamed, unreadable(), readable)
+            runBlocking {
+                subscriber.sync()
+                val served = datasets[orders]!!
+                repeat(2) {
+                    subscriber.sync()
+                    datasets[orders].assert().isSameAs(served)
+                    subscriber.refused.keys.assert().containsExactly(orders)
+                }
+                subscriber.sync()
+                datasets[orders].assert().isNull()
+                subscriber.refused.keys.assert().containsExactly(orders)
+                subscriber.sync()
+                datasets[orders]!!.unavailable.assert().isNull()
+                subscriber.refused.assert().isEmpty()
+            }
+        }
+    }
+
+    private companion object {
+        /** An answer 304, in the place of a publication. */
+        val UNMODIFIED = CatalogDatasetPublications.Descriptor("unmodified", "un", "modified")
+    }
+}
