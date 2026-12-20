@@ -186,6 +186,33 @@ describe('actionHarness', () => {
     expect(harness.asks('note', 'row').asks).toBe(true);
   });
 
+  it('hands the question the records it is asked over', () => {
+    const counted = actionHarness(
+      actions([
+        {
+          ...prepare,
+          confirm: (_input, rows) => ({
+            title: text('prepareTitle'),
+            values: {
+              keys: rows ? rows.map(row => row.key).join(',') : 'unsaid',
+            },
+          }),
+        },
+      ]),
+      ROWS,
+      { now: () => new Date(T) },
+    );
+    const keys = (...args: Parameters<typeof counted.asks>) =>
+      counted.asks(...args).confirm?.values?.keys;
+    expect(keys('prepare', 'row', {}, ['EF-2'])).toBe('EF-2');
+    // A selection's question counts the ones that take it, or all of them
+    // while none does; left out, a selection is every record.
+    expect(keys('prepare', 'bulk', {}, ['EF-1', 'EF-3'])).toBe('EF-1');
+    expect(keys('prepare', 'bulk', {}, ['EF-2', 'EF-3'])).toBe('EF-2,EF-3');
+    expect(keys('prepare', 'bulk')).toBe('EF-1');
+    expect(keys('prepare', 'row')).toBe('unsaid');
+  });
+
   it('reads the form and the choice', () => {
     expect(
       harness.choice('markRecoverable')?.map(option => option.value),

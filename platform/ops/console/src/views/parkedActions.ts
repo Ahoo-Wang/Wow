@@ -14,6 +14,7 @@
 import {
   ActionInputError,
   actions,
+  type ActionConfirm,
   type ActionInput,
   type RecordActions,
   type RecordRow,
@@ -36,12 +37,12 @@ export const PARKED_ACTION_WORDS = {
     retryConfirm: "Retry {count} entries?",
     "retryConfirm-one": "Retry {count} entry?",
     retryBody:
-      "The owning service handles each parked aggregate again from where it is parked.",
+      "Parked in {where}. The owning service handles each parked aggregate again from where it is parked.",
     skip: "Skip",
     skipConfirm: "Skip {count} entries?",
     "skipConfirm-one": "Skip {count} entry?",
     skipBody:
-      "The owning service resolves each entry without handling what was parked. This cannot be undone.",
+      "Parked in {where}. The owning service resolves each entry without handling what was parked. This cannot be undone.",
     reason: "Reason",
     markRecoverable: "Mark recoverability",
     markAs: "Mark as",
@@ -49,13 +50,14 @@ export const PARKED_ACTION_WORDS = {
     markConfirm: "Mark {count} entries as {value}?",
     "markConfirm-one": "Mark {count} entry as {value}?",
     markUnrecoverableBody:
-      "The owning service stops retrying an unrecoverable entry automatically.",
-    markBody: "This changes whether the owning service retries it.",
+      "Parked in {where}. The owning service stops retrying an unrecoverable entry automatically.",
+    markBody:
+      "Parked in {where}. This changes whether the owning service retries it.",
     applyRetrySpec: "Apply retry spec",
     applyConfirm: "Apply the retry spec to {count} entries?",
     "applyConfirm-one": "Apply the retry spec to {count} entry?",
     applyBody:
-      "A value left blank keeps the one the entry is retried by now. Durations read PT3M or 3m.",
+      "Parked in {where}. A value left blank keeps the one the entry is retried by now. Durations read PT3M or 3m.",
     maxRetries: "Max retries",
     initialBackoff: "Initial backoff",
     claimTtl: "Claim TTL",
@@ -71,23 +73,26 @@ export const PARKED_ACTION_WORDS = {
     retry: "重试",
     retryConfirm: "重试 {count} 个条目？",
     "retryConfirm-one": "重试 {count} 个条目？",
-    retryBody: "所属服务从停放处重新处理每个聚合。",
+    retryBody: "停放于 {where}。所属服务从停放处重新处理每个聚合。",
     skip: "跳过",
     skipConfirm: "跳过 {count} 个条目？",
     "skipConfirm-one": "跳过 {count} 个条目？",
-    skipBody: "所属服务不处理停放的内容，直接解决每个条目。此操作无法撤销。",
+    skipBody:
+      "停放于 {where}。所属服务不处理停放的内容，直接解决每个条目。此操作无法撤销。",
     reason: "原因",
     markRecoverable: "标记可恢复性",
     markAs: "标记为",
     markAsValue: "标记为{value}",
     markConfirm: "将 {count} 个条目标记为{value}？",
     "markConfirm-one": "将 {count} 个条目标记为{value}？",
-    markUnrecoverableBody: "所属服务不再自动重试不可恢复的条目。",
-    markBody: "这会改变所属服务是否重试它。",
+    markUnrecoverableBody:
+      "停放于 {where}。所属服务不再自动重试不可恢复的条目。",
+    markBody: "停放于 {where}。这会改变所属服务是否重试它。",
     applyRetrySpec: "应用重试规格",
     applyConfirm: "对 {count} 个条目应用重试规格？",
     "applyConfirm-one": "对 {count} 个条目应用重试规格？",
-    applyBody: "留空的值保持条目当前的重试规格。时长写作 PT3M 或 3m。",
+    applyBody:
+      "停放于 {where}。留空的值保持条目当前的重试规格。时长写作 PT3M 或 3m。",
     maxRetries: "最大重试次数",
     initialBackoff: "初始退避",
     claimTtl: "认领租期",
@@ -124,6 +129,37 @@ function stateOf(row: RecordRow): { status?: string; recoverable?: string } {
 /** A resolved entry takes no action (`ops.parked.resolved`). */
 function parked(row: RecordRow): true | string {
   return stateOf(row).status === "resolved" ? t.resolved : true;
+}
+
+/**
+ * Where the entries a question is asked over are parked: service, context
+ * and subscription, which an aggregate's id alone does not tell. One entry's
+ * place, or each place of a selection with how many of it are parked there,
+ * the most first — all of them, since a skip cannot be undone. What the rows
+ * in hand do not tell is a `?`.
+ */
+function parkedIn(rows: readonly RecordRow[] = []): string {
+  if (rows.length === 0) return "?";
+  const places = new Map<string, number>();
+  for (const row of rows) {
+    const state = (row.data.state ?? {}) as Record<string, unknown>;
+    const place = [state.service, state.context, state.subscription]
+      .map((part) => (typeof part === "string" && part !== "" ? part : "?"))
+      .join(" · ");
+    places.set(place, (places.get(place) ?? 0) + 1);
+  }
+  return [...places]
+    .sort(([, left], [, right]) => right - left)
+    .map(([place, count]) => (rows.length > 1 ? `${place} ×${count}` : place))
+    .join("; ");
+}
+
+/** A question whose words say where the entries it is asked over are parked. */
+function asking(question: ActionConfirm) {
+  return (
+    _input: ActionInput,
+    rows?: readonly RecordRow[],
+  ): ActionConfirm => ({ ...question, values: { where: parkedIn(rows) } });
 }
 
 function idOf(row: RecordRow): string {
@@ -245,7 +281,7 @@ export function parkedActions(
       primary: true,
       available: parked,
       form: { reason: { label: t.reason, required: false } },
-      confirm: { title: t.retryConfirm, body: t.retryBody },
+      confirm: asking({ title: t.retryConfirm, body: t.retryBody }),
       done: t.sent,
       run: (row, input) =>
         said(
@@ -259,7 +295,7 @@ export function parkedActions(
       tone: "danger",
       available: skippable,
       form: { reason: { label: t.reason, required: false } },
-      confirm: { title: t.skipConfirm, body: t.skipBody },
+      confirm: asking({ title: t.skipConfirm, body: t.skipBody }),
       done: t.sent,
       run: (row, input) =>
         said(
@@ -279,9 +315,10 @@ export function parkedActions(
           ? t.alreadyMarked
           : true;
       },
-      confirm: ({ recoverable }) => ({
+      confirm: ({ recoverable }, rows) => ({
         title: t.markConfirm,
         action: t.markAsValue,
+        values: { where: parkedIn(rows) },
         ...(recoverable === "unrecoverable"
           ? { body: t.markUnrecoverableBody, tone: "danger" as const }
           : { body: t.markBody }),
@@ -315,7 +352,7 @@ export function parkedActions(
         },
         claimTtl: { label: t.claimTtl, required: false, check: durationCheck },
       },
-      confirm: { title: t.applyConfirm, body: t.applyBody },
+      confirm: asking({ title: t.applyConfirm, body: t.applyBody }),
       done: t.sent,
       run: (row, input) =>
         said(

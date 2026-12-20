@@ -16,6 +16,7 @@ import {
   actionState,
   choiceOf,
   confirmOf,
+  askedOver,
   asksFirst,
   initialInput,
   missingInput,
@@ -94,12 +95,15 @@ export interface ActionHarness {
    * Whether pressing it at `place` asks before sending — a selection
    * always does — and what it asks: the declared question, or `null` when
    * the engine asks with its own words (a selection with no `confirm`).
-   * Asked as the screen asks it: the form's `initial` under `input`.
+   * Asked as the screen asks it: the form's `initial` under `input`, over
+   * the records `keys` names — those of them that take it, over a selection
+   * — or, left out, over every record at `bulk` and over none elsewhere.
    */
   asks(
     id: string,
     place: ActionPlace,
     input?: ActionInput,
+    keys?: readonly RecordKey[],
   ): { asks: boolean; confirm: ActionConfirm | null };
   /** The form's fields, or `null` without one; a choice is one `select`. */
   form(id: string): HarnessField[] | null;
@@ -184,12 +188,23 @@ export function actionHarness(
         })),
       };
     },
-    asks(id, place, input) {
+    asks(
+      id,
+      place,
+      input,
+      keys = place === 'bulk' ? rows.map(row => row.key) : undefined,
+    ) {
       const action = find(id);
       const given = pressed(action, input);
+      const context = { now: clock(), input: given };
+      const over =
+        keys &&
+        askedOver(place, keys, splitFor(action, keys, rowOf, context).able).map(
+          rowOf,
+        );
       return {
-        asks: asksFirst(action, place, given),
-        confirm: confirmOf(action, given),
+        asks: asksFirst(action, place, given, over),
+        confirm: confirmOf(action, given, over),
       };
     },
     form(id) {

@@ -171,7 +171,7 @@ The fields `available` reads must be in the row: a page of records fetches only 
 | `available(row, context)` | `true` when the record takes the command now, else why not. Asked with the input where one is known, so a choice can refuse one option and offer the rest |
 | `hidden(row, context)` | The record does not show the action at all — the reader may not do it — as against `available`, which shows it disabled with why |
 | `changesAt(row, context)` | When `available` next changes on its own, as a `Date`; the engine asks again then, so the host keeps no timer |
-| `confirm` | Ask first; may be a function of the input. Its words are said with `{count}` (how many records, with a `-one` form where a language says one apart), `{value}` (a choice's option) and `{record}` (when it is one record: its name, the definition's `record.rowName`, else its key). `ask: 'always'` (the default) asks for one record too; `'bulk'` asks for a selection only. A selection always asks |
+| `confirm` | Ask first; may be a function of the input and the `rows` the question counts (the record pressed, or the ones of a selection that take the command, all of them while none does). Its words are said with `{count}` (how many records, with a `-one` form where a language says one apart), `{value}` (a choice's option) and `{record}` (when it is one record: its name, the definition's `record.rowName`, else its key), and any other `{name}` from its own `values`. `ask: 'always'` (the default) asks for one record too; `'bulk'` asks for a selection only. A selection always asks |
 | `form` | What the command needs besides the record. A form of one field with options is a choice: its options are offered in the menu, and the one picked is the input. A field's `check(value)` refuses a value the service would refuse, under the field, before anything is sent |
 | `moves` | The record field this command sets, for a kanban view laid out by it: a card dropped on another lane runs the command with that lane's value as its input, `{ [moves]: value }`, and `available` is asked with that input, so a rule can shut one stage. With a form of that one field (the stages as options) the card's menu offers the same move — the keyboard's way to move a card. A form asking for anything else is refused by `actions()` |
 | `on` | Where it is offered: `row`, `bulk`, `detail`; every place by default |
@@ -186,7 +186,7 @@ export declare function actions(list: readonly RecordAction[]): RecordActions;
 export interface RecordAction {
   available?(row: RecordRow, context: ActionContext): Availability;
   changesAt?(row: RecordRow, context: ActionContext): Date | null | undefined;
-  readonly confirm?: ActionConfirm | ((input: ActionInput) => ActionConfirm);
+  readonly confirm?: ActionConfirm | ((input: ActionInput, rows?: readonly RecordRow[]) => ActionConfirm);
   readonly done?: string;
   readonly form?: ActionForm;
   hidden?(row: RecordRow, context: ActionContext): boolean;
@@ -206,6 +206,7 @@ export interface ActionConfirm {
   body?: string;
   title: string;
   tone?: ActionTone;
+  values?: Readonly<Record<string, string>>;
 }
 
 export interface ActionFormField {
