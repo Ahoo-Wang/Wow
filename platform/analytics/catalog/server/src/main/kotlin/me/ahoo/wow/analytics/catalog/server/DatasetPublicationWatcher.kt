@@ -148,7 +148,7 @@ class DatasetPublicationWatcher(
                 false
             }
         }
-        // Needing revision, a dataset whose published version no longer holds is served unavailable.
+        // Needing revision, a dataset that serves its published version no more is served unavailable.
         val revision = state.status == DatasetStatus.NEEDS_REVISION && state.serving() == null
         val serving = state.serving()
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }

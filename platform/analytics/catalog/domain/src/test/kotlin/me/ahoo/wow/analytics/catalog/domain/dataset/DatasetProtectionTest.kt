@@ -517,9 +517,11 @@ class DatasetProtectionTest {
             whenCommand(RecompileDataset) {
                 expectEventTypes(DatasetNeedsRevision::class)
                 expectState {
-                    problems.single().assert()
+                    problems.first().assert()
                         .contains("The filter 1 reads the sensitive values [m.state.nickname (CONFIDENTIAL)]")
                         .contains("takes an approver")
+                    problems.assert().contains("The field phone is more protected now.")
+                    serving().assert().isNull()
                 }
             }
         }

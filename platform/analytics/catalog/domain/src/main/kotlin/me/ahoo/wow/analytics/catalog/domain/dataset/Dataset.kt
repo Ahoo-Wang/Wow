@@ -384,15 +384,21 @@ class Dataset(private val state: DatasetState) {
         if (artifact != null && same(current, artifact)) {
             return DatasetRevisionCleared(current.version).takeIf { state.status == DatasetStatus.NEEDS_REVISION }
         }
-        suspend fun serving() = !DatasetExposure.exposed(current, compiled) && holds(current, warehouse)
-        if (artifact == null) return needsRevision((compiled as DatasetCompilation.Invalid).problems, serving())
+        // What ends the serving is said beside what the recompilation cannot publish.
+        suspend fun needsRevision(problems: List<String>): DatasetNeedsRevision? {
+            val exposed = DatasetExposure.exposed(current, compiled)
+            val exposing = if (exposed) DatasetExposure.of(current, compiled) else emptyList()
+            val unsaid = exposing.filterNot { reason -> problems.any { it.startsWith(reason) } }
+            return needsRevision(problems + unsaid, !exposed && holds(current, warehouse))
+        }
+        if (artifact == null) return needsRevision((compiled as DatasetCompilation.Invalid).problems)
         val problems = incompatibility(current, artifact, warehouse)
-        if (problems.isNotEmpty()) return needsRevision(problems, serving())
+        if (problems.isNotEmpty()) return needsRevision(problems)
         val columns = try {
             warehouse.create(artifact)
         } catch (failed: DatasetWarehouseException) {
             val problem = "The view ${artifact.database}.${artifact.view}: ${failed.message}"
-            return needsRevision(listOf(problem), serving())
+            return needsRevision(listOf(problem))
         }
         return DatasetPublished(artifact.copy(columns = columns), published.definition, recompiled = true)
     }

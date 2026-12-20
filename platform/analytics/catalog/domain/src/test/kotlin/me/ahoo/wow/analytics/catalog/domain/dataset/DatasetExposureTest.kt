@@ -39,6 +39,11 @@ class DatasetExposureTest {
     private fun asked(values: String, what: String = "It computes") =
         published.copy(approvals = listOf("$what from the sensitive values [$values]."))
 
+    private fun loosened(name: String, what: String, was: String, now: String, exposes: Boolean): Row {
+        fun approved(lineage: String) = published.copy(approvals = listOf("The column p $what $lineage."))
+        return Row(name, approved(was), approved(now), exposes)
+    }
+
     private fun String.retyped() = replace("`o`.`amount` AS `amount`", "toString(`o`.`amount`) AS `amount`")
         .also { check(it != this) }
 
@@ -59,6 +64,35 @@ class DatasetExposureTest {
         Row("another sentence to approve", asked("a (DISPLAY)"), asked("a (DISPLAY)", "It filters"), true),
         Row("a value less to approve", asked("a (DISPLAY), b (DISPLAY)"), asked("b (DISPLAY)"), false),
         Row("a lower level to approve", asked("a.`x, y` (CONFIDENTIAL)"), asked("a.`x, y` (DISPLAY)"), false),
+        Row(
+            "a name that reads as two values",
+            asked("o.a.x (DISPLAY), o.b (DISPLAY)"),
+            asked("$TWO, o.b (DISPLAY)"),
+            true
+        ),
+        Row("a value named twice", asked("a (CONFIDENTIAL)"), asked("a (DISPLAY), a (CONFIDENTIAL)"), true),
+        loosened(
+            "a lineage higher",
+            "is given no protection, lower than its lineage's",
+            "DISPLAY",
+            "CONFIDENTIAL",
+            true
+        ),
+        loosened(
+            "a lineage lower",
+            "is given no protection, lower than its lineage's",
+            "CONFIDENTIAL",
+            "DISPLAY",
+            false
+        ),
+        loosened("a shorter lineage", "keeps more characters (3/4) than its lineage's", "(3/2)", "(3/0)", true),
+        loosened("a longer lineage", "keeps more characters (3/4) than its lineage's", "(0/0)", "(0/4)", false),
+        Row(
+            "a lineage at the given level now",
+            published.copy(approvals = listOf("The column p is given DISPLAY, lower than its lineage's CONFIDENTIAL.")),
+            published.copy(approvals = listOf("The column p keeps more characters (3/4) than its lineage's (0/0).")),
+            false,
+        ),
         Row("a field read as another type", published, published.copy(ddl = published.ddl.retyped()), false),
         Row("an approval gone", published.copy(approvals = listOf("It computes.")), published, false),
         Row("another scope", published, published.copy(scope = DatasetScope(tenant = "other")), true),
@@ -83,6 +117,7 @@ class DatasetExposureTest {
         }
 
     private companion object {
+        const val TWO = "o.a.`x (DISPLAY), o.b` (DISPLAY)"
         val GOVERNED = PublishedDatasetAccessSource(alias = "m", context = "shop", aggregate = "member")
     }
 }

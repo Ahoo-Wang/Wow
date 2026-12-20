@@ -334,7 +334,8 @@ internal object DatasetAdvancedBinder {
             aliases[expr.alias]
         }
         if (rootSource == null) {
-            if (definition.sources.none { it.alias == expr.alias }) {
+            // Another unnest that is not bound says itself why.
+            if (definition.sources.none { it.alias == expr.alias } && definition.unnests.none { it.alias == expr.alias }) {
                 problems += "$what reads $expr: ${expr.alias} is not an alias of the sources."
             }
             return

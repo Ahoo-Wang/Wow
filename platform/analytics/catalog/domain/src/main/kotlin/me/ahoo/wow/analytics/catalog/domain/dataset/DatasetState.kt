@@ -69,7 +69,7 @@ class DatasetState {
     var problems: List<String> = emptyList()
         private set
 
-    /** Whether a dataset that needs revision still serves its published version, whose view still holds. */
+    /** Whether a dataset that needs revision still serves its published version ([DatasetNeedsRevision.serving]). */
     var stillServing: Boolean = false
         private set
 
@@ -181,7 +181,7 @@ class DatasetState {
 
     /**
      * The artifact queries read on the catalog's default (`stable`) channel, or null when none is published, the
-     * dataset is retired, or it needs revision and its published version no longer holds.
+     * dataset is retired, or it needs revision and serves its published version no more ([stillServing]).
      */
     fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf {
         status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing

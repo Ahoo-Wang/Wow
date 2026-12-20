@@ -21,10 +21,13 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
@@ -65,10 +68,11 @@ class DatasetRevisionServingTest {
         member: SensitivityLevel? = null,
         tenant: String = "tenant",
         reviewed: Boolean = true,
+        document: SensitivityLevel? = null,
         columns: (String) -> Boolean = { true },
     ): SourceState = DatasetFixtures.analyst(
         "orders",
-        ORDERS.columns.filter { columns(it.name) },
+        (ORDERS.columns + SourceColumn("document", "String")).filter { columns(it.name) },
         tenant = tenant,
         owner = "owner",
         sensitivity = listOf(
@@ -78,6 +82,7 @@ class DatasetRevisionServingTest {
             FieldSensitivity("member_id", member),
             FieldSensitivity("region"),
             FieldSensitivity("amount", amount),
+            FieldSensitivity("document", document),
         ),
         reviewed = reviewed,
     )
@@ -105,7 +110,61 @@ class DatasetRevisionServingTest {
         metrics = listOf(DatasetMetric("total", DatasetMetricKind.SUM, field = "amount")),
     )
 
+    private val nested = DEFINITION.copy(
+        unnests = listOf(DatasetUnnest("line", "o.document.lines"), DatasetUnnest("tag", "line.tags")),
+    )
+
+    /** Reads the amount in a filter alone, beside a value whose name holds the text of an approved one. */
+    private val filtered = DEFINITION.copy(
+        columns = DEFINITION.columns.filter { it.name != "amount" },
+        filters = listOf("o.document.`x (DISPLAY), o.amount` = '1' or o.amount > 1"),
+    )
+    private val shown = DEFINITION.copy(
+        columns = DEFINITION.columns.map {
+            if (it.name == "region") {
+                it.copy(
+                    sensitivity = DatasetSensitivity()
+                )
+            } else {
+                it
+            }
+        },
+    )
+
     private val rows = listOf(
+        Row(
+            "a value named by another one's name, marked since",
+            false,
+            filtered,
+            before = mapOf(ORDERS_ID to orders(document = DISPLAY)),
+            now = mapOf(ORDERS_ID to orders(document = DISPLAY, amount = DISPLAY)),
+        ),
+        Row(
+            "a shared dimension a tenant's now, the subject under review",
+            false,
+            now = mapOf(ORDERS_ID to orders(reviewed = false), REGIONS_ID to regions(tenant = "name")),
+        ),
+        Row(
+            "the source of a nested unnest gone",
+            true,
+            nested,
+            mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to null)
+        ),
+        Row(
+            "the document of a nested unnest gone",
+            true,
+            nested,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders { it != "document" }),
+        ),
+        Row(
+            "a value shown in clear, marked lower since",
+            true,
+            shown,
+            before = mapOf(REGIONS_ID to regions(CONFIDENTIAL)),
+            now = mapOf(REGIONS_ID to regions(DISPLAY)),
+        ),
         Row("a shown value marked since", false, retyped = true, now = mapOf(ORDERS_ID to orders(CONFIDENTIAL))),
         Row("a computed value marked since", false, labelled, now = mapOf(REGIONS_ID to regions(DISPLAY))),
         Row(

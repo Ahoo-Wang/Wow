@@ -16,7 +16,6 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
-import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /** Whether a published version still protects what it serves as its sources ask today. */
 internal object DatasetExposure {
@@ -57,28 +56,15 @@ internal object DatasetExposure {
     }
 
     /**
-     * The reasons [today] takes an approver for that [published] did not: another sentence, or one that names a value the
-     * approved one did not, or at a higher level. One that names fewer, or at a lower level, was approved.
+     * The reasons [today] takes an approver for that [published] did not ([DatasetReason.covers]): one that names fewer
+     * values, or at a lower level, was approved.
      */
     private fun unapproved(published: DatasetArtifact, today: DatasetArtifact): List<String> {
-        val approved = published.approvals.map(::Reason)
+        val approved = published.approvals.map(DatasetReason::of)
         return today.approvals.filterNot { text ->
-            val reason = Reason(text)
+            val reason = DatasetReason.of(text)
             approved.any { it.covers(reason) }
         }
-    }
-
-    /** An approval's sentence apart from the sensitive values it names, each with its level (`[o.phone (DISPLAY)]`). */
-    private class Reason(text: String) {
-        private val values: Map<String, Int> = NAMED.find(text)?.groupValues?.get(1)?.let { named ->
-            VALUE.findAll(named).associate { it.groupValues[1] to rankOf(it.groupValues[2]) }
-        }.orEmpty()
-        private val sentence: String = if (values.isEmpty()) text else text.replaceFirst(NAMED, "[]")
-
-        fun covers(other: Reason): Boolean = sentence == other.sentence &&
-            other.values.all { (value, rank) -> values[value]?.let { it >= rank } == true }
-
-        private fun rankOf(level: String): Int = SourceSensitivity.rank(SensitivityLevel.valueOf(level))
     }
 
     private fun of(published: DatasetArtifact, today: DatasetArtifact): List<String> {
@@ -102,8 +88,4 @@ internal object DatasetExposure {
         if (was == null || SourceSensitivity.rank(was.level) < rank) return true
         return was.keepPrefix > now.keepPrefix || was.keepSuffix > now.keepSuffix
     }
-
-    private val LEVELS = SensitivityLevel.entries.joinToString("|")
-    private val NAMED = Regex("\\[(.+ \\((?:$LEVELS)\\))]")
-    private val VALUE = Regex("(.+?) \\(($LEVELS)\\)(?:, |$)")
 }

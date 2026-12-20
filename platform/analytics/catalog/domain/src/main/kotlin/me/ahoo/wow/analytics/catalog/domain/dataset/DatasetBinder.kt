@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
@@ -314,6 +315,9 @@ internal object DatasetBinder {
                     approvals += "$what keys on the sensitive values $sensitive."
                 }
                 joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched)
+            } else if (source != null && keysOnNoTenant(join, source, definition, rollups)) {
+                // The subject or a key is not there for now: what the joined source says of its tenants still is.
+                problems += "$what ${noTenantKey(source)}"
             }
             joined += join.alias
             unnests.values.filter { it.rootSourceAlias == join.alias }.forEach { joined += it.alias }
@@ -632,7 +636,34 @@ internal object DatasetBinder {
         return if (tenant) {
             null
         } else {
-            "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
+            noTenantKey(source)
+        }
+    }
+
+    private fun noTenantKey(source: BoundSource): String =
+        "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
+
+    /** Whether no key of [join], as it is written, names the tenant column of its [source], which is no shared dimension. */
+    private fun keysOnNoTenant(
+        join: DatasetJoin,
+        source: BoundSource,
+        definition: DatasetDefinition,
+        rollups: Map<String, BoundRollup>,
+    ): Boolean {
+        if (source.state.tenantless) return false
+        val rollup = rollups[source.alias]
+        // A rollup that is not bound says itself why.
+        if (rollup == null && definition.rollups.any { it.alias == source.alias }) return false
+        val tenant = DatasetExpression.Ref(
+            source.alias,
+            rollup?.tenantKeyName() ?: source.state.tenantColumn ?: return true
+        )
+        return join.on.none { key ->
+            try {
+                DatasetExpression.parse(key.right) == tenant
+            } catch (_: DatasetExpressionException) {
+                false
+            }
         }
     }
 }
