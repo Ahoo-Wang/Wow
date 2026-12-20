@@ -343,6 +343,24 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     },
   );
 
+  it.each<[string, ToolJsonObject]>([
+    ['a panel is removed', { action: 'remove_panel', panelId: 'p1' }],
+    ['a filter is removed', filter('remove')],
+    ['a filter is given another type', filter('retype', { type: 'number' })],
+    ['a filter is unbound', unbind('p1')],
+  ])(
+    'answers when %s on a board stored with an empty entry',
+    async (_, args) => {
+      const { call } = await openBoard(
+        board([null, panel('p1', { warehouse: 'who' })], {
+          fields: [null, text('who', PHONE)],
+        }),
+      );
+      const answer = await call('dashboard_control', args);
+      expect(answer).toHaveProperty('ok');
+    },
+  );
+
   it('leaves the next filter of its name nothing it held', async () => {
     const { runtime, call } = await openBoard(
       board([panel('p1', { contact: 'filter-1', warehouse: 'where' })], {

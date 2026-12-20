@@ -20,6 +20,7 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
   DashboardField,
+  DashboardPanel,
   DashboardRuntimeState,
   DashboardViewConfig,
   DashboardViewPanel,
@@ -205,6 +206,13 @@ function timeOfPanel(
  * Purely predicts the post-edit draft config for wire-affecting dashboard
  * edits without mutating the live runtime.
  */
+/** The well-formed panels of a stored board: an empty entry holds no wire. */
+function panelsIn(draft: DashboardViewConfig): DashboardPanel[] {
+  return panelsOf(draft).filter((panel): panel is DashboardPanel =>
+    isRecordObject(panel),
+  );
+}
+
 function predictNextDraft(
   draft: DashboardViewConfig,
   action: string,
@@ -213,7 +221,7 @@ function predictNextDraft(
   if (action === 'remove_panel' && typeof args.panelId === 'string') {
     return {
       ...draft,
-      panels: draft.panels.filter(panel => panel.id !== args.panelId),
+      panels: panelsIn(draft).filter(panel => panel.id !== args.panelId),
     };
   }
   if (action === 'manage_tab') {
@@ -222,7 +230,7 @@ function predictNextDraft(
       return {
         ...draft,
         tabs: draft.tabs.filter(tab => tab.id !== spec.tabId),
-        panels: draft.panels.filter(
+        panels: panelsIn(draft).filter(
           panel => panelTab(draft, panel) !== spec.tabId,
         ),
       };
@@ -234,7 +242,7 @@ function predictNextDraft(
       const nextInstanceId = spec.instanceId;
       return {
         ...draft,
-        panels: draft.panels.map(panel => {
+        panels: panelsIn(draft).map(panel => {
           if (panel.id !== args.panelId || !isViewPanel(panel)) return panel;
           const updated: DashboardViewPanel = {
             id: panel.id,
@@ -278,7 +286,7 @@ function predictNextDraft(
         ) === 'date';
       return {
         ...draft,
-        panels: draft.panels.map(panel =>
+        panels: panelsIn(draft).map(panel =>
           panel.id === spec.panelId &&
           isViewPanel(panel) &&
           panel.bindings.some(b => b.dashboardField === name)
@@ -299,7 +307,7 @@ function predictNextDraft(
       const panelField = spec.panelField;
       return {
         ...draft,
-        panels: draft.panels.map(panel =>
+        panels: panelsIn(draft).map(panel =>
           panel.id === spec.panelId && isViewPanel(panel)
             ? {
                 ...panel,
@@ -316,7 +324,7 @@ function predictNextDraft(
       const kind = FILTER_TYPE_KIND[spec.type] ?? 'string';
       return {
         ...draft,
-        fields: draft.fields.map(field => {
+        fields: filtersOf(draft).map(field => {
           if (field.name !== name) return field;
           const updated: DashboardField = { ...field, kind };
           delete updated.options;
@@ -324,7 +332,7 @@ function predictNextDraft(
           delete updated.remote;
           return updated;
         }),
-        panels: draft.panels.map(panel =>
+        panels: panelsIn(draft).map(panel =>
           isViewPanel(panel)
             ? {
                 ...panel,
@@ -337,8 +345,8 @@ function predictNextDraft(
     if (spec.op === 'remove') {
       return {
         ...draft,
-        fields: draft.fields.filter(field => field.name !== name),
-        panels: draft.panels.map(panel =>
+        fields: filtersOf(draft).filter(field => field.name !== name),
+        panels: panelsIn(draft).map(panel =>
           isViewPanel(panel)
             ? {
                 ...panel,
