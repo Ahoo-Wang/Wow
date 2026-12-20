@@ -21,6 +21,7 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
+import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
@@ -46,8 +47,8 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * included), its name in the class's `@JsonIgnoreProperties`, or a `@JvmField @Transient` field; and when the model,
  * at the object's position, does not both write and read back any property Jackson makes of it (every definition its
  * field, getter or setter belongs to), as a snapshot round trip of an instance ([StateSnapshotProbe]) shows. Where
- * the build cannot decide by one (no instance of the class, or no value of the member's type, to probe), a member Wow's
- * JSON leaves out for a reason it does not declare itself is refused only when no property definition of Jackson's
+ * the build cannot decide by one (no instance of the class, or no value of the member's type, to probe), a transient
+ * field a getter of its name writes and nothing reads back is refused (#10027), and a member Wow's JSON leaves out for a reason it does not declare itself is refused only when no property definition of Jackson's
  * reaches its field, getter or setter, none writes it under its name and nothing reads it back (#9838): inferring
  * more refused shapes whose snapshot round-trips, #9213. A member read and not written is [UnwrittenReads]'.
  *
@@ -59,10 +60,13 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
 internal object UnheldStateMembers {
     /** Why a member is not held: what Wow's JSON does with it. */
     enum class Why(val text: String) {
-        IGNORED("ignored explicitly: by its own @JsonIgnore or access marks, or the class's @JsonIgnoreProperties"),
+        IGNORED(
+            "ignored explicitly: by its own @JsonIgnore or access marks, or its class's or its holder's " +
+                "@JsonIgnoreProperties"
+        ),
         TRANSIENT("a @JvmField @Transient field, which Jackson does not see"),
         IGNORED_TYPE("its type is marked @JsonIgnoreType, so Jackson leaves it out"),
-        EXCLUDED("excluded by the class's @JsonIncludeProperties"),
+        EXCLUDED("excluded by its class's or its holder's @JsonIncludeProperties"),
         UNREAD(
             "written by Wow's JSON and not read back (for example @JsonProperty(access = READ_ONLY), allowGetters, " +
                 "transient getter, or unpaired @JsonAnyGetter)",
@@ -119,13 +123,21 @@ internal object UnheldStateMembers {
      * properties there, a type argument of an ignored type there).
      */
     fun problems(label: String, state: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
-        val model = models.of(state, StateJson.mapper, StateJson.mapper)
+        return unheldOf(label, models.of(state, StateJson.mapper, StateJson.mapper), partly = true, warn)
+    }
+
+    /**
+     * The members of each object [model] holds that a value of its class can be assigned after construction and that the
+     * JSON of [label] does not hold: a state's, and an event's ([UnheldEventMembers]). With [partly], those it leaves out
+     * for some values only as well.
+     */
+    fun unheldOf(label: String, model: WrittenModel, partly: Boolean, warn: (String) -> Unit): List<Found> {
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
         val found = model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner) { probed += owner.type } }
+            .flatMap { owner -> unheld(writing, reading, owner, partly) { probed += owner.type } }
         probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
         return found
             .map { (member, why) ->
@@ -156,6 +168,7 @@ internal object UnheldStateMembers {
         writing: SerializationContext,
         reading: DeserializationContext,
         owner: Node.Object,
+        partly: Boolean,
         onProbed: () -> Unit,
     ): List<Pair<Assignable, Why>> {
         val type = owner.type
@@ -177,7 +190,7 @@ internal object UnheldStateMembers {
         val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
         val marked = ignoreMarked(reading, reads, writes)
         val accessMarked = accessMarked(reading, reads, writes)
-        val heldProperties = owner.properties.filter { it.written && it.read != null }
+        val heldProperties = heldIn(owner, partly)
         return members.mapNotNull { member ->
             val definitionNames = definitionNamesOf(member, writes, reads)
             val names = internalNamesOf(member, members, definitionNames)
@@ -214,12 +227,16 @@ internal object UnheldStateMembers {
         }
     }
 
+    /** The properties [owner] writes and reads back, which may leave out some values; none where not asked [partly]. */
+    private fun heldIn(owner: Node.Object, partly: Boolean): List<Node.Property> =
+        if (partly) owner.properties.filter { it.written && it.read != null } else emptyList()
+
     /**
      * Why a holder property's contextual `@JsonIgnoreProperties` / `@JsonIncludeProperties` leaves a member unheld at
      * [owner]'s position (#9195), bypassing [StateSnapshotProbe], which round-trips [owner]'s class at the root without
      * the holder's annotations.
      */
-    private fun holderUnheldWhy(owner: Node.Object, wireNames: Set<String>, isWritten: Boolean): Why? = when {
+    fun holderUnheldWhy(owner: Node.Object, wireNames: Set<String>, isWritten: Boolean): Why? = when {
         owner.holderIncluded != null && wireNames.none { it in owner.holderIncluded } -> Why.EXCLUDED
         wireNames.any { it in owner.holderReadIgnored || it in owner.holderWriteIgnored } ->
             if (isWritten) Why.UNREAD else Why.IGNORED
@@ -275,6 +292,8 @@ internal object UnheldStateMembers {
                 explicitlyIgnored,
                 member.transientField,
                 isReadOnlyMarked(reading, writes, reads, names, member.accessors),
+                // Its class's ignorals or its field's own modifier say so, unless a builder sets it by another name.
+                writtenUnread = (explicitlyIgnored || isTransient(member)) && !isReadByBuilder(reading, reads),
                 unreached = isUnreached(reading, writes, reads, member, definitionNames),
             )
         }
@@ -305,12 +324,13 @@ internal object UnheldStateMembers {
         explicitlyIgnored: Boolean,
         transientField: Boolean,
         readOnlyMarked: Boolean,
+        writtenUnread: Boolean,
         unreached: Boolean,
     ): Why? = when {
         hasBridge -> null
         ignoredType -> Why.IGNORED_TYPE
         excluded -> Why.EXCLUDED
-        isWritten && readOnlyMarked -> Why.UNREAD
+        isWritten && (readOnlyMarked || writtenUnread) -> Why.UNREAD
         !isWritten && explicitlyIgnored -> Why.IGNORED
         transientField -> Why.TRANSIENT
         // Nothing Jackson writes or reads reaches it, whatever value the class holds: lost, probed or not. One written
@@ -332,7 +352,11 @@ internal object UnheldStateMembers {
         definitionNames: Set<String>,
     ): Boolean = definitionNames.isEmpty() &&
         (writes.findProperties() + reads.findProperties()).none { it.internalName == member.name } &&
-        attempt { reading.annotationIntrospector.findPOJOBuilder(reading.config, reads.classInfo) } == null
+        !isReadByBuilder(reading, reads)
+
+    /** Whether [member]'s field is transient: Jackson makes no property of it, though a getter of its name writes it. */
+    private fun isTransient(member: Assignable): Boolean =
+        member.accessors.any { it is Field && Modifier.isTransient(it.modifiers) }
 
     private fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
         val annotated = reading.config.classIntrospectorInstance()

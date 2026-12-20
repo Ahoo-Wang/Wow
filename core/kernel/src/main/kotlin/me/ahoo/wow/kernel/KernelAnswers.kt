@@ -104,11 +104,14 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  * A retry comes from a caller who could change the aggregate ([reach]), so the answer is given only to such a
  * caller: one who could not, reusing or guessing another caller's request id, is answered as if the aggregate did not
  * exist ([notFound]) and learns neither the stream nor which command committed it, so this check comes before the
- * command types are compared. By the default rule, the caller is checked on [before], the aggregate's scope before the
+ * command types are compared. By the default rule, the caller is checked on the aggregate's scope before the
  * stream ([transferred]): retrying a transfer is still answered though the caller no longer holds the aggregate, and
  * no one else's command that names its request id is. Under an access policy, the caller is answered if it may read the
- * aggregate by the attributes the stream records, its owner and space those before it ([CommandReach.retries]). A derived command is answered whatever its scope: its retry is the server
- * handling the same commit again, not a caller.
+ * aggregate by the attributes the stream records, its owner and space those before it ([CommandReach.retries]), and,
+ * for a stream that transferred it, the state before it as well, [replayed] (null for any other stream or caller, and
+ * when it could not be replayed): a check on a mix of the two alone would answer a caller who may read the aggregate
+ * neither before nor after. A derived command is answered whatever its scope: its retry is the server handling the
+ * same commit again, not a caller.
  *
  * A request id is one request on one aggregate: [existing] on another aggregate than [command]'s is a request id
  * reused there, [FrameworkCodes.COMMAND_REQUEST_ID_REUSED] (#8545), unless admission chose [command]'s id
@@ -119,13 +122,13 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  */
 internal fun duplicate(
     existing: EventStreamRecord,
-    before: Scope,
     command: Command<*>,
     commandType: CommandType,
     reach: CommandReach,
-    codec: EventCodec,
+    replayed: CachedState?,
 ): CommandOutcome = when {
-    !reach.retries(existing, before, codec) -> notFound(command)
+    // The stream's own check ([CommandReach.retries]) ran first, in [RequestCheck.duplicateOf], before any replay.
+    replayed != null && !reach.reads(replayed) -> notFound(command)
     existing.ref != command.ref && !command.assigned -> rejected(
         FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
         "Request ${existing.requestId} was already used on another aggregate.",
