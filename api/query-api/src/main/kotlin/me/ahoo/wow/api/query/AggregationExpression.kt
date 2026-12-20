@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * One numeric contribution per current root or expanded record, for data conforming to its numeric schema.
@@ -64,16 +65,8 @@ sealed interface AggregationExpression {
             DateDiff(from, to, unit)
     }
 
+    @Poko
     class Field @InternalWowApi constructor(val field: QueryField<*>) : AggregationExpression {
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Field && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Field(field=$field)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field)
-
         companion object {
             /** A [Field] of the given values. */
             @JvmStatic
@@ -81,19 +74,13 @@ sealed interface AggregationExpression {
         }
     }
 
+    @Poko
     class Constant @InternalWowApi constructor(val value: Double) : AggregationExpression {
         init {
             require(value.isFinite()) { "aggregation constant must be finite." }
         }
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Constant && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         override fun toString(): String = "Constant()"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(value)
 
         companion object {
             /** A [Constant] of the given values. */
@@ -102,6 +89,7 @@ sealed interface AggregationExpression {
         }
     }
 
+    @Poko
     class Binary @InternalWowApi constructor(
         val operator: AggregationExpressionOperator,
         val left: AggregationExpression,
@@ -114,15 +102,6 @@ sealed interface AggregationExpression {
             left: AggregationExpression = this.left,
             right: AggregationExpression = this.right,
         ): Binary = Binary(operator, left, right)
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Binary && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Binary(operator=$operator, left=$left, right=$right)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(operator, left, right)
 
         companion object {
             /** A [Binary] of the given values. */
@@ -140,6 +119,7 @@ sealed interface AggregationExpression {
      * when [to] is earlier, and no contribution when either instant is absent. Both fields must be single-valued
      * temporal fields; each is read in its own temporal encoding.
      */
+    @Poko
     class DateDiff @InternalWowApi constructor(
         val from: QueryField<*>,
         val to: QueryField<*>,
@@ -152,15 +132,6 @@ sealed interface AggregationExpression {
             to: QueryField<*> = this.to,
             unit: DateDiffUnit = this.unit,
         ): DateDiff = DateDiff(from, to, unit)
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is DateDiff && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "DateDiff(from=$from, to=$to, unit=$unit)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(from, to, unit)
 
         companion object {
             /** A [DateDiff] of the given values. */

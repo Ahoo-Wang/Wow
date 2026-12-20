@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A dimension an aggregation groups its records by: a field's terms, a numeric histogram, a date histogram or a
@@ -34,6 +35,7 @@ sealed interface AggregationGroup {
     val scope: AggregationGroupScope?
 
     /** Groups by the value of [field], or of [expression] when the group names one instead. */
+    @Poko
     class Terms @InternalWowApi constructor(
         override val field: QueryField<*>? = null,
         override val alias: String,
@@ -61,15 +63,6 @@ sealed interface AggregationGroup {
             scope: AggregationGroupScope? = this.scope,
         ): Terms = Terms(field, alias, missingKey, expression, scope)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Terms && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Terms(field=$field, alias=$alias, missingKey=$missingKey, expression=$expression, scope=$scope)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, missingKey, expression, scope)
-
         companion object {
             /** A [Terms] group over [field]. */
             @JvmStatic
@@ -93,6 +86,7 @@ sealed interface AggregationGroup {
     }
 
     /** Buckets the numeric value of [field], or of [expression] when the group names one instead. */
+    @Poko
     class Histogram @InternalWowApi constructor(
         override val field: QueryField<*>? = null,
         override val alias: String,
@@ -118,15 +112,6 @@ sealed interface AggregationGroup {
             expression: AggregationExpression? = this.expression,
             scope: AggregationGroupScope? = this.scope,
         ): Histogram = Histogram(field, alias, interval, expression, scope)
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Histogram && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Histogram(field=$field, alias=$alias, interval=$interval, expression=$expression, scope=$scope)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, interval, expression, scope)
 
         companion object {
             /** A [Histogram] group over [field]. */
@@ -158,6 +143,7 @@ sealed interface AggregationGroup {
      * So a bucket never starts after its records, the hour a daylight-saving fall-back repeats is two buckets, and the
      * hour a spring-forward skips is none.
      */
+    @Poko
     class DateHistogram @InternalWowApi constructor(
         override val field: QueryField<*>,
         override val alias: String,
@@ -192,15 +178,6 @@ sealed interface AggregationGroup {
             scope: AggregationGroupScope? = this.scope,
         ): DateHistogram = DateHistogram(field, alias, unit, timeZone, dense, scope)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is DateHistogram && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "DateHistogram(field=$field, alias=$alias, unit=$unit, timeZone=$timeZone, dense=$dense, scope=$scope)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, unit, timeZone, dense, scope)
-
         companion object {
             /** A [DateHistogram] of the given values. */
             @JvmStatic
@@ -221,6 +198,7 @@ sealed interface AggregationGroup {
      * from different days fall into one bucket. Keys are integers from [AggregationDatePart]'s fixed domain; [dense]
      * fills every key of that domain that has no records with the empty value of each metric.
      */
+    @Poko
     class DatePart @InternalWowApi constructor(
         override val field: QueryField<*>,
         override val alias: String,
@@ -254,15 +232,6 @@ sealed interface AggregationGroup {
             dense: Boolean = this.dense,
             scope: AggregationGroupScope? = this.scope,
         ): DatePart = DatePart(field, alias, part, timeZone, dense, scope)
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is DatePart && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "DatePart(field=$field, alias=$alias, part=$part, timeZone=$timeZone, dense=$dense, scope=$scope)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, part, timeZone, dense, scope)
 
         companion object {
             /** A [DatePart] of the given values. */

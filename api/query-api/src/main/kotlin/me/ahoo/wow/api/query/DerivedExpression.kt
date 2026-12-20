@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A derived metric's expression: computed from the group's other metrics, or over the groups as a window.
@@ -37,16 +38,8 @@ sealed interface DerivedExpression {
     fun divide(other: DerivedExpression): DerivedExpression =
         Binary(AggregationExpressionOperator.DIVIDE, this, other)
 
+    @Poko
     class MetricRef @InternalWowApi constructor(val metric: String) : DerivedExpression {
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is MetricRef && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "MetricRef(metric=$metric)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(metric)
-
         companion object {
             /** A [MetricRef] of the given values. */
             @JvmStatic
@@ -54,19 +47,13 @@ sealed interface DerivedExpression {
         }
     }
 
+    @Poko
     class Constant @InternalWowApi constructor(val value: Double) : DerivedExpression {
         init {
             require(value.isFinite()) { "derived constant must be finite." }
         }
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Constant && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         override fun toString(): String = "Constant()"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(value)
 
         companion object {
             /** A [Constant] of the given values. */
@@ -75,6 +62,7 @@ sealed interface DerivedExpression {
         }
     }
 
+    @Poko
     class Binary @InternalWowApi constructor(
         val operator: AggregationExpressionOperator,
         val left: DerivedExpression,
@@ -87,15 +75,6 @@ sealed interface DerivedExpression {
             left: DerivedExpression = this.left,
             right: DerivedExpression = this.right,
         ): Binary = Binary(operator, left, right)
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Binary && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Binary(operator=$operator, left=$left, right=$right)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(operator, left, right)
 
         companion object {
             /** A [Binary] of the given values. */
@@ -199,6 +178,7 @@ sealed interface DerivedExpression {
      * field, and [metric] over that of its own filter, each shifted alike: so with a range in the metric's filter this is
      * what it counts in the earlier period, not the value the earlier group shows. `null` when that group has no records.
      */
+    @Poko
     class Previous @InternalWowApi constructor(
         override val metric: String,
         val along: String,
@@ -208,15 +188,6 @@ sealed interface DerivedExpression {
         init {
             require(shift in 1..MAX_SHIFT) { "previous shift must be between 1 and $MAX_SHIFT." }
         }
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Previous && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Previous(metric=$metric, along=$along, shift=$shift, period=$period)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(metric, along, shift, period)
 
         companion object {
             /** A [Previous] of the given values. */
