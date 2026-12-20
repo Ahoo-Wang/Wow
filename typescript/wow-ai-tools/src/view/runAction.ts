@@ -25,17 +25,16 @@ import type {
   RecordRow,
 } from '@ahoo-wang/wow-view-engine';
 import { isNamedError, runOne } from '@ahoo-wang/wow-view-engine/spi';
-import type { WorkbenchActionPlace } from './types.js';
 import {
   buildActionPlan,
   type ResolvedActionPlan,
   type RunActionDeps,
 } from './actionPlan.js';
 import {
-  ConfirmationSnapshotStore,
-  optionalSnapshotKeyOf as snapshotKeyOf,
-  stableFingerprint,
-} from '../core/snapshots.js';
+  defineConfirmedTool,
+  type ConfirmedPlanOutcome,
+} from '../core/confirmedTool.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -82,18 +81,16 @@ const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
   },
 };
 
-interface PendingActionSnapshot {
+interface FrozenActionSnapshot {
   readonly targetId: string;
   readonly runtimeId: string;
-  readonly definitionId: string;
   readonly actionId: string;
-  readonly place: WorkbenchActionPlace;
+  readonly place: string;
   readonly resolvedRowKeys: readonly RecordKey[];
   /** The records as the prompt was shown over them: the ones `run` is handed. */
   readonly rowByKey: ReadonlyMap<RecordKey, RecordRow>;
   readonly moveToLane?: string;
   readonly choice?: string | number;
-  readonly shownAt: number;
 }
 
 function buildActionConfirmationPrompt(
@@ -282,180 +279,89 @@ async function runResolvedActionPlan(
   });
 }
 
-/** How many callId-less prompts' arguments a discard can still find. */
-const MAX_SHOWN_BY_ARGS = 256;
-
-/**
- * The key a confirmation's snapshot is kept under: the call's, or, for a
- * host that passes no `callId`, everything the prompt showed, so an execute
- * finds only the snapshot of the run it would make.
- */
-function snapshotKey(ctx: ToolCallContext, plan: ResolvedActionPlan): string {
-  return (
-    snapshotKeyOf(ctx) ??
-    `effect#${stableFingerprint({
-      targetId: plan.targetId,
-      runtimeId: plan.runtimeId,
-      actionId: plan.actionId,
-      place: plan.place,
-      rowKeys: plan.resolvedRowKeys,
-      moveToLane: plan.moveToLane ?? null,
-      choice: plan.choice?.value ?? null,
-    })}`
-  );
+function actionEffectKey(plan: ResolvedActionPlan): string {
+  return `effect#${stableFingerprint({
+    targetId: plan.targetId,
+    runtimeId: plan.runtimeId,
+    actionId: plan.actionId,
+    place: plan.place,
+    rowKeys: plan.resolvedRowKeys,
+    moveToLane: plan.moveToLane ?? null,
+    choice: plan.choice?.value ?? null,
+  })}`;
 }
 
 /** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
 export function createViewRunActionTool(deps: RunActionDeps): WowTool {
   const now = deps.now ?? Date.now;
   const locale: ToolLocale = deps.locale ?? 'en';
-  const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({
-    now,
-  });
-  // For a host that passes no callId: every snapshot key a call's arguments
-  // were shown under, so a discard finds them even when the screen moved
-  // since the prompt and its plan is another (or none).
-  const shownByArgs = new Map<string, Set<string>>();
 
-  return {
+  return defineConfirmedTool<
+    ToolJsonObject,
+    ResolvedActionPlan,
+    FrozenActionSnapshot
+  >({
     name: 'view_run_action',
     title: 'Run Record Action',
     description:
       'Invoke a whitelisted record action (global, row, detail, bulk, or kanban lane move) after explicit user confirmation. Enforces actionPolicy whitelists, blocks danger actions by default, caps bulk count, and verifies target rows against stale confirmations.',
     domain: 'view',
-    safety: 'write',
     risk: 'confirm',
-    confirm: 'user',
     parameters: VIEW_RUN_ACTION_SCHEMA,
-    precheck: args => {
-      const outcome = buildActionPlan(deps, args, new Date(now()));
-      if (!outcome.ok) {
-        return { allowed: false, reason: outcome.message };
-      }
-      return { allowed: true };
-    },
-    confirmation: (args, ctx): ToolConfirmationPrompt => {
-      const outcome = buildActionPlan(deps, args, new Date(now()));
-      if (!outcome.ok) {
-        return buildActionUnavailableConfirmationPrompt(
-          locale,
-          outcome.message,
-        );
-      }
-      const { plan } = outcome;
-      const key = snapshotKey(ctx, plan);
-      if (snapshotKeyOf(ctx) === undefined) {
-        const argsKey = stableFingerprint(args);
-        const keys = shownByArgs.get(argsKey) ?? new Set<string>();
-        shownByArgs.delete(argsKey);
-        shownByArgs.set(argsKey, keys.add(key));
-        // Bounded like the snapshots: the oldest arguments go first.
-        if (shownByArgs.size > MAX_SHOWN_BY_ARGS) {
-          shownByArgs.delete(shownByArgs.keys().next().value!);
-        }
-      }
-      snapshots.put(
-        key,
-        {
-          targetId: plan.targetId,
-          runtimeId: plan.runtimeId,
-          definitionId: plan.definitionId,
-          actionId: plan.actionId,
-          place: plan.place,
-          resolvedRowKeys: [...plan.resolvedRowKeys],
-          rowByKey: new Map(
-            plan.resolvedRowKeys.flatMap(rowKey => {
-              const row = plan.rowByKey.get(rowKey);
-              return row ? [[rowKey, row] as const] : [];
-            }),
+    now,
+    abortedMessage: 'Action execution was aborted.',
+    abortedHint: ABORTED_HINT,
+    staleMissingMessage:
+      'Confirmation snapshot is missing or expired. Please confirm again before running the action.',
+    staleChangedMessage:
+      'Target view or row selection changed after confirmation was displayed. Please re-inspect and confirm again.',
+    staleHint:
+      'Call view_inspect to verify the active view and row selection, then request fresh user confirmation.',
+    beforeExecute: () =>
+      deps.policy.enabled
+        ? undefined
+        : toolError(
+            'forbidden',
+            'Record action execution is disabled by actionPolicy.',
+            {
+              hint: 'Action execution is disabled by host policy; do not retry and inform the user.',
+            },
           ),
-          ...(plan.moveToLane !== undefined
-            ? { moveToLane: plan.moveToLane }
-            : {}),
-          ...(plan.choice !== undefined ? { choice: plan.choice.value } : {}),
-          shownAt: now(),
-        },
-        ctx.signal,
-      );
-      return buildActionConfirmationPrompt(plan, locale);
-    },
-    discardConfirmation: (args, ctx) => {
-      const callKey = snapshotKeyOf(ctx);
-      if (callKey !== undefined) {
-        snapshots.delete(callKey);
-        return;
-      }
-      for (const shown of shownByArgs.get(stableFingerprint(args)) ?? []) {
-        snapshots.delete(shown);
-      }
-      shownByArgs.delete(stableFingerprint(args));
-      const outcome = buildActionPlan(deps, args, new Date(now()));
-      if (outcome.ok) snapshots.delete(snapshotKey(ctx, outcome.plan));
-    },
-    execute: async (args, ctx) => {
-      if (ctx.signal.aborted) {
-        return toolError('aborted', 'Action execution was aborted.', {
-          hint: ABORTED_HINT,
-        });
-      }
-      if (!deps.policy.enabled) {
-        return toolError(
-          'forbidden',
-          'Record action execution is disabled by actionPolicy.',
-          {
-            hint: 'Action execution is disabled by host policy; do not retry and inform the user.',
-          },
-        );
-      }
-      if (ctx.confirmedAt === undefined) {
-        return toolError(
-          'confirmation_required',
-          'view_run_action requires explicit user confirmation before executing.',
-          {
-            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
-          },
-        );
-      }
-
-      const nowDate = new Date(now());
-      const outcome = buildActionPlan(deps, args, nowDate);
-      if (!outcome.ok) {
-        return (
-          outcome.error ??
-          toolError(outcome.code, outcome.message, {
-            ...(outcome.hint ? { hint: outcome.hint } : {}),
-            ...(outcome.details ?? {}),
-          })
-        );
-      }
-      const { plan } = outcome;
-
-      const frozen = snapshots.take(snapshotKey(ctx, plan));
-
-      if (
-        !frozen ||
-        ctx.confirmedAt < frozen.shownAt ||
-        frozen.targetId !== plan.targetId ||
-        frozen.runtimeId !== plan.runtimeId ||
-        frozen.actionId !== plan.actionId ||
-        frozen.place !== plan.place ||
-        frozen.moveToLane !== plan.moveToLane ||
-        frozen.choice !== plan.choice?.value ||
-        stableFingerprint(frozen.resolvedRowKeys) !==
-          stableFingerprint(plan.resolvedRowKeys)
-      ) {
-        return toolError(
-          'stale_confirmation',
-          !frozen
-            ? 'Confirmation snapshot is missing or expired. Please confirm again before running the action.'
-            : 'Target view or row selection changed after confirmation was displayed. Please re-inspect and confirm again.',
-          {
-            hint: 'Call view_inspect to verify the active view and row selection, then request fresh user confirmation.',
-          },
-        );
-      }
-
-      return runResolvedActionPlan(deps, plan, frozen.rowByKey, nowDate, ctx);
-    },
-  };
+    plan: (args): ConfirmedPlanOutcome<ResolvedActionPlan> =>
+      buildActionPlan(deps, args, new Date(now())),
+    fallbackKey: (_args, plan) => actionEffectKey(plan),
+    freeze: plan => ({
+      targetId: plan.targetId,
+      runtimeId: plan.runtimeId,
+      actionId: plan.actionId,
+      place: plan.place,
+      resolvedRowKeys: [...plan.resolvedRowKeys],
+      rowByKey: new Map(
+        plan.resolvedRowKeys.flatMap(rowKey => {
+          const row = plan.rowByKey.get(rowKey);
+          return row ? [[rowKey, row] as const] : [];
+        }),
+      ),
+      ...(plan.moveToLane !== undefined ? { moveToLane: plan.moveToLane } : {}),
+      ...(plan.choice !== undefined ? { choice: plan.choice.value } : {}),
+    }),
+    callerEpochOf: plan =>
+      typeof plan.binding.engine.callerEpoch === 'number'
+        ? plan.binding.engine.callerEpoch
+        : undefined,
+    prompt: plan => buildActionConfirmationPrompt(plan, locale),
+    unavailablePrompt: reason =>
+      buildActionUnavailableConfirmationPrompt(locale, reason),
+    matches: (frozen, plan) =>
+      frozen.targetId === plan.targetId &&
+      frozen.runtimeId === plan.runtimeId &&
+      frozen.actionId === plan.actionId &&
+      frozen.place === plan.place &&
+      frozen.moveToLane === plan.moveToLane &&
+      frozen.choice === plan.choice?.value &&
+      stableFingerprint(frozen.resolvedRowKeys) ===
+        stableFingerprint(plan.resolvedRowKeys),
+    execute: (_args, ctx, plan, frozen) =>
+      runResolvedActionPlan(deps, plan, frozen.rowByKey, new Date(now()), ctx),
+  });
 }

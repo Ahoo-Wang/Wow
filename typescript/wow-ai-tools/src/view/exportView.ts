@@ -13,13 +13,16 @@
 
 import {
   visibleText,
-  type ToolCallContext,
   type ToolConfirmationLine,
   type ToolConfirmationPrompt,
   type ToolJsonObject,
   type ToolSchemaObject,
   type WowTool,
 } from '../core/contract.js';
+import {
+  defineConfirmedTool,
+  type ConfirmedPlanOutcome,
+} from '../core/confirmedTool.js';
 import { buildCsvExport, isBuiltExport } from './exploreExport.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
 import {
@@ -27,13 +30,9 @@ import {
   exportPayloadOf,
   type BuiltExport,
 } from './exportFile.js';
-import {
-  ConfirmationSnapshotStore,
-  optionalSnapshotKeyOf as snapshotKeyOf,
-  stableFingerprint,
-} from '../core/snapshots.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
-import { buildTextResolver, toolError } from './text.js';
+import { buildTextResolver } from './text.js';
 import type { ToolLocale } from './titles.js';
 import type {
   ExportCsvHandler,
@@ -190,12 +189,9 @@ function unavailablePrompt(
   };
 }
 
-/** The key the shown export is kept under: the call, else the turn and arguments. */
-function keyOf(args: ToolJsonObject, ctx: ToolCallContext): string {
-  return (
-    snapshotKeyOf(ctx) ??
-    `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`
-  );
+interface BuiltExportPlan {
+  readonly built: BuiltExport;
+  readonly callerEpoch?: number;
 }
 
 /**
@@ -205,17 +201,32 @@ function keyOf(args: ToolJsonObject, ctx: ToolCallContext): string {
  * the file name; it hands over exactly the file built for that prompt.
  */
 export function createViewExportTool(deps: ExportViewDeps): WowTool {
-  const shown = new ConfirmationSnapshotStore<ShownExport>();
-  return {
+  const callerEpochFor = (args: ToolJsonObject): number | undefined => {
+    const targetId =
+      typeof args.targetId === 'string' ? args.targetId : undefined;
+    const resolved = resolveSurfaceOrError(deps.registry, targetId);
+    if (!resolved.ok) return undefined;
+    const epoch = resolved.entry.binding.engine.callerEpoch;
+    return typeof epoch === 'number' ? epoch : undefined;
+  };
+
+  return defineConfirmedTool<ToolJsonObject, BuiltExportPlan, ShownExport>({
     name: 'view_export',
     title: 'Export View Data',
     description:
       'Export the rows of a record or analysis view (or a dashboard data panel) as a CSV file handed to the application, after the user approves a prompt showing the view, filters, row count, columns and file name. Cells are formula-neutralized and sensitive fields redacted. Use view_explore(action: "export_csv") for a preview without a file.',
     domain: 'view',
-    safety: 'write',
     risk: 'destructive',
-    confirm: 'user',
     parameters: VIEW_EXPORT_SCHEMA,
+    requireConfirmedAt: false,
+    replanOnExecute: false,
+    abortedMessage: 'The export was aborted.',
+    staleMissingMessage:
+      'This export was not shown to the user, or its approval has expired.',
+    staleChangedMessage:
+      'The signed-in caller changed after this export was shown to the user.',
+    staleHint:
+      'Call view_export again so the user sees and approves what is exported.',
     precheck: args => {
       const targetId =
         typeof args.targetId === 'string' ? args.targetId : undefined;
@@ -250,37 +261,37 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
       }
       return { allowed: true };
     },
-    confirmation: async (args, ctx) => {
+    plan: async (args, ctx): Promise<ConfirmedPlanOutcome<BuiltExportPlan>> => {
       const built = await buildFor(deps, args, ctx.signal);
       if (!isBuiltExport(built)) {
-        return unavailablePrompt(
-          typeof built.message === 'string'
-            ? built.message
-            : 'Nothing to export.',
-          deps.locale,
-        );
+        return {
+          ok: false,
+          code: 'failed',
+          message:
+            typeof built.message === 'string'
+              ? built.message
+              : 'Nothing to export.',
+        };
       }
-      shown.put(keyOf(args, ctx), { payload: exportPayloadOf(built) });
-      return promptOf(built, deps.locale);
+      const callerEpoch = callerEpochFor(args);
+      return {
+        ok: true,
+        plan: {
+          built,
+          ...(callerEpoch !== undefined ? { callerEpoch } : {}),
+        },
+      };
     },
-    discardConfirmation: (args, ctx) => {
-      shown.delete(keyOf(args, ctx));
-    },
-    execute: async (args, ctx) => {
-      if (ctx.signal.aborted) {
-        return toolError('aborted', 'The export was aborted.');
-      }
-      const frozen = shown.take(keyOf(args, ctx));
-      if (!frozen) {
-        return toolError(
-          'stale_confirmation',
-          'This export was not shown to the user, or its approval has expired.',
-          {
-            hint: 'Call view_export again so the user sees and approves what is exported.',
-          },
-        );
-      }
-      return deliverExport(frozen.payload, deps.onExportCsv);
-    },
-  };
+    fallbackKey: (args, _plan, ctx) =>
+      `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`,
+    fallbackKeyWithoutPlan: (args, ctx) =>
+      `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`,
+    freeze: plan => ({ payload: exportPayloadOf(plan.built) }),
+    callerEpochOf: plan => plan.callerEpoch,
+    liveCallerEpoch: callerEpochFor,
+    prompt: plan => promptOf(plan.built, deps.locale),
+    unavailablePrompt: reason => unavailablePrompt(reason, deps.locale),
+    execute: (_args, _ctx, _plan, frozen) =>
+      deliverExport(frozen.payload, deps.onExportCsv),
+  });
 }

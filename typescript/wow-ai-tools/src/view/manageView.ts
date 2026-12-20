@@ -12,20 +12,21 @@
  */
 
 import type {
-  ToolCallContext,
   ToolConfirmDecision,
-  ToolConfirmationPrompt,
   ToolJsonObject,
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
+import {
+  defineConfirmedTool,
+  type ConfirmedPlanOutcome,
+} from '../core/confirmedTool.js';
 import { CODE_REVISION, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import {
   MAX_VIEW_TITLE_LENGTH,
   type ViewAudience,
 } from '@ahoo-wang/wow-view-engine';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
-import { callerStays } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
 import {
   allowedAudiencesOf,
@@ -34,12 +35,12 @@ import {
   validateAudienceArg,
   VIEW_MANAGE_ACTIONS,
 } from './manageViewExec.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import {
-  ConfirmationSnapshotStore,
-  optionalSnapshotKeyOf as snapshotKeyOf,
-  stableFingerprint,
-} from '../core/snapshots.js';
-import { boundArguments, resolveManageEffect } from './manageViewConfirm.js';
+  boundArguments,
+  resolveManageEffect,
+  type ManageEffect,
+} from './manageViewConfirm.js';
 import { promptFacts } from './manageViewFacts.js';
 import { effectRefusal } from './manageViewPolicy.js';
 import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
@@ -312,37 +313,28 @@ function checkPolicyAndPermissions(
   };
 }
 
-interface ShownManage {
+interface ResolvedManagePlan {
+  readonly effect: ManageEffect;
   readonly fingerprint: string;
-  readonly shownAt: number;
-  /** Whether whoever was asked is still the one asking. */
-  readonly callerStays: () => boolean;
-}
-
-/**
- * The key a confirmation's snapshot is kept under: the call's, or, for a
- * host that passes no `callId`, the effect itself, so an execute finds the
- * snapshot only of the effect it would run.
- */
-function snapshotKey(ctx: ToolCallContext, fingerprint: string): string {
-  return snapshotKeyOf(ctx) ?? `effect#${fingerprint}`;
+  readonly entry: ReturnType<typeof findEngineAndSurface>['entry'];
+  readonly engine: ViewEngine;
 }
 
 /** Creates the fail-closed P2 `view_manage` tool with static user confirmation and anti-TOCTOU verification. */
 export function createViewManageTool(deps: ManageViewDeps): WowTool {
-  const snapshots = new ConfirmationSnapshotStore<ShownManage>({
-    now: deps.now,
-  });
   const locale = deps.locale ?? 'en';
 
-  const resolve = async (args: ToolJsonObject, signal: AbortSignal) => {
+  const resolve = async (
+    args: ToolJsonObject,
+    signal: AbortSignal,
+  ): Promise<ConfirmedPlanOutcome<ResolvedManagePlan>> => {
     const { entry, engine } = findEngineAndSurface(
       deps.registry,
       typeof args.targetId === 'string' ? args.targetId : undefined,
     );
     if (!engine) {
       return {
-        ok: false as const,
+        ok: false,
         code: 'not_found',
         message: 'No ViewEngine is registered.',
         hint: 'Register a ViewEngine in host context or mount a view surface before calling view_manage.',
@@ -351,24 +343,35 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     const resolved = await resolveManageEffect(engine, entry, args, signal);
     if (!resolved.ok) return resolved;
     return {
-      ok: true as const,
-      effect: resolved.effect,
-      fingerprint: stableFingerprint(resolved.effect),
-      entry,
-      engine,
+      ok: true,
+      plan: {
+        effect: resolved.effect,
+        fingerprint: stableFingerprint(resolved.effect),
+        entry,
+        engine,
+      },
     };
   };
 
-  return {
+  return defineConfirmedTool<ToolJsonObject, ResolvedManagePlan, string>({
     name: 'view_manage',
     title: 'Manage Saved Views & Dashboards',
     description:
       'Persist view and dashboard changes (save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict). Always requires user confirmation; the confirmation names the saved view acted on as it is stored, and the call runs only as confirmed.',
     domain: 'view',
-    safety: 'write',
     risk: 'confirm',
-    confirm: 'user',
     parameters: VIEW_MANAGE_SCHEMA,
+    ...(deps.now !== undefined ? { now: deps.now } : {}),
+    abortedMessage: 'View management operation was aborted.',
+    abortedHint: ABORTED_HINT,
+    confirmationRequiredMessage:
+      'view_manage requires explicit user confirmation (confirmedAt).',
+    staleMissingMessage:
+      'Confirmation snapshot is missing or expired. Please confirm again before persisting view changes.',
+    staleChangedMessage:
+      'The view, the call or who is signed in changed after the confirmation prompt was shown; please re-inspect and confirm again.',
+    staleHint:
+      'Call view_inspect to inspect the latest view state and request fresh user confirmation before retrying.',
     precheck: async (args, ctx) => {
       const decision = checkPolicyAndPermissions(deps, args);
       if (typeof decision === 'object' && !decision.allowed) return decision;
@@ -377,63 +380,11 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       const signal = ctx?.signal ?? new AbortController().signal;
       const resolved = await resolve(args, signal);
       const refused = resolved.ok
-        ? effectRefusal(resolved.effect, deps.policy)
+        ? effectRefusal(resolved.plan.effect, deps.policy)
         : undefined;
       return refused ? { allowed: false, reason: refused.reason } : decision;
     },
-    confirmation: async (args, ctx): Promise<ToolConfirmationPrompt> => {
-      const resolved = await resolve(args, ctx.signal);
-      if (!resolved.ok) {
-        return buildManageViewUnavailablePrompt(locale, resolved.message);
-      }
-      const refused = effectRefusal(resolved.effect, deps.policy);
-      if (refused) {
-        return buildManageViewUnavailablePrompt(locale, refused.reason);
-      }
-      snapshots.put(
-        snapshotKey(ctx, resolved.fingerprint),
-        {
-          fingerprint: resolved.fingerprint,
-          shownAt: (deps.now ?? Date.now)(),
-          callerStays: callerStays(resolved.engine),
-        },
-        ctx.signal,
-      );
-      const resolver = buildTextResolver(
-        resolved.entry?.binding.textWords ?? deps.textWords,
-        deps.registry.getHostContext().textWords,
-        resolved.engine,
-      );
-      return buildManageViewConfirmationPrompt(
-        locale,
-        promptFacts(resolved.effect, resolver, locale),
-      );
-    },
-    discardConfirmation: async (args, ctx) => {
-      const callKey = snapshotKeyOf(ctx);
-      if (callKey !== undefined) {
-        snapshots.delete(callKey);
-        return;
-      }
-      const resolved = await resolve(args, ctx.signal);
-      if (resolved.ok) snapshots.delete(snapshotKey(ctx, resolved.fingerprint));
-    },
-    execute: async (args, ctx) => {
-      if (ctx.signal.aborted) {
-        return toolError('aborted', 'View management operation was aborted.', {
-          hint: ABORTED_HINT,
-        });
-      }
-      if (ctx.confirmedAt === undefined) {
-        return toolError(
-          'confirmation_required',
-          'view_manage requires explicit user confirmation (confirmedAt).',
-          {
-            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
-          },
-        );
-      }
-
+    afterConfirmedAt: args => {
       const precheck = checkPolicyAndPermissions(deps, args);
       if (
         precheck === false ||
@@ -449,44 +400,60 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
           hint: hintForManagePrecheckDenial(actionName, reason, deps.policy),
         });
       }
-
+      return undefined;
+    },
+    plan: async (args, ctx, phase) => {
       const resolved = await resolve(args, ctx.signal);
-      if (!resolved.ok) {
-        return toolError(resolved.code, resolved.message, {
-          hint: resolved.hint,
-        });
+      if (!resolved.ok) return resolved;
+      if (phase === 'confirmation') {
+        const refused = effectRefusal(resolved.plan.effect, deps.policy);
+        if (refused) {
+          return {
+            ok: false,
+            code: 'forbidden',
+            message: refused.reason,
+          };
+        }
       }
-      const frozen = snapshots.take(snapshotKey(ctx, resolved.fingerprint));
-      const refused = effectRefusal(resolved.effect, deps.policy);
-      if (refused) {
-        return toolError('forbidden', refused.reason, {
-          allowedAudiences: allowedAudiencesOf(deps.policy),
-          hint: refused.hint,
-        });
-      }
-      if (
-        !frozen ||
-        ctx.confirmedAt < frozen.shownAt ||
-        frozen.fingerprint !== resolved.fingerprint ||
-        !frozen.callerStays()
-      ) {
-        return toolError(
-          'stale_confirmation',
-          !frozen
-            ? 'Confirmation snapshot is missing or expired. Please confirm again before persisting view changes.'
-            : 'The view, the call or who is signed in changed after the confirmation prompt was shown; please re-inspect and confirm again.',
-          {
-            hint: 'Call view_inspect to inspect the latest view state and request fresh user confirmation before retrying.',
-          },
-        );
-      }
-
+      return resolved;
+    },
+    fallbackKey: (_args, plan) => `effect#${plan.fingerprint}`,
+    freeze: plan => plan.fingerprint,
+    callerEpochOf: plan =>
+      typeof plan.engine.callerEpoch === 'number'
+        ? plan.engine.callerEpoch
+        : undefined,
+    prompt: plan => {
+      const resolver = buildTextResolver(
+        plan.entry?.binding.textWords ?? deps.textWords,
+        deps.registry.getHostContext().textWords,
+        plan.engine,
+      );
+      return buildManageViewConfirmationPrompt(
+        locale,
+        promptFacts(plan.effect, resolver, locale),
+      );
+    },
+    unavailablePrompt: reason =>
+      buildManageViewUnavailablePrompt(locale, reason),
+    afterTake: plan => {
+      const refused = effectRefusal(plan.effect, deps.policy);
+      return refused
+        ? toolError('forbidden', refused.reason, {
+            allowedAudiences: allowedAudiencesOf(deps.policy),
+            hint: refused.hint,
+          })
+        : undefined;
+    },
+    matches: (frozenFingerprint, plan) =>
+      frozenFingerprint === plan.fingerprint,
+    execute: async (_args, ctx, plan) => {
       try {
         return await executeManageAction(
-          resolved.effect.action,
-          boundArguments(resolved.effect),
-          resolved.entry ?? undefined,
-          resolved.engine,
+          plan.effect.action,
+          boundArguments(plan.effect),
+          plan.entry ?? undefined,
+          plan.engine,
           ctx.signal,
         );
       } catch (error) {
@@ -498,5 +465,5 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         });
       }
     },
-  };
+  });
 }

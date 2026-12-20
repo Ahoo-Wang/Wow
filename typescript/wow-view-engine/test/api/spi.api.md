@@ -591,7 +591,9 @@ interface CalendarSpec {
 }
 
 // @public
-export function callerStays(engine: Parameters<typeof ledgerOf>[0]): () => boolean;
+export function callerStays(engine: Parameters<typeof ledgerOf>[0] & {
+    readonly callerEpoch?: number;
+}): () => boolean;
 
 // @public
 interface Candle {
@@ -2608,7 +2610,7 @@ interface RuntimeLimits {
 }
 
 // @public
-export function sameCaller(engine: Parameters<typeof ledgerOf>[0]): () => void;
+export function sameCaller(engine: Parameters<typeof callerStays>[0]): () => void;
 
 // @public
 interface SankeyData {

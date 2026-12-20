@@ -11,34 +11,24 @@
  * limitations under the License.
  */
 
-import {
-  toSummary,
-  type Issue,
-  type RuntimeLimits,
-  type TextResolver,
-  type ViewConfig,
-  type ViewDefinition,
-  type ViewInstance,
-  type ViewAudience,
-  type ViewInstanceSummary,
-  type ViewPreferences,
+import type {
+  Issue,
+  RuntimeLimits,
+  TextResolver,
+  ViewAudience,
+  ViewConfig,
+  ViewDefinition,
+  ViewInstance,
+  ViewInstanceSummary,
+  ViewPreferences,
 } from '../model/index.js';
-import {
-  builtinFieldKindRegistry,
-  issue,
-  type FieldKindRegistry,
-} from '../filter/index.js';
+import type { FieldKindRegistry } from '../filter/index.js';
 import type {
   ReadOptions,
   ViewPermissions,
   ViewStore,
 } from '../store/ViewStore.js';
-import {
-  defaultRuntimeEnvironment,
-  type RuntimeEnvironment,
-} from './environment.js';
-import { RequestRunner } from './requestRunner.js';
-import { engineLabels, type ReferenceLabels } from './referenceLabels.js';
+import type { RuntimeEnvironment } from './environment.js';
 import type {
   ViewEngineOptions,
   ViewListing,
@@ -58,34 +48,19 @@ import {
   DashboardViewRuntime,
   type DashboardRuntime,
 } from './dashboardRuntime.js';
-import { InstanceWrites } from './instanceWrites.js';
-import { PanelViews } from './panelViews.js';
-import type { WritePayload, WriteState } from './write.js';
-import {
-  WriteLedger,
-  type ConflictChoice,
-  type WriteLedgerHost,
-  type WriteTarget,
-} from './writeLedger.js';
-import { ViewChanges, type ViewChangeListener } from './viewChanges.js';
-import { type DefinitionRegistry, systemInstances } from './definitions.js';
-import { PermissionGuard } from './permissions.js';
-import {
-  PreferenceCache,
-  PreferenceCommands,
-  resolveDefault,
-} from './preferences.js';
-import { OpenRuntimes } from './openRuntimes.js';
-import { storedSummaries, SummaryCache } from './summaries.js';
-import { TabMemory } from './tabMemory.js';
-import { RuntimeFactory } from './runtimeFactory.js';
-import { SourceCapabilities } from './capabilities.js';
-import { Resources } from './resources.js';
+import type { WriteState } from './write.js';
+import type { ConflictChoice, WriteTarget } from './writeLedger.js';
+import type { ViewChangeListener } from './viewChanges.js';
+import { resolveDefault } from './preferences.js';
 import type { RecordAction } from './actions.js';
-import { reportingStore } from './failure/failures.js';
-import { requireTitle, savableState, storable } from './commandChecks.js';
-import { publishCopy, readReferences } from './publish.js';
-import { ViewOpening } from './viewOpening.js';
+import { publishCopy } from './publish.js';
+import {
+  assembleEngine,
+  listEngineViews,
+  saveEngineRuntime,
+  saveEngineRuntimeAs,
+  type EngineInternals,
+} from './viewEngineWiring.js';
 
 /**
  * The registry and the command entry point: definitions in, runtimes and
@@ -127,121 +102,31 @@ export class ViewEngine {
   readonly kinds: FieldKindRegistry;
   readonly limits: RuntimeLimits;
 
-  private readonly options: ViewEngineOptions;
-  private readonly runner: RequestRunner;
-  /** What each source admits; see `capabilities.ts`. */
-  private readonly capabilities: SourceCapabilities;
-  /** What the host registered; see `resources.ts`. */
-  private readonly resources: Resources;
-  private readonly registry: DefinitionRegistry;
-  private readonly guard: PermissionGuard;
-  private readonly preferenceCache: PreferenceCache;
-  /** The commands that change a reader's preferences; see `preferences.ts`. */
-  private readonly preferenceCommands: PreferenceCommands;
-  private readonly runtimes = new OpenRuntimes();
-  private readonly factory: RuntimeFactory;
-  /** Opening a view, saved or made from nothing; see `viewOpening.ts`. */
-  private readonly opening: ViewOpening;
-  /** Every write that left, and every outcome not yet settled. */
-  private readonly ledger: WriteLedger;
-  /** Saving a dashboard panel's view as a view of its own; see `panelViews.ts`. */
-  private readonly panelViews: PanelViews;
-  /** The writes addressed by id; see `instanceWrites.ts`. */
-  private readonly writes: InstanceWrites;
-  /** Who is told that a definition's list has changed; see `subscribe`. */
-  private readonly changes = new ViewChanges(found =>
-    this.resources.report(found),
-  );
-  /** The last summary seen of each instance; see `summaries.ts`. */
-  private readonly summaries = new SummaryCache();
-  /** Reference ids read as names, one cache for every view. */
-  private readonly labels: ReferenceLabels;
-  /** Where each reader last read each board; see `tabMemory.ts`. */
-  private readonly tabs = new TabMemory({
-    current: definitionId => this.preferenceCache.current(definitionId),
-    update: (definitionId, change) =>
-      this.preferenceCommands.quietly(definitionId, change),
-    abandon: handle => {
-      // Let go of already where the caller it was written for was forgotten.
-      if (this.ledger.pendingWrites().has(handle.id))
-        this.ledger.abandonWrite(handle);
-    },
-  });
+  private readonly internals: EngineInternals;
+  private readonly runner: EngineInternals['runner'];
+  private readonly capabilities: EngineInternals['capabilities'];
+  private readonly labels: EngineInternals['labels'];
+  private _callerEpoch = 0;
 
   constructor(options: ViewEngineOptions) {
-    this.options = options;
-    this.environment = options.environment ?? defaultRuntimeEnvironment();
-    // A store failure is told to the host's `onError` once, whichever
-    // command or read it failed under.
-    this.store = reportingStore(options.store, this.environment);
-    this.kinds = options.kinds ?? builtinFieldKindRegistry;
-    this.capabilities = new SourceCapabilities({
-      kinds: this.kinds,
-      limits: options.limits,
-      environment: this.environment,
-      resolveSource: key => this.resources.resolveSource(key),
-      declared: id => this.registry.definitions.get(id),
-      report: found => this.resources.report(found),
-    });
-    // A source with a descriptor runs under its own (`effective`).
-    this.limits = this.capabilities.fallback;
-    this.runner = new RequestRunner(this.limits);
-    this.resources = new Resources(options, this.kinds, this.limits);
-    this.registry = this.resources.registry;
-    this.labels = engineLabels(this);
-    this.guard = new PermissionGuard(this.store);
-    this.preferenceCache = new PreferenceCache(this.store);
-    this.ledger = new WriteLedger(this.ledgerHost());
-    this.preferenceCommands = new PreferenceCommands({
-      cache: this.preferenceCache,
-      guard: this.guard,
-      permissions: definitionId => this.permissions(definitionId),
-      begin: () => {
-        const dispatch = this.ledger.begin();
-        return payload => dispatch(payload, undefined);
-      },
-    });
-    this.writes = new InstanceWrites({
-      store: this.store,
-      guard: this.guard,
-      definition: id => this.registry.require(id),
-      prune: () => this.runtimes.prune(),
-      holders: id => this.runtimes.holders(id),
-      listed: id => this.summaries.get(id),
-      declared: id => {
-        const definition = this.definitions.get(id);
-        return definition ? systemInstances(definition) : [];
-      },
-      maxDashboardPanels: this.limits.maxDashboardPanels,
-      ledger: this.ledger,
-    });
-    this.panelViews = new PanelViews({
-      registry: this.registry,
-      kinds: this.kinds,
-      limits: this.limits,
-      guard: this.guard,
-      ledger: this.ledger,
-    });
-    this.factory = new RuntimeFactory({
-      definitions: this.registry,
-      kinds: this.kinds,
-      limits: this.limits,
-      environment: this.environment,
-      runner: this.runner,
-      resolveSource: key => this.resources.resolveSource(key),
-      labels: this.labels,
-      readInstance: id => this.opening.readInstance(id),
-      capabilities: this.capabilities,
-      report: found => this.resources.report(found),
-    });
-    this.opening = new ViewOpening({
-      store: this.store,
-      registry: this.registry,
-      capabilities: this.capabilities,
-      tabs: this.tabs,
-      runtimes: this.runtimes,
-      factory: this.factory,
-    });
+    this.internals = assembleEngine(options);
+    this.store = this.internals.store;
+    this.environment = this.internals.environment;
+    this.kinds = this.internals.kinds;
+    this.limits = this.internals.limits;
+    this.runner = this.internals.runner;
+    this.capabilities = this.internals.capabilities;
+    this.labels = this.internals.labels;
+  }
+
+  /**
+   * Monotonic generation counter incremented every time {@link forgetCaller}
+   * runs. Callers that snapshot state before confirmation can compare this
+   * epoch at execution time to refuse stale operations after a user or space
+   * switch.
+   */
+  get callerEpoch(): number {
+    return this._callerEpoch;
   }
 
   /**
@@ -249,7 +134,7 @@ export class ViewEngine {
    * (`text(key)`) are said where they are shown (`useSay`, `say`).
    */
   get definitions(): ReadonlyMap<string, ViewDefinition> {
-    return this.resources.definitions;
+    return this.internals.resources.definitions;
   }
 
   /**
@@ -264,8 +149,8 @@ export class ViewEngine {
    * read, and its panels come back once each dataset registers.
    */
   register(resource: ViewResource): void {
-    this.resources.register(resource);
-    for (const runtime of this.runtimes.all())
+    this.internals.resources.register(resource);
+    for (const runtime of this.internals.runtimes.all())
       if (runtime instanceof DashboardViewRuntime) runtime.retryReferences();
   }
 
@@ -276,7 +161,7 @@ export class ViewEngine {
    * of a resource never registered does. `false` when there was none.
    */
   unregister(definitionId: string): boolean {
-    return this.resources.unregister(definitionId);
+    return this.internals.resources.unregister(definitionId);
   }
 
   /**
@@ -295,7 +180,7 @@ export class ViewEngine {
    * that language had it and lacks it again.
    */
   setText(text: TextResolver | undefined, language?: string): void {
-    this.resources.setText(text, language);
+    this.internals.resources.setText(text, language);
   }
 
   /**
@@ -304,7 +189,7 @@ export class ViewEngine {
    * lack it.
    */
   startingWord(key: string): string | undefined {
-    return this.resources.startingWord(key);
+    return this.internals.resources.startingWord(key);
   }
 
   /**
@@ -327,7 +212,7 @@ export class ViewEngine {
     definitionId: string,
     actions?: readonly RecordAction[],
   ): boolean {
-    return this.resources.checkBinding(definitionId, actions);
+    return this.internals.resources.checkBinding(definitionId, actions);
   }
 
   /**
@@ -335,21 +220,21 @@ export class ViewEngine {
    * with one: what the view manager's wording tab reads and saves.
    */
   wordingOf(definitionId: string): DatasetWordingEditor | undefined {
-    return this.resources.wordingOf(definitionId);
+    return this.internals.resources.wordingOf(definitionId);
   }
 
   /** The remote candidates of `reference` fields under `key` (`ViewEngineOptions.optionSource`). */
   optionSource(key: string): OptionSource {
-    return this.resources.optionSource(key);
+    return this.internals.resources.optionSource(key);
   }
 
   /** What `validateDefinition` said about one definition, for a host to show. */
   definitionIssues(definitionId: string): Issue[] {
-    return this.registry.issues(definitionId);
+    return this.internals.registry.issues(definitionId);
   }
 
   permissions(definitionId: string): ViewPermissions {
-    return this.guard.of(definitionId);
+    return this.internals.guard.of(definitionId);
   }
 
   /**
@@ -361,34 +246,7 @@ export class ViewEngine {
     definitionId: string,
     options: ReadOptions = {},
   ): Promise<ViewListing> {
-    const definition = this.registry.require(definitionId);
-    const declared = systemInstances(definition).map(toSummary);
-    // The stored half may fail on its own: a store that is down takes the
-    // saved views with it and nothing else. The declared views travel with
-    // the definition, so they are listed regardless, and the failure is
-    // said beside them rather than thrown over them — a list that threw
-    // used to take the system views down too, and with them the one view
-    // every definition promises to have (management.md).
-    // The failure is the host's to hear of through `onError`, which the
-    // store's own door already told (`reportingStore`); `onIssue` is for
-    // findings with nothing thrown behind them (D40).
-    // Titles as they are, keys and all: whatever shows a list says them.
-    // The store's failure, and where it cut the list (`cut`), as it said.
-    return this.summaries.listing(definitionId, declared, () =>
-      storedSummaries(
-        this.store,
-        definitionId,
-        id =>
-          this.resources.report(
-            issue('view.list.reserved-id', [], { id }),
-            definitionId,
-          ),
-        {
-          limit: this.limits.maxListedViews,
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        },
-      ),
-    );
+    return listEngineViews(this.internals, definitionId, options);
   }
 
   /**
@@ -400,14 +258,14 @@ export class ViewEngine {
    * rather than leaving every caller to remember (D15).
    */
   subscribe(listener: ViewChangeListener): () => void {
-    return this.changes.subscribe(listener);
+    return this.internals.changes.subscribe(listener);
   }
 
   async preferences(
     definitionId: string,
     options: ReadOptions = {},
   ): Promise<ViewPreferences> {
-    return this.preferenceCache.read(definitionId, options);
+    return this.internals.preferenceCache.read(definitionId, options);
   }
 
   /**
@@ -422,7 +280,7 @@ export class ViewEngine {
     id: string,
     options: ReadOptions = {},
   ): Promise<ViewInstanceSummary> {
-    return this.writes.read(id, options);
+    return this.internals.writes.read(id, options);
   }
 
   /** Opens a saved view, or a code-declared one without touching the store. */
@@ -430,7 +288,7 @@ export class ViewEngine {
     instanceId: string,
     options: OpenOptions = {},
   ): Promise<AnyViewRuntime> {
-    return this.opening.open(instanceId, options);
+    return this.internals.opening.open(instanceId, options);
   }
 
   /**
@@ -447,40 +305,12 @@ export class ViewEngine {
     definitionId: string,
     input: CreateInput<C>,
   ): RuntimeFor<C> {
-    return this.opening.create(definitionId, input);
+    return this.internals.opening.create(definitionId, input);
   }
 
   /** First save creates, later saves overwrite. Both need a clean draft. */
   async save(runtime: ViewRuntime): Promise<ViewInstance> {
-    const target = this.runtimes.require(runtime);
-    const dispatch = this.ledger.begin();
-    const state = await savableState(target);
-
-    if (!state.saved) {
-      const input = {
-        definitionId: target.definition.id,
-        title: requireTitle(state.title),
-        scope: state.scope,
-        config: storable(target, state.draft),
-      };
-      this.guard.requireCreate(target.definition.id, state.scope);
-      return (await dispatch(
-        { action: 'create', input, intent: 'first-save' },
-        target,
-      )) as ViewInstance;
-    }
-
-    const saved = state.saved;
-    this.guard.requireInstance(saved, 'save');
-    const payload: WritePayload = {
-      action: 'save',
-      id: saved.id,
-      revision: saved.revision,
-      config: storable(target, state.draft),
-    };
-    return (await dispatch(payload, target, {
-      scope: saved.scope,
-    })) as ViewInstance;
+    return saveEngineRuntime(this.internals, runtime);
   }
 
   /**
@@ -492,26 +322,7 @@ export class ViewEngine {
     runtime: ViewRuntime,
     input: SaveAsInput,
   ): Promise<ViewInstance> {
-    const target = this.runtimes.require(runtime);
-    const dispatch = this.ledger.begin();
-    // Judged at the scope it is going to, not the one it came from.
-    const state = await savableState(target, input.scope);
-    const title = requireTitle(input.title);
-    this.guard.requireCreate(target.definition.id, input.scope);
-
-    return (await dispatch(
-      {
-        action: 'create',
-        input: {
-          definitionId: target.definition.id,
-          title,
-          scope: input.scope,
-          config: storable(target, state.draft),
-        },
-        intent: 'save-as',
-      },
-      target,
-    )) as ViewInstance;
+    return saveEngineRuntimeAs(this.internals, runtime, input);
   }
 
   /**
@@ -524,8 +335,8 @@ export class ViewEngine {
     panelId: string,
     input: SaveAsInput,
   ): Promise<ViewInstance> {
-    return this.panelViews.save(
-      this.runtimes.require(dashboard),
+    return this.internals.panelViews.save(
+      this.internals.runtimes.require(dashboard),
       panelId,
       'owned',
       input,
@@ -545,8 +356,8 @@ export class ViewEngine {
     panelId: string,
     input: SaveAsInput,
   ): Promise<ViewInstance> {
-    return this.panelViews.save(
-      this.runtimes.require(dashboard),
+    return this.internals.panelViews.save(
+      this.internals.runtimes.require(dashboard),
       panelId,
       'saved',
       input,
@@ -564,13 +375,14 @@ export class ViewEngine {
    * personal and shared rows only; a system view is published already.
    */
   publishAsSystem(id: string): Promise<ViewInstance> {
-    const read = async () => this.runtimes.saved(id) ?? this.store.get(id);
-    return publishCopy(this.guard, this.ledger, id, read);
+    const read = async () =>
+      this.internals.runtimes.saved(id) ?? this.store.get(id);
+    return publishCopy(this.internals.guard, this.internals.ledger, id, read);
   }
 
   /** Renaming carries no config, so a draft with errors does not block it. */
   rename(id: string, title: string): Promise<ViewInstance> {
-    return this.writes.rename(id, title);
+    return this.internals.writes.rename(id, title);
   }
 
   /**
@@ -593,7 +405,7 @@ export class ViewEngine {
    * store's: a view a shared board shows is not made personal (`INVALID`).
    */
   changeAudience(id: string, audience: ViewAudience): Promise<ViewInstance> {
-    return this.writes.changeAudience(id, audience);
+    return this.internals.writes.changeAudience(id, audience);
   }
 
   /**
@@ -613,11 +425,11 @@ export class ViewEngine {
     dashboardId: string,
     instanceId: string,
   ): Promise<ViewInstance> {
-    return this.writes.addToDashboard(dashboardId, instanceId);
+    return this.internals.writes.addToDashboard(dashboardId, instanceId);
   }
 
   delete(id: string): Promise<void> {
-    return this.writes.delete(id);
+    return this.internals.writes.delete(id);
   }
 
   /** Submits the full visible order, with the revision it was read at. */
@@ -625,14 +437,17 @@ export class ViewEngine {
     definitionId: string,
     order: string[],
   ): Promise<ViewPreferences> {
-    return this.preferenceCommands.reorder(definitionId, order);
+    return this.internals.preferenceCommands.reorder(definitionId, order);
   }
 
   async setDefault(
     definitionId: string,
     instanceId: string | null,
   ): Promise<ViewPreferences> {
-    return this.preferenceCommands.setDefault(definitionId, instanceId);
+    return this.internals.preferenceCommands.setDefault(
+      definitionId,
+      instanceId,
+    );
   }
 
   /**
@@ -645,7 +460,7 @@ export class ViewEngine {
     definitionId: string,
     autoRun: boolean,
   ): Promise<ViewPreferences> {
-    return this.preferenceCommands.setAutoRun(definitionId, autoRun);
+    return this.internals.preferenceCommands.setAutoRun(definitionId, autoRun);
   }
 
   /**
@@ -659,7 +474,7 @@ export class ViewEngine {
     instanceId: string,
     tabId: string,
   ): Promise<void> {
-    return this.tabs.remember(definitionId, instanceId, tabId);
+    return this.internals.tabs.remember(definitionId, instanceId, tabId);
   }
 
   /**
@@ -677,19 +492,19 @@ export class ViewEngine {
 
   /** Writes still waiting for a decision, by handle id. */
   pendingWrites(): ReadonlyMap<string, WriteState> {
-    return this.ledger.pendingWrites();
+    return this.internals.ledger.pendingWrites();
   }
 
   /** Replays the original intent under its original `requestId`. */
   async retryWrite(
     target: WriteTarget,
   ): Promise<ViewInstance | ViewPreferences | void> {
-    return this.ledger.retryWrite(target);
+    return this.internals.ledger.retryWrite(target);
   }
 
   /** Drops the outcome and keeps the draft; a later save is a new intent. */
   abandonWrite(target: WriteTarget): void {
-    this.ledger.abandonWrite(target);
+    this.internals.ledger.abandonWrite(target);
   }
 
   /**
@@ -701,12 +516,12 @@ export class ViewEngine {
     target: WriteTarget,
     choice: ConflictChoice,
   ): Promise<ViewInstance | ViewPreferences | void> {
-    return this.ledger.resolveConflict(target, choice);
+    return this.internals.ledger.resolveConflict(target, choice);
   }
 
   /** Open runtimes, for a workbench that tracks its own tabs. */
   openRuntimes(): readonly ViewRuntime[] {
-    return this.runtimes.all();
+    return this.internals.runtimes.all();
   }
 
   /**
@@ -717,7 +532,7 @@ export class ViewEngine {
    * against, so this is the way to let one go.
    */
   close(runtime: ViewRuntime): void {
-    this.runtimes.close(runtime);
+    this.internals.runtimes.close(runtime);
   }
 
   /**
@@ -743,46 +558,22 @@ export class ViewEngine {
    * may read a list older than it.
    */
   forgetCaller(): void {
-    this.ledger.forget();
-    this.tabs.forget();
-    this.preferenceCommands.forget();
-    this.preferenceCache.forget();
-    this.summaries.forget();
+    this._callerEpoch += 1;
+    this.internals.ledger.forget();
+    this.internals.tabs.forget();
+    this.internals.preferenceCommands.forget();
+    this.internals.preferenceCache.forget();
+    this.internals.summaries.forget();
     this.labels.forget(new DOMException('The caller changed.', 'AbortError'));
     this.capabilities.forgetCaller();
   }
 
   dispose(): void {
-    this.runtimes.disposeAll();
+    this.internals.runtimes.disposeAll();
     this.runner.cancelAll();
     this.capabilities.dispose();
     // Nothing more will be written through it, so nothing more is announced:
     // a host that forgot to unsubscribe leaves no listener behind here.
-    this.changes.clear();
-  }
-
-  /**
-   * What the ledger reaches back for. A confirmed write settles in the ledger,
-   * but it also moves what only the engine holds — the summary and preference
-   * caches, and the open runtimes of the instance it touched — so the engine
-   * lends those out as closures rather than as members of its own surface.
-   */
-  private ledgerHost(): WriteLedgerHost {
-    return {
-      store: this.store,
-      newRequestId: this.options.newRequestId,
-      noteInstance: instance => this.summaries.note(instance),
-      dropInstance: (id, owner) => {
-        this.summaries.drop(id);
-        for (const holder of this.runtimes.holders(id, owner))
-          this.runtimes.forget(holder);
-      },
-      notePreferences: (definitionId, preferences) =>
-        this.preferenceCache.note(definitionId, preferences),
-      readPreferences: definitionId => this.preferences(definitionId),
-      holders: id => this.runtimes.holders(id),
-      referenceOf: readReferences(this.summaries, this.store, this.registry),
-      noteChange: change => this.changes.emit(change),
-    };
+    this.internals.changes.clear();
   }
 }

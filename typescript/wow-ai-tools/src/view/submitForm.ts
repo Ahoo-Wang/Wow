@@ -12,13 +12,16 @@
  */
 
 import type {
-  ToolCallContext,
-  ToolConfirmationPrompt,
+  ToolJsonObject,
   ToolJsonValue,
   ToolSchemaObject,
   WowTool,
   WowToolErrorCode,
 } from '../core/contract.js';
+import {
+  defineConfirmedTool,
+  type ConfirmedPlanOutcome,
+} from '../core/confirmedTool.js';
 import type {
   FormSnapshot,
   FormSubmitPolicy,
@@ -27,10 +30,6 @@ import type {
 } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import { isSensitiveFormField, redactSensitiveValues } from './redact.js';
-import {
-  ConfirmationSnapshotStore,
-  optionalSnapshotKeyOf as snapshotKeyOf,
-} from '../core/snapshots.js';
 import { sentOf, shownSubmit } from './submitFormShown.js';
 import {
   ABORTED_HINT,
@@ -69,21 +68,20 @@ export interface SubmitFormDeps {
   readonly maxOutputBytes?: number;
 }
 
-interface PendingSubmitSnapshot {
+interface FrozenSubmitSnapshot {
   readonly formId: string;
   readonly sessionId: string;
   /** Canonical JSON of what the shown submission sends (`sentOf`). */
   readonly sent: string;
-  readonly shownAt: number;
 }
 
-/**
- * The key a confirmation's snapshot is kept under: the call's, or, for a
- * host that passes no `callId`, what the submission sends, so an execute
- * finds only the snapshot of the very submission it would run.
- */
-function snapshotKey(ctx: ToolCallContext, sent: string): string {
-  return snapshotKeyOf(ctx) ?? `submit#${sent}`;
+interface ResolvedSubmitPlan {
+  readonly handle: FormToolHandle;
+  readonly snapshot: FormSnapshot;
+  readonly shown: Extract<
+    ReturnType<typeof shownSubmit>,
+    { readonly ok: true }
+  >['shown'];
 }
 
 type GateResult =
@@ -291,75 +289,34 @@ function summaryOf(
   return typeof args.summary === 'string' ? args.summary : undefined;
 }
 
-/**
- * The `form_submit` confirmation of the form `args` names: what it sends,
- * shown whole, after `remember` keeps what it binds; or why it is not offered.
- */
-function confirmSubmit(
-  deps: SubmitFormDeps,
-  locale: ToolLocale,
-  args: Readonly<Record<string, unknown>>,
-  ctx: ToolCallContext,
-  remember: (
-    key: string,
-    shown: Omit<PendingSubmitSnapshot, 'shownAt'>,
-  ) => void,
-): ToolConfirmationPrompt {
-  const formId = typeof args.formId === 'string' ? args.formId : undefined;
-  const resolved = deps.registry.resolveForm(formId);
-  if (resolved.status !== 'ok') {
-    return buildFormUnavailableConfirmationPrompt(locale, formId);
-  }
-  const snap = resolved.entry.handle.snapshot();
-  // A form with a secret field is never submitted by tools: it is not
-  // offered for confirmation either.
-  if (snap.fields.some(isSensitiveFormField)) {
-    return buildFormUnavailableConfirmationPrompt(
-      locale,
-      snap.formId,
-      `Form "${snap.formId}" contains sensitive or secret fields and cannot be submitted by tools.`,
-    );
-  }
-  const shown = shownSubmit(snap, locale, summaryOf(args));
-  if (!shown.ok) {
-    return buildFormUnavailableConfirmationPrompt(
-      locale,
-      snap.formId,
-      shown.message,
-    );
-  }
-  remember(snapshotKey(ctx, shown.shown.sent), {
-    formId: shown.shown.formId,
-    sessionId: shown.shown.sessionId,
-    sent: shown.shown.sent,
-  });
-  return buildFormSubmitConfirmationPrompt(locale, {
-    title: snap.title,
-    mode: snap.mode,
-    lines: shown.shown.lines,
-    destructive: snap.risk === 'destructive',
-  });
-}
-
 /** Creates the fail-closed `form_submit` write tool with static confirmation and anti-TOCTOU snapshot validation. */
 export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
   const now = deps.now ?? Date.now;
   const locale: ToolLocale = deps.locale ?? 'en';
   const maxBytes = deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  const snapshots = new ConfirmationSnapshotStore<PendingSubmitSnapshot>({
-    now,
-  });
 
-  return {
+  return defineConfirmedTool<
+    ToolJsonObject,
+    ResolvedSubmitPlan,
+    FrozenSubmitSnapshot
+  >({
     name: 'form_submit',
     title: 'Submit Active Form',
     description:
       'Submit the topmost open whitelisted form after explicit user confirmation. Enforces policy whitelists, blocks destructive and secret-bearing forms by default, validates before confirming, and rejects stale confirmation payloads.',
     domain: 'form',
-    safety: 'write',
     risk: 'confirm',
-    confirm: 'user',
     parameters: FORM_SUBMIT_SCHEMA,
+    now,
+    takeByCallBeforePlan: true,
+    abortedMessage: 'Form submission was aborted.',
+    abortedHint: ABORTED_HINT,
+    staleMissingMessage:
+      'Confirmation snapshot is missing or expired. Please confirm again before submitting.',
+    staleChangedMessage:
+      'Form session or draft values changed after confirmation was displayed. Please re-inspect and confirm again.',
+    staleHint:
+      'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
     precheck: async args => {
       if (!deps.policy.enabled) {
         return {
@@ -389,127 +346,151 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         ? { allowed: true }
         : { allowed: false, reason: shown.message };
     },
-    confirmation: (args, ctx): ToolConfirmationPrompt =>
-      confirmSubmit(deps, locale, args, ctx, (key, shown) =>
-        snapshots.put(key, { ...shown, shownAt: now() }, ctx.signal),
-      ),
-    discardConfirmation: (args, ctx) => {
-      const callKey = snapshotKeyOf(ctx);
-      if (callKey !== undefined) {
-        snapshots.delete(callKey);
-        return;
-      }
-      const formId = typeof args.formId === 'string' ? args.formId : undefined;
-      const resolved = deps.registry.resolveForm(formId);
-      if (resolved.status === 'ok') {
-        snapshots.delete(
-          snapshotKey(ctx, sentOf(resolved.entry.handle.snapshot())),
-        );
-      }
-    },
-    execute: async (args, ctx) => {
-      if (ctx.signal.aborted) {
-        return toolError('aborted', 'Form submission was aborted.', {
-          hint: ABORTED_HINT,
-        });
-      }
-      if (!deps.policy.enabled) {
-        return toolError(
-          'forbidden',
-          'Form submission is disabled by submitPolicy.',
-          {
-            hint: 'Programmatic form submission is disabled by host policy; ask the user to submit manually.',
-          },
-        );
-      }
-      if (ctx.confirmedAt === undefined) {
-        return toolError(
-          'confirmation_required',
-          'form_submit requires explicit user confirmation before executing.',
-          {
-            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
-          },
-        );
-      }
-
+    beforeExecute: () =>
+      deps.policy.enabled
+        ? undefined
+        : toolError(
+            'forbidden',
+            'Form submission is disabled by submitPolicy.',
+            {
+              hint: 'Programmatic form submission is disabled by host policy; ask the user to submit manually.',
+            },
+          ),
+    plan: async (
+      args,
+      _ctx,
+      phase,
+      byCall,
+    ): Promise<ConfirmedPlanOutcome<ResolvedSubmitPlan>> => {
       const explicitFormId =
         typeof args.formId === 'string' ? args.formId : undefined;
-      const callKey = snapshotKeyOf(ctx);
-      const byCall =
-        callKey === undefined ? undefined : snapshots.take(callKey);
-
-      const formId = explicitFormId ?? byCall?.formId;
+      const formId =
+        phase === 'execute'
+          ? (explicitFormId ?? byCall?.formId)
+          : explicitFormId;
       const resolved = deps.registry.resolveForm(formId);
       if (resolved.status !== 'ok') {
         const openIds = deps.registry.getSnapshot().forms.map(f => f.formId);
-        return toolError(
-          'not_found',
-          formId
+        return {
+          ok: false,
+          code: 'not_found',
+          message: formId
             ? `Open form "${formId}" was not found.`
             : 'No open form is currently registered.',
-          {
+          details: {
+            ...(formId !== undefined ? { _promptFormId: formId } : {}),
             ...(openIds.length > 0 ? { availableFormIds: openIds } : {}),
-            hint:
-              openIds.length > 0
-                ? `Pass one of the open formId values (${formatBoundedList(openIds)}) or call form_inspect.`
-                : 'No form is currently open; open a form first via view_run_action or wow_command_execute.',
+            _omitPromptReason: true,
           },
-        );
+          error: toolError(
+            'not_found',
+            formId
+              ? `Open form "${formId}" was not found.`
+              : 'No open form is currently registered.',
+            {
+              ...(openIds.length > 0 ? { availableFormIds: openIds } : {}),
+              hint:
+                openIds.length > 0
+                  ? `Pass one of the open formId values (${formatBoundedList(openIds)}) or call form_inspect.`
+                  : 'No form is currently open; open a form first via view_run_action or wow_command_execute.',
+            },
+          ),
+        };
       }
 
       const handle = resolved.entry.handle;
-      const gate = await evaluateSubmitGates(handle, deps.policy);
-      if (!gate.ok) {
-        return toolError(gate.code, gate.reason, {
-          hint: gate.hint,
-          ...(gate.extra ?? {}),
-        });
+      if (phase === 'confirmation') {
+        const snap = handle.snapshot();
+        // A form with a secret field is never submitted by tools: it is not
+        // offered for confirmation either.
+        if (snap.fields.some(isSensitiveFormField)) {
+          return {
+            ok: false,
+            code: 'forbidden',
+            message: `Form "${snap.formId}" contains sensitive or secret fields and cannot be submitted by tools.`,
+            details: { _promptFormId: snap.formId },
+          };
+        }
+        const shown = shownSubmit(snap, locale, summaryOf(args));
+        if (!shown.ok) {
+          return {
+            ok: false,
+            code: shown.code,
+            message: shown.message,
+            details: { _promptFormId: snap.formId },
+          };
+        }
+        return {
+          ok: true,
+          plan: { handle, snapshot: snap, shown: shown.shown },
+        };
       }
 
+      const gate = await evaluateSubmitGates(handle, deps.policy);
+      if (!gate.ok) {
+        return {
+          ok: false,
+          code: gate.code,
+          message: gate.reason,
+          error: toolError(gate.code, gate.reason, {
+            hint: gate.hint,
+            ...(gate.extra ?? {}),
+          }),
+        };
+      }
       // Read again after the gates' awaits: what is checked against the
       // prompt is what the form holds when it is sent.
       const currentSnap = handle.snapshot();
       if (sentOf(currentSnap) !== sentOf(gate.snapshot)) {
-        return toolError(
-          'stale_confirmation',
-          'Form draft values changed while the submission was being checked. Please re-inspect and confirm again.',
-          {
-            hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
-          },
-        );
+        return {
+          ok: false,
+          code: 'stale_confirmation',
+          message:
+            'Form draft values changed while the submission was being checked. Please re-inspect and confirm again.',
+          hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
+        };
       }
       const shown = shownSubmit(currentSnap, locale, summaryOf(args));
       if (!shown.ok) {
-        return toolError(shown.code, shown.message, {
+        return {
+          ok: false,
+          code: shown.code,
+          message: shown.message,
           hint: 'Ask the user to review and submit this form manually in the UI.',
-        });
+        };
       }
-      const currentSent = shown.shown.sent;
-      // A host that passes no callId finds only the snapshot of the very
-      // submission this execute would send.
-      const frozen =
-        callKey === undefined
-          ? snapshots.take(snapshotKey(ctx, currentSent))
-          : byCall;
-      if (
-        !frozen ||
-        ctx.confirmedAt < frozen.shownAt ||
-        frozen.formId !== currentSnap.formId ||
-        frozen.sessionId !== currentSnap.sessionId ||
-        frozen.sent !== currentSent
-      ) {
-        return toolError(
-          'stale_confirmation',
-          !frozen
-            ? 'Confirmation snapshot is missing or expired. Please confirm again before submitting.'
-            : 'Form session or draft values changed after confirmation was displayed. Please re-inspect and confirm again.',
-          {
-            hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
-          },
-        );
-      }
-
-      const result = await handle.submit!({ signal: ctx.signal });
+      return {
+        ok: true,
+        plan: { handle, snapshot: currentSnap, shown: shown.shown },
+      };
+    },
+    fallbackKey: (_args, plan) => `submit#${plan.shown.sent}`,
+    freeze: plan => ({
+      formId: plan.shown.formId,
+      sessionId: plan.shown.sessionId,
+      sent: plan.shown.sent,
+    }),
+    prompt: plan =>
+      buildFormSubmitConfirmationPrompt(locale, {
+        title: plan.snapshot.title,
+        mode: plan.snapshot.mode,
+        lines: plan.shown.lines,
+        destructive: plan.snapshot.risk === 'destructive',
+      }),
+    unavailablePrompt: (reason, _args, details) =>
+      buildFormUnavailableConfirmationPrompt(
+        locale,
+        typeof details?._promptFormId === 'string'
+          ? details._promptFormId
+          : undefined,
+        details?._omitPromptReason === true ? undefined : reason,
+      ),
+    matches: (frozen, plan) =>
+      frozen.formId === plan.snapshot.formId &&
+      frozen.sessionId === plan.snapshot.sessionId &&
+      frozen.sent === plan.shown.sent,
+    execute: async (_args, ctx, plan) => {
+      const result = await plan.handle.submit!({ signal: ctx.signal });
       if (!result.ok) {
         return toolError(result.code, result.message, {
           ...(result.fieldErrors ? { fieldErrors: result.fieldErrors } : {}),
@@ -520,7 +501,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
 
       const payload = toToolJsonObject({
         ok: true,
-        formId: currentSnap.formId,
+        formId: plan.snapshot.formId,
         ...(result.commandId !== undefined
           ? { commandId: result.commandId }
           : {}),
@@ -529,7 +510,9 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
           : {}),
         ...(result.message !== undefined ? { message: result.message } : {}),
         ...(result.data !== undefined
-          ? { data: redactSensitiveJson(toToolJson(result.data), currentSnap) }
+          ? {
+              data: redactSensitiveJson(toToolJson(result.data), plan.snapshot),
+            }
           : {}),
       });
       return applyOutputBudget(payload, maxBytes, [
@@ -545,5 +528,5 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
               },
       ]);
     },
-  };
+  });
 }

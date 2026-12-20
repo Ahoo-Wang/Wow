@@ -598,4 +598,13 @@ describe('what the last caller leaves on its way', () => {
     expect(await checking).toBe(false);
     expect(onIssue).not.toHaveBeenCalled();
   });
+
+  it('increments callerEpoch monotonically on every forgetCaller', () => {
+    const { engine } = twoCallers();
+    expect(engine.callerEpoch).toBe(0);
+    engine.forgetCaller();
+    expect(engine.callerEpoch).toBe(1);
+    engine.forgetCaller();
+    expect(engine.callerEpoch).toBe(2);
+  });
 });
