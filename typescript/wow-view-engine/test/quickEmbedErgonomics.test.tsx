@@ -291,7 +291,7 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
       const waiting = () =>
         container.querySelector('[data-slot="embed-scope-waiting"]');
       await waitFor(() => expect(waiting()).not.toBeNull());
-      expect(waiting()!.getAttribute('role')).toBe('status');
+      expect(waiting()!.querySelector('[role="status"]')).not.toBeNull();
       expect(waiting()!.textContent).toMatch(/Waiting for the page to set: \S/);
       await new Promise(resolve => setTimeout(resolve, 25));
       expect(queries).toEqual([]);
@@ -314,6 +314,28 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
       { op: 'and', children: [] },
     ])
       expect(unknownScopeFields(known as QuickScopeFilter | null)).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a field called operator beside it',
+      { operator: 'bob', channel: undefined },
+      ['channel'],
+    ],
+    [
+      'a list that holds one',
+      { field: 'channel', operator: FilterOperator.IN, value: [undefined] },
+      ['channel'],
+    ],
+    [
+      'an operator that takes none',
+      { field: 'channel', operator: 'is-null', value: undefined },
+      [],
+    ],
+  ])('reads a value not known yet: %s', (_what, scope, fields) => {
+    expect(unknownScopeFields(scope as unknown as QuickScopeFilter)).toEqual(
+      fields,
+    );
   });
 
   it('QuickTable normalizes a FilterLeaf scopeFilter before querying', async () => {

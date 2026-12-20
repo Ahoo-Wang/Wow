@@ -37,8 +37,11 @@ export function ScopeWaiting({
     return field?.label ?? name;
   });
   return (
-    <div data-slot="embed-scope-waiting" role="status" aria-busy="true">
-      <p className="fve:mb-2 fve:text-sm fve:text-muted-foreground">
+    <div data-slot="embed-scope-waiting">
+      <p
+        role="status"
+        className="fve:mb-2 fve:text-sm fve:text-muted-foreground"
+      >
         {messages.label('label.embed.scope-waiting', {
           fields: named.join(messages.label('label.filter.join')),
         })}

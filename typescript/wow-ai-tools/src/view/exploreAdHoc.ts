@@ -272,6 +272,10 @@ function scopeCarriedOnto(
     scope = held.scope;
   } else {
     const source = binding.runtime;
+    if (source.refusedScopeFilter.length > 0 && source.scopeFilter === null)
+      return {
+        error: scopeNotCarried(def.id, refusedFor(source.refusedScopeFilter)),
+      };
     const carried =
       source.definition.id === def.id || !source.scopeFilter
         ? { filter: source.scopeFilter, unmapped: [] }

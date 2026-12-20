@@ -16,7 +16,10 @@ import type {
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
-import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  scopeHandedOn,
+  type TextWords,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewRuntime,
   ViewNavigation,
@@ -504,5 +507,5 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
 function holdsScope(entry: SurfaceRegistrationEntry): boolean {
   return entry.binding.kind === 'dashboard'
     ? boardHolds(entry.binding.runtime)
-    : entry.binding.runtime.scopeFilter !== null;
+    : scopeHandedOn(entry.binding.runtime) !== null;
 }

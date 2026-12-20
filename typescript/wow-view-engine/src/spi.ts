@@ -62,6 +62,7 @@ export {
 } from './dashboard/panels.js';
 export { URL_PLACEHOLDER } from './dashboard/placeholders.js';
 export { timeFilterOf } from './dashboard/timeBindings.js';
+export { scopeHandedOn } from './runtime/scopeHold.js';
 export {
   type DescribeFilterOptions,
   describeFilter,

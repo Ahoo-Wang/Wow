@@ -19,6 +19,7 @@ import {
   type FilterTree,
   type RecordViewRuntime,
 } from '../src/index.js';
+import { scopeHandedOn } from '../src/runtime/scopeHold.js';
 import {
   ordersDefinition,
   recordConfig,
@@ -145,5 +146,59 @@ describe('a view opened on a scope its definition refuses', () => {
     expect(runtime.scopeFilter).toEqual(warehouseCN);
     expect(runtime.getSnapshot().query.status).toBe('success');
     expect(source.paged).toHaveBeenCalledTimes(2);
+  });
+
+  it('is asked again once the reader makes room for it', async () => {
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => source),
+      store: new MemoryViewStore(),
+      limits: { maxFilterNodes: 4 },
+    });
+    const leaf = (field: string) => ({
+      field,
+      operator: `${FilterOperator.EQ}`,
+      value: 'x',
+    });
+    const runtime = engine.create('orders', {
+      title: 'Mine',
+      audience: 'personal',
+      config: recordConfig({
+        filter: {
+          op: 'and',
+          children: ['id', 'status', 'warehouse'].map(leaf),
+        } as FilterTree,
+      }),
+      scopeFilter: warehouseCN,
+    });
+    runtime.apply();
+    expect(runtime.getSnapshot().issues).toEqual([]);
+    expect(runtime.getSnapshot().query.error?.code).toBe(
+      'runtime.scope.refused',
+    );
+    (runtime as RecordViewRuntime).edit({
+      filter: { op: 'and', children: [] },
+    });
+    runtime.apply();
+    await nextTask();
+    expect(runtime.getSnapshot().query.status).toBe('success');
+    expect(runtime.scopeFilter).toEqual(warehouseCN);
+    expect(source.paged).toHaveBeenCalledTimes(1);
+  });
+
+  it('names itself where none of its conditions can be read', () => {
+    const { runtime } = openedOn({ scopeFilter: { op: 'x' } as never });
+    expect(runtime.getSnapshot().query.error?.params).toEqual({
+      fields: 'scopeFilter',
+    });
+  });
+
+  it('hands the refused scope on to what is opened from the view', async () => {
+    const { runtime, source } = openedOn({ scopeFilter: unknownField });
+    expect(scopeHandedOn(runtime)).toEqual(unknownField);
+    expect(source.paged).not.toHaveBeenCalled();
+    // Held no more, it hands on what is in force.
+    runtime.setScopeFilter(warehouseCN);
+    expect(scopeHandedOn(runtime)).toEqual(warehouseCN);
   });
 });

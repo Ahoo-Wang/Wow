@@ -210,6 +210,7 @@ export function OpenViewColumn({
             error={failed}
             stale={viewHasResult(state)}
             conditionsChanged={state?.query.conditionsChanged === true}
+            refused={runtime?.refusedScopeFilter}
             onRetry={() => runtime?.refresh()}
           />
         );

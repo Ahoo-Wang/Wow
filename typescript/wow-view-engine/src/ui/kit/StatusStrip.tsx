@@ -225,6 +225,8 @@ export interface QueryStripProps {
    * the rows are from before the change, not only from before now.
    */
   conditionsChanged?: boolean;
+  /** Why the page's scope was refused, said where that is the failure. */
+  refused?: readonly Issue[];
   /** Given, the line ends in a retry; an embed that offers none leaves it out. */
   onRetry?(): void;
   className?: string;
@@ -241,6 +243,7 @@ export function QueryStrip({
   error,
   stale,
   conditionsChanged = false,
+  refused = [],
   onRetry,
   className,
 }: QueryStripProps) {
@@ -268,6 +271,11 @@ export function QueryStrip({
               { error: failed },
             )
           : failed
+      }
+      details={
+        isScopeRefusedQuery(error)
+          ? refused.map(found => messages.issue(found))
+          : undefined
       }
       className={className}
       action={

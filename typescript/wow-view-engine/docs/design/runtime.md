@@ -24,7 +24,7 @@ export interface ViewRuntime<C extends ViewConfig = ViewConfig> {
   setAutoRefresh(on: boolean): void; // 宿主不要它自己刷新时关掉（嵌入的 autoRefresh）：计时器一直停着，间隔原样、不进草稿，手动刷新照跑
   setAutoApply(on: boolean): void; // 改了就跑：问题变了就自己 apply，见下；哪些成员是「问题」由模型按种类声明（`autoRunMembers`），记录与仪表盘没声明任何一个，所以那里只记偏好、不上弦
   setScopeFilter(tree: FilterTree | null): Issue[]; // 外层注入的附加条件，AND 到已应用筛选；不改 draft／saved；返回被拒的那几条，生效时为空
-  readonly refusedScopeFilter: Issue[]; // 当前要求的那个注入条件因何被拒；生效时为空。被拒不阻塞视图，见下「被拒的是条件，不是视图」
+  readonly refusedScopeFilter: Issue[]; // 当前要求的那个注入条件因何被拒；生效时为空。打开时就被拒的拦住视图、不查询，之后被拒的保持先前那个生效，见下「被拒的是条件，不是视图」
   readonly scopeFilter: FilterTree | null; // 当前生效的注入条件（最后一次被准入的那棵）；筛选摘要据此把"宿主的条件"与"视图自己的条件"分开呈现
   readonly environment: RuntimeEnvironment; // 这个视图跑在哪个宿主上；nextRefreshAt 是这只钟上的读数，倒计时必须问同一只钟
   valueCandidates(field: string): ValueCandidateSource | null; // 一个文本条件可以从中挑的值，按数据计数、在注入作用域之内；不给时为 null（Dashboard 一律 null）。见「条件的值取自数据」
