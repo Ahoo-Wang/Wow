@@ -584,3 +584,45 @@ abba --concurrencies=1 --out=${JSON.stringify(out)} '--arm=a||' '--arm=b||'`,
   }
   assert.equal(alive, false, 'the sampler is gone');
 });
+
+test("a sibling worktree's work is foreign, from the main checkout too; this tree's and the arms' installs' is not (#9872)", () => {
+  const repo = mkdtempSync(join(tmpdir(), 'bench-abba-'));
+  const one = `${repo}/.claude/worktrees/one`;
+  // The sampler reads the worktrees under this tree from git, and gives one row a second.
+  const git = (...args) =>
+    spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  git('init', '-q');
+  git(
+    ...['-c', 'user.name=t', '-c', 'user.email=t@example.com'],
+    ...['commit', '-q', '--allow-empty', '-m', 'x'],
+  );
+  git('worktree', 'add', '-q', '--detach', one);
+  const file = join(repo, 'host.tsv');
+  const sampled = harnessAbba(
+    git('rev-parse', '--show-toplevel').stdout.trim(),
+    `ps() { echo "101 250.0 java -cp $REPO/.claude/worktrees/one/lib/a.jar Main"; }
+sleep() { exit 0; }
+abba_host ${JSON.stringify(file)} 'a||'`,
+  );
+  assert.equal(sampled.status, 0, sampled.stderr);
+  const [sample] = hostSamples(readFileSync(file, 'utf8'));
+  assert.equal(sample.cores, 2.5);
+  const foreign = (command, arms = '') => {
+    const result = harnessAbba(
+      repo,
+      `printf '%s\n' ${JSON.stringify(`101 250.0 ${command}`)} | abba_foreign ${JSON.stringify(arms)} ${JSON.stringify(`${repo}/.claude/worktrees/one\n${repo}/.claude/worktrees/two`)}`,
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.split('\t')[0];
+  };
+  for (const [command, arms, cores] of [
+    [`java -cp ${one}/lib/a.jar Main`, '', '2.50'],
+    [`bash ${repo}/test/benchmarks/harness/bench.sh saturate`, '', '0.00'],
+    [`java -cp ${one}/install/lib/a.jar Main`, `|${one}/install`, '0.00'],
+    // A longer name is another directory, not this tree.
+    [`java -cp ${repo}-other/lib/a.jar Main`, '', '2.50'],
+    [`java -cp ${one}/install-b/lib/a.jar Main`, `|${one}/install`, '2.50'],
+  ]) {
+    assert.equal(foreign(command, arms), cores, `${command} (${arms})`);
+  }
+});

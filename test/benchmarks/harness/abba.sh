@@ -137,31 +137,56 @@ abba() {
   log "table in $root/abba.md"
 }
 
-# Each second until killed, into $1: the epoch, the cores the host's foreign processes used (every process but this
-# tree's and the arms' installs' (after $1), OrbStack's VM, which runs the containers, and the JVMs in
-# ALLOW_JVM_PIDS, idle shared daemons), the busiest of them, and each of the harness's containers' CPU so far in
+# Of `ps` lines on the standard input (pid, %cpu, arguments), the cores the host's foreign processes used and the busiest
+# of them, two columns: every process but this tree's and those of the paths $1 (`|` between them, the arms' installs),
+# OrbStack's VM, which runs the containers, and the JVMs in ALLOW_JVM_PIDS, idle shared daemons. The worktrees under
+# this tree (the main checkout holds its sessions' in .claude/worktrees) are not this tree: $2, one path a line.
+abba_foreign() {
+  awk -v tree="$REPO" -v paths="$1" -v nested="$(echo "$2" | tr '\n' '|')" -v allowed=" ${ALLOW_JVM_PIDS:-} " '
+    # Whether path is in text, whole: not as the start of a longer name.
+    function holds(text, path,    at) {
+      while (path != "" && (at = index(text, path))) {
+        text = substr(text, at + length(path))
+        if (text == "" || text ~ /^[^A-Za-z0-9._-]/) return 1
+      }
+      return 0
+    }
+    BEGIN { n = split(paths, own, "|"); m = split(nested, other, "|") }
+    {
+      pid = $1; cpu = $2; $1 = ""; $2 = ""; command = substr($0, 3)
+      if (index(allowed, " " pid " ") || command ~ /OrbStack|com\.docker|vpnkit/) next
+      for (i = 1; i <= n; i++) if (holds(command, own[i])) next
+      sibling = 0
+      for (i = 1; i <= m; i++) if (holds(command, other[i])) sibling = 1
+      if (!sibling && holds(command, tree)) next
+      total += cpu; if (cpu > 1) top = top sprintf("%s %.0f, ", substr(command, 1, 40), cpu)
+    }
+    END { printf "%.2f\t%s", total / 100, top }'
+}
+
+# The git worktrees under this tree, one path a line; none without git.
+abba_nested_worktrees() {
+  git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
+    awk -v tree="$REPO/" 'index($0, tree) == 1' || true
+}
+
+# Each second until killed, into $1: the epoch, the cores the host's foreign processes used and the busiest of them
+# (abba_foreign, the arms after $1), and each of the harness's containers' CPU so far in
 # microseconds (its cgroup's, from the daemon's stats API), so the table gives the store's cores over each step.
 abba_host() {
-  local file=$1 arm paths="$REPO"
+  local file=$1 arm paths="" nested
   shift
   for arm in "$@"; do
     arm=$(echo "$arm" | cut -d'|' -f2)
     if [ -n "$arm" ]; then paths="$paths|$arm"; fi
   done
+  nested=$(abba_nested_worktrees)
   local socket
   socket=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
   socket=${socket#unix://}
   printf 'epoch\tforeignCores\ttop\tcontainers\n' >"$file"
   while true; do
-    ps -A -o pid=,%cpu=,args= | awk -v paths="$paths" -v allowed=" ${ALLOW_JVM_PIDS:-} " -v now="$(date +%s)" '
-      BEGIN { n = split(paths, own, "|") }
-      {
-        pid = $1; cpu = $2; $1 = ""; $2 = ""; command = substr($0, 3)
-        if (index(allowed, " " pid " ") || command ~ /OrbStack|com\.docker|vpnkit/) next
-        for (i = 1; i <= n; i++) if (own[i] != "" && index(command, own[i])) next
-        total += cpu; if (cpu > 1) top = top sprintf("%s %.0f, ", substr(command, 1, 40), cpu)
-      }
-      END { printf "%s\t%.2f\t%s\t", now, total / 100, top }' >>"$file"
+    printf '%s\t%s\t' "$(date +%s)" "$(ps -A -o pid=,%cpu=,args= | abba_foreign "$paths" "$nested")" >>"$file"
     # Read through the daemon's stats API, not `docker exec`: a process in the container would run on its pinned CPU
     # and count in the usage it reads (about one percent of a core a second, idle, against none measurable this way).
     local container usage containers=""
