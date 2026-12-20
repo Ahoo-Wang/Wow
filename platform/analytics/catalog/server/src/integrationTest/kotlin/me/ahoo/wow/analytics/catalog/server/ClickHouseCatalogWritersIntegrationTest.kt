@@ -121,10 +121,36 @@ class ClickHouseCatalogWritersIntegrationTest {
             assertThrows<Exception> { runBlocking { catalog.catalogRows(DB, TABLE) } }
                 .message.assert().contains("max_rows_to_read")
         }
+        // On the former key, where FINAL would answer one of the two accounts' rows.
+        createCatalog("`database`, `table`, fingerprint")
+        execute("SYSTEM STOP MERGES $DB.wow_catalog")
+        execute("CREATE USER profiled IDENTIFIED BY 'profiled'")
+        execute("GRANT INSERT ON $DB.wow_catalog TO profiled")
+        execute(rowOf(uuid, "f", "policy", 1))
+        clientOf("profiled", "profiled").use { execute(rowOf(uuid, "f", "default", 2), by = it) }
+        execute(
+            "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, fingerprint, access, sensitive) VALUES " +
+                "(1, '$DB', '$TABLE', '$uuid', 'marked', 'default', [('state.phone', 'display', '', '', 0)])",
+        )
+        mapOf(
+            "final" to "1",
+            "limit" to "1",
+            "offset" to "1",
+            "additional_table_filters" to "{'$DB.wow_catalog': 'access != ''policy'''}",
+            "additional_result_filter" to "access != 'policy'",
+            "output_format_json_named_tuples_as_objects" to "0",
+        ).forEach { (name, value) ->
+            clientOf(container.username, container.password, name to value).use { profiled ->
+                val read = ClickHouseWarehouseCatalog(profiled, "warehouse", listOf(DB)).catalogRows(DB, TABLE)
+                read.map { it.access }.assert().describedAs(name)
+                    .containsExactlyInAnyOrder("policy", "default", "default")
+                read.flatMap { it.sensitive }.single().path.assert().describedAs(name).isEqualTo("state.phone")
+            }
+        }
         // Every mode the server knows is sent.
         val modes = client.queryAll("SELECT name FROM system.settings WHERE name LIKE '%overflow_mode%'")
             .map { it.getString("name") }
-        ClickHouseWarehouseCatalog.WHOLE.keys.assert().containsAll(modes)
+        ClickHouseWarehouseCatalog.READ.keys.assert().containsAll(modes)
     }
 
     private companion object {

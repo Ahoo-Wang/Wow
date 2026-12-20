@@ -54,8 +54,9 @@ import kotlin.coroutines.resumeWithException
  *   as the ClickHouse sink creates it: the column is what makes a row say who inserted it, which the trust rules
  *   read. A `wow_catalog` of another shape is refused, naming it ([catalogRows]).
  *
- * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO], and is whole and current whatever the ClickHouse
- * user's profile says ([WHOLE]): a row left out may be the one that says an access policy decides a table's rows.
+ * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO], under settings that keep the ClickHouse user's
+ * profile from leaving rows out, answering earlier ones or writing them otherwise ([READ]): a row left out may be the one
+ * that says an access policy decides a table's rows.
  */
 class ClickHouseWarehouseCatalog(
     private val client: Client,
@@ -211,12 +212,13 @@ class ClickHouseWarehouseCatalog(
     /**
      * The rows of [database]'s `wow_catalog` with their [columns], the last written of each table, content and writer.
      * Not `FINAL`, which keeps one of each sorting key: a table the sink created before its key held the writer answers
-     * with one account's row in place of another's. Of rows written at the same time, one that says a policy comes first;
+     * with one account's row in place of another's. Of rows written at the same time, one that says a policy comes first,
+     * and one that says the default rule last;
      * the rest of the order only makes the answer the same each time.
      */
     private fun lastRows(database: String, columns: String): String =
         "(SELECT $columns, $WRITER FROM ${identifier(database)}.$CATALOG WHERE `database` = {database:String} " +
-            "ORDER BY written_at DESC, access = 'default', table_uuid, columns_hash " +
+            "ORDER BY written_at DESC, access = 'default', access = '', table_uuid, columns_hash " +
             "LIMIT 1 BY `table`, fingerprint, $WRITER)"
 
     private suspend fun queryCatalogRows(
@@ -426,7 +428,7 @@ class ClickHouseWarehouseCatalog(
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
         val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
-        WHOLE.forEach { (name, value) -> settings.serverSetting(name, value) }
+        READ.forEach { (name, value) -> settings.serverSetting(name, value) }
         client.query(sql, parameters, settings).awaitResponse().use { response ->
             response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).map(json::readTree).toList()
         }
@@ -459,8 +461,12 @@ class ClickHouseWarehouseCatalog(
             ACCESS_POLICY_RULE,
         )
 
-        /** A read over a limit fails rather than answer part of the rows, and none is answered from the query cache. */
-        internal val WHOLE: Map<String, String> = listOf(
+        /**
+         * What every read sends, whatever the profile says: a read over a limit fails rather than answer part of the
+         * rows, none is answered from the query cache, `FINAL` is asked for by no setting, no limit or filter is added,
+         * and a tuple is written with its names, by which [catalogRowOf] reads it.
+         */
+        internal val READ: Map<String, String> = listOf(
             "read_overflow_mode",
             "read_overflow_mode_leaf",
             "group_by_overflow_mode",
@@ -472,7 +478,15 @@ class ClickHouseWarehouseCatalog(
             "result_overflow_mode",
             "timeout_overflow_mode",
             "timeout_overflow_mode_leaf",
-        ).associateWith { "throw" } + ("use_query_cache" to "0")
+        ).associateWith { "throw" } + mapOf(
+            "use_query_cache" to "0",
+            "final" to "0",
+            "limit" to "0",
+            "offset" to "0",
+            "additional_table_filters" to "{}",
+            "additional_result_filter" to "",
+            "output_format_json_named_tuples_as_objects" to "1",
+        )
         private const val MATERIALIZED = "MATERIALIZED"
         private const val WRITER_EXPRESSION = "currentUser()"
         private const val REPLACING_ENGINE = "ReplacingMergeTree"
