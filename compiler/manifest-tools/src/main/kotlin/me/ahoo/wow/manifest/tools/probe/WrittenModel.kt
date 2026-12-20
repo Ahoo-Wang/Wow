@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.ContractShapes.Shape
-import me.ahoo.wow.manifest.tools.schema.Declared
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.json.JsonMapper

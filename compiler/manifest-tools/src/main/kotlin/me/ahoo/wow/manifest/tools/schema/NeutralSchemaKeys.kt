@@ -365,7 +365,7 @@ internal object NeutralSchemaKeys {
         val result = LinkedHashMap(generatedDefs)
         generatedDefs.forEach { (key, schema) ->
             if (!key.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) || schema.size != 1) return@forEach
-            val ref = schema[REF] as? String ?: return@forEach
+            val ref = schema[SchemaShapes.REF] as? String ?: return@forEach
             if (!Manifest.isSchemaRef(ref)) return@forEach
             val targetKey = Manifest.schemaKey(ref)
             if (SYSTEM_BY_CLASS[targetKey] == key) {
