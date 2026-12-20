@@ -16,6 +16,7 @@ import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callerHeaders,
+  forgetOnChange,
   CallerStore,
   DEFAULT_TENANT,
   hasRole,
@@ -218,5 +219,24 @@ describe("the CoSec sign-in", () => {
       false,
     );
     expect(new CallerStore(null).signsIn).toBe(false);
+  });
+});
+
+describe("an engine kept over a change of caller", () => {
+  it("forgets once another is in force, or none, and not for the same one again", () => {
+    const callers = new CallerStore(null);
+    const engine = { forgetCaller: vi.fn() };
+    const alice: CatalogCaller = { user: "alice", tenant: "(platform)", roles: ["a"] };
+    callers.set(alice);
+    const stop = forgetOnChange(callers, engine);
+    callers.set({ ...alice });
+    expect(engine.forgetCaller).not.toHaveBeenCalled();
+    callers.set({ ...alice, user: "bob" });
+    expect(engine.forgetCaller).toHaveBeenCalledTimes(1);
+    callers.set(null);
+    expect(engine.forgetCaller).toHaveBeenCalledTimes(2);
+    stop();
+    callers.set(alice);
+    expect(engine.forgetCaller).toHaveBeenCalledTimes(2);
   });
 });

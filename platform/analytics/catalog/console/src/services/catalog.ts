@@ -38,7 +38,7 @@ import {
   type ReferenceActions,
   type ReferenceSend,
 } from "@/views/referenceActions.ts";
-import { CallerStore, callerHeaders } from "./caller.ts";
+import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
 import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
 import { withCoSec } from "./cosec.ts";
 import { settingsStore, type SettingsStore } from "./settings.ts";
@@ -146,6 +146,7 @@ export function createCatalogServices(
     ...(store ? { store } : {}),
   });
   followSettings(settings, engine, sources.sources);
+  forgetOnChange(callers, engine);
   const directory = datasetCatalogOf(new DatasetClient({ fetcher }));
   const wordings = viewStoreEnabled
     ? new WowDatasetWordings({

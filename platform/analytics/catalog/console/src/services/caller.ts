@@ -252,6 +252,28 @@ export class CallerStore {
   }
 }
 
+/**
+ * Has `engine` forget what it read and wrote for a caller once another is in
+ * force, or none: the console keeps one engine, and nothing of one caller's
+ * is the next one's. A token renewed for the same caller changes nothing.
+ */
+export function forgetOnChange(
+  callers: Pick<CallerStore, "get" | "subscribe">,
+  engine: { forgetCaller(): void },
+): () => void {
+  const keyOf = () => {
+    const caller = callers.get();
+    return caller && callerKey(caller);
+  };
+  let last = keyOf();
+  return callers.subscribe(() => {
+    const now = keyOf();
+    if (now === last) return;
+    last = now;
+    engine.forgetCaller();
+  });
+}
+
 function safeStorage(): Storage | null {
   try {
     return localStorage;
