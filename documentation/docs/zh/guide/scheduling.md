@@ -106,7 +106,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 | 设置 | 含义 |
 | --- | --- |
 | `name` | 任务的名字，在它的上下文中唯一：字母、数字、`_` 和 `-` |
-| `cron` | 六个字段，按 Spring 的 `CronExpression` 读取：`0 0 6 * * *` 是每天 06:00。也接受 `@daily` 这样的宏 |
+| `cron` | 六个字段，按 Spring 的 `CronExpression` 读取：`0 0 6 * * *` 是每天 06:00。也接受 `@daily` 这样的宏。星期字段中从 `*` 开始的步长从星期一算起：`*/2` 是星期一、三、五和日（早先的 10.0 候选版本中是星期日、二、四、六）。与 Spring 的一处不同：`SUN-SUN` 只是星期日，Spring 读作每天 |
 | `timeZone` | 读取 `cron` 所用的时区，默认 UTC |
 | `scope` | `SYSTEM`（默认）：一个实例，在默认租户中，由拥有其分区的节点启用。`TENANT`：每个租户一个实例，由该租户中的系统命令 `wow.schedule.EnableJob` 创建；宿主从不启动它，每个租户都可以覆盖规则、时区和 misfire。`SHARDED`：每个日志分区一个实例，在默认租户中，由分区的属主启用，并为它自己分区的聚合运行，每个时间槽各触发一次，并设置 `tick.partition` |
 | `misfire` | `COALESCE`（默认）：在没有节点运行任务期间错过的时间槽，只运行最近的一个，`skipped` 统计其余的。它的 `due` 是该时间槽自己的时间，是表达式指定的时间；首次尝试（以及规则不可读重试后）时 `wow.timers.expires-after` 从这个时间判断它是否迟到，而发送失败后重试的时间槽则从重试到期的时间判断；错过超过 100,000 个时间槽时，`skipped` 是估算值。`CATCH_UP`：每个错过的时间槽都运行 |

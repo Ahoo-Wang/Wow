@@ -32,7 +32,10 @@ import java.util.BitSet
  *   case; a day of the week is 0–7, both 0 and 7 Sunday.
  * - Day of month: `L` is the last day of the month, `L-n` the n-th day before it, `LW` its last weekday, `nW` the
  *   weekday nearest to day `n` within the month.
- * - Day of week: `dL` is the last day `d` of the month (`5L`, `FRIL`), `d#n` its n-th day `d` (`MON#1`).
+ * - Day of week: `dL` is the last day `d` of the month (`5L`, `FRIL`), `d#n` its n-th day `d` (`MON#1`). A step from
+ *   `*` or `?` counts from Monday, as Spring's does: a step of 2 is Monday, Wednesday, Friday and Sunday. One
+ *   difference from Spring stays: a range from Sunday spelled 7 to itself (`SUN-SUN`, `7-7`) is Sunday alone, where
+ *   Spring reads every day.
  * - A day must match both day fields, as Spring reads them.
  * - The macros `@yearly` (`@annually`), `@monthly`, `@weekly`, `@daily` (`@midnight`) and `@hourly`.
  *
@@ -239,6 +242,8 @@ class CronExpression private constructor(
             max: Int,
             names: Map<String, Int>,
             wrapZeroEnd: Boolean = false,
+            // Where `*` and `?` start: the day-of-week field's start at Monday, as Spring's, so a step counts from it.
+            wildcardMin: Int = min,
         ) {
             require(part.isNotEmpty()) { "an empty entry in a list" }
             val (range, step) = part.split('/', limit = 2).let { it[0] to it.getOrNull(1) }
@@ -248,7 +253,7 @@ class CronExpression private constructor(
                 value
             } ?: 1
             val (start, end) = when {
-                range == "*" || range == "?" -> min to max
+                range == "*" || range == "?" -> wildcardMin to max
                 '-' in range -> rangeBounds(range, min, max, names, wrapZeroEnd)
                 // `x/n` runs from x to the end of the field.
                 step != null -> value(range, min, max, names) to max
@@ -329,7 +334,8 @@ class CronExpression private constructor(
                         }
                     }
 
-                    else -> addPart(cron, part, 0, MAX_WEEKDAY, DAY_NAMES, wrapZeroEnd = true)
+                    // `*/2` is Monday, Wednesday, Friday and Sunday, as Spring reads it (#9822).
+                    else -> addPart(cron, part, 0, MAX_WEEKDAY, DAY_NAMES, wrapZeroEnd = true, wildcardMin = 1)
                 }
             }
             val iso = BitSet(MAX_WEEKDAY + 1)
