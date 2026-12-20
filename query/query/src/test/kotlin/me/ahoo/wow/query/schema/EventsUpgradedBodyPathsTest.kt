@@ -198,8 +198,19 @@ class EventsUpgradedBodyPathsTest {
 
     @Test
     fun `a search should be offered of the body fields that take one, and not of one an upgraded event declares`() {
-        val named = props("m" to props("foo" to text), "note" to text)
-        val bodies = arrayOf("Added" to (1 to named), "Priced" to (2 to props("m" to keyed(text))))
+        val line = props("text" to text)
+        val added = props(
+            "m" to props("foo" to text),
+            "note" to text,
+            "phone" to text + mapOf("x-wow-sensitive" to mapOf("level" to "confidential")),
+            "line" to line,
+        )
+        val bodies = arrayOf(
+            "Added" to (1 to added),
+            // The same path through an array: in one element scope for one event, in none for the other.
+            "Lined" to (1 to props("line" to array(line))),
+            "Priced" to (2 to props("m" to keyed(text))),
+        )
         // A storage that searches what it compares.
         val schema = schema(*bodies) { storage ->
             object : QueryStorageAdapter {
@@ -210,7 +221,14 @@ class EventsUpgradedBodyPathsTest {
             }
         }
         schema.searchFields["events"].orEmpty().map { it.logicalField.path }.assert()
-            .contains("events.body.note").doesNotContain("events.body.m.foo")
+            .contains("events.body.note")
+            .doesNotContain("events.body.m.foo", "events.body.phone", "events.body.line.text")
+        val scopes = listOf("events.body.phone", "events.body.line.text").map { schema.field(QueryField(it))!! }
+        scopes.forEach { field ->
+            field.bindings.keys.assert().describedAs(field.logicalField.path).contains(QueryCapability.FULL_TEXT_TERMS)
+        }
+        scopes[0].comparable.assert().isFalse()
+        scopes[1].elementAncestors.assert().isNull()
     }
 
     @Test
