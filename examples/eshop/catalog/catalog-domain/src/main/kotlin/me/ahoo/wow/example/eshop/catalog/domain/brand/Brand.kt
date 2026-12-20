@@ -17,12 +17,18 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.ErrorCode
+import me.ahoo.wow.api.annotation.OnCommand
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.reject
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
+import me.ahoo.wow.api.lifecycle.AggregateRestored
+import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated
 import me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed
 import me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand
+import me.ahoo.wow.example.eshop.catalog.api.brand.RemoveBrand
 import me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand
+import me.ahoo.wow.example.eshop.catalog.api.brand.RestoreBrand
 import me.ahoo.wow.example.eshop.catalog.domain.CatalogNames
 
 /** The state of a [Brand]. */
@@ -44,9 +50,12 @@ class BrandState {
  * brand reserves it (`DecideScope.reserve`) as it takes it. A rename releases the old name (`DecideScope.release`)
  * once it commits, so another brand may take it then.
  *
+ * Its own delete and restore are its only ones: a built-in `DeleteAggregate` would keep the name reserved for good, and
+ * a built-in `RestoreAggregate` would bring the brand back without its name.
+ *
  * Like a product, a brand belongs to its tenant (`Ownership.TENANT`): every shopper reads it.
  */
-@AggregateRoot(ownership = Ownership.TENANT)
+@AggregateRoot(ownership = Ownership.TENANT, lifecycle = [TransferSpace::class])
 @Description("A brand of the catalog's products")
 class Brand(private val state: BrandState) {
     suspend fun onCommand(command: CreateBrand, scope: DecideScope): BrandCreated {
@@ -65,6 +74,21 @@ class Brand(private val state: BrandState) {
         return BrandRenamed(command.name.trim())
     }
     // endregion
+
+    /** Deletes the brand and gives its name up. */
+    @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
+    fun onCommand(command: RemoveBrand, scope: DecideScope): AggregateDeleted {
+        scope.release(CatalogNames.BRAND_NAMES, CatalogNames.key(state.name))
+        return AggregateDeleted()
+    }
+
+    /** Restores the brand with its name, or rejects the command when another brand holds it by now. */
+    @OnCommand(onDeleted = true)
+    @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
+    suspend fun onCommand(command: RestoreBrand, scope: DecideScope): AggregateRestored {
+        take(state.name, scope)
+        return AggregateRestored()
+    }
 
     // region take
     /** Takes [name] for this brand, or rejects the command when another brand holds it. */

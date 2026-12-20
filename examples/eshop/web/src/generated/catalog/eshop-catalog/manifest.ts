@@ -13,9 +13,9 @@ export const EshopCatalogManifest: RoutingManifest = {
           name: 'brand',
           commands: [
             { name: 'CreateBrand', routes: [{ method: 'POST', path: '/eshop-catalog/brand/{id}/create-brand' }, { method: 'POST', path: '/eshop-catalog/brand/create-brand' }] },
+            { name: 'RemoveBrand', routes: [{ method: 'POST', path: '/eshop-catalog/brand/{id}/remove-brand' }] },
             { name: 'RenameBrand', routes: [{ method: 'POST', path: '/eshop-catalog/brand/{id}/rename-brand' }] },
-            { name: 'wow.lifecycle.DeleteAggregate', routes: [{ method: 'DELETE', path: '/eshop-catalog/brand/{id}' }] },
-            { name: 'wow.lifecycle.RestoreAggregate', routes: [{ method: 'POST', path: '/eshop-catalog/brand/{id}/wow.lifecycle.restore-aggregate' }] },
+            { name: 'RestoreBrand', routes: [{ method: 'POST', path: '/eshop-catalog/brand/{id}/restore-brand' }] },
             { name: 'wow.lifecycle.TransferSpace', routes: [{ method: 'POST', path: '/eshop-catalog/brand/{id}/wow.lifecycle.transfer-space' }] },
             { name: 'wow.snapshot.RebuildSnapshot', routes: [{ method: 'POST', path: '/eshop-catalog/brand/wow.snapshot.rebuild-snapshot' }] },
           ],
@@ -24,9 +24,9 @@ export const EshopCatalogManifest: RoutingManifest = {
           name: 'category',
           commands: [
             { name: 'CreateCategory', routes: [{ method: 'POST', path: '/eshop-catalog/category/{id}/create-category' }, { method: 'POST', path: '/eshop-catalog/category/create-category' }] },
+            { name: 'RemoveCategory', routes: [{ method: 'POST', path: '/eshop-catalog/category/{id}/remove-category' }] },
             { name: 'RenameCategory', routes: [{ method: 'POST', path: '/eshop-catalog/category/{id}/rename-category' }] },
-            { name: 'wow.lifecycle.DeleteAggregate', routes: [{ method: 'DELETE', path: '/eshop-catalog/category/{id}' }] },
-            { name: 'wow.lifecycle.RestoreAggregate', routes: [{ method: 'POST', path: '/eshop-catalog/category/{id}/wow.lifecycle.restore-aggregate' }] },
+            { name: 'RestoreCategory', routes: [{ method: 'POST', path: '/eshop-catalog/category/{id}/restore-category' }] },
             { name: 'wow.lifecycle.TransferSpace', routes: [{ method: 'POST', path: '/eshop-catalog/category/{id}/wow.lifecycle.transfer-space' }] },
             { name: 'wow.snapshot.RebuildSnapshot', routes: [{ method: 'POST', path: '/eshop-catalog/category/wow.snapshot.rebuild-snapshot' }] },
           ],

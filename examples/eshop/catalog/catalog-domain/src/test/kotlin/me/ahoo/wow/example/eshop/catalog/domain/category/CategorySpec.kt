@@ -14,10 +14,13 @@
 package me.ahoo.wow.example.eshop.catalog.domain.category
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.lifecycle.AggregateRestored
 import me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated
 import me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed
 import me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory
+import me.ahoo.wow.example.eshop.catalog.api.category.RemoveCategory
 import me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory
+import me.ahoo.wow.example.eshop.catalog.api.category.RestoreCategory
 import me.ahoo.wow.example.eshop.catalog.domain.CatalogNames
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -47,5 +50,22 @@ class CategorySpec {
             whenCommand(RenameCategory("Plates")) { expectEvents(CategoryRenamed("Plates")) }
             holds(CatalogNames.CATEGORY_NAMES, "plates").assert().isTrue()
             holds(CatalogNames.CATEGORY_NAMES, "cups").assert().isFalse()
+        }
+
+    @Test
+    fun `a removed category should give its name up, and take it back when it is restored while the name is free`() =
+        aggregateSpec(model, id = "mugs") {
+            givenCommands(CreateCategory("Mugs"))
+            whenCommand(RestoreCategory) { expectUnchanged() }
+            whenCommand(RemoveCategory) { expectDeleted() }
+            holds(CatalogNames.CATEGORY_NAMES, "mugs").assert().isFalse()
+            fork("the name is free") {
+                whenCommand(RestoreCategory) { expectEvents(AggregateRestored()) }
+                holds(CatalogNames.CATEGORY_NAMES, "mugs").assert().isTrue()
+            }
+            fork("another category took the name") {
+                givenReservation(CatalogNames.CATEGORY_NAMES, "mugs")
+                whenCommand(RestoreCategory) { expectRejected(Category.Rejections.NAME_TAKEN) }
+            }
         }
 }
