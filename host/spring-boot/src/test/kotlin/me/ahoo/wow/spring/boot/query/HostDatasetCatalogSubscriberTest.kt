@@ -253,6 +253,8 @@ class HostDatasetCatalogSubscriberTest {
             client = fakeClient,
         )
         fileFirst.sync().assert().isEqualTo(0)
+        // A standing skip, seen again at the next sync.
+        fileFirst.sync().assert().isEqualTo(0)
         fileFirstDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
 
         // CATALOG_FIRST: catalog dataset replaces file dataset.
@@ -273,6 +275,7 @@ class HostDatasetCatalogSubscriberTest {
             client = fakeClient,
         )
         // The refusal is the sync's outcome: listed, not thrown.
+        reject.sync().assert().isEqualTo(0)
         reject.sync().assert().isEqualTo(0)
         reject.synced.assert().isTrue()
         rejectDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
@@ -404,7 +407,7 @@ class HostDatasetCatalogSubscriberTest {
         val feed = CatalogDatasetPublications.Feed(
             channel = "stable",
             cursor = 10L,
-            datasets = listOf(simpleDescriptor("orders"), simpleDescriptor("items")),
+            datasets = listOf(simpleDescriptor("orders"), simpleDescriptor("items"), simpleDescriptor("lines")),
         )
         val datasets = QueryDatasets()
         // As the engine refuses a dataset of an aggregate this node does not host.
@@ -414,6 +417,9 @@ class HostDatasetCatalogSubscriberTest {
                     check(
                         change.dataset.name != AggregateType("shop", "orders")
                     ) { "shop.orders is no aggregate of this node." }
+                    require(
+                        change.dataset.name != AggregateType("shop", "lines")
+                    ) { "shop.lines takes an aggregate's name." }
                 }
 
                 override fun apply(change: me.ahoo.wow.query.dataset.QueryDatasetChange) = Unit
@@ -430,6 +436,11 @@ class HostDatasetCatalogSubscriberTest {
         datasets[AggregateType("shop", "items")].assert().isNotNull()
         datasets[AggregateType("shop", "orders")].assert().isNull()
         subscriber.refused[AggregateType("shop", "orders")].assert().contains("shop.orders is no aggregate")
+        subscriber.refused[AggregateType("shop", "lines")].assert().contains("takes an aggregate's name")
+        // Standing refusals at the next sync: still listed, nothing else changes.
+        subscriber.sync()
+        subscriber.refused.keys.assert()
+            .containsExactlyInAnyOrder(AggregateType("shop", "orders"), AggregateType("shop", "lines"))
     }
 
     @Test
