@@ -27,7 +27,7 @@ import {
  * percent style is what scales it.
  */
 export function formatValue(
-  value: number,
+  value: number | `${number}`,
   format: ValueFormat | undefined,
   locale: string | undefined,
 ): string {
