@@ -38,8 +38,19 @@ const ITEMS = [
 function basket(
   checkoutAnswer: Parameters<typeof fakeServices>[0][number][2],
   items = ITEMS,
+  order?: { status: string; cancelReason?: string },
 ) {
   return fakeServices([
+    // The order's state, read once a checkout's stream is over short of the paid order.
+    ...(order
+      ? [
+          [
+            "GET",
+            /^\/eshop-ordering\/order\/[^/]+\/state$/,
+            () => ({ json: stateView("eshop-ordering", "order", ORDER, order, "alice") }),
+          ] as Parameters<typeof fakeServices>[0][number],
+        ]
+      : []),
     [
       "GET",
       /^\/eshop-basket\/basket\/state$/,
@@ -265,7 +276,7 @@ describe("the basket", () => {
       chainEnded: true,
       pending: [CHECKOUT_TO_PAID[14].hop],
     };
-    const { transport } = basket(() => ({ events }));
+    const { transport } = basket(() => ({ events }), ITEMS, { status: "CANCELLED" });
     renderShop("/basket", ALICE, transport);
     await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
     expect(
@@ -310,12 +321,84 @@ describe("the basket", () => {
       status: CommandResultStatus.REJECTED,
       error: { code: "eshop-inventory.stock.insufficient", message: "Short" },
     });
-    const { transport } = basket(() => ({ events: [...hops(6), rejected] }));
+    const { transport } = basket(() => ({ events: [...hops(6), rejected] }), ITEMS, {
+      status: "CANCELLED",
+    });
     renderShop("/basket", ALICE, transport);
     await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
     expect(await screen.findByText("eshop-inventory.stock.insufficient")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(`Order ${ORDER} was cancelled.`);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      `Order ${ORDER} was cancelled.`,
+    );
     expect(screen.getAllByTestId("checkout-hop")[6].dataset.state).toBe("failed");
+  });
+
+  it("says a wait that ran out of time as still in progress, not cancelled (#9974)", async () => {
+    const timeout = result({
+      context: "eshop-payment",
+      aggregate: "payment",
+      hop: CHECKOUT_TO_PAID[11].hop,
+      status: CommandResultStatus.FAILED,
+      error: { code: "wow.wait.timeout", message: "The wait ran out of time" },
+    });
+    // The gateway answers after the wait: the order is still awaiting its payment.
+    const { transport } = basket(() => ({ events: [...hops(11), timeout] }), ITEMS, {
+      status: "STOCK_CONFIRMED",
+    });
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    expect(await screen.findByText(/is still in progress/)).toHaveTextContent(
+      `Order ${ORDER} is still in progress`,
+    );
+    expect(screen.queryByText(/cancelled|declined/)).not.toBeInTheDocument();
+  });
+
+  it("says what the order's state says after a failed hop, not cancelled (#9974)", async () => {
+    const failed = result({
+      context: "eshop-inventory",
+      aggregate: "stock",
+      hop: CHECKOUT_TO_PAID[6].hop,
+      status: CommandResultStatus.FAILED,
+      error: { code: "eshop-inventory.unavailable", message: "Down" },
+    });
+    const { transport } = basket(() => ({ events: [...hops(6), failed] }), ITEMS, {
+      status: "AWAITING_VALIDATION",
+    });
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    expect(await screen.findByText(/awaiting its stock/)).toHaveTextContent(
+      `Order ${ORDER} is awaiting its stock.`,
+    );
+    expect(screen.queryByText(/cancelled/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the hops reached when the stream is lost, and checks out again as the same request (#9974)", async () => {
+    // Three hops, the order's among them, and no `end`: the outcome is unknown.
+    const lost = hops(3)
+      .map(
+        (event, index) =>
+          `id:${index}\nevent:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`,
+      )
+      .join("");
+    let sent = 0;
+    const { transport, received } = basket(() =>
+      sent++ === 0 ? { stream: lost } : { events: hops(15) },
+    );
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    const again = await screen.findByRole("button", {
+      name: "Check out again as the same request",
+    });
+    expect(screen.getByText("wow.command.unknown")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: ORDER })).toBeInTheDocument();
+    expect(screen.getByText(/3 of 15 hops/)).toBeInTheDocument();
+    await userEvent.click(again);
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const checkouts = received.filter((r) => r.path.endsWith("checkout-basket"));
+    expect(checkouts).toHaveLength(2);
+    expect(checkouts[1].headers["wow-request-id"]).toBe(
+      checkouts[0].headers["wow-request-id"],
+    );
   });
 
   it("shows the problem of a checkout refused at admission", async () => {

@@ -36,6 +36,7 @@ import {
   hopText,
   isPaid,
   resultsByStep,
+  timedOut,
   type CheckoutProgress,
 } from "@/shop/checkout";
 import { ProblemAlert } from "@/shop/problems";
@@ -96,9 +97,25 @@ function functionsOf(results: readonly CommandResult[]): string[] {
   );
 }
 
-/** What the checkout came to, in a buyer's words. */
+/** An order's status in a buyer's words. */
+const STATUS_WORDS: Record<string, string> = {
+  SUBMITTED: "submitted",
+  AWAITING_VALIDATION: "awaiting its stock",
+  STOCK_CONFIRMED: "awaiting its payment",
+  PAID: "paid",
+  SHIPPED: "shipped",
+  CANCELLED: "cancelled",
+};
+
+/**
+ * What the checkout came to, in a buyer's words. The stream says how far the
+ * chain got, not what became of the order: a wait that timed out leaves the
+ * chain going on, and a hop that failed leaves the order where it was. So
+ * "cancelled" and "declined" are said only from the order's state, read once
+ * the stream is over.
+ */
 function Outcome({ progress }: { progress: CheckoutProgress }) {
-  const { orderId, ended, failure } = progress;
+  const { orderId, ended, order: state } = progress;
   if (!orderId) return null;
   const order = (
     <Link to={`/orders/${encodeURIComponent(orderId)}`}>{orderId}</Link>
@@ -110,25 +127,36 @@ function Outcome({ progress }: { progress: CheckoutProgress }) {
       </p>
     );
   }
-  if (ended) {
+  if (state?.status === "CANCELLED") {
     return (
       <div className="flex flex-col gap-1" role="status">
         <p className="text-sm">
-          The payment was declined, and order {order} was cancelled.
+          {ended ? "The payment was declined, and order" : "Order"} {order}{" "}
+          was cancelled{state.cancelReason ? `: ${state.cancelReason}` : ""}.
         </p>
-        <p className="text-xs break-words text-muted-foreground">
-          The chain ended at {hopText(ended.hop)} without paying the order:{" "}
-          {ended.function.name} sent no further command (a declined payment
-          cancels the order), so{" "}
-          {(ended.pending ?? []).map(hopText).join(" > ")} will not come.
-        </p>
+        {ended && (
+          <p className="text-xs break-words text-muted-foreground">
+            The chain ended at {hopText(ended.hop)} without paying the order:{" "}
+            {ended.function.name} sent no further command (a declined payment
+            cancels the order), so{" "}
+            {(ended.pending ?? []).map(hopText).join(" > ")} will not come.
+          </p>
+        )}
       </div>
     );
   }
-  if (failure) {
+  if (timedOut(progress)) {
     return (
       <p className="text-sm" role="status">
-        Order {order} was cancelled.
+        Order {order} is still in progress: the wait ran out of time, and its
+        chain goes on. Its page shows where it is.
+      </p>
+    );
+  }
+  if (state) {
+    return (
+      <p className="text-sm" role="status">
+        Order {order} is {STATUS_WORDS[state.status] ?? state.status}.
       </p>
     );
   }
