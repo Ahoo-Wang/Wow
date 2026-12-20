@@ -49,11 +49,11 @@ class FakeCatalog(override val connection: String = CONNECTION) : WarehouseCatal
 
     override suspend fun table(database: String, table: String): WarehouseTable? = tables["$database.$table"]
 
-    /** The tables that spread another, by the name of the one they spread. */
-    val spread = mutableMapOf<String, List<String>>()
+    /** The other tables that have a table's rows, by its name. */
+    val sameRows = mutableMapOf<String, List<String>>()
 
-    override suspend fun spreadBy(database: String, table: String): List<WarehouseTableName> =
-        spread[table].orEmpty().map { WarehouseTableName(database, it) }
+    override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
+        sameRows[table].orEmpty().map { WarehouseTableName(database, it) }
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> = rows.filter {
         it.database == database && (it.table == table || it.tableUuid == tables["$database.$table"]?.uuid)

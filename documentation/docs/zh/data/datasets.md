@@ -18,7 +18,7 @@ description: 在分析目录中基于数仓的表定义数据集，审核它的�
 
 对分析人员的源来说，一行若说明表中的行由访问策略决定，则无论由谁写入都会被遵守，因为它只要求更多的保护。分析人员不能起草这样的表；分析人员的源若其表后来有了这样的一行，就既不能标记为已审核，也不能批准，任何数据集都不读取它：原本读取它的数据集转为需要修订，其查询以 409 `wow.query.dataset-unavailable` 回答。每个写入者以最后一行为准；没有说明是否由策略决定的行按有策略处理，除非同一写入者另有说明了的行。重新创建的表，或没有任何行的 `wow_catalog`，都不会终止拒绝。
 
-用 `SELECT database, table, writer, access FROM <database>.wow_catalog FINAL WHERE access != 'default'` 找出涉及的表。然后，或者由拥有该聚合的服务提供这个数据集（[从服务发布数据集](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），或者让分析目录依据受信任写入者的、与表相符的行把这张表采纳为 Wow 源，再修订数据集。如果这一行已经过时，例如来自不再使用的账户，或这张表已不再是 Wow 表，就删除它，并由审批人再次把源标记为已审核。源在分析目录的监视器下一次查看时被拒绝；设置 `wow.analytics.catalog.watch.enabled: false` 时，已有的源只在审核或批准时被拒绝。一行既按名字、也按表的 uuid 属于它的表，因此后来改名的表也能找到。`Distributed` 表的本地表按 `Distributed` 表的行来约束：只要那张表由受信任的行描述，或有任何一行说明它的行由策略决定，分析人员就不能起草它的本地表。建在这种表上的视图没有自己的行，需要审核者自己留意。
+用 `SELECT database, table, writer, access FROM <database>.wow_catalog FINAL WHERE access != 'default'` 找出涉及的表。然后，或者由拥有该聚合的服务提供这个数据集（[从服务发布数据集](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），或者让分析目录依据受信任写入者的、与表相符的行把这张表采纳为 Wow 源，再修订数据集。如果这一行已经过时，例如来自不再使用的账户，或这张表已不再是 Wow 表，就删除它，并由审批人再次把源标记为已审核。源在分析目录的监视器下一次查看时被拒绝；设置 `wow.analytics.catalog.watch.enabled: false` 时，已有的源只在审核或批准时被拒绝。一行既按名字、也按表的 uuid 属于它的表，因此后来改名的表也能找到，条件是仍在同一个数据库中，并且还没有使用旧名字的新表写入一行来取代它。在分析目录读取的数据库中，由 `Distributed` 定义相互关联的表持有相同的行：只要其中一张表由受信任的行描述，或有任何一行说明它的行由策略决定，分析人员就不能起草其他几张。其他能给出这些行的表没有任何说明，例如视图，`Merge`、`Buffer` 或 `Dictionary` 表，物化视图的 `TO` 表，或者改名后留存的表，需要审核者自己留意。
 
 Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降低了它时，要由审批人接受这个改变（`ApproveSensitivityChange`），数据集才会看到它。
 

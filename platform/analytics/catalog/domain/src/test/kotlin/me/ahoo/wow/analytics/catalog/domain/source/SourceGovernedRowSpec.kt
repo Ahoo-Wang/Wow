@@ -206,14 +206,14 @@ class SourceGovernedRowSpec {
     }
 
     @Test
-    fun `one node's part of a table should be no analyst's while a row of the whole says so`() = spec(ORDERS_ID) {
-        catalog.spread[ORDERS] = listOf(STATE)
+    fun `a table with the rows of another should be no analyst's while a row of that one says so`() = spec(ORDERS_ID) {
+        catalog.sameRows[ORDERS] = listOf(STATE)
         val draft = DraftSource(FakeCatalog.DATABASE, ORDERS)
         for (row in listOf(stateRow(), stateRow(writer = "intruder", access = "policy"))) {
             catalog.rows.clear()
             catalog.rows += row
             whenCommand(draft) {
-                expectRejected(SourceRejections.WOW_SOURCE) { message.assert().contains("one node's part of") }
+                expectRejected(SourceRejections.WOW_SOURCE) { message.assert().contains("has the same rows") }
             }
         }
         // An untrusted row that says the default rule reads the rows claims nothing.
@@ -228,7 +228,27 @@ class SourceGovernedRowSpec {
         }
         catalog.rows.clear()
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
+        // A row of the table itself says nothing of what the other one's said.
+        catalog.rows += stateRow(writer = "intruder", table = ORDERS_TABLE)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
         whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        // The other one's writer says otherwise: the refusal ends.
+        catalog.rows += stateRow(writer = "other")
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectEvents(WowEnrichmentRefused(emptyList())) }
+    }
+
+    @Test
+    fun `a review and an approval should look at the table that has the name now`() = spec(ORDERS_ID) {
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        // The service's table took the name since, and nothing synced it.
+        catalog.put(ORDERS_TABLE.copy(uuid = STATE_TABLE.uuid))
+        catalog.rows += stateRow(access = "policy")
+        whenCommand(MarkSourceReviewed) {
+            expectRejected(SourceRejections.WOW_SOURCE) {
+                message.assert().contains("shop__order__state, which is analytics.orders now")
+            }
+        }
     }
 
     private companion object {

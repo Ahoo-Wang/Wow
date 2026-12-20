@@ -101,7 +101,7 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `a table's rows should be found by its uuid, and what a Distributed table spreads by its definition`(): Unit =
+    fun `a table's rows should be found by its uuid, and which tables have the same rows by their definitions`(): Unit =
         runBlocking {
             val db = "spread"
             execute("CREATE DATABASE $db")
@@ -109,8 +109,14 @@ class ClickHouseCatalogIntegrationTest {
             execute("CREATE TABLE $db.wow_catalog AS $DATABASE.wow_catalog")
             execute("CREATE TABLE $db.part (id String) ENGINE = MergeTree ORDER BY id")
             execute("CREATE TABLE $db.whole AS $db.part ENGINE = Distributed('default', '$db', 'part')")
-            spread.spreadBy(db, "part").assert().containsExactly(WarehouseTableName(db, "whole"))
-            spread.spreadBy(db, "whole").assert().isEmpty()
+            execute("CREATE TABLE $db.second AS $db.part ENGINE = Distributed('default', '$db', 'part')")
+            execute("CREATE TABLE $db.over AS $db.part ENGINE = Distributed('default', '$db', 'second')")
+            execute("CREATE TABLE $db.alone (id String) ENGINE = MergeTree ORDER BY id")
+            suspend fun sameRows(table: String) = spread.sameRows(db, table).map { it.table }
+            spread.sameRows(db, "part").assert().contains(WarehouseTableName(db, "whole"))
+            sameRows("part").assert().containsExactlyInAnyOrder("whole", "second", "over")
+            sameRows("over").assert().containsExactlyInAnyOrder("second", "part", "whole")
+            sameRows("alone").assert().isEmpty()
 
             suspend fun append(table: String, access: String) {
                 val uuid = checkNotNull(spread.table(db, table)).uuid
@@ -121,7 +127,7 @@ class ClickHouseCatalogIntegrationTest {
             }
             append("whole", "default")
             val before = spread.catalogChanges(db)
-            before.keys.assert().containsExactlyInAnyOrder("whole", "part")
+            before.keys.assert().containsExactlyInAnyOrder("whole", "part", "second", "over")
             append("whole", "policy")
             spread.catalogChanges(db).getValue("part").assert().isNotEqualTo(before.getValue("part"))
 

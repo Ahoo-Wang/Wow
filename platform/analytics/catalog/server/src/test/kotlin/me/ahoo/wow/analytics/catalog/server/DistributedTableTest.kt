@@ -26,6 +26,7 @@ class DistributedTableTest {
             "Distributed('c', `default`, `orders_local`)" to WarehouseTableName("default", "orders_local"),
             "Distributed(c, default, orders_local, rand())" to WarehouseTableName("default", "orders_local"),
             "Distributed('c', currentDatabase(), 'orders_local')" to WarehouseTableName("shop", "orders_local"),
+            "Distributed('c', '', 'orders_local')" to WarehouseTableName("shop", "orders_local"),
             "Distributed('a, b', 'it\\'s', 'x\\\\y')" to WarehouseTableName("it's", "x\\y"),
             "MergeTree ORDER BY tuple()" to null,
             "Distributed('c', concat('a', 'b'), 'orders_local')" to null,

@@ -88,6 +88,9 @@ class ClickHouseWarehouseCatalog(
     private val observedChanges = ConcurrentHashMap<String, Map<String, String>>()
     private val observedMaxWrittenAt = ConcurrentHashMap<String, String>()
 
+    /** The `Distributed` tables whose definition names no table this reads, each warned of once. */
+    private val unreadDefinitions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     init {
         require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
     }
@@ -164,10 +167,27 @@ class ClickHouseWarehouseCatalog(
         }
     }
 
-    override suspend fun spreadBy(database: String, table: String): List<WarehouseTableName> =
-        spreads().filter { it.local == WarehouseTableName(database, table) }.map { it.whole }
+    override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
+        sameRows(WarehouseTableName(database, table), spreads())
 
-    /** A `Distributed` table of [databases], and the table of this server it reads. */
+    /** The tables [spreads] links to [table], over it or under it, through any number of them; not itself. */
+    private fun sameRows(table: WarehouseTableName, spreads: List<Spread>): List<WarehouseTableName> {
+        val found = linkedSetOf(table)
+        val next = ArrayDeque(listOf(table))
+        while (next.isNotEmpty()) {
+            val at = next.removeFirst()
+            spreads.forEach { (whole, local) ->
+                val other = if (whole == at) local else whole.takeIf { local == at }
+                if (other != null && found.add(other)) next += other
+            }
+        }
+        return found.filter { it != table && it.database in databases }
+    }
+
+    /**
+     * A `Distributed` table of [databases], and the table of this server it reads. Of which cluster's nodes is not asked:
+     * one over another cluster's table of the same name counts as over this server's, the side that protects more.
+     */
     private data class Spread(val whole: WarehouseTableName, val local: WarehouseTableName)
 
     private suspend fun spreads(): List<Spread> = rows(
@@ -176,7 +196,14 @@ class ClickHouseWarehouseCatalog(
         mapOf("databases" to databases),
     ).mapNotNull { row ->
         val whole = WarehouseTableName(row.text("database"), row.text("name"))
-        DistributedTable.localOf(whole.database, row.text("engine_full"))?.let { Spread(whole, it) }
+        val local = DistributedTable.localOf(whole.database, row.text("engine_full"))
+        if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
+            logger.warn {
+                "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a wow_catalog row says " +
+                    "of either holds for that one alone. Its reviewer has to look."
+            }
+        }
+        local?.let { Spread(whole, it) }
     }
 
     private suspend fun queryCatalogRows(
@@ -236,11 +263,14 @@ class ClickHouseWarehouseCatalog(
             val listing = read.associate { row ->
                 row.text("table") to listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
             }
-            // What changes of a Distributed table's rows changes what is said of its local table.
-            val spread = spreads().filter { it.whole.database == database && it.local.database == database }
-                .filter { it.whole.table in listing }
-                .groupBy({ it.local.table }, { "${it.whole.table}=${listing.getValue(it.whole.table)}" })
-            listing + spread.mapValues { (local, wholes) -> (listOfNotNull(listing[local]) + wholes).joinToString("|") }
+            // What changes of the rows of a table changes what is said of each one that has the same rows.
+            val spreads = spreads()
+            val linked = spreads.flatMap { listOf(it.whole, it.local) }.filter { it.database == database }.distinct()
+            val said = linked.associate { table ->
+                table.table to sameRows(table, spreads).filter { it.database == database && it.table in listing }
+                    .map { "${it.table}=${listing.getValue(it.table)}" }.sorted()
+            }.filterValues { it.isNotEmpty() }
+            listing + said.mapValues { (table, others) -> (listOfNotNull(listing[table]) + others).joinToString("|") }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (

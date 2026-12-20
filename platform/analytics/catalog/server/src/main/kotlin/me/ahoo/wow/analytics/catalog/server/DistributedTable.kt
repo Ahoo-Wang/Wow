@@ -23,11 +23,14 @@ internal object DistributedTable {
         Regex("""^Distributed\(\s*(?:$NAME)\s*,\s*($NAME|currentDatabase\(\))\s*,\s*($NAME)\s*[,)]""")
     private const val CURRENT_DATABASE = "currentDatabase()"
 
-    /** The table a `Distributed` one of [database], defined as [engineFull], reads on each node; null when it says none. */
+    /**
+     * The table a `Distributed` one of [database], defined as [engineFull], reads on each node; null when it says none.
+     * An empty database is each node's default one, taken as [database].
+     */
     fun localOf(database: String, engineFull: String): WarehouseTableName? {
         val (localDatabase, table) = DEFINITION.find(engineFull.trim())?.destructured ?: return null
         return WarehouseTableName(
-            if (localDatabase == CURRENT_DATABASE) database else unquoted(localDatabase),
+            if (localDatabase == CURRENT_DATABASE) database else unquoted(localDatabase).ifEmpty { database },
             unquoted(table),
         )
     }

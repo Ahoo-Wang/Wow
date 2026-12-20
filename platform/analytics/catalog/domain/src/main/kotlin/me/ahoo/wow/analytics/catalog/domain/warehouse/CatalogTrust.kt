@@ -103,8 +103,9 @@ object CatalogTrust {
             .filter { it.access != DEFAULT_ACCESS }
             .map { row ->
                 val says = if (row.access.isEmpty()) "does not say whether" else "says"
+                val renamed = if (row.table == table) "" else ", which is $database.$table now"
                 "The wow_catalog row of ${row.writer} $says the access policy of ${row.context}.${row.aggregate} " +
-                    "decides the rows of $database.$table."
+                    "decides the rows of ${row.database}.${row.table}$renamed."
             }.sorted()
 
     /**

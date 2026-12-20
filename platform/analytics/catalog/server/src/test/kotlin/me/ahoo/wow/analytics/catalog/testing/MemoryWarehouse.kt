@@ -54,7 +54,7 @@ class MemoryWarehouse(override val connection: String = "warehouse") : Warehouse
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
         rows.filter { it.database == database && it.table == table }
 
-    override suspend fun spreadBy(database: String, table: String): List<WarehouseTableName> = emptyList()
+    override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> = emptyList()
 
     override suspend fun catalogChanges(database: String): Map<String, String> =
         rows.filter { it.database == database }.groupBy { it.table }.mapValues { (_, it) -> it.maxOf { row -> row.writtenAt } }

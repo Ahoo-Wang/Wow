@@ -55,14 +55,16 @@ interface WarehouseCatalog {
     suspend fun catalogRows(database: String, table: String): List<CatalogRow>
 
     /**
-     * The tables of [databases] that read [database]'s [table] as one node's part of their own rows (ClickHouse's
-     * `Distributed` over its local table): what is said of their rows is said of this table's.
+     * The other tables of [databases] that hold or read the rows of [database]'s [table]: those a `Distributed`
+     * definition of ClickHouse links to it, over it or under it, directly or through another. What is said of their rows
+     * is said of this table's.
      */
-    suspend fun spreadBy(database: String, table: String): List<WarehouseTableName>
+    suspend fun sameRows(database: String, table: String): List<WarehouseTableName>
 
     /**
      * What tells a change of the `wow_catalog` rows of each table of [database], by its name: opaque text, another one
-     * once any row of any writer is written, replaced or deleted.
+     * once any row of any writer that names it, or a table of the database that has the same rows ([sameRows]), is
+     * written, replaced or deleted.
      */
     suspend fun catalogChanges(database: String): Map<String, String>
 
@@ -76,7 +78,7 @@ interface WarehouseCatalog {
             override suspend fun tables(database: String): List<WarehouseTableInfo> = emptyList()
             override suspend fun table(database: String, table: String): WarehouseTable? = null
             override suspend fun catalogRows(database: String, table: String): List<CatalogRow> = emptyList()
-            override suspend fun spreadBy(database: String, table: String): List<WarehouseTableName> = emptyList()
+            override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> = emptyList()
             override suspend fun catalogChanges(database: String): Map<String, String> = emptyMap()
         }
     }
