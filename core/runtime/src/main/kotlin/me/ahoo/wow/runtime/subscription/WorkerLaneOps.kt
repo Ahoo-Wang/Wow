@@ -59,6 +59,7 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
         worker.hops.signal(entry, handled, skipped && parked)
         return item.slot.sequence.takeIf { !skipped && handled.getOrNull()?.unrecorded == true }
     }
+
     /** Called under `worker`'s monitor immediately after [AggregateLanes] pops [item] from [lane]. */
     fun onPopLocked(lane: Lane<LaneItem>, item: LaneItem) {
         if (item !is LaneItem.Live) return
