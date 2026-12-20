@@ -41,6 +41,15 @@ export const MANIFEST_VERSION = 1;
  * One store per run: {@link open} reads the manifest, {@link claim} hands
  * out the files the run writes, {@link commit} writes them, removes the stale
  * ones and writes the new manifest.
+ *
+ * Before it changes anything, a commit records what it is about to write: the
+ * manifest gains `pending`, each path the run writes with the hash it will
+ * write, beside the last run's `files`. A run that stops part way (Ctrl-C, a
+ * file that cannot be written) leaves that record, so the next run takes
+ * every file the stopped run wrote whole as the generator's: it rewrites it,
+ * or removes it when it is still as written, and `--check` reports it. A file
+ * whose write was cut short holds none of the recorded hashes, so a run that
+ * no longer generates it keeps it as edited by hand.
  */
 export class OutputStore {
   /** The files this run writes, by absolute path. */
@@ -54,8 +63,15 @@ export class OutputStore {
     private readonly outputPath: string,
     /** The output directory, absolute. */
     private readonly outputDir: string,
-    /** The files of the last run, with the hash each was written with. */
-    private readonly previous: ReadonlyMap<string, string>,
+    /**
+     * The files of the last run, and of any stopped run it records as
+     * pending, with each hash a file there may have been written with.
+     */
+    private readonly previous: ReadonlyMap<string, readonly string[]>,
+    /** The manifest's `files`, the last complete run's, by absolute path. */
+    private readonly recorded: ReadonlyMap<string, string>,
+    /** The manifest's `pending`, what stopped runs may have written, by absolute path. */
+    private readonly pending: ReadonlyMap<string, readonly string[]>,
   ) {}
 
   /**
@@ -69,7 +85,7 @@ export class OutputStore {
    * files, written or only drafted, leave the project too
    * @throws GeneratorError (`output`) when the manifest cannot be parsed, was
    * written by a newer generator, is not one, or names a file outside the
-   * output directory
+   * output directory, in `files` or in `pending`
    */
   static open(
     project: Project,
@@ -80,27 +96,43 @@ export class OutputStore {
     const outputPath = outputDir;
     outputDir = resolve(fs.getCurrentDirectory(), outputDir);
     const manifestPath = join(outputDir, GENERATION_MANIFEST);
-    const previous = new Map<string, string>();
+    const previous = new Map<string, string[]>();
+    const recorded = new Map<string, string>();
+    const pending = new Map<string, string[]>();
     if (fs.fileExistsSync(manifestPath)) {
       const manifest = readManifest(
         manifestPath,
         fs.readFileSync(manifestPath),
       );
-      for (const [path, hash] of Object.entries(manifest.files)) {
+      const entry = (path: string, hashes: unknown[]): string => {
         const fileName = resolve(outputDir, path);
         assertWithinOutputDir(outputDir, fileName);
         if (
           isAbsolute(path) ||
           !path.endsWith('.ts') ||
-          typeof hash !== 'string' ||
-          !/^[a-f0-9]{64}$/.test(hash)
+          hashes.length === 0 ||
+          hashes.some(hash => typeof hash !== 'string' || !isHash(hash))
         ) {
           throw new GeneratorError(
             'output',
             `Invalid generated file entry in ${manifestPath}: ${path}`,
           );
         }
-        previous.set(fileName, hash);
+        previous.set(fileName, [
+          ...(previous.get(fileName) ?? []),
+          ...(hashes as string[]),
+        ]);
+        return fileName;
+      };
+      for (const [path, hash] of Object.entries(manifest.files)) {
+        recorded.set(entry(path, [hash]), hash as string);
+      }
+      for (const [path, hashes] of Object.entries(manifest.pending ?? {})) {
+        const fileName = entry(path, Array.isArray(hashes) ? hashes : []);
+        pending.set(fileName, [
+          ...(pending.get(fileName) ?? []),
+          ...(hashes as string[]),
+        ]);
       }
     }
     // Looked up by the files the project holds, not by path: where the file
@@ -111,7 +143,14 @@ export class OutputStore {
     for (const file of project.getSourceFiles()) {
       if (leaving.has(file.getFilePath())) file.forget();
     }
-    return new OutputStore(project, outputPath, outputDir, previous);
+    return new OutputStore(
+      project,
+      outputPath,
+      outputDir,
+      previous,
+      recorded,
+      pending,
+    );
   }
 
   /** The files this run writes, by absolute path. */
@@ -148,8 +187,8 @@ export class OutputStore {
    * not export them; {@link commit} removes them. Nothing on disk changes.
    */
   forgetStale(): void {
-    for (const [path, hash] of this.previous) {
-      if (!this.written.has(path) && this.isUnchanged(path, hash)) {
+    for (const path of this.previous.keys()) {
+      if (!this.written.has(path) && this.isUnchanged(path)) {
         this.stale.add(path);
       }
     }
@@ -161,20 +200,27 @@ export class OutputStore {
   }
 
   /**
-   * Writes the files this run claimed, then removes the stale ones that are
-   * still as the last run wrote them, then writes the manifest and deletes a
-   * pre-Wow one. A stale file this run writes again under a name that
+   * Records the files this run is about to write in the manifest's `pending`,
+   * then writes them, then removes the stale ones that are still as the last
+   * run wrote them, then writes the manifest, which names this run's files
+   * and nothing pending. A stale file this run writes again under a name that
    * differs only in case is removed before the writing instead.
    *
    * @param signal - Stops the run after the files are written: nothing is
-   * removed and the manifest stays the last run's, so an interrupted run
-   * never records files it did not finish
+   * removed and the manifest keeps the last run's files with this run's as
+   * pending, so the next run takes the files it wrote whole as the
+   * generator's
    * @throws GeneratorError (`output`) when writing or removing a file fails;
    * the signal's reason when it was aborted
    */
   async commit(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     const fs = this.project.getFileSystem();
+    const manifestPath = join(this.outputDir, GENERATION_MANIFEST);
+    const intent = this.intentText();
+    if (intent !== undefined) {
+      await this.writeManifest(manifestPath, intent);
+    }
     // A stale file whose path differs from a written one only in case is the
     // same file where the file system ignores case (macOS, Windows): writing
     // first would keep the old name, and removing it after would remove the
@@ -184,7 +230,7 @@ export class OutputStore {
       if (
         !this.written.has(path) &&
         written.has(path.toLowerCase()) &&
-        this.isUnchanged(path, this.previous.get(path)!)
+        this.isUnchanged(path)
       ) {
         await attempt('delete', path, () => fs.delete(path));
         this.stale.delete(path);
@@ -201,25 +247,18 @@ export class OutputStore {
     });
     signal?.throwIfAborted();
     for (const path of this.stale) {
-      if (
-        !this.written.has(path) &&
-        this.isUnchanged(path, this.previous.get(path)!)
-      ) {
+      if (!this.written.has(path) && this.isUnchanged(path)) {
         await attempt('delete', path, () => fs.delete(path));
         await this.removeEmptied(dirname(path));
       }
     }
-    const manifestPath = join(this.outputDir, GENERATION_MANIFEST);
     const manifest = this.manifestText(
       files.map(file => [
         file.getFilePath(),
         fs.readFileSync(file.getFilePath()),
       ]),
     );
-    await attempt('write', manifestPath, async () => {
-      fs.mkdirSync(this.outputDir);
-      await fs.writeFile(manifestPath, manifest);
-    });
+    await this.writeManifest(manifestPath, manifest);
   }
 
   /**
@@ -253,9 +292,7 @@ export class OutputStore {
     ) {
       different.push(manifestPath);
     }
-    return different
-      .map(path => relative(this.outputDir, path).split(sep).join('/'))
-      .sort();
+    return different.map(path => this.relativePath(path)).sort();
   }
 
   /** The manifest recording [files], each by its absolute path and the text it holds, in that order. */
@@ -266,7 +303,7 @@ export class OutputStore {
           version: MANIFEST_VERSION,
           files: Object.fromEntries(
             files.map(([path, text]) => [
-              relative(this.outputDir, path).split(sep).join('/'),
+              this.relativePath(path),
               fileHash(text),
             ]),
           ),
@@ -275,6 +312,82 @@ export class OutputStore {
         2,
       ) + '\n'
     );
+  }
+
+  /**
+   * The manifest a commit writes before it changes anything: the last
+   * complete run's `files` as they are, and `pending`, every hash a file may
+   * hold once this run or a stopped run before it wrote it, besides the one
+   * `files` records. Undefined when nothing is pending, as when this run
+   * writes only what the last one recorded.
+   */
+  private intentText(): string | undefined {
+    const hashes = new Map<string, Set<string>>();
+    const add = (path: string, hash: string) => {
+      if (this.recorded.get(path) === hash) return;
+      const set = hashes.get(path) ?? new Set<string>();
+      hashes.set(path, set.add(hash));
+    };
+    for (const [path, known] of this.previous) {
+      for (const hash of known) add(path, hash);
+    }
+    for (const path of this.written) {
+      add(
+        path,
+        fileHash(this.project.getSourceFileOrThrow(path).getFullText()),
+      );
+    }
+    if (hashes.size === 0) return undefined;
+    const entries = (paths: Iterable<string>) =>
+      [...paths].sort().map(path => [this.relativePath(path), path] as const);
+    return (
+      JSON.stringify(
+        {
+          version: MANIFEST_VERSION,
+          files: Object.fromEntries(
+            entries(this.recorded.keys()).map(([relativePath, path]) => [
+              relativePath,
+              this.recorded.get(path),
+            ]),
+          ),
+          pending: Object.fromEntries(
+            entries(hashes.keys()).map(([relativePath, path]) => [
+              relativePath,
+              [...hashes.get(path)!].sort(),
+            ]),
+          ),
+        },
+        null,
+        2,
+      ) + '\n'
+    );
+  }
+
+  /**
+   * Writes the manifest whole or not at all: to a sibling file first, then
+   * moved over it, so a write that fails part way (a full disk) leaves the
+   * manifest as it was, not cut short, and the next run can read it. The
+   * sibling is removed when the write fails.
+   */
+  private async writeManifest(manifestPath: string, text: string) {
+    const fs = this.project.getFileSystem();
+    const partial = `${manifestPath}.partial`;
+    await attempt('write', manifestPath, async () => {
+      fs.mkdirSync(this.outputDir);
+      try {
+        await fs.writeFile(partial, text);
+        await fs.move(partial, manifestPath);
+      } catch (error) {
+        if (fs.fileExistsSync(partial))
+          await fs.delete(partial).catch(() => {});
+        throw error;
+      }
+    });
+  }
+
+  /** [path], absolute, relative to the output directory and written with `/`. */
+  private relativePath(path: string): string {
+    return relative(this.outputDir, path).split(sep).join('/');
   }
 
   /**
@@ -298,18 +411,27 @@ export class OutputStore {
   }
 
   /**
-   * Tells whether a file of the last run is still as it wrote it: present,
-   * inside the output directory once links are followed, and of the hash the
-   * manifest records.
+   * Tells whether a file of the last run, or of a stopped run it records as
+   * pending, is still as the generator wrote it: present, inside the output
+   * directory once links are followed, and of one of the hashes the manifest
+   * records for it. A byte order mark is not a change of a file a stopped
+   * run wrote, as the writing keeps one the file had and `pending` holds the
+   * hash of the text without it; to a file of `files`, recorded as written,
+   * it is an edit.
    */
-  private isUnchanged(path: string, hash: string): boolean {
+  private isUnchanged(path: string): boolean {
     const fs = this.project.getFileSystem();
     if (!fs.fileExistsSync(path)) return false;
     assertWithinOutputDir(
       fs.realpathSync(this.outputDir),
       fs.realpathSync(path),
     );
-    return fileHash(fs.readFileSync(path)) === hash;
+    const text = fs.readFileSync(path);
+    return (
+      (this.previous.get(path) ?? []).includes(fileHash(text)) ||
+      (text.startsWith('\uFEFF') &&
+        (this.pending.get(path) ?? []).includes(fileHash(text.slice(1))))
+    );
   }
 }
 
@@ -323,7 +445,7 @@ export class OutputStore {
 function readManifest(
   manifestPath: string,
   text: string,
-): { files: Record<string, unknown> } {
+): { files: Record<string, unknown>; pending?: Record<string, unknown> } {
   const remedy =
     'delete it; without it this run cannot remove the stale files of the last run';
   let manifest;
@@ -349,16 +471,25 @@ function readManifest(
   }
   if (
     version !== MANIFEST_VERSION ||
-    !manifest.files ||
-    typeof manifest.files !== 'object' ||
-    Array.isArray(manifest.files)
+    !isRecord(manifest.files) ||
+    (manifest.pending !== undefined && !isRecord(manifest.pending))
   ) {
     throw new GeneratorError(
       'output',
-      `Invalid generation manifest ${manifestPath}: expected "version": ${MANIFEST_VERSION} and a "files" object. Restore it from version control, or ${remedy}.`,
+      `Invalid generation manifest ${manifestPath}: expected "version": ${MANIFEST_VERSION}, a "files" object and, when present, a "pending" object. Restore it from version control, or ${remedy}.`,
     );
   }
   return manifest;
+}
+
+/** Tells whether `value` is a JSON object, not an array or null. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Tells whether `value` is a SHA-256 in lowercase hexadecimal. */
+function isHash(value: string): boolean {
+  return /^[a-f0-9]{64}$/.test(value);
 }
 
 /**

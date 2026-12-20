@@ -60,15 +60,7 @@ export function emitServiceRoutes(
     module,
     outputDir,
     files,
-    context.routes.flatMap(route =>
-      [
-        route.requestType,
-        route.responseType,
-        ...route.parameters.map(p => p.type),
-      ]
-        .filter((type): type is string => type !== undefined)
-        .flatMap(type => type.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []),
-    ),
+    context.routes.flatMap(route => route.references),
   );
   // Named as a command's method is (`export-orders` is `exportOrders`); a
   // route `routes` takes `routesRoute`, apart from the class's own members.

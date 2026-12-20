@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Project } from 'ts-morph';
 import { CodeGenerator, GeneratorError } from '../../src';
+import { CHECK_SEAM } from '../../src/pipeline/seams';
 import { createCodeGenerator } from '../support/generation';
 import type { OpenAPI } from '@ahoo-wang/fetcher-openapi';
 
@@ -403,12 +404,78 @@ it('waits for every file write before rejecting a failed save', async () => {
     expect(
       oldPaths.map(path => readFileSync(fixture.path(path), 'utf8')),
     ).toEqual(oldBytes);
-    expect(readFileSync(fixture.path('.wow-generator.json'), 'utf8')).toBe(
-      manifest,
+    // The last run's files stay recorded; the stopped run's are pending.
+    const record = JSON.parse(
+      readFileSync(fixture.path('.wow-generator.json'), 'utf8'),
     );
+    expect(record.files).toEqual(JSON.parse(manifest).files);
+    expect(Object.keys(record.pending)).toEqual([
+      'index.ts',
+      'next/index.ts',
+      'next/itemsApiClient.ts',
+      'next/types.ts',
+    ]);
   } finally {
     releaseDelayed();
     await Promise.allSettled([generation, finished]);
     write.mockRestore();
   }
+});
+
+it('removes what a failed run wrote when a later run generates another document, and --check reports it until then', async () => {
+  const fixture = regenerationFixture();
+  fixture.write(namespaceSpec('old'));
+  await new CodeGenerator(fixture.options).generate();
+  // The run of a document that gained `next` fails on one of its files,
+  // after it wrote the others.
+  fixture.write(namespaceSpec('next'));
+  const failing = new CodeGenerator(fixture.options);
+  const fileSystem = failing['project'].getFileSystem();
+  const writeFile = fileSystem.writeFile.bind(fileSystem);
+  const write = vi
+    .spyOn(fileSystem, 'writeFile')
+    .mockImplementation(async (path, text) => {
+      if (path.endsWith('/next/types.ts')) throw new Error('disk full');
+      await writeFile(path, text);
+    });
+  try {
+    await expect(failing.generate()).rejects.toMatchObject({ kind: 'output' });
+  } finally {
+    write.mockRestore();
+  }
+  expect(existsSync(fixture.path('next', 'itemsApiClient.ts'))).toBe(true);
+  // Back to the earlier document.
+  fixture.write(namespaceSpec('old'));
+  const check = async () => {
+    const differences: string[] = [];
+    await new CodeGenerator({
+      ...fixture.options,
+      [CHECK_SEAM]: differences,
+    } as typeof fixture.options).generate();
+    return differences;
+  };
+
+  expect(await check()).toEqual([
+    '.wow-generator.json',
+    'index.ts',
+    'next/index.ts',
+    'next/itemsApiClient.ts',
+  ]);
+  await new CodeGenerator(fixture.options).generate();
+
+  expect(existsSync(fixture.path('next'))).toBe(false);
+  expect(readFileSync(fixture.path('index.ts'), 'utf8')).not.toContain(
+    './next',
+  );
+  const record = JSON.parse(
+    readFileSync(fixture.path('.wow-generator.json'), 'utf8'),
+  );
+  expect(Object.keys(record.files)).toEqual([
+    'index.ts',
+    'old/index.ts',
+    'old/itemsApiClient.ts',
+    'old/types.ts',
+  ]);
+  expect(record.pending).toBeUndefined();
+  expect(await check()).toEqual([]);
 });

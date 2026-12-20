@@ -12,6 +12,7 @@
  */
 
 import type { ServiceRouteManifest } from '@ahoo-wang/wow-client';
+import { compareNames } from '../naming/order';
 import type { ManifestContext } from './document';
 import { routeMethodParameters, routeParameterIdentifier } from './names';
 import type { Position } from './schemaTypes';
@@ -44,6 +45,12 @@ export interface ServiceRouteModel {
    * answers 204 alone.
    */
   readonly responseType?: string;
+  /**
+   * The named types its parameters, its body and its answer refer to
+   * (including through an inlined parameterized schema), each by the name
+   * its position gives it: what its method's module imports.
+   */
+  readonly references: readonly string[];
   /** The exact numbers of its body and of its answer. */
   readonly textNumbers?: {
     readonly request?: TextNumbersModel;
@@ -51,9 +58,14 @@ export interface ServiceRouteModel {
   };
 }
 
-/** What a service route's model needs of a Manifest's types: the TypeScript type of a schema. */
+/**
+ * What a service route's model needs of a Manifest's types: the TypeScript
+ * type of a schema, and the named types it refers to.
+ */
 interface RouteTypes {
   type(schema: unknown, where: string, position?: Position): string;
+  namedReferences(schema: unknown): Set<string>;
+  nameAt(key: string, position: Position): string | undefined;
 }
 
 /**
@@ -92,11 +104,31 @@ export function serviceRouteModel(
             route.responseOptional === true,
           ),
         }),
+    references: routeReferences(types, [
+      ...(route.parameters ?? []).map(
+        parameter => [parameter.schema, 'input'] as const,
+      ),
+      [route.request, 'input'],
+      [route.response, 'read'],
+    ]),
     ...routeNumbers(
       numbers.marks(route.request, `${where} body`),
       numbers.marks(route.response, `${where} answer`),
     ),
   };
+}
+
+/** The named types `schemas` refer to, each by the name its position gives it, in the en-US order. */
+function routeReferences(
+  types: RouteTypes,
+  schemas: readonly (readonly [unknown, Position])[],
+): string[] {
+  const names = schemas.flatMap(([schema, position]) =>
+    [...types.namedReferences(schema)]
+      .map(key => types.nameAt(key, position))
+      .filter((name): name is string => name !== undefined),
+  );
+  return [...new Set(names)].sort(compareNames);
 }
 
 /**

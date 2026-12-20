@@ -225,9 +225,14 @@ export async function runGenerate(
  *
  * Ctrl-C stops the run at its next step and exits with
  * {@link EXIT_CODES.interrupted}. A run that has begun writing finishes
- * writing its files, then stops: it removes no stale file and leaves the
- * manifest as the last complete run wrote it, so the manifest never records
- * a run that did not finish. A second Ctrl-C ends the process at once.
+ * writing its files, then stops: it removes no stale file, and the manifest
+ * keeps the last complete run's files with the stopped run's as pending, so
+ * the next run rewrites each file the stopped run wrote that it generates
+ * again, removes each one it no longer generates that still holds what the
+ * stopped run wrote, and `--check` reports them until a run finishes. A
+ * second Ctrl-C ends the process at once: a file it cut short holds none of
+ * the hashes recorded for it, so a later run that no longer generates it
+ * keeps it as edited by hand, as it does a file a failed write cut short.
  *
  * @param options - Command options
  */
