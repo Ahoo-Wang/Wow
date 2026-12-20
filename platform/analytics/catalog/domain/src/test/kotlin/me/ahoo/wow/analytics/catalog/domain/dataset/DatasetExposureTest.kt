@@ -73,15 +73,17 @@ class DatasetExposureTest {
     }
 
     private val text = "toString(`o`.`owner`)"
+    private val display = DatasetSensitivity(DISPLAY)
+    private val confidential = DatasetSensitivity(CONFIDENTIAL)
 
     private val rows = listOf(
-        Row("an owner marked since", owner(null), owner(DatasetSensitivity(DISPLAY)), true),
-        Row("an owner marked since, shown by its text", owner(null), owner(DatasetSensitivity(DISPLAY), text), true),
-        Row("an owner marked higher", owner(DatasetSensitivity(DISPLAY)), owner(DatasetSensitivity(CONFIDENTIAL)), true),
-        Row("an owner marked as before", owner(DatasetSensitivity(DISPLAY)), owner(DatasetSensitivity(DISPLAY)), false),
-        Row("an owner unmarked", owner(DatasetSensitivity(DISPLAY)), owner(null), false),
-        Row("an owner unmarked, shown as it is", owner(DatasetSensitivity(DISPLAY), text), owner(null), false),
-        Row("another owner", owner(DatasetSensitivity(DISPLAY)), owner(DatasetSensitivity(DISPLAY), "`o`.`phone`"), true),
+        Row("an owner marked since", owner(null), owner(display), true),
+        Row("an owner marked since, shown by its text", owner(null), owner(display, text), true),
+        Row("an owner marked higher", owner(display), owner(confidential), true),
+        Row("an owner marked as before", owner(display), owner(display), false),
+        Row("an owner unmarked", owner(display), owner(null), false),
+        Row("an owner unmarked, shown as it is", owner(display, text), owner(null), false),
+        Row("another owner", owner(display), owner(display, "`o`.`phone`"), true),
         Row("the same", published, published, false),
         Row("another title and another version", published, published.copy(title = "T", version = 2), false),
         Row("another view, the same read", published, published.copy(ddl = "CREATE VIEW v AS\n$read"), false),
