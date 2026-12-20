@@ -508,6 +508,35 @@ function checkHeaders(
   }
 }
 
+/** An HTTP field name: an RFC 9110 token. */
+const FIELD_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * Refuses, before anything is sent, a header `fetch` would refuse to send
+ * (#9883): a name that is no token, or a value holding a code point above
+ * U+00FF, a CR, an LF or a NUL. `fetch` throws on these before the request
+ * leaves, which a sender would otherwise take for a transport failure after
+ * sending, an outcome unknown and worth retrying, when every retry fails
+ * alike. Scope ids outside ASCII are sent spelt (`formatScope`); a space,
+ * a request id or a caller's header is sent as given, so it must be a value
+ * a header can hold.
+ */
+function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
+  for (const [name, value] of Object.entries(headers)) {
+    if (!FIELD_NAME.test(name)) {
+      throw new TypeError(
+        `The header name ${JSON.stringify(name)} is not a token a request can carry: nothing was sent.`,
+      );
+    }
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000\n\r]|[^\u0000-\u00ff]/u.test(value)) {
+      throw new TypeError(
+        `The header ${name} holds a line break, a NUL or a character beyond Latin-1, which a request cannot carry: nothing was sent.`,
+      );
+    }
+  }
+}
+
 /** A validated request ready to hand to its fetcher (internal). */
 export interface PreparedCall {
   readonly fetcher: Fetcher;
@@ -585,6 +614,7 @@ export function prepareCall(
   })) {
     if (value !== undefined) headers[name] = value;
   }
+  checkHeaderValues(headers);
   // A body with exact numbers goes as its own JSON text, those numbers unquoted.
   const exact = call.body !== undefined && !marksNothing(call.numbers.body);
   // Every body says it is JSON, whatever the fetcher adds: a service answers

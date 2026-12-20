@@ -93,3 +93,25 @@ describe('#9882 a failed command rejects as the flag says, on the shape the serv
     expect(error.result?.status).toBe(CommandResultStatus.FAILED);
   });
 });
+
+describe('#9883 a header a request cannot carry is refused before anything is sent', () => {
+  it.each([
+    ['a space beyond Latin-1', { space: '华东' }],
+    ['a request id with a line break', { requestId: 'id\n1' }],
+    ['a header with a NUL', { headers: { 'X-Trace': 'a\u0000b' } }],
+    ['a header named with a space', { headers: { 'X Trace': 'a' } }],
+  ])('refuses %s, and sends nothing', async (_n, extra) => {
+    const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+    stubFetch(fetch);
+    const commands = new CommandClient(
+      { fetcher: testFetcher() },
+      { manifest: MANIFEST },
+    );
+    const error = await commands
+      .wait({ command: 'shop.order.CreateOrder', body: {}, ...extra })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TypeError);
+    expect(String((error as Error).message)).toContain('nothing was sent');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
