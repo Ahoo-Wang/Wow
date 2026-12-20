@@ -14,7 +14,6 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
-  FrameworkErrorCodes,
   requestIdOf,
   type CommandOptions,
   type Violation,
@@ -72,26 +71,30 @@ function actionOf(
   return { ...reasonOf(reason), ...parkingOf(failedAt) };
 }
 
-/** Whether `error` leaves a command's outcome unknown (`wow.command.unknown`). */
+/**
+ * Whether `error` may be retried only as the same request: its outcome is
+ * unknown (`wow.command.unknown`, a wait that timed out, a contended
+ * commit), so the command may have committed and a new request id could
+ * commit it twice. The client's advice (`retry: 'same-request'`) says so.
+ */
 export function isUnknownOutcome(error: unknown): boolean {
-  return (
-    error instanceof WowProblemError &&
-    error.code === FrameworkErrorCodes.COMMAND_UNKNOWN
-  );
+  return error instanceof WowProblemError && error.retry === "same-request";
 }
 
 /**
  * The actions over the ops service's generated client. A command whose
  * outcome is unknown (its answer was lost) keeps its request id: the next
- * press of the same action on the same parking sends it again under that
- * id, which the service answers as the first if that one committed, rather
- * than as a second request.
+ * press of the same command (the same action, entry and body, the parking
+ * among it) sends it again under that id, which the service answers as the
+ * first if that one committed, rather than as a second request. Another
+ * body is another request: the service matches a request id by command
+ * type, not by body, so it would be answered as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
   const unknown = new Map<string, string>();
   const send = async <T>(
-    key: readonly [string, string, string | undefined],
+    key: readonly [action: string, id: string, body: unknown],
     command: (options: CommandOptions) => Promise<T>,
   ): Promise<T> => {
     const sameAs = JSON.stringify(key);
@@ -111,30 +114,30 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
     }
   };
   return {
-    retry: (id, reason, failedAt) =>
-      send(["retry", id, failedAt], (options) =>
-        client.retry(id, actionOf(reason, failedAt), options),
-      ),
-    skip: (id, reason, failedAt) =>
-      send(["skip", id, failedAt], (options) =>
-        client.skip(id, { ...reasonOf(reason), failedAt }, options),
-      ),
-    markRecoverable: (id, recoverable, failedAt) =>
-      send(["markRecoverable", id, failedAt], (options) =>
-        client.markRecoverable(
-          id,
-          { recoverable, ...parkingOf(failedAt) },
-          options,
-        ),
-      ),
-    applyRetrySpec: (id, spec, failedAt) =>
-      send(["applyRetrySpec", id, failedAt], (options) =>
-        client.applyRetrySpec(
-          id,
-          { ...spec, ...parkingOf(failedAt) },
-          options,
-        ),
-      ),
+    retry: (id, reason, failedAt) => {
+      const body = actionOf(reason, failedAt);
+      return send(["retry", id, body], (options) =>
+        client.retry(id, body, options),
+      );
+    },
+    skip: (id, reason, failedAt) => {
+      const body = { ...reasonOf(reason), failedAt };
+      return send(["skip", id, body], (options) =>
+        client.skip(id, body, options),
+      );
+    },
+    markRecoverable: (id, recoverable, failedAt) => {
+      const body = { recoverable, ...parkingOf(failedAt) };
+      return send(["markRecoverable", id, body], (options) =>
+        client.markRecoverable(id, body, options),
+      );
+    },
+    applyRetrySpec: (id, spec, failedAt) => {
+      const body = { ...spec, ...parkingOf(failedAt) };
+      return send(["applyRetrySpec", id, body], (options) =>
+        client.applyRetrySpec(id, body, options),
+      );
+    },
   };
 }
 

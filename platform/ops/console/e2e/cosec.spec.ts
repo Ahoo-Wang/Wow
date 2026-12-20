@@ -140,7 +140,7 @@ test("an operator signs in with a CoSec token and retries an entry in its name",
   await expect(page.getByTestId("parked-history")).toContainText("by alice");
 });
 
-test("a viewer reads the entries, and the service refuses its actions", async ({
+test("a viewer reads the entries, and is offered no action on them", async ({
   page,
 }) => {
   await open(page);
@@ -148,18 +148,11 @@ test("a viewer reads the entries, and the service refuses its actions", async ({
   await expect(
     page.getByText("This caller has no ops.operator role"),
   ).toBeVisible();
-  await row(page, unrecoverable)
-    .getByRole("button", { name: "Retry" })
-    .click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Retry" })
-    .click();
+  await expect(row(page, unrecoverable)).toBeVisible();
+  // The service refuses its actions (wow.auth.forbidden): none is offered.
   await expect(
-    page
-      .getByRole("alert")
-      .filter({ hasText: "it needs ops.operator. (wow.auth.forbidden)" }),
-  ).toBeVisible();
+    row(page, unrecoverable).getByRole("button", { name: "Retry" }),
+  ).toHaveCount(0);
 });
 
 test("a principal with neither ops role reads nothing: the service refuses its reads as forbidden (UI-1)", async ({

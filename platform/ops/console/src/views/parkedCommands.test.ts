@@ -189,6 +189,69 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(new Set(ids).size).toBe(4);
   });
 
+  it("is a wait that timed out too: the command may have committed", async () => {
+    const TIMED_OUT = () =>
+      new Response(
+        JSON.stringify({
+          type: "urn:wow:error:wow.wait.timeout",
+          title: "Wait timed out",
+          status: 504,
+          code: "wow.wait.timeout",
+        }),
+        {
+          status: 504,
+          headers: { "Content-Type": "application/problem+json" },
+        },
+      );
+    const answers = [TIMED_OUT, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    const error = await parked
+      .skip(ID, undefined, "1760000000000")
+      .catch((thrown: unknown) => thrown);
+    expect(isUnknownOutcome(error)).toBe(true);
+    await parked.skip(ID, undefined, "1760000000000");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it("is not the request of another choice: the service matches an id by command, not body", async () => {
+    const answers = [LOST, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked
+      .markRecoverable(ID, "unrecoverable", "1760000000000")
+      .catch(() => {});
+    await parked.markRecoverable(ID, "recoverable", "1760000000000");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it("is let go once the service answers, a refusal included", async () => {
+    const REFUSED = () =>
+      new Response(
+        JSON.stringify({
+          type: "urn:wow:error:ops.parked.resolved",
+          title: "Conflict",
+          status: 409,
+          code: "ops.parked.resolved",
+        }),
+        {
+          status: 409,
+          headers: { "Content-Type": "application/problem+json" },
+        },
+      );
+    const answers = [LOST, REFUSED, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    await parked.retry(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   it("is said as unknown, not as a failure of the action", async () => {
     service(LOST);
     const actions = parkedActions(commands(), () => true);
