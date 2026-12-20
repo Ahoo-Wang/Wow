@@ -88,6 +88,21 @@ describe("the basket", () => {
     expect(screen.getByTestId("total")).toHaveTextContent("$29.00");
   });
 
+  it("adds amounts on their decimal text, never in doubles (#9975)", async () => {
+    const { transport } = basket(() => ({ events: [] }), [
+      { productId: "pen", unitPrice: "1.115", quantity: 3 },
+      { productId: "clip", unitPrice: "0.145", quantity: 3 },
+    ] as unknown as typeof ITEMS);
+    renderShop("/basket", ALICE, transport);
+    const rows = await screen.findAllByTestId("basket-item");
+    // 1.115 × 3 is 3.345; in doubles 3.3449999999999998, shown $3.34.
+    expect(within(rows[0]).getByText("$3.35")).toBeInTheDocument();
+    // 0.145 × 3 is 0.435; in doubles 0.43499999999999994, shown $0.43.
+    expect(within(rows[1]).getByText("$0.44")).toBeInTheDocument();
+    // 3.345 + 0.435 is 3.78 exactly.
+    expect(screen.getByTestId("total")).toHaveTextContent("$3.78");
+  });
+
   it("changes a quantity, and removes an item at zero", async () => {
     const { transport, received } = basket(() => ({ events: [] }));
     renderShop("/basket", ALICE, transport);

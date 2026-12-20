@@ -45,7 +45,7 @@ import { nameOf, useProductNames } from "@/shop/catalog";
 import { checkout, type CheckoutProgress } from "@/shop/checkout";
 import { ProblemAlert } from "@/shop/problems";
 import { useSession } from "@/shop/session";
-import { money, useLoad, useTitle } from "@/shop/useLoad";
+import { money, moneySum, useLoad, useTitle } from "@/shop/useLoad";
 import { CheckoutSteps } from "./CheckoutSteps";
 
 /** The buyer's basket: its items, their quantities, and the checkout with its progress. */
@@ -240,7 +240,11 @@ export function BasketPage() {
                           </div>
                         </TableCell>
                         <TableCell className="text-right">
-                          {money(Number(item.unitPrice) * item.quantity)}
+                          {money(
+                            moneySum([
+                              { amount: item.unitPrice, times: item.quantity },
+                            ]),
+                          )}
                         </TableCell>
                         <TableCell>
                           <Button
@@ -267,9 +271,11 @@ export function BasketPage() {
                     </TableCell>
                     <TableCell className="text-right" data-testid="total">
                       {money(
-                        items.reduce(
-                          (sum, item) => sum + Number(item.unitPrice) * item.quantity,
-                          0,
+                        moneySum(
+                          items.map((item) => ({
+                            amount: item.unitPrice,
+                            times: item.quantity,
+                          })),
                         ),
                       )}
                     </TableCell>
