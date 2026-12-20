@@ -664,9 +664,9 @@ sealed interface QueryViolation {
             get() = QueryErrorCodes.PREVIOUS_UNSHIFTABLE
 
         override val message: String
-            get() = "PREVIOUS reads the earlier period by shifting the filter's range of [${this.field}], so the " +
-                "filter must condition the field only in its top-level AND, with instant values, and no element's " +
-                "filter or element match may condition it."
+            get() = "PREVIOUS reads the earlier period by shifting the range of [${this.field}] in the filter and in " +
+                "that of each metric it reads, so each must condition the field only in its top-level AND, with " +
+                "instant values, and no element's filter or element match may condition it."
 
         override fun equals(other: Any?): Boolean =
             this === other || other is PreviousUnshiftable && valueFields() == other.valueFields()

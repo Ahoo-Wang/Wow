@@ -175,6 +175,50 @@ class PreviousWindowsTest {
         }
     }
 
+    /** Orders by month, `n` those of [counted], with [others] beside it and the month before of `n`. */
+    private fun counted(counted: FilterExpression, filter: FilterExpression, vararg others: AggregationMetric) =
+        AggregationQuery(
+            filter = filter,
+            groupBy = listOf(month),
+            metrics = listOf(AggregationMetric.Count("n", counted), *others) +
+                AggregationMetric.Derived("mom", DerivedExpression.Previous("n", "month")),
+        )
+
+    private fun reads(query: AggregationQuery): List<AggregationQuery> {
+        val backend = RecordingBackend { emptyFlow() }
+        runTest { backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList() }
+        return backend.aggregations
+    }
+
+    @Test
+    fun `the range in the filter of a metric previous reads moves back with the query's`() {
+        val since = GreaterThanOrEqualFilter(createdAt, FEB_2026)
+        val paid = AndFilter(listOf(since, EqualFilter(QueryField("province"), "zj")))
+        val unread = AggregationMetric.Count("late", since)
+        val (current, earlier) = reads(counted(paid, since, unread))
+        current.metrics[0].filter.assert().isEqualTo(paid)
+        (earlier.filter as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
+        val moved = (earlier.metrics[0].filter as AndFilter).operands
+        (moved[0] as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
+        moved[1].assert().isEqualTo(paid.operands[1])
+        // A metric no window reads is none of the earlier period's concern.
+        earlier.metrics[1].assert().isEqualTo(current.metrics[1])
+        // Without a range of the query's own, the metric's alone asks for another read.
+        val own = reads(counted(since, MatchAllFilter))
+        own.map { it.filter }.assert().hasSize(2).allMatch { it == own[0].filter }
+        (own[1].metrics[0].filter as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
+        reads(counted(EqualFilter(QueryField("province"), "zj"), MatchAllFilter)).assert().hasSize(1)
+    }
+
+    @Test
+    fun `a metric previous reads whose own range cannot move is rejected, another metric's is not`() {
+        val either = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), ExistsFilter(QueryField("amount"))))
+        assertThrows<QuerySchemaValidationException> {
+            QueryAdmission.Trusted.aggregate(counted(either, MatchAllFilter), schema)
+        }.violation.assert().isEqualTo(QueryViolation.PreviousUnshiftable(createdAt))
+        reads(counted(MatchAllFilter, MatchAllFilter, AggregationMetric.Count("either", either))).assert().hasSize(1)
+    }
+
     @Test
     fun `a range the filter conditions outside its top-level AND is rejected at admission`() {
         val filter = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), IsNullFilter(createdAt)))

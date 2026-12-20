@@ -15,6 +15,8 @@ package me.ahoo.wow.query.aggregation
 
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
+import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
@@ -62,8 +64,8 @@ import java.time.temporal.IsoFields
 import java.time.temporal.TemporalUnit
 
 /*
- * The earlier periods PREVIOUS windows read: each distinct step moves the bucket keys and the filter's range of its
- * date group back together. A step along the buckets walks the histogram's own sequence of buckets ([DateBuckets]),
+ * The earlier periods PREVIOUS windows read: each distinct step moves the bucket keys and the range of its date group, in
+ * the query's filter and in those of the metrics it reads, back together. A step along the buckets walks the histogram's own sequence of buckets ([DateBuckets]),
  * so across a daylight-saving transition it reaches the bucket before, never its own; a step of a period moves back on
  * the local wall clock (the same hour of the day before).
  */
@@ -133,6 +135,20 @@ internal data class PreviousStep(
             }
         }
         return if (filter is AndFilter) AndFilter(shifted) else shifted.single()
+    }
+
+    /**
+     * The own filters of the metrics this step's windows of [query] read, by the metric's alias, each with its conditions
+     * on the date group's field moved back as [shift] moves the query's; `null` when one cannot be. A metric names its
+     * fields as the group does, in the innermost element, or at the root without one; a group of the root beside
+     * elements has a field no metric's filter reaches. Another metric's filter is no concern of the earlier period's.
+     */
+    fun shiftMetrics(query: AggregationQuery, temporal: Temporal?): Map<String, FilterExpression>? {
+        if (along.scope == AggregationGroupScope.ROOT && query.elements.isNotEmpty()) return emptyMap()
+        val read = query.windows.filterIsInstance<DerivedExpression.Previous>().filter { of(query, it) == this }
+            .mapTo(hashSetOf()) { it.metric }
+        return query.metrics.filter { it.alias in read }
+            .associate { it.alias to (shift(it.filter, temporal) ?: return null) }
     }
 
     @Suppress("CyclomaticComplexMethod") // One exhaustive table: each operator either moves its values or keeps none.
@@ -229,6 +245,18 @@ internal fun FilterExpression.conditions(field: QueryField<*>): Boolean = when (
     is ExpressionFilter -> field in expression.fields
     is SearchFilter -> field in fields
     else -> childFilters().any { it.conditions(field) }
+}
+
+/** This metric with [filter] as its own; a derived one has none. */
+internal fun AggregationMetric.withFilter(filter: FilterExpression): AggregationMetric = when (this) {
+    is AggregationMetric.Count -> copy(filter = filter)
+    is AggregationMetric.Any -> copy(filter = filter)
+    is AggregationMetric.Numeric -> copy(filter = filter)
+    is AggregationMetric.Percentile -> copy(filter = filter)
+    is AggregationMetric.DistinctCount -> copy(filter = filter)
+    is AggregationMetric.First -> copy(filter = filter)
+    is AggregationMetric.Last -> copy(filter = filter)
+    is AggregationMetric.Derived -> this
 }
 
 private fun AggregationDateUnit.temporalUnit(): TemporalUnit = when (this) {
