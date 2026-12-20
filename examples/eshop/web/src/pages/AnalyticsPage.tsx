@@ -56,14 +56,19 @@ export function AnalyticsPage() {
     [user, clients],
   );
   const initializedRef = useRef(false);
+  // The apps a cleanup is about to dispose. StrictMode runs the effect again
+  // for the same app right after its cleanup: that run keeps the app.
+  const disposingRef = useRef(new Set<typeof app>());
 
   useEffect(() => {
+    const disposing = disposingRef.current;
     initializedRef.current = false;
-    let active = true;
+    disposing.delete(app);
     return () => {
-      active = false;
+      disposing.add(app);
       queueMicrotask(() => {
-        if (!active) app.dispose();
+        if (!disposing.delete(app)) return;
+        app.dispose();
       });
     };
   }, [app]);
