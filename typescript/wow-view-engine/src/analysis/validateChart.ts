@@ -25,7 +25,6 @@ import {
   useMode as registerMode,
 } from 'culori/fn';
 import {
-  CHART_FAMILY,
   type AnalysisViewConfig,
   type ChartSpec,
   type Issue,
@@ -33,6 +32,7 @@ import {
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import type { ChartContext } from './chartRefs.js';
+import { chartFamilyOf } from './chartSkeleton.js';
 import { FAMILY_RULES } from './familyRules.js';
 
 /**
@@ -132,7 +132,7 @@ export function validateChart(
   // is exported on its own and a config from a store may have none.
   if (typeof chart !== 'object' || chart === null)
     return [issue('analysis.config.malformed', path)];
-  const family = CHART_FAMILY[chart.type];
+  const family = chartFamilyOf(chart.type);
   if (!family) return [issue('chart.type.unknown', [...path, 'type'])];
   if (chart[family] === undefined)
     return [issue('chart.family.missing', path, { type: chart.type, family })];

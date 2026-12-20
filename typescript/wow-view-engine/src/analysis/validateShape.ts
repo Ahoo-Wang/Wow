@@ -13,6 +13,7 @@
 
 import type { AnalysisViewConfig, Issue, IssuePath } from '../model/index.js';
 import { issue } from '../filter/index.js';
+import { chartSkeletonIssues } from './chartSkeleton.js';
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -61,6 +62,11 @@ export function validateShape(config: AnalysisViewConfig): Issue[] {
   if (!isObject(config.table)) malformed(['table']);
   else list(config.table.columns, ['table', 'columns'], true);
   if (!isObject(config.chart)) malformed(['chart']);
+  // The family's own lists are walked only while the chart is drawn
+  // (`chartFindings`), so they are checked only then: a chart kept beside
+  // the table is the author's until the layout turns to it.
+  else if (config.layout === 'chart')
+    issues.push(...chartSkeletonIssues(config.chart));
   if (config.top !== undefined && !isObject(config.top)) malformed(['top']);
   return issues;
 }
