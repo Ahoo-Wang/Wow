@@ -2162,7 +2162,9 @@ jobs:
     name: Coverage trend
     needs: coverage
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.coverage.result == 'success'
-    # Codecov's report of the commit (at most 20 minutes) and two reads.
+    # The search for a week-old base (pages of runs, a codecov.yml and Codecov's
+    # uploads per candidate), then Codecov's report of the commit (at most 20
+    # minutes) and two reads.
     timeout-minutes: 25
     runs-on: ubuntu-latest
     permissions:

@@ -27,7 +27,8 @@ import { tookNewBaselines } from './ci-run.mjs';
 // reads the run's latest attempt.
 //
 // The sweep (`--sweep`, or SWEEP=true) takes, for each workflow nightly.yml
-// dispatches, its latest completed dispatch run on main in the last
+// dispatches, its latest completed dispatch run on main (one that took new
+// screenshot baselines passed over) in the last
 // SWEEP_HOURS (36 by default), and reports it the same way. nightly.yml
 // dispatches with the GITHUB_TOKEN, and GitHub emits no workflow_run event
 // for a run the GITHUB_TOKEN started, so nightly-issues.yml runs the sweep on
@@ -264,7 +265,8 @@ export async function report({
 }
 
 /**
- * Reports each workflow's latest completed dispatch run on main since
+ * Reports each workflow's latest completed dispatch run on main (passing over
+ * one that took new screenshot baselines) since
  * `since`, one after another; a workflow without one is logged and passed
  * over. The steps, by workflow.
  */

@@ -175,7 +175,10 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
   });
   // A dispatch whose run-name renames the run is still ci.yml's: the cache is read by path.
   assert.deepEqual(
-    cachePolicyForJob(sameRepoRun({ name: 'CI with new screenshot baselines' }), urls),
+    cachePolicyForJob(
+      sameRepoRun({ name: 'CI with new screenshot baselines' }),
+      urls,
+    ),
     cachePolicyForJob(sameRepoRun(), urls),
   );
 
@@ -647,7 +650,10 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
         `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH.replace(/\//g, '\\/')}`,
       ),
     );
-    assert.match(startup, /EXPECTED_WORKFLOW_PATH="\.github\/workflows\/gcp-cache-warm\.yml"/);
+    assert.match(
+      startup,
+      /EXPECTED_WORKFLOW_PATH="\.github\/workflows\/gcp-cache-warm\.yml"/,
+    );
     assert.match(startup, /CACHE_PUSH="true"/);
     assert.match(
       startup,
@@ -805,7 +811,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_RUN_ID: '70002',
         GITHUB_EVENT_NAME: 'pull_request',
         GITHUB_EVENT_PATH: sameRepoEventPath,
-        GITHUB_WORKFLOW_REF: 'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
       }).status,
       0,
     );
@@ -817,7 +824,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_RUN_ID: '70003',
         GITHUB_EVENT_NAME: 'pull_request',
         GITHUB_EVENT_PATH: forkEventPath,
-        GITHUB_WORKFLOW_REF: 'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
       }).status,
       0,
     );
@@ -829,7 +837,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_RUN_ID: '70004',
         GITHUB_EVENT_NAME: 'pull_request_target',
         GITHUB_EVENT_PATH: sameRepoEventPath,
-        GITHUB_WORKFLOW_REF: 'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
       }).status,
       0,
     );
@@ -840,7 +849,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
         GITHUB_RUN_ID: '70005',
         GITHUB_EVENT_NAME: 'push',
-        GITHUB_WORKFLOW_REF: 'Ahoo-Wang/Wow/.github/workflows/docs-deploy.yml@refs/heads/main',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/docs-deploy.yml@refs/heads/main',
       }).status,
       0,
     );
@@ -852,17 +862,29 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
       cachePush: false,
       hasCacheRead: false,
     });
-    const dispatch = ref => runGuard(ciGuardNoCache, {
-      GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
-      GITHUB_RUN_ID: '70006',
-      GITHUB_EVENT_NAME: 'workflow_dispatch',
-      GITHUB_WORKFLOW: 'CI',
-      GITHUB_WORKFLOW_REF: ref,
-    }).status;
-    assert.equal(dispatch('Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main'), 0);
+    const dispatch = ref =>
+      runGuard(ciGuardNoCache, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '70006',
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_WORKFLOW: 'CI',
+        GITHUB_WORKFLOW_REF: ref,
+      }).status;
+    assert.equal(
+      dispatch('Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main'),
+      0,
+    );
     // Another workflow file, the same path in another repository, or no ref at all is refused.
-    assert.notEqual(dispatch('Ahoo-Wang/Wow/.github/workflows/docs-deploy.yml@refs/heads/main'), 0);
-    assert.notEqual(dispatch('attacker/Wow/.github/workflows/ci.yml@refs/heads/main'), 0);
+    assert.notEqual(
+      dispatch(
+        'Ahoo-Wang/Wow/.github/workflows/docs-deploy.yml@refs/heads/main',
+      ),
+      0,
+    );
+    assert.notEqual(
+      dispatch('attacker/Wow/.github/workflows/ci.yml@refs/heads/main'),
+      0,
+    );
     assert.notEqual(dispatch(''), 0);
     // A VM bound to no workflow file (a path the dispatcher did not get) runs nothing.
     const unbound = buildJobGuardScript({
@@ -876,7 +898,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
       runGuard(unbound, {
         GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
         GITHUB_EVENT_NAME: 'push',
-        GITHUB_WORKFLOW_REF: 'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main',
       }).status,
       0,
     );

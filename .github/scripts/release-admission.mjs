@@ -27,8 +27,9 @@ import {
 //    only what that push changed. Evaluating the gate and required jobs
 //    directly (rather than the run's overall conclusion) keeps advisory jobs
 //    outside ci-gate, such as coverage-trend, from blocking a release (#8814).
-//    When the commit has no dispatch run yet, admission dispatches one on the
-//    release tag and waits for it.
+//    When the commit has no dispatch run yet, other than one that took new
+//    screenshot baselines (which compares none), admission dispatches one on
+//    the release tag and waits for it.
 // 3. Breaking changes ship only in x.Y.0: when any commit since the previous
 //    v* tag is a breaking conventional commit, or its pull request carries the
 //    `breaking-change` label, the release must be x.Y.0. The label catches

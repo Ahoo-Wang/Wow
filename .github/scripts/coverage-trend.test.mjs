@@ -362,7 +362,10 @@ test('the base is judged by its own codecov.yml, is never the head, and a commit
     /(- name: integration\n\s+after_n_builds: )\d+/,
     '$14',
   );
-  const quoted = codecov.replace('- name: integration', "- name: 'integration'");
+  const quoted = codecov.replace(
+    '- name: integration',
+    "- name: 'integration'",
+  );
   const files = { head: codecov, quoted, older };
   const builds = { ...AFTER_N_BUILDS, integration: 4 };
   const at = Date.parse('2026-12-20T00:00:00Z');
@@ -375,7 +378,8 @@ test('the base is judged by its own codecov.yml, is never the head, and a commit
     repository: 'Ahoo-Wang/Wow',
     api: async url => {
       const sha = new URL(url).searchParams.get('ref');
-      if (!files[sha]) throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      if (!files[sha])
+        throw Object.assign(new Error('HTTP 404'), { status: 404 });
       return { content: Buffer.from(files[sha]).toString('base64') };
     },
     // Every commit holds the sessions of four integration shards.
@@ -388,14 +392,20 @@ test('the base is judged by its own codecov.yml, is never the head, and a commit
           name: `${flag}-${i}`,
         })),
       ),
-    totalsWithSessionsOf: async (_, flag) => ({ coverage: 85, sessions: builds[flag] }),
+    totalsWithSessionsOf: async (_, flag) => ({
+      coverage: 85,
+      sessions: builds[flag],
+    }),
     sleep: async () => {},
     log: line => logged.push(line),
   });
   assert.equal(base?.head_sha, 'older');
   assert.equal(logged.length, 2, logged.join('\n'));
   assert.match(logged[0], /^missing is passed over/);
-  assert.match(logged[1], /^quoted is passed over as a base: codecov.yml names \d+ after_n_builds/);
+  assert.match(
+    logged[1],
+    /^quoted is passed over as a base: codecov.yml names \d+ after_n_builds/,
+  );
 });
 
 test('a count of codecov.yml not written right after its flag throws (#9980)', () => {
@@ -406,7 +416,10 @@ test('a count of codecov.yml not written right after its flag throws (#9980)', (
   assert.deepEqual(afterNBuilds(codecov), AFTER_N_BUILDS);
   for (const changed of [
     codecov.replace('- name: integration', "- name: 'integration'"),
-    codecov.replace('- name: integration\n', '- name: integration\n        # shards\n'),
+    codecov.replace(
+      '- name: integration\n',
+      '- name: integration\n        # shards\n',
+    ),
   ]) {
     assert.notEqual(changed, codecov);
     assert.throws(() => afterNBuilds(changed), /names \d+ after_n_builds/);
