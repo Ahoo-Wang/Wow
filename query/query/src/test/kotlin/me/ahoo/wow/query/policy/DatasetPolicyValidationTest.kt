@@ -213,7 +213,7 @@ class DatasetPolicyValidationTest {
         )
         val reusedPlan = enforceKAnonymity(existingQuery, 3)
         reusedPlan.countAlias.assert().isEqualTo("_k_count")
-        reusedPlan.stripAlias.assert().isNull()
+        reusedPlan.stripAliases.assert().isEmpty()
         reusedPlan.query.metrics.size.assert().isEqualTo(1)
         reusedPlan.query.having.assert().isNotNull()
 
@@ -224,7 +224,8 @@ class DatasetPolicyValidationTest {
         )
         val addedPlan = enforceKAnonymity(filteredCountQuery, 3)
         addedPlan.countAlias.assert().isEqualTo("_k_count_1")
-        addedPlan.stripAlias.assert().isEqualTo("_k_count_1")
+        addedPlan.filteredCountAliases.assert().containsExactly("_k_count")
+        addedPlan.stripAliases.assert().containsExactly("_k_count_1")
         enforceKAnonymity(existingQuery, 1).countAlias.assert().isNull()
 
         val ungroupedQuery = AggregationQuery(
@@ -238,7 +239,7 @@ class DatasetPolicyValidationTest {
         )
         val ungroupedPlan = enforceKAnonymity(ungroupedQuery, 3)
         ungroupedPlan.countAlias.assert().isEqualTo("_k_count")
-        ungroupedPlan.stripAlias.assert().isEqualTo("_k_count")
+        ungroupedPlan.stripAliases.assert().containsExactly("_k_count")
         ungroupedPlan.query.having.assert().isNull()
 
         val maxMetrics = (1..AggregationQuery.MAX_METRICS).map { idx ->

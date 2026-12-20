@@ -31,6 +31,9 @@ import me.ahoo.wow.api.query.DerivedExpression.Previous
 import me.ahoo.wow.api.query.DerivedExpression.Rank
 import me.ahoo.wow.api.query.DerivedExpression.Running
 import me.ahoo.wow.api.query.DerivedExpression.Total
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.WindowFunction
@@ -43,6 +46,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -158,6 +162,82 @@ class DatasetMinimumGroupTest {
                 whole.analysis.windows.assert().containsAll(WindowFunction.entries)
                 whole.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled", "share", "percent")
             }
+        }
+
+    private fun sumOf(alias: String, orderId: String?) = AggregationMetric.Numeric(
+        AggregationFunction.SUM,
+        AggregationExpression.Field(QueryField("amount")),
+        alias,
+        orderId?.let { EqualFilter(QueryField("order_id"), it) } ?: MatchAllFilter,
+    )
+
+    @Test
+    fun `a group whose metric's own filter holds fewer records than the minimum is hidden`(): Unit = runTest {
+        // The second day holds two records, but the sum filtered on one order answers for that order alone.
+        val one = AggregationQuery(groupBy = listOf(day), metrics = listOf(sumOf("o1", "o1")), sort = listOf(byDay))
+        gateway(minGroupCount = 2).aggregate(one, ann).toList().assert().isEmpty()
+        // Ungrouped, the one row is the whole dataset's, hidden by the same rule.
+        val whole = AggregationQuery(metrics = listOf(amount, sumOf("o1", "o1")))
+        gateway(minGroupCount = 2).aggregate(whole, ann).toList().assert().isEmpty()
+        // A minimum of 1 hides none: the first day computes the sum from no record.
+        gateway(minGroupCount = 1).aggregate(one, ann).toList().map { it["o1"].asInt() }.assert().containsExactly(0, 10)
+    }
+
+    @Test
+    fun `a metric's filter that no record of a group meets, or enough of them, keeps the group`(): Unit = runTest {
+        val tens = AggregationMetric.Numeric(
+            AggregationFunction.SUM,
+            AggregationExpression.Field(QueryField("amount")),
+            "tens",
+            EqualFilter(QueryField("amount"), 10),
+        )
+        val query = AggregationQuery(
+            groupBy = listOf(day),
+            metrics = listOf(amount, tens, sumOf("o0", "o0")),
+            sort = listOf(byDay),
+        )
+        val rows = gateway(minGroupCount = 2).aggregate(query, ann).toList()
+        rows.map { it["tens"].asInt() }.assert().containsExactly(20)
+        // Only the metrics asked for, none of the counts the minimum is judged by.
+        rows.single().propertyNames().toList().assert().containsExactlyInAnyOrder("day", "amount", "tens", "o0")
+    }
+
+    @Test
+    fun `a count the query declares for a metric's filter is the one the minimum is judged by, and kept`(): Unit =
+        runTest {
+            fun query(filter: EqualFilter) = AggregationQuery(
+                groupBy = listOf(day),
+                metrics = listOf(
+                    AggregationMetric.Count("n", filter),
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("amount")),
+                        "sum",
+                        filter,
+                    ),
+                ),
+                sort = listOf(byDay),
+            )
+            gateway(minGroupCount = 2).aggregate(query(EqualFilter(QueryField("order_id"), "o1")), ann).toList()
+                .assert().isEmpty()
+            val rows = gateway(minGroupCount = 2).aggregate(query(EqualFilter(QueryField("amount"), 10)), ann).toList()
+            rows.map { it["n"].asInt() }.assert().containsExactly(2)
+            rows.single().propertyNames().toList().assert().containsExactlyInAnyOrder("day", "n", "sum")
+        }
+
+    @Test
+    fun `the counts a minimum needs that do not fit the limit of metrics are refused, naming what to send`(): Unit =
+        runTest {
+            // An unfiltered count is declared, as before; the filtered sums need a count each that does not fit.
+            val metrics = listOf(AggregationMetric.Count("n"), amount) +
+                (2 until AggregationQuery.MAX_METRICS).map { sumOf("m$it", "o$it") }
+            val query = AggregationQuery(groupBy = listOf(day), metrics = metrics, sort = listOf(byDay))
+            val refused = assertThrows<QueryRequestException> {
+                gateway(minGroupCount = 2).aggregate(query, ann).toList()
+            }
+            refused.code.assert().isEqualTo(QueryErrorCodes.INVALID_REQUEST)
+            refused.message.assert().contains("count")
+            gateway(minGroupCount = null).aggregate(query, ann).toList().assert().hasSize(2)
         }
 
     private companion object {

@@ -61,7 +61,9 @@ enum class ColumnAction(val severity: Int) {
  *   [SensitivityLevel.CONFIDENTIAL] lineage to plaintext.
  * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`) for `AGGREGATION` and `COUNT`. Above
  *   1 it also refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), which are computed from every group,
- *   the hidden ones among them.
+ *   the hidden ones among them, and hides a group where a metric's own filter holds from 1 to the minimum less 1 of its
+ *   records. It counts the rows aggregated: with `elements` those are elements, so one record of as many elements
+ *   passes it; and `MIN`, `MAX`, `ANY`, `FIRST` and `LAST` answer one record's value out of a group however large.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */
