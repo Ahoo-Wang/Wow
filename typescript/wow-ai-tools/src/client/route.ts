@@ -19,19 +19,18 @@ import {
   toToolJsonValue,
   truncateTextToBudget,
 } from '../core/budget.js';
+import {
+  type ConfirmedPlanOutcome,
+  defineConfirmedTool,
+} from '../core/confirmedTool.js';
 import type {
-  ToolConfirmationPrompt,
-  ToolConfirmDecision,
   ToolJsonObject,
   ToolJsonValue,
   WowTool,
+  WowToolErrorCode,
 } from '../core/contract.js';
 import { ownValue } from '../core/ownKeys.js';
-import {
-  ConfirmationSnapshotStore,
-  snapshotKeyOf,
-  stableFingerprint,
-} from '../core/snapshots.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import {
   confirmationBodyBound,
   routeSent,
@@ -65,6 +64,20 @@ import {
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
 
+interface ValidatedRoute {
+  readonly ok: true;
+  readonly service: string;
+  readonly manifest: Manifest;
+  readonly resolved: ResolvedManifestRoute;
+  readonly pathParams?: Record<string, string | number | boolean>;
+  readonly query?: Record<string, string | number | boolean>;
+  readonly body?: ToolJsonObject;
+  readonly payloadFingerprint: string;
+  readonly sent: Extract<ReturnType<typeof routeSent>, { ok: true }>;
+}
+
+type FrozenRoute = Omit<RouteConfirmationSnapshot, 'shownAt'>;
+
 export function createWowServiceRouteTool(
   registry: ServiceRegistry,
   policy: WowRoutePolicy,
@@ -77,29 +90,14 @@ export function createWowServiceRouteTool(
   },
 ): WowTool {
   const maxBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  const now = options?.now ?? Date.now;
   const locale: ToolLocale = options?.locale ?? 'en';
   const maxBodyBytes = confirmationBodyBound(policy.maxConfirmationBodyBytes);
-  const snapshots = new ConfirmationSnapshotStore<RouteConfirmationSnapshot>({
-    ttlMs: options?.confirmationTtlMs,
-    now,
-  });
 
   const validateAndResolve = async (
     args: ToolJsonObject,
     signal?: AbortSignal,
   ): Promise<
-    | {
-        readonly ok: true;
-        readonly service: string;
-        readonly manifest: Manifest;
-        readonly resolved: ResolvedManifestRoute;
-        readonly pathParams?: Record<string, string | number | boolean>;
-        readonly query?: Record<string, string | number | boolean>;
-        readonly body?: ToolJsonObject;
-        readonly payloadFingerprint: string;
-        readonly sent: Extract<ReturnType<typeof routeSent>, { ok: true }>;
-      }
+    | ValidatedRoute
     | {
         readonly ok: false;
         readonly code: string;
@@ -325,67 +323,107 @@ export function createWowServiceRouteTool(
     };
   };
 
-  return {
+  return defineConfirmedTool<ToolJsonObject, ValidatedRoute, FrozenRoute>({
     name: 'wow_service_route',
     title: 'Call Wow Service Route',
     description:
       'Call an allowlisted custom Wow service route declared in the Manifest via ServiceRoutes.call with explicit user confirmation.',
     domain: 'wow',
-    safety: 'write',
     risk: 'confirm',
-    confirm: 'user',
     parameters: WOW_ROUTE_PARAMETERS,
+    now: options?.now,
+    ttlMs: options?.confirmationTtlMs,
+    abortedMessage: 'Service route call was aborted.',
+    abortedHint: 'Request was cancelled by the caller.',
+    confirmationRequiredMessage:
+      'Explicit user confirmation is required before calling a service route.',
+    confirmationRequiredHint:
+      'Present the confirmation prompt to the user first and execute only after confirmation succeeds.',
+    staleMissingMessage:
+      'Confirmation snapshot is missing or expired. Request confirmation again.',
+    staleMissingHint:
+      'Request a fresh confirmation prompt with the intended route arguments before calling execute.',
+    staleChangedMessage:
+      'Service route arguments changed after user confirmation. Aborting call.',
+    staleHint:
+      'Re-run confirmation with the exact updated arguments and obtain fresh user approval.',
 
-    async precheck(args, ctx): Promise<ToolConfirmDecision> {
-      try {
-        const checked = await validateAndResolve(args, ctx?.signal);
-        if (!checked.ok) {
-          return { allowed: false, reason: checked.message };
-        }
-        return { allowed: true };
-      } catch (error) {
-        return {
-          allowed: false,
-          reason: formatClientError(error, ctx?.signal).message,
-        };
-      }
+    beforeExecute: args => {
+      const forbidden = rejectForbiddenArgs(args);
+      return forbidden
+        ? (toToolJsonValue(forbidden) as ToolJsonObject)
+        : undefined;
     },
 
-    async confirmation(args, ctx): Promise<ToolConfirmationPrompt> {
+    plan: async (
+      args,
+      ctx,
+      phase,
+    ): Promise<ConfirmedPlanOutcome<ValidatedRoute>> => {
       let checked: Awaited<ReturnType<typeof validateAndResolve>>;
       try {
         checked = await validateAndResolve(args, ctx.signal);
       } catch (error) {
-        return buildRouteUnavailablePrompt(
-          locale,
-          formatClientError(error, ctx.signal).message,
-        );
+        const formatted = formatClientError(error, ctx.signal);
+        if (phase === 'execute') {
+          return {
+            ok: false,
+            code: formatted.code,
+            message: formatted.message,
+            error: toToolJsonValue(
+              enrichClientError(formatted),
+            ) as ToolJsonObject,
+          };
+        }
+        return {
+          ok: false,
+          code: formatted.code,
+          message: formatted.message,
+        };
       }
       if (!checked.ok) {
-        return buildRouteUnavailablePrompt(locale, checked.message);
+        return {
+          ok: false,
+          code: checked.code as WowToolErrorCode,
+          message: checked.message,
+          error: toToolJsonValue(
+            toolError(checked.code as WowToolErrorCode, checked.message, {
+              hints: checked.hints,
+              details: checked.details,
+            }),
+          ) as ToolJsonObject,
+        };
       }
-      const method = checked.resolved.route.route.method;
-      const key = routeSnapshotKey(
+      return { ok: true, plan: checked };
+    },
+
+    fallbackKey: (_args, checked, ctx) =>
+      routeSnapshotKey(
         ctx,
         checked.service,
         checked.resolved.context.name,
         checked.resolved.route.name,
         checked.payloadFingerprint,
-      );
-      snapshots.put(
-        key,
-        {
-          service: checked.service,
-          context: checked.resolved.context.name,
-          route: checked.resolved.route.name,
-          method,
-          payloadFingerprint: checked.payloadFingerprint,
-          shown: shownRequest(checked.sent),
-          shownAt: now(),
-        },
-        ctx.signal,
-      );
+      ),
 
+    freeze: checked => ({
+      service: checked.service,
+      context: checked.resolved.context.name,
+      route: checked.resolved.route.name,
+      method: checked.resolved.route.route.method,
+      payloadFingerprint: checked.payloadFingerprint,
+      shown: shownRequest(checked.sent),
+    }),
+
+    matches: (snapshot, checked) =>
+      snapshot.service === checked.service &&
+      snapshot.context === checked.resolved.context.name &&
+      snapshot.route === checked.resolved.route.name &&
+      snapshot.method === checked.resolved.route.route.method &&
+      snapshot.payloadFingerprint === checked.payloadFingerprint &&
+      snapshot.shown === shownRequest(checked.sent),
+
+    prompt: (checked, args) => {
       const summary =
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? args.summary.trim()
@@ -393,108 +431,20 @@ export function createWowServiceRouteTool(
       return buildRouteConfirmationPrompt(locale, {
         service: checked.service,
         routeKey: checked.resolved.key,
-        method,
+        method: checked.resolved.route.route.method,
         target: checked.sent.target,
         summary,
         body: checked.sent.body,
       });
     },
 
-    async discardConfirmation(args, ctx): Promise<void> {
-      if (ctx.callId !== undefined && ctx.callId !== '') {
-        snapshots.delete(snapshotKeyOf(ctx));
-        return;
-      }
-      const checked = await validateAndResolve(args, ctx.signal);
-      if (checked.ok) {
-        snapshots.delete(
-          routeSnapshotKey(
-            ctx,
-            checked.service,
-            checked.resolved.context.name,
-            checked.resolved.route.name,
-            checked.payloadFingerprint,
-          ),
-        );
-      }
-    },
+    unavailablePrompt: reason => buildRouteUnavailablePrompt(locale, reason),
 
-    async execute(args, ctx): Promise<ToolJsonValue> {
-      const forbidden = rejectForbiddenArgs(args);
-      if (forbidden) return toToolJsonValue(forbidden);
-
-      if (ctx.confirmedAt === undefined) {
-        return toToolJsonValue(
-          toolError(
-            'confirmation_required',
-            'Explicit user confirmation is required before calling a service route.',
-            {
-              hints: [
-                'Present the confirmation prompt to the user first and execute only after confirmation succeeds.',
-              ],
-            },
-          ),
-        );
-      }
-
+    execute: async (_args, ctx, checked) => {
       try {
-        const checked = await validateAndResolve(args, ctx.signal);
-        if (!checked.ok) {
-          return toToolJsonValue(
-            toolError(checked.code, checked.message, {
-              hints: checked.hints,
-              details: checked.details,
-            }),
-          );
-        }
-
-        const key = routeSnapshotKey(
-          ctx,
-          checked.service,
-          checked.resolved.context.name,
-          checked.resolved.route.name,
-          checked.payloadFingerprint,
-        );
-        const snapshot = snapshots.take(key);
-        if (!snapshot) {
-          return toToolJsonValue(
-            toolError(
-              'stale_confirmation',
-              'Confirmation snapshot is missing or expired. Request confirmation again.',
-              {
-                hints: [
-                  'Request a fresh confirmation prompt with the intended route arguments before calling execute.',
-                ],
-              },
-            ),
-          );
-        }
-
-        const matchesSnapshot =
-          ctx.confirmedAt >= snapshot.shownAt &&
-          snapshot.service === checked.service &&
-          snapshot.context === checked.resolved.context.name &&
-          snapshot.route === checked.resolved.route.name &&
-          snapshot.method === checked.resolved.route.route.method &&
-          snapshot.payloadFingerprint === checked.payloadFingerprint &&
-          snapshot.shown === shownRequest(checked.sent);
-        if (!matchesSnapshot) {
-          return toToolJsonValue(
-            toolError(
-              'stale_confirmation',
-              'Service route arguments changed after user confirmation. Aborting call.',
-              {
-                hints: [
-                  'Re-run confirmation with the exact updated arguments and obtain fresh user approval.',
-                ],
-              },
-            ),
-          );
-        }
-
         const endpoint = registry.resolve(checked.service);
         if (!endpoint.ok) {
-          return toToolJsonValue(endpoint.error);
+          return toToolJsonValue(endpoint.error) as ToolJsonObject;
         }
 
         const routesClient = new ServiceRoutes(
@@ -556,8 +506,8 @@ export function createWowServiceRouteTool(
       } catch (error) {
         return toToolJsonValue(
           enrichClientError(formatClientError(error, ctx.signal)),
-        );
+        ) as ToolJsonObject;
       }
     },
-  };
+  });
 }

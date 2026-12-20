@@ -2,20 +2,20 @@
   "$comment": "Regression ceilings in gzipped bytes, checked by scripts/verify-package.mjs through .github/scripts/size-budget.mjs. Size is not a target: each ceiling sits about 15-20% above what was measured when it was set, to catch an accidental blow-up. Raise one on purpose, in the pull request that needs it, and update its reason.",
   "ceilings": {
     ".": {
-      "gzip": 18000,
-      "reason": "Set 2026-12-20 on initial extraction of @ahoo-wang/wow-ai-tools (D644): zero-dependency contract, approval runner, error/result formatting, byte-budget helpers, snapshot store, fingerprinting, and redaction core."
+      "gzip": 10600,
+      "reason": "Tightened 2026-12-20 to 10,600 B (~20% over measured) after core confirmation and text-utility consolidation."
     },
     "./client": {
-      "gzip": 96000,
-      "reason": "Set 2026-12-20 on initial extraction from @ahoo-wang/wow-client/tools (D644); preserves the previous 96,000 B ceiling before Batch 2 validation consolidation."
+      "gzip": 65000,
+      "reason": "Tightened 2026-12-20 to 65,000 B (~20% over measured) after client validation and defineConfirmedTool consolidation."
     },
     "./registry": {
-      "gzip": 14000,
-      "reason": "Set 2026-12-20 on initial extraction from @ahoo-wang/wow-view-engine/tool-registry + React hooks + pendingActionForm bridge (D644)."
+      "gzip": 10200,
+      "reason": "Tightened 2026-12-20 to 10,200 B (~20% over measured) for the lightweight view tool registry and React hooks."
     },
     "./view": {
-      "gzip": 235000,
-      "reason": "Set 2026-12-20 on initial extraction from @ahoo-wang/wow-view-engine/tools + composeWowTools (D644); preserves ceiling headroom before Batch 2 ProjectedViewSnapshot + ConfirmedTool consolidation."
+      "gzip": 196000,
+      "reason": "Tightened 2026-12-20 to 196,000 B (~20% over measured) after ProjectedViewSnapshot, withholding boundary unification, and ConfirmedTool consolidation."
     }
   }
 }

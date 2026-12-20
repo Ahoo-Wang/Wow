@@ -19,8 +19,8 @@ import type {
 } from '../core/contract.js';
 import { hasOwnKey, ownValue } from '../core/ownKeys.js';
 import { snapshotKeyOf } from '../core/snapshots.js';
+import { formatBoundedList } from '../core/textUtils.js';
 import { isPlainObject } from './descriptorValidation.js';
-import { formatBoundedList } from './errorHintCatalog.js';
 
 export type WaitOptionName = 'default' | 'accepted' | 'committed' | 'snapshot';
 export type CommandResolvedMode = 'open_form' | 'direct_execute';
