@@ -117,7 +117,11 @@ class PostgresDatasetBindings @JvmOverloads constructor(
                             val name = rows.getString(2)
                             val typeName = rows.getString(3)
                             val isEnum = rows.getString(4) == "e"
-                            val nullability = PostgresDatasetNullability.of(relkind, rows.getBoolean(5))
+                            val nullability = PostgresDatasetNullability.of(
+                                relkind,
+                                rows.getBoolean(5),
+                                rows.getBoolean(6)
+                            )
                             columns += PostgresDatasetColumn(name, typeName, nullability, isEnum)
                         }
                         if (columns.isEmpty()) throw PostgresTableMissingException(storage.schema, storage.table)
@@ -128,8 +132,21 @@ class PostgresDatasetBindings @JvmOverloads constructor(
         }
 
     private companion object {
+        /**
+         * The sixth column says whether a column's `attnotnull` holds for every row a read of the relation returns: it
+         * does not when the relation or a descendant of it (a partition, an inheritance child, at any depth, read with
+         * it) is a foreign table, which PostgreSQL does not enforce, lacks the column's `NOT NULL` (an inheritance
+         * child that dropped it before PostgreSQL 18, a parent's `NO INHERIT` one from 18), or holds it as an
+         * unvalidated not-null constraint (`NOT VALID`, from 18) (#9993).
+         */
         const val CATALOG_SQL =
-            "SELECT c.relkind, a.attname, t.typname, t.typtype, a.attnotnull " +
+            "SELECT c.relkind, a.attname, t.typname, t.typtype, a.attnotnull, a.attnotnull AND EXISTS (" +
+                "WITH RECURSIVE tree(relid) AS (SELECT c.oid UNION " +
+                "SELECT i.inhrelid FROM pg_inherits i JOIN tree ON i.inhparent = tree.relid) " +
+                "SELECT 1 FROM tree JOIN pg_class d ON d.oid = tree.relid " +
+                "LEFT JOIN pg_attribute da ON da.attrelid = d.oid AND da.attname = a.attname AND NOT da.attisdropped " +
+                "WHERE d.relkind = 'f' OR da.attnotnull IS NOT TRUE OR EXISTS (SELECT 1 FROM pg_constraint k " +
+                "WHERE k.conrelid = d.oid AND k.contype = 'n' AND k.conkey[1] = da.attnum AND NOT k.convalidated)) " +
                 "FROM pg_class c " +
                 "JOIN pg_namespace n ON n.oid = c.relnamespace " +
                 "JOIN pg_attribute a ON a.attrelid = c.oid " +

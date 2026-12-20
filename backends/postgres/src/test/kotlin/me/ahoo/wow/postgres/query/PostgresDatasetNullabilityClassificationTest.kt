@@ -24,25 +24,29 @@ import org.junit.jupiter.params.provider.CsvSource
  * foreign table's is not enforced.
  */
 class PostgresDatasetNullabilityClassificationTest {
-    @ParameterizedTest(name = "relkind {0}, attnotnull {1}: {2}")
+    @ParameterizedTest(name = "relkind {0}, attnotnull {1}, unenforced {2}: {3}")
     @CsvSource(
-        "r, true, NOT_NULL",
-        "p, true, NOT_NULL",
-        "r, false, NULLABLE",
-        "p, false, NULLABLE",
-        "f, false, NULLABLE",
-        "f, true, UNPROVEN",
-        "v, false, UNPROVEN",
-        "v, true, UNPROVEN",
-        "m, false, UNPROVEN",
-        "m, true, UNPROVEN",
+        "r, true, false, NOT_NULL",
+        "p, true, false, NOT_NULL",
+        "r, true, true, UNPROVEN",
+        "p, true, true, UNPROVEN",
+        "r, false, false, NULLABLE",
+        "p, false, false, NULLABLE",
+        "f, false, false, NULLABLE",
+        "f, true, false, UNPROVEN",
+        "f, true, true, UNPROVEN",
+        "v, false, false, UNPROVEN",
+        "v, true, false, UNPROVEN",
+        "m, false, false, UNPROVEN",
+        "m, true, false, UNPROVEN",
     )
-    fun `only a table's NOT NULL column is proven never NULL`(
+    fun `only a table's NOT NULL column that holds for every row it reads is proven never NULL`(
         relkind: Char,
         notNull: Boolean,
+        unenforced: Boolean,
         expected: String,
     ) {
-        val nullability = PostgresDatasetNullability.of(relkind, notNull)
+        val nullability = PostgresDatasetNullability.of(relkind, notNull, unenforced)
         nullability.name.assert().isEqualTo(expected)
         PostgresDatasetColumn("c", "text", nullability).mayHoldNull.assert().isEqualTo(nullability != NOT_NULL)
     }
