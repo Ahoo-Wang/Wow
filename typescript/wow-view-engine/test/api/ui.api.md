@@ -8579,7 +8579,9 @@ class ViewEngine {
     resolveConflict(target: WriteTarget, choice: ConflictChoice): Promise<ViewInstance | ViewPreferences | void>;
     resolveDefault(summaries: readonly ViewInstanceSummary[], preferences: ViewPreferences, explicit?: string): string | null;
     retryWrite(target: WriteTarget): Promise<ViewInstance | ViewPreferences | void>;
-    save(runtime: ViewRuntime): Promise<ViewInstance>;
+    save(runtime: ViewRuntime, first?: {
+        readonly title?: string;
+    }): Promise<ViewInstance>;
     saveAs(runtime: ViewRuntime, input: SaveAsInput): Promise<ViewInstance>;
     saveOwnedView(dashboard: DashboardRuntime, panelId: string, input: SaveAsInput): Promise<ViewInstance>;
     setAutoRun(definitionId: string, autoRun: boolean): Promise<ViewPreferences>;
@@ -9033,6 +9035,7 @@ interface ViewRuntime<C extends ViewConfig = ViewConfig> {
     readonly kinds: FieldKindRegistry;
     readonly labels: ReferenceLabelReader;
     readonly limits: RuntimeLimits;
+    readonly opened?: C;
     optionSource(remote: string): OptionSource | null;
     refresh(): void;
     readonly refusedScopeFilter: Issue[];
