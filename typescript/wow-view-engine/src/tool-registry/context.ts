@@ -41,11 +41,11 @@ export function useToolRegistry(
   return useContext(InactiveScopeContext) ? null : (own ?? inherited);
 }
 
-/** Returns the nearest {@link ToolRegistryContext} registry while `active` is true, or `null` when inactive. */
+/** Returns the nearest {@link ToolRegistryContext} registry while `active` is true, or `null` when inactive or inside an inactive {@link ToolSurfaceScope}. */
 export function useScopedToolRegistry(
   active: boolean,
 ): ViewToolRegistry | null {
-  const inherited = useContext(ToolRegistryContext);
+  const inherited = useToolRegistry();
   return active ? inherited : null;
 }
 

@@ -71,7 +71,7 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 58 — with it
 | `useRecordDetailBridge` | function | Creates a live `RecordDetailBridge` and stable `ReportRecordDetail` callback for synchronizing a custom host detail drawer with a record surface. | — |
 | `useRegisterForm` | function | Registers a mounted command or action form handle into the active `ViewToolRegistry`. | — |
 | `useReportRecordDetail` | function | Synchronizes a custom host detail drawer's live state into a `ReportRecordDetail` callback and automatically resets it to idle on unmount. | — |
-| `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive. | — |
+| `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive or inside an inactive `ToolSurfaceScope`. | — |
 | `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry; `null` inside an inactive `ToolSurfaceScope`, an explicit one included. | — |
 
 :::

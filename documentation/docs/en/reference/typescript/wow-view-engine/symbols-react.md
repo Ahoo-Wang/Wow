@@ -135,7 +135,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 126 — with its kind 
 | `useRegisterWorkbench` | function | Registers a record or analysis workbench surface into the active `ViewToolRegistry`. | — |
 | `useReportRecordDetail` | function | Synchronizes a custom host detail drawer's live state into a `ReportRecordDetail` callback and automatically resets it to idle on unmount. | — |
 | `useSaveCommands` | function | The write commands of one open view, with the permissions that decide which buttons are live. | [React Hooks](./react#api-useSaveCommands) |
-| `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive. | — |
+| `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive or inside an inactive `ToolSurfaceScope`. | — |
 | `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry; `null` inside an inactive `ToolSurfaceScope`, an explicit one included. | — |
 | `useViewList` | function | The list, the preferences and the permissions of one definition. | [React Hooks](./react#api-useViewList) |
 | `useViewManager` | function | Managing the views a list shows, rather than the one that is open: rename, move to the other audience, delete, reorder and choose a default, with the recovery actions for writes that no runtime owns. | [React Hooks](./react#api-useViewList) |
