@@ -410,27 +410,30 @@ test('the base is judged by its own codecov.yml, is never the head, and a commit
 });
 
 test('a codecov.yml that cannot be read for an outage ends the search: no older week is compared instead (#9980)', async () => {
-  const searched = [];
-  await assert.rejects(
-    findBase({
-      runs: [
-        { head_sha: 'new', created_at: '2026-12-01T00:00:00Z' },
-        { head_sha: 'old', created_at: '2026-11-30T00:00:00Z' },
-      ],
-      at: Date.parse('2026-12-20T00:00:00Z'),
-      head: 'head',
-      repository: 'Ahoo-Wang/Wow',
-      api: async url => {
-        searched.push(new URL(url).searchParams.get('ref'));
-        throw Object.assign(new Error('HTTP 503'), { status: 503 });
-      },
-      uploadsOf: async () => [],
-      totalsWithSessionsOf: async () => ({}),
-      sleep: async () => {},
-    }),
-    /HTTP 503/,
-  );
-  assert.ok(!searched.includes('old'), searched.join());
+  // An outage past the retries, or a refused token: neither says the commit has no counts.
+  for (const status of [503, 403]) {
+    const searched = [];
+    await assert.rejects(
+      findBase({
+        runs: [
+          { head_sha: 'new', created_at: '2026-12-01T00:00:00Z' },
+          { head_sha: 'old', created_at: '2026-11-30T00:00:00Z' },
+        ],
+        at: Date.parse('2026-12-20T00:00:00Z'),
+        head: 'head',
+        repository: 'Ahoo-Wang/Wow',
+        api: async url => {
+          searched.push(new URL(url).searchParams.get('ref'));
+          throw Object.assign(new Error(`HTTP ${status}`), { status });
+        },
+        uploadsOf: async () => [],
+        totalsWithSessionsOf: async () => ({}),
+        sleep: async () => {},
+      }),
+      new RegExp(`HTTP ${status}`),
+    );
+    assert.ok(!searched.includes('old'), searched.join());
+  }
 });
 
 test('a count of codecov.yml not written right after its flag throws (#9980)', () => {

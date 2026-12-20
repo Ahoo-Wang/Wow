@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 import {
   BUDGET_GUARD_VARIABLES,
+  CACHE_WRITE_WORKFLOW,
   CACHE_WRITE_WORKFLOW_PATH,
   JOB_GUARD_HOOK_PATH,
   RUNNER_PROFILES,
@@ -174,13 +175,17 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
     internalCacheUrl: urls.cacheReadUrl,
     push: false,
   });
-  // A dispatch whose run-name renames the run is still ci.yml's: the cache is read by path.
+  // Whatever name a run carries, ci.yml's path reads the cache, and a read workflow's name at another path does not.
   assert.deepEqual(
-    cachePolicyForJob(
-      sameRepoRun({ name: 'CI with new screenshot baselines' }),
-      urls,
-    ),
+    cachePolicyForJob(sameRepoRun({ name: 'Renamed workflow' }), urls),
     cachePolicyForJob(sameRepoRun(), urls),
+  );
+  assert.equal(
+    cachePolicyForJob(
+      sameRepoRun({ name: 'CI', path: '.github/workflows/spoofed.yml' }),
+      urls,
+    ).internalCacheUrl,
+    '',
   );
 
   // Trusted GCP Cache Warm push/schedule/workflow_dispatch on main gets writer tag and write URL.
@@ -429,6 +434,11 @@ test('CI workflows opt in to GCP runners only via repository variables and isola
   );
   assert.equal(RUNNER_PROFILES['gcp-c3d-16-nocache'].noCache, true);
 
+  // The cache writer is known by its file and its name both: the name the dispatcher checks is the file's.
+  assert.match(
+    readFileSync(join(ROOT, CACHE_WRITE_WORKFLOW_PATH), 'utf8'),
+    new RegExp(`^name: ${CACHE_WRITE_WORKFLOW}$`, 'm'),
+  );
   // gcp-cache-warm.yml never runs on pull_request, holds no secrets, disables Actions cache.
   assert.ok(!triggersOf('gcp-cache-warm.yml').includes('pull_request'));
   const warm = workflowJobs('gcp-cache-warm.yml').warm;
@@ -856,7 +866,7 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
       0,
     );
 
-    // A run's REST `name` follows its `run-name`; the guard reads the workflow file, which does not change.
+    // The guard reads the workflow file, which no workflow name or run-name changes.
     const ciGuardNoCache = buildJobGuardScript({
       allowedRepository: 'Ahoo-Wang/Wow',
       expectedWorkflowPath: '.github/workflows/ci.yml',
@@ -1570,7 +1580,7 @@ test('the drain reads every run and job, the oldest first, and launches nothing 
 test('a list read that fails once is tried again, and one that keeps failing still launches nothing (#9983)', async () => {
   const fails = { zone: 2, jobs: 1 };
   const dispatcher = await dispatcherOver({
-    // The zone fails twice: once in the reaper's count, once in the drain's, which is tried again.
+    // The zone fails twice, both in the reaper's count, whose read is tried again and answers the third time.
     zones: zone =>
       zone === 'us-central1-b' && fails.zone-- > 0 ? 503 : { items: [] },
     runs: (status, page) =>

@@ -31,7 +31,9 @@ import {
 // nightly's own report is read once Codecov holds every flag's sessions
 // (codecov-report.mjs), at most 20 minutes after its uploads. The older
 // report is complete by the codecov.yml of its own commit, which asked for as
-// many sessions as that run had shards. With no week-old nightly the job
+// many sessions as that run had shards; the base is never the head itself, and
+// a commit with no codecov.yml, or one whose counts do not parse, is passed
+// over with a warning (any other failure to read it fails). With no week-old nightly the job
 // fails: a gate that cannot find its input does not pass on it. A flag the
 // older report lacks is shown and not compared.
 //
