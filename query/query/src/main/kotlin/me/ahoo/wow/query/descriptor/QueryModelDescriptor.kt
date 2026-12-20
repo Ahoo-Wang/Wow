@@ -220,7 +220,10 @@ data class AnalysisDescriptor(
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val firstLastOrderBy: String? = null,
-    /** The window functions a derived metric may compute over the groups; empty when DERIVED is not offered. */
+    /**
+     * The window functions a derived metric may compute over the groups; empty when DERIVED is not offered, and for a
+     * caller from whom the dataset's policy hides small groups.
+     */
     val windows: List<WindowFunction> = emptyList(),
     /**
      * Whether a group of a query that expands elements may read a root field (`scope: ROOT`); `false` where the
