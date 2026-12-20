@@ -190,7 +190,7 @@ function RolledBack({
   if (saving.error)
     return (
       <p role="alert" className="text-sm text-destructive">
-        {saving.error}
+        {saving.conflict ? t("decidedOverOlder") : saving.error}
       </p>
     );
   const said = saving.busy
@@ -288,7 +288,8 @@ export function DatasetReading({
   const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
-  const seen = versionOf(row.data);
+  // The page's row holds a version too, which may be older than the record's.
+  const seen = complete ? versionOf(row.data) : undefined;
   const edition = useEdition(id, seen, refresh);
   const versions = versionsInOrder(state);
   const { commands } = useServices();
@@ -379,7 +380,7 @@ export function DatasetReading({
                       key={`${id}-${artifact.version}-${state.current}`}
                       version={artifact.version}
                       seen={seen}
-                      busy={rolling.busy}
+                      busy={rolling.busy || edition.behind}
                       onRollBack={rollBack}
                     />
                   ) : undefined

@@ -309,15 +309,16 @@ export const APPROVER: CatalogCaller = {
 
 /**
  * The console's engine over memory sources, with the orders dataset when one
- * is `served`; its datasets are `datasets`, which a test may change between
- * queries.
+ * is `served`; its datasets and sources are `datasets` and `sources`, which a
+ * test may change between queries.
  */
 export function catalogEngine(
   served: readonly DatasetResource[] = [],
   datasets: readonly (typeof DATASET_ROWS)[number][] = DATASET_ROWS,
+  sources: readonly (typeof SOURCE_ROWS)[number][] = SOURCE_ROWS,
 ) {
   const engine = createCatalogEngine({
-    sources: memorySource(SOURCE_ROWS),
+    sources: memorySource(sources),
     datasets: memorySource(datasets),
     store: new MemoryViewStore(),
   });

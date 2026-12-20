@@ -15,6 +15,7 @@ import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
   type CommandOptions,
+  FrameworkErrorCodes,
   WaitPlan,
   WowProblemError,
 } from "@ahoo-wang/wow-client";
@@ -144,6 +145,15 @@ export function catalogCommands(fetcher: Fetcher): CatalogCommands {
       datasets.rollbackDataset(id, { version }, decidedOver(seen)),
     retire: (id, seen) => datasets.retireDataset(id, {}, decidedOver(seen)),
   };
+}
+
+/** Whether `error` is the refusal of a write made from an older version. */
+export function isVersionConflict(error: unknown): boolean {
+  const code =
+    error instanceof WowProblemError
+      ? error.code
+      : (error as { code?: unknown } | null)?.code;
+  return code === FrameworkErrorCodes.AGGREGATE_VERSION_MISMATCH;
 }
 
 /**

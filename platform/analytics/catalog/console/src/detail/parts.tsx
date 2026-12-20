@@ -16,12 +16,8 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n.tsx";
-import {
-  FrameworkErrorCodes,
-  WowProblemError,
-  type CommandResult,
-} from "@ahoo-wang/wow-client";
-import { problemText } from "@/views/catalogCommands.ts";
+import type { CommandResult } from "@ahoo-wang/wow-client";
+import { isVersionConflict, problemText } from "@/views/catalogCommands.ts";
 import type { DefinitionError } from "./datasetRecord.ts";
 
 export function Section({
@@ -101,15 +97,6 @@ export interface Saving {
   saved: boolean;
 }
 
-/** Whether `error` is the refusal of a write made from an older version. */
-function isVersionConflict(error: unknown): boolean {
-  const code =
-    error instanceof WowProblemError
-      ? error.code
-      : (error as { code?: unknown } | null)?.code;
-  return code === FrameworkErrorCodes.AGGREGATE_VERSION_MISMATCH;
-}
-
 /**
  * The version a record's forms edit from, shared by all of them: the
  * record's when they were seeded, moved on by each of their own saves (so a
@@ -124,6 +111,11 @@ export interface Edition {
   seed: number | undefined;
   /** The version the next edit is sent as made from. */
   base: number | undefined;
+  /**
+   * An own save left the record at a version the detail has not read yet:
+   * what it shows, and any action decided over it, is the record before.
+   */
+  behind: boolean;
   /** An own save left the record at `version`. */
   advance(version: number): void;
   reload(): void;
@@ -159,9 +151,11 @@ export function useEdition(
     refresh();
   }, [refresh]);
   const current = state.id === id;
+  const base = current ? state.base : version;
   return {
     seed: current ? state.seed : version,
-    base: current ? state.base : version,
+    base,
+    behind: version !== undefined && base !== undefined && version < base,
     advance,
     reload,
   };
@@ -179,6 +173,7 @@ export function useSaving(refresh: () => void, edition?: Edition): Saving {
   const [saved, setSaved] = useState(false);
   const base = edition?.base;
   const advance = edition?.advance;
+  const form = edition !== undefined;
   const save = useCallback(
     (command: (expectedVersion: number | undefined) => Promise<unknown>) => {
       setBusy(true);
@@ -195,14 +190,25 @@ export function useSaving(refresh: () => void, edition?: Edition): Saving {
         },
         (cause: unknown) => {
           setBusy(false);
-          setConflict(isVersionConflict(cause));
+          const moved = isVersionConflict(cause);
+          setConflict(moved);
           setError(problemText(cause));
+          // A form keeps what was typed and offers to reload; a command
+          // without one is decided anew over the record as it is now.
+          if (moved && !form) refresh();
         },
       );
     },
-    [refresh, base, advance],
+    [refresh, form, base, advance],
   );
-  return { save, busy, error, conflict, saved };
+  // Said once the record is read again: what is done next is decided over it.
+  return {
+    save,
+    busy,
+    error,
+    conflict,
+    saved: saved && edition?.behind !== true,
+  };
 }
 
 /** The version of a record a detail read whole (its snapshot's), if it has one. */

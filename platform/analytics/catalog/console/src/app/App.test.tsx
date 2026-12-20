@@ -12,6 +12,7 @@
  */
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import { WowProblemError } from "@ahoo-wang/wow-client";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
@@ -176,6 +177,40 @@ describe("the console", () => {
         SOURCE_ROWS[0].version,
       ),
     );
+  });
+
+  it("approves from the sources' list the values the row shows pending, and says when it changed", async () => {
+    const { commands } = renderConsole(APPROVER, { path: "/sources" });
+    commands.approveSensitivityChange.mockRejectedValue(
+      new WowProblemError({
+        type: "about:blank",
+        title: "Precondition Failed",
+        status: 412,
+        code: "wow.aggregate.version-mismatch",
+      }),
+    );
+    const { aggregateId, version, state } = SOURCE_ROWS[1];
+    await userEvent.click(
+      await screen.findByRole("button", { name: `Actions for ${aggregateId}` }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Approve lower protection" }),
+    );
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Approve lower protection",
+      }),
+    );
+    await waitFor(() =>
+      expect(commands.approveSensitivityChange).toHaveBeenCalledWith(
+        aggregateId,
+        state.pending,
+        version,
+      ),
+    );
+    expect(
+      (await screen.findAllByText(/The record changed since it was read/))[0],
+    ).toBeVisible();
   });
 
   it("publishes a dataset through the engine's action", async () => {

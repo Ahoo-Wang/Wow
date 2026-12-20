@@ -13,6 +13,9 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { WowProblemError } from "@ahoo-wang/wow-client";
+import { MemoryViewStore } from "@ahoo-wang/wow-view-engine";
+import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
 import { describe, expect, it } from "vitest";
 import {
   catalogEngine,
@@ -21,6 +24,15 @@ import {
   FIRST_RENDER,
   renderConsole,
 } from "@/app/testing.tsx";
+import { createCatalogEngine } from "@/views/engine.ts";
+
+const MISMATCH = new WowProblemError({
+  type: "about:blank",
+  title: "Precondition Failed",
+  status: 412,
+  detail: "The aggregate is at version 10, not 9.",
+  code: "wow.aggregate.version-mismatch",
+});
 
 /**
  * A rollback serves the version again only when its definition compiles as it
@@ -128,6 +140,81 @@ describe("a rollback's outcome", () => {
     );
     await waitFor(() =>
       expect(commands.rollback).toHaveBeenCalledWith(ID, 1, VERSION),
+    );
+  });
+
+  it("is read again when refused over an older version, and goes over the new one when pressed again", async () => {
+    const rows = structuredClone(DATASET_ROWS);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(ID)}`,
+      engine: catalogEngine([], rows),
+    });
+    commands.rollback.mockImplementationOnce(async () => {
+      rows[2].version = VERSION + 1;
+      rows[2].state.title = "Renamed since";
+      throw MISMATCH;
+    });
+    const press = async () => {
+      await userEvent.click(
+        await screen.findByRole(
+          "button",
+          { name: "Roll back to v1" },
+          FIRST_RENDER,
+        ),
+      );
+      await userEvent.click(
+        within(
+          screen.getByRole("form", { name: "Roll back to v1" }),
+        ).getByRole("button", { name: "Roll back" }),
+      );
+    };
+    await press();
+    expect(
+      await screen.findByText(/This record changed since it was read/),
+    ).toBeVisible();
+    await screen.findAllByText("Renamed since");
+    await press();
+    await waitFor(() =>
+      expect(commands.rollback).toHaveBeenLastCalledWith(ID, 1, VERSION + 1),
+    );
+  });
+});
+
+describe("a detail opened from a list that is behind", () => {
+  it("edits from the version of the record read whole, not of the list's row", async () => {
+    const { aggregateId, version } = DATASET_ROWS[2];
+    const moved = structuredClone(DATASET_ROWS);
+    moved[2].version = version + 1;
+    const older = memorySource(DATASET_ROWS);
+    const newer = memorySource(moved);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(aggregateId)}`,
+      engine: createCatalogEngine({
+        sources: memorySource([]),
+        datasets: {
+          ...older,
+          // The detail reads one record; the list a page.
+          paged: (query, ...rest) =>
+            (query.pagination?.size === 1 ? newer : older).paged!(
+              query,
+              ...rest,
+            ),
+        },
+        store: new MemoryViewStore(),
+      }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Title" }, FIRST_RENDER),
+      " 2",
+    );
+    await userEvent.click(
+      within(screen.getByRole("form", { name: "Definition" })).getByRole(
+        "button",
+        { name: "Save" },
+      ),
+    );
+    await waitFor(() =>
+      expect(commands.reviseDataset.mock.lastCall?.[3]).toBe(version + 1),
     );
   });
 });

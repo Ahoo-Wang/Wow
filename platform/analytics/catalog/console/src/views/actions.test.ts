@@ -166,7 +166,7 @@ describe("the actions on a source", () => {
       ["approveLower", "wow"],
     ])
       await expect(harness.run(id, key, {})).rejects.toThrow(
-        "The row holds no version to decide over.",
+        text("decisions.unread"),
       );
     expect(sent.markReviewed).not.toHaveBeenCalled();
     expect(sent.approveSource).not.toHaveBeenCalled();
@@ -345,6 +345,23 @@ describe("the actions on a dataset", () => {
     );
     expect(sent.rollback).toHaveBeenCalledWith("published", 1, SEEN);
     expect(sent.retire).toHaveBeenCalledWith("published", SEEN);
+  });
+
+  it("say that the record changed, in the console's words, when it did", async () => {
+    const sent = commandsStub();
+    sent.approvePublication.mockRejectedValue(
+      new WowProblemError({
+        type: "about:blank",
+        title: "Precondition Failed",
+        status: 412,
+        detail: "The aggregate is at version 8, not 7.",
+        code: "wow.aggregate.version-mismatch",
+      }),
+    );
+    const harness = actionHarness(datasetActions(sent), DATASETS);
+    await expect(harness.run("approve", "requested", {})).rejects.toThrow(
+      text("decisions.moved"),
+    );
   });
 
   it("report the catalog's refusal in its own words", async () => {
