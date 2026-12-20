@@ -108,6 +108,7 @@ describe('the words a vendored piece would say in English', () => {
           to={{ day: '', time: '' }}
           onFrom={() => {}}
           onTo={() => {}}
+          onClear={() => {}}
         />
       </ViewSurface>,
     );

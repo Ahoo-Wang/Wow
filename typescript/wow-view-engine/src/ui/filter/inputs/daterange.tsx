@@ -201,6 +201,9 @@ export function AbsoluteDate({
             to={to}
             onFrom={time => put({ from: { ...from, time } })}
             onTo={time => put({ to: { ...to, time } })}
+            onClear={() =>
+              put({ from: { ...from, time: '' }, to: { ...to, time: '' } })
+            }
           />
         )}
       </PopoverContent>

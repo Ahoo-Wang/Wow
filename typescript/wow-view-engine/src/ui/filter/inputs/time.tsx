@@ -61,6 +61,7 @@ export function TimeOfDay({
   to,
   onFrom,
   onTo,
+  onClear,
 }: {
   range: boolean;
   disabled?: boolean;
@@ -69,6 +70,12 @@ export function TimeOfDay({
   to: { day: string; time: string };
   onFrom(time: string): void;
   onTo(time: string): void;
+  /**
+   * Both times cleared in one write: two writes in one press would each
+   * rebuild the value from this render's bounds, and the second put the
+   * first's time back (#9958).
+   */
+  onClear(): void;
 }) {
   const messages = useViewMessages();
   const announcer = useSurfaceAnnouncer('date-time-status');
@@ -129,8 +136,7 @@ export function TimeOfDay({
             className="fve:self-start"
             disabled={disabled}
             onClick={() => {
-              if (from.time !== '') onFrom('');
-              if (range && to.time !== '') onTo('');
+              if (from.time !== '' || (range && to.time !== '')) onClear();
               setOpen(false);
               land.current = 'add';
               announcer.say(messages.label('label.date.time-removed'));
