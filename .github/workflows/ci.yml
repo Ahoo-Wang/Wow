@@ -26,10 +26,12 @@
 # requests or routine pushes to main.
 name: CI
 on:
+  # main and the release-x.y maintenance lines, the branches a release is tagged
+  # from: a pull request into either is tested before it merges.
   pull_request:
-    branches: [main]
+    branches: [main, 'release-*']
   push:
-    branches: [main]
+    branches: [main, 'release-*']
   workflow_dispatch:
     inputs:
       update-screenshots:
@@ -41,8 +43,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A pull request's new push cancels its older run, and a newer push to main
-  # supersedes an in-progress push run so rapid merges do not saturate the
+  # A pull request's new push cancels its older run, and a newer push to a
+  # branch supersedes its in-progress push run so rapid merges do not saturate the
   # account's runner quota; nightly and release admission use workflow_dispatch,
   # which runs to completion in its own non-cancelling group.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}

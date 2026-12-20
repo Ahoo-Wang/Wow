@@ -702,3 +702,19 @@ test('fetchPages retries transient HTTP 5xx with exponential backoff and stops o
   assert.equal(exhaustedAttempts, 4);
   assert.deepEqual(exhaustedDelays, [500, 1000, 2000]);
 });
+
+test('ci.yml gates a pull request into, and a push to, every branch a release is tagged from (#9987)', () => {
+  const workflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const on = /^on:\n([\s\S]*?)^\S/m.exec(workflow)[1];
+  for (const event of ['pull_request', 'push']) {
+    const branches = new RegExp(
+      `^  ${event}:\\n    branches: \\[([^\\]]*)\\]`,
+      'm',
+    )
+      .exec(on)?.[1]
+      .split(',')
+      .map(branch => branch.trim().replace(/^'|'$/g, ''));
+    // Admission tags main and release-x.y lines: a pull request into either is tested before its merge.
+    assert.deepEqual(branches, ['main', 'release-*'], event);
+  }
+});

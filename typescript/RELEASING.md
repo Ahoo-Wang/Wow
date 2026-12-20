@@ -47,7 +47,7 @@ Maven 和 npm 用同一个版本号、同一个 `v*` tag 一起发布：版本�
 
 这次运行就是发版的测试关口：preflight 不再自己跑测试。准入除了 `ci-gate`，还按名字要求这次运行里每个 JVM 检查分片和集成测试分片在 JDK 25 和 21 上都跑过并成功（`jvmTestJobs`）：`ci-gate` 对被 scope 跳过的 job 也放行，而这些分片合起来就是 `./gradlew :check :integrationTest`（`integration-shards.mjs` 让它们与 `build.gradle.kts` 一致）。preflight 曾在同一个提交上再跑一遍 `:check :integrationTest`，一台 4 核 runner 同时起多个容器测试，10.0.0-beta.13 的运行 44970598998 跑了 70 分钟后失去 runner；它证明不了准入没证明的东西。
 
-为什么不选「要求上一个 tag 以来 main 上每次 push 运行都成功」：push 运行是裁剪过的，拼起来也只是近似覆盖；中途失败、后来修好的运行会永远挡住发布，除非再加一套「以后面的为准」的规则；维护线没有 push 触发，这条规则在那里根本不成立。在发版提交上跑一次完整运行，对 main 和维护线都一样，也不依赖合并节奏。
+为什么不选「要求上一个 tag 以来 main 上每次 push 运行都成功」：push 运行是裁剪过的，拼起来也只是近似覆盖；中途失败、后来修好的运行会永远挡住发布，除非再加一套「以后面的为准」的规则。在发版提交上跑一次完整运行，对 main 和维护线都一样，也不依赖合并节奏。
 
 ## 首发清单
 
@@ -84,7 +84,7 @@ Maven 和 npm 用同一个版本号、同一个 `v*` tag 一起发布：版本�
 3. 创建 GitHub release（tag `v<version>`，指向 main 或 `release-x.y` 上的提交），release notes 按[「发布说明」](#发布说明)用模板写。
 4. 等 `admission`、`npm-pack`、`npm-check`、`preflight`；Maven 两路成功以后 `npm-deploy` 自动发布；等 `npm-smoke`、`maven-check`、`images`（含 `image-check`）、`chart`（含 `chart-check`）都变绿、`release-notes` 建出发布页，这次发布才算完成。
 
-维护线 `release-x.y` 没有 push 触发，不影响发版：准入在 tag 上触发完整运行。给老版本线发补丁时，dist-tag 自动是 `release-x.y`，不会动 `latest`。
+维护线 `release-x.y` 和 `main` 一样：进它的 PR 和推到它上面的提交都跑 `ci.yml`（PR 在合并前就测过，`ci-gate` 照常给出结果），发版时准入仍在 tag 上触发完整运行。给老版本线发补丁时，dist-tag 自动是 `release-x.y`，不会动 `latest`。
 
 支持期（用户 2026-09-24 定）：全项目一个策略，就是 `SECURITY.md` 现有的写法，npm 包也适用——修复发在最新的稳定版本线上，旧版本线逐案评估。曾提议的「上一个次版本 3 个月安全修复」已撤回：Wow 几天就发一个次版本（8.11→8.16 用了六天），这个窗口意味着同时往很多条线回移修复。
 
