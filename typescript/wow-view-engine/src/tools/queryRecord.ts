@@ -88,8 +88,11 @@ function sensitiveKanbanRefusal(
   fields: readonly FieldDefinition[],
 ): ToolJsonObject | undefined {
   const byPath = qualifiedFields(fields);
+  // A view that is such a kanban, and stays one, takes no call at all: a
+  // selection or a detail would tell which rows its lanes hold.
   const refused =
-    (changed && isSensitiveKanban(next, byPath)) ||
+    (isSensitiveKanban(next, byPath) &&
+      (changed || isSensitiveKanban(applied, byPath))) ||
     (loadsMore && isSensitiveKanban(applied, byPath));
   if (!refused) return undefined;
   return toolError(

@@ -133,6 +133,36 @@ export function isSensitiveKanban(
   );
 }
 
+/**
+ * `view_run_action`'s refusal on a record view that is a kanban over a
+ * sensitive lane field: which rows it holds tells their lane.
+ */
+export function closedKanbanRefusal(binding: RecordSurfaceBinding):
+  | {
+      readonly ok: false;
+      readonly code: 'forbidden';
+      readonly message: string;
+      readonly hint: string;
+    }
+  | undefined {
+  const { runtime } = binding;
+  if (
+    !isSensitiveKanban(
+      runtime.getSnapshot().applied,
+      qualifiedFields(runtime.definition.fields),
+    )
+  ) {
+    return undefined;
+  }
+  return {
+    ok: false,
+    code: 'forbidden',
+    message:
+      'This record view is a kanban over a sensitive lane field; the tools run no action on its rows.',
+    hint: 'Ask the user to run the action in the interface, or switch the view to a table or card layout first.',
+  };
+}
+
 /** What a tool says in place of the lanes and rows of a sensitive kanban. */
 export const LANES_WITHHELD =
   'The kanban lane field is sensitive, so its lanes and rows are not shown.';
@@ -277,9 +307,10 @@ export function buildRecordInspect(options: {
       })
     : undefined;
 
-  const listed = isSensitiveKanban(snap.applied, fieldsByName)
-    ? []
-    : (view?.rows ?? []);
+  const closed = isSensitiveKanban(snap.applied, fieldsByName);
+  const listed = closed ? [] : (view?.rows ?? []);
+  // Which rows a sensitive kanban keeps selected tells their lane.
+  const shownSelection = closed ? [] : snap.selection;
   const rows =
     include.has('data') && view
       ? {
@@ -312,7 +343,7 @@ export function buildRecordInspect(options: {
           declaredActions,
           actionProvider,
           allRows: listed,
-          selectedKeys: snap.selection,
+          selectedKeys: shownSelection,
           actionRowKeys,
           now: runtime.environment.now(),
           resolver,
@@ -346,9 +377,9 @@ export function buildRecordInspect(options: {
       ...(kanban ? { kanban } : {}),
     },
     selection: {
-      count: snap.selection.length,
-      keys: snap.selection.slice(0, MAX_SELECTION_KEYS),
-      truncated: snap.selection.length > MAX_SELECTION_KEYS,
+      count: shownSelection.length,
+      keys: shownSelection.slice(0, MAX_SELECTION_KEYS),
+      truncated: shownSelection.length > MAX_SELECTION_KEYS,
     },
     ...(detailOut ? { detail: detailOut } : {}),
     ...(rows ? { rows } : {}),
@@ -361,7 +392,7 @@ export function buildRecordInspect(options: {
     paging,
     rows,
     detailFields: detailOut?.fields,
-    selectionCount: snap.selection.length,
+    selectionCount: shownSelection.length,
   });
 
   const payload: ToolJsonObject = {

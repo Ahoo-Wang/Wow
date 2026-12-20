@@ -28,6 +28,8 @@ import {
   WORKBENCH_RESOLVE_LABELS_WARNING,
 } from './resolveLabels.js';
 import { toolError, toToolJsonObject } from './text.js';
+import { isSensitiveKanban } from './inspectRecord.js';
+import { qualifiedFields } from './redact.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -86,6 +88,18 @@ export async function handleOpenAdHoc(
     config,
   ).filter(found => found.severity === 'error');
   if (errors.length > 0) return buildAdHocValidationError(def, errors);
+  if (
+    config.kind === 'record' &&
+    isSensitiveKanban(config, qualifiedFields(def.fields))
+  ) {
+    return toolError(
+      'forbidden',
+      'An ad-hoc kanban over a sensitive lane field is not opened by the tools: its lanes would tell which lane each record is in.',
+      {
+        hint: 'Use a table or card layout, or a lane field that is not sensitive.',
+      },
+    );
+  }
 
   const title =
     typeof adHoc.title === 'string' && adHoc.title.trim() !== ''

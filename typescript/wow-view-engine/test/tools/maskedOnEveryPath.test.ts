@@ -423,14 +423,20 @@ describe('the tools lay out no kanban by a sensitive field', () => {
       engine,
       runtime,
     });
-    const tools = createViewEngineTools({ registry });
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'full',
+      actionPolicy: { enabled: true, allowedActions: ['note'] },
+    });
     const run = async (name: string, args: ToolJsonObject) =>
       (await tools
         .find(t => t.name === name)!
         .execute(args, {
           signal: new AbortController().signal,
         })) as ToolJsonObject;
-    return { run };
+    const precheck = async (name: string, args: ToolJsonObject) =>
+      tools.find(t => t.name === name)!.precheck!(args);
+    return { run, precheck };
   }
 
   it.each([
@@ -467,6 +473,40 @@ describe('the tools lay out no kanban by a sensitive field', () => {
     const out = await run('view_query', {
       targetId: 'rec',
       record: { layout: 'kanban' },
+    });
+    expect(out.code).toBe('forbidden');
+  });
+
+  it('takes no selection, detail or action on a sensitive kanban', async () => {
+    const { run, precheck } = await surface('kanban');
+    const selected = await run('view_query', {
+      targetId: 'rec',
+      record: { selection: { mode: 'replace', keys: ['o1', 'o2'] } },
+    });
+    expect(selected.code).toBe('forbidden');
+    const decision = await precheck('view_run_action', {
+      targetId: 'rec',
+      actionId: 'note',
+      place: 'row',
+      rowKeys: ['o1'],
+    });
+    expect(decision).toEqual(expect.objectContaining({ allowed: false }));
+    expect(JSON.stringify(decision)).toContain('sensitive lane');
+    const inspected = await run('view_inspect', { targetId: 'rec' });
+    expect(JSON.stringify(inspected)).toContain('"selection":{"count":0');
+  });
+
+  it('opens no headless ad-hoc kanban over a sensitive lane field', async () => {
+    const { run } = await surface('table');
+    const out = await run('view_explore', {
+      targetId: 'rec',
+      action: 'open_ad_hoc',
+      targetDefinitionId: 'orders',
+      adHoc: {
+        kind: 'record',
+        config: { kind: 'record', layout: 'kanban', pageSize: 1 },
+        showInWorkbench: false,
+      },
     });
     expect(out.code).toBe('forbidden');
   });

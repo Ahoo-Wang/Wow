@@ -48,6 +48,7 @@ import {
   formatUnknownArg,
   resolveText,
 } from './text.js';
+import { closedKanbanRefusal } from './inspectRecord.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_MAX_BULK_COUNT = 20;
@@ -382,6 +383,8 @@ export function buildActionPlan(
   }
   const binding = surface.entry.binding as RecordSurfaceBinding;
   const snap = binding.runtime.getSnapshot();
+  const closed = closedKanbanRefusal(binding);
+  if (closed) return closed;
   const definitionId = binding.runtime.definition.id;
   if (!isActionWhitelisted(deps.policy, definitionId, actionId)) {
     return {
