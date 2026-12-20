@@ -31,6 +31,7 @@ import {
 import {
   type FilterExpression,
   FilterOperator,
+  StringComparison,
   TimeUnit,
 } from '../dsl/filter/index.js';
 import { QuerySemanticTypes } from '../dsl/semanticTypes.js';
@@ -538,12 +539,18 @@ function toIsoDateBound(raw: unknown, isSeconds: boolean): string | null {
   return null;
 }
 
+/**
+ * The view filter nodes `expr` means, or `null` where any part of it has no
+ * view filter of the same meaning (match-none, search, an id or tenant
+ * filter, a case-insensitive comparison, a strict bound on a day): a chart
+ * of a broader filter would show other numbers than the aggregate (#9878).
+ */
 function convertFilterNode(
   expr: FilterExpression,
   lookup: FieldLookup,
   descriptor: QueryModelDescriptor,
   scope?: string,
-): Record<string, unknown>[] {
+): Record<string, unknown>[] | null {
   if (expr.op === FilterOperator.MATCH_ALL) {
     return [];
   }
@@ -554,12 +561,9 @@ function convertFilterNode(
   ) {
     const children: Record<string, unknown>[] = [];
     for (const operand of expr.operands) {
-      for (const node of convertFilterNode(
-        operand,
-        lookup,
-        descriptor,
-        scope,
-      )) {
+      const converted = convertFilterNode(operand, lookup, descriptor, scope);
+      if (converted === null) return null;
+      for (const node of converted) {
         if (
           expr.op === FilterOperator.AND &&
           node.op === FilterOperator.AND &&
@@ -619,16 +623,29 @@ function convertFilterNode(
     ];
   }
   if (expr.op === FilterOperator.ELEMENT_MATCH) {
+    const predicate = toFilterTree(
+      expr.predicate,
+      lookup,
+      descriptor,
+      expr.field,
+    );
+    if (predicate === null) return null;
     return [
       {
         field: expr.field,
         operator: FilterOperator.ELEMENT_MATCH,
-        value: toFilterTree(expr.predicate, lookup, descriptor, expr.field),
+        value: predicate,
       },
     ];
   }
   if (!('field' in expr) || typeof expr.field !== 'string') {
-    return [];
+    return null;
+  }
+  if (
+    'stringComparison' in expr &&
+    expr.stringComparison === StringComparison.CASE_INSENSITIVE
+  ) {
+    return null;
   }
 
   const field = expr.field;
@@ -738,7 +755,16 @@ function convertFilterNode(
     expr.op === FilterOperator.LTE
   ) {
     if (temporal) {
-      const bound = toIsoDateBound(expr.value, isSeconds);
+      const inclusive = toIsoDateBound(expr.value, isSeconds);
+      // A view compares a date by on-or-after and on-or-before only: a
+      // strict bound is the next instant the field can hold, or none.
+      const bound =
+        inclusive === null ||
+        expr.op === FilterOperator.GTE ||
+        expr.op === FilterOperator.LTE
+          ? inclusive
+          : nextInstant(inclusive, expr.op === FilterOperator.GT, isSeconds);
+      if (inclusive !== null && bound === null) return null;
       if (bound !== null) {
         const mappedOp =
           expr.op === FilterOperator.GT || expr.op === FilterOperator.GTE
@@ -762,7 +788,24 @@ function convertFilterNode(
   ) {
     return [{ field, operator: expr.op, value: expr.value }];
   }
-  return [];
+  return null;
+}
+
+/**
+ * The instant next after (`later`) or before an instant, one step of the
+ * field's unit away; `null` for a bound written as a day, whose instant
+ * depends on a time zone the view may not share.
+ */
+function nextInstant(
+  bound: string,
+  later: boolean,
+  isSeconds: boolean,
+): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(bound)) return null;
+  const at = Date.parse(bound);
+  if (Number.isNaN(at)) return null;
+  const step = isSeconds ? 1000 : 1;
+  return new Date(at + (later ? step : -step)).toISOString();
 }
 
 function toFilterTree(
@@ -770,9 +813,10 @@ function toFilterTree(
   lookup: FieldLookup,
   descriptor: QueryModelDescriptor,
   scope?: string,
-): Record<string, unknown> {
+): Record<string, unknown> | null {
   if (!expr) return { op: FilterOperator.AND, children: [] };
   const nodes = convertFilterNode(expr, lookup, descriptor, scope);
+  if (nodes === null) return null;
   if (nodes.length === 1 && Array.isArray(nodes[0].children)) {
     return nodes[0];
   }
@@ -834,7 +878,7 @@ function buildVisualSuggestion(
   descriptor: QueryModelDescriptor,
   rowCount: number,
   resolveDefinitionId?: (target: WowModelTarget) => string | null,
-): WowVisualSuggestion {
+): WowVisualSuggestion | undefined {
   const groups = admitted.groupBy ?? [];
   const recommendedChartType = recommendChartType(
     groups,
@@ -863,6 +907,14 @@ function buildVisualSuggestion(
         }
       : metric,
   );
+  // A filter a view cannot hold to the same meaning gives no suggestion.
+  if (
+    filterTree === null ||
+    elements?.some(elem => elem.filter === null) === true ||
+    metrics.some(metric => 'filter' in metric && metric.filter === null)
+  ) {
+    return undefined;
+  }
   const suggestedAnalysisConfig = toToolJsonValue({
     kind: 'analysis',
     filter: filterTree,
@@ -1328,6 +1380,11 @@ export function createWowAggregateTool(
             if (containsRedactedMarker(sliced, REDACTED_VALUE)) {
               warnings.push(
                 'Some field values were redacted as [REDACTED] due to sensitivity or access policy.',
+              );
+            }
+            if (args.suggestChart !== false && visualSuggestion === undefined) {
+              warnings.push(
+                'No chart is suggested: the filter holds a condition an analysis view cannot express with the same meaning (match-none, search, an id or tenant filter, a case-insensitive comparison, or a strict bound on a day), so a chart of it would show other numbers than these rows.',
               );
             }
             return {

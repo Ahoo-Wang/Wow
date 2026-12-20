@@ -404,13 +404,13 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
       ],
     });
 
-    // 4. Deletion fallback when descriptor has no role: 'deleted' field & non-field filter (match-none)
+    // 4. Deletion fallback when descriptor has no role: 'deleted' field
     const noDeletedAgg = setupAggTool(TEST_DESCRIPTOR);
     const delFallbackRes = (await noDeletedAgg.execute(
       {
         target: TARGET,
         deletion: 'all',
-        filter: { op: 'match-none' },
+        filter: { op: 'match-all' },
         metrics: [{ type: 'count', alias: 'cnt' }],
       },
       { signal },
@@ -470,8 +470,8 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
               value: String(sec1 + 3600),
             },
             { op: 'eq', field: 'state.orderDate', value: '2026-09-17' },
-            { op: 'gt', field: 'state.orderDate', value: '2026-09-01' },
-            { op: 'lt', field: 'state.orderDate', value: '2026-09-30' },
+            { op: 'gte', field: 'state.orderDate', value: '2026-09-01' },
+            { op: 'lte', field: 'state.orderDate', value: '2026-09-30' },
             { op: 'gte', field: 'state.formattedDate', value: '2026-09-01' },
             { op: 'gte', field: 'eventTime', value: ms1 },
             { op: 'this-month', field: 'state.createdAt' },
@@ -482,7 +482,7 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
               field: 'state.items',
               predicate: { op: 'starts-with', field: 'sku', value: 'SKU-' },
             },
-            // Unparseable date bound & unhandled field operator fall back gracefully
+            // An unparseable date bound is passed on as written
             { op: 'gte', field: 'state.orderDate', value: '   ' },
             { op: 'eq', field: 'state.orderDate', value: 'not-a-date' },
             { op: 'gte', field: 'state.orderDate', value: true },
@@ -494,11 +494,6 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
             },
             { op: 'gte', field: 'state.createdAt', value: 1e20 },
             { op: 'gte', field: 'state.createdAt', value: '99999999999999999' },
-            {
-              op: 'earlier-days',
-              field: 'state.createdAt',
-              days: 30,
-            },
           ],
         },
         elements: [
@@ -684,5 +679,80 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
     )) as Record<string, unknown>;
     expect(badElemRes.ok).toBe(false);
     expect(badElemRes.code).toBe('validation_failed');
+  });
+});
+
+describe('#9878 a suggested chart has the filter that ran, or is left out', () => {
+  const PAID = { op: 'eq', field: 'state.status', value: 'PAID' };
+  const at = '2026-09-01T10:00:00.000Z';
+  const ms = Date.parse(at);
+
+  it.each([
+    ['match-none', { op: 'match-none' }],
+    [
+      'a search',
+      { op: 'and', operands: [PAID, { op: 'search', query: 'acme' }] },
+    ],
+    [
+      'an id filter',
+      { op: 'and', operands: [PAID, { op: 'id', value: 'c1' }] },
+    ],
+    [
+      'earlier-days',
+      { op: 'earlier-days', field: 'state.createdAt', days: 30 },
+    ],
+    [
+      'a case-insensitive comparison',
+      {
+        op: 'eq',
+        field: 'state.name',
+        value: 'acme',
+        stringComparison: 'case-insensitive',
+      },
+    ],
+    [
+      'a strict bound on a day',
+      { op: 'gt', field: 'state.createdAt', value: '2026-09-01' },
+    ],
+    [
+      'an untranslatable predicate under or',
+      { op: 'or', operands: [PAID, { op: 'search', query: 'acme' }] },
+    ],
+  ])('leaves out the chart for %s, and says why', async (_n, filter) => {
+    const agg = setupAggTool();
+    const out = (await agg.execute(
+      { target: TARGET, filter, metrics: [{ type: 'count', alias: 'cnt' }] },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(out.visualSuggestion).toBeUndefined();
+    expect(JSON.stringify(out.warnings)).toContain('No chart is suggested');
+  });
+
+  it.each([
+    ['gt', 'gte', new Date(ms + 1).toISOString()],
+    ['lt', 'lte', new Date(ms - 1).toISOString()],
+  ])('keeps %s on an instant strict', async (op, operator, from) => {
+    const agg = setupAggTool();
+    const out = (await agg.execute(
+      {
+        target: TARGET,
+        filter: { op, field: 'state.createdAt', value: ms },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    const cfg = (out.visualSuggestion as Record<string, unknown>)
+      .suggestedAnalysisConfig as Record<string, unknown>;
+    expect(cfg.filter).toEqual({
+      op: 'and',
+      children: [
+        {
+          field: 'state.createdAt',
+          operator,
+          value: { type: 'absolute', from },
+        },
+      ],
+    });
   });
 });
