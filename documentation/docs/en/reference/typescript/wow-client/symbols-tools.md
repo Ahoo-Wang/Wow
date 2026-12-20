@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/tools exports, generated from its
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/tools` exports — 31 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/tools.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/tools` exports — 32 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/tools.api.md). This index is English only.
 
 ::: v-pre
 
@@ -39,6 +39,7 @@ Every name `@ahoo-wang/wow-client/tools` exports — 31 — with its kind and th
 | `WowToolObserver` | type | Callback invoked by `runWowToolWithApproval` once per tool invocation with a structured `WowToolObservation`. | — |
 | `WowToolResultInspection` | type | Structured inspection outcome returned by `inspectWowToolResult`. | — |
 | `WowVisualSuggestion` | interface | Visual chart suggestion attached to `WowAggregateOutput` for one-step interactive exploration. | — |
+| `asksForApproval` | function | Whether a call waits for approval: a tool that declares `confirm: 'user'`, and any that writes or carries a risk, whatever it declares, so a write that forgot to say so is not run unasked. | — |
 | `createWowCatalogProvider` | function | Creates a protocol-side `WowCatalogProvider` over full Manifests, `DatasetClient`, and `QueryModelClient.describe()` with ETag caching. | — |
 | `createWowClientTools` | function | Creates protocol-neutral Wow client tools (`wow_query`, `wow_aggregate`, optional `catalog_discover`, and fail-closed P2 `wow_command_execute` / `wow_service_route`) runnable in browsers, Node, MCP servers, and CLIs with zero React or DOM dependencies. | — |
 | `formatWowToolError` | function | Formats a structured Wow tool failure payload into a bounded single-line summary (`[code] summary \| rejected: ... \| issues: ... \| scopeFilterIssues: ... \| hints: ... \| details: ...`) using weighted water-filling truncation so short diagnostic sections are preserved alongside verbose ones. | — |

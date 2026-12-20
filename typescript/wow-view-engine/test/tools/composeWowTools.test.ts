@@ -77,6 +77,33 @@ const SAMPLE_MANIFEST: Manifest = {
 };
 
 describe('composeWowTools', () => {
+  it('says a host’s own tool asks the user first where it writes or carries a risk', () => {
+    const tool = (name: string, over: Partial<WowTool>): WowTool => ({
+      ...makeCustomTool(name, name),
+      ...over,
+    });
+    const tools = composeWowTools({
+      extraTools: [
+        tool('write', { safety: 'write', confirm: undefined }),
+        tool('risky', {
+          safety: 'read',
+          confirm: undefined,
+          risk: 'destructive',
+        }),
+        tool('read', { safety: 'read', confirm: undefined }),
+        tool('declared', { safety: 'write', confirm: 'user' }),
+      ],
+    });
+    expect(
+      Object.fromEntries(tools.map(each => [each.name, each.confirm])),
+    ).toEqual({
+      write: 'user',
+      risky: 'user',
+      read: undefined,
+      declared: 'user',
+    });
+  });
+
   it('shares a WowCatalogProvider automatically, disables duplicate catalog_discover, and deduplicates by viewEngine > wowClient > extraTools', async () => {
     const registry = createViewToolRegistry();
     const collidingViewTool = makeCustomTool('view_inspect', 'extra-view');

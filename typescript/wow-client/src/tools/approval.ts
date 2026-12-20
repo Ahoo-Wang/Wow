@@ -150,7 +150,12 @@ function normalizeApprovalDecision(decision: ToolApprovalDecision): {
   readonly outcome: 'confirmed' | 'declined' | 'expired';
   readonly reason?: string;
 } {
-  return typeof decision === 'string' ? { outcome: decision } : decision;
+  const answer =
+    typeof decision === 'string' ? { outcome: decision } : decision;
+  // A handler of plain JavaScript may answer nothing: that approves nothing.
+  if (!(answer as typeof answer | undefined)?.outcome)
+    throw new TypeError('the approval handler answered no outcome');
+  return answer;
 }
 
 function reasonOrFallback(
@@ -245,7 +250,7 @@ export function resolveToolRisk(
  * and any that writes or carries a risk, whatever it declares, so a write
  * that forgot to say so is not run unasked.
  */
-function asksFirst(
+export function asksForApproval(
   tool: Pick<WowTool, 'safety' | 'confirm' | 'risk'>,
 ): boolean {
   return (
@@ -275,6 +280,28 @@ export async function runWowToolWithApproval<
   const startedAt = observer !== undefined ? now() : 0;
   let currentRisk: ToolRisk = resolveToolRisk(tool);
   let currentApproval: ToolApprovalOutcome | null = null;
+
+  /** What asking the user threw: nobody approved, so the tool is not run. */
+  const notAsked = async (
+    error: unknown,
+    prompt: ToolConfirmationPrompt | null,
+  ): Promise<ToolApprovalRunResult> => {
+    await discardConfirmation(tool, args, ctx);
+    if (ctx.signal.aborted)
+      return finishRefused(abortedResult(currentRisk, prompt), 'aborted');
+    const why = error instanceof Error ? error.message : undefined;
+    return finishRefused(
+      {
+        status: 'refused',
+        refusedBy: 'host',
+        risk: currentRisk,
+        approval: null,
+        prompt,
+        reason: `The user could not be asked to confirm: ${reasonOrFallback(why, 'the confirmation failed')}`,
+      },
+      'confirmation_failed',
+    );
+  };
 
   const finishExecuted = (
     ran: Omit<
@@ -365,7 +392,7 @@ export async function runWowToolWithApproval<
       }
     }
 
-    if (!asksFirst(tool)) {
+    if (!asksForApproval(tool)) {
       const output = await tool.execute(args, ctx);
       return finishExecuted({
         status: 'executed',
@@ -378,7 +405,11 @@ export async function runWowToolWithApproval<
 
     let prompt: ToolConfirmationPrompt | null = null;
     if (tool.confirmation !== undefined) {
-      prompt = await tool.confirmation(args, ctx);
+      try {
+        prompt = await tool.confirmation(args, ctx);
+      } catch (error) {
+        return await notAsked(error, null);
+      }
       currentRisk = resolveToolRisk(tool, prompt);
       if (ctx.signal.aborted) {
         await discardConfirmation(tool, args, ctx);
@@ -422,15 +453,20 @@ export async function runWowToolWithApproval<
       );
     }
 
-    const userDecision = normalizeApprovalDecision(
-      await policy.requestApproval({
-        tool,
-        args,
-        prompt,
-        risk: currentRisk,
-        ctx,
-      }),
-    );
+    let userDecision: ReturnType<typeof normalizeApprovalDecision>;
+    try {
+      userDecision = normalizeApprovalDecision(
+        await policy.requestApproval({
+          tool,
+          args,
+          prompt,
+          risk: currentRisk,
+          ctx,
+        }),
+      );
+    } catch (error) {
+      return await notAsked(error, prompt);
+    }
     if (userDecision.outcome !== 'confirmed' || ctx.signal.aborted) {
       await discardConfirmation(tool, args, ctx);
     }

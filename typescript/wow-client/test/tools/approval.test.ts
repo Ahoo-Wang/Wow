@@ -1114,3 +1114,94 @@ describe('a tool that writes or carries a risk and declares no confirm', () => {
     ).toMatchObject({ status: 'executed', approval: null });
   });
 });
+
+describe('a confirmation that throws, or answers nothing', () => {
+  const boom = () => Promise.reject(new Error('dialog closed'));
+
+  it.each<{
+    name: string;
+    mode?: 'review' | 'turbo';
+    confirmation?: WowTool['confirmation'];
+    requestApproval?: () => never;
+    reason: string;
+  }>([
+    {
+      name: 'the handler rejects',
+      requestApproval: boom as never,
+      reason: 'dialog closed',
+    },
+    {
+      name: 'the handler throws at once',
+      requestApproval: () => {
+        throw new Error('no dialog');
+      },
+      reason: 'no dialog',
+    },
+    {
+      name: 'the handler answers nothing',
+      requestApproval: (() => undefined) as never,
+      reason: 'answered no outcome',
+    },
+    { name: 'the prompt rejects', confirmation: boom, reason: 'dialog closed' },
+    {
+      name: 'the prompt rejects under turbo',
+      mode: 'turbo',
+      confirmation: boom,
+      reason: 'dialog closed',
+    },
+  ])(
+    'is refused, not run, and forgotten: $name',
+    async ({ mode, confirmation, requestApproval, reason }) => {
+      const execute = vi.fn(async () => ({ ok: true }));
+      const discardConfirmation = vi.fn();
+      const events: WowToolObservation[] = [];
+      const result = await runWowToolWithApproval(
+        {
+          name: 'write',
+          description: 'writes',
+          parameters: { type: 'object', properties: {} },
+          safety: 'write',
+          confirm: 'user',
+          confirmation:
+            confirmation ?? (async () => ({ title: 'Sure?' }) as never),
+          discardConfirmation,
+          execute,
+        } as unknown as WowTool,
+        {},
+        makeCtx(),
+        {
+          mode: mode ?? 'review',
+          requestApproval: requestApproval ?? (() => 'confirmed'),
+          observer: event => events.push(event),
+        },
+      );
+      expect(result).toMatchObject({
+        status: 'refused',
+        refusedBy: 'host',
+        approval: null,
+        reason: expect.stringContaining(reason),
+      });
+      expect(execute).not.toHaveBeenCalled();
+      expect(discardConfirmation).toHaveBeenCalledTimes(1);
+      expect(events).toMatchObject([
+        { ok: false, errorCode: 'confirmation_failed', approval: null },
+      ]);
+    },
+  );
+
+  it('says aborted where the call was called off while it was asked', async () => {
+    const ctx = makeCtx();
+    const result = await runWowToolWithApproval(
+      makeConfirmTool({ withConfirmation: true }),
+      {},
+      ctx,
+      {
+        requestApproval: () => {
+          ctx.controller.abort();
+          throw new Error('dialog closed');
+        },
+      },
+    );
+    expect(result).toMatchObject({ status: 'refused', refusedBy: 'aborted' });
+  });
+});

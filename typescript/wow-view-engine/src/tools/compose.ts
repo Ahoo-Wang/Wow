@@ -18,6 +18,7 @@ import {
   type WowTool,
 } from '@ahoo-wang/wow-client/dsl';
 import {
+  asksForApproval,
   createWowCatalogProvider,
   createWowClientTools,
   inspectWowToolResult,
@@ -106,6 +107,15 @@ const RESOLVE_LABELS_DESCRIPTION: Readonly<Record<'zh-CN' | 'en', string>> = {
   'zh-CN':
     '可选：设为 true 时，通过匹配的 ViewEngine 视图定义的静态选项或远程 OptionSource，在单次调用中将分组键 ID 解析为可读标签并附带在 resolvedLabels 中（默认 false）。',
 };
+
+/**
+ * A host's own tool as its runner reads it: one that writes or carries a risk
+ * says it asks the user first, also where its author left that out.
+ */
+const asksFirst = (tool: WowTool): WowTool =>
+  asksForApproval(tool) && tool.confirm !== 'user'
+    ? { ...tool, confirm: 'user' }
+    : tool;
 
 function dedupeToolsByName(tools: readonly WowTool[]): readonly WowTool[] {
   const seen = new Set<string>();
@@ -483,7 +493,7 @@ export function composeWowToolsWith(
   const deduped = dedupeToolsByName([
     ...viewEngineTools,
     ...wowClientTools,
-    ...(options.extraTools ?? []),
+    ...(options.extraTools ?? []).map(asksFirst),
   ]);
 
   if (options.observer === undefined) {

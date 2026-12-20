@@ -17,7 +17,7 @@
  * nothing once the user declined.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   visibleText,
   type ToolConfirmationPrompt,
@@ -557,6 +557,8 @@ describe('visibleText spells out every character a prompt would draw as nothing'
 });
 
 describe('a confirmation whose request cannot be read', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it.each(WRITES)(
     'answers a prompt that says why, and does not throw: $what',
     async ({ tool, args }) => {
@@ -571,7 +573,6 @@ describe('a confirmation whose request cannot be read', () => {
         confirmedAt: Date.now(),
       })) as ToolJsonObject;
       expect(answer.ok).toBe(false);
-      vi.unstubAllGlobals();
     },
   );
 });
