@@ -1,0 +1,110 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(InternalWowApi::class)
+
+package me.ahoo.wow.query.dataset
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.AccessSource
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Descriptor
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Field
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Scope
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Sensitivity
+import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.MaskRule
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * A catalog publication whose protection this node cannot read is refused, never served with less of it (#9820): its
+ * access source, its tenant column and `tenantless`, a field's sensitivity level.
+ */
+class CatalogDatasetPublicationsRefusalTest {
+    private val source = AccessSource(
+        alias = "o",
+        context = "ordering",
+        aggregate = "order",
+        role = "PRIMARY",
+        accessColumnPrefix = "__access_o_",
+        rawAccessColumn = "__access_o__raw",
+    )
+
+    private fun descriptor(
+        scope: Scope = Scope(tenant = "tenant_id"),
+        sources: List<AccessSource> = listOf(source),
+        sensitivity: Sensitivity? = null,
+    ) = Descriptor(
+        name = "analytics.orders",
+        context = "analytics",
+        dataset = "orders",
+        schema = CatalogDatasetPublications.Schema(
+            mapOf(
+                "tenant_id" to Field(types = listOf("string")),
+                "phone" to Field(types = listOf("string"), sensitive = sensitivity),
+            ),
+        ),
+        scope = scope,
+        storage = CatalogDatasetPublications.Storage("clickhouse", "wow_datasets.orders"),
+        accessSources = sources,
+    )
+
+    private fun ruleOf(sensitivity: Sensitivity) =
+        CatalogDatasetPublications.toQueryDataset(descriptor(sensitivity = sensitivity))
+            .declaration.fields.getValue(QueryField("phone")).maskRule
+
+    private fun refusal(descriptor: Descriptor): String =
+        assertThrows<IllegalArgumentException> { CatalogDatasetPublications.toQueryDataset(descriptor) }.message!!
+
+    @Test
+    fun `an access source without its alias, context or aggregate is refused, not dropped`() {
+        listOf(source.copy(alias = ""), source.copy(context = " "), source.copy(aggregate = "")).forEach {
+            refusal(descriptor(sources = listOf(it))).assert().contains("no alias, context or aggregate")
+        }
+    }
+
+    @Test
+    fun `an access source with a policy this node cannot apply is refused`() {
+        listOf(
+            source.copy(policyMode = "declarative"),
+            source.copy(policyMode = "delegated", policyRule = """{"type":"allow"}"""),
+            source.copy(policyMode = "", policyRule = """{"type":"allow"}"""),
+            source.copy(policyMode = "scripted"),
+        ).forEach {
+            refusal(descriptor(sources = listOf(it))).assert().contains("Access source [o]").contains("cannot apply")
+        }
+        CatalogDatasetPublications.toQueryDataset(descriptor(sources = listOf(source.copy(policyMode = "delegated"))))
+            .scope.accessSources.single().accessRule.assert().isNull()
+    }
+
+    @Test
+    fun `a scope whose tenant column and tenantless disagree is refused`() {
+        refusal(descriptor(scope = Scope())).assert().contains("names none and is not tenantless")
+        refusal(descriptor(scope = Scope(tenant = " "))).assert().contains("names none and is not tenantless")
+        refusal(descriptor(scope = Scope(tenant = "tenant_id", tenantless = true)))
+            .assert().contains("names one and is tenantless")
+        CatalogDatasetPublications.toQueryDataset(descriptor(scope = Scope(tenantless = true)))
+            .scope.tenantless.assert().isTrue()
+    }
+
+    /** A level added within 10.x protects no more than masking, so it is read as the strongest this node enforces. */
+    @Test
+    fun `a field of a sensitivity level this node does not know is served confidential, not unmasked`() {
+        (ruleOf(Sensitivity(level = "sealed")) as DeclarationValue.Set<MaskRule>).value.level.assert()
+            .isEqualTo(CONFIDENTIAL)
+        (ruleOf(Sensitivity(level = "")) is DeclarationValue.Set<*>).assert().isFalse()
+    }
+}
