@@ -52,7 +52,7 @@ export class ConfirmationSnapshotStore<T> {
 
   constructor(options?: ConfirmationSnapshotStoreOptions) {
     this.maxEntries = Math.max(
-      1,
+      0,
       Math.min(
         DEFAULT_MAX_SNAPSHOTS,
         options?.maxEntries ?? DEFAULT_MAX_SNAPSHOTS,
@@ -76,7 +76,7 @@ export class ConfirmationSnapshotStore<T> {
   put(key: string, value: T, signal?: AbortSignal): void {
     this.pruneExpired();
     this.delete(key);
-    if (signal?.aborted) return;
+    if (signal?.aborted || this.maxEntries <= 0) return;
 
     while (this.entries.size >= this.maxEntries) {
       const oldestKey = this.entries.keys().next().value;

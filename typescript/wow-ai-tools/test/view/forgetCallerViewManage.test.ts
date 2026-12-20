@@ -32,12 +32,19 @@ import {
   testSource,
 } from '../fixtures.js';
 
-const ADMIN: ViewPermissions = {
-  savePersonal: true,
-  saveShared: true,
-  manageShared: true,
-  manageSystem: true,
-};
+const ADMIN = (): ViewPermissions => ({
+  createPersonal: true,
+  createShared: true,
+  reorder: true,
+  setDefault: true,
+  editSystem: true,
+  instance: () => ({
+    save: true,
+    rename: true,
+    delete: true,
+    changeAudience: true,
+  }),
+});
 
 const WRITES = [
   'create',
@@ -48,18 +55,18 @@ const WRITES = [
   'setPreferences',
 ] as const satisfies readonly (keyof ViewStore)[];
 
-function shared(id: string): ViewInstance {
-  return {
-    id,
-    definitionId: 'orders',
-    kind: 'record',
-    title: 'Shared',
-    audience: 'shared',
-    isSystem: false,
-    revision: 1,
-    config: recordConfig(),
-  };
-}
+const shared = (
+  id: string,
+  over: Partial<ViewInstance> = {},
+): ViewInstance => ({
+  id,
+  definitionId: 'orders',
+  title: id,
+  scope: 'shared',
+  revision: '1',
+  config: recordConfig(),
+  ...over,
+});
 
 describe('forgetCaller with view_manage', () => {
   it('copies no view the assistant opened for the last caller', async () => {

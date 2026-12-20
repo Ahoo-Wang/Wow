@@ -729,6 +729,7 @@ describe('CommandClient', () => {
         base,
         {
           name: 'Update',
+          aliases: [],
           schema: '#/$defs/Update',
           creation: 'none',
           routes: [{ method: 'POST', path: '/c/a/{id}/update' }],
@@ -746,6 +747,7 @@ describe('CommandClient', () => {
         base,
         {
           name: 'Create',
+          aliases: [],
           schema: '#/$defs/Create',
           creation: 'explicit',
           idProperty: 'orderId',
@@ -764,6 +766,7 @@ describe('CommandClient', () => {
         client(),
         {
           name: 'Remove',
+          aliases: [],
           schema: '#/$defs/Remove',
           creation: 'none',
           routes: [{ method: 'DELETE', path: '/c/a/{id}' }],
