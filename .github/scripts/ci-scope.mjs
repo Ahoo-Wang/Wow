@@ -813,11 +813,12 @@ function outputsOf(root) {
   const directory = mkdtempSync(join(tmpdir(), 'ci-scope-head-'));
   try {
     const file = join(directory, 'outputs');
-    const { HEAD_ROOT: _, ...env } = process.env;
+    const env = { ...process.env, GITHUB_OUTPUT: file };
+    delete env.HEAD_ROOT;
     execFileSync(
       process.execPath,
       [join(root, '.github/scripts/ci-scope.mjs')],
-      { env: { ...env, GITHUB_OUTPUT: file }, stdio: 'inherit' },
+      { env, stdio: 'inherit' },
     );
     return Object.fromEntries(
       readFileSync(file, 'utf8')
