@@ -38,13 +38,9 @@ export const INDEX_PAGES = {
     entry: '@ahoo-wang/wow-view-engine/react',
     page: 'symbols-react.md',
   },
-  tools: {
-    entry: '@ahoo-wang/wow-view-engine/tools',
-    page: 'symbols-tools.md',
-  },
-  'tool-registry': {
-    entry: '@ahoo-wang/wow-view-engine/tool-registry',
-    page: 'symbols-tool-registry.md',
+  spi: {
+    entry: '@ahoo-wang/wow-view-engine/spi',
+    page: 'symbols-spi.md',
   },
   ui: { entry: '@ahoo-wang/wow-view-engine/ui', page: 'symbols-ui.md' },
   testing: {

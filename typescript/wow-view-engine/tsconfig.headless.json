@@ -16,10 +16,6 @@
     "src/dashboard",
     "src/runtime",
     "src/store",
-    "src/tool-registry/registry.ts",
-    "src/tool-registry/security.ts",
-    "src/tool-registry/sensitiveKey.ts",
-    "src/tools",
     "src/testing"
   ],
   "exclude": ["src/styles.ts"]

@@ -209,21 +209,23 @@ test('view-engine and what it builds on run its suite, the stories and the site'
   ])
     assert.deepEqual(
       on([path]),
-      ['typescript', 'docs', 'viewEngine', 'storybook'],
+      ['typescript', 'sdk', 'docs', 'viewEngine', 'storybook'],
       path,
     );
 });
 
-test('the other packages unit-test only when a package outside view-engine changes', () => {
+test('the other packages unit-test only when a package or view-engine source changes', () => {
   for (const path of [
     'typescript/wow-client/src/index.ts',
     'typescript/wow-react/src/index.ts',
     'typescript/wow-generator/src/cli.ts',
+    'typescript/wow-ai-tools/src/index.ts',
+    'typescript/wow-view-engine/src/index.ts',
     'typescript/new-package/src/index.ts',
   ])
     assert.ok(scopes([path]).sdk, path);
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
+    'typescript/wow-view-engine/test/setup.ts',
     'typescript/storybook/stories/view-engine/Home.stories.tsx',
     'examples/eshop/web/src/generated/basket/index.ts',
     'gradle.properties',
@@ -372,6 +374,7 @@ test('Markdown next to code keeps everything the code runs', () => {
   // changed file and the view-engine suite includes test:docs.
   assert.deepEqual(on([docs, 'typescript/wow-view-engine/src/index.ts']), [
     'typescript',
+    'sdk',
     'docs',
     'viewEngine',
     'storybook',
@@ -890,7 +893,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `helm=${value}\n` +
       `deployKeys=${value}\n` +
       `skills=${value}\n` +
-      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n` +
+      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store","wow-ai-tools"]' : '[]'}\n` +
       `checkShards=${value ? '["host","apps","runtime","gradle-plugin","compiler","manifest-tools","rest"]' : '[]'}\n` +
       `integrationShards=${value ? '["eshop","host","platform","kafka-elasticsearch-clickhouse","mongo-postgres"]' : '[]'}\n`;
     assert.equal(run({ BASE_SHA: base, HEAD_SHA: head }), output(false));
@@ -930,11 +933,17 @@ test("a library's own tests, goldens and scripts rerun only that package", () =>
 });
 
 test('the unit matrix reruns a package and the packages built on it', () => {
-  const every = ['wow-client', 'wow-react', 'wow-generator', 'wow-view-store'];
-  // The client's sources reach the hooks, the generator and the view store,
-  // which import its dist; the generator's reach the view store too, whose
-  // generated client is held to what it writes; the others' reach only
-  // themselves.
+  const every = [
+    'wow-client',
+    'wow-react',
+    'wow-generator',
+    'wow-view-store',
+    'wow-ai-tools',
+  ];
+  // The client's sources reach the hooks, the generator, the view store and
+  // ai-tools, which import its dist; the generator's reach the view store too,
+  // whose generated client is held to what it writes; view-engine sources reach
+  // ai-tools; the others' reach only themselves.
   assert.deepEqual(unitPackages(['typescript/wow-client/src/index.ts']), every);
   assert.deepEqual(unitPackages(['typescript/wow-client/package.json']), every);
   assert.deepEqual(unitPackages(['typescript/wow-react/src/index.ts']), [
@@ -948,6 +957,12 @@ test('the unit matrix reruns a package and the packages built on it', () => {
     unitPackages(['typescript/wow-view-store/src/wowViewStore.ts']),
     ['wow-view-store'],
   );
+  assert.deepEqual(unitPackages(['typescript/wow-ai-tools/src/index.ts']), [
+    'wow-ai-tools',
+  ]);
+  assert.deepEqual(unitPackages(['typescript/wow-view-engine/src/index.ts']), [
+    'wow-ai-tools',
+  ]);
   // A library's own tests, goldens and scripts rerun only that library.
   assert.deepEqual(
     unitPackages(['typescript/wow-client/test/dsl/filter.test.ts']),
@@ -1017,7 +1032,7 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   // No package without the sdk scope, and a package whenever it is on: the
   // matrix is never empty for a job that runs.
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
+    'typescript/wow-view-engine/test/setup.ts',
     'typescript/wow-react/README.md',
     'typescript/storybook/stories/view-engine/Home.stories.tsx',
     'core/kernel/src/main/kotlin/A.kt',
@@ -1032,11 +1047,10 @@ test('the unit matrix reruns a package and the packages built on it', () => {
 
 test('a path inside a published package runs the Package job without the unit matrix', () => {
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
-    'typescript/wow-view-engine/package.json',
     'typescript/wow-view-engine/README.md',
     'typescript/wow-view-engine/test/setup.ts',
     'typescript/wow-react/README.md',
+    'typescript/wow-ai-tools/README.md',
   ]) {
     assert.ok(scopes([path]).package, path);
     assert.ok(!scopes([path]).sdk, path);

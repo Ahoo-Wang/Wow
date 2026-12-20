@@ -30,15 +30,15 @@ import type {
 } from '../runtime/index.js';
 import { blocksBoard } from '../runtime/dashboard/panels.js';
 import {
+  type MountedDashboardSurface,
   useDashboard,
   useFilterEditor,
   type DashboardController,
   useOpenView,
-  useRegisterDashboard,
-  useToolRegistry,
+  useRegisterMountedSurface,
+  useSurfaceHost,
   useViewRuntime,
 } from '../react/index.js';
-import type { DashboardSurfaceBinding } from '../tools/types.js';
 import { Alert, AlertDescription, AlertTitle } from './components/alert.js';
 import type { PanelHeadingLevel } from './dashboard/DashboardPanelCard.js';
 import { SurfaceAnnouncer, useAnnouncer } from './kit/Announcer.js';
@@ -267,22 +267,22 @@ function EmbeddedBoard({
   const runtime = opened as DashboardRuntime;
   const state = useViewRuntime(runtime);
   const dashboard = useDashboard(runtime);
-  const toolRegistry = useToolRegistry();
+  const surfaceHost = useSurfaceHost();
   const surfaceUid = useId();
-  const engineForTools = props.engine;
-  const dashboardBinding = useMemo<DashboardSurfaceBinding | null>(() => {
-    if (!toolRegistry || !engineForTools) return null;
+  const engineForHost = props.engine;
+  const dashboardBinding = useMemo<MountedDashboardSurface | null>(() => {
+    if (!surfaceHost || !engineForHost) return null;
     return {
       kind: 'dashboard',
       targetId: `embed-dashboard:${runtime.definition.id}:${surfaceUid}`,
       surfaceRole: 'embed',
       editable: false,
-      engine: engineForTools,
+      engine: engineForHost,
       runtime,
       ...(props.messages ? { textWords: props.messages } : {}),
     };
-  }, [toolRegistry, engineForTools, runtime, surfaceUid, props.messages]);
-  useRegisterDashboard(dashboardBinding, toolRegistry);
+  }, [surfaceHost, engineForHost, runtime, surfaceUid, props.messages]);
+  useRegisterMountedSurface(dashboardBinding, surfaceHost);
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
   const today = useReadingDay(

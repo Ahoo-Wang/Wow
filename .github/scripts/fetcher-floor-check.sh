@@ -39,6 +39,7 @@ done
 pnpm "${filters[@]}" build
 
 pnpm --filter @ahoo-wang/wow-client --filter @ahoo-wang/wow-react \
-  --filter @ahoo-wang/wow-generator --filter @ahoo-wang/wow-view-store test
+  --filter @ahoo-wang/wow-generator --filter @ahoo-wang/wow-view-store \
+  --filter @ahoo-wang/wow-ai-tools test
 
 node .github/scripts/package-check.mjs --fetcher-floor
