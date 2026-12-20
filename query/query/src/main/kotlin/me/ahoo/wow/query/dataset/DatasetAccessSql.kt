@@ -38,6 +38,7 @@ class SqlAccessDialect(
 
     fun notEmpty(quotedColumn: String): String = "$quotedColumn $notEmptyOperator ''"
 
+    @InternalWowApi
     companion object {
         val POSTGRES: SqlAccessDialect = SqlAccessDialect(
             trueLiteral = "TRUE",
