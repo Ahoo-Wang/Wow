@@ -387,37 +387,107 @@ describe('a withheld part of an analysis', () => {
     });
   });
 
-  it.each([
-    ['a tool', true],
-    ['the user', false],
-  ])(
-    'stays withheld when %s gives its metric’s name to another',
-    async (_who, isTool) => {
-      const { runtime, call } = asked();
-      const { question } = (await call('view_inspect')) as {
-        question: { metrics: ToolJsonObject[] };
-      };
-      const metrics = [
-        question.metrics[0]!,
-        { type: 'count', alias: 'top' },
-      ] as ToolJsonObject[];
-      if (isTool) {
-        const answer = await call('view_query', { analysis: { metrics } });
-        expect(answer.ok).toBe(true);
-        // It is in force still, so nothing says it was taken off.
-        expect(answer.warnings).toBeUndefined();
-      } else
-        runtime.edit({
-          metrics: [draftOf(runtime).metrics[0], metrics[1]],
-        } as never);
-      expect(draftOf(runtime).metrics[1]).toEqual(metrics[1]);
-      const seen = await call('view_inspect');
-      expect(JSON.stringify(seen)).not.toContain(String(PRICE));
-      expect((seen.question as ToolJsonObject).having).toMatchObject({
-        operands: [{ metric: 'top', withheld: true }, { value: 4 }],
+  const plainTop = { type: 'count', alias: 'top' } as ToolJsonObject;
+
+  it('is not left on a name a tool gives to a plain metric', async () => {
+    const { runtime, call } = asked();
+    const { question } = (await call('view_inspect')) as {
+      question: { metrics: ToolJsonObject[]; having: ToolJsonObject };
+    };
+    const metrics = [question.metrics[0]!, plainTop];
+    const before = draftOf(runtime);
+    // Kept by saying nothing of it, or sent back as it was shown.
+    for (const having of [undefined, question.having]) {
+      const refused = await call('view_query', {
+        analysis: { metrics, ...(having ? { having } : {}) },
       });
-    },
-  );
+      expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
+      expect(refused.message).toContain('"top"');
+      expect(JSON.stringify(refused)).not.toContain(String(PRICE));
+    }
+    expect(draftOf(runtime)).toBe(before);
+    // With a having of its own the name is free, and one equal to the value
+    // held is answered as any other.
+    for (const value of [PRICE, 1]) {
+      expect(
+        await asked().call('view_query', {
+          analysis: { metrics, having: over('top', value) },
+        }),
+      ).toMatchObject({ ok: true });
+    }
+  });
+
+  it.each([
+    ['none', []],
+    [
+      'one worked out from a plain one',
+      [
+        { type: 'count', alias: 'n' },
+        {
+          type: 'derived',
+          alias: 'top',
+          expression: { type: 'metric', metric: 'n' },
+        },
+      ],
+    ],
+  ])('is judged by what its name is left to: %s', async (_what, metrics) => {
+    const { unmaskedHavingRefusal } =
+      await import('../../src/tools/heldConditions.js');
+    const before = draftOf(asked().runtime);
+    const withholds = withheldPaths(definition);
+    const after = { ...before, metrics } as unknown as AnalysisViewConfig;
+    expect(unmaskedHavingRefusal(before, after, withholds)).toMatchObject({
+      code: 'forbidden',
+    });
+    expect(unmaskedHavingRefusal(before, before, withholds)).toBeUndefined();
+  });
+
+  it('may be about another withheld metric, and loses its metric only with it', async () => {
+    const { runtime, call } = asked();
+    const [theirs, top] = draftOf(runtime).metrics;
+    // The metric taken out alone leaves a having that names none.
+    expect(
+      await call('view_query', { analysis: { metrics: [theirs] as never } }),
+    ).toMatchObject({ ok: false });
+    expect(draftOf(runtime).metrics).toHaveLength(2);
+    const lowest = { ...top, function: 'max', label: 'Highest' };
+    expect(
+      await call('view_query', {
+        analysis: {
+          metrics: [{ type: 'count', alias: 'theirs' }, lowest] as never,
+        },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      ((await call('view_inspect')).question as ToolJsonObject).having,
+    ).toMatchObject({ operands: [{ metric: 'top', withheld: true }, {}] });
+  });
+
+  it('is shown once the user puts it on a field everybody may read', async () => {
+    const { runtime, call } = asked();
+    await call('view_inspect');
+    runtime.edit({
+      metrics: [draftOf(runtime).metrics[0], plainTop],
+    } as never);
+    expect(
+      ((await call('view_inspect')).question as ToolJsonObject).having,
+    ).toMatchObject({ operands: [{ metric: 'top', value: PRICE }, {}] });
+  });
+
+  it.each([
+    ['no list', undefined],
+    ['an object', {}],
+    ['a list of nothing', [null]],
+    ['one worked out from nothing', [{ type: 'derived', alias: 'x' }]],
+  ])('is put right where its metrics are stored as %s', async (_w, metrics) => {
+    const { runtime, call } = asked();
+    runtime.edit({ metrics, having: undefined } as never);
+    expect(
+      await call('view_query', {
+        analysis: { metrics: [{ type: 'count', alias: 'n' }] },
+      }),
+    ).toMatchObject({ ok: true });
+  });
 
   it('marked withheld where none is in force is refused, with the way out', async () => {
     const { runtime, call } = asked();
@@ -673,6 +743,22 @@ describe('where else a withheld value is written', () => {
     );
   });
 
+  it.each([
+    [{ field: 'price', operator: 'eq', value: PRICE }, 'Orders · 918,273'],
+    [{ field: 'contact', operator: 'in', value: ['V1'] }, 'Orders · Big One'],
+  ])('is hidden in a saved name as it is written out', async (at, title) => {
+    const named = orders({
+      sensitivity: pii,
+      options: [{ value: 'V1', label: 'Big One' }],
+    });
+    const { engine, runtime, call } = recordOver(named, tree(at), title);
+    await engine.save(runtime);
+    const { target } = (await call('view_inspect')) as {
+      target: ToolJsonObject;
+    };
+    expect(target.title).toBe('Orders');
+  });
+
   it('is hidden in the metrics a definition declares', async () => {
     const declared = {
       ...definition,
@@ -708,12 +794,14 @@ describe('where else a withheld value is written', () => {
     const { signal } = new AbortController();
     const failing = () => Promise.reject(new Error(`no: contact = ${PHONE}`));
     const held = recordOver(definition, tree(leaf('contact', PHONE))).runtime;
-    const read = await guardedRead(failing, held, signal);
+    const read = await guardedRead(failing, { view: held }, signal);
     expect(read).toMatchObject({ error: { ok: false, code: 'failed' } });
     expect(JSON.stringify(read)).not.toContain(PHONE);
     // One whose view holds none is handed on as it is.
     const plain = recordOver(definition, tree(leaf('warehouse', 'CN'))).runtime;
-    await expect(guardedRead(failing, plain, signal)).rejects.toThrow('no:');
+    await expect(guardedRead(failing, { view: plain }, signal)).rejects.toThrow(
+      'no:',
+    );
   });
 });
 

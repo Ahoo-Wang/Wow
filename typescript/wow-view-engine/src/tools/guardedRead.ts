@@ -13,24 +13,33 @@
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type { DataViewConfig } from '../model/index.js';
-import type { ViewRuntime } from '../runtime/index.js';
+import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
+import { withholdsAnywhere } from './lookupModes.js';
 import { heldConditions, leavesIn, withheldPaths } from './shownConditions.js';
 import { toolError } from './text.js';
 
 /**
+ * What a read asks under: a view's own conditions and its scope, or what a
+ * board of `engine` hands down, whose fields do not say where it came from.
+ */
+export type AskedUnder =
+  | { readonly view: ViewRuntime<DataViewConfig> }
+  | { readonly boardOf: ViewEngine };
+
+/**
  * `read`, or what a tool answers where it fails. A source's message may repeat
  * the query, so it is not handed on (the caller throws it as it is) where the
- * query holds a withheld value, or may (`runtime` absent: a board's).
+ * query holds a withheld value, or may: a board's, where any field is withheld.
  */
 export async function guardedRead<T>(
   read: () => Promise<T>,
-  runtime: ViewRuntime<DataViewConfig> | undefined,
+  under: AskedUnder,
   signal: AbortSignal,
 ): Promise<{ readonly value: T } | { readonly error: ToolJsonObject }> {
   try {
     return { value: await read() };
   } catch (error) {
-    if (signal.aborted || (runtime && !holdsWithheld(runtime))) throw error;
+    if (signal.aborted || !mayHoldWithheld(under)) throw error;
     return {
       error: toolError('failed', 'The source refused or failed the read.', {
         hint: 'Its message may repeat a withheld value, so it is not shown. Retry once, or ask the user to look at the view.',
@@ -39,7 +48,9 @@ export async function guardedRead<T>(
   }
 }
 
-function holdsWithheld(runtime: ViewRuntime<DataViewConfig>): boolean {
+function mayHoldWithheld(under: AskedUnder): boolean {
+  if ('boardOf' in under) return withholdsAnywhere(under.boardOf);
+  const runtime = under.view;
   const withholds = withheldPaths(runtime.definition);
   return (
     heldConditions(runtime.getSnapshot().applied, withholds).length > 0 ||

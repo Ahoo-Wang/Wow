@@ -18,21 +18,24 @@
  * the assistant cannot put it back.
  */
 
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type {
   AnalysisViewConfig,
   DataViewConfig,
   Issue,
 } from '../model/index.js';
 import {
+  entriesOf,
   heldConditions,
   heldHaving,
   shownParams,
+  withheldAliases,
   type HeldCondition,
   type WithholdsPath,
 } from './shownConditions.js';
 import { validationIssueHint } from './normalizeDateValue.js';
 import { stableFingerprint } from './snapshots.js';
-import { formatBoundedList, isRecordObject } from './text.js';
+import { formatBoundedList, isRecordObject, toolError } from './text.js';
 
 type Members = Readonly<Record<string, unknown>>;
 
@@ -84,9 +87,9 @@ export function withHeldParts(
   analysisArg: Members,
   current: AnalysisViewConfig,
   withholds: WithholdsPath,
-  kept: ReadonlySet<string>,
 ): Record<string, unknown> {
   const { metrics, having } = analysisArg;
+  const own = entriesOf(current.metrics);
   const heldIn = (entries: AnalysisViewConfig['metrics'][number][]) =>
     entries.flatMap(metric =>
       'filter' in metric && metric.filter
@@ -105,8 +108,8 @@ export function withHeldParts(
             return restored(
               given,
               taking(
-                heldIn(current.metrics.filter(each => each.alias === alias)),
-                heldIn([...current.metrics]),
+                heldIn(own.filter(each => each.alias === alias)),
+                heldIn(own),
               ),
             );
           }),
@@ -115,10 +118,7 @@ export function withHeldParts(
     ...(having === undefined
       ? {}
       : {
-          having: restored(
-            having,
-            taking(heldHaving(current, withholds, kept)),
-          ),
+          having: restored(having, taking(heldHaving(current, withholds))),
         }),
   };
 }
@@ -162,16 +162,14 @@ export function withheldChanges(
   {
     said,
     given,
-    kept,
   }: {
     readonly said: readonly string[];
     /** The call's own arguments, for the conditions it names. */
     readonly given: unknown;
-    readonly kept?: ReadonlySet<string>;
   },
 ): { readonly note?: string; readonly warnings?: readonly string[] } {
-  const had = heldConditions(before, withholds, kept);
-  const has = heldConditions(after, withholds, kept);
+  const had = heldConditions(before, withholds);
+  const has = heldConditions(after, withholds);
   // Said of each the call names: said of those that changed alone, it would
   // tell whether a value given is the one held.
   const named = namedIn(given);
@@ -216,4 +214,41 @@ export function issuesShown(
       ...(hint ? { hint } : {}),
     };
   });
+}
+
+/** Whether the condition `held` stands in a 「只保留」 as it was. */
+function keeps(having: unknown, held: object): boolean {
+  if (Array.isArray(having)) return having.some(each => keeps(each, held));
+  return (
+    isRecordObject(having) && (having === held || keeps(having.operands, held))
+  );
+}
+
+/**
+ * The refusal of a patch that keeps a 「只保留」 as it was, its operand with it,
+ * while the alias it names stops naming a metric over a withheld field: nothing
+ * would say any more that the operand is withheld. Only the very condition in
+ * force counts, kept or sent back as it was shown: one the call gives a value
+ * of its own is never compared, for the answer would tell whether it is equal.
+ */
+export function unmaskedHavingRefusal(
+  before: AnalysisViewConfig,
+  after: AnalysisViewConfig,
+  withholds: WithholdsPath,
+): ToolJsonObject | undefined {
+  const named = new Set(entriesOf(after.metrics).map(metric => metric.alias));
+  const isWithheld = withheldAliases(after, withholds);
+  const lost = heldHaving(before, withholds).filter(
+    ({ name, condition }) =>
+      !(named.has(name) && isWithheld(name)) && keeps(after.having, condition),
+  );
+  return lost.length === 0
+    ? undefined
+    : toolError(
+        'forbidden',
+        `The having on "${lost[0].name}" holds a value over a withheld field, and after this edit that alias would not name one: nothing would say any more that the value is withheld. Nothing was changed.`,
+        {
+          hint: 'Give the new metric another alias and leave the one the having names as it is, or pass a new analysis.having (null to take it off) in the same call.',
+        },
+      );
 }

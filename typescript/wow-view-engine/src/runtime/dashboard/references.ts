@@ -77,6 +77,11 @@ export class PanelReferenceLoads {
     return this.failures.get(instanceId);
   }
 
+  /** Whether the view could not be read for want of its definition, which may yet register (D93). */
+  awaitsDefinition(instanceId: string): boolean {
+    return this.failure(instanceId)?.endsWith(UNREGISTERED) === true;
+  }
+
   /**
    * Starts loading the references a config needs and does not have yet, and
    * says whether it started any.
@@ -227,6 +232,9 @@ export class PanelReferenceLoads {
   }
 }
 
+/** What the engine refuses a view of a definition with that is not registered. */
+const UNREGISTERED = 'view.definition.not-found';
+
 /**
  * Whether a failed read says the view is not there for this reader — the
  * store's `NOT_FOUND` or `FORBIDDEN`, or another answer it would give again
@@ -239,8 +247,5 @@ export class PanelReferenceLoads {
  */
 function gone(error: unknown): boolean {
   if (isViewStoreError(error)) return error.code !== 'UNAVAILABLE';
-  return (
-    isViewCommandError(error) &&
-    error.issue.code !== 'view.definition.not-found'
-  );
+  return isViewCommandError(error) && error.issue.code !== UNREGISTERED;
 }

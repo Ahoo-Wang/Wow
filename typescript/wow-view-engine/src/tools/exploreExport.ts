@@ -333,7 +333,9 @@ export async function buildCsvExport(
     } else {
       const read = await guardedRead(
         () => recordRuntime.exportRows({ signal }),
-        panelId === undefined ? recordRuntime : undefined,
+        panelId === undefined
+          ? { view: recordRuntime }
+          : { boardOf: entry.binding.engine },
         signal,
       );
       if ('error' in read) return read.error;

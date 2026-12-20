@@ -44,27 +44,14 @@ import {
   type FilterTree,
   type Issue,
 } from '../model/index.js';
-import type {
-  CrossFilterOutcome,
-  DashboardRuntime,
-  ViewEngine,
-  ViewRuntime,
-} from '../runtime/index.js';
+import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
 import {
   collectDefinitionFields,
   collectDerivedMetricRefs,
   metricSourceFields,
 } from './definitionFields.js';
-import {
-  everWithheld,
-  hiddenFilterReason,
-  isWithheldIn,
-} from './lookupModes.js';
-import {
-  isSensitiveFieldDefinition,
-  maskedOrNull,
-  REDACTED_VALUE,
-} from './redact.js';
+import { isWithheldIn, withholdsAny } from './lookupModes.js';
+import { isSensitiveFieldDefinition, REDACTED_VALUE } from './redact.js';
 import { targetFieldOf } from '../analysis/mapAcross.js';
 import { isRecordObject, toToolJson } from './text.js';
 
@@ -87,63 +74,6 @@ export function withheldPaths(definition: DataViewDefinition): WithholdsPath {
     const field = fields.get(path);
     return field === undefined || isWithheldIn(definition, field);
   };
-}
-
-/** What a board withholds: a filter whose value `hiddenFilterReason` hides. */
-export function withheldOnBoard(
-  runtime: DashboardRuntime,
-  engine: ViewEngine,
-): Withholds {
-  // Known from the moment a tool asks, before an edit takes a wire away.
-  everWithheld(runtime, engine);
-  return field => hiddenFilterReason(field, runtime, engine) !== null;
-}
-
-/**
- * The fields of a panel a withheld filter of its board is wired to: what the
- * board hands the panel on one is that filter's value, whatever the field is
- * in the panel's own view.
- */
-export function withheldOnPanel(
-  runtime: DashboardRuntime,
-  engine: ViewEngine,
-  panelId: string,
-): ReadonlySet<string> {
-  const panel = runtime
-    .getSnapshot()
-    .applied.panels.find(entry => entry.id === panelId);
-  if (panel?.kind !== 'view') return new Set();
-  const withholds = withheldOnBoard(runtime, engine);
-  const filters = new Map(runtime.fields.map(field => [field.name, field]));
-  return new Set([
-    ...(everWithheld(runtime, engine).fields.get(panelId) ?? []),
-    ...panel.bindings
-      .filter(binding => {
-        const filter = filters.get(binding.dashboardField);
-        return filter !== undefined && withholds(filter);
-      })
-      .map(binding => binding.panelField),
-  ]);
-}
-
-/**
- * The fields among what a board hands panel `panelId` whose value is withheld
- * on the board and would be shown by a view of the panel's own data.
- */
-export function shownOffBoard(
-  runtime: DashboardRuntime,
-  engine: ViewEngine,
-  panelId: string,
-  ...handed: readonly (FilterTree | null | undefined)[]
-): readonly string[] {
-  const definition = runtime.panelDefinition(panelId);
-  if (!definition) return [];
-  const wired = withheldOnPanel(runtime, engine, panelId);
-  const withholds = withheldPaths(definition);
-  const found = handed.flatMap(tree =>
-    leavesIn(tree, name => wired.has(name) && !withholds(name)),
-  );
-  return [...new Set(found.map(leaf => leaf.field))];
 }
 
 /**
@@ -223,7 +153,7 @@ export function whyNotCarried(
 }
 
 /** Whether a condition holds nothing to mask. */
-function holdsNothing(value: unknown): boolean {
+export function holdsNothing(value: unknown): boolean {
   return (
     value === undefined ||
     value === null ||
@@ -385,19 +315,23 @@ export function shownMetrics(
   });
 }
 
+/** The entries of a stored list that are read at all: what is no list has none. */
+export function entriesOf<T>(list: readonly T[] | undefined): T[] {
+  return Array.isArray(list) ? (list.filter(isRecordObject) as T[]) : [];
+}
+
 /**
  * Whether the values under an alias of `config` are a withheld field's: a
  * group's or a metric's own field, and those a derived metric is worked out
- * from. An alias the config has not is withheld, and one in `kept` is whatever
- * it names now (`everWithheldAliases`).
+ * from. One that cannot be read is withheld, and so is an alias the config has
+ * not.
  */
-function withheldAliases(
+export function withheldAliases(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   withholds: WithholdsPath,
-  kept: ReadonlySet<string> = NONE,
 ): (alias: string) => boolean {
   const metrics = new Map(
-    config.metrics.map((metric): [string, AnalysisMetric] => [
+    entriesOf(config.metrics).map((metric): [string, AnalysisMetric] => [
       metric.alias,
       metric,
     ]),
@@ -408,42 +342,12 @@ function withheldAliases(
     if (isSensitiveFieldDefinition(undefined, alias)) return true;
     if (metric.type !== AggregationMetricTypes.DERIVED)
       return metricSourceFields(metric).some(withholds);
+    if (!isRecordObject(metric.expression)) return true;
     const refs: string[] = [];
     collectDerivedMetricRefs(metric.expression, refs);
     return refs.some(ref => judge(ref, new Set([...above, alias])));
   };
-  return alias => kept.has(alias) || judge(alias, new Set());
-}
-
-const NONE: ReadonlySet<string> = new Set();
-
-const seenAliases = new WeakMap<object, Set<string>>();
-
-/**
- * The metrics of an open analysis seen over a withheld field since a tool first
- * read it, by alias. A 「只保留」 names its metric by alias alone and keeps its
- * operand when that alias is given to another, so the alias stays withheld.
- */
-export function everWithheldAliases(
-  runtime: ViewRuntime<DataViewConfig>,
-): ReadonlySet<string> {
-  const known = seenAliases.get(runtime);
-  if (known) return known;
-  const seen = new Set<string>();
-  const note = () => {
-    const withholds = withheldPaths(runtime.definition);
-    const { draft, applied } = runtime.getSnapshot();
-    for (const config of new Set([draft, applied])) {
-      if (config.kind !== 'analysis') continue;
-      const isWithheld = withheldAliases(config, withholds);
-      for (const { alias } of config.metrics)
-        if (isWithheld(alias)) seen.add(alias);
-    }
-  };
-  seenAliases.set(runtime, seen);
-  note();
-  runtime.subscribe(note);
-  return seen;
+  return alias => judge(alias, new Set());
 }
 
 /** The operands of a 「只保留」 condition, whichever its type. */
@@ -458,9 +362,8 @@ const OPERANDS: ReadonlySet<string> = new Set([
 export function shownHaving(
   config: Pick<AnalysisViewConfig, 'metrics' | 'having'>,
   withholds: WithholdsPath,
-  kept?: ReadonlySet<string>,
 ): ToolJsonValue {
-  const isWithheld = withheldAliases(config, withholds, kept);
+  const isWithheld = withheldAliases(config, withholds);
   const said = (having: unknown): ToolJsonValue => {
     if (Array.isArray(having)) return having.map(said);
     if (!isRecordObject(having)) return toToolJson(having);
@@ -474,26 +377,6 @@ export function shownHaving(
     return shown;
   };
   return said(config.having ?? null);
-}
-
-/** The values of a board's filters by name, the withheld ones masked. */
-export function shownFilterValues(
-  runtime: DashboardRuntime,
-  engine: ViewEngine,
-): Record<string, ToolJsonValue> {
-  const withholds = withheldOnBoard(runtime, engine);
-  const fields = new Map(runtime.fields.map(field => [field.name, field]));
-  return Object.fromEntries(
-    Object.entries(runtime.getSnapshot().filters.values).map(
-      ([name, value]): [string, ToolJsonValue] => {
-        const field = fields.get(name);
-        return [
-          name,
-          !field || withholds(field) ? maskedOrNull(value) : toToolJson(value),
-        ];
-      },
-    ),
-  );
 }
 
 /**
@@ -550,9 +433,8 @@ const asHeld = (leaf: FilterLeaf): HeldCondition => ({
 export function heldHaving(
   config: Pick<AnalysisViewConfig, 'metrics' | 'having'>,
   withholds: WithholdsPath,
-  kept?: ReadonlySet<string>,
 ): HeldCondition[] {
-  const isWithheld = withheldAliases(config, withholds, kept);
+  const isWithheld = withheldAliases(config, withholds);
   const walk = (having: unknown): HeldCondition[] => {
     if (Array.isArray(having)) return having.flatMap(walk);
     if (!isRecordObject(having)) return [];
@@ -569,15 +451,17 @@ export function heldHaving(
 export function heldConditions(
   config: DataViewConfig,
   withholds: WithholdsPath,
-  kept?: ReadonlySet<string>,
 ): HeldCondition[] {
   const trees: unknown[] = [config.filter];
   if (config.kind === 'analysis')
-    for (const entry of [...(config.elements ?? []), ...config.metrics])
-      if (isRecordObject(entry)) trees.push(entry.filter);
+    for (const entry of [
+      ...entriesOf<object>(config.elements),
+      ...entriesOf<object>(config.metrics),
+    ])
+      trees.push((entry as { readonly filter?: unknown }).filter);
   return [
     ...trees.flatMap(tree => leavesIn(tree, withholds)).map(asHeld),
-    ...(config.kind === 'analysis' ? heldHaving(config, withholds, kept) : []),
+    ...(config.kind === 'analysis' ? heldHaving(config, withholds) : []),
   ];
 }
 
@@ -609,19 +493,33 @@ export function shownTitle(
       ...heldConditions(applied, withholds),
       ...leavesIn(scopeFilter, withholds).map(asHeld),
     ];
-    return saysHeld(title, held) ? definition.title : title;
+    return saysHeld(title, held, definition) ? definition.title : title;
   }
   if (givenTitles.get(engine)?.has(title)) return title;
-  const fields = new Map<string, FieldDefinition>();
-  collectDefinitionFields(definition.fields, '', fields);
-  return [...fields.keys()].some(withholds) ? definition.title : title;
+  return withholdsAny(definition) ? definition.title : title;
 }
 
-/** Whether `title`, which a person gave or kept, repeats a value held. */
-function saysHeld(title: string, held: readonly HeldCondition[]): boolean {
+/**
+ * Whether `title`, which a person gave or kept, repeats a value held: as it is
+ * held, as its field's option is called, or a number with its digits grouped.
+ */
+function saysHeld(
+  title: string,
+  held: readonly HeldCondition[],
+  definition: DataViewDefinition,
+): boolean {
+  const ungrouped = title.replace(/(?<=\d)[,_\s](?=\d{3})/g, '');
+  const options = definition.fields.flatMap(field => field.options ?? []);
   const says = (value: unknown): boolean => {
     if (typeof value === 'string' || typeof value === 'number')
-      return String(value).trim() !== '' && title.includes(String(value));
+      return (
+        String(value).trim() !== '' &&
+        (title.includes(String(value)) ||
+          ungrouped.includes(String(value)) ||
+          options.some(
+            option => option.value === value && title.includes(option.label),
+          ))
+      );
     if (Array.isArray(value)) return value.some(says);
     return isRecordObject(value) && Object.values(value).some(says);
   };
@@ -630,20 +528,4 @@ function saysHeld(title: string, held: readonly HeldCondition[]): boolean {
       ([key, value]) => OPERANDS.has(key) && says(value),
     ),
   );
-}
-
-/**
- * What a press on a board did, as a tool hands it over: a withheld filter
- * without the values it declares.
- */
-export function shownOutcome(
-  outcome: CrossFilterOutcome,
-  withholds: Withholds,
-): ToolJsonValue {
-  if (outcome.kind === 'none' || !withholds(outcome.filter))
-    return toToolJson(outcome);
-  const filter: Partial<typeof outcome.filter> = { ...outcome.filter };
-  delete filter.options;
-  delete filter.default;
-  return toToolJson({ ...outcome, filter });
 }

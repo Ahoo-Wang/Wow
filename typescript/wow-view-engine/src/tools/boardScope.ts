@@ -21,8 +21,8 @@ import {
 } from '../model/index.js';
 import type { DashboardRuntime, ViewEngine } from '../runtime/index.js';
 import { scopeNotCarried } from './carriedScope.js';
-import { shownOffBoard } from './shownConditions.js';
 import { stableFingerprint } from './snapshots.js';
+import { shownOffBoard } from './withheldOnBoard.js';
 
 /**
  * Whether a board holds anything that is not its reader's: a filter its host

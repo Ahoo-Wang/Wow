@@ -34,12 +34,8 @@ import {
   resolveDashboardFilterLookupModes,
   withheldFilterReason,
 } from './lookupModes.js';
-import {
-  conditionLines,
-  shownFilterValues,
-  shownTitle,
-  withheldOnBoard,
-} from './shownConditions.js';
+import { conditionLines, shownTitle } from './shownConditions.js';
+import { shownFilterValues, withheldOnBoard } from './withheldOnBoard.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';

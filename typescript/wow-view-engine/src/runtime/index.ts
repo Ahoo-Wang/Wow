@@ -71,6 +71,11 @@ export type {
   DashboardRuntimeState,
   HeldFilters,
 } from './dashboard/contract.js';
+export {
+  rehearsalOf,
+  type BoardRehearsal,
+  type EditableBoard,
+} from './dashboard/rehearsal.js';
 export type { DashboardPanelState } from './dashboard/panels.js';
 export type {
   DashboardEditing,

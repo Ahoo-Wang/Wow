@@ -54,10 +54,11 @@ import { blankConditionRefusal, filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import {
   issuesShown,
+  unmaskedHavingRefusal,
   withHeldParts,
   withheldChanges,
 } from './heldConditions.js';
-import { everWithheldAliases, withheldPaths } from './shownConditions.js';
+import { withheldPaths } from './shownConditions.js';
 import { shownMaskRefusal } from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
@@ -332,9 +333,8 @@ export async function handleAnalysisQuery(
   const def = runtime.definition;
   const cap = def.analysis;
   const withholds = withheldPaths(def);
-  const kept = everWithheldAliases(runtime);
   const analysisArg = isRecordObject(args.analysis)
-    ? withHeldParts(args.analysis, snap.draft, withholds, kept)
+    ? withHeldParts(args.analysis, snap.draft, withholds)
     : null;
   const mask = shownMaskRefusal(withholds, args.filter, analysisArg);
   if (mask) return mask;
@@ -460,6 +460,9 @@ export async function handleAnalysisQuery(
       );
     }
 
+    const unmasked = unmaskedHavingRefusal(snap.draft, nextConfig, withholds);
+    if (unmasked) return unmasked;
+
     const prevApplied = snap.applied;
     const prevRows =
       snap.result?.data.kind === 'analysis' ? snap.result.data.view.rows : [];
@@ -506,7 +509,6 @@ export async function handleAnalysisQuery(
     ...withheldChanges(snap.draft, finalState.draft, withholds, {
       said: filterWarnings,
       given: [args.filter, args.analysis],
-      kept,
     }),
   });
 }

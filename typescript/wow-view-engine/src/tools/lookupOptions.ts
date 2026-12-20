@@ -56,6 +56,8 @@ export interface DataFieldLookupTarget {
   readonly definition: DataViewDefinition;
   readonly engine: ViewEngine;
   readonly runtime?: ViewRuntime<DataViewConfig>;
+  /** Whether `runtime` is a board's panel, which asks under what it is handed. */
+  readonly isOnBoard?: boolean;
   readonly words?: TextWords;
   readonly hostWords?: TextWords;
 }
@@ -366,10 +368,10 @@ export async function lookupFromDataField(
   }
 
   const candidateSource = runtime?.valueCandidates(fieldName) ?? null;
-  if (candidateSource) {
+  if (runtime && candidateSource) {
     const read = await guardedRead(
       () => candidateSource.search(query, { signal }),
-      runtime ?? undefined,
+      target.isOnBoard ? { boardOf: engine } : { view: runtime },
       signal,
     );
     if ('error' in read) return read.error;

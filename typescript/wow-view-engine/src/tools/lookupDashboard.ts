@@ -264,7 +264,7 @@ export async function lookupFromDashboardFilter(
     if (candidates) {
       const read = await guardedRead(
         () => candidates.search(query, { signal }),
-        undefined,
+        { boardOf: engine },
         signal,
       );
       if ('error' in read) return read.error;
@@ -357,7 +357,7 @@ export async function lookupFromDashboardFilter(
   if (candidates) {
     const read = await guardedRead(
       () => candidates.search(query, { signal }),
-      undefined,
+      { boardOf: engine },
       signal,
     );
     if ('error' in read) return read.error;

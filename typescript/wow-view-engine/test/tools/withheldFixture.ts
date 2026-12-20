@@ -168,3 +168,16 @@ export function toolsOver(
         signal: new AbortController().signal,
       })) as ToolJsonObject;
 }
+
+/** A stored board of `config` open over orders, its panels' views known. */
+export async function openBoard(
+  config: Partial<DashboardViewConfig>,
+  definition = orders({ sensitivity: { level: 'pii', comparable: true } }),
+  others: readonly DataViewDefinition[] = [],
+) {
+  const engine = engineOf(definition, config, others);
+  const runtime = await engine.open('b1');
+  if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
+  await runtime.ready();
+  return { engine, runtime, call: toolsOver(engine, runtime) };
+}

@@ -235,7 +235,7 @@ export interface DashboardFilterEditing {
 }
 
 /** What the edits need of the runtime that holds the board. */
-interface EditingHost {
+export interface EditingHost {
   /** Whether the board is being built, which every edit asks first. */
   building(): boolean;
   /** The draft an edit works its ids and places out on; `null` once disposed. */
@@ -286,6 +286,8 @@ export interface BoardEdits extends DashboardEditing, DashboardFilterEditing {
   carry(panel: DashboardPanel): void;
   /** What a filter starts at in the draft now; `null` for none. */
   defaultOf(name: string): FilterValue | null;
+  /** The same edits over another board, with a copy of the history (`boardRehearsal`). */
+  rehearse(trial: Partial<EditingHost>): BoardEdits;
 }
 
 /**
@@ -294,8 +296,10 @@ export interface BoardEdits extends DashboardEditing, DashboardFilterEditing {
  * adds works its id and place out once, on the draft, and the screen gets
  * that very panel or tab rather than working both out again.
  */
-export function boardEditing(host: EditingHost): BoardEdits {
-  const history = new EditHistory();
+export function boardEditing(
+  host: EditingHost,
+  history = new EditHistory(),
+): BoardEdits {
   /**
    * The draft an edit works on, or `null` when it is refused: outside
    * building, or once disposed. A placement is an edit like any other.
@@ -503,6 +507,7 @@ export function boardEditing(host: EditingHost): BoardEdits {
         null
       );
     },
+    rehearse: trial => boardEditing({ ...host, ...trial }, history.copy()),
     ...filterEditing(host, edit, draftFor),
   };
 }

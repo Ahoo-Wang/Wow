@@ -228,6 +228,14 @@ export class EditHistory {
     };
   }
 
+  /** The same steps, for edits that are only tried (`boardRehearsal`). */
+  copy(): EditHistory {
+    const copied = new EditHistory();
+    copied.done = [...this.done];
+    copied.undone = [...this.undone];
+    return copied;
+  }
+
   /** Starts again: after a revert, a save, or a board read anew. */
   clear(): void {
     this.done = [];

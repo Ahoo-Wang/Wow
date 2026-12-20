@@ -35,17 +35,16 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import {
-  shownFilterValues,
-  shownOutcome,
-  withheldOnBoard,
-} from './shownConditions.js';
 import { holdsShownMask, maskedDefaultRefusal } from './shownMask.js';
 import {
   hidesFilter,
-  lastWireRefusal,
+  lostWireRefusal,
   maskedPressRefusal,
   openedPanelRefusal,
+  shownFilterValues,
+  shownOutcome,
+  withheldOnBoard,
+  type DraftBinding,
 } from './withheldOnBoard.js';
 import { resolveSurfaceOrError } from './wait.js';
 
@@ -462,8 +461,6 @@ export function createDashboardControlTool(
       ]);
       if (!resolved.ok) return resolved.error;
       const binding = resolved.entry.binding as DashboardSurfaceBinding;
-      // What is withheld is known before an edit takes a wire away.
-      withheldOnBoard(binding.runtime, binding.engine);
 
       if (EDIT_ACTIONS.has(action)) {
         if (!deps.allowDraftEdit || binding.editable === false) {
@@ -477,22 +474,16 @@ export function createDashboardControlTool(
           hidesFilter(name, binding.runtime, binding.engine),
         );
         if (masked) return masked;
-        const last = lastWireRefusal(binding, action, args);
-        if (last) return last;
+        const edit = (on: DraftBinding) =>
+          handleDraftEdit(on, action, args, deps.contentUrls ?? IN_APP_ONLY);
+        const lost = lostWireRefusal(binding, edit);
+        if (lost) return lost;
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,
           deps.registry.getHostContext().textWords,
           binding.engine,
         );
-        return resolveJsonText(
-          handleDraftEdit(
-            binding,
-            action,
-            args,
-            deps.contentUrls ?? IN_APP_ONLY,
-          ),
-          resolver,
-        );
+        return resolveJsonText(edit(binding), resolver);
       }
 
       return handleReadAction(deps, binding, action, args);

@@ -12,23 +12,166 @@
  */
 
 /**
- * What `dashboard_control` asks of a board's withheld filters before it acts:
- * whether one's value may be answered, whether a press names a group, and
- * whether a panel opened on its own would show what the board withholds.
+ * What a board withholds from the assistant, judged by the board as it is: a
+ * filter's value, what it hands a panel, and what `dashboard_control` may do
+ * with either — whether a press names a group, whether a panel opened on its
+ * own would show one, and whether an edit leaves nothing to say that a value
+ * is withheld.
  */
 
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type { RecordData } from '../model/index.js';
-import { withheldWires } from './lookupModes.js';
+import type { ToolJsonObject, ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
+import { bindingsOf, isViewPanel, panelsOf } from '../dashboard/index.js';
+import { isFilterGroup, isFilterNode } from '../filter/index.js';
+import type {
+  DashboardViewConfig,
+  FilterLeaf,
+  FilterTree,
+  RecordData,
+} from '../model/index.js';
 import {
+  rehearsalOf,
+  type BoardRehearsal,
+  type CrossFilterOutcome,
+  type DashboardRuntime,
+  type DashboardRuntimeState,
+  type EditableBoard,
+  type ViewEngine,
+} from '../runtime/index.js';
+import {
+  hiddenFilterReason,
+  ownWithheldReason,
+  shownBoards,
+  wiresOf,
+  withholdsAnywhere,
+} from './lookupModes.js';
+import { maskedOrNull } from './redact.js';
+import {
+  entriesOf,
+  holdsNothing,
   leavesIn,
-  shownOffBoard,
-  withheldOnBoard,
   withheldPaths,
+  type Withholds,
 } from './shownConditions.js';
 import { maskedGroupRefusal } from './shownMask.js';
-import { formatBoundedList, isRecordObject, toolError } from './text.js';
+import { stableFingerprint } from './snapshots.js';
+import { formatBoundedList, toToolJson, toolError } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
+
+/** What a board withholds: a filter whose value `hiddenFilterReason` hides. */
+export function withheldOnBoard(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): Withholds {
+  return field => hiddenFilterReason(field, runtime, engine) !== null;
+}
+
+/**
+ * The fields of panel `panelId` whose value in `trees`, which its board hands
+ * it or handed it when it last ran, is not shown. One is shown only while it
+ * is what the board hands the panel now, through filters that are all shown: a
+ * scope left over from a wire that is gone says nothing of where it came from.
+ */
+export function withheldOnPanel(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+  panelId: string,
+  ...trees: readonly (FilterTree | null | undefined)[]
+): ReadonlySet<string> {
+  const withholds = withheldOnBoard(runtime, engine);
+  const shown = new Set(
+    runtime.fields.filter(each => !withholds(each)).map(each => each.name),
+  );
+  const wires = shownBoards(runtime).flatMap(board =>
+    panelsOf(board)
+      .filter(isViewPanel)
+      .filter(panel => panel.id === panelId)
+      .flatMap(bindingsOf),
+  );
+  const handed = runtime.handOver(panelId);
+  const present = new Set(
+    [handed?.scopeFilter, handed?.filter]
+      .flatMap(outerLeaves)
+      .map(stableFingerprint),
+  );
+  const isMarked = withholdsAnywhere(engine);
+  return new Set(
+    trees
+      .flatMap(outerLeaves)
+      .filter(leaf => {
+        if (holdsNothing(leaf.value)) return false;
+        const from = wires.filter(wire => wire.panelField === leaf.field);
+        return !(
+          from.every(wire => shown.has(wire.dashboardField)) &&
+          (!isMarked ||
+            (from.length > 0 && present.has(stableFingerprint(leaf))))
+        );
+      })
+      .map(leaf => leaf.field),
+  );
+}
+
+/** The conditions of `tree` itself, not those a predicate among them holds. */
+function outerLeaves(tree: FilterTree | null | undefined): FilterLeaf[] {
+  if (!isFilterGroup(tree)) return [];
+  return tree.children.flatMap(node => {
+    if (!isFilterNode(node)) return [];
+    return isFilterGroup(node) ? outerLeaves(node) : [node];
+  });
+}
+
+/**
+ * The fields among what a board hands panel `panelId` whose value is withheld
+ * on the board and would be shown by a view of the panel's own data.
+ */
+export function shownOffBoard(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+  panelId: string,
+  ...handed: readonly (FilterTree | null | undefined)[]
+): readonly string[] {
+  const definition = runtime.panelDefinition(panelId);
+  if (!definition) return [];
+  const withholds = withheldPaths(definition);
+  return [...withheldOnPanel(runtime, engine, panelId, ...handed)].filter(
+    name => !withholds(name),
+  );
+}
+
+/** The values of a board's filters by name, the withheld ones masked. */
+export function shownFilterValues(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): Record<string, ToolJsonValue> {
+  const withholds = withheldOnBoard(runtime, engine);
+  const fields = new Map(runtime.fields.map(field => [field.name, field]));
+  return Object.fromEntries(
+    Object.entries(runtime.getSnapshot().filters.values).map(
+      ([name, value]): [string, ToolJsonValue] => {
+        const field = fields.get(name);
+        return [
+          name,
+          !field || withholds(field) ? maskedOrNull(value) : toToolJson(value),
+        ];
+      },
+    ),
+  );
+}
+
+/**
+ * What a press on a board did, as a tool hands it over: a withheld filter
+ * without the values it declares.
+ */
+export function shownOutcome(
+  outcome: CrossFilterOutcome,
+  withholds: Withholds,
+): ToolJsonValue {
+  if (outcome.kind === 'none' || !withholds(outcome.filter))
+    return toToolJson(outcome);
+  const filter: Partial<typeof outcome.filter> = { ...outcome.filter };
+  delete filter.options;
+  delete filter.default;
+  return toToolJson({ ...outcome, filter });
+}
 
 /** Whether the filter `name` is one whose value is not shown. */
 export function hidesFilter(
@@ -104,59 +247,107 @@ export function openedPanelRefusal(
       );
 }
 
-/** The filter and the panel whose wires an edit takes off, if it takes any. */
-function unwiring(
-  action: string,
-  args: ToolJsonObject,
-): { readonly panelId: string; readonly name?: string } | undefined {
-  if (action === 'manage_filter' && isRecordObject(args.filterSpec)) {
-    const { op, name, panelId } = args.filterSpec;
-    return (op === 'unbind' || op === 'bind') &&
-      typeof name === 'string' &&
-      typeof panelId === 'string'
-      ? { panelId, name }
-      : undefined;
-  }
-  const replaces =
-    action === 'remove_panel' ||
-    (action === 'update_panel' &&
-      isRecordObject(args.panelSpec) &&
-      args.panelSpec.instanceId !== undefined);
-  return replaces && typeof args.panelId === 'string'
-    ? { panelId: args.panelId }
-    : undefined;
+/** A dashboard's surface to edit, its board the open one or a rehearsal of it. */
+export type DraftBinding = Omit<DashboardSurfaceBinding, 'runtime'> & {
+  readonly runtime: EditableBoard;
+};
+
+/** Whether a board holds a value of the filter: the reader's, its default or the fixed scope. */
+function holdsValue(
+  name: string,
+  { fields, fixed }: DashboardViewConfig,
+  filters: DashboardRuntimeState['filters'],
+): boolean {
+  const stored = entriesOf(fields).find(each => each.name === name)?.default;
+  return (
+    !holdsNothing(stored) ||
+    !holdsNothing(filters.values[name]) ||
+    leavesIn(fixed, field => field === name).length > 0
+  );
+}
+
+/** What says that a filter's value is withheld, on one board. */
+function saidOf(
+  name: string,
+  board: DashboardViewConfig,
+  rehearsal: BoardRehearsal,
+  engine: ViewEngine,
+) {
+  const field = entriesOf(board.fields).find(each => each.name === name);
+  const own = field ? ownWithheldReason(field, engine) : null;
+  const wires = wiresOf(name, board, panel => rehearsal.definitionOf(panel));
+  // Where nothing is withheld, a wire that cannot be read says nothing,
+  // unless it waits for a definition nobody has seen yet.
+  const isMarked = withholdsAnywhere(engine);
+  return {
+    isWithheld: own !== null || wires.some(wire => wire.withheld !== null),
+    keys: new Set([...(own === null ? [] : [own]), ...wires.map(w => w.key)]),
+    speaking: [
+      ...(own === null ? [] : [{ key: own, panelId: null, isRead: true }]),
+      ...wires.filter(
+        wire =>
+          wire.withheld !== null ||
+          (!wire.isRead &&
+            (isMarked || rehearsal.awaitsDefinition(wire.panel))),
+      ),
+    ],
+  };
 }
 
 /**
- * The refusal of an edit that takes the last wire to a withheld field off a
- * filter whose value is stored with the board, as its default or in the fixed
- * scope: saved so, nothing of the board would say any more that it is one.
+ * The refusal of an edit after which nothing would say any more that the value
+ * a filter holds is withheld: it loses a wire to a withheld field, or one that
+ * cannot be read, and no wire known to lead to a withheld field is left. The
+ * edit is made on a rehearsal of the board, and the board it leaves compared
+ * with the one before it, so what the edit is called makes no difference.
  */
-export function lastWireRefusal(
-  { runtime }: DashboardSurfaceBinding,
-  action: string,
-  args: ToolJsonObject,
+export function lostWireRefusal(
+  binding: DashboardSurfaceBinding,
+  edit: (on: DraftBinding) => unknown,
 ): ToolJsonObject | undefined {
-  const edit = unwiring(action, args);
-  if (!edit) return undefined;
-  const { draft } = runtime.getSnapshot();
-  const found = draft.fields.find(({ name, default: stored }) => {
-    if (edit.name !== undefined && edit.name !== name) return false;
-    const wires = withheldWires(name, runtime);
-    return (
-      wires.length > 0 &&
-      wires.every(panelId => panelId === edit.panelId) &&
-      ((stored !== undefined && stored !== null) ||
-        leavesIn(draft.fixed, field => field === name).length > 0)
-    );
-  });
-  return found
-    ? toolError(
-        'forbidden',
-        `Dashboard filter "${found.name}" stores a value with the dashboard, and panel "${edit.panelId}" holds its last wire to a withheld field: without it the value would be shown.`,
-        {
-          hint: `Clear the filter's default first (manage_filter update with defaultValue: null), or ask the user to make this change in the interface.`,
-        },
+  const { engine } = binding;
+  const rehearsal = rehearsalOf(binding.runtime);
+  const before = rehearsal.getSnapshot();
+  edit({ ...binding, runtime: rehearsal });
+  const after = rehearsal.getSnapshot();
+  for (const board of ['draft', 'applied'] as const) {
+    const names = new Set([
+      ...entriesOf(before[board].fields).map(field => field.name),
+      ...leavesIn(before[board].fixed, () => true).map(leaf => leaf.field),
+    ]);
+    for (const name of names) {
+      if (
+        !holdsValue(name, before[board], before.filters) ||
+        !holdsValue(name, after[board], after.filters)
       )
-    : undefined;
+        continue;
+      const was = saidOf(name, before[board], rehearsal, engine);
+      const left = saidOf(name, after[board], rehearsal, engine);
+      const lost = was.speaking.find(wire => !left.keys.has(wire.key));
+      if (lost && !left.isWithheld) return lostWire(name, lost);
+    }
+  }
+  return undefined;
+}
+
+function lostWire(
+  name: string,
+  {
+    panelId,
+    isRead,
+  }: { readonly panelId: string | null; readonly isRead: boolean },
+): ToolJsonObject {
+  const said =
+    panelId === null
+      ? `Dashboard filter "${name}" is withheld by what it declares`
+      : isRead
+        ? `Dashboard filter "${name}" holds a value, and is wired in panel "${panelId}" to a withheld field`
+        : `Dashboard filter "${name}" holds a value, and its wire in panel "${panelId}" cannot be read yet`;
+  return toolError(
+    'forbidden',
+    `${said}: after this edit nothing would say whether the value may be shown.`,
+    {
+      hint: `${isRead ? '' : 'Read the board again with view_inspect once the panel has loaded. '}Clear the filter first (set_filter with filterValue: null, and manage_filter update with defaultValue: null), or ask the user to make this change in the interface.`,
+    },
+  );
 }

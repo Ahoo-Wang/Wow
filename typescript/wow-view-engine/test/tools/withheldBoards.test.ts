@@ -56,6 +56,17 @@ describe('a board’s filter wired to a withheld field', () => {
       ...more,
     }) as unknown as Partial<DashboardViewConfig>;
 
+  /** `board` with the withheld value as the default of `who`. */
+  const withDefault = (more: object = {}) =>
+    board({
+      fixed: nothing,
+      fields: [
+        { name: 'who', label: 'Who', kind: 'string', default: [PHONE] },
+        { name: 'where', label: 'Where', kind: 'string' },
+      ],
+      ...more,
+    });
+
   const openBoard = async (
     config: Partial<DashboardViewConfig>,
     definition = orders({ sensitivity: pii }),
@@ -80,36 +91,34 @@ describe('a board’s filter wired to a withheld field', () => {
       },
     ],
     ['left without its panel', { action: 'remove_panel', panelId: 'p1' }],
-  ])('stays withheld once %s', async (_how, edit: ToolJsonObject) => {
-    const { runtime, call } = await openBoard(board({ fixed: nothing }));
-    const set = await call('dashboard_control', {
-      action: 'set_filter',
-      filterName: 'who',
-      filterValue: [PHONE],
-    });
-    expect(set).toMatchObject({
-      ok: true,
-      value: REDACTED_VALUE,
-      note: expect.stringContaining('not shown back'),
-    });
-    expect(await call('dashboard_control', edit)).toMatchObject({ ok: true });
-    expect(runtime.wiredFields('who')).toEqual([]);
-    const answers = [
-      await call('view_inspect'),
-      await call('dashboard_control', {
-        action: 'set_filter',
-        filterName: 'where',
-        filterValue: ['CN'],
-      }),
-      await call('field_lookup_values', { field: 'who' }),
-    ];
-    expect(JSON.stringify(answers)).not.toContain(PHONE);
-    // One left with no wire has nothing to say what its value is.
-    expect(answers[1]).toMatchObject({
-      ok: true,
-      value: runtime.wiredFields('where').length > 0 ? ['CN'] : REDACTED_VALUE,
-    });
-  });
+  ])(
+    'is not %s by a tool while it holds a value, and is once cleared',
+    async (_how, edit: ToolJsonObject) => {
+      const { runtime, call } = await openBoard(board({ fixed: nothing }));
+      const set = (filterValue: unknown) =>
+        call('dashboard_control', {
+          action: 'set_filter',
+          filterName: 'who',
+          filterValue: filterValue as never,
+        });
+      expect(await set([PHONE])).toMatchObject({
+        ok: true,
+        value: REDACTED_VALUE,
+        note: expect.stringContaining('not shown back'),
+      });
+      const before = runtime.getSnapshot();
+      const refused = await call('dashboard_control', edit);
+      expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
+      expect(JSON.stringify(refused)).not.toContain(PHONE);
+      // Nothing was tried on the board itself.
+      expect(runtime.getSnapshot()).toBe(before);
+      await set(null);
+      expect(await call('dashboard_control', edit)).toMatchObject({ ok: true });
+      expect(runtime.wiredFields('who')).toEqual([]);
+      // With no wire nothing says what a value is, so one is not shown back.
+      expect(await set(['x'])).toMatchObject({ value: REDACTED_VALUE });
+    },
+  );
 
   it('stays withheld when the user takes the wire away between two reads', async () => {
     const { runtime, call } = await openBoard(board({ fixed: nothing }));
@@ -267,7 +276,14 @@ describe('a board’s filter wired to a withheld field', () => {
       {
         action: 'update_panel',
         panelId: 'p1',
-        panelSpec: { instanceId: 'system:orders:all' },
+        panelSpec: { instanceId: 'system:orders:sums' },
+      },
+    ],
+    [
+      'give it another type',
+      {
+        action: 'manage_filter',
+        filterSpec: { op: 'retype', name: 'who', type: 'number' },
       },
     ],
   ])(
@@ -283,7 +299,9 @@ describe('a board’s filter wired to a withheld field', () => {
           ],
         }),
       ];
-      for (const config of stored) {
+      // Given another type a default goes, and with it what it held.
+      const isRetyped = JSON.stringify(edit).includes('retype');
+      for (const config of isRetyped ? [stored[0]!] : stored) {
         const { runtime, call } = await openBoard(config);
         const refused = await call('dashboard_control', edit);
         expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
@@ -338,18 +356,19 @@ describe('a board’s filter wired to a withheld field', () => {
     expect(JSON.stringify(answers)).not.toContain(PHONE);
   });
 
-  it('is known before the first call, and by a copy a tool makes', async () => {
-    const { engine, runtime, call } = await openBoard(
-      board({ fixed: nothing }),
-    );
-    // Nothing was asked yet: the user takes the wire away.
+  it('is shown once the user wires it to a field everybody may read', async () => {
+    const { runtime, call } = await openBoard(board({ fixed: nothing }));
     runtime.setFilterValue('who', [PHONE]);
     runtime.setBuilding(true);
     runtime.unbindPanels('who', ['p1']);
-    runtime.setFilterDefault('who', [PHONE]);
     runtime.bindPanel('who', 'p1', 'status');
-    expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
+    const [who] = (await call('view_inspect')).filters as ToolJsonObject[];
+    expect(who).toMatchObject({ name: 'who', value: [PHONE] });
+    expect(who).not.toHaveProperty('withheld');
+  });
 
+  it('stays withheld in a copy a tool makes, which has the same wires', async () => {
+    const { engine, runtime } = await openBoard(withDefault());
     const { executeManageAction } =
       await import('../../src/tools/manageViewExec.js');
     const { signal } = new AbortController();

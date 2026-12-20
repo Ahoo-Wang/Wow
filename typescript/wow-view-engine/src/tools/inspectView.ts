@@ -50,7 +50,8 @@ import {
   resolveText,
   toolError,
 } from './text.js';
-import { shownTitle, withheldOnPanel } from './shownConditions.js';
+import { shownTitle } from './shownConditions.js';
+import { withheldOnPanel } from './withheldOnBoard.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -428,7 +429,12 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         panelRows: number,
       ): ToolJsonObject => {
         const childState = childRuntime.getSnapshot();
-        const withheldScope = withheldOnPanel(board.runtime, board.engine, id);
+        const withheldScope = withheldOnPanel(
+          board.runtime,
+          board.engine,
+          id,
+          childRuntime.scopeFilter,
+        );
         const childBase: ViewInspectBase = {
           ok: true,
           targets: [],

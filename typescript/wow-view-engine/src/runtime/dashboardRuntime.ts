@@ -58,6 +58,7 @@ import {
 import { blocksBoard, reissued, shownTab } from './dashboard/panels.js';
 import { PanelReferenceLoads } from './dashboard/references.js';
 import { openingState } from './dashboard/opening.js';
+import { boardRehearsal, type BoardRehearsal } from './dashboard/rehearsal.js';
 import { admitBoard } from './dashboard/owned.js';
 import { PanelSync } from './dashboard/panelSync.js';
 import type { WriteState } from './write.js';
@@ -476,6 +477,21 @@ export class DashboardViewRuntime
       history,
     });
     this.load(draft);
+  }
+
+  /** This board to try edits on, none of which is put in force (`rehearsalOf`). */
+  rehearsal(): BoardRehearsal {
+    return boardRehearsal({
+      state: this.state,
+      edits: this.edits,
+      canonical: this.canonical,
+      filtersOn: config => this.values.on(config),
+      definitionOf: panel => this.viewOf(panel)?.definition ?? null,
+      awaitsDefinition: ({ owned, instanceId }) =>
+        owned
+          ? this.options.definitions(owned.definitionId) === null
+          : this.references.awaitsDefinition(instanceId ?? ''),
+    });
   }
 
   async preload(instanceId: string): Promise<void> {

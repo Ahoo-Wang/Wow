@@ -29,12 +29,12 @@ import {
 } from './controlDashboardPanelValidation.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
 import { readOwnedPanel } from './ownedPanelFilters.js';
-import type { DashboardSurfaceBinding } from './types.js';
+import type { DraftBinding } from './withheldOnBoard.js';
 
 const FILTER_TYPE_SET: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
 
 function handlePanelDraftEdit(
-  binding: DashboardSurfaceBinding,
+  binding: DraftBinding,
   action: string,
   args: ToolJsonObject,
   urls: ContentUrlRule,
@@ -212,7 +212,7 @@ function handlePanelDraftEdit(
 }
 
 function handleTabDraftEdit(
-  binding: DashboardSurfaceBinding,
+  binding: DraftBinding,
   args: ToolJsonObject,
 ): ToolJsonObject {
   const runtime = binding.runtime;
@@ -296,7 +296,7 @@ function handleTabDraftEdit(
 }
 
 function handleFilterDraftEdit(
-  binding: DashboardSurfaceBinding,
+  binding: DraftBinding,
   args: ToolJsonObject,
 ): ToolJsonObject {
   const runtime = binding.runtime;
@@ -471,7 +471,7 @@ function handleFilterDraftEdit(
  * URL a panel is given is held to `urls`.
  */
 export function handleDraftEdit(
-  binding: DashboardSurfaceBinding,
+  binding: DraftBinding,
   action: string,
   args: ToolJsonObject,
   urls: ContentUrlRule,
