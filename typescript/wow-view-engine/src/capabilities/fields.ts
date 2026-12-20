@@ -220,6 +220,16 @@ function narrowField(
           : { mask: described.sensitivity.mask }),
       },
     };
+  // A mask on either side masks: the definition may be older than the rule.
+  else if (
+    described.sensitivity?.mask &&
+    next.sensitivity &&
+    !next.sensitivity.mask
+  )
+    next = {
+      ...next,
+      sensitivity: { ...next.sensitivity, mask: described.sensitivity.mask },
+    };
   if (described.project === false) {
     context.findings.push(
       warn(issue('capability.field.not-projectable', at, { field: path })),

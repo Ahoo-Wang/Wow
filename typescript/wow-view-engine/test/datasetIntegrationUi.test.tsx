@@ -185,7 +185,9 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
       detail?.sections?.({
         row: { key: 'o*', data: { order_id: 'o*' } },
         complete: true,
-        runtime: {} as never,
+        runtime: {
+          definition: app.engine.definitions.get('retail.sales'),
+        } as never,
         refresh: () => {},
       }) ?? [],
     ).toHaveLength(sections);
@@ -791,7 +793,7 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
         data: { order_id: 'ord-42', tenant_id: 't-7' },
       },
       complete: true,
-      runtime: {} as never,
+      runtime: { definition: { fields: [] } } as never,
       refresh: () => {},
     });
     expect(sections).toHaveLength(1);
@@ -826,7 +828,7 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
     ]).sections?.({
       row: { key: 'ord-42', data: { order_id: 'ord-42' } },
       complete: true,
-      runtime: {} as never,
+      runtime: { definition: { fields: [] } } as never,
       refresh: () => {},
     });
     render(<MessagesProvider>{failSections?.[0].render()}</MessagesProvider>);

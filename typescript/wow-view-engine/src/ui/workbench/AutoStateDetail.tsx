@@ -16,6 +16,7 @@ import type {
   DatasetActionsClient,
   DatasetActionsSource,
 } from '@ahoo-wang/wow-client';
+import { isMaskedField } from '../../model/index.js';
 import type { RecordRow } from '../../record/index.js';
 import type { RecordDetailSection } from '../../react/index.js';
 import { sourceReason } from '../../runtime/failure/sourceReason.js';
@@ -48,7 +49,14 @@ export function buildAutoStateDetail(
     sections: context => {
       const existing = base?.sections?.(context) ?? [];
       const dynamic: RecordDetailSection[] = [];
+      // As the view on screen runs on it, its source's live masks included.
+      const { definition } = context.runtime;
       for (const target of targets) {
+        // A masked value is no id: there is no state to ask for by it.
+        const field = definition.fields.find(
+          ({ name }) => name === target.field,
+        );
+        if (field && isMaskedField(field, definition.access)) continue;
         const id = readStringValue(context.row.data, target.field);
         if (!id) continue;
         const tenantId = target.tenantField

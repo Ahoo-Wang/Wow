@@ -198,6 +198,8 @@ export interface RecordCardField {
    * so a cell reads `ViewRuntime.labels` rather than the id.
    */
   remote?: string;
+  /** True where the values come masked; see {@link RecordColumnView.masked}. */
+  masked?: true;
   numberFormat?: NumberFormat;
   /**
    * For money whose currency each record holds: where the row holds it
@@ -283,6 +285,11 @@ export interface RecordProjection {
   lanes?: RecordLaneView[];
 }
 
+const maskedPart = (
+  field: FieldDefinition,
+  access: DataViewDefinition['access'],
+): { masked?: true } => (isMaskedField(field, access) ? { masked: true } : {});
+
 /**
  * A declared field as a value of it reads outside a table — on a card, and
  * in the detail of one record (`detailSections`), which is a card holding
@@ -299,6 +306,7 @@ export function cardField(
     cell: field.cell ?? field.kind,
     ...(field.options ? { options: field.options } : {}),
     ...labelRemoteOf(field, access),
+    ...maskedPart(field, access),
     ...numberFormatPart(field),
     ...elementTitleOf(field),
     ...elementsOf(field),
@@ -368,7 +376,7 @@ function columnView(
       : {}),
     ...(field.options ? { options: field.options } : {}),
     ...labelRemoteOf(field, access),
-    ...(isMaskedField(field, access) ? { masked: true as const } : {}),
+    ...maskedPart(field, access),
     ...elementTitleOf(field),
     ...timeUnitOf(field),
     // The default is the minute, and only a table cell is ever short, so

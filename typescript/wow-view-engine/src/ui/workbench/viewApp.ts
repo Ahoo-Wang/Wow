@@ -17,12 +17,7 @@ import {
   type DatasetEntry,
   type WowClientOptions,
 } from '@ahoo-wang/wow-client';
-import {
-  isMaskedField,
-  type Issue,
-  type RuntimeLimits,
-  type ViewInstance,
-} from '../../model/index.js';
+import type { Issue, RuntimeLimits, ViewInstance } from '../../model/index.js';
 import type { FieldKindRegistry } from '../../filter/index.js';
 import {
   DatasetResources,
@@ -237,9 +232,7 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
       const autoTargets: AutoStateTarget[] = [];
       if (entry?.actionsPath && definition?.kind === 'data') {
         for (const field of definition.fields) {
-          // A masked value is no id: there is no state to ask for by it.
-          if (!field.reference || isMaskedField(field, definition.access))
-            continue;
+          if (!field.reference) continue;
           const entityKey = `${field.reference.contextName}.${field.reference.aggregateName}`;
           const bound = entityMap.get(entityKey);
           if (bound?.detail === 'auto-state') {
