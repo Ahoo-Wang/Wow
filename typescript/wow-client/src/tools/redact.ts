@@ -30,12 +30,58 @@ export const FORBIDDEN_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
   'space',
 ]);
 
-const SENSITIVE_KEY_PATTERN =
-  /(?:confidential|password|passwd|secret|token|api[-_]?key)/i;
+/** Whole words that make a key a credential's wherever they stand. */
+const SENSITIVE_WORDS: ReadonlySet<string> = new Set([
+  'confidential',
+  'password',
+  'passwd',
+  'secret',
+]);
 
-/** Returns whether a property name matches known sensitive credential patterns. */
+/** A key's words: split on camel case, digits, `_`, `-`, `.` and spaces. */
+function wordsOf(key: string): string[] {
+  return key
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/[^A-Za-z]+/)
+    .filter(word => word !== '')
+    .map(word => word.toLowerCase());
+}
+
+/** Words after `token` that make a key a count of tokens, not one. */
+const COUNTING_WORDS: ReadonlySet<string> = new Set([
+  'budget',
+  'count',
+  'limit',
+  'num',
+  'number',
+  'size',
+  'total',
+  'usage',
+]);
+
+/**
+ * Whether a property name names a credential, judged by its whole words:
+ * a key with the word confidential, password, passwd or secret; the word
+ * token, unless a counting word follows it (`accessToken`, `tokenValue`,
+ * not `tokenCount`, nor the plural counts `inputTokens`); or the words api
+ * key (`apiKey`, `x-api-key`). A word that only contains one (`secretary`,
+ * `confidentiality`) is not.
+ */
 export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY_PATTERN.test(key);
+  const words = wordsOf(key);
+  if (words.some(word => SENSITIVE_WORDS.has(word))) return true;
+  if (
+    words.some(
+      (word, at) =>
+        word === 'token' && !COUNTING_WORDS.has(words[at + 1] ?? ''),
+    )
+  )
+    return true;
+  return words.some(
+    (word, at) =>
+      word === 'apikey' || (word === 'api' && words[at + 1] === 'key'),
+  );
 }
 
 /**

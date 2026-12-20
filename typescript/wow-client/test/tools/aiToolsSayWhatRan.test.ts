@@ -1,0 +1,117 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/** What a client AI tool reports is what ran: its rows, its outcome, its chart. */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AggregationFunction,
+  AggregationMetricType,
+  AggregationExpressionType,
+  type QueryModelDescriptor,
+  type ToolJsonObject,
+} from '../../src/dsl.js';
+import { createWowClientTools } from '../../src/tools/index.js';
+import { isSensitiveKey } from '../../src/tools/redact.js';
+import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
+import { TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
+
+const CALL = () => ({ signal: new AbortController().signal });
+
+describe('#9879 a key is sensitive by its whole words', () => {
+  it.each([
+    ['password', true],
+    ['clientSecret', true],
+    ['accessToken', true],
+    ['refresh_token', true],
+    ['tokenValue', true],
+    ['apiKey', true],
+    ['x-api-key', true],
+    ['API_KEY', true],
+    ['confidentialNote', true],
+    ['passwd', true],
+    ['inputTokens', false],
+    ['totalTokens', false],
+    ['tokenCount', false],
+    ['secretary', false],
+    ['secretaryName', false],
+    ['confidentialityLevel', false],
+    ['customerName', false],
+  ])('%s is sensitive: %s', (key, sensitive) => {
+    expect(isSensitiveKey(key)).toBe(sensitive);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('returns an aggregate over inputTokens under its own alias', async () => {
+    const descriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        {
+          path: 'state.inputTokens',
+          aliases: ['inputTokens'],
+          types: ['number'],
+          kind: 'scalar',
+          nullable: false,
+          project: true,
+          filter: { operators: ['gt'] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: [],
+            missingKey: false,
+            functions: [AggregationFunction.SUM],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: true,
+            inMetricFilter: true,
+          },
+        },
+      ],
+    };
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query'))
+        return jsonResponse(descriptor);
+      if (req.method === 'POST' && req.url.endsWith('/query'))
+        return jsonResponse({ rows: [{ inputTokens: 1200 }] });
+      return new Response(null, { status: 404 });
+    });
+    const agg = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    }).find(tool => tool.name === 'wow_aggregate')!;
+    const out = (await agg.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'state.inputTokens',
+            },
+            alias: 'inputTokens',
+          },
+        ],
+        suggestChart: false,
+      },
+      CALL(),
+    )) as ToolJsonObject;
+    expect(out, JSON.stringify(out)).toMatchObject({ ok: true });
+    expect((out.rows as ToolJsonObject[])[0].inputTokens).toBe(1200);
+    expect(JSON.stringify(out.warnings ?? [])).not.toContain('redacted');
+  });
+});
