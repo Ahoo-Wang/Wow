@@ -192,7 +192,9 @@ class CheckpointLeaderEpochTest {
     @Test
     fun `the command intake's start rejects a lower leader epoch than its checkpoint holds (#9787)`(): Unit =
         runBlocking {
-            // The intake's runtime keys its checkpoints by its log group; its wrapper keeps them in its own group.
+            // The intake's runtime keys its checkpoints by its log group; its wrapper keeps them in its own group. The
+            // source is this file's stand-in, with a topic as the intake's own (`MessageEntries.commands`) has: the
+            // start reads its checkpoint through `loadCheckpoint` as the intake's does (`WorkerStarts`).
             val log = LeaseGroup.of("shop-service", "shop")
             val topics = InMemoryTopics(1).also { it.create(INTAKE_TOPIC, 1) }
             val told = object : PartitionedSource by topics {
