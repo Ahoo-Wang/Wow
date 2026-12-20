@@ -243,6 +243,8 @@ export class CallerStore {
   private tokensChanged(): void {
     const next = this.current();
     if (sameCaller(next, this.caller)) return;
+    // A token signed in with ends a caller of headers, here as where it was.
+    if (next?.via === "cosec") this.headers = null;
     // A token let go once it ran out (the client drops one it cannot
     // refresh) is said to have expired; another tab's sign-out says nothing.
     if (next) this.why = null;

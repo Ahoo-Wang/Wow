@@ -226,6 +226,18 @@ describe("the CoSec sign-in", () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
+  it("names nobody once a token another tab took over with is signed out", async () => {
+    const store = new CallerStore(localStorage, new TokenStorage());
+    store.set(ALICE);
+    const otherTab = new TokenStorage();
+    const token = accessToken({ sub: "bob" });
+    otherTab.signIn({ accessToken: token, refreshToken: token });
+    await vi.waitFor(() => expect(store.get()).toMatchObject({ user: "bob" }));
+    otherTab.signOut();
+    await vi.waitFor(() => expect(store.get()?.user).not.toBe("bob"));
+    expect(store.get()).toBeNull();
+  });
+
   it("refuses a token that is not one, or has expired, and keeps the caller", () => {
     const store = new CallerStore(null, new TokenStorage());
     store.set(ALICE);
