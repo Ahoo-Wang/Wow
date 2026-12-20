@@ -43,9 +43,10 @@ import me.ahoo.wow.analytics.catalog.api.source.keyOf
  *   analyst's source without one is not reviewed yet.
  * - A Wow source's [enrichment] is the `wow_catalog` row it adopted, [claimed] what that row says of each value,
  *   [pending] the keys a row lowered or no longer names, kept as they were until approved; [enrichmentLost] once no
- *   trusted row describes the table, and [refusals] the reasons its rows were last refused. An analyst's source has
- *   [refusals] only while a row no one trusts says an access policy decides its table's rows: no dataset reads it then
- *   ([governedUntrusted]).
+ *   trusted row describes the table, and [refusals] the reasons its rows were last refused; [governedBy] the rows that
+ *   say an access policy decides its table's rows, where the row it adopted says the default rule reads them. An
+ *   analyst's source has [refusals] only while a row no one trusts says so of its table. No dataset reads either source
+ *   while there is such a row ([policyClaims]).
  */
 class SourceState {
     var connection: String = ""
@@ -98,6 +99,8 @@ class SourceState {
         private set
     var refusals: List<String> = emptyList()
         private set
+    var governedBy: List<String> = emptyList()
+        private set
 
     /**
      * Whole-column names whose sensitivity in [sensitivity] was explicitly decided by [SourceSensitivityReviewed]
@@ -114,8 +117,14 @@ class SourceState {
     var declaredPaths: List<String> = emptyList()
         private set
 
-    /** Whether an untrusted `wow_catalog` row says an access policy decides the rows of this analyst's table. */
-    internal fun governedUntrusted(): Boolean = kind == SourceKind.ANALYST && refusals.isNotEmpty()
+    /**
+     * The `wow_catalog` rows that say an access policy decides the rows of this table, though the catalog adopted none of
+     * them: of an analyst's table its [refusals], of a Wow table its [governedBy].
+     */
+    internal fun policyClaims(): List<String> = if (kind == SourceKind.ANALYST) refusals else governedBy
+
+    /** Whether a row that the catalog did not adopt says an access policy decides the table's rows ([policyClaims]). */
+    internal fun governedUntrusted(): Boolean = policyClaims().isNotEmpty()
 
     /** Whether the source exists: it was drafted or adopted. */
     val exists: Boolean get() = table.isNotEmpty()
@@ -212,11 +221,13 @@ class SourceState {
         pending = event.pending
         enrichmentLost = false
         refusals = emptyList()
+        governedBy = emptyList()
         declaredPaths = event.declaredPaths
     }
 
     fun onSourcing(event: WowEnrichmentRefused) {
         refusals = event.reasons
+        governedBy = event.governedBy
     }
 
     fun onSourcing(event: WowEnrichmentLost) {

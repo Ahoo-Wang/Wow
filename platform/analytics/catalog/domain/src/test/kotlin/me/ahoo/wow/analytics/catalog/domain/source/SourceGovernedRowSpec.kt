@@ -22,12 +22,14 @@ import me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.ReviseSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures
@@ -40,9 +42,11 @@ import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.STATE_TABLE
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.stateRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 
 /** A `wow_catalog` row that says an access policy decides its table's rows is honoured whether or not it is trusted. */
 class SourceGovernedRowSpec {
@@ -251,6 +255,223 @@ class SourceGovernedRowSpec {
         }
     }
 
+    private fun AggregateSpec<SourceState>.adoptedState(access: String = "default") {
+        catalog.rows += stateRow(access = access)
+        givenCommands(SyncSource(FakeCatalog.DATABASE, STATE))
+    }
+
+    @Test
+    fun `a Wow source should be read by no dataset while a later row of another writer says a policy`() = spec(
+        STATE_ID
+    ) {
+        adoptedState()
+        val sync = SyncSource(FakeCatalog.DATABASE, STATE)
+        // One that says nothing, and one that came before, do not speak against the row adopted.
+        catalog.rows += stateRow(writer = "silent", access = "", writtenAt = LATER)
+        catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = EARLIER)
+        whenCommand(sync) { expectUnchanged() }
+        catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = LATER)
+        whenCommand(sync) {
+            expectEventTypes(WowEnrichmentRefused::class)
+            expectState {
+                governedUntrusted().assert().isTrue()
+                governedBy.single().assert().contains(
+                    "The wow_catalog row of moved says the access policy of shop.order"
+                )
+                refusals.assert().isEmpty()
+                enrichmentLost.assert().isFalse()
+            }
+        }
+        whenCommand(sync) { expectUnchanged() }
+        // The trusted writer's next row is the last word again.
+        catalog.rows += stateRow(fingerprint = "fingerprint-2", writtenAt = LAST)
+        whenCommand(sync) {
+            expectEventTypes(WowEnrichmentAdopted::class)
+            expectState { governedUntrusted().assert().isFalse() }
+        }
+        // The same writer's own later row says so too, though it expects other columns than the table has.
+        catalog.rows += stateRow(access = "policy", writtenAt = LAST).copy(columnsHash = "other")
+        whenCommand(sync) { expectState { governedUntrusted().assert().isTrue() } }
+        catalog.rows.removeLast()
+        whenCommand(sync) { expectEvents(WowEnrichmentRefused(emptyList(), emptyList())) }
+    }
+
+    @Test
+    fun `a first adoption should record a later row that says a policy`() = spec(STATE_ID) {
+        catalog.rows += stateRow()
+        catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = LATER)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+            expectEventTypes(WowEnrichmentAdopted::class, WowEnrichmentRefused::class)
+            expectState {
+                kind.assert().isEqualTo(SourceKind.WOW)
+                governedUntrusted().assert().isTrue()
+            }
+        }
+    }
+
+    @Test
+    fun `a Wow source whose own row says a policy should be read under it whatever another row says`() = spec(
+        STATE_ID
+    ) {
+        adoptedState(access = "policy")
+        catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = LATER)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) { expectUnchanged() }
+        catalog.rows.removeFirst()
+        whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+            expectEventTypes(WowEnrichmentLost::class, WowEnrichmentRefused::class)
+            expectState { governedUntrusted().assert().isFalse() }
+        }
+    }
+
+    @Test
+    fun `a lost Wow source should be held to a later row until one says otherwise`() = spec(STATE_ID) {
+        adoptedState()
+        val sync = SyncSource(FakeCatalog.DATABASE, STATE)
+        catalog.rows.clear()
+        whenCommand(sync) {
+            expectEventTypes(WowEnrichmentLost::class)
+            expectState { governedUntrusted().assert().isFalse() }
+        }
+        for (access in listOf("policy", "")) {
+            catalog.rows.clear()
+            catalog.rows += stateRow(writer = "moved", access = access, writtenAt = LATER)
+            whenCommand(sync) {
+                expectEventTypes(WowEnrichmentRefused::class)
+                expectState {
+                    governedUntrusted().assert().isTrue()
+                    refusals.single().assert().contains("moved is not trusted for shop")
+                }
+            }
+        }
+        // It is approved as before, which ends nothing while a row says so.
+        whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+        whenCommand(ApproveSource) { expectUnchanged() }
+        // No row says nothing: what one said holds, until an approver looks.
+        catalog.rows.clear()
+        whenCommand(sync) { expectUnchanged() }
+        whenCommand(ApproveSource) {
+            expectEventTypes(WowEnrichmentRefused::class)
+            expectState {
+                governedUntrusted().assert().isFalse()
+                refusals.size.assert().isEqualTo(1)
+            }
+        }
+        whenCommand(ApproveSource) { expectUnchanged() }
+        catalog.rows += stateRow(writer = "moved", access = "policy")
+        whenCommand(sync) { expectState { governedUntrusted().assert().isTrue() } }
+        catalog.rows += stateRow(writer = "moved", writtenAt = LATER)
+        whenCommand(sync) { expectState { governedUntrusted().assert().isFalse() } }
+    }
+
+    @Test
+    fun `a row the adopted one came after should say nothing once that one is lost`() = spec(STATE_ID) {
+        catalog.rows += stateRow(writer = "former", access = "policy", writtenAt = EARLIER)
+        catalog.rows += stateRow(access = "policy", writtenAt = EARLIER).copy(columnsHash = "former")
+        adoptedState()
+        // The table's columns change before the sink writes its next row, and the same content written by another
+        // account takes the place of the adopted row: its writer's last row left is the earlier one.
+        catalog.put(STATE_TABLE.copy(columns = STATE_TABLE.columns + SourceColumn("added", "UInt8")))
+        catalog.rows.removeLast()
+        catalog.rows += stateRow(writer = "moved", writtenAt = LATER)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+            expectState {
+                enrichmentLost.assert().isTrue()
+                governedUntrusted().assert().isFalse()
+            }
+        }
+    }
+
+    @Test
+    fun `a writer's later row that does not say should keep its policy in force once the adopted row is lost`() =
+        spec(STATE_ID) {
+            catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = EARLIER)
+            catalog.rows += stateRow(writer = "moved", access = "", writtenAt = LATER)
+            adoptedState()
+            whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+            catalog.rows.removeLast()
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectState { governedBy.single().assert().contains("row of moved says the access policy") }
+            }
+        }
+
+    @Test
+    fun `an analyst's source refused for a row should stay held when it becomes a Wow source`() = spec(
+        ORDERS_ID
+    ) {
+        refusedOrders()
+        catalog.rows.clear()
+        catalog.rows += stateRow(table = ORDERS_TABLE)
+        catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectEventTypes(WowEnrichmentAdopted::class, WowEnrichmentRefused::class)
+            expectState {
+                kind.assert().isEqualTo(SourceKind.WOW)
+                governedUntrusted().assert().isTrue()
+            }
+        }
+    }
+
+    @Test
+    fun `a held Wow source should stay held over a table gone and back, and an approval should read the rows itself`() =
+        spec(STATE_ID) {
+            val sync = SyncSource(FakeCatalog.DATABASE, STATE)
+            // An aggregate without an owner or a space: its row names no column of either.
+            catalog.rows += stateRow().copy(ownerColumn = "", spaceColumn = "")
+            catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = LATER)
+            whenCommand(sync) {
+                expectState {
+                    governedUntrusted().assert().isTrue()
+                    ownerColumn.assert().isNull()
+                    spaceColumn.assert().isNull()
+                }
+            }
+            val gone = checkNotNull(catalog.tables.remove("${FakeCatalog.DATABASE}.$STATE"))
+            whenCommand(sync) {
+                expectState {
+                    missing.assert().isTrue()
+                    governedUntrusted().assert().isTrue()
+                }
+            }
+            catalog.put(gone)
+            whenCommand(sync) {
+                expectState {
+                    missing.assert().isFalse()
+                    governedUntrusted().assert().isTrue()
+                }
+            }
+            // The stale row is deleted, and no sync has looked since.
+            catalog.rows.removeLast()
+            whenCommand(ApproveSource) {
+                expectEventTypes(WowEnrichmentRefused::class, SourceApproved::class)
+                expectState { governedUntrusted().assert().isFalse() }
+            }
+            whenCommand(sync) { expectUnchanged() }
+        }
+
+    @Test
+    fun `a Wow source should be held to a later row of a table with the same rows`() = spec(STATE_ID) {
+        catalog.sameRows[STATE] = listOf(ORDERS)
+        adoptedState()
+        val sync = SyncSource(FakeCatalog.DATABASE, STATE)
+        catalog.rows += stateRow(writer = "moved", access = "policy", table = ORDERS_TABLE, writtenAt = EARLIER)
+        whenCommand(sync) { expectUnchanged() }
+        catalog.rows += stateRow(writer = "moved", access = "policy", table = ORDERS_TABLE, writtenAt = LATER)
+        whenCommand(sync) {
+            expectState { governedBy.single().assert().contains("has the same rows.") }
+        }
+    }
+
+    @Test
+    fun `an event and a state stored before the rows were kept should read as before`() {
+        val event = WowJson.mapper.readValue("""{"reasons":["not trusted"]}""", WowEnrichmentRefused::class.java)
+        event.assert().isEqualTo(WowEnrichmentRefused(listOf("not trusted"), governedBy = emptyList()))
+        val state = WowJson.mapper.valueToTree<ObjectNode>(SourceState().apply { onSourcing(event) })
+        state.remove("governedBy").assert().isNotNull()
+        val stored = WowJson.mapper.treeToValue(state, SourceState::class.java)
+        stored.refusals.assert().containsExactly("not trusted")
+        stored.governedBy.assert().isEmpty()
+    }
+
     @Test
     fun `a policy row should hold a table whose own table, or the linked one it names, is gone`() = spec(ORDERS_ID) {
         // The linked table is gone, its row is not.
@@ -272,6 +493,8 @@ class SourceGovernedRowSpec {
 
     private companion object {
         const val NO_UUID = "00000000-0000-0000-0000-000000000000"
+        const val EARLIER = "2026-10-18 10:00:00.000"
         const val LATER = "2026-10-20 10:00:00.000"
+        const val LAST = "2026-10-21 10:00:00.000"
     }
 }

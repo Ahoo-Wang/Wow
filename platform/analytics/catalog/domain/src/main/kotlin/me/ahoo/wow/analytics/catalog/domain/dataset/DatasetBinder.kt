@@ -521,7 +521,7 @@ internal object DatasetBinder {
         state.exists && state.kind == SourceKind.WOW && state.enrichment?.access != DEFAULT_RULE
 
     /**
-     * Whether [state] is a table an untrusted row says an access policy governs ([SourceState.governedUntrusted]), or a
+     * Whether [state] is a table a row not adopted says an access policy governs ([SourceState.governedUntrusted]), or a
      * governed Wow source that lacks usable `access_attributes` metadata or physical `access`/`access_*` columns.
      */
     private fun unbindableGoverned(state: SourceState): Boolean {
@@ -567,7 +567,7 @@ internal object DatasetBinder {
      */
     private fun governed(id: String, state: SourceState): String {
         if (state.governedUntrusted()) {
-            return "The source $id is read by no dataset while that holds: ${state.refusals.joinToString(" ")}"
+            return "The source $id is read by no dataset while that holds: ${state.policyClaims().joinToString(" ")}"
         }
         val enrichment = state.enrichment
         val aggregate = enrichment?.let { "${it.context}.${it.aggregate}" } ?: "its aggregate"

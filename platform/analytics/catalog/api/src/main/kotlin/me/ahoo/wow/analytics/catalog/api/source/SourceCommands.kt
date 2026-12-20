@@ -78,7 +78,9 @@ data class ApproveSensitivityChange(val keys: List<String> = emptyList())
 
 /**
  * Approves, as an approver, a reviewed or adopted source for the datasets, when the catalog's switch says a new source
- * takes an approver (`wow.analytics.catalog.require-source-approval`, ③b): until then no dataset reads it.
+ * takes an approver (`wow.analytics.catalog.require-source-approval`, ③b): until then no dataset reads it. Of a Wow
+ * source that no dataset reads for a row that said a policy governs its table, it ends that once no row says so; while
+ * one does, it approves the source and no dataset reads it yet.
  */
 @Summary("Approve a source for the datasets")
 data object ApproveSource

@@ -526,6 +526,7 @@ export interface SourceState {
   enrichment?: null | WowEnrichment;
   enrichmentLost: boolean;
   readonly exists: boolean;
+  governedBy: string[];
   kind: 'ANALYST' | 'WOW';
   missing: boolean;
   ownerColumn?: string | null;
@@ -621,5 +622,6 @@ export interface WowEnrichmentLost {
  * - key: `analytics-catalog.source.WowEnrichmentRefused`
  */
 export interface WowEnrichmentRefused {
+  governedBy?: string[];
   reasons: string[];
 }
