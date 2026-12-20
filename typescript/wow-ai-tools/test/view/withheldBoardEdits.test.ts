@@ -312,6 +312,18 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
   });
 
+  it.each<[string, ToolJsonObject]>([
+    ['an unknown op', filter('frob')],
+    ['no filter spec', { action: 'manage_filter' }],
+    ['no tab spec', { action: 'manage_tab' }],
+    ['an unknown tab op', { action: 'manage_tab', tabSpec: { op: 'frob' } }],
+  ])('is told what is wrong with an edit of %s', async (_, args) => {
+    const { call } = await openBoard(board([panel('p1', { contact: 'who' })]));
+    expect(await call('dashboard_control', args)).toMatchObject({
+      code: 'invalid_arguments',
+    });
+  });
+
   it('leaves the next filter of its name nothing it held', async () => {
     const { runtime, call } = await openBoard(
       board([panel('p1', { contact: 'filter-1', warehouse: 'where' })], {

@@ -71,6 +71,38 @@ const MOVES_WIRES: ReadonlySet<string> = new Set([
   'manage_filter:remove',
 ]);
 
+const TAB_OPS: ReadonlySet<string> = new Set([
+  'add',
+  'rename',
+  'move',
+  'remove',
+]);
+const FILTER_OPS: ReadonlySet<string> = new Set([
+  'add',
+  'rename',
+  'retype',
+  'update',
+  'bind',
+  'unbind',
+  'remove',
+]);
+
+/**
+ * Whether the edit's handler refuses it for its arguments before it touches
+ * the board (`controlDashboardDraft.ts`): no spec, an op it does not know,
+ * a filter op without a name. Such an edit moves no wire.
+ */
+function rejectedByHandler(action: string, args: ToolJsonObject): boolean {
+  if (action !== 'manage_tab' && action !== 'manage_filter') return false;
+  const spec = action === 'manage_tab' ? args.tabSpec : args.filterSpec;
+  if (!isRecordObject(spec) || typeof spec.op !== 'string') return true;
+  if (action === 'manage_tab') return !TAB_OPS.has(spec.op);
+  return (
+    !FILTER_OPS.has(spec.op) ||
+    (spec.op !== 'add' && (typeof spec.name !== 'string' || spec.name === ''))
+  );
+}
+
 function editKey(action: string, args: ToolJsonObject): string {
   const spec =
     action === 'manage_tab'
@@ -93,6 +125,7 @@ export function predictEdit(
   args: ToolJsonObject,
   definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
 ): DashboardViewConfig | 'unknown' {
+  if (rejectedByHandler(action, args)) return draft;
   const key = editKey(action, args);
   if (KEEPS_WIRES.has(key)) return draft;
   if (!MOVES_WIRES.has(key)) return 'unknown';
