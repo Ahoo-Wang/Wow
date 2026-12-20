@@ -31,6 +31,15 @@ class ClickHouseDatasetSettingsServerTest {
             .assert().containsAll(ClickHouseDatasetOptions.RESOURCE_SETTINGS).containsAll(FinalReads.SETTINGS.keys)
     }
 
+    /** A mode of a later version stops this test, so that it is added here. */
+    @Test
+    fun `a read with FINAL sends every overflow mode the server knows`(): Unit = runBlocking {
+        val modes = ClickHouseExecutor(client)
+            .all(ClickHouseStatement("SELECT name FROM system.settings WHERE name LIKE '%overflow_mode%'"))
+            .map { it.get("name").stringValue() }
+        FinalReads.SETTINGS.filterValues { it == ClickHouseDatasetOptions.THROW }.keys.assert().containsAll(modes)
+    }
+
     /** The application's client asks for one faster form or the cache: a row replaced in another part is answered by none. */
     @Test
     fun `a read with FINAL answers no replaced row whatever its client asks for`(): Unit = runBlocking {

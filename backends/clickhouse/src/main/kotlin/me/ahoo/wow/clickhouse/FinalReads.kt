@@ -34,7 +34,8 @@ internal object FinalReads {
     ).associateWith { "0" }
 
     private val WHOLE: Map<String, String> =
-        (ClickHouseDatasetOptions.OVERFLOW_MODES + "timeout_overflow_mode").associateWith { ClickHouseDatasetOptions.THROW }
+        (ClickHouseDatasetOptions.OVERFLOW_MODES + "timeout_overflow_mode" + "timeout_overflow_mode_leaf")
+            .associateWith { ClickHouseDatasetOptions.THROW }
 
     val SETTINGS: Map<String, String> = MERGE + WHOLE + ("use_query_cache" to "0")
 }
