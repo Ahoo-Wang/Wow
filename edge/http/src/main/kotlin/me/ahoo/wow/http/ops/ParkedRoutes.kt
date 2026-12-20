@@ -25,6 +25,8 @@ import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.LedgerCommand
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
@@ -95,7 +97,9 @@ import kotlin.time.Duration
  * An entry that is not parked is a 404. Every route authenticates the caller with [callerResolver] (401 otherwise),
  * and keeps it in the tenants it reaches ([TenantPolicy.reaches]): a caller that may not act across scopes lists only
  * its tenant's entries, which the ledger filters, and an entry of another tenant is a 404 to it, as one that is not
- * parked. The four actions are
+ * parked. An action on the entry of a job that runs for every tenant, its instance's in the default tenant, is refused to
+ * a caller confined to that tenant ([refuseConfined]), since the job is every tenant's; [jobScopeOf] tells whom a job of
+ * a context runs for, null for one it does not know, which is taken as such a job. The four actions are
  * then authorized by [authorizer] as the system commands [OpsCommands] names on the parked aggregate (a
  * [CommandAction] without creation, in the caller's scope), so a CoSec policy guards them as it guards a command, and
  * CoSec's WebFilter can guard the routes by their paths (one per action) too; without an [authorizer] that decides
@@ -116,6 +120,7 @@ fun parkedRoutes(
     authorizer: CommandAuthorizer? = null,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
+    jobScopeOf: (context: String, job: String) -> JobScope? = { _, _ -> null },
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val handler = ParkedHandler(
@@ -123,6 +128,7 @@ fun parkedRoutes(
         Authenticator.public(callerResolver, statuses, options),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
+        jobScopeOf,
     )
     val parked = OpsPaths.PARKED
     return coRouter {
@@ -230,6 +236,7 @@ private class ParkedHandler(
     private val authenticator: Authenticator,
     private val authorizer: CommandAuthorizer,
     private val statuses: ErrorStatuses,
+    private val jobScopeOf: (context: String, job: String) -> JobScope?,
 ) {
     suspend fun list(request: ServerRequest): ServerResponse {
         val caller = authenticate(request)
@@ -379,9 +386,18 @@ private class ParkedHandler(
         command: String,
     ): Pair<SubscriptionId, AggregateRef> {
         val target = target(body, caller)
-        authorize(caller, command, target.second)
+        val (_, ref) = target
+        if (command != OpsPaths.READ && isWholeServiceJob(ref)) {
+            statuses.refuseConfined(caller, "act on the parked entry of job '${ref.id}'", ref.type.context)
+        }
+        authorize(caller, command, ref)
         return target
     }
+
+    /** Whether [ref] is the instance of a job that runs for every tenant ([runsForEveryTenant]). */
+    private fun isWholeServiceJob(ref: AggregateRef): Boolean =
+        ref.type.name == ScheduleJobs.AGGREGATE &&
+            runsForEveryTenant(ref.tenantId, jobScopeOf(ref.type.context, ref.id))
 
     /** Refuses [command] on [ref] unless [authorizer] allows it to [caller]. */
     private suspend fun authorize(caller: Caller, command: String, ref: AggregateRef) {

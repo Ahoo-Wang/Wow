@@ -111,12 +111,13 @@ Some of an operator's actions concern the whole service rather than one tenant. 
 | A run of a `SYSTEM` or `SHARDED` job that names no `tenantId` | `POST /wow/ops/schedules/run-job` |
 | The timer of a `SYSTEM` or `SHARDED` job's instance (`aggregate` `schedule`, `key` `tick`) | `POST /wow/ops/schedules/fire-timer` |
 | A command to a `SYSTEM` or `SHARDED` job: `enable-job`, `reschedule-job`, `disable-job` | `POST /<context>/schedule/{id}/wow.schedule.<command>` on the public port, and a caller's request made through a call on the internal one |
+| An action on the parked entry of a `SYSTEM` or `SHARDED` job's instance: `retry`, `skip`, `mark-recoverable`, `apply-retry-spec` | `POST /wow/ops/parked/<action>` |
 | The drop of unplanned query indexes | `POST /wow/ops/query-indexes/drop-unplanned` |
 | The read of the node's subscriptions | `GET /wow/ops/subscriptions` |
 
 The instances of those jobs are in the default tenant, `(0)`, so a caller of that tenant is confined to it like any other. An instance there of a job the node does not know is taken as one of them. A `TENANT` job and every other aggregate's timer concern one tenant, and a caller of that tenant acts on them when an authorizer allows it.
 
-A deployment with one tenant needs such a caller too. With CoSec, its operators are principals of `(platform)` with a role of `wow.cosec.cross-scope.roles` ([Platform roles](#platform-roles)), and a job command names the tenant the job is in: `Wow-Scope: tenant="(0)"`; `fire-timer` takes it as the body's `tenantId`. Without CoSec, the application's `CallerResolver` gives the operator `crossScope = true`. The host's development callers never act across scopes: to run such a job in development, name your own tenant in `run-job`, which keeps the commands for that tenant alone.
+A deployment with one tenant needs such a caller too. With CoSec, its operators are principals of `(platform)` with a role of `wow.cosec.cross-scope.roles` ([Platform roles](#platform-roles)), and a job command names the tenant the job is in: `Wow-Scope: tenant="(0)"`; `fire-timer` and the parked entries' actions take it as the body's `tenantId`. Retrying or skipping the parked entry of such a job, the way back for one that failed, is therefore that operator's too; a caller of `(0)` still reads the entry. Without CoSec, the application's `CallerResolver` gives the operator `crossScope = true`. The host's development callers never act across scopes: to run such a job in development, name your own tenant in `run-job`, which keeps the commands for that tenant alone.
 
 ### Action names {#action-names}
 

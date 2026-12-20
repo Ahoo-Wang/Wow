@@ -111,12 +111,13 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 | 运行 `SYSTEM` 或 `SHARDED` 任务而不指明 `tenantId` | `POST /wow/ops/schedules/run-job` |
 | `SYSTEM` 或 `SHARDED` 任务实例的定时器（`aggregate` 为 `schedule`，`key` 为 `tick`） | `POST /wow/ops/schedules/fire-timer` |
 | 发给 `SYSTEM` 或 `SHARDED` 任务的命令：`enable-job`、`reschedule-job`、`disable-job` | 公开端口上的 `POST /<context>/schedule/{id}/wow.schedule.<command>`，以及内部端口上经由调用转来的调用方请求 |
+| 对 `SYSTEM` 或 `SHARDED` 任务实例的停放条目的动作：`retry`、`skip`、`mark-recoverable`、`apply-retry-spec` | `POST /wow/ops/parked/<action>` |
 | 删除不再计划的查询索引 | `POST /wow/ops/query-indexes/drop-unplanned` |
 | 读取节点的订阅 | `GET /wow/ops/subscriptions` |
 
 这些任务的实例位于默认租户 `(0)`，所以该租户的调用方与其他租户的调用方一样，只限于自己的租户。默认租户中若有节点不认识的任务的实例，也按这类任务处理。`TENANT` 任务以及其他所有聚合的定时器只涉及一个租户，该租户的调用方在授权器允许时可以操作它们。
 
-只有一个租户的部署同样需要这样的调用方。使用 CoSec 时，运维人员是 `(platform)` 中具有 `wow.cosec.cross-scope.roles` 里某个角色的主体（[平台角色](#platform-roles)），任务命令要指明任务所在的租户：`Wow-Scope: tenant="(0)"`；`fire-timer` 则从请求体的 `tenantId` 读取。不使用 CoSec 时，由应用的 `CallerResolver` 给运维人员设置 `crossScope = true`。宿主的开发调用方从不跨作用域行事：在开发环境运行这类任务时，在 `run-job` 中指明自己的租户，这样只保留发往该租户的命令。
+只有一个租户的部署同样需要这样的调用方。使用 CoSec 时，运维人员是 `(platform)` 中具有 `wow.cosec.cross-scope.roles` 里某个角色的主体（[平台角色](#platform-roles)），任务命令要指明任务所在的租户：`Wow-Scope: tenant="(0)"`；`fire-timer` 和停放条目的动作则从请求体的 `tenantId` 读取。因此，这类任务失败后要恢复，重试或跳过它的停放条目也要由这样的运维人员来做；`(0)` 的调用方仍然可以读取该条目。不使用 CoSec 时，由应用的 `CallerResolver` 给运维人员设置 `crossScope = true`。宿主的开发调用方从不跨作用域行事：在开发环境运行这类任务时，在 `run-job` 中指明自己的租户，这样只保留发往该租户的命令。
 
 ### 动作名称 {#action-names}
 

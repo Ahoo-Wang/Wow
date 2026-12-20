@@ -28,8 +28,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * Refuses [action], an operator's action that concerns every tenant of the service, to a [caller] confined to one
  * ([TenantPolicy.confinedTo]): 403 `wow.auth.forbidden`, naming the reach it lacks, before an authorizer is asked. The
  * one rule of every such action on the public port: the read of the node's subscriptions, the drop of unplanned query
- * indexes, an unscoped run of a job of the whole service, and the timer and the commands of such a job
- * ([runsForEveryTenant]). [action] reads after "may not", such as `run job 'report'`; [context] is the one it is in.
+ * indexes, an unscoped run of a job of the whole service, and the timer, the commands and the parked entries of such a
+ * job ([runsForEveryTenant]). [action] reads after "may not", such as `run job 'report'`; [context] is the one it is in.
  */
 internal fun ErrorStatuses.refuseConfined(caller: Caller, action: String, context: String? = null) {
     val tenant = TenantPolicy.confinedTo(caller) ?: return

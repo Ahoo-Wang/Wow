@@ -370,7 +370,7 @@ internal class NodePublicPort {
                     "(CommandAuthorizer.operational, or CoSec's with wow.cosec.authorizer.enabled)."
             }
         }
-        return parkedRoutes(node.parked, manifest, authorizer, callers, options)
+        return parkedRoutes(node.parked, manifest, authorizer, callers, options, node.schedules::jobScopeOf)
     }
 
     /**

@@ -21,10 +21,13 @@ import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.HttpJson
@@ -616,6 +619,65 @@ class ParkedRoutesTest {
                     it.set("Content-Type", "application/json")
                 }.bodyValue("""{${named("b", "other")},"failedAt":$FAILED_AT}""").answer()
                 .status.assert().isEqualTo(202)
+        }
+
+    @Test
+    fun `an action on the entry of a job that runs for every tenant is refused to a confined caller, its reads are not`(): Unit =
+        runBlocking {
+            val scopes = JobScope.entries.associateBy { it.name.lowercase() }
+            val web = WebTestClient.bindToRouterFunction(
+                parkedRoutes(
+                    ParkedOps.of(listOf(other)),
+                    cartManifest(),
+                    authorizer,
+                    headerCallers,
+                    jobScopeOf = { _, job -> scopes[job] },
+                ),
+            ).build()
+            val jobs = scopes.keys + "sharded~0~0"
+            val schedules = ScheduleJobs.typeOf("shop")
+            jobs.forEach { job ->
+                val ref = schedules.ref(Caller.DEFAULT_TENANT, job)
+                ledger.park(ParkedAggregate(SubscriptionId("shop", NAME), ref, 0, 1, "$job failed", FAILED_AT))
+            }
+            fun post(action: String, job: String, members: String, crossScope: Boolean = false) =
+                web.post().uri("${OpsPaths.PARKED}/$action").headers {
+                    it.set("X-User", "alice")
+                    it.set("X-Tenant", Caller.DEFAULT_TENANT)
+                    if (crossScope) it.set("X-Admin", "true")
+                    it.set("Content-Type", "application/json")
+                }.bodyValue(
+                    """{"subscription":"$KEY","context":"shop","aggregate":"schedule","tenantId":"(0)","id":"$job"$members}""",
+                ).answer()
+            val acts = listOf(
+                OpsPaths.MARK_RECOVERABLE to ""","recoverable":"unrecoverable"""",
+                OpsPaths.APPLY_RETRY_SPEC to ""","maxRetries":0""",
+                OpsPaths.RETRY to ""","failedAt":$FAILED_AT""",
+                OpsPaths.SKIP to ""","failedAt":$FAILED_AT""",
+            )
+            (jobs - "tenant").forEach { job ->
+                acts.forEach { (action, members) ->
+                    val refused = post(action, job, members)
+                    refused.status.assert().describedAs("$action $job").isEqualTo(403)
+                    refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                    refused.body["detail"].asString().assert().isEqualTo(
+                        "Caller confined to tenant '(0)' may not act on the parked entry of job '$job', which concerns " +
+                            "every tenant: it takes a caller that may act across scopes.",
+                    )
+                }
+                val entry = ledger.parked(SubscriptionId("shop", NAME), schedules.ref(Caller.DEFAULT_TENANT, job))!!
+                listOf(entry.request, entry.retrySpec).assert().containsOnlyNulls()
+                entry.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            }
+            actions.assert().isEmpty()
+
+            // As before: the reads, the entry of a job the tenant runs itself, and any entry for a caller across scopes.
+            jobs.forEach { post(OpsPaths.ENTRY, it, "").status.assert().describedAs(it).isEqualTo(200) }
+            listOf(Triple("tenant", false, acts), Triple("system", true, acts)).forEach { (job, crossScope, sent) ->
+                sent.forEach { (action, members) ->
+                    post(action, job, members, crossScope).status.assert().describedAs("$action $job").isIn(200, 202)
+                }
+            }
         }
 
     @Test
