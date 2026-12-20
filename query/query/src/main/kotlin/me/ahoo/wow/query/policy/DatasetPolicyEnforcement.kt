@@ -29,7 +29,6 @@ import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.FilterOperator
-import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -38,7 +37,6 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.PagingMode
 import me.ahoo.wow.api.query.Projection
-import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.RewritableFilter
@@ -60,8 +58,6 @@ import me.ahoo.wow.query.descriptor.RecordDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
-import me.ahoo.wow.query.error.QueryErrors
-import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
@@ -91,7 +87,6 @@ import kotlin.coroutines.coroutineContext
 @OptIn(WowSpi::class)
 internal object DatasetPolicyEnforcement {
     private const val MASKED_LITERAL = "***"
-    private const val K_COUNT_PREFIX = "_k_count"
 
     /**
      * One operation on [dataset] as Layer 3 restricts it: what [resolver] decides of its caller, asked once the caller
@@ -257,16 +252,6 @@ internal object DatasetPolicyEnforcement {
             QueryField(attribute.name).takeIf { it in declared }
         }
     }
-
-    /** Plan produced by [enforceKAnonymity] for an [AggregationQuery]. */
-    @InternalWowApi
-    data class KAnonymityPlan(
-        val query: AggregationQuery,
-        /** Alias holding the bucket row count for post-query suppression when ungrouped, or `null`. */
-        val countAlias: String? = null,
-        /** Synthetic metric alias added by enforcement that must be stripped from emitted buckets, or `null`. */
-        val stripAlias: String? = null,
-    )
 
     /**
      * The columns a query names, each by its whole path: a field inside an expanded or matched element is written
@@ -472,59 +457,6 @@ internal object DatasetPolicyEnforcement {
         FilterOperator.OWNER_ID to { it.scope.owner },
         FilterOperator.SPACE_ID to { it.scope.space },
     )
-
-    /**
-     * Enforces k-anonymity (`minGroupCount > 1`) on [query]: reuses an existing unfiltered `COUNT` metric when
-     * present (avoiding extra work and `MAX_METRICS` overflow, and keeping the user's metric intact), otherwise
-     * appends a synthetic non-colliding count metric to strip from emitted buckets (or rejects cleanly with 400 when
-     * already at [AggregationQuery.MAX_METRICS]).
-     */
-    fun enforceKAnonymity(query: AggregationQuery, minGroupCount: Int?): KAnonymityPlan {
-        if (minGroupCount == null || minGroupCount <= 1) return KAnonymityPlan(query)
-        val existingCount = query.metrics.firstOrNull {
-            it is AggregationMetric.Count && it.filter === MatchAllFilter
-        }
-        val countAlias: String
-        val stripAlias: String?
-        val metrics: List<AggregationMetric>
-        if (existingCount != null) {
-            countAlias = existingCount.alias
-            stripAlias = null
-            metrics = query.metrics
-        } else {
-            if (query.metrics.size >= AggregationQuery.MAX_METRICS) {
-                throw QueryRequestException(
-                    message = "Aggregation query already declares ${query.metrics.size} metrics " +
-                        "(limit ${AggregationQuery.MAX_METRICS}); include an unfiltered count metric or fewer metrics.",
-                    code = QueryErrorCodes.INVALID_REQUEST,
-                    name = "metrics",
-                    problem = QueryErrors.INVALID,
-                )
-            }
-            val existingAliases = query.metrics.mapTo(HashSet()) { it.alias } + query.groupBy.map { it.alias }
-            countAlias = generateSequence(0) { it + 1 }
-                .map { idx -> if (idx == 0) K_COUNT_PREFIX else "${K_COUNT_PREFIX}_$idx" }
-                .first { it !in existingAliases }
-            stripAlias = countAlias
-            metrics = query.metrics + AggregationMetric.Count.of(countAlias)
-        }
-        val combinedHaving = if (query.groupBy.isNotEmpty()) {
-            val kHaving = HavingExpression.gte(countAlias, minGroupCount.toLong())
-            query.having?.let { it and kHaving } ?: kHaving
-        } else {
-            query.having
-        }
-        val rewritten = AggregationQuery(
-            filter = query.filter,
-            elements = query.elements,
-            groupBy = query.groupBy,
-            metrics = metrics,
-            sort = query.sort,
-            limit = query.limit,
-            having = combinedHaving,
-        )
-        return KAnonymityPlan(rewritten, countAlias = countAlias, stripAlias = stripAlias)
-    }
 
     private fun policyFingerprint(decision: DatasetPolicyDecision): String = buildString {
         append("policy:")
