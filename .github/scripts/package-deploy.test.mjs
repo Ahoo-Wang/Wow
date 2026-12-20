@@ -754,3 +754,29 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
     );
   }
 });
+
+test('every Helm a workflow installs is checked against its published SHA-256, and none is installed without one', () => {
+  let steps = 0;
+  for (const file of WORKFLOWS) {
+    const lines = readFileSync(
+      join(ROOT, '.github/workflows', file),
+      'utf8',
+    ).split('\n');
+    lines.forEach((line, index) => {
+      const key = line.search(/(?<=^ *(?:- )?)uses: azure\/setup-helm@/);
+      if (key < 0) return;
+      steps += 1;
+      // The step's other keys: the lines after it indented at least as far.
+      const step = [];
+      for (const next of lines.slice(index + 1)) {
+        if (next.trim() && next.search(/\S/) < key) break;
+        step.push(next);
+      }
+      assert.ok(
+        step.some(next => /^ +checksum-policy: required$/.test(next)),
+        `${file}:${index + 1}: azure/setup-helm without checksum-policy: required`,
+      );
+    });
+  }
+  assert.ok(steps >= 4, `${steps} Helm installs found`);
+});
