@@ -125,7 +125,7 @@ export class DataViewRuntime<
 
   private injectedScope: FilterTree | null = null;
   /** The scope it was opened on and cannot take, asking nothing meanwhile. */
-  protected readonly hold: ScopeHold;
+  readonly hold: ScopeHold;
   /**
    * Whether `applied` merged with the scope passed admission. `apply` and
    * `setScopeFilter` only promote what did, so this is false only for the
@@ -321,7 +321,9 @@ export class DataViewRuntime<
     const over = restyle ? {} : this.startOver();
     const drafted = shed && this.drafted(shed.draft);
     this.store.setState({ applied: next, ...drafted, ...over });
-    if (restyle) restyle();
+    // What the two broke together may hold now: the scope is asked again.
+    if (this.hold.refused) this.setScopeFilter(this.hold.refused);
+    else if (restyle) restyle();
     else this.execute();
     if (only) this.syncAutoApply();
   }
@@ -413,7 +415,7 @@ export class DataViewRuntime<
     // what it alone breaks keeps it out. A view already waiting to be fixed
     // is not fixed by refusing the host's condition too.
     if (this.store.refuse(scopeRefusal(own, merged)).length > 0) {
-      if (held && !dequal(tree, this.hold.refused)) {
+      if (held) {
         this.hold.refused = tree;
         this.store.setState({ query: this.hold.query(hasError(own)) });
       }

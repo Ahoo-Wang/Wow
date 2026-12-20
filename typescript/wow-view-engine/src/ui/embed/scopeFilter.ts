@@ -12,6 +12,7 @@
  */
 
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import { FilterOperators } from '../../model/index.js';
 import {
   isFilterGroupOperator,
   type FilterLeaf,
@@ -69,6 +70,25 @@ function isFilterLeaf(input: QuickScopeFilter): input is FilterLeaf {
   );
 }
 
+/** The operators that ask without a value, so one left out says nothing. */
+const VALUELESS: ReadonlySet<string> = new Set([
+  FilterOperators.IS_NULL,
+  FilterOperators.IS_NOT_NULL,
+  FilterOperators.IS_EMPTY,
+  FilterOperators.IS_EMPTY_STRING,
+  FilterOperators.IS_NOT_EMPTY_STRING,
+  FilterOperators.EXISTS,
+  FilterOperators.NOT_EXISTS,
+]);
+
+/** Whether a value is not known yet, or is a list that holds one. */
+function isUnknown(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && (value as unknown[]).includes(undefined))
+  );
+}
+
 /**
  * The fields of `input` whose value is given as `undefined`: the scope is not
  * known yet, and the view over it would be wider than the page says.
@@ -85,12 +105,14 @@ export function unknownScopeFields(
         ),
       ),
     ];
-  if (typeof (input as Partial<FilterLeaf>).operator === 'string')
-    return 'value' in input && input.value === undefined
-      ? [(input as FilterLeaf).field]
+  if (isFilterLeaf(input))
+    return 'value' in input &&
+      isUnknown(input.value) &&
+      !VALUELESS.has(input.operator)
+      ? [input.field]
       : [];
   return Object.entries(input)
-    .filter(([, value]) => value === undefined)
+    .filter(([, value]) => isUnknown(value))
     .map(([field]) => field);
 }
 

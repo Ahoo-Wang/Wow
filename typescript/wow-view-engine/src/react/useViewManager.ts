@@ -31,6 +31,7 @@ import { UNSENT } from './writes.js';
 import {
   groupIndexOf,
   planMoveTo,
+  ranked,
   sameOrder,
   type OptimisticOrder,
 } from './manager/order.js';
@@ -303,12 +304,10 @@ export function useViewManager(
     [audiences, current],
   );
 
-  const latestPlan = useRef<(id: string, index: number) => string[] | null>(
-    () => null,
-  );
+  // The rows of now for a move put again, which a press asks for much later.
+  const latest = useRef({ audiences, full, rendered });
   useEffect(() => {
-    latestPlan.current = (id, index) =>
-      planMoveTo(rendered, full, audiences, id, index)?.order ?? null;
+    latest.current = { audiences, full, rendered };
   }, [audiences, full, rendered]);
 
   const moveTo = useCallback(
@@ -328,9 +327,18 @@ export function useViewManager(
       const put = () => engine.reorder(definitionId, planned.order);
       // Put again after a conflict, the move is planned over the order read
       // since: the one planned here would take the other writer's back.
+      // The list on screen may not have caught up with that order yet.
       const again = async () => {
-        const order = latestPlan.current(id, index);
-        if (order) await engine.reorder(definitionId, order);
+        const { order } = await engine.preferences(definitionId);
+        const rows = latest.current;
+        const next = planMoveTo(
+          ranked(rows.rendered, order),
+          ranked(rows.full, order),
+          rows.audiences,
+          id,
+          index,
+        );
+        if (next) await engine.reorder(definitionId, next.order);
       };
       const landed = run(
         PREFERENCES_KEY,

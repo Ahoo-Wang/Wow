@@ -25,6 +25,24 @@ import {
 } from '../filter/index.js';
 import type { ViewQueryState } from './viewRuntimeTypes.js';
 
+/** What a refused scope is called where none of its conditions can be read. */
+const SCOPE = 'scopeFilter';
+
+/** A view that may be held (`DataViewRuntime`). */
+interface Holding {
+  readonly hold: Pick<ScopeHold, 'refused'>;
+}
+
+/**
+ * The scope a view is held by, or the one in force: what is opened from it runs
+ * under, so that nothing opened from a held view is wider than its page.
+ */
+export function scopeHandedOn(
+  runtime: { readonly scopeFilter: FilterTree | null } & Partial<Holding>,
+): FilterTree | null {
+  return runtime.hold?.refused ?? runtime.scopeFilter;
+}
+
 /** No query, and none to speak of. */
 export const IDLE: ViewQueryState = { status: 'idle' };
 
@@ -49,8 +67,9 @@ export class ScopeHold {
           isFilterLeaf(node) ? [this.labelOf(node.field)] : [],
         )
       : [];
+    // A tree of no condition that can be read names itself.
     return issue('runtime.scope.refused', [], {
-      fields: listParam([...new Set(named)]),
+      fields: listParam(named.length > 0 ? [...new Set(named)] : [SCOPE]),
     });
   }
 

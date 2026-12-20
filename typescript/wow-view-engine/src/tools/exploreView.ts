@@ -18,6 +18,7 @@ import type {
 } from '@ahoo-wang/wow-client/dsl';
 import type { TextWords } from '../model/index.js';
 import type { AnalysisViewRuntime, ViewNavigation } from '../runtime/index.js';
+import { scopeHandedOn } from '../runtime/scopeHold.js';
 import type {
   ExportCsvHandler,
   SurfaceRegistrationEntry,
@@ -496,5 +497,5 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
 function holdsScope(entry: SurfaceRegistrationEntry): boolean {
   return entry.binding.kind === 'dashboard'
     ? boardHolds(entry.binding.runtime)
-    : entry.binding.runtime.scopeFilter !== null;
+    : scopeHandedOn(entry.binding.runtime) !== null;
 }

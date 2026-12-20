@@ -36,17 +36,17 @@ export const engine = new ViewEngine({
 
 ## 选项 {#api-ViewEngineOptions}
 
-| 选项 | 作用 |
-|---|---|
-| `resources` | 宿主登记的全部资源：每份定义，以及它的数据来源。仪表盘的定义没有来源——它自己不查询 |
-| `store` | 保存视图与偏好的端口（[持久化端口](./store)） |
-| `optionSource` | `reference` 字段远端候选值的来源，按同一个键查 |
-| `kinds` | 字段类型登记表；缺省是内置类型（[定义与字段类型](./definitions#api-FieldKind)） |
-| `text` | 定义里的键（`text(key)`）在引擎起始语言下怎样说，给没有 Provider 的宿主；有 `ViewHost` 或 `MessagesProvider` 时由它们按自己的语言说。缺省时，在设定语言前键就读作键本身 |
-| `limits` | 宿主在 `DEFAULT_RUNTIME_LIMITS` 上的预算，没写的保持缺省。来源预算（`maxPageSize`、`maxPageWindow`、`maxAnalysisRows`、`maxQueryFilterNodes`、`maxFilterValues`）由来源的查询描述给出，这里给的只能往下压——除非要引擎比服务端允许的少要一些，否则别写 |
-| `environment` | 运行时与宿主之间唯一的接口：时钟、时区、计时器、页面是否可见、失败通知（[`RuntimeEnvironment`](#api-RuntimeEnvironment)） |
-| `newRequestId` | 生成写入的请求 id，即幂等键；测试里覆盖它，让键好读 |
-| `onIssue` | 没有调用方可拒绝、背后也没有抛出的发现：定义的准入、被丢掉的列表项、抛了错的变更监听。查询、存储、导出、渲染这些失败走 `environment.onError`。缺省时开发构建（`NODE_ENV` 为 `development`）把它们按资源分组写到控制台，附修正办法；其他构建丢弃 |
+| 选项           | 作用                                                                                                                                                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resources`    | 宿主登记的全部资源：每份定义，以及它的数据来源。仪表盘的定义没有来源——它自己不查询                                                                                                                                                                    |
+| `store`        | 保存视图与偏好的端口（[持久化端口](./store)）                                                                                                                                                                                                         |
+| `optionSource` | `reference` 字段远端候选值的来源，按同一个键查                                                                                                                                                                                                        |
+| `kinds`        | 字段类型登记表；缺省是内置类型（[定义与字段类型](./definitions#api-FieldKind)）                                                                                                                                                                       |
+| `text`         | 定义里的键（`text(key)`）在引擎起始语言下怎样说，给没有 Provider 的宿主；有 `ViewHost` 或 `MessagesProvider` 时由它们按自己的语言说。缺省时，在设定语言前键就读作键本身                                                                               |
+| `limits`       | 宿主在 `DEFAULT_RUNTIME_LIMITS` 上的预算，没写的保持缺省。来源预算（`maxPageSize`、`maxPageWindow`、`maxAnalysisRows`、`maxQueryFilterNodes`、`maxFilterValues`）由来源的查询描述给出，这里给的只能往下压——除非要引擎比服务端允许的少要一些，否则别写 |
+| `environment`  | 运行时与宿主之间唯一的接口：时钟、时区、计时器、页面是否可见、失败通知（[`RuntimeEnvironment`](#api-RuntimeEnvironment)）                                                                                                                             |
+| `newRequestId` | 生成写入的请求 id，即幂等键；测试里覆盖它，让键好读                                                                                                                                                                                                   |
+| `onIssue`      | 没有调用方可拒绝、背后也没有抛出的发现：定义的准入、被丢掉的列表项、抛了错的变更监听。查询、存储、导出、渲染这些失败走 `environment.onError`。缺省时开发构建（`NODE_ENV` 为 `development`）把它们按资源分组写到控制台，附修正办法；其他构建丢弃       |
 
 **给 fetcher 设置超时。** `@ahoo-wang/fetcher` 默认不设超时，引擎也不给查询计时：服务端接受了连接却一直不应答，视图就会一直处于打开中；几个这样的查询会占满引擎队列的全部槽位（`maxConcurrentQueries`），仪表盘的其他面板就再也发不出请求。在来源与存储所用的 fetcher 上设置超时——`fetcher.timeout = 60_000`，或者 `new Fetcher({ timeout })`——超时的查询会像其他失败一样失败，并可重试。引擎自己限时的只有第一次读取来源的查询描述：超过十秒，视图按声明的定义打开，与读取失败时一样，描述到达后再据此收窄。
 
@@ -90,9 +90,18 @@ export interface ViewResource {
 
 ```ts
 export interface ViewSource {
-  aggregate(query: AggregationQuery, options?: SourceOptions): Promise<AggregationResult<object>>;
-  cursor(query: CursorQuery, options?: SourceOptions): Promise<CursorPage<object>>;
-  describe?(version?: string, options?: SourceOptions): Promise<DescriptorResult>;
+  aggregate(
+    query: AggregationQuery,
+    options?: SourceOptions,
+  ): Promise<AggregationResult<object>>;
+  cursor(
+    query: CursorQuery,
+    options?: SourceOptions,
+  ): Promise<CursorPage<object>>;
+  describe?(
+    version?: string,
+    options?: SourceOptions,
+  ): Promise<DescriptorResult>;
   paged(query: PagedQuery, options?: SourceOptions): Promise<PagedList<object>>;
 }
 ```
@@ -121,20 +130,20 @@ export interface RuntimeEnvironment {
 
 下面是宿主最常用的成员；完整签名见 [API 报告](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md)。默认界面已经替你调用了它们，自己搭界面或写测试时才直接用。
 
-| 成员 | 作用 |
-|---|---|
-| `list(definitionId)` | 代码里声明的系统视图在前，然后是存储里的。保留命名空间里的 id 被丢弃并报告：只有定义能声明系统视图。存储失败时 `failed` 说明原因，声明的系统视图仍在 `items` 里 |
-| `instance(id, options?)` | 按改名、删除、修改可见范围、放进仪表盘读到的样子给出一个保存视图的摘要：先取打开着的视图的基线，再取上次列表读到的，最后问存储；代码声明的视图按定义的声明给出。它不打开视图、不跑查询；读取失败时以存储的错误拒绝，谁都没有的 id 是 `NOT_FOUND`。`view_manage` 在确认里展示的视图就是这样读到的 |
-| `open(instanceId, options?)` | 打开一个保存的视图，或不碰存储地打开代码声明的视图。`options.scopeFilter` 与配置一起准入，从第一次查询起生效 |
-| `create(definitionId, input)` | 一个未保存的视图，带着完整配置（`defaultRecordConfig` 等生成）立刻执行。它不写存储，不同于存储的 `create`：首次 `save` 才创建存储里的视图，那时才问权限 |
-| `save(runtime)`、`saveAs(runtime, input)` | 首次保存即创建，之后覆盖，都要求草稿没有错误。`saveAs` 的 `scope: 'system'` 是存储型系统视图，需要 `editSystem` |
-| `rename`、`delete`、`changeAudience` | 改名不带配置，所以草稿有错也不挡它。`changeAudience` 需要存储实现可选的同名方法，否则被拒（`view.changeAudience.unsupported`） |
-| `publishAsSystem(id)` | 「发布为系统视图」：把保存的视图（按已保存的样子，不是打开着的草稿）复制成存储型系统视图；需要 `editSystem` |
-| `retryWrite`、`abandonWrite`、`resolveConflict` | 三种恢复动作：按原 `requestId` 重放；放弃结局保留草稿；`reload` 取服务端状态、`overwrite` 以冲突报告的修订号重放（新的逻辑写，所以换新 `requestId`） |
-| `close(runtime)` | 关闭一个打开的视图：释放并移出登记。只调 `runtime.dispose()` 会让引擎握着一个死运行时 |
-| `subscribe(listener)` | 任一写入改变了某定义的列表时通知，返回取消订阅的函数 |
-| `permissions(definitionId)` | 存储给出的权限（[`ViewPermissions`](./store#api-ViewPermissions)） |
-| `setText(text, language?)` | 换定义的键在哪种语言下怎样说；`ViewHost` 会替你调用 |
+| 成员                                            | 作用                                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list(definitionId)`                            | 代码里声明的系统视图在前，然后是存储里的。保留命名空间里的 id 被丢弃并报告：只有定义能声明系统视图。存储失败时 `failed` 说明原因，声明的系统视图仍在 `items` 里                                                                                                                                  |
+| `instance(id, options?)`                        | 按改名、删除、修改可见范围、放进仪表盘读到的样子给出一个保存视图的摘要：先取打开着的视图的基线，再取上次列表读到的，最后问存储；代码声明的视图按定义的声明给出。它不打开视图、不跑查询；读取失败时以存储的错误拒绝，谁都没有的 id 是 `NOT_FOUND`。`view_manage` 在确认里展示的视图就是这样读到的 |
+| `open(instanceId, options?)`                    | 打开一个保存的视图，或不碰存储地打开代码声明的视图。`options.scopeFilter` 与配置一起准入，从第一次查询起生效                                                                                                                                                                                     |
+| `create(definitionId, input)`                   | 一个未保存的视图，带着完整配置（`defaultRecordConfig` 等生成）立刻执行。它不写存储，不同于存储的 `create`：首次 `save` 才创建存储里的视图，那时才问权限                                                                                                                                          |
+| `save(runtime)`、`saveAs(runtime, input)`       | 首次保存即创建，之后覆盖，都要求草稿没有错误。`saveAs` 的 `scope: 'system'` 是存储型系统视图，需要 `editSystem`                                                                                                                                                                                  |
+| `rename`、`delete`、`changeAudience`            | 改名不带配置，所以草稿有错也不挡它。`changeAudience` 需要存储实现可选的同名方法，否则被拒（`view.changeAudience.unsupported`）                                                                                                                                                                   |
+| `publishAsSystem(id)`                           | 「发布为系统视图」：把保存的视图（按已保存的样子，不是打开着的草稿）复制成存储型系统视图；需要 `editSystem`                                                                                                                                                                                      |
+| `retryWrite`、`abandonWrite`、`resolveConflict` | 三种恢复动作：按原 `requestId` 重放；放弃结局保留草稿；`reload` 取服务端状态、`overwrite` 以冲突报告的修订号重放（新的逻辑写，所以换新 `requestId`）                                                                                                                                             |
+| `close(runtime)`                                | 关闭一个打开的视图：释放并移出登记。只调 `runtime.dispose()` 会让引擎握着一个死运行时                                                                                                                                                                                                            |
+| `subscribe(listener)`                           | 任一写入改变了某定义的列表时通知，返回取消订阅的函数                                                                                                                                                                                                                                             |
+| `permissions(definitionId)`                     | 存储给出的权限（[`ViewPermissions`](./store#api-ViewPermissions)）                                                                                                                                                                                                                               |
+| `setText(text, language?)`                      | 换定义的键在哪种语言下怎样说；`ViewHost` 会替你调用                                                                                                                                                                                                                                              |
 
 ```ts
 export declare class ViewEngine {
@@ -142,7 +151,10 @@ export declare class ViewEngine {
   abandonWrite(target: WriteTarget): void;
   changeAudience(id: string, audience: ViewAudience): Promise<ViewInstance>;
   close(runtime: ViewRuntime): void;
-  create<C extends ViewConfig>(definitionId: string, input: CreateInput<C>): RuntimeFor<C>;
+  create<C extends ViewConfig>(
+    definitionId: string,
+    input: CreateInput<C>,
+  ): RuntimeFor<C>;
   definitionIssues(definitionId: string): Issue[];
   delete(id: string): Promise<void>;
   dispose(): void;
@@ -155,16 +167,27 @@ export declare class ViewEngine {
   openRuntimes(): readonly ViewRuntime[];
   pendingWrites(): ReadonlyMap<string, WriteState>;
   permissions(definitionId: string): ViewPermissions;
-  preferences(definitionId: string, options?: ReadOptions): Promise<ViewPreferences>;
+  preferences(
+    definitionId: string,
+    options?: ReadOptions,
+  ): Promise<ViewPreferences>;
   publishAsSystem(id: string): Promise<ViewInstance>;
   rename(id: string, title: string): Promise<ViewInstance>;
   reorder(definitionId: string, order: string[]): Promise<ViewPreferences>;
-  resolveConflict(target: WriteTarget, choice: ConflictChoice): Promise<ViewInstance | ViewPreferences | void>;
-  retryWrite(target: WriteTarget): Promise<ViewInstance | ViewPreferences | void>;
+  resolveConflict(
+    target: WriteTarget,
+    choice: ConflictChoice,
+  ): Promise<ViewInstance | ViewPreferences | void>;
+  retryWrite(
+    target: WriteTarget,
+  ): Promise<ViewInstance | ViewPreferences | void>;
   save(runtime: ViewRuntime): Promise<ViewInstance>;
   saveAs(runtime: ViewRuntime, input: SaveAsInput): Promise<ViewInstance>;
   setAutoRun(definitionId: string, autoRun: boolean): Promise<ViewPreferences>;
-  setDefault(definitionId: string, instanceId: string | null): Promise<ViewPreferences>;
+  setDefault(
+    definitionId: string,
+    instanceId: string | null,
+  ): Promise<ViewPreferences>;
   setText(text: TextResolver | undefined, language?: string): void;
   readonly store: ViewStore;
   subscribe(listener: ViewChangeListener): () => void;
@@ -173,7 +196,7 @@ export declare class ViewEngine {
 
 ### 打开与新建的输入 {#api-OpenOptions}
 
-- `scopeFilter`：一个外层条件，用视图自己的字段名写，与配置一起准入——按客户限定的订单页不会让一个未限定的查询发出去，也不会显示范围外的行。
+- `scopeFilter`：一个外层条件，用视图自己的字段名写，与配置一起准入——按客户限定的订单页不会让一个未限定的查询发出去，也不会显示范围外的行。视图的定义不能接受的条件会拦住视图：什么都不加载，并说明是哪个条件、为什么，直到给出它能接受的（包括 `null`）；之后才被拒的条件则保持先前那个生效。
 - `definitionId`：调用方画的是哪份定义的视图；别的定义的实例在运行前就被拒（`view.open.other-definition`）。
 - `signal`：取消这次打开；它等待的读取被 abort，那时已打开的视图被释放而不交回。
 - `tab`、`filters`、`held`：只对仪表盘有意义——打开在哪个页签、筛选初值、宿主固定住的筛选。

@@ -22,13 +22,16 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  MemoryViewStore,
+  ViewEngine,
+  defaultAnalysisConfig,
   localSource,
   scopedSource,
   snapshotSource,
   type RecordData,
   type ViewSource,
 } from '../src/index.js';
-import { deferred } from './fixtures.js';
+import { deferred, ordersDefinition } from './fixtures.js';
 
 const ALL = filter.matchAll();
 
@@ -369,6 +372,77 @@ describe('localSource', () => {
     expect(rows).toEqual([{ opening: 10, closing: 30 }]);
   });
 
+  it('groups what has no value under the key the query gives it', async () => {
+    const definition = ordersDefinition();
+    const source = localSource([
+      { id: '1', warehouse: 'CN' },
+      { id: '2', warehouse: null },
+      { id: '3' },
+    ]);
+    const { rows } = await source.aggregate({
+      groupBy: [{ ...byName, field: 'warehouse', missingKey: '-' } as never],
+      metrics: [count],
+    });
+    expect(rows).toEqual([
+      { name: 'CN', n: 1 },
+      { name: '-', n: 2 },
+    ]);
+    // The engine's own first analysis asks so of every text field.
+    const engine = new ViewEngine({
+      resources: [{ definition, source }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = engine.create('orders', {
+      title: 'By warehouse',
+      audience: 'personal',
+      config: defaultAnalysisConfig(definition, engine.limits),
+    });
+    runtime.apply();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+  });
+
+  it.each([
+    ['below', filter.lt('a', 5), ['2']],
+    ['at most', filter.lte('a', 5), ['2']],
+    ['above', filter.gt('a', 5), ['3']],
+    ['between', filter.between('a', 0, 5), ['2']],
+  ])(
+    'holds no value, and a number kept as text, to the range asked: %s',
+    async (_what, asked, ids) => {
+      const source = localSource([
+        { id: '1', a: null },
+        { id: '2', a: 4 },
+        { id: '3', a: '12.50' },
+        { id: '4' },
+      ]);
+      const page = await source.paged({ filter: asked });
+      expect(page.list.map(row => (row as RecordData).id)).toEqual(ids);
+    },
+  );
+
+  it('shares the next load though one let go ends during it', async () => {
+    const gates = [deferred<RecordData[]>(), deferred<RecordData[]>()];
+    const loader = vi.fn(() => gates[loader.mock.calls.length - 1]!.promise);
+    const source = localSource(loader, { cache: true });
+    const left = new AbortController();
+    const first = source.paged({ filter: ALL }, { signal: left.signal });
+    await Promise.resolve();
+    left.abort();
+    await expect(first).rejects.toThrow();
+    const second = source.paged({ filter: ALL });
+    await Promise.resolve();
+    gates[0]!.resolve([{ id: 'old' }]);
+    await new Promise(resolve => setTimeout(resolve));
+    const third = source.paged({ filter: ALL });
+    gates[1]!.resolve([{ id: 'new' }]);
+    expect((await second).list).toEqual([{ id: 'new' }]);
+    expect((await third).list).toEqual([{ id: 'new' }]);
+    expect((await source.paged({ filter: ALL })).list).toEqual([{ id: 'new' }]);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
   const byDay = {
     type: AggregationGroupType.DATE_HISTOGRAM,
     field: 'at',
@@ -395,8 +469,17 @@ describe('localSource', () => {
     ['an operator of no field', { filter: { op: 'X' }, metrics: [count] }],
     ['a date histogram', { groupBy: [byDay], metrics: [count] }],
     [
-      'a key for what is missing',
-      { groupBy: [{ ...byName, missingKey: '-' }], metrics: [count] },
+      'a group by a computed value',
+      {
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            alias: 'x',
+            expression: aggregation.field('name'),
+          },
+        ],
+        metrics: [count],
+      },
     ],
     [
       'a having',
