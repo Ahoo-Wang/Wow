@@ -42,7 +42,9 @@ import {
 } from '../analysis/index.js';
 import { defaultRecordConfig } from '../record/index.js';
 import {
+  groupOperatorOf,
   normalizeFilterInput,
+  unknownGroupOp,
   normalizeQueryCondition,
 } from './normalizeFilter.js';
 import { isRecordObject, normalizeSortDirection } from './text.js';
@@ -136,6 +138,7 @@ function formatReplacedFieldsWarning(
 export interface NextFilterResult {
   readonly filter: FilterTree;
   readonly warnings: readonly string[];
+  readonly refused?: string; // a group operator not and, or, nor
 }
 
 /**
@@ -155,9 +158,10 @@ export function buildNextFilterWithWarnings(
     ? { op: FilterOperators.AND, children: [] }
     : current;
   if (!filterArg) return { filter: base, warnings: [] };
-  const rawOp = filterArg.op ?? filterArg.logic;
-  const op =
-    rawOp === FilterOperators.OR ? FilterOperators.OR : FilterOperators.AND;
+  // A group keeps its operator; a leaf's `op` is its comparison (#9912).
+  const op = groupOperatorOf(filterArg);
+  if (!op)
+    return { filter: base, warnings: [], refused: unknownGroupOp(filterArg) };
 
   let nodes: FilterNode[];
   if (Array.isArray(filterArg.conditions)) {
