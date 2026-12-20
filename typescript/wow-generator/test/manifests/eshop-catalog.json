@@ -1,1226 +1,1426 @@
 {
-  "format" : 1,
-  "line" : 10,
-  "generatorRevision" : 1,
-  "service" : {
-    "name" : "eshop-catalog-service"
+  "format": 1,
+  "line": 10,
+  "generatorRevision": 1,
+  "service": {
+    "name": "eshop-catalog-service"
   },
-  "contexts" : [ {
-    "name" : "eshop-catalog",
-    "description" : "The eShop catalog: products, their brands and types",
-    "aggregates" : [ {
-      "name" : "brand",
-      "description" : "A brand of the catalog's products",
-      "state" : {
-        "schema" : "#/$defs/eshop-catalog.brand",
-        "fingerprint" : "f7053ff71b889c2f"
-      },
-      "snapshot" : {
-        "enabled" : true
-      },
-      "commands" : [ {
-        "name" : "CreateBrand",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.brand.CreateBrand",
-        "creation" : "required",
-        "produces" : [ "BrandCreated" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/{id}/create-brand"
-        }, {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/create-brand"
-        } ],
-        "description" : "Create a brand"
-      }, {
-        "name" : "RemoveBrand",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.brand.RemoveBrand",
-        "creation" : "none",
-        "produces" : [ "wow.lifecycle.AggregateDeleted" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/{id}/remove-brand"
-        } ],
-        "description" : "Remove a brand"
-      }, {
-        "name" : "RenameBrand",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.brand.RenameBrand",
-        "creation" : "none",
-        "produces" : [ "BrandRenamed" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/{id}/rename-brand"
-        } ],
-        "description" : "Rename a brand"
-      }, {
-        "name" : "RestoreBrand",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.brand.RestoreBrand",
-        "creation" : "none",
-        "produces" : [ "wow.lifecycle.AggregateRestored" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/{id}/restore-brand"
-        } ],
-        "description" : "Restore a removed brand"
-      }, {
-        "name" : "wow.lifecycle.TransferSpace",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.TransferSpace",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/{id}/wow.lifecycle.transfer-space"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.snapshot.RebuildSnapshot",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.snapshot.RebuildSnapshot",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/wow.snapshot.rebuild-snapshot"
-        } ],
-        "system" : true
-      } ],
-      "events" : [ {
-        "name" : "BrandCreated",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.brand.BrandCreated",
-        "description" : "A brand was added to the catalog"
-      }, {
-        "name" : "BrandRenamed",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.brand.BrandRenamed",
-        "description" : "A brand was renamed"
-      } ],
-      "queries" : [ {
-        "model" : "snapshot",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/snapshot/query"
-        }, {
-          "method" : "GET",
-          "path" : "/eshop-catalog/brand/snapshot/query"
-        } ]
-      }, {
-        "model" : "events",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/brand/events/query"
-        }, {
-          "method" : "GET",
-          "path" : "/eshop-catalog/brand/events/query"
-        } ]
-      } ],
-      "ownership" : "tenant"
-    }, {
-      "name" : "category",
-      "description" : "A category of the catalog's products",
-      "state" : {
-        "schema" : "#/$defs/eshop-catalog.category",
-        "fingerprint" : "f7053ff71b889c2f"
-      },
-      "snapshot" : {
-        "enabled" : true
-      },
-      "commands" : [ {
-        "name" : "CreateCategory",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.category.CreateCategory",
-        "creation" : "required",
-        "produces" : [ "CategoryCreated" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/{id}/create-category"
-        }, {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/create-category"
-        } ],
-        "description" : "Create a category"
-      }, {
-        "name" : "RemoveCategory",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.category.RemoveCategory",
-        "creation" : "none",
-        "produces" : [ "wow.lifecycle.AggregateDeleted" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/{id}/remove-category"
-        } ],
-        "description" : "Remove a category"
-      }, {
-        "name" : "RenameCategory",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.category.RenameCategory",
-        "creation" : "none",
-        "produces" : [ "CategoryRenamed" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/{id}/rename-category"
-        } ],
-        "description" : "Rename a category"
-      }, {
-        "name" : "RestoreCategory",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.category.RestoreCategory",
-        "creation" : "none",
-        "produces" : [ "wow.lifecycle.AggregateRestored" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/{id}/restore-category"
-        } ],
-        "description" : "Restore a removed category"
-      }, {
-        "name" : "wow.lifecycle.TransferSpace",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.TransferSpace",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/{id}/wow.lifecycle.transfer-space"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.snapshot.RebuildSnapshot",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.snapshot.RebuildSnapshot",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/wow.snapshot.rebuild-snapshot"
-        } ],
-        "system" : true
-      } ],
-      "events" : [ {
-        "name" : "CategoryCreated",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.category.CategoryCreated",
-        "description" : "A category was added to the catalog"
-      }, {
-        "name" : "CategoryRenamed",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.category.CategoryRenamed",
-        "description" : "A category was renamed"
-      } ],
-      "queries" : [ {
-        "model" : "snapshot",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/snapshot/query"
-        }, {
-          "method" : "GET",
-          "path" : "/eshop-catalog/category/snapshot/query"
-        } ]
-      }, {
-        "model" : "events",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/category/events/query"
-        }, {
-          "method" : "GET",
-          "path" : "/eshop-catalog/category/events/query"
-        } ]
-      } ],
-      "ownership" : "tenant"
-    }, {
-      "name" : "product",
-      "description" : "A product of the catalog",
-      "state" : {
-        "schema" : "#/$defs/eshop-catalog.product",
-        "fingerprint" : "2750dd38582ead29"
-      },
-      "snapshot" : {
-        "enabled" : true
-      },
-      "commands" : [ {
-        "name" : "ChangeProductPrice",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.product.ChangeProductPrice",
-        "creation" : "none",
-        "produces" : [ "ProductPriceChanged" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/change-product-price"
-        } ],
-        "description" : "Change a product's price"
-      }, {
-        "name" : "CreateProduct",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.product.CreateProduct",
-        "creation" : "required",
-        "produces" : [ "ProductCreated" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/create-product"
-        }, {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/create-product"
-        } ],
-        "description" : "Create a product"
-      }, {
-        "name" : "DelistProduct",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.product.DelistProduct",
-        "creation" : "none",
-        "produces" : [ "ProductDelisted" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/delist-product"
-        } ],
-        "description" : "Delist a product"
-      }, {
-        "name" : "DiscontinueProduct",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.product.DiscontinueProduct",
-        "creation" : "none",
-        "produces" : [ "ProductDiscontinued", "wow.lifecycle.AggregateDeleted" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/discontinue-product"
-        } ],
-        "description" : "Discontinue a product"
-      }, {
-        "name" : "PublishProduct",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.product.PublishProduct",
-        "creation" : "none",
-        "produces" : [ "ProductPublished" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/publish-product"
-        } ],
-        "description" : "Publish a product"
-      }, {
-        "name" : "UpdateProduct",
-        "aliases" : [ ],
-        "schema" : "#/$defs/eshop-catalog.product.UpdateProduct",
-        "creation" : "none",
-        "produces" : [ "ProductUpdated" ],
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/update-product"
-        } ],
-        "description" : "Update a product"
-      }, {
-        "name" : "wow.lifecycle.DeleteAggregate",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.DeleteAggregate",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "DELETE",
-          "path" : "/eshop-catalog/product/{id}"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.lifecycle.RestoreAggregate",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.RestoreAggregate",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/wow.lifecycle.restore-aggregate"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.lifecycle.TransferSpace",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.TransferSpace",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/{id}/wow.lifecycle.transfer-space"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.snapshot.RebuildSnapshot",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.snapshot.RebuildSnapshot",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/wow.snapshot.rebuild-snapshot"
-        } ],
-        "system" : true
-      } ],
-      "events" : [ {
-        "name" : "ProductCreated",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.product.ProductCreated",
-        "description" : "A product was added to the catalog"
-      }, {
-        "name" : "ProductDelisted",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.product.ProductDelisted",
-        "description" : "A product was taken off the storefront"
-      }, {
-        "name" : "ProductDiscontinued",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.product.ProductDiscontinued",
-        "description" : "A product was discontinued for good"
-      }, {
-        "name" : "ProductPriceChanged",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.product.ProductPriceChanged",
-        "description" : "A product's price changed"
-      }, {
-        "name" : "ProductPublished",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.product.ProductPublished",
-        "description" : "A product was published on the storefront"
-      }, {
-        "name" : "ProductUpdated",
-        "aliases" : [ ],
-        "revision" : 1,
-        "schema" : "#/$defs/eshop-catalog.product.ProductUpdated",
-        "description" : "A product's name, description, brand or category changed"
-      } ],
-      "queries" : [ {
-        "model" : "snapshot",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/snapshot/query"
-        }, {
-          "method" : "GET",
-          "path" : "/eshop-catalog/product/snapshot/query"
-        } ]
-      }, {
-        "model" : "events",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-catalog/product/events/query"
-        }, {
-          "method" : "GET",
-          "path" : "/eshop-catalog/product/events/query"
-        } ]
-      } ],
-      "ownership" : "tenant"
-    } ],
-    "subscriptions" : [ ],
-    "published" : [ {
-      "aggregate" : "brand",
-      "topic" : "wow.eshop-catalog.brand.state",
-      "includeState" : true
-    }, {
-      "aggregate" : "category",
-      "topic" : "wow.eshop-catalog.category.state",
-      "includeState" : true
-    }, {
-      "aggregate" : "product",
-      "topic" : "wow.eshop-catalog.product.state",
-      "includeState" : true
-    } ],
-    "errors" : [ {
-      "code" : "eshop-catalog.brand.name-taken",
-      "status" : 409,
-      "description" : "Another brand has this name."
-    }, {
-      "code" : "eshop-catalog.category.name-taken",
-      "status" : 409,
-      "description" : "Another category has this name."
-    }, {
-      "code" : "eshop-catalog.limit-out-of-range",
-      "status" : 400,
-      "description" : "A page of listings holds 1 to 50 products."
-    }, {
-      "code" : "eshop-catalog.not-on-sale",
-      "status" : 409,
-      "description" : "A quote's product is not published on the storefront."
-    }, {
-      "code" : "eshop-catalog.product.incomplete",
-      "status" : 409,
-      "description" : "A published product has a brand and a category."
-    }, {
-      "code" : "eshop-catalog.product.not-published",
-      "status" : 409,
-      "description" : "Only a published product can be delisted."
-    }, {
-      "code" : "eshop-catalog.quantity-not-positive",
-      "status" : 400,
-      "description" : "A quote's line asks for one or more of its product."
-    } ],
-    "routes" : [ {
-      "name" : "categoryListings",
-      "route" : {
-        "method" : "GET",
-        "path" : "/eshop-catalog/categories/{categoryId}/listings"
-      },
-      "parameters" : [ {
-        "name" : "categoryId",
-        "in" : "path",
-        "schema" : {
-          "type" : "string"
+  "contexts": [
+    {
+      "name": "eshop-catalog",
+      "description": "The eShop catalog: products, their brands and types",
+      "aggregates": [
+        {
+          "name": "brand",
+          "description": "A brand of the catalog's products",
+          "state": {
+            "schema": "#/$defs/eshop-catalog.brand",
+            "fingerprint": "f7053ff71b889c2f"
+          },
+          "snapshot": {
+            "enabled": true
+          },
+          "commands": [
+            {
+              "name": "CreateBrand",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.brand.CreateBrand",
+              "creation": "required",
+              "produces": ["BrandCreated"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/{id}/create-brand"
+                },
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/create-brand"
+                }
+              ],
+              "description": "Create a brand"
+            },
+            {
+              "name": "RemoveBrand",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.brand.RemoveBrand",
+              "creation": "none",
+              "produces": ["wow.lifecycle.AggregateDeleted"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/{id}/remove-brand"
+                }
+              ],
+              "description": "Remove a brand"
+            },
+            {
+              "name": "RenameBrand",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.brand.RenameBrand",
+              "creation": "none",
+              "produces": ["BrandRenamed"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/{id}/rename-brand"
+                }
+              ],
+              "description": "Rename a brand"
+            },
+            {
+              "name": "RestoreBrand",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.brand.RestoreBrand",
+              "creation": "none",
+              "produces": ["wow.lifecycle.AggregateRestored"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/{id}/restore-brand"
+                }
+              ],
+              "description": "Restore a removed brand"
+            },
+            {
+              "name": "wow.lifecycle.TransferSpace",
+              "aliases": [],
+              "schema": "#/$defs/wow.lifecycle.TransferSpace",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/{id}/wow.lifecycle.transfer-space"
+                }
+              ],
+              "system": true
+            },
+            {
+              "name": "wow.snapshot.RebuildSnapshot",
+              "aliases": [],
+              "schema": "#/$defs/wow.snapshot.RebuildSnapshot",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/wow.snapshot.rebuild-snapshot"
+                }
+              ],
+              "system": true
+            }
+          ],
+          "events": [
+            {
+              "name": "BrandCreated",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.brand.BrandCreated",
+              "description": "A brand was added to the catalog"
+            },
+            {
+              "name": "BrandRenamed",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.brand.BrandRenamed",
+              "description": "A brand was renamed"
+            }
+          ],
+          "queries": [
+            {
+              "model": "snapshot",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/snapshot/query"
+                },
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/brand/snapshot/query"
+                }
+              ]
+            },
+            {
+              "model": "events",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/brand/events/query"
+                },
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/brand/events/query"
+                }
+              ]
+            }
+          ],
+          "ownership": "tenant"
         },
-        "required" : true
-      }, {
-        "name" : "limit",
-        "in" : "query",
-        "schema" : {
-          "type" : "integer",
-          "format" : "int32"
+        {
+          "name": "category",
+          "description": "A category of the catalog's products",
+          "state": {
+            "schema": "#/$defs/eshop-catalog.category",
+            "fingerprint": "f7053ff71b889c2f"
+          },
+          "snapshot": {
+            "enabled": true
+          },
+          "commands": [
+            {
+              "name": "CreateCategory",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.category.CreateCategory",
+              "creation": "required",
+              "produces": ["CategoryCreated"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/{id}/create-category"
+                },
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/create-category"
+                }
+              ],
+              "description": "Create a category"
+            },
+            {
+              "name": "RemoveCategory",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.category.RemoveCategory",
+              "creation": "none",
+              "produces": ["wow.lifecycle.AggregateDeleted"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/{id}/remove-category"
+                }
+              ],
+              "description": "Remove a category"
+            },
+            {
+              "name": "RenameCategory",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.category.RenameCategory",
+              "creation": "none",
+              "produces": ["CategoryRenamed"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/{id}/rename-category"
+                }
+              ],
+              "description": "Rename a category"
+            },
+            {
+              "name": "RestoreCategory",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.category.RestoreCategory",
+              "creation": "none",
+              "produces": ["wow.lifecycle.AggregateRestored"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/{id}/restore-category"
+                }
+              ],
+              "description": "Restore a removed category"
+            },
+            {
+              "name": "wow.lifecycle.TransferSpace",
+              "aliases": [],
+              "schema": "#/$defs/wow.lifecycle.TransferSpace",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/{id}/wow.lifecycle.transfer-space"
+                }
+              ],
+              "system": true
+            },
+            {
+              "name": "wow.snapshot.RebuildSnapshot",
+              "aliases": [],
+              "schema": "#/$defs/wow.snapshot.RebuildSnapshot",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/wow.snapshot.rebuild-snapshot"
+                }
+              ],
+              "system": true
+            }
+          ],
+          "events": [
+            {
+              "name": "CategoryCreated",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.category.CategoryCreated",
+              "description": "A category was added to the catalog"
+            },
+            {
+              "name": "CategoryRenamed",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.category.CategoryRenamed",
+              "description": "A category was renamed"
+            }
+          ],
+          "queries": [
+            {
+              "model": "snapshot",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/snapshot/query"
+                },
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/category/snapshot/query"
+                }
+              ]
+            },
+            {
+              "model": "events",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/category/events/query"
+                },
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/category/events/query"
+                }
+              ]
+            }
+          ],
+          "ownership": "tenant"
         },
-        "required" : false
-      } ],
-      "response" : {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/$defs/eshop-catalog.ProductListing"
+        {
+          "name": "product",
+          "description": "A product of the catalog",
+          "state": {
+            "schema": "#/$defs/eshop-catalog.product",
+            "fingerprint": "2750dd38582ead29"
+          },
+          "snapshot": {
+            "enabled": true
+          },
+          "commands": [
+            {
+              "name": "ChangeProductPrice",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.product.ChangeProductPrice",
+              "creation": "none",
+              "produces": ["ProductPriceChanged"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/change-product-price"
+                }
+              ],
+              "description": "Change a product's price"
+            },
+            {
+              "name": "CreateProduct",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.product.CreateProduct",
+              "creation": "required",
+              "produces": ["ProductCreated"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/create-product"
+                },
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/create-product"
+                }
+              ],
+              "description": "Create a product"
+            },
+            {
+              "name": "DelistProduct",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.product.DelistProduct",
+              "creation": "none",
+              "produces": ["ProductDelisted"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/delist-product"
+                }
+              ],
+              "description": "Delist a product"
+            },
+            {
+              "name": "DiscontinueProduct",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.product.DiscontinueProduct",
+              "creation": "none",
+              "produces": [
+                "ProductDiscontinued",
+                "wow.lifecycle.AggregateDeleted"
+              ],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/discontinue-product"
+                }
+              ],
+              "description": "Discontinue a product"
+            },
+            {
+              "name": "PublishProduct",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.product.PublishProduct",
+              "creation": "none",
+              "produces": ["ProductPublished"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/publish-product"
+                }
+              ],
+              "description": "Publish a product"
+            },
+            {
+              "name": "UpdateProduct",
+              "aliases": [],
+              "schema": "#/$defs/eshop-catalog.product.UpdateProduct",
+              "creation": "none",
+              "produces": ["ProductUpdated"],
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/update-product"
+                }
+              ],
+              "description": "Update a product"
+            },
+            {
+              "name": "wow.lifecycle.DeleteAggregate",
+              "aliases": [],
+              "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-catalog/product/{id}"
+                }
+              ],
+              "system": true
+            },
+            {
+              "name": "wow.lifecycle.RestoreAggregate",
+              "aliases": [],
+              "schema": "#/$defs/wow.lifecycle.RestoreAggregate",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/wow.lifecycle.restore-aggregate"
+                }
+              ],
+              "system": true
+            },
+            {
+              "name": "wow.lifecycle.TransferSpace",
+              "aliases": [],
+              "schema": "#/$defs/wow.lifecycle.TransferSpace",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/{id}/wow.lifecycle.transfer-space"
+                }
+              ],
+              "system": true
+            },
+            {
+              "name": "wow.snapshot.RebuildSnapshot",
+              "aliases": [],
+              "schema": "#/$defs/wow.snapshot.RebuildSnapshot",
+              "creation": "none",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/wow.snapshot.rebuild-snapshot"
+                }
+              ],
+              "system": true
+            }
+          ],
+          "events": [
+            {
+              "name": "ProductCreated",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.product.ProductCreated",
+              "description": "A product was added to the catalog"
+            },
+            {
+              "name": "ProductDelisted",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.product.ProductDelisted",
+              "description": "A product was taken off the storefront"
+            },
+            {
+              "name": "ProductDiscontinued",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.product.ProductDiscontinued",
+              "description": "A product was discontinued for good"
+            },
+            {
+              "name": "ProductPriceChanged",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.product.ProductPriceChanged",
+              "description": "A product's price changed"
+            },
+            {
+              "name": "ProductPublished",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.product.ProductPublished",
+              "description": "A product was published on the storefront"
+            },
+            {
+              "name": "ProductUpdated",
+              "aliases": [],
+              "revision": 1,
+              "schema": "#/$defs/eshop-catalog.product.ProductUpdated",
+              "description": "A product's name, description, brand or category changed"
+            }
+          ],
+          "queries": [
+            {
+              "model": "snapshot",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/snapshot/query"
+                },
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/product/snapshot/query"
+                }
+              ]
+            },
+            {
+              "model": "events",
+              "routes": [
+                {
+                  "method": "POST",
+                  "path": "/eshop-catalog/product/events/query"
+                },
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/product/events/query"
+                }
+              ]
+            }
+          ],
+          "ownership": "tenant"
         }
-      },
-      "errors" : [ "eshop-catalog.limit-out-of-range" ],
-      "description" : "The published products of categoryId, cheapest first: limit of them, 20 when it is not given."
-    }, {
-      "name" : "listing",
-      "route" : {
-        "method" : "GET",
-        "path" : "/eshop-catalog/listings/{id}"
-      },
-      "parameters" : [ {
-        "name" : "id",
-        "in" : "path",
-        "schema" : {
-          "type" : "string"
+      ],
+      "subscriptions": [],
+      "published": [
+        {
+          "aggregate": "brand",
+          "topic": "wow.eshop-catalog.brand.state",
+          "includeState": true
         },
-        "required" : true
-      } ],
-      "response" : {
-        "$ref" : "#/$defs/eshop-catalog.ProductListing"
-      },
-      "responseOptional" : true,
-      "description" : "The product id as the storefront shows it; none (`204 No Content`) while it is not published."
-    }, {
-      "name" : "quote",
-      "route" : {
-        "method" : "POST",
-        "path" : "/eshop-catalog/quotes"
-      },
-      "request" : {
-        "$ref" : "#/$defs/eshop-catalog.QuoteRequest"
-      },
-      "response" : {
-        "$ref" : "#/$defs/eshop-catalog.Quote"
-      },
-      "errors" : [ "eshop-catalog.not-on-sale", "eshop-catalog.quantity-not-positive" ],
-      "description" : "The price of request's lines, each at its product's price; refused when one is not on the storefront."
-    } ]
-  } ],
-  "errors" : [ {
-    "code" : "wow.auth.unauthenticated",
-    "status" : 401,
-    "description" : "The request carries no valid credentials."
-  }, {
-    "code" : "wow.auth.forbidden",
-    "status" : 403,
-    "description" : "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
-  }, {
-    "code" : "wow.auth.unavailable",
-    "status" : 503,
-    "description" : "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
-    "retry" : "new-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.aggregate.forbidden",
-    "status" : 403,
-    "description" : "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
-  }, {
-    "code" : "wow.request.malformed",
-    "status" : 400,
-    "description" : "A request header or parameter does not parse, or names what Wow does not take."
-  }, {
-    "code" : "wow.request.invalid",
-    "status" : 400,
-    "description" : "A request to the application's own route failed validation; the problem lists the violations."
-  }, {
-    "code" : "wow.request.rate-limited",
-    "status" : 429,
-    "description" : "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
-    "retry" : "new-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.command.malformed",
-    "status" : 400,
-    "description" : "The command body cannot be read as the command type."
-  }, {
-    "code" : "wow.command.invalid",
-    "status" : 400,
-    "description" : "The command failed validation; the problem lists the violations."
-  }, {
-    "code" : "wow.wait.invalid",
-    "status" : 400,
-    "description" : "The wait is not a chain the runtime can follow; the command was not run."
-  }, {
-    "code" : "wow.command.unhandled",
-    "status" : 400,
-    "description" : "The aggregate does not handle this command."
-  }, {
-    "code" : "wow.aggregate.not-found",
-    "status" : 404,
-    "description" : "The aggregate does not exist, or is outside the caller's reach."
-  }, {
-    "code" : "wow.aggregate.exists",
-    "status" : 409,
-    "description" : "The aggregate already exists."
-  }, {
-    "code" : "wow.aggregate.version-mismatch",
-    "status" : 409,
-    "description" : "The aggregate is not at the expected version (412 when the request carried If-Match)."
-  }, {
-    "code" : "wow.command.request-id-reused",
-    "status" : 409,
-    "description" : "The request id was used by another command."
-  }, {
-    "code" : "wow.command.request-voided",
-    "status" : 409,
-    "description" : "The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id."
-  }, {
-    "code" : "wow.command.contended",
-    "status" : 409,
-    "description" : "Concurrent writers kept winning the version; retrying with the same request id is safe.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.aggregate.deleted",
-    "status" : 410,
-    "description" : "The aggregate is deleted; only RestoreAggregate applies."
-  }, {
-    "code" : "wow.command.busy",
-    "status" : 429,
-    "description" : "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.command.unknown",
-    "status" : 503,
-    "description" : "Whether the command committed is unknown; retrying with the same request id is safe.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.command.failed",
-    "status" : 500,
-    "description" : "The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike."
-  }, {
-    "code" : "wow.command.decide-timeout",
-    "status" : 504,
-    "description" : "The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.command.refused",
-    "status" : 409,
-    "description" : "The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed."
-  }, {
-    "code" : "wow.command.undeclared-event",
-    "status" : 500,
-    "description" : "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
-  }, {
-    "code" : "wow.node.closing",
-    "status" : 503,
-    "description" : "The node is shutting down; retry on another node.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.node.standby",
-    "status" : 503,
-    "description" : "The node is on standby until the cut-over: it serves reads only.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.node.starting",
-    "status" : 503,
-    "description" : "The node is starting: it refuses commands until it is ready to join; retry on another node.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.storage.unavailable",
-    "status" : 503,
-    "description" : "A store could not be reached or did not answer in time; retry later, a command with the same request id.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.schedule.not-due",
-    "status" : 503,
-    "description" : "A scheduled command arrived too long before its due time on this node's clock; it is sent again later.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.schedule.job-invalid",
-    "status" : 400,
-    "description" : "The job command does not fit its job or instance: an unknown job, another scope, or an instance not enabled."
-  }, {
-    "code" : "wow.ledger.stale",
-    "status" : 409,
-    "description" : "The action names a parking the entry no longer is: the aggregate was resolved and parked again since; read the entry again before acting on it."
-  }, {
-    "code" : "wow.subscription.parked",
-    "status" : 500,
-    "description" : "A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried."
-  }, {
-    "code" : "wow.wait.timeout",
-    "status" : 504,
-    "description" : "The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.route.malformed",
-    "status" : 400,
-    "description" : "A service route's parameter or body cannot be read as its type, or the request gives a query parameter the route does not declare, or one twice; the violation names the parameter."
-  }, {
-    "code" : "wow.route.not-found",
-    "status" : 404,
-    "description" : "This node does not serve this reserved route on its internal port; retry on another node.",
-    "retry" : "same-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.query.malformed",
-    "status" : 400,
-    "description" : "The query body cannot be read as a query."
-  }, {
-    "code" : "wow.query.invalid",
-    "status" : 400,
-    "description" : "The query failed admission; the problem lists the violations, each with its code (unknown-field, ...)."
-  }, {
-    "code" : "wow.query.failed",
-    "status" : 500,
-    "description" : "The query backend failed to run the query."
-  }, {
-    "code" : "wow.query.not-found",
-    "status" : 404,
-    "description" : "A single query matched no record: a query result, not a statement that an aggregate does not exist."
-  }, {
-    "code" : "wow.query.dataset-not-found",
-    "status" : 404,
-    "description" : "No dataset of that name is served to the caller."
-  }, {
-    "code" : "wow.query.too-many-groups",
-    "status" : 400,
-    "description" : "An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise limit."
-  }, {
-    "code" : "wow.query.out-of-range",
-    "status" : 400,
-    "description" : "A computed value went beyond a double's range on this backend; narrow the operands, or compute from stored fields."
-  }, {
-    "code" : "wow.query.timeout",
-    "status" : 504,
-    "description" : "The query ran longer than its budget allows; narrow it rather than run it again."
-  }, {
-    "code" : "wow.query.min-version-not-reached",
-    "status" : 409,
-    "description" : "The state read asked for a version the aggregate has not reached within the wait; the problem carries its current version: retry later.",
-    "retry" : "new-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.query.busy",
-    "status" : 429,
-    "description" : "The query was not run: its store has as many queries running as it allows; retry later.",
-    "retry" : "new-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.query.dataset-unavailable",
-    "status" : 409,
-    "description" : "The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store."
-  }, {
-    "code" : "wow.query.indexes-unsettled",
-    "status" : 409,
-    "description" : "The calling node's planned query indexes do not all stand yet: the problem names what is missing, invalid or building; drop the unplanned ones once they stand.",
-    "retry" : "new-request",
-    "retryAfter" : 1
-  }, {
-    "code" : "wow.call.command-forbidden",
-    "status" : 403,
-    "description" : "The calling service may not call this command: its wow.callers.<service>.commands do not list it."
-  }, {
-    "code" : "wow.peer.unavailable",
-    "status" : 503,
-    "description" : "A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
-    "retry" : "new-request",
-    "retryAfter" : 1
-  } ],
-  "$defs" : {
-    "eshop-catalog.ProductListing" : {
-      "type" : "object",
-      "properties" : {
-        "brandId" : {
-          "type" : [ "string", "null" ]
+        {
+          "aggregate": "category",
+          "topic": "wow.eshop-catalog.category.state",
+          "includeState": true
         },
-        "categoryId" : {
-          "type" : [ "string", "null" ]
-        },
-        "description" : {
-          "type" : "string"
-        },
-        "id" : {
-          "type" : "string"
-        },
-        "name" : {
-          "type" : "string"
-        },
-        "price" : {
-          "type" : "number",
-          "format" : "decimal"
+        {
+          "aggregate": "product",
+          "topic": "wow.eshop-catalog.product.state",
+          "includeState": true
         }
-      },
-      "required" : [ "description", "id", "name", "price" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductListing"
+      ],
+      "errors": [
+        {
+          "code": "eshop-catalog.brand.name-taken",
+          "status": 409,
+          "description": "Another brand has this name."
+        },
+        {
+          "code": "eshop-catalog.category.name-taken",
+          "status": 409,
+          "description": "Another category has this name."
+        },
+        {
+          "code": "eshop-catalog.limit-out-of-range",
+          "status": 400,
+          "description": "A page of listings holds 1 to 50 products."
+        },
+        {
+          "code": "eshop-catalog.not-on-sale",
+          "status": 409,
+          "description": "A quote's product is not published on the storefront."
+        },
+        {
+          "code": "eshop-catalog.product.incomplete",
+          "status": 409,
+          "description": "A published product has a brand and a category."
+        },
+        {
+          "code": "eshop-catalog.product.not-published",
+          "status": 409,
+          "description": "Only a published product can be delisted."
+        },
+        {
+          "code": "eshop-catalog.quantity-not-positive",
+          "status": 400,
+          "description": "A quote's line asks for one or more of its product."
+        }
+      ],
+      "routes": [
+        {
+          "name": "categoryListings",
+          "route": {
+            "method": "GET",
+            "path": "/eshop-catalog/categories/{categoryId}/listings"
+          },
+          "parameters": [
+            {
+              "name": "categoryId",
+              "in": "path",
+              "schema": {
+                "type": "string"
+              },
+              "required": true
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "required": false
+            }
+          ],
+          "response": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/eshop-catalog.ProductListing"
+            }
+          },
+          "errors": ["eshop-catalog.limit-out-of-range"],
+          "description": "The published products of categoryId, cheapest first: limit of them, 20 when it is not given."
+        },
+        {
+          "name": "listing",
+          "route": {
+            "method": "GET",
+            "path": "/eshop-catalog/listings/{id}"
+          },
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "schema": {
+                "type": "string"
+              },
+              "required": true
+            }
+          ],
+          "response": {
+            "$ref": "#/$defs/eshop-catalog.ProductListing"
+          },
+          "responseOptional": true,
+          "description": "The product id as the storefront shows it; none (`204 No Content`) while it is not published."
+        },
+        {
+          "name": "quote",
+          "route": {
+            "method": "POST",
+            "path": "/eshop-catalog/quotes"
+          },
+          "request": {
+            "$ref": "#/$defs/eshop-catalog.QuoteRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/eshop-catalog.Quote"
+          },
+          "errors": [
+            "eshop-catalog.not-on-sale",
+            "eshop-catalog.quantity-not-positive"
+          ],
+          "description": "The price of request's lines, each at its product's price; refused when one is not on the storefront."
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": "wow.auth.unauthenticated",
+      "status": 401,
+      "description": "The request carries no valid credentials."
     },
-    "eshop-catalog.Quote" : {
-      "type" : "object",
-      "properties" : {
-        "lines" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "amount" : {
-                "type" : "number",
-                "format" : "decimal"
+    {
+      "code": "wow.auth.forbidden",
+      "status": 403,
+      "description": "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
+    },
+    {
+      "code": "wow.auth.unavailable",
+      "status": 503,
+      "description": "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.aggregate.forbidden",
+      "status": 403,
+      "description": "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
+    },
+    {
+      "code": "wow.request.malformed",
+      "status": 400,
+      "description": "A request header or parameter does not parse, or names what Wow does not take."
+    },
+    {
+      "code": "wow.request.invalid",
+      "status": 400,
+      "description": "A request to the application's own route failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.request.rate-limited",
+      "status": 429,
+      "description": "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.command.malformed",
+      "status": 400,
+      "description": "The command body cannot be read as the command type."
+    },
+    {
+      "code": "wow.command.invalid",
+      "status": 400,
+      "description": "The command failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.wait.invalid",
+      "status": 400,
+      "description": "The wait is not a chain the runtime can follow; the command was not run."
+    },
+    {
+      "code": "wow.command.unhandled",
+      "status": 400,
+      "description": "The aggregate does not handle this command."
+    },
+    {
+      "code": "wow.aggregate.not-found",
+      "status": 404,
+      "description": "The aggregate does not exist, or is outside the caller's reach."
+    },
+    {
+      "code": "wow.aggregate.exists",
+      "status": 409,
+      "description": "The aggregate already exists."
+    },
+    {
+      "code": "wow.aggregate.version-mismatch",
+      "status": 409,
+      "description": "The aggregate is not at the expected version (412 when the request carried If-Match)."
+    },
+    {
+      "code": "wow.command.request-id-reused",
+      "status": 409,
+      "description": "The request id was used by another command."
+    },
+    {
+      "code": "wow.command.request-voided",
+      "status": 409,
+      "description": "The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id."
+    },
+    {
+      "code": "wow.command.contended",
+      "status": 409,
+      "description": "Concurrent writers kept winning the version; retrying with the same request id is safe.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.aggregate.deleted",
+      "status": 410,
+      "description": "The aggregate is deleted; only RestoreAggregate applies."
+    },
+    {
+      "code": "wow.command.busy",
+      "status": 429,
+      "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.command.unknown",
+      "status": 503,
+      "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.command.failed",
+      "status": 500,
+      "description": "The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike."
+    },
+    {
+      "code": "wow.command.decide-timeout",
+      "status": 504,
+      "description": "The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.command.refused",
+      "status": 409,
+      "description": "The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed."
+    },
+    {
+      "code": "wow.command.undeclared-event",
+      "status": 500,
+      "description": "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
+    },
+    {
+      "code": "wow.node.closing",
+      "status": 503,
+      "description": "The node is shutting down; retry on another node.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.node.standby",
+      "status": 503,
+      "description": "The node is on standby until the cut-over: it serves reads only.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.node.starting",
+      "status": 503,
+      "description": "The node is starting: it refuses commands until it is ready to join; retry on another node.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.storage.unavailable",
+      "status": 503,
+      "description": "A store could not be reached or did not answer in time; retry later, a command with the same request id.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.schedule.not-due",
+      "status": 503,
+      "description": "A scheduled command arrived too long before its due time on this node's clock; it is sent again later.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.schedule.job-invalid",
+      "status": 400,
+      "description": "The job command does not fit its job or instance: an unknown job, another scope, or an instance not enabled."
+    },
+    {
+      "code": "wow.ledger.stale",
+      "status": 409,
+      "description": "The action names a parking the entry no longer is: the aggregate was resolved and parked again since; read the entry again before acting on it."
+    },
+    {
+      "code": "wow.subscription.parked",
+      "status": 500,
+      "description": "A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried."
+    },
+    {
+      "code": "wow.wait.timeout",
+      "status": 504,
+      "description": "The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.route.malformed",
+      "status": 400,
+      "description": "A service route's parameter or body cannot be read as its type, or the request gives a query parameter the route does not declare, or one twice; the violation names the parameter."
+    },
+    {
+      "code": "wow.route.not-found",
+      "status": 404,
+      "description": "This node does not serve this reserved route on its internal port; retry on another node.",
+      "retry": "same-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.query.malformed",
+      "status": 400,
+      "description": "The query body cannot be read as a query."
+    },
+    {
+      "code": "wow.query.invalid",
+      "status": 400,
+      "description": "The query failed admission; the problem lists the violations, each with its code (unknown-field, ...)."
+    },
+    {
+      "code": "wow.query.failed",
+      "status": 500,
+      "description": "The query backend failed to run the query."
+    },
+    {
+      "code": "wow.query.not-found",
+      "status": 404,
+      "description": "A single query matched no record: a query result, not a statement that an aggregate does not exist."
+    },
+    {
+      "code": "wow.query.dataset-not-found",
+      "status": 404,
+      "description": "No dataset of that name is served to the caller."
+    },
+    {
+      "code": "wow.query.too-many-groups",
+      "status": 400,
+      "description": "An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise limit."
+    },
+    {
+      "code": "wow.query.out-of-range",
+      "status": 400,
+      "description": "A computed value went beyond a double's range on this backend; narrow the operands, or compute from stored fields."
+    },
+    {
+      "code": "wow.query.timeout",
+      "status": 504,
+      "description": "The query ran longer than its budget allows; narrow it rather than run it again."
+    },
+    {
+      "code": "wow.query.min-version-not-reached",
+      "status": 409,
+      "description": "The state read asked for a version the aggregate has not reached within the wait; the problem carries its current version: retry later.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.query.busy",
+      "status": 429,
+      "description": "The query was not run: its store has as many queries running as it allows; retry later.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.query.dataset-unavailable",
+      "status": 409,
+      "description": "The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store."
+    },
+    {
+      "code": "wow.query.indexes-unsettled",
+      "status": 409,
+      "description": "The calling node's planned query indexes do not all stand yet: the problem names what is missing, invalid or building; drop the unplanned ones once they stand.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
+      "code": "wow.call.command-forbidden",
+      "status": 403,
+      "description": "The calling service may not call this command: its wow.callers.<service>.commands do not list it."
+    },
+    {
+      "code": "wow.peer.unavailable",
+      "status": 503,
+      "description": "A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
+      "retry": "new-request",
+      "retryAfter": 1
+    }
+  ],
+  "$defs": {
+    "eshop-catalog.ProductListing": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "price": {
+          "type": "number",
+          "format": "decimal"
+        }
+      },
+      "required": ["description", "id", "name", "price"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductListing"
+    },
+    "eshop-catalog.Quote": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": "number",
+                "format": "decimal"
               },
-              "productId" : {
-                "type" : "string"
+              "productId": {
+                "type": "string"
               },
-              "quantity" : {
-                "type" : "integer",
-                "format" : "int32"
+              "quantity": {
+                "type": "integer",
+                "format": "int32"
               },
-              "unitPrice" : {
-                "type" : "number",
-                "format" : "decimal"
+              "unitPrice": {
+                "type": "number",
+                "format": "decimal"
               }
             },
-            "required" : [ "amount", "productId", "quantity", "unitPrice" ],
-            "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuotedLine"
+            "required": ["amount", "productId", "quantity", "unitPrice"],
+            "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.QuotedLine"
           }
         },
-        "total" : {
-          "type" : "number",
-          "format" : "decimal"
+        "total": {
+          "type": "number",
+          "format": "decimal"
         }
       },
-      "required" : [ "lines", "total" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.Quote"
+      "required": ["lines", "total"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.Quote"
     },
-    "eshop-catalog.QuoteRequest" : {
-      "type" : "object",
-      "properties" : {
-        "lines" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "productId" : {
-                "type" : "string"
+    "eshop-catalog.QuoteRequest": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productId": {
+                "type": "string"
               },
-              "quantity" : {
-                "type" : "integer",
-                "format" : "int32"
+              "quantity": {
+                "type": "integer",
+                "format": "int32"
               }
             },
-            "required" : [ "productId", "quantity" ],
-            "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuoteLine"
+            "required": ["productId", "quantity"],
+            "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.QuoteLine"
           }
         }
       },
-      "required" : [ "lines" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest"
+      "required": ["lines"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest"
     },
-    "eshop-catalog.brand" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
+    "eshop-catalog.brand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
-      "required" : [ "name" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState"
+      "required": ["name"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState"
     },
-    "eshop-catalog.brand.BrandCreated" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
+    "eshop-catalog.brand.BrandCreated": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
-      "required" : [ "name" ],
-      "title" : "A brand was added to the catalog",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated"
+      "required": ["name"],
+      "title": "A brand was added to the catalog",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated"
     },
-    "eshop-catalog.brand.BrandRenamed" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
+    "eshop-catalog.brand.BrandRenamed": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
-      "required" : [ "name" ],
-      "title" : "A brand was renamed",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed"
+      "required": ["name"],
+      "title": "A brand was renamed",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed"
     },
-    "eshop-catalog.brand.CreateBrand" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string",
-          "minLength" : 1
+    "eshop-catalog.brand.CreateBrand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required" : [ "name" ],
-      "title" : "Create a brand",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand"
+      "required": ["name"],
+      "title": "Create a brand",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand"
     },
-    "eshop-catalog.brand.RemoveBrand" : {
-      "type" : "object",
-      "title" : "Remove a brand",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RemoveBrand"
+    "eshop-catalog.brand.RemoveBrand": {
+      "type": "object",
+      "title": "Remove a brand",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.RemoveBrand"
     },
-    "eshop-catalog.brand.RenameBrand" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string",
-          "minLength" : 1
+    "eshop-catalog.brand.RenameBrand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required" : [ "name" ],
-      "title" : "Rename a brand",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand"
+      "required": ["name"],
+      "title": "Rename a brand",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand"
     },
-    "eshop-catalog.brand.RestoreBrand" : {
-      "type" : "object",
-      "title" : "Restore a removed brand",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RestoreBrand"
+    "eshop-catalog.brand.RestoreBrand": {
+      "type": "object",
+      "title": "Restore a removed brand",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.RestoreBrand"
     },
-    "eshop-catalog.category" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
+    "eshop-catalog.category": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
-      "required" : [ "name" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState"
+      "required": ["name"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState"
     },
-    "eshop-catalog.category.CategoryCreated" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
+    "eshop-catalog.category.CategoryCreated": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
-      "required" : [ "name" ],
-      "title" : "A category was added to the catalog",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated"
+      "required": ["name"],
+      "title": "A category was added to the catalog",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated"
     },
-    "eshop-catalog.category.CategoryRenamed" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
+    "eshop-catalog.category.CategoryRenamed": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
-      "required" : [ "name" ],
-      "title" : "A category was renamed",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed"
+      "required": ["name"],
+      "title": "A category was renamed",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed"
     },
-    "eshop-catalog.category.CreateCategory" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string",
-          "minLength" : 1
+    "eshop-catalog.category.CreateCategory": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required" : [ "name" ],
-      "title" : "Create a category",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory"
+      "required": ["name"],
+      "title": "Create a category",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory"
     },
-    "eshop-catalog.category.RemoveCategory" : {
-      "type" : "object",
-      "title" : "Remove a category",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RemoveCategory"
+    "eshop-catalog.category.RemoveCategory": {
+      "type": "object",
+      "title": "Remove a category",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.RemoveCategory"
     },
-    "eshop-catalog.category.RenameCategory" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string",
-          "minLength" : 1
+    "eshop-catalog.category.RenameCategory": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required" : [ "name" ],
-      "title" : "Rename a category",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory"
+      "required": ["name"],
+      "title": "Rename a category",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory"
     },
-    "eshop-catalog.category.RestoreCategory" : {
-      "type" : "object",
-      "title" : "Restore a removed category",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RestoreCategory"
+    "eshop-catalog.category.RestoreCategory": {
+      "type": "object",
+      "title": "Restore a removed category",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.RestoreCategory"
     },
-    "eshop-catalog.product" : {
-      "type" : "object",
-      "properties" : {
-        "brandId" : {
-          "type" : [ "string", "null" ]
+    "eshop-catalog.product": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
         },
-        "categoryId" : {
-          "type" : [ "string", "null" ]
+        "categoryId": {
+          "type": ["string", "null"]
         },
-        "description" : {
-          "type" : "string",
-          "x-wow-text" : { }
+        "description": {
+          "type": "string",
+          "x-wow-text": {}
         },
-        "name" : {
-          "type" : "string",
-          "x-wow-text" : { }
+        "name": {
+          "type": "string",
+          "x-wow-text": {}
         },
-        "price" : {
-          "type" : "number",
-          "format" : "decimal"
+        "price": {
+          "type": "number",
+          "format": "decimal"
         },
-        "status" : {
-          "type" : "string",
-          "enum" : [ "DRAFT", "PUBLISHED", "DELISTED" ],
-          "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductStatus"
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "PUBLISHED", "DELISTED"],
+          "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductStatus"
         }
       },
-      "required" : [ "description", "name", "price", "status" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.domain.product.ProductState",
-      "x-wow-index" : [ {
-        "name" : "ix_product_state_brand_id_state_status_state_price",
-        "keys" : [ "state.brandId", "state.status", "state.price" ]
-      }, {
-        "name" : "ix_product_state_category_id_state_status_state_price",
-        "keys" : [ "state.categoryId", "state.status", "state.price" ]
-      }, {
-        "name" : "ix_product_state_price",
-        "keys" : [ "state.price" ]
-      }, {
-        "name" : "ix_product_state_status_state_price",
-        "keys" : [ "state.status", "state.price" ]
-      } ]
+      "required": ["description", "name", "price", "status"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.domain.product.ProductState",
+      "x-wow-index": [
+        {
+          "name": "ix_product_state_brand_id_state_status_state_price",
+          "keys": ["state.brandId", "state.status", "state.price"]
+        },
+        {
+          "name": "ix_product_state_category_id_state_status_state_price",
+          "keys": ["state.categoryId", "state.status", "state.price"]
+        },
+        {
+          "name": "ix_product_state_price",
+          "keys": ["state.price"]
+        },
+        {
+          "name": "ix_product_state_status_state_price",
+          "keys": ["state.status", "state.price"]
+        }
+      ]
     },
-    "eshop-catalog.product.ChangeProductPrice" : {
-      "type" : "object",
-      "properties" : {
-        "price" : {
-          "type" : "number",
-          "format" : "decimal",
-          "exclusiveMinimum" : 0
+    "eshop-catalog.product.ChangeProductPrice": {
+      "type": "object",
+      "properties": {
+        "price": {
+          "type": "number",
+          "format": "decimal",
+          "exclusiveMinimum": 0
         }
       },
-      "required" : [ "price" ],
-      "title" : "Change a product's price",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ChangeProductPrice"
+      "required": ["price"],
+      "title": "Change a product's price",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ChangeProductPrice"
     },
-    "eshop-catalog.product.CreateProduct" : {
-      "type" : "object",
-      "properties" : {
-        "brandId" : {
-          "type" : [ "string", "null" ]
+    "eshop-catalog.product.CreateProduct": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
         },
-        "categoryId" : {
-          "type" : [ "string", "null" ]
+        "categoryId": {
+          "type": ["string", "null"]
         },
-        "description" : {
-          "type" : "string"
+        "description": {
+          "type": "string"
         },
-        "name" : {
-          "type" : "string",
-          "minLength" : 1
+        "name": {
+          "type": "string",
+          "minLength": 1
         },
-        "price" : {
-          "type" : "number",
-          "format" : "decimal",
-          "exclusiveMinimum" : 0
+        "price": {
+          "type": "number",
+          "format": "decimal",
+          "exclusiveMinimum": 0
         }
       },
-      "required" : [ "name", "price" ],
-      "title" : "Create a product",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.CreateProduct"
+      "required": ["name", "price"],
+      "title": "Create a product",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.CreateProduct"
     },
-    "eshop-catalog.product.DelistProduct" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string"
+    "eshop-catalog.product.DelistProduct": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
         }
       },
-      "title" : "Delist a product",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.DelistProduct"
+      "title": "Delist a product",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.DelistProduct"
     },
-    "eshop-catalog.product.DiscontinueProduct" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string"
+    "eshop-catalog.product.DiscontinueProduct": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
         }
       },
-      "required" : [ "reason" ],
-      "title" : "Discontinue a product",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.DiscontinueProduct"
+      "required": ["reason"],
+      "title": "Discontinue a product",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.DiscontinueProduct"
     },
-    "eshop-catalog.product.ProductCreated" : {
-      "type" : "object",
-      "properties" : {
-        "brandId" : {
-          "type" : [ "string", "null" ]
+    "eshop-catalog.product.ProductCreated": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
         },
-        "categoryId" : {
-          "type" : [ "string", "null" ]
+        "categoryId": {
+          "type": ["string", "null"]
         },
-        "description" : {
-          "type" : "string",
-          "x-wow-text" : { }
+        "description": {
+          "type": "string",
+          "x-wow-text": {}
         },
-        "name" : {
-          "type" : "string",
-          "x-wow-text" : { }
+        "name": {
+          "type": "string",
+          "x-wow-text": {}
         },
-        "price" : {
-          "type" : "number",
-          "format" : "decimal"
+        "price": {
+          "type": "number",
+          "format": "decimal"
         }
       },
-      "required" : [ "name", "price" ],
-      "title" : "A product was added to the catalog",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductCreated"
+      "required": ["name", "price"],
+      "title": "A product was added to the catalog",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductCreated"
     },
-    "eshop-catalog.product.ProductDelisted" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string",
-          "x-wow-text" : { }
+    "eshop-catalog.product.ProductDelisted": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "x-wow-text": {}
         }
       },
-      "required" : [ "reason" ],
-      "title" : "A product was taken off the storefront",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductDelisted"
+      "required": ["reason"],
+      "title": "A product was taken off the storefront",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductDelisted"
     },
-    "eshop-catalog.product.ProductDiscontinued" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string",
-          "x-wow-text" : { }
+    "eshop-catalog.product.ProductDiscontinued": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "x-wow-text": {}
         }
       },
-      "required" : [ "reason" ],
-      "title" : "A product was discontinued for good",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductDiscontinued"
+      "required": ["reason"],
+      "title": "A product was discontinued for good",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductDiscontinued"
     },
-    "eshop-catalog.product.ProductPriceChanged" : {
-      "type" : "object",
-      "properties" : {
-        "previous" : {
-          "type" : "number",
-          "format" : "decimal"
+    "eshop-catalog.product.ProductPriceChanged": {
+      "type": "object",
+      "properties": {
+        "previous": {
+          "type": "number",
+          "format": "decimal"
         },
-        "price" : {
-          "type" : "number",
-          "format" : "decimal"
+        "price": {
+          "type": "number",
+          "format": "decimal"
         }
       },
-      "required" : [ "previous", "price" ],
-      "title" : "A product's price changed",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductPriceChanged"
+      "required": ["previous", "price"],
+      "title": "A product's price changed",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductPriceChanged"
     },
-    "eshop-catalog.product.ProductPublished" : {
-      "type" : "object",
-      "title" : "A product was published on the storefront",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductPublished"
+    "eshop-catalog.product.ProductPublished": {
+      "type": "object",
+      "title": "A product was published on the storefront",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductPublished"
     },
-    "eshop-catalog.product.ProductUpdated" : {
-      "type" : "object",
-      "properties" : {
-        "brandId" : {
-          "type" : [ "string", "null" ]
+    "eshop-catalog.product.ProductUpdated": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
         },
-        "categoryId" : {
-          "type" : [ "string", "null" ]
+        "categoryId": {
+          "type": ["string", "null"]
         },
-        "description" : {
-          "type" : "string",
-          "x-wow-text" : { }
+        "description": {
+          "type": "string",
+          "x-wow-text": {}
         },
-        "name" : {
-          "type" : "string",
-          "x-wow-text" : { }
+        "name": {
+          "type": "string",
+          "x-wow-text": {}
         }
       },
-      "required" : [ "description", "name" ],
-      "title" : "A product's name, description, brand or category changed",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductUpdated"
+      "required": ["description", "name"],
+      "title": "A product's name, description, brand or category changed",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductUpdated"
     },
-    "eshop-catalog.product.PublishProduct" : {
-      "type" : "object",
-      "title" : "Publish a product",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.PublishProduct"
+    "eshop-catalog.product.PublishProduct": {
+      "type": "object",
+      "title": "Publish a product",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.PublishProduct"
     },
-    "eshop-catalog.product.UpdateProduct" : {
-      "type" : "object",
-      "properties" : {
-        "brandId" : {
-          "type" : [ "string", "null" ]
+    "eshop-catalog.product.UpdateProduct": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
         },
-        "categoryId" : {
-          "type" : [ "string", "null" ]
+        "categoryId": {
+          "type": ["string", "null"]
         },
-        "description" : {
-          "type" : "string"
+        "description": {
+          "type": "string"
         },
-        "name" : {
-          "type" : "string",
-          "minLength" : 1
+        "name": {
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required" : [ "name" ],
-      "title" : "Update a product",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.UpdateProduct"
+      "required": ["name"],
+      "title": "Update a product",
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.UpdateProduct"
     },
-    "wow.lifecycle.DeleteAggregate" : {
-      "type" : "object",
-      "description" : "Marks the aggregate deleted; its events stay in the log.",
-      "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
+    "wow.lifecycle.DeleteAggregate": {
+      "type": "object",
+      "description": "Marks the aggregate deleted; its events stay in the log.",
+      "x-wow-class": "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
-    "wow.lifecycle.RestoreAggregate" : {
-      "type" : "object",
-      "description" : "Takes back the deletion of a deleted aggregate.",
-      "x-wow-class" : "me.ahoo.wow.api.lifecycle.RestoreAggregate"
+    "wow.lifecycle.RestoreAggregate": {
+      "type": "object",
+      "description": "Takes back the deletion of a deleted aggregate.",
+      "x-wow-class": "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },
-    "wow.lifecycle.TransferSpace" : {
-      "type" : "object",
-      "properties" : {
-        "spaceId" : {
-          "type" : "string"
+    "wow.lifecycle.TransferSpace": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string"
         }
       },
-      "required" : [ "spaceId" ],
-      "description" : "Moves the aggregate to the space spaceId.",
-      "x-wow-class" : "me.ahoo.wow.api.lifecycle.TransferSpace"
+      "required": ["spaceId"],
+      "description": "Moves the aggregate to the space spaceId.",
+      "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferSpace"
     },
-    "wow.snapshot.RebuildSnapshot" : {
-      "type" : "object",
-      "properties" : {
-        "ids" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
+    "wow.snapshot.RebuildSnapshot": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },
-      "required" : [ "ids" ],
-      "x-wow-class" : "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
+      "required": ["ids"],
+      "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
     }
   }
 }

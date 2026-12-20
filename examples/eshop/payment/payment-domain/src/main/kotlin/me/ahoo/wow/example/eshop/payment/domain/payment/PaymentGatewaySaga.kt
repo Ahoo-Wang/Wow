@@ -65,8 +65,8 @@ class PaymentGatewaySaga(
 
     /**
      * Returns a refunded payment's money through the gateway, once per refund: the call's `invocationKey` again. What a
-     * dispute took back is another event, which returns nothing. A refund parked here is retried by an operator, who
-     * skips it when a dispute took the money back meanwhile.
+     * dispute took back is another event, which returns nothing. A refund parked here waits for an operator (the
+     * service turns its automatic retries off), who skips it when a dispute took the money back meanwhile.
      */
     @OnEvent
     suspend fun onPaymentRefunded(

@@ -4,6 +4,12 @@ spring:
 server:
   port: 8085
 wow:
+  # A refund the gateway does not make is parked for an operator, never retried on its own later: a dispute may have
+  # returned the money meanwhile, and a retry would return it twice.
+  subscriptions:
+    "[eshop-payment.PaymentGatewaySaga.onPaymentRefunded]":
+      parked:
+        max-retries: 0
   # One node, its data in memory, for trying the service out. The `mongo` profile serves it from MongoDB, the `postgres`
   # profile from PostgreSQL; the `kafka` profile connects it to the other contexts; without it, the node on this machine
   # keeps its topics in its JVM (wow.transport), where the ordering does not see the commands its sagas send.

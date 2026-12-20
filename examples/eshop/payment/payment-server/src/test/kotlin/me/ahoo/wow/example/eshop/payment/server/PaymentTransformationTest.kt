@@ -111,7 +111,7 @@ class PaymentTransformationTest {
     }
 
     @Test
-    fun `a chargeback callback should refund the payment it names, its stream naming the callback and the dispute`() {
+    fun `a chargeback callback should be recorded on the payment it names, its stream naming the callback and the dispute`() {
         payment.succeeded("order-disputed")
 
         // The gateway knows the payment by its reference only: the callback goes to the route without an id.
@@ -133,7 +133,7 @@ class PaymentTransformationTest {
         recorded.headers.assert().containsEntry(Chargebacks.DISPUTE_ID, "dispute-7")
             .containsEntry(CommandTransformer.TRANSFORMED_FROM, CHARGEBACK)
 
-        // The same callback delivered again refunds nothing more: the refunded payment takes it as done.
+        // The same callback delivered again records nothing more.
         payment.chargeback(callback).problem.assert().isNull()
         payment.streams("order-disputed").size.assert().isEqualTo(3)
     }
