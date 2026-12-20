@@ -23,6 +23,7 @@ import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FieldPredicate
@@ -56,6 +57,7 @@ import me.ahoo.wow.query.descriptor.FieldSortDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.RecordDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
 import me.ahoo.wow.query.filter.QueryContext
@@ -64,6 +66,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.versionOf
 import me.ahoo.wow.spi.auth.Authorization
 import tools.jackson.databind.JsonNode
@@ -264,11 +267,13 @@ internal object DatasetPolicyEnforcement {
     }
 
     /**
-     * The columns a query names, each by its whole path: a field inside an expanded or matched element is written
+     * The columns a query reads, each by its whole path: a field inside an expanded or matched element is written
      * relative to it.
      */
     private class QueryReferences(val dataset: QueryDataset) {
-        val columns: MutableSet<String> = LinkedHashSet()
+        /** Each column with the path the query wrote for it, an alias say, or `null` when the query names none. */
+        private val written: MutableMap<String, String?> = LinkedHashMap()
+        val columns: Set<String> get() = written.keys
 
         /** Those of [columns] whose value is read whole, the columns below them with it. */
         val values: MutableSet<String> = LinkedHashSet()
@@ -277,17 +282,31 @@ internal object DatasetPolicyEnforcement {
 
         fun add(field: QueryField<*>, scope: String?): String = add(field.path, scope)
 
-        fun add(path: String, scope: String?): String =
-            canonicalize(if (scope == null) path else "$scope.$path", aliases).also(columns::add)
+        fun add(path: String, scope: String?): String {
+            val column = canonicalize(if (scope == null) path else "$scope.$path", aliases)
+            written.putIfAbsent(column, if (scope == null) path else "${written[scope] ?: scope}.$path")
+            return column
+        }
+
+        /** The column the dataset reads for something the query states without naming a column: a system field, say. */
+        fun addImplied(field: QueryField<*>?) {
+            field?.let { written.putIfAbsent(canonicalize(it.path, aliases), null) }
+        }
 
         fun addValue(field: QueryField<*>, scope: String?) {
             values += add(field, scope)
         }
 
-        /** The first of these that is one of [protected], below one, or, read whole, above one; `null` for none. */
-        fun named(protected: Set<String>): String? =
-            columns.firstNotNullOfOrNull { matchesProtected(it, protected) }
+        /**
+         * The first of these that is one of [protected], below one, or, read whole, above one, as a refusal names it:
+         * as the query wrote it, so that the refusal tells no name the caller did not bring; `null` for none.
+         */
+        fun named(protected: Set<String>): String? {
+            val column = columns.firstOrNull { matchesProtected(it, protected) != null }
                 ?: values.firstOrNull { value -> protected.any { it.startsWith("$value.") } }
+                ?: return null
+            return written[column]?.let { "Column [$it]" } ?: "A column this query reads without naming it"
+        }
     }
 
     /**
@@ -305,8 +324,7 @@ internal object DatasetPolicyEnforcement {
 
         if (query is Queryable<*>) {
             projectionPaths(query.projection)
-                .map { canonicalize(it, aliases) }
-                .firstNotNullOfOrNull { matchesProtected(it, denied) }
+                .firstOrNull { matchesProtected(canonicalize(it, aliases), denied) != null }
                 ?.let { col ->
                     throw ReadDeniedException(
                         FrameworkCodes.AUTH_FORBIDDEN,
@@ -315,16 +333,16 @@ internal object DatasetPolicyEnforcement {
                 }
         }
         val refs = referencedColumns(query, dataset)
-        refs.named(denied)?.let { col ->
+        refs.named(denied)?.let { column ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
-                "Column [$col] of dataset [${dataset.name}] is denied by dataset policy.",
+                "$column of dataset [${dataset.name}] is denied by dataset policy.",
             )
         }
-        refs.named(nonComparable)?.let { col ->
+        refs.named(nonComparable)?.let { column ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
-                "Column [$col] of dataset [${dataset.name}] is protected by dataset policy and cannot be filtered, sorted, searched, or aggregated.",
+                "$column of dataset [${dataset.name}] is protected by dataset policy and cannot be filtered, sorted, searched, or aggregated.",
             )
         }
         if (refs.unqualifiedSearch) {
@@ -381,8 +399,7 @@ internal object DatasetPolicyEnforcement {
         dataset: QueryDataset,
     ): QueryModelDescriptor {
         if (decision.columnActions.isEmpty() && decision.minGroupCount == null) return descriptor
-        val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
-        val deniedColumns = deniedColumns(decision, dataset)
+        val denied = deniedColumns(decision, dataset)
         val hidden = nonComparable(decision, dataset)
         fun String.among(columns: Set<String>) = matchesProtected(this, columns) != null
         fun searchable(search: SearchDescriptor, modes: List<SearchMode>): SearchDescriptor? =
@@ -398,24 +415,69 @@ internal object DatasetPolicyEnforcement {
                 windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
             ),
             fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) }
-                .map { it.copy(semantic = it.semantic?.without(deniedColumns, it.path)) },
+                .map { it.copy(semantic = it.semantic?.without(denied, it.path)) },
             elements = descriptor.elements.filterNot { it.path.among(hidden) }
                 .map { element -> element.copy(search = element.search?.let { searchable(it, it.modes) }) },
             // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
-            dynamic = descriptor.dynamic.filterNot { it.pattern.among(hidden) },
+            dynamic = descriptor.dynamic.filterNot { it.pattern.among(hidden) }
+                .map { it.copy(semantic = it.semantic?.without(denied, it.pattern)) },
             constraints = descriptor.constraints.filterNot {
                 it.type == ConstraintDescriptor.CURSOR_UNIQUE_SORT && PagingMode.CURSOR !in record.paging
-            }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it.among(denied) }) },
-            metrics = descriptor.metrics?.filterNot { metric ->
-                val refs = QueryReferences(dataset).also { collectMetric(metric.metric, it, null) }
-                refs.named(hidden) != null || decision.hidesGroups && metric.metric.windowed
-            },
+            }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it in denied }) },
+            metrics = descriptor.metrics?.let { metricsUnder(decision, dataset, it, hidden, denied) },
             access = descriptor.access?.let { access ->
-                access.copy(maskedColumns = access.maskedColumns?.filterNot { it.among(denied) })
+                access.copy(maskedColumns = access.maskedColumns?.filterNot { it in denied })
             },
         )
         return updated.copy(version = versionOf(updated, policyFingerprint(decision)))
     }
+
+    /**
+     * The declared [metrics] a caller under [decision] may ask for, with no column of [denied] in what they mean: none
+     * that reads a column of [hidden] or computes a window that is refused, nor one computed from such a metric.
+     */
+    private fun metricsUnder(
+        decision: DatasetPolicyDecision,
+        dataset: QueryDataset,
+        metrics: List<SemanticMetricDescriptor>,
+        hidden: Set<String>,
+        denied: DeniedColumns,
+    ): List<SemanticMetricDescriptor> {
+        val references = metrics.associateWith {
+            QueryReferences(
+                dataset
+            ).also { refs -> collectMetric(it.metric, refs, null) }
+        }
+        val withheld = HashSet<String>()
+        var offered = metrics
+        do {
+            val before = offered
+            offered = before.filterNot { declared ->
+                val metric = declared.metric
+                val refused = references.getValue(declared).named(hidden) != null ||
+                    decision.hidesGroups && metric.windowed ||
+                    metric is AggregationMetric.Derived && metric.expression.reads(withheld)
+                refused.also { if (it) withheld += listOf(declared.name, metric.alias) }
+            }
+        } while (offered.size < before.size)
+        return offered.map { declared ->
+            // A metric's meaning names a column of the dataset, or one beside the column it reads.
+            val columns = references.getValue(declared).columns + ""
+            val semantic = columns.fold(declared.semantic) { meaning, column -> meaning?.without(denied, column) }
+            if (semantic == declared.semantic) declared else declared.meaning(semantic)
+        }
+    }
+
+    /** Whether this expression reads one of [metrics], as it is or over a window. */
+    private fun DerivedExpression.reads(metrics: Set<String>): Boolean = when (this) {
+        is DerivedExpression.MetricRef -> metric in metrics
+        is DerivedExpression.Window -> metric in metrics
+        is DerivedExpression.Binary -> left.reads(metrics) || right.reads(metrics)
+        is DerivedExpression.Constant -> false
+    }
+
+    private fun SemanticMetricDescriptor.meaning(semantic: QuerySemanticType?) =
+        SemanticMetricDescriptor(name, metric, title, description, semantic, group)
 
     /**
      * [field] as a caller under [decision] sees it, or `null` when the caller does not: a column's action is that of
@@ -546,7 +608,8 @@ internal object DatasetPolicyEnforcement {
             is AggregationMetric.Edge -> {
                 refs.addValue(metric.field, scope)
                 // At the record level one that names no order takes the dataset's event time.
-                (metric.orderBy ?: refs.dataset.eventTime.takeIf { scope == null })?.let { refs.addValue(it, scope) }
+                metric.orderBy?.let { refs.addValue(it, scope) }
+                    ?: refs.addImplied(refs.dataset.eventTime.takeIf { scope == null })
             }
             is AggregationMetric.Count, is AggregationMetric.Derived -> Unit
         }
@@ -567,10 +630,10 @@ internal object DatasetPolicyEnforcement {
             is ExpressionFilter -> collectExpression(filter.expression, refs, scope)
             is FieldPredicate -> refs.add(filter.field, scope)
             // A system field's filter names no column: it compares the one the dataset keeps that field in.
-            is IdFilter, is IdsFilter -> dataset.identity?.let { refs.add(it, null) }
-            is TenantIdFilter -> dataset.scope.tenant?.let { refs.add(it, null) }
-            is OwnerIdFilter -> dataset.scope.owner?.let { refs.add(it, null) }
-            is SpaceIdFilter -> dataset.scope.space?.let { refs.add(it, null) }
+            is IdFilter, is IdsFilter -> refs.addImplied(dataset.identity)
+            is TenantIdFilter -> refs.addImplied(dataset.scope.tenant)
+            is OwnerIdFilter -> refs.addImplied(dataset.scope.owner)
+            is SpaceIdFilter -> refs.addImplied(dataset.scope.space)
             else -> Unit
         }
     }

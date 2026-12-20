@@ -75,13 +75,19 @@ class DatasetMinimumGroupTest {
         }
         metric(SemanticMetricDescriptor.of("amount", amount))
         metric(SemanticMetricDescriptor.of("doubled", derived(MetricRef("amount").multiply(Constant(2.0)))))
-        metric(SemanticMetricDescriptor.of("share", derived(MetricRef("amount").divide(Total("amount")))))
+        metric(SemanticMetricDescriptor.of("share", derived(MetricRef("amount").divide(Total("amount")), "share")))
+        // Computed from a metric that has a window, so from the window too.
+        metric(SemanticMetricDescriptor.of("percent", derived(MetricRef("share").multiply(Constant(100.0)), "percent")))
     }
 
-    private fun derived(expression: DerivedExpression) = AggregationMetric.Derived("derived", expression)
+    private fun derived(expression: DerivedExpression, alias: String = "derived") =
+        AggregationMetric.Derived(alias, expression)
 
     /** One record of 900 on the first day, two of 10 on the second. */
-    private fun gateway(minGroupCount: Int?): DatasetQueryGateway {
+    private fun gateway(minGroupCount: Int?): DatasetQueryGateway =
+        gateway { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }
+
+    private fun gateway(policy: DatasetPolicyResolver): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
             val rows = listOf(0L to 900, DAY to 10, DAY to 10).mapIndexed { index, (at, amount) ->
                 WowJson.mapper.readTree(
@@ -92,9 +98,7 @@ class DatasetMinimumGroupTest {
         }
         return QueryEngine.Builder(Manifest())
             .datasets(QueryDatasets(listOf(dataset)), storage)
-            .datasetPolicyResolvers(
-                listOf(DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }),
-            )
+            .datasetPolicyResolvers(listOf(policy))
             .build().datasets[name]!!
     }
 
@@ -128,6 +132,22 @@ class DatasetMinimumGroupTest {
     }
 
     @Test
+    fun `policies composed hide by the larger minimum, and a service or trusted code is hidden nothing`(): Unit =
+        runTest {
+            val composed = DatasetPolicyResolver.allOf(
+                listOf(1, 2).map { min ->
+                    DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = min) }
+                },
+            )
+            val total = query(Total("amount"))
+            assertThrows<ReadDeniedException> { gateway(composed).aggregate(total, ann).toList() }
+            listOf(QueryCaller.of(Caller.ofService("reports", "t1")), QueryCaller.of(null)).forEach { caller ->
+                gateway(composed).aggregate(total, caller).toList().assert().hasSize(2)
+                gateway(composed).describe(QueryEntry.HTTP, caller).analysis.windows.assert().isNotEmpty()
+            }
+        }
+
+    @Test
     fun `the descriptor offers no window, and no declared metric that has one, while small groups are hidden`(): Unit =
         runTest {
             val hiding = gateway(minGroupCount = 2).describe(QueryEntry.HTTP, ann)
@@ -136,7 +156,7 @@ class DatasetMinimumGroupTest {
             listOf(1, null).forEach { min ->
                 val whole = gateway(min).describe(QueryEntry.HTTP, ann)
                 whole.analysis.windows.assert().containsAll(WindowFunction.entries)
-                whole.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled", "share")
+                whole.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled", "share", "percent")
             }
         }
 

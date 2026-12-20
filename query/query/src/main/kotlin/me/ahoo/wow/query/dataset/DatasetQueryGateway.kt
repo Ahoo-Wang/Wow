@@ -76,8 +76,8 @@ interface DatasetQueryGateway : QueryGateway {
     val dataset: QueryDataset
 
     /**
-     * The columns the dataset's policy denies [caller], which nothing [caller] is told of the dataset names; `null` for
-     * a caller [allowsDescribe] refuses. The policy is asked once for both.
+     * The columns the dataset's policy denies [caller], for an answer about the dataset that names columns to leave
+     * out; `null` for a caller [allowsDescribe] refuses. The policy is asked once for both.
      */
     suspend fun deniedColumns(caller: QueryCaller): DeniedColumns?
 }
