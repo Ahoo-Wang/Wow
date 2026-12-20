@@ -224,6 +224,13 @@ class JobRoutesTest {
                 answer.status.assert().withFailMessage { "$path $job $headers: ${answer.body}" }.isEqualTo(200)
             }
         }
+        // A confined caller that names the tenant the job is in, or another from there, acts in neither.
+        listOf(tenantLevel to "(0)", confined to TENANT).forEach { (headers, tenant) ->
+            val named = headers + (WowHeaders.SCOPE to "tenant=\"$tenant\"")
+            val refused = edge.post("/shop/schedule/system/wow.schedule.disable-job", "{}", OPERATOR, named)
+            refused.status.assert().describedAs(tenant).isEqualTo(403)
+            refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
         // A caller confined to another tenant has no instance of such a job: refused by the job itself, as before.
         edge.post("/shop/schedule/system/wow.schedule.enable-job", """{"job":"system"}""", OPERATOR, tenantLevel)
             .body!!["code"].asString().assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)

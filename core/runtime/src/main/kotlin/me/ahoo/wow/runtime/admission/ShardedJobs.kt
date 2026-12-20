@@ -64,7 +64,7 @@ class ShardedJobs private constructor(
     internal fun find(context: String, job: String): Entry? = jobs[context to job]
 
     /** Whom [job] of [context] runs for, or null for a name none of the context's jobs has. */
-    internal fun scopeOf(context: String, job: String?): JobScope? = scopes[context to job]
+    internal fun scopeOf(context: String, job: String): JobScope? = scopes[context to job]
 
     @InternalWowApi
     companion object {

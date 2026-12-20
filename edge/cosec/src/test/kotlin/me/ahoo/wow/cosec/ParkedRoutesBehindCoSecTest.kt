@@ -69,7 +69,7 @@ class ParkedRoutesBehindCoSecTest {
                 cartManifest(),
                 CoSecCommandAuthorizer(cosec.checker),
                 CoSecCallerResolver(CoSecCallerOptions(crossScopeRoles = setOf(OPERATOR))),
-            ),
+            ) { _, _ -> null },
         )
         .webFilter<WebTestClient.RouterFunctionSpec>(CoSecTestBindings.filter(cosec.pipeline))
         .build()

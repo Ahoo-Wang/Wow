@@ -552,6 +552,7 @@ class FastCommandHandlerTest {
                 Triple("sweep", confined, 403),
                 Triple("report", confined, 200),
                 Triple("sweep", confined + ("X-Admin" to "true"), 200),
+                Triple("sweep", mapOf("X-Tenant-Level" to "true", WowHeaders.SCOPE to "tenant=\"(0)\""), 403),
             ).forEach { (job, headers, status) ->
                 val path = "/shop/schedule/$job/wow.schedule.enable-job"
                 val fast = harness.post(path, """{"job":"$job"}""", headers = headers)
@@ -559,7 +560,7 @@ class FastCommandHandlerTest {
                 val reference = webFluxPost(webFlux, path, """{"job":"$job"}""", headers)
                 if (status == 403) assertProblemParity(fast, reference) else reference.status.assert().isEqualTo(status)
             }
-            harness.fastHits.get().assert().isEqualTo(3)
+            harness.fastHits.get().assert().isEqualTo(4)
             harness.webFluxHits.get().assert().isEqualTo(0)
         }
     }

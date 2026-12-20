@@ -26,7 +26,6 @@ import me.ahoo.wow.api.ledger.LedgerCommand
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
@@ -120,7 +119,7 @@ fun parkedRoutes(
     authorizer: CommandAuthorizer? = null,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
-    jobScopeOf: (context: String, job: String) -> JobScope? = { _, _ -> null },
+    jobScopeOf: (context: String, job: String) -> JobScope?,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val handler = ParkedHandler(
@@ -387,17 +386,12 @@ private class ParkedHandler(
     ): Pair<SubscriptionId, AggregateRef> {
         val target = target(body, caller)
         val (_, ref) = target
-        if (command != OpsPaths.READ && isWholeServiceJob(ref)) {
+        if (command != OpsPaths.READ && runsForEveryTenant(ref, jobScopeOf)) {
             statuses.refuseConfined(caller, "act on the parked entry of job '${ref.id}'", ref.type.context)
         }
         authorize(caller, command, ref)
         return target
     }
-
-    /** Whether [ref] is the instance of a job that runs for every tenant ([runsForEveryTenant]). */
-    private fun isWholeServiceJob(ref: AggregateRef): Boolean =
-        ref.type.name == ScheduleJobs.AGGREGATE &&
-            runsForEveryTenant(ref.tenantId, jobScopeOf(ref.type.context, ref.id))
 
     /** Refuses [command] on [ref] unless [authorizer] allows it to [caller]. */
     private suspend fun authorize(caller: Caller, command: String, ref: AggregateRef) {

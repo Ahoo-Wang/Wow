@@ -160,13 +160,8 @@ internal class CommandHandler(
         refuseQueryParameters(request)
         if (asThePublicPort) {
             refuseOperational(target)
-            statuses.refuseConfinedJobCommand(
-                gateway,
-                target,
-                target.id ?: target.idVariable?.let(request::pathVariable),
-                call?.callerOf(caller) ?: caller,
-                if (call == null) headers.target(request) else call.request?.target,
-            )
+            val job = target.id ?: target.idVariable?.let(request::pathVariable)
+            statuses.refuseConfinedJobCommand(gateway, target, job, call?.callerOf(caller) ?: caller)
         }
         if (internal) {
             permits?.refusal(caller, target.context, target.aggregate, target.command)?.let { refusal ->

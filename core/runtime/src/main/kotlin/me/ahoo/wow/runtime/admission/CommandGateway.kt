@@ -210,7 +210,7 @@ class CommandGateway @InternalWowApi constructor(
      * command to a job of the whole service from a caller confined to one tenant, before an authorizer is asked.
      */
     @InternalWowApi
-    fun jobScopeOf(context: String, job: String?): JobScope? = shardedJobs.scopeOf(context, job)
+    fun jobScopeOf(context: String, job: String): JobScope? = shardedJobs.scopeOf(context, job)
 
     private val creations = CreationIds(ids, committed)
 

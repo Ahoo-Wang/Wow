@@ -151,7 +151,7 @@ private class ScheduleOpsHandler(
         if (!TenantPolicy.reaches(caller, owner.tenantId)) {
             throw notFound("No schedule '$key' exists for $owner.")
         }
-        if (aggregate == ScheduleJobs.AGGREGATE && runsForEveryTenant(tenantId, ops.jobScopeOf(context, id))) {
+        if (runsForEveryTenant(owner, ops::jobScopeOf)) {
             statuses.refuseConfined(caller, "fire the timer '$key' of job '$id'", context)
         }
         authorize(caller, FIRE_TIMER_TYPE, owner)

@@ -13,14 +13,15 @@
 
 package me.ahoo.wow.http.ops
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.http.command.CommandTarget
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -39,27 +40,35 @@ internal fun ErrorStatuses.refuseConfined(caller: Caller, action: String, contex
 }
 
 /**
- * Whether the job instance in [tenantId] of a job of [scope] runs for every tenant rather than for its own: those of
- * the [JobScope.SYSTEM] and [JobScope.SHARDED] jobs, which are in the default tenant as a [JobScope.TENANT] job's
+ * Whether a job instance in [tenantId], whose job is of [scope], runs for every tenant rather than for its own: those
+ * of the [JobScope.SYSTEM] and [JobScope.SHARDED] jobs, which are in the default tenant as a [JobScope.TENANT] job's
  * instance of that tenant is. An instance there of no job the node knows ([scope] null: a shard instance's own id, a
  * job it no longer runs) is taken as one of them.
  */
-internal fun runsForEveryTenant(tenantId: String, scope: JobScope?): Boolean =
+private fun runsForEveryTenant(tenantId: String, scope: JobScope?): Boolean =
     tenantId == Caller.DEFAULT_TENANT && scope != JobScope.TENANT
 
 /**
- * Refuses the job command [target] names, sent to [job] in the tenant [named] names, else the [caller]'s, to a caller
- * confined to one tenant when the job runs for every tenant ([refuseConfined]). Any other command is not its concern.
+ * Whether [ref] is the instance of a job that runs for every tenant: [scopeOf] tells whom a job of a context runs for,
+ * null for a name it does not know. The id of a manual run is its job's ([ScheduleJobModel.jobOf]).
+ */
+internal fun runsForEveryTenant(ref: AggregateRef, scopeOf: (context: String, job: String) -> JobScope?): Boolean =
+    ref.type.name == ScheduleJobs.AGGREGATE &&
+        runsForEveryTenant(ref.tenantId, scopeOf(ref.type.context, ScheduleJobModel.jobOf(ref.id)))
+
+/**
+ * Refuses the job command [target] names, sent to [job] by [caller], when the job runs for every tenant and the caller
+ * is confined to one ([refuseConfined]). Its tenant is the caller's: a confined caller that names another is refused by
+ * the command's admission. Any other command is not this rule's.
  */
 internal fun ErrorStatuses.refuseConfinedJobCommand(
     gateway: CommandGateway,
     target: CommandTarget,
     job: String?,
     caller: Caller,
-    named: TargetScope?,
 ) {
     if (target.command !in ScheduleJobs.COMMANDS) return
-    if (runsForEveryTenant(named?.tenantId ?: caller.tenantId, gateway.jobScopeOf(target.context, job))) {
+    if (runsForEveryTenant(caller.tenantId, gateway.jobScopeOf(target.context, job.orEmpty()))) {
         refuseConfined(caller, "send ${target.command} to job '$job'", target.context)
     }
 }

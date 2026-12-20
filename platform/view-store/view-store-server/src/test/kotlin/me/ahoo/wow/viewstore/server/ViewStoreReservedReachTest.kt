@@ -76,7 +76,7 @@ class ViewStoreReservedReachTest {
             Manifest(service = ServiceInfo("view-store-service")),
             ViewStoreAuthorizer(),
             ReservedScopeCallers(DevelopmentCallerResolver()),
-        ),
+        ) { _, _ -> null },
     ).configureClient().responseTimeout(Duration.ofSeconds(30)).build()
 
     @AfterEach

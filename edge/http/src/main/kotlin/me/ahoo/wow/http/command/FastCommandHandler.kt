@@ -245,6 +245,7 @@ class FastCommandHandler(
         val hasIfMatch: Boolean
         try {
             verifiedCaller = verifyCaller(headers, syncCaller(headers))
+            statuses.refuseConfinedJobCommand(gateway, target, target.id ?: aggregateId, verifiedCaller)
             val ifMatchLines = joinedHeader(headers, IF_MATCH_ASCII)
             hasIfMatch = ifMatchLines != null
             expectedVersion = requestHeaders.expectedVersion(ifMatchLines, target.context, target.creates)
@@ -371,6 +372,7 @@ class FastCommandHandler(
                     return@launch
                 }
                 val verifiedCaller = verifyCaller(headers, caller)
+                statuses.refuseConfinedJobCommand(gateway, target, target.id ?: aggregateId, verifiedCaller)
                 val ifMatchLines = joinedHeader(headers, IF_MATCH_ASCII)
                 val expectedVersion = requestHeaders.expectedVersion(ifMatchLines, target.context, target.creates)
                 checkContentLength(headers)
@@ -426,7 +428,6 @@ class FastCommandHandler(
             parsedScope.crossTenant == null -> parsedScope.targetScope
             else -> requestHeaders.targetFromLines(scopeLines)
         }
-        statuses.refuseConfinedJobCommand(gateway, target, target.id ?: aggregateId, caller, targetScope)
         val requestId = requestHeaders.requestId(options.requestIdHeaders) { headers.get(it)?.trim() }
         val facts = requestHeaders.facts(options.requestFacts, request.remoteAddress()) { headers.get(it)?.trim() }
         val wait = requestHeaders.wait(

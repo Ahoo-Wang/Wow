@@ -14,7 +14,6 @@
 package me.ahoo.wow.http.ops
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
