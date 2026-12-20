@@ -31,7 +31,11 @@ export const FORBIDDEN_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** What a credential's key holds somewhere, in any case. */
-const CREDENTIAL_TEXT = /confidential|password|passwd|secret|token/;
+const CREDENTIAL_TEXT =
+  /confidential|password|passwd|passphrase|passcode|pwd|secret|token|credential|authorization/;
+
+/** A credential named by two words, joined or run together in any way. */
+const CREDENTIAL_PAIR = /(?:api|private)[-_. ]?key/i;
 
 /** English words that hold one of those and name no credential. */
 const ORDINARY_WORDS =
@@ -78,7 +82,8 @@ function wordsOf(key: string): string[] {
 
 /**
  * Whether a property name names a credential. A key holding confidential,
- * password, passwd, secret, token or api key anywhere does (`accesstoken`,
+ * password, passwd, passphrase, passcode, pwd, secret, token, credential,
+ * authorization, api key or private key anywhere does (`accesstoken`,
  * `clientSecrets`, `dbpassword`, `apiKeys`), save where that text is only
  * part of an ordinary word (`secretary`, `confidentiality`, `tokenizer`) or
  * a count of tokens: `token` before a counting word (`tokenCount`), or
@@ -86,7 +91,7 @@ function wordsOf(key: string): string[] {
  * is never returned by its name being taken for an ordinary word (#9879).
  */
 export function isSensitiveKey(key: string): boolean {
-  if (/api[-_]?key/i.test(key)) return true;
+  if (CREDENTIAL_PAIR.test(key)) return true;
   const words = wordsOf(key);
   return words.some((word, at) => {
     const rest = word.replace(ORDINARY_WORDS, ' ');
