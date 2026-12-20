@@ -17,11 +17,15 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.AccessSource
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Descriptor
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Field
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Scope
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Sensitivity
+import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.MaskRule
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -58,6 +62,10 @@ class CatalogDatasetPublicationsRefusalTest {
         accessSources = sources,
     )
 
+    private fun ruleOf(sensitivity: Sensitivity) =
+        CatalogDatasetPublications.toQueryDataset(descriptor(sensitivity = sensitivity))
+            .declaration.fields.getValue(QueryField("phone")).maskRule
+
     private fun refusal(descriptor: Descriptor): String =
         assertThrows<IllegalArgumentException> { CatalogDatasetPublications.toQueryDataset(descriptor) }.message!!
 
@@ -92,11 +100,11 @@ class CatalogDatasetPublicationsRefusalTest {
             .scope.tenantless.assert().isTrue()
     }
 
+    /** A level added within 10.x protects no more than masking, so it is read as the strongest this node enforces. */
     @Test
-    fun `a field of a sensitivity level this node does not know is refused, not served unmasked`() {
-        refusal(descriptor(sensitivity = Sensitivity(level = "top-secret"))).assert()
-            .contains("Field [phone]").doesNotContain("top-secret")
-        CatalogDatasetPublications.toQueryDataset(descriptor(sensitivity = Sensitivity(level = "")))
-            .assert().isNotNull()
+    fun `a field of a sensitivity level this node does not know is served confidential, not unmasked`() {
+        (ruleOf(Sensitivity(level = "sealed")) as DeclarationValue.Set<MaskRule>).value.level.assert()
+            .isEqualTo(CONFIDENTIAL)
+        (ruleOf(Sensitivity(level = "")) is DeclarationValue.Set<*>).assert().isFalse()
     }
 }

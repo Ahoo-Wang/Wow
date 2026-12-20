@@ -268,7 +268,8 @@ object CatalogDatasetPublications {
      * Converts a storage-neutral catalog publication [descriptor] into a runtime [QueryDataset]. A publication whose
      * protection this node cannot read is refused ([IllegalArgumentException]), never served with less of it: an access
      * source without its alias, context or aggregate, or with a policy rule it cannot apply; a scope whose tenant
-     * column and `tenantless` disagree; a field of a sensitivity level this node does not know.
+     * column and `tenantless` disagree. A field of a sensitivity level this node does not know is read as
+     * [SensitivityLevel.CONFIDENTIAL], as every reader of `wow_catalog` reads it: masked and never compared.
      */
     fun toQueryDataset(descriptor: Descriptor): QueryDataset {
         val dataset = QueryDataset.of(descriptor.aggregateType) {
@@ -327,9 +328,8 @@ object CatalogDatasetPublications {
             declared.exactNumber?.let { builder.exactNumber(fieldName, it) }
             val sensitive = declared.sensitive ?: return@forEach
             val raw = sensitive.level?.takeIf(String::isNotBlank) ?: return@forEach
-            val level = requireNotNull(parseSensitivityLevel(raw)) {
-                "Field [$fieldName] is of a sensitivity level this node does not know."
-            }
+            // A level added within 10.x protects no more than masking: read as the strongest this node enforces.
+            val level = parseSensitivityLevel(raw) ?: SensitivityLevel.CONFIDENTIAL
             builder.sensitive(fieldName, level, QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix))
         }
     }
