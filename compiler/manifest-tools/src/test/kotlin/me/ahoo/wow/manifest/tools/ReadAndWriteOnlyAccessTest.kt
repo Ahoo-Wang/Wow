@@ -35,6 +35,7 @@ import me.ahoo.wow.manifest.tools.schema.AnyGetterValues
 import me.ahoo.wow.manifest.tools.schema.JacksonNames
 import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.SchemaOverrides
 import me.ahoo.wow.manifest.tools.schema.WriteOnlyMarks
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
