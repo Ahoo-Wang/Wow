@@ -17,14 +17,17 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
@@ -96,11 +99,17 @@ class DatasetPinnedVersionSpec {
         )
     }
 
+    /** [version] of [DEFINITION], compiled against the catalog as it is. */
+    private fun artifact(version: Int): DatasetArtifact {
+        val compiled = DatasetCompiler.compile(DEFINITION, catalog, "shop", "orders", version, "bi", "Orders")
+        return (compiled as DatasetCompilation.Compiled).artifact
+    }
+
     private fun DatasetState.phoneOf(app: String? = null) =
         resolvedVersion(app = app)!!.artifact.fields.first { it.name == "phone" }.sensitivity!!.level
 
     @Test
-    fun `pins to the version a recompilation protects more should follow it`() = spec {
+    fun `pins to the version a recompilation protects more should move to the one it publishes`() = spec {
         firstVersionPinned()
         catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
         whenCommand(RecompileDataset) {
@@ -117,47 +126,129 @@ class DatasetPinnedVersionSpec {
     }
 
     @Test
-    fun `a pin to another definition that is less protected than today should end, and the others stay`() = spec {
+    fun `pins to another definition that is less protected than today should move to the version served`() = spec {
         firstVersionPinned()
         givenCommands(ReviseDataset(fewer(members = false)), PublishDataset)
-        givenCommands(ConfigureDatasetDistribution(pinnedToFirst.copy(channels = mapOf("stable" to 1, "canary" to 2))))
         // Only the first version reads the members.
         catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
         whenCommand(RecompileDataset) {
             expectEvents(
                 DatasetDistributionConfigured(
-                    pinnedToFirst.copy(channels = mapOf("canary" to 2), appOverrides = emptyMap()),
+                    pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
                 ),
             )
+            expectState { serving()!!.version.assert().isEqualTo(2) }
+        }
+    }
+
+    @Test
+    fun `a channel's pin that moves should change no other channel`() = spec {
+        givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
+        givenCommands(ReviseDataset(fewer(members = false)), PublishDataset, PromoteDatasetChannel("canary", 1))
+        catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
+        whenCommand(RecompileDataset) {
             expectState {
-                current.assert().isEqualTo(2)
-                serving().assert().isNull()
-                resolvedVersion("canary")!!.artifact.version.assert().isEqualTo(2)
+                distribution.channels.assert().isEqualTo(mapOf("canary" to 2))
+                // Only the canary is given a version: the others still get none.
+                resolvedVersion().assert().isNull()
             }
         }
     }
 
     @Test
-    fun `a dataset over a source the catalog may not read should end its pins, and a later publication restore none`() =
-        spec {
-            firstVersionPinned()
-            givenCommands(ReviseDataset(fewer()), PublishDataset)
-            catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
-            whenCommand(RecompileDataset) {
-                expectEventTypes(DatasetNeedsRevision::class, DatasetDistributionConfigured::class)
-                expectState { serving().assert().isNull() }
-            }
-            whenCommand(ReviseDataset(fewer(members = false))) {}
-            whenCommand(PublishDataset) {
-                expectEventTypes(DatasetPublished::class)
-                expectState { serving()!!.version.assert().isEqualTo(3) }
-            }
-            whenCommand(PromoteDatasetChannel("stable", 1)) {
-                expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                    message.assert().contains("the access policy of shop.member decides its rows")
-                }
+    fun `a dataset that serves nothing should keep its pins, and hold them once it serves a version`() = spec {
+        firstVersionPinned()
+        givenCommands(ReviseDataset(fewer()), PublishDataset)
+        catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetNeedsRevision::class)
+            expectState { serving().assert().isNull() }
+        }
+        whenCommand(ReviseDataset(fewer(members = false))) {}
+        whenCommand(PublishDataset) {
+            expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
+            expectState { serving()!!.version.assert().isEqualTo(3) }
+        }
+        whenCommand(PromoteDatasetChannel("stable", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                message.assert().contains("the access policy of shop.member decides its rows")
             }
         }
+    }
+
+    @Test
+    fun `a source under review, or gone for a while, should move no pin until it protects more`() = spec {
+        firstVersionPinned()
+        givenCommands(ReviseDataset(fewer()), PublishDataset)
+        for (unusable in listOf(DatasetFixtures.confidentialOrders(reviewed = false), null)) {
+            catalog[ORDERS_ID] = unusable
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState { serving()!!.version.assert().isEqualTo(1) }
+            }
+            whenCommand(PromoteDatasetChannel("canary", 1)) { expectRejected(DatasetRejections.DEFINITION_INVALID) }
+            catalog[ORDERS_ID] = DatasetFixtures.ORDERS
+            whenCommand(RecompileDataset) {
+                expectEvents(DatasetRevisionCleared(2))
+                expectState { distribution.assert().isEqualTo(pinnedToFirst) }
+            }
+        }
+        catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders(reviewed = false)
+        givenCommands(RecompileDataset)
+        catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
+            expectState { phoneOf().assert().isEqualTo(SensitivityLevel.CONFIDENTIAL) }
+        }
+    }
+
+    @Test
+    fun `a pin to a version that reads another tenant column than today should move, and be given no more`() = spec {
+        givenCommands(DraftDataset("shop", "orders", fewer(members = false), title = "Orders"), PublishDataset)
+        givenCommands(PromoteDatasetChannel("stable", 1))
+        catalog[ORDERS_ID] = DatasetFixtures.analyst(
+            "orders",
+            DatasetFixtures.ORDERS.columns,
+            tenant = "region",
+            owner = "owner",
+            sensitivity = DatasetFixtures.ORDERS.sensitivity,
+        )
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
+            expectState { serving()!!.version.assert().isEqualTo(2) }
+        }
+        whenCommand(PromoteDatasetChannel("stable", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                message.assert().contains("reads its sources otherwise now")
+            }
+        }
+    }
+
+    @Test
+    fun `publishing again, or switching back to the version served, should hold pins set before they were held`() {
+        for (command in listOf(PublishDataset, RollbackDataset(2))) {
+            spec {
+                givenState(version = 4) {
+                    onSourcing(DatasetDrafted("shop", "orders", DEFINITION, listOf(ORDERS_ID), title = "Orders"))
+                    onSourcing(DatasetPublished(artifact(1), DEFINITION))
+                    catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
+                    onSourcing(DatasetPublished(artifact(2), DEFINITION))
+                    onSourcing(DatasetChannelPromoted("stable", 1))
+                }
+                // Pinned already, but no application was: judged as a new pin is.
+                whenCommand(
+                    ConfigureDatasetDistribution(
+                        DatasetDistribution(channels = mapOf("stable" to 1), appOverrides = mapOf("web" to 1)),
+                    ),
+                ) { expectRejected(DatasetRejections.DEFINITION_INVALID) }
+                whenCommand(command) {
+                    expectEvents(DatasetDistributionConfigured(DatasetDistribution(channels = mapOf("stable" to 2))))
+                }
+                whenCommand(command) { expectUnchanged() }
+            }
+            catalog[ORDERS_ID] = DatasetFixtures.ORDERS
+        }
+    }
 
     @Test
     fun `a version less protected than today should be pinned by no promotion and no distribution`() = spec {
@@ -178,7 +269,7 @@ class DatasetPinnedVersionSpec {
     }
 
     @Test
-    fun `a version as protected as today should be pinned whatever else changed of it`() = spec {
+    fun `a version as protected as today should be pinned when its sources protect less`() = spec {
         givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
         givenCommands(ReviseDataset(fewer(), title = "Fewer"), PublishDataset)
         // The sources protect less now: the first version still shows no more than a publication would.

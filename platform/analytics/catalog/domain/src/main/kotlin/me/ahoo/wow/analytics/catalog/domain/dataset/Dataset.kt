@@ -139,7 +139,7 @@ class Dataset(private val state: DatasetState) {
         if (state.status == DatasetStatus.PUBLISHED && published?.definition == definition &&
             same(published.artifact, artifact)
         ) {
-            return Decision.NoOp
+            return eventsOf(pinsHeld(published, sources, policy))
         }
         val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
         if (reasons.isNotEmpty()) {
@@ -149,7 +149,7 @@ class Dataset(private val state: DatasetState) {
         return served(published(artifact, definition, warehouse, scope), sources, policy)
     }
 
-    // Decision: the publication, and the pins it moves or ends.
+    // Decision: the publication, and the pins it moves.
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand(
         produces = [DatasetPublished::class, DatasetDistributionConfigured::class],
@@ -190,7 +190,7 @@ class Dataset(private val state: DatasetState) {
     /**
      * Updates the dataset's distribution policy (targets, channels, app overrides, serving mode) without touching or
      * recompiling warehouse views. Every referenced channel/override version must be an already-compiled version, and
-     * one no channel or override gave before must be served as a publication of it would be today ([requireHeld]).
+     * one a channel or an application is newly pinned to must be served as a publication of it would be today ([requireHeld]).
      */
     @OnCommand
     suspend fun onConfigureDistribution(
@@ -201,7 +201,10 @@ class Dataset(private val state: DatasetState) {
         val distribution = command.distribution
         validateDistribution(distribution)
         if (distribution == state.distribution) return null
-        (pinnedVersions(distribution) - pinnedVersions(state.distribution)).forEach { requireHeld(it, sources, policy) }
+        val held = state.distribution
+        val pinned = (distribution.channels.entries - held.channels.entries) +
+            (distribution.appOverrides.entries - held.appOverrides.entries)
+        pinned.map { it.value }.distinct().forEach { requireHeld(it, sources, policy) }
         return DatasetDistributionConfigured(distribution)
     }
 
@@ -285,21 +288,19 @@ class Dataset(private val state: DatasetState) {
      */
     private suspend fun requireHeld(version: Int, sources: DatasetSources, policy: DatasetPolicy) {
         if (version == state.current) return
-        val problems = exposure(checkNotNull(state.version(version)), sources, policy)
+        val pinned = checkNotNull(state.version(version))
+        val problems =
+            DatasetExposure.of(pinned.artifact, compiled(pinned.definition, sources, policy, pinned.artifact.title))
         if (problems.isNotEmpty()) {
             reject(
                 DatasetRejections.DEFINITION_INVALID,
                 "Version $version of ${state.context}.${state.name} would not be published as it is today: " +
-                    "${problems.joinToString(" ")} Publish its definition again, then pin the version that gives.",
+                    problems.joinToString(" "),
             )
         }
     }
 
-    /** Why [version] may not be served as it was published, against the catalog's [sources] now; empty when it may. */
-    private suspend fun exposure(version: DatasetVersion, sources: DatasetSources, policy: DatasetPolicy) =
-        DatasetExposure.of(version.artifact, compiled(version.definition, sources, policy, version.artifact.title))
-
-    /** [published] decided, with what it makes of the pins ([pinsHeld]). */
+    /** [published] decided, with the pins it moves ([pinsHeld]). */
     private suspend fun served(published: DatasetPublished, sources: DatasetSources, policy: DatasetPolicy): Decision =
         eventsOf(published, pinsHeld(DatasetVersion(published.artifact, published.definition), sources, policy))
 
@@ -309,32 +310,27 @@ class Dataset(private val state: DatasetState) {
     }
 
     /**
-     * The distribution once each version a channel or an override gives is one that may still be served
-     * ([DatasetExposure]), null when that changes nothing. A pin to one that may not follows [serving], the version
-     * the dataset serves from now on, when that is the same definition with the same columns, and ends otherwise:
-     * what it named is served by no name. [serving] itself, or the [DatasetState.current] one while the dataset needs
-     * revision and so gives none here, is judged by the dataset's status, not by its pins.
+     * The distribution once no channel and no override gives a version that a publication of its definition would
+     * protect more today ([DatasetExposure]): each such pin gives [serving] instead, the version the dataset serves from
+     * now on. Null when that changes nothing, and while the dataset serves none: its pins are held once it serves one.
+     * A version whose definition does not compile for now (its source under review, its table gone) stays, as the
+     * current one goes on serving then, unless it reads a source the catalog may not read at all.
      */
     private suspend fun pinsHeld(
         serving: DatasetVersion?,
         sources: DatasetSources,
         policy: DatasetPolicy,
     ): DatasetDistributionConfigured? {
+        val served = serving?.artifact?.version ?: return null
         val distribution = state.distribution
-        val judged = serving?.artifact?.version ?: state.current
-        val next = (pinnedVersions(distribution) - judged).mapNotNull { state.version(it) }
-            .filter { exposure(it, sources, policy).isNotEmpty() }
-            .associate { pinned ->
-                val follows = serving != null && serving.definition == pinned.definition &&
-                    serving.artifact.columns == pinned.artifact.columns
-                pinned.artifact.version to serving?.artifact?.version?.takeIf { follows }
+        val exposed = (pinnedVersions(distribution) - served).mapNotNull { state.version(it) }.filter { pinned ->
+            when (val compiled = compiled(pinned.definition, sources, policy, pinned.artifact.title)) {
+                is DatasetCompilation.Invalid -> compiled.forbidden
+                is DatasetCompilation.Compiled -> DatasetExposure.of(pinned.artifact, compiled).isNotEmpty()
             }
-        if (next.isEmpty()) return null
-        fun held(pins: Map<String, Int>): Map<String, Int> = buildMap {
-            pins.forEach { (name, version) ->
-                (if (version in next) next[version] else version)?.let { put(name, it) }
-            }
-        }
+        }.mapTo(HashSet()) { it.artifact.version }
+        if (exposed.isEmpty()) return null
+        fun held(pins: Map<String, Int>) = pins.mapValues { if (it.value in exposed) served else it.value }
         return DatasetDistributionConfigured(
             distribution.copy(channels = held(distribution.channels), appOverrides = held(distribution.appOverrides)),
         )
@@ -366,12 +362,12 @@ class Dataset(private val state: DatasetState) {
         val published = state.published()
         if (published == null || state.status !in RECOMPILED) return Decision.NoOp
         val recompiled = recompiled(published, sources, warehouse, policy)
-        // The version served once this is decided; none while the dataset needs revision.
+        // The version served once this is decided; none while the dataset needs revision and its view holds no more.
         val serving = when (recompiled) {
             is DatasetPublished -> DatasetVersion(recompiled.artifact, recompiled.definition)
-            is DatasetRevisionCleared -> published
-            null -> published.takeIf { state.status == DatasetStatus.PUBLISHED }
-            else -> null
+            is DatasetNeedsRevision -> published.takeIf { recompiled.serving }
+            null -> published.takeIf { state.status == DatasetStatus.PUBLISHED || state.stillServing }
+            else -> published
         }
         return eventsOf(recompiled, pinsHeld(serving, sources, policy))
     }
@@ -495,7 +491,7 @@ class Dataset(private val state: DatasetState) {
         val version = state.version(command.version)
             ?: reject(SourceRejections.INVALID, "Version ${command.version} of ${state.context}.${state.name} was never published.")
         if (state.status == DatasetStatus.PUBLISHED && state.current == command.version) {
-            return Decision.NoOp
+            return eventsOf(pinsHeld(version, sources, policy))
         }
         val artifact = when (
             val compiled = compiled(version.definition, sources, policy, title = version.artifact.title)

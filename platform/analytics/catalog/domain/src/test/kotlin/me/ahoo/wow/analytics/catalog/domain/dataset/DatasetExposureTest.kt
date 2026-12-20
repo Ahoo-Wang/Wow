@@ -30,6 +30,8 @@ class DatasetExposureTest {
     private val published: DatasetArtifact =
         (DatasetCompiler.compile(DEFINITION, SOURCES, "shop", "orders", 1) as DatasetCompilation.Compiled).artifact
 
+    private val read = published.ddl.substringAfter(" AS\n")
+
     private fun phone(sensitivity: DatasetSensitivity?) = published.copy(
         fields = published.fields.map { if (it.name == "phone") it.copy(sensitivity = sensitivity) else it },
     )
@@ -41,7 +43,9 @@ class DatasetExposureTest {
 
     private val rows = listOf(
         Row("the same", published, published, false),
-        Row("another title and another select", published, published.copy(title = "T", select = "SELECT 1"), false),
+        Row("another title and another version", published, published.copy(title = "T", version = 2), false),
+        Row("another view, the same read", published, published.copy(ddl = "CREATE VIEW v AS\n$read"), false),
+        Row("another read", published, published.copy(ddl = published.ddl.replace("FINAL", "")), true),
         Row("a field published since", published, published.copy(fields = published.fields + DatasetField("x")), false),
         Row("a new approval", published, published.copy(approvals = listOf("It computes.")), true),
         Row("an approval gone", published.copy(approvals = listOf("It computes.")), published, false),

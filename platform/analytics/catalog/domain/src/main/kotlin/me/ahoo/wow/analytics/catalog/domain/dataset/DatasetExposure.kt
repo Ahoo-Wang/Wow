@@ -22,18 +22,23 @@ internal object DatasetExposure {
     /**
      * Why serving [published] gives a value or a row that a publication of its definition today, [compiled], would
      * not; empty when it gives none: a definition that does not compile today, an approver a publication takes now and
-     * did not then, rows scoped or governed otherwise, and a field less protected than it is now. What says nothing of
-     * the protection (a title, a description, how the view is written) is no reason.
+     * did not then, rows read, scoped or governed otherwise (the view reads another tenant column of its source, or
+     * reads it through `FINAL` now), and a field less protected than it is now. What says nothing of the protection (a
+     * title, a description) is no reason.
      */
     fun of(published: DatasetArtifact, compiled: DatasetCompilation): List<String> = when (compiled) {
         is DatasetCompilation.Invalid -> compiled.problems
         is DatasetCompilation.Compiled -> of(published, compiled.artifact)
     }
 
+    /** What [artifact]'s view reads: its DDL without its name, which holds the version. */
+    private fun readOf(artifact: DatasetArtifact): String = artifact.ddl.substringAfter(" AS\n")
+
     private fun of(published: DatasetArtifact, today: DatasetArtifact): List<String> {
         val was = published.fields.associateBy { it.name }
         return buildList {
             addAll(today.approvals - published.approvals.toSet())
+            if (readOf(today) != readOf(published)) add("Its view reads its sources otherwise now.")
             if (today.scope != published.scope) add("Its rows are scoped otherwise now.")
             if (today.accessSources != published.accessSources) {
                 add("The access policies that decide its rows are others now.")

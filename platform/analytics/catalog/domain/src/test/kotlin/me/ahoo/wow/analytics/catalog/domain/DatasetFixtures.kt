@@ -68,8 +68,8 @@ object DatasetFixtures {
         ),
     )
 
-    /** [ORDERS] with the phone confidential now, where [ORDER_PHONE] shows a part of it. */
-    fun confidentialOrders(): SourceState = analyst(
+    /** [ORDERS] with the phone confidential now, where [ORDER_PHONE] shows a part of it; a draft until [reviewed]. */
+    fun confidentialOrders(reviewed: Boolean = true): SourceState = analyst(
         "orders",
         ORDERS.columns,
         tenant = "tenant",
@@ -81,6 +81,7 @@ object DatasetFixtures {
             FieldSensitivity("member_id"),
             FieldSensitivity("region"),
         ),
+        reviewed = reviewed,
     )
 
     /** The shop's members as the Sink keeps their state: the customer's phone and card inside `state`. */
@@ -192,7 +193,7 @@ object DatasetFixtures {
         table
     )
 
-    /** An analyst's source of [table], reviewed. */
+    /** An analyst's source of [table], [reviewed] or still a draft. */
     fun analyst(
         table: String,
         columns: List<SourceColumn>,
@@ -202,12 +203,13 @@ object DatasetFixtures {
         tenantless: Boolean = false,
         connection: String = FakeCatalog.CONNECTION,
         references: List<me.ahoo.wow.analytics.catalog.api.source.SourceReference> = emptyList(),
+        reviewed: Boolean = true,
     ): SourceState = SourceState().apply {
         onSourcing(
             SourceDrafted(connection, "clickhouse", FakeCatalog.DATABASE, table, "uuid-$table", "MergeTree", columns)
         )
         onSourcing(SourceRevised(tenant, owner, references = references, tenantless = tenantless))
         if (sensitivity.isNotEmpty()) onSourcing(SourceSensitivityReviewed(sensitivity))
-        onSourcing(SourceReviewed)
+        if (reviewed) onSourcing(SourceReviewed)
     }
 }
