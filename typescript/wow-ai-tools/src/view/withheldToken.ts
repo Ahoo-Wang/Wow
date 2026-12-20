@@ -58,7 +58,10 @@ function maskedName(
   if (
     typeof name === 'string' &&
     (isWithheldToken(input) ||
-      (typeof field === 'string' && holdsShownMask(input) && withholds(field)))
+      (typeof field === 'string' &&
+        holdsShownMask(input) &&
+        withholds(field)) ||
+      (typeof field !== 'string' && holdsShownMask(input.value)))
   ) {
     return name;
   }

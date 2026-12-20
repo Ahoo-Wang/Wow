@@ -264,13 +264,23 @@ export function maskHaving(
   return walk(config.having ?? null);
 }
 
-/** Strips operand values from validation issue `params` on withheld conditions. */
+/**
+ * Strips operand values from validation issue `params` on withheld
+ * conditions; an issue under `having` keeps its metric and type alone.
+ */
 export function shownParams(
   found: Issue,
   config: DataViewConfig,
   withholds: WithholdsPath,
 ): Issue['params'] {
   if (!found.params) return undefined;
+  if (found.path[0] === 'having') {
+    return Object.fromEntries(
+      Object.entries(found.params).filter(
+        ([name]) => name === 'metric' || name === 'type',
+      ),
+    );
+  }
   let at: unknown = found.path[0] === 'children' ? config.filter : config;
   let field: string | undefined;
   for (const step of found.path) {
