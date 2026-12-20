@@ -172,18 +172,24 @@ class PublicCommandAdmissionTest {
 
     @Test
     fun `screenFastPath enforces Wow headers, media types, DELETE body, and operational If-Match`() {
-        val manyFacts = (1..70).map { "Wow-Custom-$it" }.toSet()
-        val admission = newAdmission(WowHttpOptions(requestFacts = manyFacts))
+        val admission = newAdmission(WowHttpOptions())
 
-        val postJson = DefaultHttpHeaders().set(HttpHeaderNames.CONTENT_TYPE, "application/json")
+        val postJson = DefaultHttpHeaders()
+            .set(HttpHeaderNames.CONTENT_TYPE, "application/json")
+            .add(WowHeaders.SCOPE, "owner=\"alice\"")
+            .add(WowHeaders.SCOPE, "space=\"s1\"")
         admission.screenFastPath(postJson, isPost = true, operational = false).assert().isTrue()
 
-        // Duplicate known Wow-* header above 64-bit mask falls back to WebFlux
-        val dupHighBit = DefaultHttpHeaders()
+        // Unknown or duplicate single-valued Wow-* header falls back to WebFlux
+        val unknownWow = DefaultHttpHeaders()
             .set(HttpHeaderNames.CONTENT_TYPE, "application/json")
-            .add("Wow-Custom-70", "a")
-            .add("Wow-Custom-70", "b")
-        admission.screenFastPath(dupHighBit, isPost = true, operational = false).assert().isFalse()
+            .set("Wow-Unknown", "x")
+        admission.screenFastPath(unknownWow, isPost = true, operational = false).assert().isFalse()
+        val dupRequestId = DefaultHttpHeaders()
+            .set(HttpHeaderNames.CONTENT_TYPE, "application/json")
+            .add(WowHeaders.REQUEST_ID, "a")
+            .add(WowHeaders.REQUEST_ID, "b")
+        admission.screenFastPath(dupRequestId, isPost = true, operational = false).assert().isFalse()
 
         // DELETE without body or Content-Type passes; DELETE with Transfer-Encoding without Content-Type falls back
         admission.screenFastPath(DefaultHttpHeaders(), isPost = false, operational = false).assert().isTrue()
