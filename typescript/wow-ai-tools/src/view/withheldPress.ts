@@ -19,35 +19,86 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
   AnalysisViewConfig,
+  DataViewDefinition,
   PanelClick,
 } from '@ahoo-wang/wow-view-engine';
+import { isViewPanel, panelsOf } from '@ahoo-wang/wow-view-engine/spi';
+import { resolvePanelDefinition } from './lookupModes.js';
 import { isRecordObject, toolError } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
 import { withheldPaths } from './withheldConditions.js';
 import { hidesFilter, withheldOnPanel } from './withheldBoard.js';
 
-/** The groups of the analysis `panelId` shows, each with whether its field is withheld. */
-function groupsOf(
-  runtime: DashboardSurfaceBinding['runtime'],
-  panelId: string,
-): {
+interface PanelGroup {
   readonly alias: string;
   readonly field?: string;
   readonly withheld: boolean;
-}[] {
-  const state = runtime
-    .getSnapshot()
-    .panels.find(entry => entry.id === panelId);
-  if (state?.panel.kind !== 'view' || !state.runtime) return [];
-  const config = state.runtime.getSnapshot().applied as unknown as
-    Partial<AnalysisViewConfig> | undefined;
-  if (config?.kind !== 'analysis') return [];
-  const withholds = withheldPaths(state.runtime.definition);
-  return (config.groups ?? []).map(group => ({
+}
+
+function groupsIn(
+  config: unknown,
+  definition: DataViewDefinition,
+): PanelGroup[] {
+  const analysis = config as Partial<AnalysisViewConfig> | undefined;
+  if (analysis?.kind !== 'analysis') return [];
+  const withholds = withheldPaths(definition);
+  return (analysis.groups ?? []).map(group => ({
     alias: group.alias,
     ...(group.field === undefined ? {} : { field: group.field }),
     withheld: group.field !== undefined && withholds(group.field),
   }));
+}
+
+/** The groups of the analysis `panelId` shows, each with whether its field is withheld. */
+function groupsOf(
+  runtime: DashboardSurfaceBinding['runtime'],
+  panelId: string,
+): PanelGroup[] {
+  const state = runtime
+    .getSnapshot()
+    .panels.find(entry => entry.id === panelId);
+  if (state?.panel.kind !== 'view' || !state.runtime) return [];
+  return groupsIn(
+    state.runtime.getSnapshot().applied,
+    state.runtime.definition,
+  );
+}
+
+/**
+ * The groups of the view panel `panelId` will show once given `instanceId`
+ * (or keeps), or `null` where that view is not known: the running view, the
+ * view the board owns, or a system view of a known definition.
+ */
+function groupsAfter(
+  { runtime, engine }: DashboardSurfaceBinding,
+  panelId: string,
+  instanceId: string | undefined,
+): PanelGroup[] | null {
+  const panel = panelsOf(runtime.getSnapshot().draft).find(
+    entry => entry.id === panelId,
+  );
+  if (!panel || !isViewPanel(panel)) return [];
+  if (instanceId === undefined || instanceId === panel.instanceId) {
+    const running = runtime.panelRuntime?.(panelId);
+    if (running) return groupsOf(runtime, panelId);
+    const definition = resolvePanelDefinition(panel, runtime, engine);
+    if (definition && panel.owned !== undefined) {
+      return groupsIn(panel.owned.config, definition);
+    }
+  }
+  const shown = instanceId ?? panel.instanceId;
+  if (shown === undefined) return null;
+  const definition = resolvePanelDefinition(
+    { ...panel, instanceId: shown, owned: undefined },
+    runtime,
+    engine,
+  );
+  const parts = shown.split(':');
+  const view =
+    definition && parts[0] === 'system' && parts[1] === definition.id
+      ? definition.views?.find(entry => entry.id === parts[2])
+      : undefined;
+  return view && definition ? groupsIn(view.config, definition) : null;
 }
 
 /**
@@ -91,28 +142,52 @@ export function maskedPressRefusal(
  * value is in it.
  */
 export function withheldClickRefusal(
-  { runtime, engine }: DashboardSurfaceBinding,
+  binding: DashboardSurfaceBinding,
   action: string,
   args: ToolJsonObject,
 ): ToolJsonObject | undefined {
+  const { runtime, engine } = binding;
   const spec = isRecordObject(args.panelSpec) ? args.panelSpec : null;
   if (action !== 'update_panel' || typeof args.panelId !== 'string') {
     return undefined;
   }
+  const panelId = args.panelId;
+  const instanceId =
+    typeof spec?.instanceId === 'string' ? spec.instanceId : undefined;
+  // The press in force after the edit: the one given, else the panel's own
+  // where the edit gives it another view.
+  const kept =
+    spec?.click === undefined && instanceId !== undefined
+      ? panelsOf(runtime.getSnapshot().draft).find(each => each.id === panelId)
+      : undefined;
   const click = (
-    isRecordObject(spec?.click) ? spec.click : null
+    isRecordObject(spec?.click)
+      ? spec.click
+      : kept && isViewPanel(kept)
+        ? (kept.click ?? null)
+        : null
   ) as PanelClick | null;
   if (!click || click.kind === 'filter') return undefined;
-  const groups = groupsOf(runtime, args.panelId);
+  const known = groupsAfter(binding, panelId, instanceId);
+  if (known === null) {
+    return toolError(
+      'forbidden',
+      `The press on panel "${panelId}" would be judged against a view that is not known yet.`,
+      {
+        hint: 'Read the board again with view_inspect once the panel has loaded, or ask the user to set up the press in the interface.',
+      },
+    );
+  }
+  const groups = known;
   // A view or a board opened by a press takes the board's scope of the panel
   // with it, values of withheld filters included.
-  const handed = runtime.handOver?.(args.panelId) ?? null;
+  const handed = runtime.handOver?.(panelId) ?? null;
   const scoped =
     (click.kind === 'view' || click.kind === 'dashboard') &&
     withheldOnPanel(
       runtime,
       engine,
-      args.panelId,
+      panelId,
       handed?.scopeFilter,
       handed?.filter,
     ).size > 0;
@@ -141,7 +216,7 @@ export function withheldClickRefusal(
   return carried
     ? toolError(
         'forbidden',
-        `The press set up on panel "${args.panelId}" would carry a withheld value off the board.`,
+        `The press set up on panel "${panelId}" would carry a withheld value off the board.`,
         {
           hint: 'Map only filters and groups that are not withheld, or ask the user to set up the press in the interface.',
         },

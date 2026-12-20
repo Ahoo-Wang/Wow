@@ -17,6 +17,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import type { ToolJsonObject } from '../../src/core/contract.js';
 import type {
   DashboardViewConfig,
   FilterNode,
@@ -128,5 +129,107 @@ describe('the title of a panel whose view is not running', () => {
     const seen = JSON.stringify(await call('view_inspect'));
     expect(seen).toContain('"p2"');
     expect(seen).not.toContain(PHONE);
+  });
+});
+
+describe('a press a tool sets up on a panel', () => {
+  /** Orders whose system view `byContact` groups by the withheld number. */
+  const grouping = () => {
+    const base = orders({ sensitivity: pii });
+    return orders(
+      { sensitivity: pii },
+      {
+        views: [
+          ...(base.views ?? []),
+          {
+            id: 'byContact',
+            title: 'By contact',
+            config: analysisConfig({
+              groups: [{ type: 'terms', field: 'contact', alias: 'c' }],
+            } as never),
+          },
+        ],
+      },
+    );
+  };
+  const byWarehouse = (id: string, more: object = {}) =>
+    owned(id, {
+      owned: {
+        definitionId: 'orders',
+        config: analysisConfig({
+          groups: [{ type: 'terms', field: 'warehouse', alias: 'w' }],
+        } as never),
+      },
+      ...more,
+    });
+  const page = { kind: 'url', url: '/calls/{{c}}' };
+  it('is judged against the view the same edit gives the panel', async () => {
+    const { call } = await openBoard(board([byWarehouse('p1')]), grouping());
+    expect(
+      await call('dashboard_control', {
+        action: 'update_panel',
+        panelId: 'p1',
+        panelSpec: { click: page, instanceId: 'system:orders:byContact' },
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+  });
+
+  it('stays judged when a later edit gives the panel another view', async () => {
+    const { runtime, call } = await openBoard(
+      board([byWarehouse('p1')]),
+      grouping(),
+    );
+    runtime.apply();
+    await expect
+      .poll(() => runtime.panelRuntime('p1')?.getSnapshot().query.status, {
+        timeout: 2_000,
+      })
+      .toBe('success');
+    const update = (panelSpec: object) =>
+      call('dashboard_control', {
+        action: 'update_panel',
+        panelId: 'p1',
+        panelSpec: panelSpec as ToolJsonObject,
+      });
+    expect(await update({ click: page })).toMatchObject({ ok: true });
+    expect(
+      await update({ instanceId: 'system:orders:byContact' }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(await update({ instanceId: 'system:orders:all' })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it('is judged by the view the board owns while that view is not running', async () => {
+    const tabs = [
+      { id: 't1', title: 'One' },
+      { id: 't2', title: 'Two' },
+    ];
+    const { runtime, call } = await openBoard(
+      board(
+        [
+          byWarehouse('p0', { tab: 't1' }),
+          owned('p1', {
+            tab: 't2',
+            owned: {
+              definitionId: 'orders',
+              config: analysisConfig({
+                groups: [{ type: 'terms', field: 'contact', alias: 'c' }],
+              } as never),
+            },
+          }),
+        ],
+        { tabs },
+      ),
+      grouping(),
+    );
+    expect(runtime.panelRuntime('p1')).toBeNull();
+    expect(
+      await call('dashboard_control', {
+        action: 'update_panel',
+        panelId: 'p1',
+        panelSpec: { click: page },
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
   });
 });
