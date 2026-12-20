@@ -44,6 +44,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBindings
@@ -56,10 +57,10 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.QueryValueType
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -214,13 +215,11 @@ abstract class DatasetAccessSourcesSpec {
                 listOf(primaryOrderSource(withRule = true)),
                 policyResolvers = listOf(kAnon),
             )
-            assertThrows<ReadDeniedException> { gw.single(SingleQuery(MatchAllFilter), alice) }
-            assertThrows<ReadDeniedException> { gw.list(ListQuery(MatchAllFilter), alice).toList() }
-            assertThrows<ReadDeniedException> {
-                gw.paged(PagedQuery(MatchAllFilter, pagination = Pagination(1, 2)), alice)
-            }
-            assertThrows<ReadDeniedException> { gw.cursor(CursorQuery(MatchAllFilter, size = 2), alice) }
-            assertThrows<ReadDeniedException> { gw.stream(ListQuery(MatchAllFilter), alice).toList() }
+            assertReadForbidden { gw.single(SingleQuery(MatchAllFilter), alice) }
+            assertReadForbidden { gw.list(ListQuery(MatchAllFilter), alice).toList() }
+            assertReadForbidden { gw.paged(PagedQuery(MatchAllFilter, pagination = Pagination(1, 2)), alice) }
+            assertReadForbidden { gw.cursor(CursorQuery(MatchAllFilter, size = 2), alice) }
+            assertReadForbidden { gw.stream(ListQuery(MatchAllFilter), alice).toList() }
 
             gw.count(CountQuery(EqualFilter(QueryField("id"), "o1")), alice).count.assert().isEqualTo(0L)
             gw.count(CountQuery(MatchAllFilter), alice).count.assert().isEqualTo(3L)
@@ -235,6 +234,11 @@ abstract class DatasetAccessSourcesSpec {
             ).toList()
             grouped.single()["n"].asLong().assert().isEqualTo(3L)
         }
+    }
+
+    private suspend fun assertReadForbidden(block: suspend () -> Unit) {
+        val denied = assertThrows<RuntimeException> { block() }
+        (denied as QueryError).errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
     }
 
     private suspend fun queryWithOrderPredicate(name: String, predicate: FilterExpression): List<String> {

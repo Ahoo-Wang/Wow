@@ -405,9 +405,10 @@ class SchemeDEndToEndWiringTest {
                         attributes = mapOf("dept" to listOf("sales")),
                     ),
                 )
-                assertThrows<ReadDeniedException> {
+                val kAnonDenied = assertThrows<RuntimeException> {
                     gw.list(ListQuery(MatchAllFilter), kAnonCaller).toList()
                 }
+                (kAnonDenied as QueryError).errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             } finally {
                 internalPort.stop()
             }

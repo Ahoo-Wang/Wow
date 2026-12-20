@@ -36,6 +36,7 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.QueryCaller
@@ -46,6 +47,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.policy.ColumnAction
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
@@ -347,9 +349,10 @@ class PostgresDatasetJoinAccessIntegrationTest {
                 )
             }
             val gwLayer3 = buildEngine(dsKeepUnmatched, listOf(layer3KAnon)).datasets[dsKeepUnmatched.name]!!
-            org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.policy.ReadDeniedException> {
+            val denied = org.junit.jupiter.api.assertThrows<RuntimeException> {
                 gwLayer3.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             }
+            (denied as QueryError).errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
 
             // Grouping by a MASKed column (store_name) is rejected; grouping by tenant_id ('t1' has 2 rows: o1 & o3)
             // passes minGroupCount = 2; COUNT on o1 alone (1 < 2) is suppressed to 0!
