@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessAttributes
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
@@ -63,6 +64,8 @@ class KernelAccessPolicyTest {
     data class Share(val subject: String)
 
     data class Shared(val subject: String)
+
+    private object DocAccess : AccessAttributes<Doc>()
 
     private val department = AccessAttribute.single<Doc, String>("department", String::class.java)
     private val sharedWith = AccessAttribute.multiple<Doc, String>("sharedWith", String::class.java)
@@ -259,11 +262,12 @@ class KernelAccessPolicyTest {
         }
 
     @Test
-    fun `a retried stream that moved the document further back than a replay reaches is unknown`(): Unit = runTest {
+    fun `a retried stream that moved the document further back than a replay reaches is checked on the stream`():
+        Unit = runTest {
         val both = caller("alice", "sales", "hr")
         send(Write("sales"), both).committed()
         send(Retitle("plan"), both).committed()
-        send(Relocate("b", "hr"), both, requestId = "move").committed()
+        val moved = send(Relocate("b", "hr"), both, requestId = "move").committed()
         // The state before the move is two streams away, one more than this kernel replays.
         val short = Kernel(
             log,
@@ -272,7 +276,34 @@ class KernelAccessPolicyTest {
             policies = { if (it == model.type) policy else null },
         )
         short.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).assert()
-            .isInstanceOf(CommandOutcome.Unknown::class.java)
+            .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        // A caller the stream's own check refuses is refused before any replay: told nothing, not that it is unknown.
+        short.execute(model, command(Relocate("b", "hr"), caller("dave", "legal"), requestId = "move")).rejected()
+            .rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+    }
+
+    @Test
+    fun `a retried stream that moved the document is not answered on a mix of its space before and department after`():
+        Unit = runTest {
+        // Read in the caller's space by its departments: the move takes the document out of space a and into hr.
+        val spaced = accessPolicy(Doc::class.java) {
+            read { caller ->
+                allOf(DocAccess.SPACE eq caller.scope.spaceId.orEmpty(), department isIn caller.claims("departments"))
+            }
+            write { caller -> department isIn caller.claims("departments") }
+        }
+        val kernel = Kernel(InMemoryEventLog(), EventCodec(), policies = { if (it == model.type) spaced else null })
+        fun inA(subject: String, vararg departments: String) =
+            Caller.of("acme", Scope(subject, "a"), subject, attributes = mapOf("departments" to departments.toList()))
+        val alice = inA("alice", "sales", "hr")
+        kernel.execute(model, command(Write("sales"), alice)).committed()
+        val moved = kernel.execute(model, command(Relocate("b", "hr"), alice, requestId = "move")).committed()
+        moved.stream.scope.spaceId.assert().isEqualTo("b")
+        // Dave, in space a and hr, may read the document neither before (sales) nor after (space b).
+        kernel.execute(model, command(Relocate("b", "hr"), inA("dave", "hr"), requestId = "move")).rejected()
+            .rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        kernel.execute(model, command(Relocate("b", "hr"), alice, requestId = "move")).assert()
+            .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
     }
 
     @Test

@@ -124,6 +124,7 @@ internal class CommandReach(
      * yet stamped does not record. The owner and space are the ones the retried command was sent to, as by the default
      * rule, so a retry is answered after a later move of the aggregate as before it. A stream stamped before an
      * attribute was declared holds no key of it: a comparison of it holds neither way, as an events query reads it.
+     * A stream that transferred the aggregate is also checked on the state before it ([duplicate]).
      */
     fun retries(existing: EventStreamRecord, before: Scope, codec: EventCodec): Boolean {
         if (trusted || policy == null) {

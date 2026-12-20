@@ -108,9 +108,9 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  * stream ([transferred]): retrying a transfer is still answered though the caller no longer holds the aggregate, and
  * no one else's command that names its request id is. Under an access policy, the caller is answered if it may read the
  * aggregate by the attributes the stream records, its owner and space those before it ([CommandReach.retries]), and,
- * for a stream that transferred it, the state before it as well, [replayed]: a check on a mix of the two alone would
- * answer a caller who may read the aggregate neither before nor after. A derived command is answered whatever its
- * scope: its retry is the server handling the same commit again, not a caller.
+ * for a stream that transferred it, the state before it as well, [replayed] (null when it could not be replayed): a
+ * check on a mix of the two alone would answer a caller who may read the aggregate neither before nor after. A derived
+ * command is answered whatever its scope: its retry is the server handling the same commit again, not a caller.
  *
  * A request id is one request on one aggregate: [existing] on another aggregate than [command]'s is a request id
  * reused there, [FrameworkCodes.COMMAND_REQUEST_ID_REUSED] (#8545), unless admission chose [command]'s id

@@ -185,23 +185,19 @@ internal class RequestCheck(
     /**
      * The answer to the command when [existing] committed its request: a duplicate, or a refusal. A retry of a stream
      * that transferred its aggregate ([transferred]) reads the one before it, whose scope is what its caller is checked
-     * on; under an access policy, the state before it, replayed ([stateBefore]), which its caller must read as well. A
-     * read or replay that fails with a non-fatal failure other than [StorageUnavailableException] (a replay past
-     * [maxReplay] among them) answers [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when
-     * non-null.
+     * on; a read that fails with a non-fatal failure other than [StorageUnavailableException] answers
+     * [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when non-null. Under an access
+     * policy, a caller that check answers must also read the state before such a stream, replayed ([stateBefore]);
+     * one it refuses is refused before any replay.
      */
     suspend fun duplicateOf(existing: EventStreamRecord, suppress: Throwable? = null): CommandOutcome {
-        var replayed: CachedState? = null
         // A creation leaves its aggregate within its creator's reach, transferred or not ([leaves]): its scope after it.
-        val before = if (reach.trusted || existing.version == 1 || !transferred(existing)) {
+        val moved = !reach.trusted && existing.version > 1 && transferred(existing)
+        val before = if (!moved) {
             existing.scope
         } else {
             try {
-                if (reach.governed) {
-                    (stateBefore(existing) ?: return notFound(command)).also { replayed = it }.scope
-                } else {
-                    scopeBefore(existing) ?: return notFound(command)
-                }
+                scopeBefore(existing) ?: return notFound(command)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unavailable: StorageUnavailableException) {
@@ -214,20 +210,38 @@ internal class RequestCheck(
                 return unknownLookup(readFailure, suppress)
             }
         }
+        if (!reach.retries(existing, before, codec)) return notFound(command)
+        val replayed = if (moved && reach.governed) stateBefore(existing, suppress) else null
         return duplicate(existing, before, command, commandType, reach, codec, replayed)
     }
 
     /**
-     * The state [existing]'s aggregate had before it, replayed from the log, at most [maxReplay] streams: null when the
-     * log does not hold it. A later stamp of the stream before rewrites the attributes it records, so they are no
-     * account of that state; the replay is.
+     * The state [existing]'s aggregate had before it, replayed from the log, at most [maxReplay] streams. A later stamp
+     * of the stream before rewrites the attributes it records, so they are no account of that state; the replay is.
+     * Null, with a warning, when it cannot be replayed: further than [maxReplay], a history the log does not hold
+     * whole, an event it cannot read. The check of the stream itself then decides alone, as before this one was added:
+     * the retry is answered as it was, never left unknown for good. A store that is unavailable is thrown.
      */
-    private suspend fun stateBefore(existing: EventStreamRecord): CachedState? {
+    private suspend fun stateBefore(existing: EventStreamRecord, suppress: Throwable?): CachedState? {
         @Suppress("UNCHECKED_CAST") // The model of [existing]'s aggregate type, whatever its state class.
         val typed = model as AggregateModel<Any>
-        val before = history.stateAt(typed, existing.ref, existing.version - 1, snapshot = null, maxReplay)
+        val version = existing.version - 1
+        val before = try {
+            history.stateAt(typed, existing.ref, version, snapshot = null, maxReplay)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unavailable: StorageUnavailableException) {
+            suppress?.let(unavailable::addSuppressed)
+            throw unavailable
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever stops the replay, the stream's own check still holds.
+            failure: Exception,
+        ) {
+            logger.warn(failure) { "${existing.ref}@$version was not replayed; the retry is checked on its stream." }
+            return null
+        }
         if (before == null) {
-            logger.warn { "The log holds ${existing.ref}@${existing.version} and not the streams before it." }
+            logger.warn { "${existing.ref}@$version was not replayed whole; the retry is checked on its stream." }
         }
         return before
     }
