@@ -414,6 +414,26 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
     }
 
     @Test
+    fun `a metric's own filter reads a date in every form the query's does`() = blocking {
+        suspend fun counted(date: String): Long {
+            val since = GreaterThanOrEqualFilter(CREATED_AT, date)
+            val query = AggregationQuery(
+                filter = AndFilter(listOf(EqualFilter(TENANT_COLUMN, "t1"), EqualFilter(CITY, "Beijing"))),
+                metrics = listOf(AggregationMetric.Count("orders", since)),
+            )
+            return orders.aggregate(query).single().get("orders").asLong()
+        }
+        listOf(
+            "2025-02-01",
+            "2025-02-01T00:00:00Z",
+            "2025-02-01T00:00Z",
+            "2025-02-01t00:00:00z",
+            "2025-02-01T08:00:00+08:00",
+            "2025-02-01T08:00+08:00",
+        ).forEach { form -> counted(form).assert().describedAs(form).isEqualTo(1L) }
+    }
+
+    @Test
     fun `previous moves the range in the filter of the metric it reads`() = blocking {
         val february = GreaterThanOrEqualFilter(CREATED_AT, "2025-02-01T00:00:00Z")
         val rows = orders.aggregate(

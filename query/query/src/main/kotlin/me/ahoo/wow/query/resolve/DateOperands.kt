@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.schema.Temporal
 import java.time.DateTimeException
 import java.time.Instant
@@ -77,6 +78,28 @@ internal object DateOperands {
 
     /** [expression], a comparison on a date field, as a range at its operands' millisecond. */
     fun lower(expression: FilterExpression): FilterExpression = equality(expression) ?: bound(expression) ?: expression
+
+    /**
+     * [expression], a comparison on a date field in a metric's own filter, which a backend gets as one comparison and
+     * not as a [lower]ed range, each operand in a form that every backend reads ([parseInstant]): one of a form admission
+     * alone reads, such as `2026-02-01T00:00Z` or a lower-case `t`, as its instant at UTC, any other as it was sent.
+     */
+    fun spelled(expression: FilterExpression): FilterExpression = when (expression) {
+        is EqualFilter -> expression.copy(value = read(expression.value))
+        is NotEqualFilter -> expression.copy(value = read(expression.value))
+        is GreaterThanFilter -> expression.copy(value = read(expression.value))
+        is GreaterThanOrEqualFilter -> expression.copy(value = read(expression.value))
+        is LessThanFilter -> expression.copy(value = read(expression.value))
+        is LessThanOrEqualFilter -> expression.copy(value = read(expression.value))
+        is InFilter -> expression.copy(values = expression.values.map(::read))
+        is NotInFilter -> expression.copy(values = expression.values.map(::read))
+        is BetweenFilter ->
+            expression.copy(lowerBound = read(expression.lowerBound), upperBound = read(expression.upperBound))
+        else -> expression
+    }
+
+    private fun read(value: Any?): Any? =
+        value?.let(::textOf)?.takeIf { parseInstant(it) == null }?.let(::instantOf)?.let(::text) ?: value
 
     /** An equality or a membership as its operands' millisecond ranges: an `or`, an `and`, or a `nor` for negation. */
     private fun equality(expression: FilterExpression): FilterExpression? = when (expression) {
