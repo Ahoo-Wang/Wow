@@ -386,13 +386,18 @@ describe('a detail kept across a switch of view', () => {
       }),
     });
     return renderHook(
-      ({ instanceId }: { instanceId: string }) => {
+      ({ instanceId, open = 'o-1' }: { instanceId: string; open?: string }) => {
         const opened = useOpenView(engine, instanceId);
         const runtime =
           opened.runtime?.kind === 'record' ? opened.runtime : null;
-        return { runtime, detail: useRecordDetail(runtime, { open: 'o-1' }) };
+        return { runtime, detail: useRecordDetail(runtime, { open }) };
       },
-      { initialProps: { instanceId: 'orders-1' } },
+      {
+        initialProps: { instanceId: 'orders-1' } as {
+          instanceId: string;
+          open?: string;
+        },
+      },
     );
   }
 
@@ -416,6 +421,20 @@ describe('a detail kept across a switch of view', () => {
     expect(view.result.current.runtime?.definition.id).toBe('returns');
     expect(view.result.current.detail.record).toEqual(pageB);
     expect(view.result.current.detail.complete).toBe(false);
+    view.unmount();
+  });
+
+  it('draws nothing of a record opened by its key with no row, before it is read', async () => {
+    const view = harness();
+    await waitFor(() =>
+      expect(view.result.current.detail.record).toEqual(wholeA),
+    );
+    act(() => view.rerender({ instanceId: 'orders-1', open: 'o-9' }));
+    act(() => view.result.current.detail.open({ key: 'o-9', data: {} }));
+    expect(view.result.current.detail).toMatchObject({
+      key: 'o-9',
+      record: null,
+    });
     view.unmount();
   });
 
