@@ -39,6 +39,7 @@ import { ServicesProvider } from "./services.tsx";
 export const SOURCE_ROWS = [
   {
     aggregateId: "default:shop:orders",
+    version: 3,
     state: {
       connection: "default",
       database: "shop",
@@ -116,6 +117,7 @@ export const DEFINITION = {
 export const DATASET_ROWS = [
   {
     aggregateId: "shop.order_wide",
+    version: 5,
     state: {
       context: "shop",
       name: "order_wide",

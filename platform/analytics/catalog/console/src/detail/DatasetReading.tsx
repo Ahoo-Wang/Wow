@@ -28,7 +28,10 @@ import {
   Lines,
   SaveBar,
   Section,
+  useEdition,
+  type Edition,
   useSaving,
+  versionOf,
   useYesNo,
   type Saving,
 } from "./parts.tsx";
@@ -43,15 +46,18 @@ import {
 function DefinitionForm({
   id,
   state,
+  edition,
   refresh,
 }: {
   id: string;
   state: DatasetState;
+  /** The version the record's forms edit from. */
+  edition: Edition;
   refresh: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh);
+  const saving = useSaving(refresh, edition);
   const [title, setTitle] = useState(state.title ?? "");
   const [text, setText] = useState(
     definitionText(state.requested ?? state.definition),
@@ -61,11 +67,12 @@ function DefinitionForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!("definition" in parsed)) return;
-    saving.save(() =>
+    saving.save((expectedVersion) =>
       commands.reviseDataset(
         id,
         parsed.definition,
         title.trim() === "" ? undefined : title.trim(),
+        expectedVersion,
       ),
     );
   };
@@ -88,7 +95,11 @@ function DefinitionForm({
           onChange={(event) => setText(event.target.value)}
         />
         {"error" in parsed ? <DefinitionProblem error={parsed.error} /> : null}
-        <SaveBar saving={saving} disabled={"error" in parsed} />
+        <SaveBar
+          saving={saving}
+          disabled={"error" in parsed}
+          reload={edition.reload}
+        />
       </Section>
     </form>
   );
@@ -273,6 +284,7 @@ export function DatasetReading({
   const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
+  const edition = useEdition(id, versionOf(row.data), refresh);
   const versions = versionsInOrder(state);
   const { commands } = useServices();
   const rolling = useSaving(refresh);
@@ -332,9 +344,10 @@ export function DatasetReading({
       ) : null}
       {complete ? (
         <DefinitionForm
-          key={`definition-${id}`}
+          key={`definition-${id}-${edition.seed}`}
           id={id}
           state={state}
+          edition={edition}
           refresh={refresh}
         />
       ) : null}

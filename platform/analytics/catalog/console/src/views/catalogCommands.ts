@@ -33,8 +33,17 @@ import {
  */
 export interface CatalogCommands {
   draftSource(database: string, table: string, id: string): Promise<unknown>;
-  reviseSource(id: string, revision: ReviseSource): Promise<unknown>;
-  reviewSensitivity(id: string, fields: FieldSensitivity[]): Promise<unknown>;
+  /** `expectedVersion`: the version the form was opened from, refused once the source moved on. */
+  reviseSource(
+    id: string,
+    revision: ReviseSource,
+    expectedVersion?: number,
+  ): Promise<unknown>;
+  reviewSensitivity(
+    id: string,
+    fields: FieldSensitivity[],
+    expectedVersion?: number,
+  ): Promise<unknown>;
   markReviewed(id: string): Promise<unknown>;
   approveSource(id: string): Promise<unknown>;
   approveSensitivityChange(id: string): Promise<unknown>;
@@ -48,6 +57,7 @@ export interface CatalogCommands {
     id: string,
     definition: DatasetDefinition,
     title?: string,
+    expectedVersion?: number,
   ): Promise<unknown>;
   publish(id: string): Promise<unknown>;
   approvePublication(id: string): Promise<unknown>;
@@ -60,6 +70,11 @@ export interface CatalogCommands {
 const OPTIONS: CommandOptions = {
   wait: WaitPlan.of(AnalyticsCatalogContract.Wait.snapshot()),
 };
+
+/** The options of an edit made from a form opened at `expectedVersion` (`If-Match`). */
+function editedFrom(expectedVersion: number | undefined): CommandOptions {
+  return expectedVersion === undefined ? OPTIONS : { ...OPTIONS, expectedVersion };
+}
 
 /** A blank title is no title. */
 function titleOf(title: string | undefined): { title?: string } {
@@ -75,9 +90,14 @@ export function catalogCommands(fetcher: Fetcher): CatalogCommands {
   return {
     draftSource: (database, table, id) =>
       sources.draftSource({ database, table }, { ...OPTIONS, aggregateId: id }),
-    reviseSource: (id, revision) => sources.reviseSource(id, revision, OPTIONS),
-    reviewSensitivity: (id, fields) =>
-      sources.reviewSourceSensitivity(id, { fields }, OPTIONS),
+    reviseSource: (id, revision, expectedVersion) =>
+      sources.reviseSource(id, revision, editedFrom(expectedVersion)),
+    reviewSensitivity: (id, fields, expectedVersion) =>
+      sources.reviewSourceSensitivity(
+        id,
+        { fields },
+        editedFrom(expectedVersion),
+      ),
     markReviewed: (id) => sources.markSourceReviewed(id, {}, OPTIONS),
     approveSource: (id) => sources.approveSource(id, {}, OPTIONS),
     approveSensitivityChange: (id) =>
@@ -87,8 +107,12 @@ export function catalogCommands(fetcher: Fetcher): CatalogCommands {
         { context, name, definition, ...titleOf(title) },
         { ...OPTIONS, aggregateId: `${context}.${name}` },
       ),
-    reviseDataset: (id, definition, title) =>
-      datasets.reviseDataset(id, { definition, ...titleOf(title) }, OPTIONS),
+    reviseDataset: (id, definition, title, expectedVersion) =>
+      datasets.reviseDataset(
+        id,
+        { definition, ...titleOf(title) },
+        editedFrom(expectedVersion),
+      ),
     publish: (id) => datasets.publishDataset(id, {}, OPTIONS),
     approvePublication: (id) =>
       datasets.approveDatasetPublication(id, {}, OPTIONS),
