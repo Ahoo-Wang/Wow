@@ -278,6 +278,19 @@ class ClickHouseSinkAccessStampTest {
         statements.inserts.size.assert().isEqualTo(2)
     }
 
+    /** What the sink decides by is the current row: no profile of the server's user may cut the read or cache it. */
+    @Test
+    fun `the read of current state rows fails over a limit and takes no faster form or cached answer`() {
+        ClientStatements.STATE_QUERY_SETTINGS.allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
+            .assert()
+            .containsEntry("use_skip_indexes_if_final", "0")
+            .containsEntry("do_not_merge_across_partitions_select_final", "0")
+            .containsEntry("optimize_move_to_prewhere_if_final", "0")
+            .containsEntry("use_query_cache", "0")
+            .containsEntry("read_overflow_mode", "throw")
+            .containsEntry("timeout_overflow_mode", "throw")
+    }
+
     @Test
     fun `ClientStatements builds parameterized FINAL state queries and rejects non-object rows`() {
         val r1 = ORDER.ref("t-1", "o-1")

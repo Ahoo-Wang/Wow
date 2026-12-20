@@ -31,7 +31,7 @@ class ClickHouseDatasetSettingsServerTest {
             .assert().containsAll(ClickHouseDatasetOptions.RESOURCE_SETTINGS).containsAll(FinalReads.SETTINGS.keys)
     }
 
-    /** The application's client asks for the faster forms: a row replaced in another part is answered by none. */
+    /** The application's client asks for one faster form or the cache: a row replaced in another part is answered by none. */
     @Test
     fun `a read with FINAL answers no replaced row whatever its client asks for`(): Unit = runBlocking {
         val table = "${ClickHouseContainers.DATABASE}.final_reads"
@@ -47,21 +47,31 @@ class ClickHouseDatasetSettingsServerTest {
         ClickHouseContainers.execute("INSERT INTO $table VALUES ('same', 1, 'closed', 2)")
         ClickHouseContainers.execute("INSERT INTO $table VALUES ('moved', 1, 'open', 1)")
         ClickHouseContainers.execute("INSERT INTO $table VALUES ('moved', 2, 'closed', 2)")
-        val open = "SELECT id FROM $table FINAL WHERE status = 'open' ORDER BY id"
-        val all = "SELECT status FROM $table FINAL ORDER BY status"
-
-        val container = WowContainers.clickHouse
-        val client = Client.Builder().addEndpoint(container.httpUrl).setUsername(container.username)
-            .setPassword(container.password)
-        FinalReads.SETTINGS.keys.forEach { client.serverSetting(it, "1") }
-        client.build().use { faster ->
-            faster.queryAll(open).map { it.getString("id") }.assert().isNotEmpty()
-            faster.queryAll(all).map { it.getString("status") }.assert().contains("open")
-            val executor = ClickHouseExecutor(faster)
-            executor.all(ClickHouseStatement(open)).assert().isEmpty()
-            executor.all(ClickHouseStatement(all)).map { it.get("status").stringValue() }.assert()
-                .containsExactly("closed", "closed")
+        val open = ClickHouseStatement("SELECT id FROM $table FINAL WHERE status = 'open' ORDER BY id")
+        mapOf(
+            "use_skip_indexes_if_final" to listOf("moved", "same"),
+            "do_not_merge_across_partitions_select_final" to listOf("moved"),
+        ).forEach { (setting, replaced) ->
+            clientAsking(setting to "1").use { faster ->
+                faster.queryAll(open.sql).map { it.getString("id") }.assert().describedAs(setting).isEqualTo(replaced)
+                ClickHouseExecutor(faster).all(open).assert().describedAs(setting).isEmpty()
+            }
         }
+
+        val same = ClickHouseStatement("SELECT status FROM $table FINAL WHERE id = 'same'")
+        clientAsking("use_query_cache" to "1").use { cached ->
+            cached.queryAll(same.sql).single().getString("status").assert().isEqualTo("closed")
+            ClickHouseContainers.execute("INSERT INTO $table VALUES ('same', 1, 'paid', 3)")
+            cached.queryAll(same.sql).single().getString("status").assert().isEqualTo("closed")
+            ClickHouseExecutor(cached).all(same).single().get("status").stringValue().assert().isEqualTo("paid")
+        }
+    }
+
+    private fun clientAsking(vararg settings: Pair<String, String>): Client {
+        val container = WowContainers.clickHouse
+        return Client.Builder().addEndpoint(container.httpUrl).setUsername(container.username)
+            .setPassword(container.password)
+            .apply { settings.forEach { (name, value) -> serverSetting(name, value) } }.build()
     }
 
     /** The application's client asks for part of the groups of a query over a limit: the statement's own mode wins. */

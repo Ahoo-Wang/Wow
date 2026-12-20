@@ -272,7 +272,7 @@ internal class ClientStatements(
         private val STATE_COLUMNS_SQL: String =
             ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { ClickHouseSql.identifier(it.name) }
 
-        private val STATE_QUERY_SETTINGS: QuerySettings = QuerySettings()
+        internal val STATE_QUERY_SETTINGS: QuerySettings = QuerySettings()
             .setFormat(ClickHouseFormat.JSONEachRow)
             .serverSetting("output_format_json_quote_64bit_integers", "0")
             .serverSetting("date_time_output_format", "simple")
