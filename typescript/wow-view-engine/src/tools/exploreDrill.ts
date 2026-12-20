@@ -12,11 +12,15 @@
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type {
-  AnalysisViewConfig,
-  RecordData,
-  RecordViewConfig,
-  TextResolver,
+import {
+  FilterOperators,
+  type AnalysisViewConfig,
+  type DataViewConfig,
+  type FieldDefinition,
+  type FilterTree,
+  type RecordData,
+  type RecordViewConfig,
+  type TextResolver,
 } from '../model/index.js';
 import {
   analysisScope,
@@ -33,7 +37,8 @@ import {
   drillSpan,
 } from '../analysis/drill.js';
 import { defaultRecordConfig } from '../record/index.js';
-import type { AnalysisViewRuntime } from '../runtime/index.js';
+import type { AnalysisViewRuntime, ViewRuntime } from '../runtime/index.js';
+import { mapFilterAcross } from '../analysis/mapAcross.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from './budget.js';
 import {
@@ -117,10 +122,25 @@ function handleCrossDatasetDrill(
       },
     );
   }
+  // The question the bucket answered travels with it (#9914): the source
+  // view's own filter, with a part that cannot be carried left behind and
+  // named, and the host's scope, carried whole or the drill is refused.
+  const carried = carryFilterAndScope(
+    analysisRuntime,
+    targetDef.fields,
+    targetDef.id,
+  );
+  if ('error' in carried) return carried.error;
   const baseRecord = defaultRecordConfig(targetDef);
   const drilledConfig: RecordViewConfig = {
     ...baseRecord,
-    filter: { op: baseRecord.filter.op, children: mapped.conditions },
+    filter: {
+      op: FilterOperators.AND,
+      children: [
+        ...mapped.conditions,
+        ...(carried.filter ? [carried.filter] : []),
+      ],
+    },
   };
   const left = beforeLeave('Opening the drilled records');
   if (left) return left;
@@ -129,14 +149,16 @@ function handleCrossDatasetDrill(
     definitionId: targetDef.id,
     title: resolveText(targetDef.title, resolver),
     config: drilledConfig,
-    scopeFilter: null,
+    scopeFilter: carried.scope,
   });
-  const warnings =
-    mapped.unmatched.length > 0
+  const warnings = [
+    ...(mapped.unmatched.length > 0
       ? [
           `Some analysis groups could not be mapped onto "${targetDef.id}" and were omitted: ${formatBoundedList(mapped.unmatched)}.`,
         ]
-      : [];
+      : []),
+    ...carried.warnings,
+  ];
   return applyOutputBudget(
     resolveJsonText(
       toToolJsonObject({
@@ -152,6 +174,57 @@ function handleCrossDatasetDrill(
     ) as ToolJsonObject,
     maxBytes,
   );
+}
+
+/**
+ * A source view's filter and scope carried onto another dataset: the filter
+ * with the parts that cannot be carried left behind (a warning names
+ * them), the scope whole, or an error where any of it cannot be: a host's
+ * scope is a boundary, and leaving part of it behind would widen it.
+ */
+export function carryFilterAndScope(
+  runtime: AnalysisViewRuntime | ViewRuntime<DataViewConfig>,
+  targetFields: readonly FieldDefinition[],
+  targetId: string,
+):
+  | {
+      readonly filter: FilterTree | null;
+      readonly scope: FilterTree | null;
+      readonly warnings: readonly string[];
+    }
+  | { readonly error: ToolJsonObject } {
+  const sourceFields = runtime.definition.fields;
+  const scope = mapFilterAcross(
+    runtime.scopeFilter,
+    sourceFields,
+    targetFields,
+  );
+  if (scope.unmapped.length > 0) {
+    return {
+      error: toolError(
+        'forbidden',
+        `The view's scope cannot be carried onto "${targetId}": no field there for ${formatBoundedList(scope.unmapped)}.`,
+        {
+          hint: 'Query the target dataset within its own scope, or ask the user to open it from the application.',
+        },
+      ),
+    };
+  }
+  const own = mapFilterAcross(
+    runtime.getSnapshot().applied.filter,
+    sourceFields,
+    targetFields,
+  );
+  return {
+    filter: own.filter,
+    scope: scope.filter,
+    warnings:
+      own.unmapped.length > 0
+        ? [
+            `The view's filter on ${formatBoundedList(own.unmapped)} has no field in "${targetId}" and was left behind: the records are not narrowed by it.`,
+          ]
+        : [],
+  };
 }
 
 async function handleSplitByAction(params: {

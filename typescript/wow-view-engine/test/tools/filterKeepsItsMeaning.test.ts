@@ -14,12 +14,21 @@
 /** A filter the model writes compiles to the same meaning or is refused. */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationGroupType,
+  AggregationMetricType,
+  FilterOperator,
+  type ToolJsonObject,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
   ViewEngine,
+  type AnalysisViewConfig,
   type FieldDefinition,
 } from '../../src/index.js';
+import { mapFilterAcross } from '../../src/analysis/mapAcross.js';
+import { createViewExploreTool } from '../../src/tools/exploreView.js';
+import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import type { RecordViewRuntime } from '../../src/runtime/index.js';
 import { memorySource } from '../../src/testing/index.js';
 import {
@@ -27,7 +36,7 @@ import {
   createViewToolRegistry,
 } from '../../src/tools/index.js';
 import { normalizeFilterInput } from '../../src/tools/normalizeFilter.js';
-import { ordersDefinition } from '../fixtures.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 async function setup() {
   const engine = new ViewEngine({
@@ -142,5 +151,178 @@ describe('#9913 a strict date bound keeps its meaning', () => {
   it('refuses a strict bound it cannot keep (a relative value)', () => {
     const out = leaf('lt', { type: 'relative', amount: 7, unit: 'days' });
     expect(JSON.stringify(out)).not.toContain('"operator":"lte"');
+  });
+});
+
+describe('#9914 a drill or an ad-hoc question carries the view’s filter and scope', () => {
+  const byWh: AnalysisViewConfig = {
+    ...analysisConfig(),
+    groups: [
+      { field: 'warehouse', type: AggregationGroupType.TERMS, alias: 'wh' },
+    ],
+    metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+    filter: {
+      op: FilterOperator.AND,
+      children: [{ field: 'amount', operator: FilterOperator.GTE, value: 50 }],
+    },
+  };
+  const ROWS = [
+    { id: '1', warehouse: 'CN', status: 'PAID', amount: 100 },
+    { id: '2', warehouse: 'CN', status: 'NEW', amount: 200 },
+    { id: '3', warehouse: 'US', status: 'PAID', amount: 300 },
+  ];
+
+  async function drillSetup(targetFields?: readonly FieldDefinition[]) {
+    const base = ordersDefinition();
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition({
+            views: [{ id: 'byWh', title: 'By warehouse', config: byWh }],
+          }),
+          source: memorySource(ROWS),
+        },
+        {
+          definition: {
+            ...base,
+            id: 'shipments',
+            title: 'Shipments',
+            fields: [...(targetFields ?? base.fields)],
+            views: [{ id: 'all', title: 'All', config: recordConfig() }],
+          },
+          source: memorySource([]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const analysis = await engine.open('system:orders:byWh');
+    if (analysis.kind !== 'analysis') throw new Error('expected analysis');
+    analysis.setScopeFilter({
+      op: FilterOperator.AND,
+      children: [
+        { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+      ],
+    });
+    await waitForRuntimeQuery(analysis, () => analysis.apply(), {
+      signal: new AbortController().signal,
+    });
+    const navigate = vi.fn();
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: analysis,
+      explore: { canBack: false, canReturnToDashboard: false, navigate },
+    });
+    const explore = createViewExploreTool({ registry });
+    const run = async (args: ToolJsonObject) =>
+      (await explore.execute(
+        { targetId: 'ana', ...args },
+        { signal: new AbortController().signal },
+      )) as ToolJsonObject;
+    return { navigate, run };
+  }
+
+  it('cross_dataset_drill carries the view’s filter and the host’s scope', async () => {
+    const { navigate, run } = await drillSetup();
+    const out = await run({
+      action: 'cross_dataset_drill',
+      targetDefinitionId: 'shipments',
+      row: { wh: 'CN' },
+    });
+    expect(out.ok).toBe(true);
+    const target = navigate.mock.calls[0][0];
+    expect(JSON.stringify(target.config.filter)).toContain('"amount"');
+    expect(JSON.stringify(target.config.filter)).toContain('"warehouse"');
+    expect(target.scopeFilter).toEqual({
+      op: 'and',
+      children: [{ field: 'status', operator: 'eq', value: 'PAID' }],
+    });
+  });
+
+  it('refuses a drill whose scope has no field in the target, and names a filter part left behind', async () => {
+    const base = ordersDefinition().fields;
+    const noStatus = base.filter(field => field.name !== 'status');
+    const refused = await drillSetup(noStatus);
+    const out = await refused.run({
+      action: 'cross_dataset_drill',
+      targetDefinitionId: 'shipments',
+      row: { wh: 'CN' },
+    });
+    expect(out.code).toBe('forbidden');
+    expect(refused.navigate).not.toHaveBeenCalled();
+
+    const noAmount = base.filter(field => field.name !== 'amount');
+    const warned = await drillSetup(noAmount);
+    const ok = await warned.run({
+      action: 'cross_dataset_drill',
+      targetDefinitionId: 'shipments',
+      row: { wh: 'CN' },
+    });
+    expect(ok.ok).toBe(true);
+    expect(JSON.stringify(ok.warnings)).toContain('left behind');
+  });
+
+  it('answers a headless ad-hoc question within the view’s scope', async () => {
+    const { run } = await drillSetup();
+    const out = await run({
+      action: 'open_ad_hoc',
+      targetDefinitionId: 'orders',
+      adHoc: {
+        kind: 'record',
+        config: { kind: 'record' },
+        showInWorkbench: false,
+      },
+    });
+    expect(out.ok).toBe(true);
+    expect(out.rowCount).toBe(2);
+  });
+});
+
+describe('a filter carried onto another dataset only ever widens', () => {
+  const SOURCE: readonly FieldDefinition[] = [
+    { name: 'a', label: 'a', kind: 'string' },
+    { name: 'b', label: 'b', kind: 'string' },
+  ];
+  const TARGET: readonly FieldDefinition[] = [
+    { name: 'a', label: 'a', kind: 'string' },
+  ];
+  const leaf = (field: string) => ({
+    field,
+    operator: FilterOperator.EQ,
+    value: 'x',
+  });
+  it.each([
+    ['and drops the part alone', 'and', { op: 'and', children: [leaf('a')] }],
+    ['or drops whole', 'or', null],
+    ['nor drops whole', 'nor', null],
+  ])('%s', (_n, op, expected) => {
+    const out = mapFilterAcross(
+      { op: op as 'and', children: [leaf('a'), leaf('b')] },
+      SOURCE,
+      TARGET,
+    );
+    expect(out.filter).toEqual(expected);
+    expect(out.unmapped).toEqual(['b']);
+  });
+
+  it('drops a nor whose nested and would lose a part', () => {
+    const out = mapFilterAcross(
+      {
+        op: 'and',
+        children: [
+          leaf('a'),
+          {
+            op: 'nor',
+            children: [{ op: 'and', children: [leaf('a'), leaf('b')] }],
+          },
+        ],
+      },
+      SOURCE,
+      TARGET,
+    );
+    expect(out.filter).toEqual({ op: 'and', children: [leaf('a')] });
   });
 });

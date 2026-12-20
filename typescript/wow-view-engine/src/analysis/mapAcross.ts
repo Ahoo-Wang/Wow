@@ -1,0 +1,116 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {
+  FilterOperators,
+  sameFilterType,
+  type FieldDefinition,
+  type FilterNode,
+  type FilterTree,
+} from '../model/index.js';
+import { isFilterLeaf } from '../filter/index.js';
+
+/** A filter carried onto another dataset, and what of it could not be. */
+export interface MappedFilter {
+  /** The filter in the target's fields; `null` where nothing was carried. */
+  readonly filter: FilterTree | null;
+  /** The source fields of the parts left behind. */
+  readonly unmapped: readonly string[];
+}
+
+/**
+ * The target field a source field is carried onto: the one referencing the
+ * same aggregate, else the one of the same name, of the same filter type.
+ */
+export function targetFieldOf(
+  source: FieldDefinition,
+  targetFields: readonly FieldDefinition[],
+): FieldDefinition | undefined {
+  if (source.reference) {
+    const byReference = targetFields.find(
+      candidate =>
+        candidate.reference !== undefined &&
+        candidate.reference.contextName === source.reference!.contextName &&
+        candidate.reference.aggregateName === source.reference!.aggregateName &&
+        sameFilterType(source.kind, candidate.kind),
+    );
+    if (byReference) return byReference;
+  }
+  return targetFields.find(
+    candidate =>
+      candidate.name === source.name &&
+      sameFilterType(source.kind, candidate.kind),
+  );
+}
+
+/**
+ * `filter` carried onto another dataset's fields. A part that cannot be
+ * carried is left behind only where that widens the answer, never narrows
+ * it: a condition of an `and` is dropped alone, and an `or` or a `nor` with
+ * any part left behind is dropped whole. What is left behind is named.
+ */
+export function mapFilterAcross(
+  filter: FilterTree | null,
+  sourceFields: readonly FieldDefinition[],
+  targetFields: readonly FieldDefinition[],
+): MappedFilter {
+  if (!filter) return { filter: null, unmapped: [] };
+  const bySource = new Map(sourceFields.map(field => [field.name, field]));
+  const unmapped: string[] = [];
+  const mappable = (name: string): boolean => {
+    const source = bySource.get(name);
+    return (
+      source !== undefined && targetFieldOf(source, targetFields) !== undefined
+    );
+  };
+  const whole = (node: FilterNode): boolean => leavesOf(node).every(mappable);
+  const carry = (node: FilterNode): FilterNode | null => {
+    if (isFilterLeaf(node)) {
+      const source = bySource.get(node.field);
+      const target = source ? targetFieldOf(source, targetFields) : undefined;
+      if (!target) {
+        unmapped.push(node.field);
+        return null;
+      }
+      return { ...node, field: target.name };
+    }
+    // Under a `nor` a dropped part narrows the answer: it is carried
+    // whole or not at all.
+    if (node.op === FilterOperators.NOR && !whole(node)) {
+      unmapped.push(...leavesOf(node).filter(field => !mappable(field)));
+      return null;
+    }
+    const children = node.children.map(carry);
+    if (node.op !== FilterOperators.AND && children.some(c => c === null))
+      return null;
+    const kept = children.filter((c): c is FilterNode => c !== null);
+    return kept.length === 0 && node.op === FilterOperators.AND
+      ? null
+      : { op: node.op, children: kept };
+  };
+  const carried = carry(filter);
+  const tree: FilterTree | null =
+    carried === null
+      ? null
+      : isFilterLeaf(carried)
+        ? { op: FilterOperators.AND, children: [carried] }
+        : carried;
+  return { filter: tree, unmapped: [...new Set(unmapped)] };
+}
+
+/** The fields of every condition under `node`. */
+function leavesOf(node: FilterNode): string[] {
+  return isFilterLeaf(node)
+    ? [node.field]
+    : node.children.flatMap(child => leavesOf(child));
+}

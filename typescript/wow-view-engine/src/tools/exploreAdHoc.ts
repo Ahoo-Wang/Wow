@@ -12,7 +12,12 @@
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type { DataViewConfig, TextResolver } from '../model/index.js';
+import type {
+  DataViewConfig,
+  DataViewDefinition,
+  FilterTree,
+  TextResolver,
+} from '../model/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
@@ -27,6 +32,7 @@ import {
   WORKBENCH_RESOLVE_LABELS_WARNING,
 } from './resolveLabels.js';
 import { toolError, toToolJsonObject } from './text.js';
+import { mapFilterAcross } from '../analysis/mapAcross.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -88,6 +94,11 @@ export async function handleOpenAdHoc(
   ).filter(found => found.severity === 'error');
   if (errors.length > 0) return buildAdHocValidationError(def, errors);
 
+  // The active view's scope travels with an ad-hoc question (#9914): as it
+  // is within its dataset, carried whole onto another, or refused.
+  const scoped = scopeCarriedOnto(entry, def);
+  if ('error' in scoped) return scoped.error;
+
   const title =
     typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
       ? adHoc.title.trim()
@@ -126,7 +137,7 @@ export async function handleOpenAdHoc(
         definitionId: defId,
         title,
         config,
-        scopeFilter: null,
+        scopeFilter: scoped.scope,
       });
       return workbenchResponse();
     }
@@ -145,6 +156,7 @@ export async function handleOpenAdHoc(
   const runtime = engine.create(defId, { title, audience: 'personal', config });
   try {
     const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
+    if (scoped.scope) dataRuntime.setScopeFilter(scoped.scope);
     const settled = await waitForRuntimeQuery(
       dataRuntime,
       () => dataRuntime.apply(),
@@ -173,4 +185,39 @@ export async function handleOpenAdHoc(
   } finally {
     engine.close(runtime);
   }
+}
+
+/**
+ * The active surface's scope as an ad-hoc view of `def` takes it: as it is
+ * within the same dataset, carried whole onto another, or an error where
+ * any of it cannot be carried; none where no record or analysis surface
+ * is active.
+ */
+function scopeCarriedOnto(
+  entry: SurfaceRegistrationEntry | null,
+  def: DataViewDefinition,
+): { readonly scope: FilterTree | null } | { readonly error: ToolJsonObject } {
+  if (
+    !entry ||
+    (entry.binding.kind !== 'record' && entry.binding.kind !== 'analysis')
+  ) {
+    return { scope: null };
+  }
+  const source = entry.binding.runtime;
+  const scope = source.scopeFilter;
+  if (!scope) return { scope: null };
+  if (source.definition.id === def.id) return { scope };
+  const carried = mapFilterAcross(scope, source.definition.fields, def.fields);
+  if (carried.unmapped.length > 0) {
+    return {
+      error: toolError(
+        'forbidden',
+        `The active view's scope cannot be carried onto "${def.id}": no field there for ${carried.unmapped.join(', ')}.`,
+        {
+          hint: 'Ask the user to open that dataset from the application, within its own scope.',
+        },
+      ),
+    };
+  }
+  return { scope: carried.filter };
 }
