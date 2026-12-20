@@ -11,71 +11,42 @@
  * limitations under the License.
  */
 
-/** Role and capability permissions offer a view's writes by its audience. */
+/** The service's capabilities map to the view engine's permissions through one mapping, the engine's. */
 
 import { describe, expect, it } from 'vitest';
-import {
-  createRoleViewPermissions,
-  toViewPermissions,
-  VIEW_STORE_ROLES,
-} from '../src/index.js';
+import { viewPermissionsFromCapabilities } from '@ahoo-wang/wow-view-engine';
+import { toViewPermissions } from '../src/index.js';
 import type { ViewStoreCapabilities } from '../src/index.js';
 
-const SCOPES = new Map([
-  ['p1', 'personal'],
-  ['s1', 'shared'],
-  ['sys1', 'system'],
-] as const);
-const scopeOf = (id: string) => SCOPES.get(id as 'p1');
+describe('#9887 one mapping from capabilities to permissions', () => {
+  const capabilities = {
+    available: true,
+    audiences: {
+      personal: { create: true, save: true, rename: true, delete: true },
+      shared: { create: false, save: false, rename: false, delete: false },
+      system: { edit: false },
+    },
+    changeAudience: true,
+    preferences: { reorder: true, setDefault: true },
+    datasetWording: { edit: false },
+    limits: { maxPageSize: null, maxViewConfigBytes: 0 },
+  } as unknown as ViewStoreCapabilities;
+  const scopes = new Map([
+    ['p1', 'personal' as const],
+    ['s1', 'shared' as const],
+  ]);
 
-const NONE = {
-  save: false,
-  rename: false,
-  delete: false,
-  changeAudience: false,
-};
-
-describe('#9887 role permissions offer a view’s writes by its audience', () => {
-  it.each([
-    [
-      [],
-      'p1',
-      { save: true, rename: true, delete: true, changeAudience: false },
-    ],
-    [[], 's1', NONE],
-    [[], 'sys1', NONE],
-    [[], 'evicted', NONE],
-    [
-      [VIEW_STORE_ROLES.SHARED_WRITER],
-      's1',
-      { save: true, rename: true, delete: true, changeAudience: true },
-    ],
-    [[VIEW_STORE_ROLES.SHARED_WRITER], 'sys1', NONE],
-    [
-      [VIEW_STORE_ROLES.SYSTEM_WRITER],
-      'sys1',
-      { save: true, rename: true, delete: true, changeAudience: false },
-    ],
-  ])('roles %j, view %s', (roles, id, expected) => {
-    const permissions = createRoleViewPermissions(
-      () => roles,
-      scopeOf,
-    )('orders');
-    expect(permissions.instance(id)).toEqual(expected);
-  });
-
-  it('offers nothing for a view whose audience the store does not know', () => {
-    const open = { create: true, save: true, rename: true, delete: true };
-    const capabilities = {
-      available: true,
-      audiences: { personal: open, shared: open, system: { edit: true } },
-      changeAudience: true,
-      preferences: { reorder: true, setDefault: true },
-      datasetWording: { edit: true },
-      limits: { maxPageSize: null, maxViewConfigBytes: 0 },
-    } as unknown as ViewStoreCapabilities;
-    expect(
-      toViewPermissions(capabilities, scopeOf).instance('evicted'),
-    ).toEqual(NONE);
-  });
+  it.each([['p1'], ['s1'], ['system:orders:all'], ['unknown']])(
+    'answers %s as the engine does',
+    id => {
+      const resolve = (key: string) => scopes.get(key);
+      const ours = toViewPermissions(capabilities, resolve);
+      const engine = viewPermissionsFromCapabilities(capabilities, resolve);
+      expect(ours.instance(id)).toEqual(engine.instance(id));
+      expect({ ...ours, instance: null }).toEqual({
+        ...engine,
+        instance: null,
+      });
+    },
+  );
 });

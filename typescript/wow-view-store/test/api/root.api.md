@@ -38,7 +38,7 @@ export interface AudienceCapabilities {
 }
 
 // @public
-export function createRoleViewPermissions(readRoles: (definitionId: string) => Iterable<string> | null | undefined, resolveScope?: (id: string) => ViewScope | undefined): (definitionId: string) => ViewPermissions;
+export function createRoleViewPermissions(readRoles: (definitionId: string) => Iterable<string> | null | undefined): (definitionId: string) => ViewPermissions;
 
 // @public
 export function datasetCatalogOf(client: DatasetClient): Pick<DatasetCatalog, 'list' | 'source'>;
@@ -144,7 +144,6 @@ export class WowViewStore implements ViewStore {
     permissionsFrom(capabilities: ViewStoreCapabilities): ViewPermissions;
     rename(id: string, title: string, revision: string, options: WriteOptions): Promise<ViewInstance>;
     save(id: string, config: ViewConfig, revision: string, options: WriteOptions): Promise<ViewInstance>;
-    scopeOf(id: string): 'personal' | 'shared' | 'system' | undefined;
     setPreferences(definitionId: string, preferences: ViewPreferences, options: WriteOptions): Promise<ViewPreferences>;
 }
 

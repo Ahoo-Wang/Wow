@@ -105,9 +105,10 @@ export const UNAVAILABLE_VIEW_STORE_CAPABILITIES: ViewStoreCapabilities =
  *
  * When `capabilities.available` is `false`, every permission is `false`.
  * When `resolveScope` is supplied, `instance(id)` evaluates the exact audience
- * (`'personal'`, `'shared'`, or `'system'`) of `id`, and offers nothing for an
- * id whose audience it does not know; code-declared system views (`system:*`)
- * are always read-only. The view engine's `viewPermissionsFromCapabilities`.
+ * (`'personal'`, `'shared'`, or `'system'`) of `id`; code-declared system views
+ * (`system:*`) are always read-only. The view engine's
+ * `viewPermissionsFromCapabilities`, which judges each view by the audience
+ * it holds.
  */
 export function toViewPermissions(
   capabilities: ViewStoreCapabilities,

@@ -209,10 +209,11 @@ describe('manager/abilities', () => {
     expect(both.instance('s1').changeAudience).toBe(true);
 
     // Sharing puts a view in front of everyone, which is `createShared`'s to
-    // allow; taking one back is `createPersonal`'s.
+    // allow; taking one back is `createPersonal`'s, and a shared view is a
+    // shared writer's (`createShared`) to change at all (#9887).
     const noSharing = abilitiesOf(rows, permitting({ createShared: false }));
     expect(noSharing.instance('p1').changeAudience).toBe(false);
-    expect(noSharing.instance('s1').changeAudience).toBe(true);
+    expect(noSharing.instance('s1').changeAudience).toBe(false);
     const noPersonal = abilitiesOf(rows, permitting({ createPersonal: false }));
     expect(noPersonal.instance('p1').changeAudience).toBe(true);
     expect(noPersonal.instance('s1').changeAudience).toBe(false);

@@ -443,11 +443,11 @@ describe('toViewPermissions and WowViewStore.permissionsFrom', () => {
       delete: false,
       changeAudience: false,
     });
-    // An id whose audience the store does not know is offered nothing.
+    // Unknown scope falls back to union of editable audiences.
     expect(perms.instance('v-unknown')).toEqual({
-      save: false,
-      rename: false,
-      delete: false,
+      save: true,
+      rename: true,
+      delete: true,
       changeAudience: false,
     });
 
@@ -531,9 +531,5 @@ describe('toViewPermissions and WowViewStore.permissionsFrom', () => {
       delete: false,
       changeAudience: false,
     });
-    // The audiences it remembers answer a role resolver too (#9887).
-    expect(member.scopeOf(personal.id)).toBe('personal');
-    expect(member.scopeOf(shared.id)).toBe('shared');
-    expect(member.scopeOf('never-seen')).toBeUndefined();
   });
 });

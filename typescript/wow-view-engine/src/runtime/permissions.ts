@@ -142,9 +142,12 @@ export function instanceAbilities(
   }
   const granted = permissions.instance(summary.id);
   // A shared view is written only by who may write shared views (#9887): a
-  // store's answer for an id may not know the id's audience.
+  // store's answer for an id may not know the id's audience. A store kept
+  // in this browser shares nothing and has no shared writer to ask.
   const writes =
-    summary.scope === undefined || audienceOf(summary.scope) !== 'shared'
+    summary.scope === undefined ||
+    audienceOf(summary.scope) !== 'shared' ||
+    permissions.local === true
       ? true
       : permissions.createShared;
   const into =

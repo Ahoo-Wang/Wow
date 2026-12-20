@@ -202,7 +202,9 @@ export interface InstancePermissions {
    * Whether the view may be moved to the other audience. Absent reads as
    * allowed — silence is not a refusal, as with the rest — and moving it
    * also asks the create permission of the audience it goes to
-   * (`createShared` to share it, `createPersonal` to take it back).
+   * (`createShared` to share it, `createPersonal` to take it back), and a
+   * shared view's move, as its other writes, `createShared` too: only a
+   * shared writer changes a shared view.
    */
   changeAudience?: boolean;
 }

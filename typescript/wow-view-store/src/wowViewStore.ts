@@ -259,15 +259,6 @@ export class WowViewStore implements ViewStore {
   }
 
   /**
-   * The audience of a view this store has listed, read or written, if it
-   * still remembers it: what `createRoleViewPermissions` answers a
-   * view's writes by (`id => store.scopeOf(id)`).
-   */
-  scopeOf(id: string): 'personal' | 'shared' | 'system' | undefined {
-    return this.places.get(id);
-  }
-
-  /**
    * Maps a {@link ViewStoreCapabilities} snapshot to {@link ViewPermissions},
    * using this store's remembered view scopes so `instance(id)` distinguishes
    * personal, shared, and stored system views accurately.

@@ -43,6 +43,15 @@ describe('#9887 a shared view is written by who may write shared views', () => {
         permissions(createShared),
       );
       expect(found).toMatchObject({ save: may, rename: may, delete: may });
+      if (scope === 'shared') expect(found.changeAudience).toBe(may);
     },
   );
+
+  it('leaves a store kept in this browser alone: it has no shared writer to ask', () => {
+    const found = instanceAbilities(
+      { id: 'v-1', scope: 'shared' },
+      { ...permissions(false), local: true },
+    );
+    expect(found).toMatchObject({ save: true, rename: true, delete: true });
+  });
 });

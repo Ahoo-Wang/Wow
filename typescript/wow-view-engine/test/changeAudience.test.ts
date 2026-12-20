@@ -211,9 +211,12 @@ describe('ViewEngine.changeAudience', () => {
       expect(
         (await refused(engine.changeAudience('orders-1', 'shared'))).code,
       ).toBe('view.changeAudience.forbidden');
-      // Taking a shared one back needs `createPersonal`, which is granted.
-      await engine.changeAudience('orders-2', 'personal');
-      expect(write).toHaveBeenCalledTimes(1);
+      // A shared view is a shared writer's to move back too (#9887), and
+      // `createShared` is what says who that is.
+      expect(
+        (await refused(engine.changeAudience('orders-2', 'personal'))).code,
+      ).toBe('view.changeAudience.forbidden');
+      expect(write).not.toHaveBeenCalled();
     });
 
     it('for a system view, declared in code or served by the store', async () => {

@@ -271,12 +271,11 @@ describe('localViewStore (Tier 1)', () => {
       delete: true,
       changeAudience: false,
     });
-    // An id whose audience the resolver does not know is offered nothing.
     expect(perms.instance('unknown')).toEqual({
-      save: false,
-      rename: false,
-      delete: false,
-      changeAudience: false,
+      save: true,
+      rename: true,
+      delete: true,
+      changeAudience: true,
     });
 
     const viewer = permissionsForRolePreset('viewer');
