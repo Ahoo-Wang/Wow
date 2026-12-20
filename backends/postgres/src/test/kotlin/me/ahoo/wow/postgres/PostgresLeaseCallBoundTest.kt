@@ -18,6 +18,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -120,5 +122,77 @@ class PostgresLeaseCallBoundTest {
             // Bounded by the shorter of the two, 300 ms, not by the longer or the connection's own.
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1001..3000 }) }
             verify(exactly = 2) { connection.setNetworkTimeout(any(), match { it in 1..300 }) }
+        }
+
+    @Test
+    fun `a call given no ttl waits for the connection at most the shortest ttl`(): Unit = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val connection = gatedConnection(entered, release)
+        val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
+        val store = PostgresLeaseStore(source)
+        store.heartbeat("service", "node", "address", 200.milliseconds, setOf("group"), "")
+        val holding = async(Dispatchers.IO) { store.owners(group) }
+        entered.await()
+        try {
+            val started = TimeSource.Monotonic.markNow()
+            assertThrows<StorageUnavailableException> { withTimeout(5.seconds) { store.members("service", "") } }
+            started.elapsedNow().assert().isLessThan(2.seconds)
+        } finally {
+            release.countDown()
+            holding.await()
+        }
+    }
+
+    @Test
+    fun `a call with a long ttl holds the connection for its reply at most the shortest ttl`(): Unit = runBlocking {
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { networkTimeout } returns 0
+        }
+        val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
+        val store = PostgresLeaseStore(source)
+        store.acquire(group, 0, "node", 300.milliseconds)
+        store.heartbeat("service", "node", "address", 30.seconds, setOf("group"), "")
+        store.renew(group, listOf(0), "node", 30.seconds)
+        verify(atLeast = 3) { connection.setNetworkTimeout(any(), match { it in 1..300 }) }
+        verify(exactly = 0) { connection.setNetworkTimeout(any(), match { it > 300 }) }
+    }
+
+    @Test
+    fun `a call with no time left once it has the connection sends nothing`(): Unit = runBlocking {
+        val connection = mockk<Connection>(relaxed = true) { every { autoCommit } returns true }
+        val source = mockk<DataSource>(relaxed = true) {
+            every { getConnection() } answers {
+                Thread.sleep(300)
+                connection
+            }
+        }
+        val store = PostgresLeaseStore(source)
+        assertThrows<StorageUnavailableException> { store.renew(group, listOf(0), "node", 100.milliseconds) }
+        verify(exactly = 0) { connection.prepareStatement(any<String>()) }
+        // The connection stays pinned: the next call runs on it without borrowing again.
+        store.owners(group)
+        verify(exactly = 1) { source.connection }
+        verify(exactly = 1) { connection.prepareStatement(any<String>()) }
+    }
+
+    @Test
+    fun `a lease call cancelled while it waits for the connection leaves it to the operation ahead`(): Unit =
+        runBlocking {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val connection = gatedConnection(entered, release)
+            val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
+            val store = PostgresLeaseStore(source)
+            val holding = async(Dispatchers.IO) { store.owners(group) }
+            entered.await()
+            val waiting = async(Dispatchers.IO) { store.renew(group, listOf(0), "node", 30.seconds) }
+            // Let it reach the wait for the connection, then cancel it there.
+            delay(200)
+            waiting.cancelAndJoin()
+            release.countDown()
+            holding.await()
+            withTimeout(2.seconds) { store.renew(group, listOf(0), "node", 1.seconds) }.assert().isEmpty()
         }
 }

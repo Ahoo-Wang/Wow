@@ -68,9 +68,10 @@ import kotlin.time.TimeSource
  * An acquisition, a renewal and a heartbeat take at most the TTL they are given, never more than the connection's own
  * network timeout (`wow.postgres.operation-timeout`) ([LeaseStore]'s time bound), the wait for the operation ahead of
  * them on the connection included: since the store's operations run one at a time, a renewal would otherwise wait
- * behind an acquisition held by a row lock, or a read whose reply was lost, past its TTL (#9796). A release, a leave
- * and a read of the owners or members take at most the shortest TTL this store has been given, once it has been given
- * one, so none holds the connection longer than a renewal may wait. A call that runs out of its time waiting for the
+ * behind an acquisition held by a row lock, or a read whose reply was lost, past its TTL (#9796). No call waits for
+ * its reply longer than the shortest TTL this store has been given, once it has been given one (a release, a leave
+ * and a read of the owners or members have no TTL of their own), so none holds the connection longer than a renewal
+ * may wait. Borrowing a new connection, after one was lost, waits as the pool does. A call that runs out of its time waiting for the
  * connection fails as transient ([SQLTimeoutException]) and leaves it to the operation ahead; one that runs out
  * waiting for its reply loses its connection (pgjdbc closes it) and fails as transient; the next operation borrows
  * another. The server may still apply its write: an autocommitted statement carries no server bound
@@ -259,6 +260,16 @@ class PostgresLeaseStore(
     /** The shortest TTL a call has given this store ([given]), or null before any has: what bounds the other calls. */
     private fun shortest(): Duration? = shortestTtl.get().takeIf { it != Long.MAX_VALUE }?.milliseconds
 
+    /**
+     * How long a call may hold the connection waiting for its reply: what is [left] of its own bound, and never more
+     * than the [shortest] TTL, so that a call with a long TTL (a snapshot or access lease) does not hold the
+     * connection longer than a renewal with a short one may wait for it.
+     */
+    private fun holding(left: Duration?): Duration? {
+        val shortest = shortest() ?: return left
+        return if (left == null || left > shortest) shortest else left
+    }
+
     /** Whether it was closed ([close]): written under [pinning], or by a [close] that stopped waiting for it. */
     @Volatile
     private var closed = false
@@ -318,7 +329,9 @@ class PostgresLeaseStore(
 
     /**
      * Runs [sql] on the pinned connection, the whole call taking at most [within] when given: the wait for the
-     * operation ahead of it ([lockWithin]) and then for its reply, with what is left ([bounded]).
+     * operation ahead of it ([lockWithin]), then for its reply, with what is left and at most the [shortest] TTL
+     * ([holding], [bounded]). A call with nothing left once it has the connection fails ([busy]), its statement
+     * never sent. Borrowing a connection after one was lost waits as the pool does, outside the bound.
      */
     private suspend fun <T> execute(
         sql: String,
@@ -331,10 +344,14 @@ class PostgresLeaseStore(
             try {
                 check(!closed) { CLOSED }
                 val held = pinned ?: borrow()
-                // What is left of the bound once the connection is this call's ([bounded] waits at least 1 ms).
                 val left = within?.let { it - started.elapsedNow() }
+                if (left != null && !left.isPositive()) {
+                    throw busy(within)
+                }
                 try {
-                    bounded(held.connection, left) { held.connection.prepareStatement(sql).use { it.block() } }
+                    bounded(held.connection, holding(left)) {
+                        held.connection.prepareStatement(sql).use { it.block() }
+                    }
                 } catch (failure: SQLException) {
                     if (PostgresFailures.isTransient(failure) || held.connection.isClosed) {
                         pinned = null
