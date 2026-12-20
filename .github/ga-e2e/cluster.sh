@@ -101,7 +101,7 @@ agent() {
 # global ARG (one declared before the first FROM) is read as its default, which is what the build uses: no
 # --build-arg is passed here. A stage name, an ARG with no such default and `scratch` are left to the build.
 pull_bases() {
-  local file=$1 base attempt bases
+  local file=$1 base attempt bases refs
   # shellcheck disable=SC2016 # an awk program: its $ are awk's
   bases='
     toupper($1) == "ARG" && !from {
@@ -126,7 +126,9 @@ pull_bases() {
       print out ref
     }
   '
-  for base in $(awk "$bases" "$file"); do
+  # Read first: under set -e an awk that fails inside a for list would only leave it empty.
+  refs=$(awk "$bases" "$file")
+  for base in $refs; do
     case "$base" in
     *'$'* | scratch) continue ;;
     */* | *:* | *@*) ;;

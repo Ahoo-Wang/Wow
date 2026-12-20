@@ -13,6 +13,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -275,7 +277,7 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
         'echo "$*" >> "$DIR/pulls"\n[ "$n" -ge "$FAILURES" ]\n',
       { mode: 0o755 },
     );
-    const run = (failures, files = ['$DIR/Dockerfile']) => {
+    const run = (failures, files = ['$DIR/Dockerfile'], path = dir) => {
       rmSync(join(dir, 'count'), { force: true });
       rmSync(join(dir, 'pulls'), { force: true });
       const result = spawnSync(
@@ -288,7 +290,7 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
         {
           env: {
             ...process.env,
-            PATH: `${dir}:${process.env.PATH}`,
+            PATH: `${path}:${process.env.PATH}`,
             DIR: dir,
             FAILURES: String(failures),
             PULL_RETRY_SECONDS: '0',
@@ -298,7 +300,9 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
       );
       return {
         status: result.status,
-        pulls: readFileSync(join(dir, 'pulls'), 'utf8').trim().split('\n'),
+        pulls: existsSync(join(dir, 'pulls'))
+          ? readFileSync(join(dir, 'pulls'), 'utf8').trim().split('\n')
+          : [],
         log: result.stdout,
       };
     };
@@ -340,6 +344,18 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
     assert.match(
       failed.log,
       /pull registry\.example\/base:1@sha256:abc failed 3 times/,
+    );
+    // An awk that cannot read the Dockerfile fails the step: it does not turn the pre-pull off in silence.
+    const broken = join(dir, 'broken');
+    mkdirSync(broken);
+    writeFileSync(join(broken, 'awk'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+    writeFileSync(join(broken, 'docker'), readFileSync(join(dir, 'docker')), {
+      mode: 0o755,
+    });
+    const unread = run(0, undefined, broken);
+    assert.deepEqual(
+      { failed: unread.status !== 0, pulls: unread.pulls },
+      { failed: true, pulls: [] },
     );
     // Each reference once in a run: the eight images share one base, and a pull of a local image still asks the
     // registry.
