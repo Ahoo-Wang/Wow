@@ -440,6 +440,7 @@ src/
   tools/                      — Headless AI tool registry and framework-neutral view/form tools (`/tools`); free of React and DOM
     actionInput.ts            — What `view_run_action`'s arguments name: the row keys and place; what a declared action runs with (`pressInput`: a move by its lane alone, an option of its field or of its own form where the field declares none; a choice by one of its declared options, `chooseOption`; an argument the action does not run with refused), what a host's action takes (`hostPressInput`: no choice, a move's lane held to its field); `rowKeysProblem`: every row key a record loaded on screen, each once; `askedBy`: the question the declared action asks, which the confirmation shows
     actionPlan.ts             — Policy validation, target row resolution, and availability checks preparing execution plans for `view_run_action`
+    boardScope.ts             — What a board holds that is not its reader's (a held filter, its fixed scope) and how it narrows an ad hoc question (`boardHolds`, `boardScopeOnto`)
     budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
@@ -482,6 +483,7 @@ src/
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
     normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion
     nullCondition.ts          — `nullCondition`: eq/ne written with null read as is-null/is-not-null
+    ownedPanelFilters.ts      — The filters of a view a tool writes into a panel, read as `view_query` reads them or refused (`readOwnedPanel`)
     prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
     queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
     queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`
