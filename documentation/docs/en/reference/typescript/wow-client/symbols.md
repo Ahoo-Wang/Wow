@@ -154,7 +154,7 @@ Every name `@ahoo-wang/wow-client` exports — 180 — with its kind and the fir
 | `WaitPlan` | class | How far a command is waited for, and for how long: the hops, in order, and a timeout in milliseconds. | — |
 | `WowClientDefaults` | type | Default `WowClientOptions` attached to a `Fetcher`, applied underneath any explicit per-client options passed to a client constructor. | — |
 | `WowClientOptions` | interface | How a client reaches its service. | — |
-| `WowHeaders` | const | The request headers of a Wow service's public port. | — |
+| `WowHeaders` | const | The request and response headers of a Wow service's public port. | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
 | `buildAggregateEventLogQuery` | function | Builds a paged `EventStream` query for aggregate audit and operation log views (`POST /{context}/{aggregate}/events/query`), applying optional aggregate, event-name (`element-match`), operator, and `commitTime` filters and sorting by `commitTime` then `version`. | — |
 | `createAggregateEventLogQuery` | function | Creates a reusable aggregate event-log query handle over an `EventQueryClient` (or any `EventLogQuerySource`), applying default parameters and flattening returned `EventStream` commits. | — |
