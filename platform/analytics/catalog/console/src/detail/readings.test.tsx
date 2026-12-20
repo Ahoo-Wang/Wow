@@ -62,6 +62,8 @@ describe("a source's detail", () => {
             { path: "customer_id", context: "crm", aggregate: "customer" },
           ],
         },
+        // The version the form was opened from.
+        3,
       ),
     );
     expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
@@ -87,6 +89,7 @@ describe("a source's detail", () => {
       expect(commands.reviseSource).toHaveBeenCalledWith(
         SOURCE_ROWS[0].aggregateId,
         expect.objectContaining({ tenantless: true, tenantColumn: null }),
+        3,
       ),
     );
   });
@@ -123,6 +126,7 @@ describe("a source's detail", () => {
           { path: "buyer", level: "display", keepPrefix: 1, keepSuffix: 4 },
           { path: "customer_id", level: null },
         ],
+        3,
       ),
     );
     expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
@@ -149,6 +153,37 @@ describe("a source's detail", () => {
     expect(await within(form).findByRole("alert")).toHaveTextContent(
       "nothing is not a column.",
     );
+  });
+
+  it("says an edit over another editor's was refused, and offers to reload (#9971)", async () => {
+    const { commands } = renderConsole(EDITOR, {
+      path: open("sources", SOURCE_ROWS[0].aggregateId),
+    });
+    commands.reviseSource.mockRejectedValue(
+      new WowProblemError({
+        type: "urn:wow:error:wow.aggregate.version-mismatch",
+        title: "Version mismatch",
+        status: 412,
+        code: "wow.aggregate.version-mismatch",
+      }),
+    );
+    const form = await screen.findByRole(
+      "form",
+      { name: "Scope" },
+      FIRST_RENDER,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "This record changed after the form was opened",
+    );
+    expect(commands.reviseSource).toHaveBeenCalledWith(
+      SOURCE_ROWS[0].aggregateId,
+      expect.anything(),
+      3,
+    );
+    expect(
+      within(form).getByRole("button", { name: "Reload" }),
+    ).toBeInTheDocument();
   });
 
   it("reads a Wow table as its catalog row declares it, and its pending protection", async () => {
@@ -204,6 +239,8 @@ describe("a dataset's detail", () => {
         DATASET_ROWS[0].aggregateId,
         { subject: "o", sources: [], columns: [] },
         undefined,
+        // The version the form was opened from.
+        5,
       ),
     );
   });

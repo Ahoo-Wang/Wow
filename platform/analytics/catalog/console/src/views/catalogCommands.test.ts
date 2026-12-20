@@ -129,6 +129,21 @@ describe("the data owner's commands", () => {
     expect(sent[5].body).toEqual({ version: 1 });
   });
 
+  it("send an edit with the version its form was opened from, as If-Match (#9971)", async () => {
+    const sent = service(OK);
+    await commands().reviseSource("s-1", { tenantless: true }, 3);
+    await commands().reviewSensitivity("s-1", [], 4);
+    await commands().reviseDataset("shop.wide", { subject: "o" } as never, undefined, 5);
+    await commands().reviseSource("s-1", { tenantless: true });
+    // An entity tag: the version quoted.
+    expect(sent.map(({ headers }) => headers.get("If-Match"))).toEqual([
+      '"3"',
+      '"4"',
+      '"5"',
+      null,
+    ]);
+  });
+
   it("say the catalog's refusal in its words and its code", async () => {
     service(
       () =>

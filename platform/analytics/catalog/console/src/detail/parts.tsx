@@ -16,6 +16,11 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n.tsx";
+import {
+  FrameworkErrorCodes,
+  WowProblemError,
+  type CommandResult,
+} from "@ahoo-wang/wow-client";
 import { problemText } from "@/views/catalogCommands.ts";
 import type { DefinitionError } from "./datasetRecord.ts";
 
@@ -82,39 +87,100 @@ export function useYesNo(): (value: unknown) => string {
 }
 
 export interface Saving {
-  /** Runs `command`, then reads the record again; its refusal is said. */
-  save(command: () => Promise<unknown>): void;
+  /**
+   * Runs `command`, then reads the record again; its refusal is said. A
+   * form that sends the version it was opened from passes that version,
+   * and goes on from the one its own save left the record at.
+   */
+  save(command: (expectedVersion: number | undefined) => Promise<unknown>): void;
   busy: boolean;
   /** The service's refusal of the last save, in its words. */
   error: string | null;
+  /** The last save was refused because the record moved on since the form opened. */
+  conflict: boolean;
   saved: boolean;
 }
 
-/** A detail's edits: one at a time, the record read again after each. */
-export function useSaving(refresh: () => void): Saving {
+/** Whether `error` is the refusal of a write made from an older version. */
+function isVersionConflict(error: unknown): boolean {
+  const code =
+    error instanceof WowProblemError
+      ? error.code
+      : (error as { code?: unknown } | null)?.code;
+  return code === FrameworkErrorCodes.AGGREGATE_VERSION_MISMATCH;
+}
+
+/**
+ * A detail's edits: one at a time, the record read again after each. Each
+ * is sent with the version the form was opened from (`version`, the
+ * record's when the form was seeded), so an edit over another editor's is
+ * refused rather than written over it.
+ */
+export function useSaving(
+  refresh: () => void,
+  version?: number,
+): Saving {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [base, setBase] = useState(version);
   const save = useCallback(
-    (command: () => Promise<unknown>) => {
+    (command: (expectedVersion: number | undefined) => Promise<unknown>) => {
       setBusy(true);
       setError(null);
+      setConflict(false);
       setSaved(false);
-      command().then(
-        () => {
+      command(base).then(
+        (result) => {
+          const after = (result as Partial<CommandResult> | null)?.version;
+          if (typeof after === "number") setBase(after);
           setBusy(false);
           setSaved(true);
           refresh();
         },
         (cause: unknown) => {
           setBusy(false);
+          setConflict(isVersionConflict(cause));
           setError(problemText(cause));
         },
       );
     },
-    [refresh],
+    [refresh, base],
   );
-  return { save, busy, error, saved };
+  return { save, busy, error, conflict, saved };
+}
+
+/**
+ * The version a record's forms are seeded at, and how they are seeded again:
+ * `reload` reads the record again and, once it arrives at another version,
+ * the forms are seeded anew from it (a key with `seed` in it changes). A
+ * record not yet read whole has no version: its forms are seeded at the
+ * first one read, as they are for another record.
+ */
+export function useReseed(
+  id: string,
+  version: number | undefined,
+  refresh: () => void,
+): { seed: number | undefined; reload: () => void } {
+  const [seeded, setSeeded] = useState({ id, seed: version, waiting: false });
+  if (
+    seeded.id !== id ||
+    (seeded.seed === undefined && version !== undefined) ||
+    (seeded.waiting && version !== seeded.seed)
+  ) {
+    setSeeded({ id, seed: version, waiting: false });
+  }
+  const reload = useCallback(() => {
+    setSeeded((current) => ({ ...current, waiting: true }));
+    refresh();
+  }, [refresh]);
+  return { seed: seeded.id === id ? seeded.seed : version, reload };
+}
+
+/** The version of a record a detail read whole (its snapshot's), if it has one. */
+export function versionOf(data: Record<string, unknown>): number | undefined {
+  return typeof data.version === "number" ? data.version : undefined;
 }
 
 /**
@@ -127,11 +193,14 @@ export function SaveBar({
   disabled,
   label,
   done,
+  reload,
 }: {
   saving: Saving;
   disabled?: boolean;
   label?: string;
   done?: ReactNode;
+  /** Reads the record again and seeds the form from it, offered when the record moved on. */
+  reload?: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -139,7 +208,16 @@ export function SaveBar({
       <Button type="submit" size="sm" disabled={disabled || saving.busy}>
         {saving.busy ? t("sending") : (label ?? t("send"))}
       </Button>
-      {saving.error ? (
+      {saving.conflict && reload ? (
+        <>
+          <p role="alert" className="text-sm text-destructive">
+            {t("changedMeanwhile")}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={reload}>
+            {t("reload")}
+          </Button>
+        </>
+      ) : saving.error ? (
         <p role="alert" className="text-sm text-destructive">
           {saving.error}
         </p>

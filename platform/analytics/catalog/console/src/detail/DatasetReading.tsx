@@ -28,7 +28,9 @@ import {
   Lines,
   SaveBar,
   Section,
+  useReseed,
   useSaving,
+  versionOf,
   useYesNo,
   type Saving,
 } from "./parts.tsx";
@@ -43,15 +45,20 @@ import {
 function DefinitionForm({
   id,
   state,
+  version,
   refresh,
+  reload,
 }: {
   id: string;
   state: DatasetState;
+  /** The version the form is seeded at, sent as the one it was edited from. */
+  version: number | undefined;
   refresh: () => void;
+  reload: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh);
+  const saving = useSaving(refresh, version);
   const [title, setTitle] = useState(state.title ?? "");
   const [text, setText] = useState(
     definitionText(state.requested ?? state.definition),
@@ -61,11 +68,12 @@ function DefinitionForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!("definition" in parsed)) return;
-    saving.save(() =>
+    saving.save((expectedVersion) =>
       commands.reviseDataset(
         id,
         parsed.definition,
         title.trim() === "" ? undefined : title.trim(),
+        expectedVersion,
       ),
     );
   };
@@ -88,7 +96,11 @@ function DefinitionForm({
           onChange={(event) => setText(event.target.value)}
         />
         {"error" in parsed ? <DefinitionProblem error={parsed.error} /> : null}
-        <SaveBar saving={saving} disabled={"error" in parsed} />
+        <SaveBar
+          saving={saving}
+          disabled={"error" in parsed}
+          reload={reload}
+        />
       </Section>
     </form>
   );
@@ -273,6 +285,7 @@ export function DatasetReading({
   const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
+  const { seed, reload } = useReseed(id, versionOf(row.data), refresh);
   const versions = versionsInOrder(state);
   const { commands } = useServices();
   const rolling = useSaving(refresh);
@@ -332,10 +345,12 @@ export function DatasetReading({
       ) : null}
       {complete ? (
         <DefinitionForm
-          key={`definition-${id}`}
+          key={`definition-${id}-${seed}`}
           id={id}
           state={state}
+          version={seed}
           refresh={refresh}
+          reload={reload}
         />
       ) : null}
       {versions.length ? (
