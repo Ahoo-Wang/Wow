@@ -11,16 +11,7 @@
  * limitations under the License.
  */
 
-import type {
-  ToolConfirmationPrompt,
-  ToolConfirmDecision,
-  ToolJsonObject,
-  ToolJsonValue,
-  ToolSchemaObject,
-  WowTool,
-} from '../core/contract.js';
-import { newRequestId } from '@ahoo-wang/wow-client';
-import type { Manifest, RouteParameterManifest } from '@ahoo-wang/wow-client';
+import { type Manifest, newRequestId } from '@ahoo-wang/wow-client';
 import { ServiceRoutes } from '@ahoo-wang/wow-client/routes';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
@@ -28,189 +19,52 @@ import {
   toToolJsonValue,
   truncateTextToBudget,
 } from '../core/budget.js';
-import { isPlainObject } from './descriptorValidation.js';
-import { enrichClientError, suggestClosestNames } from './errorHints.js';
-import {
-  confirmationBodyBound,
-  routeSent,
-  shownRequest,
-} from './confirmationContent.js';
-import { redactToolValue } from './redact.js';
-import {
-  formatClientError,
-  isAccessAllowed,
-  normalizeModelName,
-  rejectForbiddenArgs,
-  type ResolvedManifestRoute,
-  type ServiceRegistry,
-  toolError,
-} from './serviceRegistry.js';
+import type {
+  ToolConfirmationPrompt,
+  ToolConfirmDecision,
+  ToolJsonObject,
+  ToolJsonValue,
+  WowTool,
+} from '../core/contract.js';
+import { ownValue } from '../core/ownKeys.js';
 import {
   ConfirmationSnapshotStore,
   snapshotKeyOf,
   stableFingerprint,
 } from '../core/snapshots.js';
 import {
+  confirmationBodyBound,
+  routeSent,
+  shownRequest,
+} from './confirmationContent.js';
+import { isPlainObject } from './descriptorValidation.js';
+import { enrichClientError, suggestClosestNames } from './errorHints.js';
+import { redactToolValue } from './redact.js';
+import {
+  failRoute,
+  normalizeRouteName,
+  parseScalarRecord,
+  type RouteConfirmationSnapshot,
+  ROUTES_DISCOVER_HINT,
+  routeSnapshotKey,
+  undeclaredKeys,
+  WOW_ROUTE_PARAMETERS,
+} from './routeHelpers.js';
+import {
+  formatClientError,
+  isAccessAllowed,
+  rejectForbiddenArgs,
+  type ResolvedManifestRoute,
+  type ServiceRegistry,
+  toolError,
+} from './serviceRegistry.js';
+import {
   buildRouteConfirmationPrompt,
   buildRouteUnavailablePrompt,
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
-import { ownValue, setOwnKey } from '../core/ownKeys.js';
 
-interface RouteConfirmationSnapshot {
-  readonly service: string;
-  readonly context: string;
-  readonly route: string;
-  readonly method: string;
-  readonly payloadFingerprint: string;
-  /** What the prompt showed of the request: its target and body. */
-  readonly shown: string;
-  readonly shownAt: number;
-}
-
-const WOW_ROUTE_PARAMETERS: ToolSchemaObject = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['context', 'route'],
-  properties: {
-    service: {
-      type: 'string',
-      description: 'Optional logical service name in a multi-service setup.',
-    },
-    context: {
-      type: 'string',
-      description: 'Bounded context name owning the service route.',
-    },
-    route: {
-      type: 'string',
-      description: 'Route name declared in the service Manifest.',
-    },
-    pathParams: {
-      type: 'object',
-      additionalProperties: { type: ['string', 'number', 'boolean'] },
-      description: 'Path variable values filling `{name}` placeholders.',
-    },
-    query: {
-      type: 'object',
-      additionalProperties: { type: ['string', 'number', 'boolean'] },
-      description: 'Optional query string parameters.',
-    },
-    body: {
-      type: 'object',
-      description: 'Optional JSON request body for non-GET routes.',
-    },
-    summary: {
-      type: 'string',
-      maxLength: 200,
-      description: 'Short user-facing summary of the intent for confirmation.',
-    },
-  },
-};
-
-const ROUTES_DISCOVER_HINT =
-  'Call catalog_discover(action: "routes") to verify { context, route } and parameters.';
-
-function failRoute(
-  code: string,
-  message: string,
-  hint: string,
-  details?: ToolJsonValue,
-): {
-  readonly ok: false;
-  readonly code: string;
-  readonly message: string;
-  readonly hints: readonly string[];
-  readonly details?: ToolJsonValue;
-} {
-  return {
-    ok: false,
-    code,
-    message,
-    hints: [hint],
-    ...(details === undefined ? {} : { details }),
-  };
-}
-
-function parseScalarRecord(
-  raw: unknown,
-  label: string,
-):
-  | {
-      readonly ok: true;
-      readonly record: Record<string, string | number | boolean> | undefined;
-    }
-  | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) return { ok: true, record: undefined };
-  if (!isPlainObject(raw)) {
-    return { ok: false, message: `"${label}" must be a plain JSON object.` };
-  }
-  const out: Record<string, string | number | boolean> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (
-      typeof v !== 'string' &&
-      typeof v !== 'number' &&
-      typeof v !== 'boolean'
-    ) {
-      return {
-        ok: false,
-        message: `"${label}.${k}" must be a string, number, or boolean.`,
-      };
-    }
-    setOwnKey(out, k, v);
-  }
-  return { ok: true, record: out };
-}
-
-/**
- * The keys of `record` that the route declares no `where` parameter for,
- * spelled `<label>.<key>`.
- */
-function undeclaredKeys(
-  record: Record<string, string | number | boolean> | undefined,
-  declared: readonly RouteParameterManifest[],
-  where: 'path' | 'query',
-  label: string,
-): string[] {
-  return Object.keys(record ?? {})
-    .filter(
-      key => !declared.some(param => param.in === where && param.name === key),
-    )
-    .map(key => `${label}.${key}`);
-}
-
-function normalizeRouteName(context: string, route: string): string {
-  const trimmedContext = context.trim();
-  const trimmedRoute = route.trim();
-  const colonPrefix = `${trimmedContext}:`;
-  if (
-    trimmedContext !== '' &&
-    trimmedRoute.startsWith(colonPrefix) &&
-    trimmedRoute.length > colonPrefix.length
-  ) {
-    return trimmedRoute.slice(colonPrefix.length);
-  }
-  return normalizeModelName(trimmedContext, trimmedRoute);
-}
-
-function routeSnapshotKey(
-  ctx: { readonly turnId?: string; readonly callId?: string },
-  service: string,
-  context: string,
-  route: string,
-  payloadFingerprint: string,
-): string {
-  return snapshotKeyOf(
-    ctx,
-    `${service}:${context}:${route}:${payloadFingerprint}`,
-  );
-}
-
-/**
- * Builds the P2 `wow_service_route` tool over allowlisted Manifest custom
- * service routes using {@link ServiceRoutes.call} with static user confirmation
- * and anti-TOCTOU snapshots.
- */
 export function createWowServiceRouteTool(
   registry: ServiceRegistry,
   policy: WowRoutePolicy,

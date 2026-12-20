@@ -56,792 +56,135 @@ function problemResponse(
 describe('wow-client tools self-audit hardening', () => {
   const lookup = buildFieldLookup(TEST_DESCRIPTOR);
 
-  it('validates exhaustive FilterOperator matrix, scope rules, and common LLM typos', () => {
-    // Unknown operators & LLM typos
-    const notRes = validateFilterExpression(
-      { op: 'not', operand: { op: 'eq', field: 'state.status', value: 'A' } },
-      TEST_DESCRIPTOR,
-      lookup,
-    );
-    expect(notRes[0]).toContain('nor');
-    expect(
-      validateFilterExpression({ op: 'all' }, TEST_DESCRIPTOR, lookup)[0],
-    ).toContain('match-all');
-    expect(
-      validateFilterExpression({ op: 'none' }, TEST_DESCRIPTOR, lookup)[0],
-    ).toContain('match-none');
-    expect(
-      validateFilterExpression({ op: 'deleted' }, TEST_DESCRIPTOR, lookup)[0],
-    ).toContain('deletion');
+  it('enforces essential JSON shape, node caps, and confidential/masked field preflight', () => {
+    // Filter shape, logical operands, not, element-match, search, expression, confidential/masked
     expect(
       validateFilterExpression(
-        { op: 'NOT_IN', field: 'state.status', values: ['A'] },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('"not-in"');
-    expect(
-      validateFilterExpression({ op: 'equals' }, TEST_DESCRIPTOR, lookup)[0],
-    ).toContain('Unknown filter operator "equals"');
-    expect(
-      validateFilterExpression({ op: '@@@' }, TEST_DESCRIPTOR, lookup)[0],
-    ).toContain('Unknown filter operator');
-
-    // match-all / match-none stray props
-    expect(
-      validateFilterExpression({ op: 'match-none' }, TEST_DESCRIPTOR, lookup),
-    ).toEqual([]);
-    expect(
-      validateFilterExpression(
-        { op: 'match-all', field: 'state.status' },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('takes no "field"/"value"');
-
-    // Logical singular "operand" typo
-    expect(
-      validateFilterExpression(
-        { op: 'nor', operand: { op: 'eq', field: 'state.status', value: 'X' } },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('not "operand"');
-
-    // Metadata value ops (id, aggregate-id, tenant-id, owner-id, space-id)
-    for (const op of [
-      FilterOperator.ID,
-      FilterOperator.AGGREGATE_ID,
-      FilterOperator.TENANT_ID,
-      FilterOperator.OWNER_ID,
-      FilterOperator.SPACE_ID,
-    ]) {
-      expect(
-        validateFilterExpression({ op, value: 'v-1' }, TEST_DESCRIPTOR, lookup),
-      ).toEqual([]);
-      expect(
-        validateFilterExpression({ op }, TEST_DESCRIPTOR, lookup)[0],
-      ).toContain('requires string "value"');
-      expect(
-        validateFilterExpression(
-          { op, field: 'id', value: 'v-1' },
-          TEST_DESCRIPTOR,
-          lookup,
-        )[0],
-      ).toContain('takes no "field"');
-      expect(
-        validateFilterExpression(
-          {
-            op: 'element-match',
-            field: 'state.items',
-            predicate: { op, value: 'v-1' },
-          },
-          TEST_DESCRIPTOR,
-          lookup,
-        )[0],
-      ).toContain('Root filter');
-    }
-
-    // Metadata values ops (ids, aggregate-ids)
-    for (const op of [FilterOperator.IDS, FilterOperator.AGGREGATE_IDS]) {
-      expect(
-        validateFilterExpression(
-          { op, values: ['a', 'b'] },
-          TEST_DESCRIPTOR,
-          lookup,
-        ),
-      ).toEqual([]);
-      expect(
-        validateFilterExpression(
-          { op, value: 'a' },
-          TEST_DESCRIPTOR,
-          lookup,
-        )[0],
-      ).toContain('non-empty string array "values"');
-      expect(
-        validateFilterExpression(
-          { op, field: 'id', values: ['a'] },
-          TEST_DESCRIPTOR,
-          lookup,
-        )[0],
-      ).toContain('takes no "field"');
-      expect(
-        validateFilterExpression(
-          { op, values: [123] },
-          TEST_DESCRIPTOR,
-          lookup,
-        )[0],
-      ).toContain('non-empty string array "values"');
-      expect(
-        validateFilterExpression(
-          {
-            op: 'element-match',
-            field: 'state.items',
-            predicate: { op, values: ['a'] },
-          },
-          TEST_DESCRIPTOR,
-          lookup,
-        )[0],
-      ).toContain('Root filter');
-    }
-
-    // deletion op
-    expect(
-      validateFilterExpression(
-        { op: 'deletion', state: 'active' },
+        { op: 'not', operand: { op: 'eq', field: 'state.status', value: 'A' } },
         TEST_DESCRIPTOR,
         lookup,
       ),
     ).toEqual([]);
     expect(
       validateFilterExpression(
-        { op: 'deletion', state: 'DELETED' },
+        { op: 'not', operand: 'bad' },
         TEST_DESCRIPTOR,
         lookup,
-      )[0],
-    ).toContain('lowercase "state"');
+      ),
+    ).toHaveLength(1);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.AND, operands: 'bad' },
+        TEST_DESCRIPTOR,
+        lookup,
+      ),
+    ).toHaveLength(1);
     expect(
       validateFilterExpression(
         {
-          op: 'element-match',
+          op: FilterOperator.ELEMENT_MATCH,
           field: 'state.items',
-          predicate: { op: 'deletion', state: 'active' },
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('Root filter "deletion"');
-
-    // element-match "filter" typo instead of "predicate"
-    expect(
-      validateFilterExpression(
-        {
-          op: 'element-match',
-          field: 'state.items',
-          filter: { op: 'eq', field: 'sku', value: 'A' },
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('use "predicate", not "filter"');
-
-    // search op
-    expect(
-      validateFilterExpression(
-        {
-          op: 'search',
-          query: 'alice',
-          mode: 'phrase',
-          fields: ['state.name'],
+          predicate: 'bad',
         },
         TEST_DESCRIPTOR,
         lookup,
       ),
-    ).toEqual([]);
+    ).toHaveLength(1);
     expect(
       validateFilterExpression(
-        { op: 'search', value: 'alice' },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('not "value"');
-    expect(
-      validateFilterExpression(
-        { op: 'search', query: '  ' },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('requires a non-blank string "query"');
-    expect(
-      validateFilterExpression(
-        { op: 'search', query: 'alice', mode: 'PHRASE' },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('"mode" must be "terms" or "phrase"');
-    expect(
-      validateFilterExpression(
-        { op: 'search', query: 'alice', fields: [''] },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('array of non-empty field paths');
-    expect(
-      validateFilterExpression(
-        {
-          op: 'element-match',
-          field: 'state.items',
-          predicate: { op: 'search', query: 'sku' },
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('inside "element-match" requires a non-empty "fields"');
-    expect(
-      validateFilterExpression(
-        { op: 'search', query: 'sku', fields: ['sku'] },
-        TEST_DESCRIPTOR,
-        lookup,
-        'state.items',
-        'aggregation-element',
-      )[0],
-    ).toContain('not allowed inside elements[].filter');
-
-    // expression op
-    expect(
-      validateFilterExpression(
-        {
-          op: 'expression',
-          expression: {
-            type: 'date-diff',
-            from: 'state.createdAt',
-            to: 'state.createdAt',
-            unit: 'hour',
-          },
-          comparison: 'gt',
-          value: 2,
-        },
+        { op: FilterOperator.SEARCH, fields: 'not-array' },
         TEST_DESCRIPTOR,
         lookup,
       ),
-    ).toEqual([]);
-    const badExpr = validateFilterExpression(
-      {
-        op: 'expression',
-        expression: 'not-object',
-        operator: 'gt',
-        value: Number.NaN,
-      },
-      TEST_DESCRIPTOR,
-      lookup,
-    );
-    expect(badExpr.join(' ')).toContain('requires { "expression"');
-    expect(badExpr.join(' ')).toContain('not "operator"');
-    expect(badExpr.join(' ')).toContain('finite numeric "value"');
+    ).toHaveLength(1);
     expect(
       validateFilterExpression(
-        {
-          op: 'expression',
-          expression: { type: 'constant', value: 1 },
-          comparison: 'eq',
-          value: 1,
-        },
+        { op: FilterOperator.EQ, field: 'state.taxId', value: 'x' },
         TEST_DESCRIPTOR,
         lookup,
       )[0],
-    ).toContain('must reference at least one field');
+    ).toContain('masked');
     expect(
       validateFilterExpression(
-        {
-          op: 'element-match',
-          field: 'state.items',
-          predicate: {
-            op: 'expression',
-            expression: { type: 'field', field: 'sku' },
-            comparison: 'gt',
-            value: 1,
-          },
-        },
+        { op: FilterOperator.SEARCH, query: 'x', fields: ['state.taxId'] },
         TEST_DESCRIPTOR,
         lookup,
       )[0],
-    ).toContain('cannot be used inside "element-match"');
+    ).toContain('masked');
+    expect(
+      buildFilterValidationFeedback(TEST_DESCRIPTOR).sampleFilterableFields
+        ?.length,
+    ).toBeGreaterThan(0);
 
-    // Scalar equality, comparison, string, list, between, presence, time ops
+    // Sort shape & masked/confidential blocking
     expect(
-      validateFilterExpression(
-        { op: 'eq', field: 'state.status', value: null },
+      validateSortList(
+        [{ field: 'state.taxId', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-      ),
-    ).toEqual([]);
+      ).ok,
+    ).toBe(false);
     expect(
-      validateFilterExpression(
-        { op: 'eq', field: 'state.status', value: { nested: true } },
+      validateSortList(
+        [{ field: 'state.ssn', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-      )[0],
-    ).toContain('requires a "value" (scalar or null)');
-    expect(
-      validateFilterExpression(
-        { op: 'gt', field: 'state.amount', value: null },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('requires a "value" (non-null scalar)');
-    expect(
-      validateFilterExpression(
-        { op: 'contains', field: 'state.name', value: 42 },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('requires a "value" (string)');
-    expect(
-      validateFilterExpression(
-        {
-          op: 'contains',
-          field: 'state.name',
-          value: 'a',
-          ignoreCase: true,
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('not "ignoreCase"');
-    expect(
-      validateFilterExpression(
-        {
-          op: 'contains',
-          field: 'state.name',
-          value: 'a',
-          stringComparison: 'CASE_INSENSITIVE',
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('"stringComparison" must be');
-    expect(
-      validateFilterExpression(
-        { op: 'in', field: 'state.status', values: ['A', null] },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('non-null scalars');
-    expect(
-      validateFilterExpression(
-        { op: 'between', field: 'state.amount', from: 1, to: 10 },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('"lowerBound" and "upperBound"');
-    expect(
-      validateFilterExpression(
-        { op: 'is-null', field: 'state.status', value: true },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('takes no "value"');
-    expect(
-      validateFilterExpression(
-        { op: 'today', field: 'state.createdAt', value: true, timeZone: ' ' },
-        TEST_DESCRIPTOR,
-        lookup,
-      ).join(' '),
-    ).toContain('timeZone');
-    expect(
-      validateFilterExpression(
-        { op: 'before-now', field: 'firstEventTime', offset: '-PT30M' },
-        TEST_DESCRIPTOR,
-        lookup,
-      ),
-    ).toEqual([]);
-    expect(
-      validateFilterExpression(
-        {
-          op: 'before-now',
-          field: 'state.createdAt',
-          value: 123,
-          offset: '30m',
-          timeZone: '',
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      ).join(' '),
-    ).toContain('ISO-8601 duration');
-    expect(
-      validateFilterExpression(
-        { op: 'recent-days', field: 'state.createdAt', value: 7 },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('not "value"');
-    expect(
-      validateFilterExpression(
-        { op: 'between' },
-        { ...TEST_DESCRIPTOR, fields: [] },
-        buildFieldLookup({ ...TEST_DESCRIPTOR, fields: [] }),
-      )[0],
-    ).toContain('state.amount');
-    expect(
-      validateFilterExpression(
-        { op: 'today' },
-        { ...TEST_DESCRIPTOR, fields: [] },
-        buildFieldLookup({ ...TEST_DESCRIPTOR, fields: [] }),
-      )[0],
-    ).toContain('firstEventTime');
+      ).ok,
+    ).toBe(false);
 
-    // validateSortList: order typo, uppercase direction, duplicate field
-    const badSort = validateSortList(
-      [
-        { field: 'state.name', order: 'desc' },
-        { field: 'state.amount', direction: 'DESC' },
-        { field: 'state.name', direction: 'asc' },
-        { field: 'state.name', direction: 'desc' },
-      ],
-      TEST_DESCRIPTOR,
-      lookup,
+    // Projection unknown key & masked/confidential stripping
+    expect(validateProjection({ fields: ['state.name'] }, lookup).ok).toBe(
       false,
     );
-    expect(badSort.ok).toBe(false);
-    if (!badSort.ok) {
-      expect(badSort.issues.join(' ')).toContain('not "order"');
-      expect(badSort.issues.join(' ')).toContain('lowercase "desc"');
-      expect(badSort.issues.join(' ')).toContain('Duplicate sort field');
-    }
-
-    // validateProjection: unknown keys & blank field strings
-    const badProj = validateProjection(
-      { fields: ['state.name'], include: [''], exclude: ['  '] },
-      lookup,
+    expect(validateProjection({ include: ['state.taxId'] }, lookup).ok).toBe(
+      false,
     );
-    expect(badProj.ok).toBe(false);
-    if (!badProj.ok) {
-      expect(badProj.issues.join(' ')).toContain('Unsupported projection');
-      expect(badProj.issues.join(' ')).toContain('projection.include');
-      expect(badProj.issues.join(' ')).toContain('projection.exclude');
-    }
 
-    // buildFilterValidationFeedback with initialScope
-    const fb = buildFilterValidationFeedback(
-      { op: 'gt', field: 'sku', value: 'A' },
-      TEST_DESCRIPTOR,
-      lookup,
-      'state.items',
-    );
-    expect(fb.allowedOperators?.sku).toEqual(['eq', 'in']);
-
-    // Valid element-match search with fields, expression without operator typo, non-filterable field on descriptor with no filterable fields
+    // Aggregation container shape & numeric normalization
     expect(
-      validateFilterExpression(
-        {
-          op: 'element-match',
-          field: 'state.items',
-          predicate: { op: 'search', query: 'sku', fields: ['sku'] },
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      ),
-    ).toEqual([]);
+      validateAggregationInputs('bad', undefined, [
+        { type: 'count', alias: 'c' },
+      ]).ok,
+    ).toBe(false);
     expect(
-      validateFilterExpression(
-        {
-          op: 'expression',
-          expression: { type: 'field', field: 'state.amount' },
-          comparison: 'BAD',
-          value: 1,
-        },
-        TEST_DESCRIPTOR,
-        lookup,
-      )[0],
-    ).toContain('requires lowercase "comparison"');
-    const noFilterableDesc: QueryModelDescriptor = {
-      ...TEST_DESCRIPTOR,
-      fields: [
-        {
-          ...TEST_DESCRIPTOR.fields[0],
-          path: 'state.readonly',
-          filter: { operators: [] },
-        },
-      ],
-    };
+      validateAggregationInputs(
+        [{ path: 'state.items', filter: 'bad' }],
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+      ).ok,
+    ).toBe(false);
     expect(
-      validateFilterExpression(
-        { op: 'eq', field: 'state.readonly', value: 'x' },
-        noFilterableDesc,
-        buildFieldLookup(noFilterableDesc),
-      )[0],
-    ).toContain('does not support filtering');
-  });
-
-  it('validates exhaustive Aggregation wire-format (groupBy, metrics, derived windows, having, sort)', () => {
-    // Non-array elements & groupBy
-    const nonArrays = validateAggregationInputs(
-      { path: 'state.items' },
-      { type: 'terms', field: 'state.status', alias: 's' },
-      [{ type: 'count', alias: 'c' }],
-    );
-    expect(nonArrays.ok).toBe(false);
-    if (!nonArrays.ok) {
-      expect(nonArrays.issues.join(' ')).toContain(
-        '"elements" must be an array',
-      );
-      expect(nonArrays.issues.join(' ')).toContain(
-        '"groupBy" must be an array',
-      );
-    }
-
-    // groupBy typos & invalid enums/options
-    const badGroups = validateAggregationInputs(
-      undefined,
-      [
-        {
-          type: 'date_histogram',
-          field: 'state.createdAt',
-          unit: 'day',
-          alias: 'd1',
-        },
-        { type: 'range', field: 'state.amount', alias: 'r1' },
-        {
-          type: 'date-histogram',
-          field: 'state.createdAt',
-          interval: 'day',
-          unit: 'DAY',
-          timeZone: ' ',
-          dense: 'yes',
-          scope: 'ROOT',
-          alias: 'd2',
-        },
-        {
-          type: 'date-part',
-          field: 'state.createdAt',
-          part: 'day_of_week',
-          timeZone: '',
-          dense: 1,
-          alias: 'p1',
-        },
-        {
-          type: 'terms',
-          field: 'state.status',
-          missingKey: '  ',
-          alias: 't1',
-        },
-      ],
-      [{ type: 'count', alias: 'c' }],
-    );
-    expect(badGroups.ok).toBe(false);
-    if (!badGroups.ok) {
-      const joined = badGroups.issues.join(' ');
-      expect(joined).toContain('lowercase kebab-case "date-histogram"');
-      expect(joined).toContain('type "range" is not supported');
-      expect(joined).toContain('scope "ROOT" must be "element" or "root"');
-      expect(joined).toContain('missingKey must be a non-blank string');
-      expect(joined).toContain('requires "unit"');
-      expect(joined).toContain('requires "part"');
-      expect(joined).toContain('timeZone must be a non-blank string');
-      expect(joined).toContain('dense must be a boolean');
-      expect(badGroups.hints.join(' ')).toContain('not "interval"');
-    }
-
-    // metrics typos (sum as type, distinct_count, top-hits, bad orderBy)
-    const badMetrics = validateAggregationInputs(undefined, undefined, [
-      { type: 'sum', field: 'state.amount', alias: 'total' },
-      { type: 'avg' },
-      {
-        type: 'distinct_count',
-        expression: { type: 'field', field: 'state.id' },
-        alias: 'dc',
-      },
-      { type: 'top-hits', field: 'state.name', alias: 'th' },
-      { type: 'custom_unknown', alias: 'cu' },
-      { type: 'first', field: 'state.name', orderBy: '  ', alias: 'f1' },
-    ]);
-    expect(badMetrics.ok).toBe(false);
-    if (!badMetrics.ok) {
-      const joined = badMetrics.issues.join(' ');
-      expect(joined).toContain('is a numeric function, not a metric type');
-      expect(joined).toContain('lowercase kebab-case "distinct-count"');
-      expect(joined).toContain('use "first", "last", or "any"');
-      expect(joined).toContain('type "custom_unknown" is not supported');
-      expect(joined).toContain('orderBy must be a non-empty string');
-    }
-
-    // derived windows: running, previous, total, rank
-    const badWindows = validateAggregationInputs(
-      undefined,
-      [
-        {
-          type: 'date-histogram',
-          field: 'state.createdAt',
-          unit: 'day',
-          alias: 'day',
-        },
-      ],
-      [
-        { type: 'count', alias: 'cnt' },
-        {
-          type: 'derived',
-          alias: 'w1',
-          expression: {
-            type: 'running',
-            metric: 'cnt',
-            within: [123],
-            order: { field: 'day', direction: 'UP' },
-            frame: 0,
-            function: 'min',
-          },
-        },
-        {
-          type: 'derived',
-          alias: 'w2',
-          expression: {
-            type: 'previous',
-            metric: 'cnt',
-            along: '',
-            shift: -1,
-            period: 'decade',
-          },
-        },
-        {
-          type: 'derived',
-          alias: 'w3',
-          expression: { type: 'rank', metric: 'cnt', direction: 'UP' },
-        },
-      ],
-    );
-    expect(badWindows.ok).toBe(false);
-    if (!badWindows.ok) {
-      const joined = badWindows.issues.join(' ');
-      expect(joined).toContain('.within must be an array');
-      expect(joined).toContain('requires "order"');
-      expect(joined).toContain('.frame must be a positive integer');
-      expect(joined).toContain('.function must be "sum" or "avg"');
-      expect(joined).toContain('requires a non-empty string "along"');
-      expect(joined).toContain('.shift must be a positive integer');
-      expect(joined).toContain('.period must be one of');
-      expect(joined).toContain('.direction must be "asc" or "desc"');
-    }
-
-    // having validation: without groupBy, typos, bounds, alias checks
-    const havingNoGroup = validateAggregationInputs(
-      undefined,
-      undefined,
-      [{ type: 'count', alias: 'cnt' }],
-      { type: 'condition', metric: 'cnt', operator: 'gt', value: 1 },
-    );
-    expect(havingNoGroup.ok).toBe(false);
-    if (!havingNoGroup.ok) {
-      expect(havingNoGroup.issues[0]).toContain(
-        'requires at least one entry in "groupBy"',
-      );
-    }
-
-    const badHaving = validateAggregationInputs(
-      undefined,
-      [{ type: 'terms', field: 'state.status', alias: 'status' }],
-      [
-        { type: 'count', alias: 'cnt' },
-        { type: 'any', field: 'state.name', alias: 'sampleName' },
-      ],
-      {
-        type: 'and',
-        operands: [
-          { type: 'condition', field: 'cnt', op: 'gt', value: Number.NaN },
-          { type: 'condition', metric: 'status', operator: 'gt', value: '10' },
-          { type: 'condition', metric: 'missing', operator: 'gt', value: 1 },
-          { type: 'condition', metric: 'sampleName', operator: 'eq', value: 1 },
-          { type: 'between', metric: 'cnt', lowerBound: 1, upperBound: 10 },
-          { type: 'between', metric: 'cnt', lower: 50, upper: 10 },
-          { type: 'in', metric: 'cnt', value: [1, 2] },
-          { type: 'is-null', metric: 'cnt', negated: 'true' },
-          { type: 'or', children: [] },
-        ],
-      },
-    );
-    expect(badHaving.ok).toBe(false);
-    if (!badHaving.ok) {
-      const joined = badHaving.issues.join(' ');
-      expect(joined).toContain('use "metric", not "field" or "alias"');
-      expect(joined).toContain('use "operator", not "op"');
-      expect(joined).toContain('requires a finite numeric "value"');
-      expect(joined).toContain('references a groupBy alias');
-      expect(joined).toContain('must reference a declared metric alias');
-      expect(joined).toContain('cannot reference an "any", "first", or "last"');
-      expect(joined).toContain('not "lowerBound"/"upperBound"');
-      expect(joined).toContain('must not exceed "upper"');
-      expect(joined).toContain('use "values" array, not "value"');
-      expect(joined).toContain('"negated" must be a boolean');
-      expect(joined).toContain('use "operands", not "children"');
-    }
-
-    // Valid having with exact-text numeric string passes, plus valid derived windows
-    const validHaving = validateAggregationInputs(
-      [{ path: 'state.items', filter: 'non-object-filter' }],
-      [
-        {
-          type: 'date-histogram',
-          field: 'state.createdAt',
-          unit: 'day',
-          alias: 'day',
-          scope: 'root',
-        },
-      ],
-      [
-        { type: 'count', alias: 'cnt' },
-        {
-          type: 'derived',
-          alias: 'runSum',
-          expression: {
-            type: 'running',
-            metric: 'cnt',
-            within: ['day'],
-            order: { field: 'cnt', direction: 'desc' },
-            frame: 7,
-            function: 'sum',
-          },
-        },
-        {
-          type: 'derived',
-          alias: 'prevCnt',
-          expression: {
-            type: 'previous',
-            metric: 'cnt',
-            along: 'day',
-            shift: 1,
-            period: 'week',
-          },
-        },
-        {
-          type: 'derived',
-          alias: 'rk',
-          expression: {
-            type: 'rank',
-            metric: 'cnt',
-            within: ['day'],
-            direction: 'asc',
-          },
-        },
-      ],
-      {
-        type: 'and',
-        operands: [
-          { type: 'condition', metric: 'cnt', operator: 'gte', value: '100' },
-          { type: 'between', metric: 'cnt', lower: 1, upper: 500 },
-          { type: 'in', metric: 'cnt', values: [10, '20'] },
-          { type: 'is-null', metric: 'cnt' },
-          { type: 'is-null', metric: 'cnt', negated: true },
-        ],
-      },
-    );
-    expect(validHaving.ok).toBe(true);
-
-    // sort[] typos (alias, order, uppercase, duplicate, non-object, without groupBy)
-    const badSortAgg = validateAggregationInputs(
-      undefined,
-      undefined,
-      [{ type: 'count', alias: 'cnt' }],
-      undefined,
-      [
-        null,
-        { alias: 'cnt', direction: 'desc' },
-        { field: 'cnt', order: 'desc' },
-        { field: 'cnt', direction: 'DESC' },
-        { field: 'cnt', direction: 'desc' },
-        { field: 'cnt', direction: 'asc' },
-      ],
-    );
-    expect(badSortAgg.ok).toBe(false);
-    if (!badSortAgg.ok) {
-      const joined = badSortAgg.issues.join(' ');
-      expect(joined).toContain(
-        '"sort" requires at least one entry in "groupBy"',
-      );
-      expect(joined).toContain('uses "field" (not "alias")');
-      expect(joined).toContain(
-        'uses "direction" ("asc" | "desc"), not "order"',
-      );
-      expect(joined).toContain('must be lowercase "desc"');
-      expect(joined).toContain('is duplicated');
-    }
+      validateAggregationInputs(undefined, 'bad', [
+        { type: 'count', alias: 'c' },
+      ]).ok,
+    ).toBe(false);
+    expect(validateAggregationInputs(undefined, undefined, []).ok).toBe(false);
+    expect(
+      validateAggregationInputs(
+        undefined,
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+        'bad-having',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAggregationInputs(
+        undefined,
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+        undefined,
+        'bad-sort',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAggregationInputs(
+        undefined,
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+        undefined,
+        [{ field: '' }],
+      ).ok,
+    ).toBe(false);
   });
 
   it('enriches all high-frequency backend QueryErrorCodes, wow.* problem codes, and HTTP statuses', () => {
@@ -1153,7 +496,7 @@ describe('wow-client tools self-audit hardening', () => {
         elements: [
           {
             path: 'state.items',
-            filter: { op: 'gt', field: 'sku', value: 'A' },
+            filter: { op: 'eq', field: 'secretCost', value: 10 },
           },
         ],
         metrics: [{ type: 'count', alias: 'c' }],
@@ -1162,9 +505,7 @@ describe('wow-client tools self-audit hardening', () => {
     )) as Record<string, unknown>;
     expect(badElemFilter.ok).toBe(false);
     expect(badElemFilter.message).toContain('elements[0].filter');
-    expect(
-      (badElemFilter.details as Record<string, unknown>).allowedOperators,
-    ).toBeDefined();
+    expect((badElemFilter.hints as string[])?.length).toBeGreaterThan(0);
 
     // wow_command_execute: waitStage typo & invalid aggregateId
     const waitStageErr = (await command.execute(

@@ -11,666 +11,64 @@
  * limitations under the License.
  */
 
-import { LifecycleCommands } from '@ahoo-wang/wow-client';
-import { DatasetClient } from '@ahoo-wang/wow-client';
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
-import type {
-  ToolJsonObject,
-  ToolJsonValue,
-  WowCatalogModelKind,
-  WowToolErrorCode,
-} from '../core/contract.js';
 import {
-  httpStatusOf,
-  isNotFoundProblem,
-  problemOf,
-  violationsMessage,
-} from '@ahoo-wang/wow-client';
-import type { WowClientOptions } from '@ahoo-wang/wow-client';
-import { fetchManifest } from '@ahoo-wang/wow-client';
-import type {
-  AggregateManifest,
-  CommandManifest,
-  ContextManifest,
-  Manifest,
-  ServiceRouteManifest,
-} from '@ahoo-wang/wow-client';
-import {
-  isCommandFailedError,
-  isCommandRejectedError,
-  isWowProblemError,
-  requestIdOf,
-} from '@ahoo-wang/wow-client';
-import {
+  DatasetClient,
+  type DatasetEntry,
   EventQueryClient,
+  fetchManifest,
+  httpStatusOf,
+  type Manifest,
   type QueryModelClient,
   SnapshotQueryClient,
+  type WowClientOptions,
 } from '@ahoo-wang/wow-client';
-import type { DatasetEntry } from '@ahoo-wang/wow-client';
-import { toToolJsonValue } from '../core/budget.js';
-import { findForbiddenOverrideKeys } from './redact.js';
-import type {
-  WowCatalogAccessSubject,
-  WowCatalogDegradedItem,
-  WowCommandPolicy,
-  WowModelTarget,
-  WowRoutePolicy,
-  WowServiceEndpoint,
-  WowToolErrorOutput,
-} from './types.js';
-import { ownValue, setOwnKey } from '../core/ownKeys.js';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import type { WowCatalogModelKind } from '../core/contract.js';
+import {
+  buildMissingModelError,
+  type DatasetListCacheEntry,
+  type DescriptorCacheEntry,
+  type FindCommandResult,
+  formatClientError,
+  LASTING_LOOKUP_REFUSALS,
+  type ListedModel,
+  normalizeModelName,
+  type ResolvedManifestRoute,
+  toolError,
+  type UncheckedLookup,
+} from './registryErrors.js';
+import {
+  descriptorKey,
+  findManifestCommand,
+  findManifestRoute,
+  listedAggregate,
+} from './registryPolicies.js';
+import type { WowServiceEndpoint, WowToolErrorOutput } from './types.js';
 
-const LIFECYCLE_COMMAND_SET: ReadonlySet<string> = new Set(
-  Object.values(LifecycleCommands),
-);
-
-/** Deterministic command safety classification derived from the Manifest. */
-export type CommandSafetyClass = 'create' | 'mutate' | 'destructive' | 'system';
-
-/** Resolved command entry from a full Manifest. */
-export interface ResolvedManifestCommand {
-  readonly service: string;
-  readonly context: ContextManifest;
-  readonly aggregate?: AggregateManifest;
-  readonly command: CommandManifest;
-  readonly fullName: string;
-  readonly safetyClass: CommandSafetyClass;
-  readonly destructive: boolean;
-}
-
-/** Result of looking up a command in a Manifest. */
-export type FindCommandResult =
-  | { readonly status: 'found'; readonly match: ResolvedManifestCommand }
-  | { readonly status: 'not_found' }
-  | {
-      readonly status: 'ambiguous';
-      readonly candidates: readonly string[];
-      readonly matches: readonly ResolvedManifestCommand[];
-    };
-
-/** Resolved custom service route entry from a full Manifest. */
-export interface ResolvedManifestRoute {
-  readonly service: string;
-  readonly context: ContextManifest;
-  readonly route: ServiceRouteManifest;
-  readonly key: string;
-}
-
-/**
- * A query model as the service lists it: its context and name as its
- * Manifest or dataset list spells them and, for a dataset, its entry there.
- * Only a model the service lists, or one named while nothing can be checked
- * (no Manifest injected and its fetch turned off), becomes one.
- */
-export interface ListedModel {
-  readonly kind: WowCatalogModelKind;
-  readonly context: string;
-  readonly name: string;
-  /** The dataset's entry in the service's dataset list. */
-  readonly entry?: DatasetEntry;
-  /** Why the names were not held to a list: its read failed. */
-  readonly unchecked?: UncheckedLookup;
-}
-
-/** A Manifest or dataset list read that failed, so a model's names went unchecked. */
-export interface UncheckedLookup {
-  readonly source: 'manifest' | 'dataset list';
-  /** The failed read's tool error code. */
-  readonly code: string;
-  /** Its HTTP status, when it has one. */
-  readonly status?: number;
-}
-
-/**
- * The statuses of a Manifest or dataset list read that say the list is not
- * there or not for this caller, which a later read would answer alike.
- */
-const LASTING_LOOKUP_REFUSALS: ReadonlySet<number> = new Set([
-  401, 403, 404, 501,
-]);
-
-/** `answer` with the warning of a model whose names went unchecked, if they did. */
-export function withUncheckedWarning(
-  answer: ToolJsonObject,
-  model: Pick<ListedModel, 'unchecked'>,
-): ToolJsonObject {
-  if (model.unchecked === undefined) return answer;
-  const warnings = Array.isArray(answer.warnings) ? answer.warnings : [];
-  return {
-    ...answer,
-    warnings: [...warnings, uncheckedWarning(model.unchecked)],
-  };
-}
-
-/** The warning a read whose model's names went unchecked carries. */
-function uncheckedWarning(unchecked: UncheckedLookup): string {
-  const answer =
-    unchecked.status === undefined
-      ? unchecked.code
-      : `${unchecked.code} (HTTP ${unchecked.status})`;
-  return `The model's names were not checked against the service's ${unchecked.source}: reading it failed with ${answer}. They were sent as given, and the service decided.`;
-}
-
-interface DescriptorCacheEntry {
-  readonly version?: string;
-  readonly descriptor: QueryModelDescriptor;
-}
-
-interface DatasetListCacheEntry {
-  readonly version?: string;
-  readonly datasets: readonly DatasetEntry[];
-}
-
-/** Builds a structured {@link WowToolErrorOutput} object. */
-export function toolError(
-  code: WowToolErrorCode,
-  message: string,
-  extra?: Partial<Omit<WowToolErrorOutput, 'ok' | 'code' | 'message'>>,
-): WowToolErrorOutput {
-  return {
-    ok: false,
-    code,
-    message,
-    ...(extra?.details === undefined ? {} : { details: extra.details }),
-    ...(extra?.hints === undefined ? {} : { hints: extra.hints }),
-    ...(extra?.requestId === undefined ? {} : { requestId: extra.requestId }),
-    ...(extra?.retry === undefined ? {} : { retry: extra.retry }),
-    ...(extra?.retryAfterMs === undefined
-      ? {}
-      : { retryAfterMs: extra.retryAfterMs }),
-  };
-}
-
-/**
- * Checks raw tool arguments for forbidden override keys and returns a
- * structured error when any are present.
- */
-export function rejectForbiddenArgs(
-  args: Record<string, unknown>,
-): WowToolErrorOutput | undefined {
-  const forbidden = findForbiddenOverrideKeys(args);
-  if (forbidden.length === 0) return undefined;
-  return toolError(
-    'forbidden_argument',
-    `Forbidden override parameter(s): ${forbidden.join(', ')}. Caller headers, tenant, scope, and space cannot be overridden by tool arguments.`,
-    {
-      details: { forbiddenKeys: forbidden },
-      hints: [
-        'Remove forbidden override keys (headers, targetTenant, targetScope, space); caller identity and routing scope are injected by the host.',
-      ],
-    },
-  );
-}
-
-function errorCodeForHttpStatus(
-  error: unknown,
-  status: number | undefined,
-): WowToolErrorCode {
-  if (isNotFoundProblem(error)) return 'not_found';
-  if (status === 403) return 'forbidden';
-  if (status === 409) return 'conflict';
-  if (status === 400) return 'validation_failed';
-  return 'failed';
-}
-
-class LocalModelNotFoundError extends Error {
-  readonly status = 404;
-  readonly hints?: readonly string[];
-  readonly details?: ToolJsonValue;
-
-  constructor(
-    message: string,
-    options?: {
-      readonly hints?: readonly string[];
-      readonly details?: ToolJsonValue;
-    },
-  ) {
-    super(message);
-    this.name = 'LocalModelNotFoundError';
-    this.hints = options?.hints;
-    this.details = options?.details;
-  }
-}
-
-/**
- * Strips a redundant `${context}.` prefix from a model or dataset name (for
- * example `context: 'crm', name: 'crm.sales_pipeline_funnel'` ->
- * `'sales_pipeline_funnel'`) while keeping unprefixed and cross-context names
- * unchanged.
- */
-export function normalizeModelName(context: string, name: string): string {
-  const trimmedContext = context.trim();
-  const trimmedName = name.trim();
-  const prefix = `${trimmedContext}.`;
-  if (
-    trimmedContext !== '' &&
-    trimmedName.startsWith(prefix) &&
-    trimmedName.length > prefix.length
-  ) {
-    return trimmedName.slice(prefix.length);
-  }
-  return trimmedName;
-}
-
-function singularizeToken(value: string): string {
-  if (value.length > 4 && value.endsWith('ies')) {
-    return `${value.slice(0, -3)}y`;
-  }
-  if (value.length > 4 && /(?:ses|xes|zes|ches|shes)$/.test(value)) {
-    return value.slice(0, -2);
-  }
-  if (value.length > 3 && value.endsWith('s') && !value.endsWith('ss')) {
-    return value.slice(0, -1);
-  }
-  return value;
-}
-
-function canonicalToken(value: string): string {
-  return singularizeToken(value.toLowerCase().replace(/[-_\s]+/g, ''));
-}
-
-function editDistance(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
-  for (let i = 1; i <= m; i += 1) {
-    const curr = new Array<number>(n + 1);
-    curr[0] = i;
-    for (let j = 1; j <= n; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-    }
-    prev = curr;
-  }
-  return prev[n];
-}
-
-interface ModelCandidate {
-  readonly context: string;
-  readonly name: string;
-}
-
-function buildMissingModelError(
-  serviceName: string,
-  kind: WowCatalogModelKind,
-  context: string,
-  name: string,
-  candidates: readonly ModelCandidate[],
-): LocalModelNotFoundError {
-  const needle = canonicalToken(name);
-  const scored: {
-    readonly candidate: ModelCandidate;
-    readonly score: number;
-  }[] = [];
-  for (const candidate of candidates) {
-    const token = canonicalToken(candidate.name);
-    const sameContext = candidate.context === context;
-    let score: number | undefined;
-    if (token === needle) {
-      score = sameContext ? 0 : 1;
-    } else if (
-      needle.length >= 2 &&
-      (token.includes(needle) || needle.includes(token))
-    ) {
-      score = sameContext ? 2 : 3;
-    } else {
-      const dist = editDistance(needle, token);
-      if (dist <= 3) {
-        score = (sameContext ? 2 : 4) + dist;
-      }
-    }
-    if (score !== undefined) {
-      scored.push({ candidate, score });
-    }
-  }
-  scored.sort(
-    (left, right) =>
-      left.score - right.score ||
-      left.candidate.context.localeCompare(right.candidate.context) ||
-      left.candidate.name.localeCompare(right.candidate.name),
-  );
-  const top = scored.slice(0, 3).map(entry => entry.candidate);
-  const formatSuggestion = (entry: ModelCandidate): string =>
-    entry.context === context
-      ? `"${entry.name}"`
-      : `"${entry.context}.${entry.name}"`;
-
-  const hints: string[] = [];
-  let message = `Model "${context}.${name}" (${kind}) was not found in service "${serviceName}".`;
-  if (top.length > 0) {
-    const suggestionText = top.map(formatSuggestion).join(', ');
-    message = `${message} Did you mean ${suggestionText}?`;
-    hints.push(`Did you mean ${suggestionText}?`);
-  }
-  const inContext = candidates.filter(entry => entry.context === context);
-  const listed = (inContext.length > 0 ? inContext : candidates).slice(0, 10);
-  if (listed.length > 0) {
-    const label = kind === 'dataset' ? 'datasets' : 'aggregates';
-    const scopeLabel =
-      inContext.length > 0
-        ? `in context "${context}"`
-        : `in service "${serviceName}"`;
-    hints.push(
-      `Available ${label} ${scopeLabel}: ${listed
-        .map(entry =>
-          inContext.length > 0 ? entry.name : `${entry.context}.${entry.name}`,
-        )
-        .join(', ')}.`,
-    );
-  }
-  return new LocalModelNotFoundError(message, {
-    ...(hints.length > 0 ? { hints } : {}),
-    details: toToolJsonValue({
-      availableTargets: listed.map(entry => ({
-        kind,
-        context: entry.context,
-        name: entry.name,
-      })),
-    }),
-  });
-}
-
-/**
- * Whether an error represents a degradable gateway/service access denial or
- * missing endpoint (`HTTP 403`, `HTTP 404`, or a Wow not-found problem).
- */
-export function isDegradableCatalogError(error: unknown): boolean {
-  if (error instanceof LocalModelNotFoundError) return true;
-  const status = httpStatusOf(error);
-  return status === 403 || status === 404 || isNotFoundProblem(error);
-}
-
-/**
- * Builds a structured {@link WowCatalogDegradedItem} from a failed catalog
- * discovery request.
- */
-export function buildDegradedItem(
-  service: string,
-  source: WowCatalogDegradedItem['source'],
-  error: unknown,
-  target?: string,
-): WowCatalogDegradedItem {
-  const status =
-    error instanceof LocalModelNotFoundError
-      ? error.status
-      : httpStatusOf(error);
-  const formatted = formatClientError(error);
-  const reason: WowCatalogDegradedItem['reason'] =
-    status === 403
-      ? 'forbidden'
-      : status === 404 || isNotFoundProblem(error)
-        ? 'not_found'
-        : 'error';
-  return {
-    service,
-    source,
-    reason,
-    ...(status === undefined ? {} : { status }),
-    ...(target === undefined ? {} : { target }),
-    message: formatted.message,
-  };
-}
-
-/**
- * Evaluates an optional host `canAccess` predicate against a catalog/protocol
- * subject, returning `true` when no predicate is configured.
- */
-export function isAccessAllowed(
-  canAccess: ((subject: WowCatalogAccessSubject) => boolean) | undefined,
-  subject: WowCatalogAccessSubject,
-): boolean {
-  return canAccess === undefined ? true : canAccess(subject);
-}
-
-/**
- * Builds a canonical {@link WowCatalogAccessSubject} for a snapshot, events,
- * or dataset query model target.
- */
-export function modelAccessSubject(
-  service: string,
-  target: WowModelTarget,
-): WowCatalogAccessSubject {
-  const normalizedName = normalizeModelName(target.context, target.name);
-  if (target.kind === 'dataset') {
-    return {
-      kind: 'dataset',
-      service,
-      context: target.context,
-      name: normalizedName,
-      id: `${target.context}.${normalizedName}`,
-    };
-  }
-  return {
-    kind: 'aggregate',
-    service,
-    context: target.context,
-    aggregate: normalizedName,
-    name: normalizedName,
-    id: `${target.context}.${normalizedName}`,
-  };
-}
-
-/** Converts a thrown client/network/problem error into a structured tool error. */
-export function formatClientError(
-  error: unknown,
-  signal?: AbortSignal,
-): WowToolErrorOutput {
-  if (signal?.aborted) {
-    return toolError('aborted', 'The operation was cancelled.');
-  }
-  if (error instanceof LocalModelNotFoundError) {
-    return toolError('not_found', error.message, {
-      hints: error.hints,
-      details: error.details,
-    });
-  }
-  if (isCommandRejectedError(error)) {
-    const violationText = violationsMessage(error);
-    return toolError(
-      'rejected',
-      violationText ?? error.error.message ?? error.message,
-      {
-        requestId: error.requestId,
-        details: toToolJsonValue({
-          errorCode: error.code,
-          violations: error.violations,
-        }),
-      },
-    );
-  }
-  if (isCommandFailedError(error)) {
-    const violationText = violationsMessage(error);
-    return toolError(
-      'failed',
-      violationText ?? error.error?.message ?? error.message,
-      {
-        requestId: error.requestId,
-        details: toToolJsonValue({
-          errorCode: error.code,
-          violations: error.violations,
-        }),
-      },
-    );
-  }
-  if (isWowProblemError(error)) {
-    const status = error.status;
-    const code = errorCodeForHttpStatus(error, status);
-    const violationText = violationsMessage(error);
-    return toolError(
-      code,
-      violationText ?? error.problem.detail ?? error.message,
-      {
-        requestId: error.requestId,
-        retry: error.retry,
-        retryAfterMs: error.retryAfterMs,
-        details: toToolJsonValue({
-          status,
-          problemCode: error.code,
-          violations: error.violations,
-        }),
-      },
-    );
-  }
-  const problem = problemOf(error);
-  if (problem !== undefined) {
-    const status = httpStatusOf(error) ?? problem.status;
-    return toolError(
-      errorCodeForHttpStatus(error, status),
-      violationsMessage(error) ?? problem.detail ?? problem.title,
-      {
-        requestId: requestIdOf(error),
-        details: toToolJsonValue({
-          status,
-          problemCode: problem.code,
-          violations: problem.violations ?? [],
-        }),
-      },
-    );
-  }
-  const status = httpStatusOf(error);
-  return toolError(
-    errorCodeForHttpStatus(error, status),
-    error instanceof Error ? error.message : String(error),
-    {
-      requestId: requestIdOf(error),
-      ...(status === undefined ? {} : { details: toToolJsonValue({ status }) }),
-    },
-  );
-}
-
-/** Classifies a Manifest command's safety level and whether it is destructive. */
-export function classifyCommand(
-  fullName: string,
-  command: CommandManifest,
-): { readonly safetyClass: CommandSafetyClass; readonly destructive: boolean } {
-  const isLifecycle = LIFECYCLE_COMMAND_SET.has(fullName);
-  const hasDelete = command.routes.some(route => route.method === 'DELETE');
-  if (command.system === true) {
-    return { safetyClass: 'system', destructive: true };
-  }
-  if (isLifecycle || hasDelete) {
-    return { safetyClass: 'destructive', destructive: true };
-  }
-  if (command.creation === 'required') {
-    return { safetyClass: 'create', destructive: false };
-  }
-  return { safetyClass: 'mutate', destructive: false };
-}
-
-/** Whether a command is permitted by `commandPolicy`. */
-export function isCommandAllowed(
-  fullName: string,
-  command: CommandManifest,
-  policy: WowCommandPolicy | undefined,
-): boolean {
-  if (!policy?.enabled || command.internal === true) return false;
-  if (!policy.allowedCommands.includes(fullName)) return false;
-  const { destructive } = classifyCommand(fullName, command);
-  return !destructive || policy.allowDestructive === true;
-}
-
-/** Whether a service route is permitted by `routePolicy`. */
-export function isRouteAllowed(
-  contextName: string,
-  route: ServiceRouteManifest,
-  policy: WowRoutePolicy | undefined,
-): boolean {
-  if (!policy?.enabled) return false;
-  const key = `${contextName}:${route.name}`;
-  if (!policy.allowedRoutes.includes(key)) return false;
-  return route.route.method === 'GET' || policy.allowWriteMethods === true;
-}
-
-/**
- * Recursively resolves `#/$defs/<key>` references inside a Manifest JSON Schema
- * with cycle protection and depth cap.
- */
-export function resolveManifestSchema(
-  schemaOrRef: unknown,
-  defs: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  seen: ReadonlySet<string> = new Set(),
-  depth = 0,
-): ToolJsonValue {
-  if (depth > 8 || schemaOrRef === null || schemaOrRef === undefined) {
-    return null;
-  }
-  if (typeof schemaOrRef === 'string') {
-    return resolveRefString(schemaOrRef, defs, seen, depth);
-  }
-  if (Array.isArray(schemaOrRef)) {
-    return schemaOrRef.map(item =>
-      resolveManifestSchema(item, defs, seen, depth + 1),
-    );
-  }
-  if (typeof schemaOrRef === 'object') {
-    const obj = schemaOrRef as Record<string, unknown>;
-    if (typeof obj.$ref === 'string') {
-      const resolved = resolveRefString(obj.$ref, defs, seen, depth);
-      if (
-        resolved !== null &&
-        typeof resolved === 'object' &&
-        !Array.isArray(resolved)
-      ) {
-        const rest: Record<string, ToolJsonValue> = {
-          ...(resolved as ToolJsonObject),
-        };
-        for (const [k, v] of Object.entries(obj)) {
-          if (k === '$ref') continue;
-          setOwnKey(rest, k, resolveManifestSchema(v, defs, seen, depth + 1));
-        }
-        return rest;
-      }
-      return resolved;
-    }
-    const out: Record<string, ToolJsonValue> = {};
-    for (const [key, val] of Object.entries(obj)) {
-      if (val === undefined) continue;
-      setOwnKey(out, key, resolveManifestSchema(val, defs, seen, depth + 1));
-    }
-    return out;
-  }
-  return toToolJsonValue(schemaOrRef);
-}
-
-function resolveRefString(
-  ref: string,
-  defs: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  seen: ReadonlySet<string>,
-  depth: number,
-): ToolJsonValue {
-  const prefix = '#/$defs/';
-  if (!ref.startsWith(prefix)) return ref;
-  const key = ref.slice(prefix.length);
-  if (seen.has(key)) return { $ref: ref };
-  const target = ownValue(defs, key);
-  if (!target) return { $ref: ref };
-  const nextSeen = new Set(seen);
-  nextSeen.add(key);
-  return resolveManifestSchema(target, defs, nextSeen, depth + 1);
-}
-
-/** The aggregate `context` / `name` as `manifest` lists it, if it does. */
-function listedAggregate(
-  manifest: Manifest,
-  context: string,
-  name: string,
-): { readonly context: string; readonly name: string } | undefined {
-  const ctx = manifest.contexts.find(item => item.name === context);
-  const agg = ctx?.aggregates.find(item => item.name === name);
-  return ctx === undefined || agg === undefined
-    ? undefined
-    : { context: ctx.name, name: agg.name };
-}
-
-/** The key of a model's cached descriptor, one per model whatever its names hold. */
-function descriptorKey(
-  serviceName: string,
-  kind: WowCatalogModelKind,
-  context: string,
-  name: string,
-): string {
-  return JSON.stringify([serviceName, kind, context, name]);
-}
+export {
+  buildDegradedItem,
+  formatClientError,
+  isDegradableCatalogError,
+  normalizeModelName,
+  rejectForbiddenArgs,
+  toolError,
+  withUncheckedWarning,
+  type CommandSafetyClass,
+  type FindCommandResult,
+  type ListedModel,
+  type ResolvedManifestCommand,
+  type ResolvedManifestRoute,
+  type UncheckedLookup,
+} from './registryErrors.js';
+export {
+  classifyCommand,
+  isAccessAllowed,
+  isCommandAllowed,
+  isRouteAllowed,
+  modelAccessSubject,
+  resolveManifestSchema,
+  summarizeDescriptor,
+} from './registryPolicies.js';
 
 /**
  * Shared endpoint resolver and cache layer for full Manifests, dataset lists,
@@ -1140,8 +538,7 @@ export class ServiceRegistry {
 
   /**
    * Finds a command in a Manifest by full name, alias, or short name, detecting
-   * multi-aggregate ambiguity (for example lifecycle commands shared by several
-   * aggregates) unless disambiguated by `targetAggregate`.
+   * multi-aggregate ambiguity unless disambiguated by `targetAggregate`.
    */
   findCommand(
     serviceName: string,
@@ -1149,66 +546,12 @@ export class ServiceRegistry {
     commandName: string,
     targetAggregate?: { readonly context: string; readonly name: string },
   ): FindCommandResult {
-    const matches: ResolvedManifestCommand[] = [];
-    for (const context of manifest.contexts) {
-      for (const aggregate of context.aggregates) {
-        if (
-          targetAggregate !== undefined &&
-          (context.name !== targetAggregate.context ||
-            aggregate.name !== targetAggregate.name)
-        ) {
-          continue;
-        }
-        for (const cmd of aggregate.commands) {
-          const fullName = cmd.system
-            ? cmd.name
-            : `${context.name}.${aggregate.name}.${cmd.name}`;
-          if (
-            fullName === commandName ||
-            cmd.aliases.includes(commandName) ||
-            cmd.name === commandName
-          ) {
-            const { safetyClass, destructive } = classifyCommand(fullName, cmd);
-            matches.push({
-              service: serviceName,
-              context,
-              aggregate,
-              command: cmd,
-              fullName,
-              safetyClass,
-              destructive,
-            });
-          }
-        }
-      }
-      if (targetAggregate === undefined) {
-        for (const cmd of context.commands ?? []) {
-          const fullName = cmd.name;
-          if (fullName === commandName || cmd.aliases.includes(commandName)) {
-            const { safetyClass, destructive } = classifyCommand(fullName, cmd);
-            matches.push({
-              service: serviceName,
-              context,
-              command: cmd,
-              fullName,
-              safetyClass,
-              destructive,
-            });
-          }
-        }
-      }
-    }
-    if (matches.length === 0) return { status: 'not_found' };
-    if (matches.length === 1) return { status: 'found', match: matches[0] };
-    return {
-      status: 'ambiguous',
-      candidates: matches.map(m =>
-        m.aggregate
-          ? `${m.context.name}.${m.aggregate.name} (${m.fullName})`
-          : `${m.context.name} (${m.fullName})`,
-      ),
-      matches,
-    };
+    return findManifestCommand(
+      serviceName,
+      manifest,
+      commandName,
+      targetAggregate,
+    );
   }
 
   /** Finds a custom service route in a Manifest by context and route name. */
@@ -1218,34 +561,6 @@ export class ServiceRegistry {
     contextName: string,
     routeName: string,
   ): ResolvedManifestRoute | undefined {
-    const context = manifest.contexts.find(item => item.name === contextName);
-    const route = context?.routes?.find(item => item.name === routeName);
-    if (!context || !route) return undefined;
-    return {
-      service: serviceName,
-      context,
-      route,
-      key: `${context.name}:${route.name}`,
-    };
+    return findManifestRoute(serviceName, manifest, contextName, routeName);
   }
-}
-
-/** Formats a resolved descriptor into a concise JSON object for tools. */
-export function summarizeDescriptor(
-  descriptor: QueryModelDescriptor,
-): ToolJsonObject {
-  return toToolJsonValue({
-    model: descriptor.model,
-    version: descriptor.version,
-    timeZone: descriptor.timeZone,
-    record: descriptor.record,
-    limits: descriptor.limits,
-    analysis: descriptor.analysis,
-    elements: descriptor.elements,
-    constraints: descriptor.constraints,
-    ...(descriptor.metrics === undefined
-      ? {}
-      : { metrics: descriptor.metrics }),
-    ...(descriptor.access === undefined ? {} : { access: descriptor.access }),
-  }) as ToolJsonObject;
 }

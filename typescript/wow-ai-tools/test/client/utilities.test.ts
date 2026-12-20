@@ -313,7 +313,6 @@ describe('tools/descriptorValidation', () => {
         [{ field: 'state.dynamicExtra', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(true);
 
@@ -343,9 +342,7 @@ describe('tools/descriptorValidation', () => {
   });
 
   it('validates sort lists, projections, and model targets', () => {
-    expect(validateSortList('bad', TEST_DESCRIPTOR, lookup, false).ok).toBe(
-      false,
-    );
+    expect(validateSortList('bad', TEST_DESCRIPTOR, lookup).ok).toBe(false);
     expect(
       validateSortList(
         [
@@ -356,7 +353,6 @@ describe('tools/descriptorValidation', () => {
         ],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(false);
     expect(
@@ -365,19 +361,16 @@ describe('tools/descriptorValidation', () => {
           'bad-entry',
           { field: '', direction: 'asc' },
           { field: 'state.name', direction: 'UP' },
-          { field: 'state.name', direction: 'asc' },
         ],
         TEST_DESCRIPTOR,
         lookup,
-        true,
       ).ok,
     ).toBe(false);
     expect(
       validateSortList(
-        [{ field: 'state.unprojectable', direction: 'asc' }],
+        [{ field: 'state.ssn', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(false);
 

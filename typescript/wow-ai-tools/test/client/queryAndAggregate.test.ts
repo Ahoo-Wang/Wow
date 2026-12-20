@@ -717,33 +717,7 @@ describe('wow_query', () => {
       ),
     ).toMatchObject({ ok: false, code: 'validation_failed' });
 
-    // Unsupported operator, element-match, deletion, sort, projection, paging
-    expect(
-      await query.execute(
-        {
-          target,
-          mode: 'list',
-          filter: { op: 'contains', field: 'state.status', value: 'a' },
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
-
-    expect(
-      await query.execute(
-        {
-          target,
-          mode: 'list',
-          filter: {
-            op: 'element-match',
-            field: 'state.locked',
-            predicate: { op: 'eq', field: 'x', value: 1 },
-          },
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
-
+    // Invalid deletion, confidential sort, unsupported paging
     expect(
       await query.execute(
         { target, mode: 'list', deletion: 'ACTIVE' },
@@ -767,7 +741,7 @@ describe('wow_query', () => {
         {
           target,
           mode: 'list',
-          projection: { include: ['state.unprojectable'] },
+          projection: { include: ['state.ssn'] },
         },
         { signal },
       ),
@@ -832,7 +806,7 @@ describe('wow_query', () => {
 
 describe('wow_aggregate', () => {
   it('executes V10 aggregations with exact numbers, chart suggestions, elements, and full descriptor/admit validation', async () => {
-    let customDescriptor = TEST_DESCRIPTOR;
+    const customDescriptor = TEST_DESCRIPTOR;
     stubFetch(req => {
       if (req.url.includes('/crm/profile/')) {
         return new Response(null, { status: 500 });
@@ -1027,7 +1001,7 @@ describe('wow_aggregate', () => {
       visualSuggestion: { definitionId: null, recommendedChartType: 'bar' },
     });
 
-    // Undeclared dynamic group field & declared non-aggregatable field
+    // Undeclared dynamic group field
     const dynRes = (await agg.execute(
       {
         target,
@@ -1039,18 +1013,6 @@ describe('wow_aggregate', () => {
     )) as Record<string, unknown>;
     expect(dynRes.ok).toBe(true);
     expect(dynRes.visualSuggestion).toBeUndefined();
-    expect(
-      await agg.execute(
-        {
-          target,
-          groupBy: [
-            { type: 'terms', field: 'state.unprojectable', alias: 'u' },
-          ],
-          metrics: [{ type: 'count', alias: 'cnt' }],
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
 
     // 6. Argument / service / deletion / filter / descriptor / admit validation errors
     expect(
@@ -1148,59 +1110,6 @@ describe('wow_aggregate', () => {
       ),
     ).toMatchObject({ ok: false, code: 'validation_failed' });
 
-    // Unsupported group type on field, invalid date unit, invalid date part
-    expect(
-      await agg.execute(
-        {
-          target,
-          groupBy: [
-            {
-              type: 'histogram',
-              field: 'state.status',
-              interval: 10,
-              alias: 'h',
-            },
-          ],
-          metrics: [{ type: 'count', alias: 'c' }],
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
-    expect(
-      await agg.execute(
-        {
-          target,
-          groupBy: [
-            {
-              type: 'date-histogram',
-              field: 'state.createdAt',
-              unit: 'second',
-              alias: 'sec',
-            },
-          ],
-          metrics: [{ type: 'count', alias: 'cnt' }],
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
-    expect(
-      await agg.execute(
-        {
-          target,
-          groupBy: [
-            {
-              type: 'date-part',
-              field: 'state.createdAt',
-              part: 'day-of-month',
-              alias: 'dom',
-            },
-          ],
-          metrics: [{ type: 'count', alias: 'cnt' }],
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
-
     // Duplicate alias caught by aggregation.query()
     expect(
       await agg.execute(
@@ -1208,53 +1117,6 @@ describe('wow_aggregate', () => {
           target,
           groupBy: [{ type: 'terms', field: 'state.status', alias: 'dup' }],
           metrics: [{ type: 'count', alias: 'dup' }],
-        },
-        { signal },
-      ),
-    ).toMatchObject({ ok: false, code: 'validation_failed' });
-
-    // Restricted model without having, percentile, or rank window
-    customDescriptor = {
-      ...TEST_DESCRIPTOR,
-      analysis: {
-        ...TEST_DESCRIPTOR.analysis,
-        metrics: ['count', 'derived'],
-        having: { metrics: [] },
-        windows: undefined,
-      },
-    };
-    const restrictedTools = createWowClientTools({
-      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
-      defaultService: 'crm',
-    });
-    const restrictedAgg = restrictedTools.find(
-      t => t.name === 'wow_aggregate',
-    )!;
-    expect(
-      await restrictedAgg.execute(
-        {
-          target,
-          groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
-          metrics: [
-            { type: 'count', alias: 'cnt' },
-            {
-              type: 'numeric',
-              function: 'sum',
-              expression: { type: 'field', field: 'state.amount' },
-              alias: 's',
-            },
-            {
-              type: 'derived',
-              alias: 'r',
-              expression: { type: 'rank', metric: 'cnt' },
-            },
-          ],
-          having: {
-            type: 'condition',
-            metric: 'cnt',
-            operator: 'gt',
-            value: 1,
-          },
         },
         { signal },
       ),
