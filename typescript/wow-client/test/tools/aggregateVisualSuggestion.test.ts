@@ -122,7 +122,7 @@ const RICH_DESCRIPTOR: QueryModelDescriptor = {
       nullable: false,
       semantic: { type: 'temporal-epoch', timeUnit: 'seconds' },
       project: true,
-      filter: { operators: ['gte', 'lte', 'between'] },
+      filter: { operators: ['gt', 'gte', 'lte', 'between'] },
       sort: { paged: true, cursor: true },
       aliases: [],
     },
@@ -721,6 +721,27 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       { op: 'gt', field: 'state.createdAt', value: '2026-09-01T10:00:00' },
     ],
     ['nor over match-all', { op: 'nor', operands: [{ op: 'match-all' }] }],
+    [
+      'an element-match over a part it cannot hold',
+      {
+        op: 'element-match',
+        field: 'state.items',
+        predicate: { op: 'match-none' },
+      },
+    ],
+    [
+      'a range of days on a field of instants',
+      {
+        op: 'between',
+        field: 'state.createdAt',
+        lowerBound: '2026-09-01',
+        upperBound: '2026-09-30',
+      },
+    ],
+    [
+      'an equal day on a field of instants',
+      { op: 'eq', field: 'state.createdAt', value: '2026-09-17' },
+    ],
     ['or over match-all', { op: 'or', operands: [PAID, { op: 'match-all' }] }],
     [
       'an untranslatable predicate under or',
@@ -793,4 +814,32 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       });
     },
   );
+
+  it('keeps gt on an epoch of seconds strict by one second', async () => {
+    const agg = setupAggTool();
+    const sec = Date.UTC(2026, 8, 1) / 1000;
+    const out = (await agg.execute(
+      {
+        target: TARGET,
+        filter: { op: 'gt', field: 'state.epochSeconds', value: sec },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal: new AbortController().signal },
+    )) as Record<string, unknown>;
+    const cfg = (out.visualSuggestion as Record<string, unknown>)
+      .suggestedAnalysisConfig as Record<string, unknown>;
+    expect(cfg.filter).toEqual({
+      op: 'and',
+      children: [
+        {
+          field: 'state.epochSeconds',
+          operator: 'gte',
+          value: {
+            type: 'absolute',
+            from: new Date((sec + 1) * 1000).toISOString(),
+          },
+        },
+      ],
+    });
+  });
 });
