@@ -84,7 +84,7 @@ Maven 和 npm 用同一个版本号、同一个 `v*` tag 一起发布：版本�
 3. 创建 GitHub release（tag `v<version>`，指向 main 或 `release-x.y` 上的提交），release notes 按[「发布说明」](#发布说明)用模板写。
 4. 等 `admission`、`npm-pack`、`npm-check`、`preflight`；Maven 两路成功以后 `npm-deploy` 自动发布；等 `npm-smoke`、`maven-check`、`images`（含 `image-check`）、`chart`（含 `chart-check`）都变绿、`release-notes` 建出发布页，这次发布才算完成。
 
-维护线 `release-x.y` 和 `main` 一样：进它的 PR 和推到它上面的提交都跑 `ci.yml`（PR 在合并前就测过，`ci-gate` 照常给出结果），发版时准入仍在 tag 上触发完整运行。给老版本线发补丁时，dist-tag 自动是 `release-x.y`，不会动 `latest`。
+维护线 `release-x.y` 和 `main` 一样：进它的 PR 和推到它上面的提交都跑 `ci.yml`（PR 在合并前就测过，`ci-gate` 照常给出结果），发版时准入仍在 tag 上触发完整运行。`ci-gate` 要挡住合并，这条线得有和 `main` 一样的分支保护（见 #8453）；没有之前，合并的人自己看 `ci-gate`。从早于这项改动（#9987）的提交切出的线，要先把它 cherry-pick 过去才会跑 CI；建线时的第一次 push 会跑一次完整运行。给老版本线发补丁时，dist-tag 自动是 `release-x.y`，不会动 `latest`。
 
 支持期（用户 2026-09-24 定）：全项目一个策略，就是 `SECURITY.md` 现有的写法，npm 包也适用——修复发在最新的稳定版本线上，旧版本线逐案评估。曾提议的「上一个次版本 3 个月安全修复」已撤回：Wow 几天就发一个次版本（8.11→8.16 用了六天），这个窗口意味着同时往很多条线回移修复。
 

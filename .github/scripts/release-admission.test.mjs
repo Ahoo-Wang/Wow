@@ -707,14 +707,36 @@ test('ci.yml gates a pull request into, and a push to, every branch a release is
   const workflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   const on = /^on:\n([\s\S]*?)^\S/m.exec(workflow)[1];
   for (const event of ['pull_request', 'push']) {
-    const branches = new RegExp(
-      `^  ${event}:\\n    branches: \\[([^\\]]*)\\]`,
-      'm',
-    )
+    const branches = new RegExp(`^  ${event}:\\n    branches: \\[(.*)\\]$`, 'm')
       .exec(on)?.[1]
-      .split(',')
-      .map(branch => branch.trim().replace(/^'|'$/g, ''));
-    // Admission tags main and release-x.y lines: a pull request into either is tested before its merge.
-    assert.deepEqual(branches, ['main', 'release-*'], event);
+      .split(/,\s*/)
+      .map(branch => branch.replace(/^'|'$/g, ''));
+    // GitHub's filter as a regular expression: `[0-9]+` as it is, `.` a dot, the whole name.
+    const filters = branches.map(
+      branch => new RegExp(`^${branch.replaceAll('.', '\\.')}$`),
+    );
+    // Admission tags main and release-x.y lines: a pull request into either is tested before its merge, and no other
+    // branch runs CI on its account.
+    for (const name of [
+      'main',
+      'release-10.0',
+      'release-9.2',
+      'release-notes',
+      'release-10.x',
+      'release-10.0.1',
+      'feature/release-10.0',
+    ]) {
+      let admitted = true;
+      try {
+        requireReleaseBranch([`origin/${name}`], 'sha');
+      } catch {
+        admitted = false;
+      }
+      assert.equal(
+        filters.some(filter => filter.test(name)),
+        admitted,
+        `${event} ${name}`,
+      );
+    }
   }
 });

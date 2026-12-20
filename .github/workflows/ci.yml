@@ -23,15 +23,15 @@
 # supports (the check and integration matrices' JDK 21 legs), run on
 # workflow_dispatch (nightly.yml dispatches this workflow on main every night
 # main moved, and release admission requires a dispatch run), never on pull
-# requests or routine pushes to main.
+# requests or routine pushes to main or a release line.
 name: CI
 on:
   # main and the release-x.y maintenance lines, the branches a release is tagged
   # from: a pull request into either is tested before it merges.
   pull_request:
-    branches: [main, 'release-*']
+    branches: [main, 'release-[0-9]+.[0-9]+']
   push:
-    branches: [main, 'release-*']
+    branches: [main, 'release-[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       update-screenshots:
