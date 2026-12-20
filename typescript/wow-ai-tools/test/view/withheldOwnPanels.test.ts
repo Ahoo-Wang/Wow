@@ -233,3 +233,40 @@ describe('a press a tool sets up on a panel', () => {
     ).toMatchObject({ ok: false, code: 'forbidden' });
   });
 });
+
+describe('the title of a panel a withheld filter narrows through a shown field', () => {
+  it('says no value of that filter', async () => {
+    const { runtime, call } = await openBoard(
+      board(
+        [
+          {
+            ...calls('p1'),
+            instanceId: 'system:orders:all',
+            bindings: [{ dashboardField: 'who', panelField: 'contact' }],
+          },
+          {
+            ...calls('p2'),
+            instanceId: 'system:orders:all',
+            title: `Stock at ${PHONE}`,
+            bindings: [{ dashboardField: 'who', panelField: 'warehouse' }],
+          },
+        ],
+        {
+          fields: [
+            { name: 'who', label: 'Who', kind: 'string', default: [PHONE] },
+          ],
+        },
+      ),
+      definition(),
+    );
+    runtime.apply();
+    await expect
+      .poll(() => JSON.stringify(runtime.panelRuntime('p2')?.scopeFilter), {
+        timeout: 2_000,
+      })
+      .toContain(PHONE);
+    const seen = JSON.stringify(await call('view_inspect'));
+    expect(seen).toContain('"p2"');
+    expect(seen).not.toContain(PHONE);
+  });
+});

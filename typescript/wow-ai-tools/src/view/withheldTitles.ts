@@ -23,6 +23,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import { resolvePanelDefinition, withholdsAny } from './lookupModes.js';
 import { isRecordObject } from './text.js';
+import { withheldOnPanel } from './withheldBoard.js';
 import {
   asHeld,
   HAVING_OPERANDS,
@@ -129,7 +130,8 @@ export function safeViewTitle(
 
 /**
  * Returns a board panel's own title safe to show to the assistant: the
- * title of the view it shows where it echoes a value that view holds. A
+ * title of the view it shows where it echoes a value that view holds, or a
+ * value of a board filter withheld on the board that narrows it. A
  * panel whose view is not running is judged by the view the board owns;
  * one it does not own, by whether its data withholds a field at all, and
  * one whose data is not known yet is named by its id.
@@ -143,12 +145,24 @@ export function safePanelTitle(
     readonly engine: ViewEngine;
   },
 ): string {
+  const { panel, board, engine } = idle;
   if (runtime) {
-    return saysHeld(title, heldIn(runtime), runtime.definition)
+    // The board's values the panel's scope holds where they are withheld
+    // on the board, through a field its own data shows or not.
+    const handed = withheldOnPanel(
+      board,
+      engine,
+      panel.id,
+      runtime.scopeFilter,
+    );
+    const held = [
+      ...heldIn(runtime),
+      ...leavesIn(runtime.scopeFilter, path => handed.has(path)).map(asHeld),
+    ];
+    return saysHeld(title, held, runtime.definition)
       ? runtime.definition.title
       : title;
   }
-  const { panel, board, engine } = idle;
   const definition = resolvePanelDefinition(panel, board, engine);
   if (!definition) return panel.id;
   const config = panel.owned?.config;
