@@ -44,10 +44,10 @@ Custom Spring WebFlux `@RestController` methods can declare a `Caller` parameter
 ## Send a command
 
 ```bash
-curl -X POST localhost:8083/eshop-ordering/order/order-1/pay-order \
+curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
   -H 'Content-Type: application/json' -H 'Wow-User: alice' -H 'Wow-Owner: alice' \
   -H 'Wow-Request-Id: 01JB2T6Q0Z' \
-  -d '{"paymentId":"p-1","amount":29.00}'
+  -d '{"reason":"Ordered twice"}'
 ```
 
 The body is the command's JSON. A success answers `200` with the command's result: its `status` (`succeeded`), the aggregate's `ref` and `version` after the commit, and the `results` the decision added. `If-Match: "n"` sends the command only if the aggregate is at version `n`, else `412`.

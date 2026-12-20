@@ -39,7 +39,7 @@ Wow 的每个改动都附带测试，放在能覆盖改动内容的最窄层次�
 - 文档的检查在仓库根目录用 Node 运行：`node .github/scripts/docs-samples.mjs` 让每个示例与其源码保持一致，另有 `docs-layout.mjs`、`docs-consistency.mjs` 和 `repo-hygiene.mjs`。
 - `cd documentation && pnpm docs:build` 构建站点，遇到死链时失败。
 - 先 `pnpm --filter 'documentation^...' build`，再在 `documentation/` 里 `pnpm test`：构建站点与 Storybook，再运行站点的测试（`test/*.test.mjs`），其中包括编译 TypeScript 示例。
-- `pnpm test:ci-scripts` 测试 CI 脚本本身。
+- `pnpm test:ci-scripts` 测试 CI 脚本本身，以及它们对工作流、标签和发布配置的约束；它作为 `ci.yml` 的 `ci-scripts` 作业在每个 Pull Request 上运行。
 - `pnpm docs:reference` 重新生成来自代码的参考页面；对配置元数据、错误码或注解的改动要提交它的输出。
 
 ## CI 关卡 {#the-ci-gates}

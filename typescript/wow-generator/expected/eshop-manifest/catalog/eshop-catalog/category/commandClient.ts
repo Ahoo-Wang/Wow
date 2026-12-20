@@ -2,7 +2,7 @@
 
 import { CommandClient, type CommandOptions, type CommandResult, type CommandResultStream, type CreateCommandOptions, LifecycleCommands, type TransferSpace, type WowClientOptions } from '@ahoo-wang/wow-client';
 import { EshopCatalogManifest } from '../manifest.js';
-import type { CreateCategory, RenameCategory } from '../types.js';
+import type { CreateCategory, RemoveCategory, RenameCategory, RestoreCategory } from '../types.js';
 
 /** Sends the commands of `eshop-catalog.category` by its service's routes (`EshopCatalogManifest`). Each method answers the result its wait plan ends with, as `CommandClient.wait` does: the server's default plan unless the options give one, `{ wait: WaitPlan.ACCEPTED }` to answer once it is accepted. A rejected command rejects with a `CommandRejectedError`; anything else that did not succeed with a `WowProblemError`. */
 export class CategoryCommandClient {
@@ -30,6 +30,20 @@ export class CategoryCommandClient {
   }
 
   /**
+   * Remove a category
+   * `RemoveCategory`: `POST /eshop-catalog/category/{id}/remove-category`.
+   * Produces `wow.lifecycle.AggregateDeleted`.
+   */
+  removeCategory(id: string, body: RemoveCategory = {}, options?: CommandOptions): Promise<CommandResult> {
+    return this.commands.wait({ ...options, command: 'eshop-catalog.category.RemoveCategory', body, aggregateId: id });
+  }
+
+  /** `RemoveCategory`, answered as one result per hop of its wait (`text/event-stream`). */
+  removeCategoryStream(id: string, body: RemoveCategory = {}, options?: CommandOptions): Promise<CommandResultStream> {
+    return this.commands.stream({ ...options, command: 'eshop-catalog.category.RemoveCategory', body, aggregateId: id });
+  }
+
+  /**
    * Rename a category
    * `RenameCategory`: `POST /eshop-catalog/category/{id}/rename-category`.
    * Produces `CategoryRenamed`.
@@ -44,19 +58,17 @@ export class CategoryCommandClient {
   }
 
   /**
-   * Marks the aggregate deleted; its events stay in the log.
-   * The lifecycle command `wow.lifecycle.DeleteAggregate`.
+   * Restore a removed category
+   * `RestoreCategory`: `POST /eshop-catalog/category/{id}/restore-category`.
+   * Produces `wow.lifecycle.AggregateRestored`.
    */
-  deleteAggregate(id: string, options?: CommandOptions): Promise<CommandResult> {
-    return this.commands.wait({ ...options, command: LifecycleCommands.DELETE_AGGREGATE, type: { context: 'eshop-catalog', name: 'category' }, aggregateId: id });
+  restoreCategory(id: string, body: RestoreCategory = {}, options?: CommandOptions): Promise<CommandResult> {
+    return this.commands.wait({ ...options, command: 'eshop-catalog.category.RestoreCategory', body, aggregateId: id });
   }
 
-  /**
-   * Takes back the deletion of a deleted aggregate.
-   * The lifecycle command `wow.lifecycle.RestoreAggregate`.
-   */
-  restoreAggregate(id: string, options?: CommandOptions): Promise<CommandResult> {
-    return this.commands.wait({ ...options, command: LifecycleCommands.RESTORE_AGGREGATE, type: { context: 'eshop-catalog', name: 'category' }, aggregateId: id });
+  /** `RestoreCategory`, answered as one result per hop of its wait (`text/event-stream`). */
+  restoreCategoryStream(id: string, body: RestoreCategory = {}, options?: CommandOptions): Promise<CommandResultStream> {
+    return this.commands.stream({ ...options, command: 'eshop-catalog.category.RestoreCategory', body, aggregateId: id });
   }
 
   /**

@@ -37,7 +37,7 @@ class PaymentDomainModelProviderTest {
         }
         val chargeback = commands.getValue("ChargebackNotified")
         chargeback.mounted.assert().isTrue()
-        chargeback.transformsTo.assert().containsExactly("eshop-payment.payment.RefundPayment")
+        chargeback.transformsTo.assert().containsExactly("eshop-payment.payment.RecordChargeback")
         chargeback.routes.map(RouteManifest::path).assert().containsExactly(
             "/eshop-payment/payment/{id}/chargeback-notified",
             "/eshop-payment/payment/chargeback-notified",

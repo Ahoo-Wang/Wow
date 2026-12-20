@@ -72,11 +72,11 @@ class PaymentJoinsLaterTest {
 
     @Test
     fun `an order confirmed before the payment service first started should still have its payment requested`() {
-        // The server's configuration sets no start: the saga's default for another context's stream is the beginning.
+        // The server's configuration says nothing of this saga, so no start either: its default for another context's stream is the beginning.
         Binder.get(
             payment.context.environment
         ).bind("wow.subscriptions", Bindable.mapOf(String::class.java, Any::class.java))
-            .isBound.assert().isFalse()
+            .orElse(emptyMap())!!.keys.filter { "OrderPaymentSaga" in it }.assert().isEmpty()
         // No command of the test's causes the payment: it waits for the saga's, which no wait plan sees.
         eventually("the order confirmed before the service started paid") {
             payment.streams(ORDER.id).any { stream -> stream.events.any { it.name.endsWith("PaymentSucceeded") } }

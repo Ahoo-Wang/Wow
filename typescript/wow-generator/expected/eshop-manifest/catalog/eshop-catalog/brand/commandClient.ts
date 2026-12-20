@@ -2,7 +2,7 @@
 
 import { CommandClient, type CommandOptions, type CommandResult, type CommandResultStream, type CreateCommandOptions, LifecycleCommands, type TransferSpace, type WowClientOptions } from '@ahoo-wang/wow-client';
 import { EshopCatalogManifest } from '../manifest.js';
-import type { CreateBrand, RenameBrand } from '../types.js';
+import type { CreateBrand, RemoveBrand, RenameBrand, RestoreBrand } from '../types.js';
 
 /** Sends the commands of `eshop-catalog.brand` by its service's routes (`EshopCatalogManifest`). Each method answers the result its wait plan ends with, as `CommandClient.wait` does: the server's default plan unless the options give one, `{ wait: WaitPlan.ACCEPTED }` to answer once it is accepted. A rejected command rejects with a `CommandRejectedError`; anything else that did not succeed with a `WowProblemError`. */
 export class BrandCommandClient {
@@ -30,6 +30,20 @@ export class BrandCommandClient {
   }
 
   /**
+   * Remove a brand
+   * `RemoveBrand`: `POST /eshop-catalog/brand/{id}/remove-brand`.
+   * Produces `wow.lifecycle.AggregateDeleted`.
+   */
+  removeBrand(id: string, body: RemoveBrand = {}, options?: CommandOptions): Promise<CommandResult> {
+    return this.commands.wait({ ...options, command: 'eshop-catalog.brand.RemoveBrand', body, aggregateId: id });
+  }
+
+  /** `RemoveBrand`, answered as one result per hop of its wait (`text/event-stream`). */
+  removeBrandStream(id: string, body: RemoveBrand = {}, options?: CommandOptions): Promise<CommandResultStream> {
+    return this.commands.stream({ ...options, command: 'eshop-catalog.brand.RemoveBrand', body, aggregateId: id });
+  }
+
+  /**
    * Rename a brand
    * `RenameBrand`: `POST /eshop-catalog/brand/{id}/rename-brand`.
    * Produces `BrandRenamed`.
@@ -44,19 +58,17 @@ export class BrandCommandClient {
   }
 
   /**
-   * Marks the aggregate deleted; its events stay in the log.
-   * The lifecycle command `wow.lifecycle.DeleteAggregate`.
+   * Restore a removed brand
+   * `RestoreBrand`: `POST /eshop-catalog/brand/{id}/restore-brand`.
+   * Produces `wow.lifecycle.AggregateRestored`.
    */
-  deleteAggregate(id: string, options?: CommandOptions): Promise<CommandResult> {
-    return this.commands.wait({ ...options, command: LifecycleCommands.DELETE_AGGREGATE, type: { context: 'eshop-catalog', name: 'brand' }, aggregateId: id });
+  restoreBrand(id: string, body: RestoreBrand = {}, options?: CommandOptions): Promise<CommandResult> {
+    return this.commands.wait({ ...options, command: 'eshop-catalog.brand.RestoreBrand', body, aggregateId: id });
   }
 
-  /**
-   * Takes back the deletion of a deleted aggregate.
-   * The lifecycle command `wow.lifecycle.RestoreAggregate`.
-   */
-  restoreAggregate(id: string, options?: CommandOptions): Promise<CommandResult> {
-    return this.commands.wait({ ...options, command: LifecycleCommands.RESTORE_AGGREGATE, type: { context: 'eshop-catalog', name: 'brand' }, aggregateId: id });
+  /** `RestoreBrand`, answered as one result per hop of its wait (`text/event-stream`). */
+  restoreBrandStream(id: string, body: RestoreBrand = {}, options?: CommandOptions): Promise<CommandResultStream> {
+    return this.commands.stream({ ...options, command: 'eshop-catalog.brand.RestoreBrand', body, aggregateId: id });
   }
 
   /**

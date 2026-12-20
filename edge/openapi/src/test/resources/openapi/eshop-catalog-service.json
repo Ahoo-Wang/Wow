@@ -320,6 +320,113 @@
         }
       }
     },
+    "/eshop-catalog/brand/{id}/remove-brand" : {
+      "post" : {
+        "tags" : [ "eshop-catalog.brand" ],
+        "summary" : "RemoveBrand",
+        "description" : "Remove a brand. Sends `eshop-catalog.brand.RemoveBrand`. Acts on an aggregate that exists. Produces `wow.lifecycle.AggregateDeleted`.",
+        "operationId" : "eshop-catalog.brand.RemoveBrand",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/id"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Request-Id"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Wait"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Wait-Timeout"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Space"
+        }, {
+          "$ref" : "#/components/parameters/traceparent"
+        }, {
+          "$ref" : "#/components/parameters/tracestate"
+        }, {
+          "$ref" : "#/components/parameters/baggage"
+        }, {
+          "$ref" : "#/components/parameters/If-Match"
+        } ],
+        "requestBody" : {
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/eshop-catalog.brand.RemoveBrand"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "$ref" : "#/components/responses/wow.command.200"
+          },
+          "202" : {
+            "$ref" : "#/components/responses/wow.command.202"
+          },
+          "400" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.400"
+          },
+          "401" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.401"
+          },
+          "403" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.403"
+          },
+          "404" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.404"
+          },
+          "406" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.408"
+          },
+          "409" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.409"
+          },
+          "410" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.410"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.412"
+          },
+          "413" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.413"
+          },
+          "414" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.414"
+          },
+          "415" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.415"
+          },
+          "422" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.422"
+          },
+          "429" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.429"
+          },
+          "431" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.431"
+          },
+          "500" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.500"
+          },
+          "503" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.504"
+          }
+        },
+        "x-wow-command" : {
+          "type" : "eshop-catalog.brand.RemoveBrand",
+          "creation" : "none",
+          "produces" : [ "wow.lifecycle.AggregateDeleted" ]
+        }
+      }
+    },
     "/eshop-catalog/brand/{id}/rename-brand" : {
       "post" : {
         "tags" : [ "eshop-catalog.brand" ],
@@ -427,111 +534,12 @@
         }
       }
     },
-    "/eshop-catalog/brand/{id}" : {
-      "delete" : {
-        "tags" : [ "eshop-catalog.brand" ],
-        "summary" : "DeleteAggregate",
-        "description" : "Sends the lifecycle command `wow.lifecycle.DeleteAggregate`.",
-        "operationId" : "eshop-catalog.brand.wow.lifecycle.DeleteAggregate",
-        "parameters" : [ {
-          "$ref" : "#/components/parameters/id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Request-Id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait-Timeout"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Space"
-        }, {
-          "$ref" : "#/components/parameters/traceparent"
-        }, {
-          "$ref" : "#/components/parameters/tracestate"
-        }, {
-          "$ref" : "#/components/parameters/baggage"
-        }, {
-          "$ref" : "#/components/parameters/If-Match"
-        } ],
-        "requestBody" : {
-          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
-          "required" : false,
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/wow.lifecycle.DeleteAggregate"
-              }
-            }
-          }
-        },
-        "responses" : {
-          "200" : {
-            "$ref" : "#/components/responses/wow.command.200"
-          },
-          "202" : {
-            "$ref" : "#/components/responses/wow.command.202"
-          },
-          "400" : {
-            "$ref" : "#/components/responses/wow.command.400"
-          },
-          "401" : {
-            "$ref" : "#/components/responses/wow.command.401"
-          },
-          "403" : {
-            "$ref" : "#/components/responses/wow.command.403"
-          },
-          "404" : {
-            "$ref" : "#/components/responses/wow.command.404"
-          },
-          "406" : {
-            "$ref" : "#/components/responses/wow.command.406"
-          },
-          "408" : {
-            "$ref" : "#/components/responses/wow.command.408"
-          },
-          "409" : {
-            "$ref" : "#/components/responses/wow.command.409"
-          },
-          "410" : {
-            "$ref" : "#/components/responses/wow.command.410"
-          },
-          "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
-          },
-          "413" : {
-            "$ref" : "#/components/responses/wow.command.413"
-          },
-          "414" : {
-            "$ref" : "#/components/responses/wow.command.414"
-          },
-          "415" : {
-            "$ref" : "#/components/responses/wow.command.415"
-          },
-          "429" : {
-            "$ref" : "#/components/responses/wow.command.429"
-          },
-          "431" : {
-            "$ref" : "#/components/responses/wow.command.431"
-          },
-          "500" : {
-            "$ref" : "#/components/responses/wow.command.500"
-          },
-          "503" : {
-            "$ref" : "#/components/responses/wow.command.503"
-          },
-          "504" : {
-            "$ref" : "#/components/responses/wow.command.504"
-          }
-        }
-      }
-    },
-    "/eshop-catalog/brand/{id}/wow.lifecycle.restore-aggregate" : {
+    "/eshop-catalog/brand/{id}/restore-brand" : {
       "post" : {
         "tags" : [ "eshop-catalog.brand" ],
-        "summary" : "RestoreAggregate",
-        "description" : "Sends the lifecycle command `wow.lifecycle.RestoreAggregate`.",
-        "operationId" : "eshop-catalog.brand.wow.lifecycle.RestoreAggregate",
+        "summary" : "RestoreBrand",
+        "description" : "Restore a removed brand. Sends `eshop-catalog.brand.RestoreBrand`. Acts on an aggregate that exists. Produces `wow.lifecycle.AggregateRestored`.",
+        "operationId" : "eshop-catalog.brand.RestoreBrand",
         "parameters" : [ {
           "$ref" : "#/components/parameters/id"
         }, {
@@ -559,7 +567,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/wow.lifecycle.RestoreAggregate"
+                "$ref" : "#/components/schemas/eshop-catalog.brand.RestoreBrand"
               }
             }
           }
@@ -572,56 +580,64 @@
             "$ref" : "#/components/responses/wow.command.202"
           },
           "400" : {
-            "$ref" : "#/components/responses/wow.command.400"
+            "$ref" : "#/components/responses/eshop-catalog.command.400"
           },
           "401" : {
-            "$ref" : "#/components/responses/wow.command.401"
+            "$ref" : "#/components/responses/eshop-catalog.command.401"
           },
           "403" : {
-            "$ref" : "#/components/responses/wow.command.403"
+            "$ref" : "#/components/responses/eshop-catalog.command.403"
           },
           "404" : {
-            "$ref" : "#/components/responses/wow.command.404"
+            "$ref" : "#/components/responses/eshop-catalog.command.404"
           },
           "406" : {
-            "$ref" : "#/components/responses/wow.command.406"
+            "$ref" : "#/components/responses/eshop-catalog.command.406"
           },
           "408" : {
-            "$ref" : "#/components/responses/wow.command.408"
+            "$ref" : "#/components/responses/eshop-catalog.command.408"
           },
           "409" : {
-            "$ref" : "#/components/responses/wow.command.409"
+            "$ref" : "#/components/responses/eshop-catalog.command.409"
           },
           "410" : {
-            "$ref" : "#/components/responses/wow.command.410"
+            "$ref" : "#/components/responses/eshop-catalog.command.410"
           },
           "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
+            "$ref" : "#/components/responses/eshop-catalog.command.412"
           },
           "413" : {
-            "$ref" : "#/components/responses/wow.command.413"
+            "$ref" : "#/components/responses/eshop-catalog.command.413"
           },
           "414" : {
-            "$ref" : "#/components/responses/wow.command.414"
+            "$ref" : "#/components/responses/eshop-catalog.command.414"
           },
           "415" : {
-            "$ref" : "#/components/responses/wow.command.415"
+            "$ref" : "#/components/responses/eshop-catalog.command.415"
+          },
+          "422" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.422"
           },
           "429" : {
-            "$ref" : "#/components/responses/wow.command.429"
+            "$ref" : "#/components/responses/eshop-catalog.command.429"
           },
           "431" : {
-            "$ref" : "#/components/responses/wow.command.431"
+            "$ref" : "#/components/responses/eshop-catalog.command.431"
           },
           "500" : {
-            "$ref" : "#/components/responses/wow.command.500"
+            "$ref" : "#/components/responses/eshop-catalog.command.500"
           },
           "503" : {
-            "$ref" : "#/components/responses/wow.command.503"
+            "$ref" : "#/components/responses/eshop-catalog.command.503"
           },
           "504" : {
-            "$ref" : "#/components/responses/wow.command.504"
+            "$ref" : "#/components/responses/eshop-catalog.command.504"
           }
+        },
+        "x-wow-command" : {
+          "type" : "eshop-catalog.brand.RestoreBrand",
+          "creation" : "none",
+          "produces" : [ "wow.lifecycle.AggregateRestored" ]
         }
       }
     },
@@ -1908,6 +1924,113 @@
         }
       }
     },
+    "/eshop-catalog/category/{id}/remove-category" : {
+      "post" : {
+        "tags" : [ "eshop-catalog.category" ],
+        "summary" : "RemoveCategory",
+        "description" : "Remove a category. Sends `eshop-catalog.category.RemoveCategory`. Acts on an aggregate that exists. Produces `wow.lifecycle.AggregateDeleted`.",
+        "operationId" : "eshop-catalog.category.RemoveCategory",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/id"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Request-Id"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Wait"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Wait-Timeout"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
+          "$ref" : "#/components/parameters/Wow-Space"
+        }, {
+          "$ref" : "#/components/parameters/traceparent"
+        }, {
+          "$ref" : "#/components/parameters/tracestate"
+        }, {
+          "$ref" : "#/components/parameters/baggage"
+        }, {
+          "$ref" : "#/components/parameters/If-Match"
+        } ],
+        "requestBody" : {
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/eshop-catalog.category.RemoveCategory"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "$ref" : "#/components/responses/wow.command.200"
+          },
+          "202" : {
+            "$ref" : "#/components/responses/wow.command.202"
+          },
+          "400" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.400"
+          },
+          "401" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.401"
+          },
+          "403" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.403"
+          },
+          "404" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.404"
+          },
+          "406" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.408"
+          },
+          "409" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.409"
+          },
+          "410" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.410"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.412"
+          },
+          "413" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.413"
+          },
+          "414" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.414"
+          },
+          "415" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.415"
+          },
+          "422" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.422"
+          },
+          "429" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.429"
+          },
+          "431" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.431"
+          },
+          "500" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.500"
+          },
+          "503" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.504"
+          }
+        },
+        "x-wow-command" : {
+          "type" : "eshop-catalog.category.RemoveCategory",
+          "creation" : "none",
+          "produces" : [ "wow.lifecycle.AggregateDeleted" ]
+        }
+      }
+    },
     "/eshop-catalog/category/{id}/rename-category" : {
       "post" : {
         "tags" : [ "eshop-catalog.category" ],
@@ -2015,111 +2138,12 @@
         }
       }
     },
-    "/eshop-catalog/category/{id}" : {
-      "delete" : {
-        "tags" : [ "eshop-catalog.category" ],
-        "summary" : "DeleteAggregate",
-        "description" : "Sends the lifecycle command `wow.lifecycle.DeleteAggregate`.",
-        "operationId" : "eshop-catalog.category.wow.lifecycle.DeleteAggregate",
-        "parameters" : [ {
-          "$ref" : "#/components/parameters/id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Request-Id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait-Timeout"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Space"
-        }, {
-          "$ref" : "#/components/parameters/traceparent"
-        }, {
-          "$ref" : "#/components/parameters/tracestate"
-        }, {
-          "$ref" : "#/components/parameters/baggage"
-        }, {
-          "$ref" : "#/components/parameters/If-Match"
-        } ],
-        "requestBody" : {
-          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
-          "required" : false,
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/wow.lifecycle.DeleteAggregate"
-              }
-            }
-          }
-        },
-        "responses" : {
-          "200" : {
-            "$ref" : "#/components/responses/wow.command.200"
-          },
-          "202" : {
-            "$ref" : "#/components/responses/wow.command.202"
-          },
-          "400" : {
-            "$ref" : "#/components/responses/wow.command.400"
-          },
-          "401" : {
-            "$ref" : "#/components/responses/wow.command.401"
-          },
-          "403" : {
-            "$ref" : "#/components/responses/wow.command.403"
-          },
-          "404" : {
-            "$ref" : "#/components/responses/wow.command.404"
-          },
-          "406" : {
-            "$ref" : "#/components/responses/wow.command.406"
-          },
-          "408" : {
-            "$ref" : "#/components/responses/wow.command.408"
-          },
-          "409" : {
-            "$ref" : "#/components/responses/wow.command.409"
-          },
-          "410" : {
-            "$ref" : "#/components/responses/wow.command.410"
-          },
-          "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
-          },
-          "413" : {
-            "$ref" : "#/components/responses/wow.command.413"
-          },
-          "414" : {
-            "$ref" : "#/components/responses/wow.command.414"
-          },
-          "415" : {
-            "$ref" : "#/components/responses/wow.command.415"
-          },
-          "429" : {
-            "$ref" : "#/components/responses/wow.command.429"
-          },
-          "431" : {
-            "$ref" : "#/components/responses/wow.command.431"
-          },
-          "500" : {
-            "$ref" : "#/components/responses/wow.command.500"
-          },
-          "503" : {
-            "$ref" : "#/components/responses/wow.command.503"
-          },
-          "504" : {
-            "$ref" : "#/components/responses/wow.command.504"
-          }
-        }
-      }
-    },
-    "/eshop-catalog/category/{id}/wow.lifecycle.restore-aggregate" : {
+    "/eshop-catalog/category/{id}/restore-category" : {
       "post" : {
         "tags" : [ "eshop-catalog.category" ],
-        "summary" : "RestoreAggregate",
-        "description" : "Sends the lifecycle command `wow.lifecycle.RestoreAggregate`.",
-        "operationId" : "eshop-catalog.category.wow.lifecycle.RestoreAggregate",
+        "summary" : "RestoreCategory",
+        "description" : "Restore a removed category. Sends `eshop-catalog.category.RestoreCategory`. Acts on an aggregate that exists. Produces `wow.lifecycle.AggregateRestored`.",
+        "operationId" : "eshop-catalog.category.RestoreCategory",
         "parameters" : [ {
           "$ref" : "#/components/parameters/id"
         }, {
@@ -2147,7 +2171,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/wow.lifecycle.RestoreAggregate"
+                "$ref" : "#/components/schemas/eshop-catalog.category.RestoreCategory"
               }
             }
           }
@@ -2160,56 +2184,64 @@
             "$ref" : "#/components/responses/wow.command.202"
           },
           "400" : {
-            "$ref" : "#/components/responses/wow.command.400"
+            "$ref" : "#/components/responses/eshop-catalog.command.400"
           },
           "401" : {
-            "$ref" : "#/components/responses/wow.command.401"
+            "$ref" : "#/components/responses/eshop-catalog.command.401"
           },
           "403" : {
-            "$ref" : "#/components/responses/wow.command.403"
+            "$ref" : "#/components/responses/eshop-catalog.command.403"
           },
           "404" : {
-            "$ref" : "#/components/responses/wow.command.404"
+            "$ref" : "#/components/responses/eshop-catalog.command.404"
           },
           "406" : {
-            "$ref" : "#/components/responses/wow.command.406"
+            "$ref" : "#/components/responses/eshop-catalog.command.406"
           },
           "408" : {
-            "$ref" : "#/components/responses/wow.command.408"
+            "$ref" : "#/components/responses/eshop-catalog.command.408"
           },
           "409" : {
-            "$ref" : "#/components/responses/wow.command.409"
+            "$ref" : "#/components/responses/eshop-catalog.command.409"
           },
           "410" : {
-            "$ref" : "#/components/responses/wow.command.410"
+            "$ref" : "#/components/responses/eshop-catalog.command.410"
           },
           "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
+            "$ref" : "#/components/responses/eshop-catalog.command.412"
           },
           "413" : {
-            "$ref" : "#/components/responses/wow.command.413"
+            "$ref" : "#/components/responses/eshop-catalog.command.413"
           },
           "414" : {
-            "$ref" : "#/components/responses/wow.command.414"
+            "$ref" : "#/components/responses/eshop-catalog.command.414"
           },
           "415" : {
-            "$ref" : "#/components/responses/wow.command.415"
+            "$ref" : "#/components/responses/eshop-catalog.command.415"
+          },
+          "422" : {
+            "$ref" : "#/components/responses/eshop-catalog.command.422"
           },
           "429" : {
-            "$ref" : "#/components/responses/wow.command.429"
+            "$ref" : "#/components/responses/eshop-catalog.command.429"
           },
           "431" : {
-            "$ref" : "#/components/responses/wow.command.431"
+            "$ref" : "#/components/responses/eshop-catalog.command.431"
           },
           "500" : {
-            "$ref" : "#/components/responses/wow.command.500"
+            "$ref" : "#/components/responses/eshop-catalog.command.500"
           },
           "503" : {
-            "$ref" : "#/components/responses/wow.command.503"
+            "$ref" : "#/components/responses/eshop-catalog.command.503"
           },
           "504" : {
-            "$ref" : "#/components/responses/wow.command.504"
+            "$ref" : "#/components/responses/eshop-catalog.command.504"
           }
+        },
+        "x-wow-command" : {
+          "type" : "eshop-catalog.category.RestoreCategory",
+          "creation" : "none",
+          "produces" : [ "wow.lifecycle.AggregateRestored" ]
         }
       }
     },
@@ -9549,6 +9581,10 @@
         "required" : [ "name" ],
         "title" : "Create a brand"
       },
+      "eshop-catalog.brand.RemoveBrand" : {
+        "type" : "object",
+        "title" : "Remove a brand"
+      },
       "eshop-catalog.brand.RenameBrand" : {
         "type" : "object",
         "properties" : {
@@ -9559,6 +9595,10 @@
         },
         "required" : [ "name" ],
         "title" : "Rename a brand"
+      },
+      "eshop-catalog.brand.RestoreBrand" : {
+        "type" : "object",
+        "title" : "Restore a removed brand"
       },
       "eshop-catalog.category" : {
         "type" : "object",
@@ -9600,6 +9640,10 @@
         "required" : [ "name" ],
         "title" : "Create a category"
       },
+      "eshop-catalog.category.RemoveCategory" : {
+        "type" : "object",
+        "title" : "Remove a category"
+      },
       "eshop-catalog.category.RenameCategory" : {
         "type" : "object",
         "properties" : {
@@ -9610,6 +9654,10 @@
         },
         "required" : [ "name" ],
         "title" : "Rename a category"
+      },
+      "eshop-catalog.category.RestoreCategory" : {
+        "type" : "object",
+        "title" : "Restore a removed category"
       },
       "eshop-catalog.product" : {
         "type" : "object",

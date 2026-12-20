@@ -269,10 +269,26 @@ internal fun isReadOnlyMarked(
     val introspector = reading.annotationIntrospector
     val definitions = (writes.findProperties() + reads.findProperties())
         .filter { it.internalName in names || membersOf(it).any { m -> m.member in accessors } }
-    return definitions.flatMap(::membersOf).any { annotated ->
+    return (definitions.flatMap(::membersOf) + creatorParametersOf(reads, names)).any { annotated ->
         attempt { introspector.findPropertyAccess(reading.config, annotated) } == JsonProperty.Access.READ_ONLY
     }
 }
+
+/**
+ * The parameters of the creator Jackson reads the class of [reads] by that go by one of [names]. One marked read-only is
+ * in none of the class's property definitions: Jackson drops it from its property, the mark with it, and gives the
+ * creator the parameter's default, or nothing, in place of what the JSON holds (#10026).
+ */
+private fun creatorParametersOf(reads: BeanDescription, names: Set<String>): List<AnnotatedParameter> {
+    val creator = reads.potentialCreators.propertiesBased ?: return emptyList()
+    return (0 until creator.paramCount()).map(creator::param).filterIndexed { index, _ ->
+        creator.implicitNameSimple(index) in names || creator.explicitName(index)?.simpleName in names
+    }
+}
+
+/** Whether the class of [reads] is read through a builder, which may set any member. */
+internal fun isReadByBuilder(reading: DeserializationContext, reads: BeanDescription): Boolean =
+    attempt { reading.annotationIntrospector.findPOJOBuilder(reading.config, reads.classInfo) } != null
 
 /**
  * Whether [anyGetter], the name the writer gives a class's any-getter, is that of a member [named] with the internal

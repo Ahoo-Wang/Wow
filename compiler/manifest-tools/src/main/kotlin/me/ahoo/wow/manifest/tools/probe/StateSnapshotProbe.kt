@@ -32,7 +32,7 @@ import kotlin.reflect.jvm.javaField
 import java.lang.reflect.Array as JvmArray
 
 /**
- * Verifies whether an assignable state member survives a real [StateJson.mapper] snapshot round trip (#9213).
+ * Verifies whether an assignable member of a state or an event survives a real [StateJson.mapper] snapshot round trip (#9213).
  *
  * Rather than guessing from Jackson descriptions whether a creator parameter, a setter of another name, an inherited
  * accessor pair, a Java getter/setter over an aliased field, or an `@JsonAnySetter` restores a private or renamed
@@ -45,7 +45,7 @@ import java.lang.reflect.Array as JvmArray
  * - `null` means the build could not decide (indeterminate: the caller falls back to static evidence only).
  *
  * The probe runs the domain's code inside the build: the constructors, `init` blocks, property initialisers, getters
- * and setters of each state and of the values it holds, with the probe's sample values. A state whose initialiser
+ * and setters of each state and event and of the values it holds, with the probe's sample values. One whose initialiser
  * reads a clock, a registry or a system property is run so, and a setter's side effects take place in the build.
  */
 internal object StateSnapshotProbe {
@@ -90,23 +90,47 @@ internal object StateSnapshotProbe {
             slot.write(instance, mutated)
             snapshotOf(slot.ownerType, instance)
         } ?: return null
-        return attempt { verdictOf(slot, instance, current, unchanged, changed) }
+        return attempt { verdictOf(slot.read, instance, current, unchanged, changed) }
     }
 
     /**
-     * Whether [changed], the snapshot of [instance] once [slot] was assigned another value than [current], holds that
-     * value: `false` if it is [unchanged] itself; `true` if it reads back what [instance] holds; `false` if it reads back
-     * what [unchanged] does, or anything else where the instance as built has no snapshot ([unchanged] none); `null` if
-     * the assignment changed nothing or it reads back neither.
+     * [roundTrips] of the value the primary constructor of [type] is given as its parameter [name], which [read] reads
+     * of an instance: two instances built alike but for that value. `null` where the build cannot make both, or the
+     * constructor has no such parameter.
      */
-    private fun verdictOf(slot: Slot, instance: Any, current: Any?, unchanged: Snapshot?, changed: Snapshot): Boolean? {
-        val held = slot.read(instance)
+    @Suppress("ReturnCount")
+    fun roundTripsGiven(type: JavaType, name: String, read: (Any) -> Any?): Boolean? {
+        val parameter = attempt { type.rawClass.kotlin.primaryConstructor }
+            ?.parameters?.firstOrNull { it.name == name } ?: return null
+        val instance = instantiateKotlin(type, 0)?.also { initializeLateinitVars(it, type, 0) } ?: return null
+        val current = attempt { read(instance) }
+        val given = attempt { distinctForKType(parameter.type, current, 0, type.bindings) } ?: return null
+        val other = instantiateKotlin(type, 0, mapOf(name to given))
+            ?.also { initializeLateinitVars(it, type, 0) } ?: return null
+        val changed = snapshotOf(type, other) ?: return null
+        return attempt { verdictOf(read, other, current, snapshotOf(type, instance), changed) }
+    }
+
+    /**
+     * Whether [changed], the snapshot of [instance] once the member [member] reads was given another value than
+     * [current], holds that value: `false` if it is [unchanged] itself; `true` if it reads back what [instance] holds;
+     * `false` if it reads back what [unchanged] does, or anything else where the instance as built has no snapshot
+     * ([unchanged] none); `null` if the assignment changed nothing or it reads back neither.
+     */
+    private fun verdictOf(
+        member: (Any) -> Any?,
+        instance: Any,
+        current: Any?,
+        unchanged: Snapshot?,
+        changed: Snapshot,
+    ): Boolean? {
+        val held = member(instance)
         if (valuesEqual(held, current)) return null
         if (changed.json == unchanged?.json) return false
-        val read = readOrUnset(slot, changed.back)
+        val read = readOrUnset(member, changed.back)
         return when {
             valuesEqual(read, held) -> true
-            unchanged == null || valuesEqual(read, readOrUnset(slot, unchanged.back)) -> false
+            unchanged == null || valuesEqual(read, readOrUnset(member, unchanged.back)) -> false
             else -> null
         }
     }
@@ -119,10 +143,10 @@ internal object StateSnapshotProbe {
         Snapshot(json, StateJson.mapper.readerFor(ownerType).readValue<Any>(json))
     }
 
-    /** [slot]'s value in [target], or [Unset] for an uninitialized `lateinit var`. */
+    /** [member]'s value in [target], or [Unset] for an uninitialized `lateinit var`. */
     @Suppress("TooGenericExceptionCaught")
-    private fun readOrUnset(slot: Slot, target: Any): Any? = try {
-        slot.read(target)
+    private fun readOrUnset(member: (Any) -> Any?, target: Any): Any? = try {
+        member(target)
     } catch (error: Exception) {
         if (isUninitializedProperty(error)) Unset else throw error
     }
@@ -461,7 +485,8 @@ internal object StateSnapshotProbe {
     fun sampleOf(type: KType, owner: JavaType): Any? = distinctForKType(type, null, 1, owner.bindings)
         ?: resolveKType(type, owner.bindings)?.let { instantiate(it, 1) }
 
-    private fun instantiateKotlin(type: JavaType, depth: Int): Any? {
+    /** An instance of Kotlin's [type] by its primary constructor, its parameters [given] by name or sampled. */
+    private fun instantiateKotlin(type: JavaType, depth: Int, given: Map<String, Any> = emptyMap()): Any? {
         val raw = type.rawClass
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null
         val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
@@ -469,7 +494,8 @@ internal object StateSnapshotProbe {
             ctor.isAccessible = true
             val args = HashMap<KParameter, Any?>()
             for (param in ctor.parameters) {
-                if (param.isOptional) continue
+                param.name?.let(given::get)?.let { args[param] = it }
+                if (param.isOptional || param in args) continue
                 val resolved = resolveKType(param.type, type.bindings)
                 val value = distinctForKType(param.type, null, depth + 1, type.bindings)
                     ?: resolved?.let { instantiate(it, depth + 1) }

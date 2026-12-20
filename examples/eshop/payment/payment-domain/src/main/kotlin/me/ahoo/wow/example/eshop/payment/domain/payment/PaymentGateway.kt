@@ -19,7 +19,7 @@ import java.math.BigDecimal
  * The payment gateway the payment context charges: an outside system, a domain service of [PaymentGatewaySaga]. The
  * server binds one; the eShop has only the [SimulatedPaymentGateway].
  */
-fun interface PaymentGateway {
+interface PaymentGateway {
     /**
      * Charges [amount] for the payment [paymentId], for what [description] says (the buyer's statement line). A
      * gateway charges once per [idempotencyKey]: the saga's execution, the same each time it handles the same commit,
@@ -31,6 +31,19 @@ fun interface PaymentGateway {
         description: String,
         idempotencyKey: String
     ): GatewayOutcome
+
+    /**
+     * Returns [amount] of the transaction [transactionId], which charged the payment [paymentId], for [reason]. A
+     * gateway refunds once per [idempotencyKey], as it charges once. A refund the gateway does not make fails, so that
+     * nobody takes the money for returned: the saga retries it, then parks the payment for an operator.
+     */
+    suspend fun refund(
+        paymentId: String,
+        transactionId: String,
+        amount: BigDecimal,
+        reason: String,
+        idempotencyKey: String,
+    )
 }
 
 /** What the gateway answers a charge. */
@@ -47,7 +60,7 @@ sealed interface GatewayOutcome {
  * or declines by a setting. Its answer is a function of the amount, so a test chooses the outcome by the order's total:
  * it approves an amount up to [limit] and declines one above it. Its transaction id is the charge's idempotency key.
  *
- * While [down] says so, the gateway is unreachable: a charge fails with a [PaymentGatewayUnreachableException], which
+ * While [down] says so, the gateway is unreachable: a charge or a refund fails with a [PaymentGatewayUnreachableException], which
  * the saga retries and then parks the payment for (the failure ledger's end-to-end test).
  */
 class SimulatedPaymentGateway(val limit: BigDecimal, private val down: () -> Boolean = { false }) : PaymentGateway {
@@ -70,6 +83,19 @@ class SimulatedPaymentGateway(val limit: BigDecimal, private val down: () -> Boo
                 "The gateway declined $amount for $paymentId ($description): it is over the limit of $limit.",
             )
         }
+
+    /** Returns the money it never took: nothing to do, once it is reachable. */
+    override suspend fun refund(
+        paymentId: String,
+        transactionId: String,
+        amount: BigDecimal,
+        reason: String,
+        idempotencyKey: String,
+    ) {
+        if (down()) {
+            throw PaymentGatewayUnreachableException("The payment gateway is unreachable: $paymentId is not refunded.")
+        }
+    }
 }
 
 // region unreachable

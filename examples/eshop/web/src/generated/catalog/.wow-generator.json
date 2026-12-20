@@ -2,24 +2,24 @@
   "version": 1,
   "files": {
     "eshop-catalog/brand/aggregate.ts": "21f5b823a8c9c60e61ec146852d7f6a572059559079a594581d726b6900452e7",
-    "eshop-catalog/brand/commandClient.ts": "635e30477c3768f5c9a30ce7a9058a8d79d34c43330389548bd34976688292bc",
+    "eshop-catalog/brand/commandClient.ts": "a22109cb24cc235d0266fa7ff0187141ad7897e5f35c4293483b7bd2a22625b6",
     "eshop-catalog/brand/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-catalog/brand/queryClient.ts": "a4aa537302123366073ea86589bdc310cb45a577d3cfddf75da50c5ec3762c7f",
     "eshop-catalog/category/aggregate.ts": "8b397698b849e37b91749238caa0207c3cc70344f7f6b2fc8c730fddc11a9cbe",
-    "eshop-catalog/category/commandClient.ts": "42b68e4162f920679a6d6120e4891be6d90577bb5dda96aa74ad085152e219c5",
+    "eshop-catalog/category/commandClient.ts": "2fe2ff192f0940f9bad5977b6d9b8b350f8f573f222069f2f314aec8b337c737",
     "eshop-catalog/category/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-catalog/category/queryClient.ts": "51769dace5e09ca4e3d9aa7fec055f028ba94eb02b77f404c053aa1aa34691bd",
     "eshop-catalog/client.ts": "28cfa7b6a2f12a1290cb25ff9a738b79152724a58ba8b2682c27785f3d76f232",
     "eshop-catalog/contract.ts": "f1498719ab8e342ec7762115c246c79cc5e38fc02b096bc36d53b60e51e91aaf",
     "eshop-catalog/enums.ts": "bcc901af67768ca7b1faf5b2ed33d16a2ce5a3f82848d063992635f185ef0caa",
     "eshop-catalog/index.ts": "fb99bc22afc2021e9ce1fe46c871c3f899fbbd7612b7167db5629f8fb7c37e89",
-    "eshop-catalog/manifest.ts": "72d8fb9cc98aaf53ff357298814d9de8029e16726013b471801d03f14de3ce05",
+    "eshop-catalog/manifest.ts": "763df815f73fe57b527e54212503d684a7a00a5b1c742d7c8614a1b0d16c393c",
     "eshop-catalog/product/aggregate.ts": "8c105af1143f46b65faa5233a9eb27699d4b9b50b2fed76ceacec50bf0b1f655",
     "eshop-catalog/product/commandClient.ts": "77fe4ba7d504ba826838c522ff5d8d7e0d6cbbc673ffa624494edba63502eedb",
     "eshop-catalog/product/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-catalog/product/queryClient.ts": "14b2a43ef910149950872559f32de82d5e5220e132009e04623b406430d42cc3",
     "eshop-catalog/routes.ts": "913ee18bc782f11da33562d14be2d53775122276452c0a65905e485ccfee1ee0",
-    "eshop-catalog/types.ts": "06e2b9c3ce69960b9f18a7424d7feec51771cfe64e156b71e13edbc9d53fb31b",
+    "eshop-catalog/types.ts": "eeb65f7d090af09d8ae18b12a06ccc4a7d3905bf93308530e9f3cfbc4ccfaac4",
     "index.ts": "53358c402aac5a307b6b750416698301221b17837af9410680e7cc0fae083b90"
   }
 }

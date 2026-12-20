@@ -119,7 +119,7 @@ override suspend fun transform(input: CommandInput): CommandTarget {
     if (chargeback.merchantReference.isBlank()) {
         reject(Payment.Rejections.UNKNOWN_PAYMENT, "Chargeback ${chargeback.disputeId} names no payment.")
     }
-    return CommandTarget.of(refundPayment, RefundPayment(chargeback.reason), chargeback.merchantReference)
+    return CommandTarget.of(recordChargeback, RecordChargeback(chargeback.disputeId, chargeback.reason), chargeback.merchantReference)
 }
 ```
 

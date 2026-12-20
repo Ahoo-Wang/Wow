@@ -17,6 +17,7 @@ import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
@@ -30,7 +31,8 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  *   marks [Node.Unknown] (outside the free-shape platform types `Any`, `CharSequence`).
  * - **Round-trip mismatches (#7959, #7840, on states, events, and commands; regardless of `schemaOverrides`, exempting
  *   write-only service route responses and custom deserializers):**
- *   1. a bean written as an object whose reader uses a delegating/scalar creator (`DELEGATING`);
+ *   1. a bean written as an object whose reader uses a delegating/scalar creator (`DELEGATING`), an inner class among
+ *      them, which Jackson builds only inside an instance of its outer class (#10018);
  *   2. an enum written as a JSON object (`@JsonFormat(shape = OBJECT)`), which `StrictReads` cannot read back;
  *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer);
  *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
@@ -163,8 +165,8 @@ internal object WrittenModelRefusals {
         "Payloads whose JSON Wow's state/command mappers write cannot be read back: " +
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
-            "@JsonAnySetter, or add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys)."
+            "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
+            "for map keys, or make an inner class a nested one: Kotlin's without inner, Java's static)."
 
     private class ShapeWalk(
         private val declared: Set<String>,
@@ -356,7 +358,10 @@ internal object WrittenModelRefusals {
                 found += "$path (${raw.name}): enum written as JSON object (@JsonFormat(shape = OBJECT)) cannot be read back"
                 return
             }
-            if (owner.readerKind == Node.ReaderKind.DELEGATING) {
+            if (owner.readerKind == Node.ReaderKind.DELEGATING && raw.isInner) {
+                found += "$path (${raw.name}): is an inner class, which Jackson builds only inside an instance of " +
+                    "${raw.enclosingClass.name} it is reading, and which the Manifest's checks do not take"
+            } else if (owner.readerKind == Node.ReaderKind.DELEGATING) {
                 found += "$path (${raw.name}): written as a JSON object but read by a " +
                     "delegating or scalar creator that cannot read an object back"
             }
@@ -367,3 +372,6 @@ internal object WrittenModelRefusals {
         }
     }
 }
+
+/** Whether this is an inner class: a Kotlin `inner class`, a Java nested class that is not `static`. */
+private val Class<*>.isInner: Boolean get() = isMemberClass && !Modifier.isStatic(modifiers)

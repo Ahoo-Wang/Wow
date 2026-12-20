@@ -14,7 +14,7 @@
 package me.ahoo.wow.example.eshop.payment.server
 
 import me.ahoo.wow.example.eshop.payment.api.payment.EshopPaymentContract
-import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 import me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CommandInput
@@ -31,8 +31,8 @@ class PaymentTransformers {
 }
 
 /**
- * Adapts the gateway's chargeback callback, [ChargebackNotified], mounted under the payment: the refund of the payment
- * it names. The command's headers keep the dispute ([DISPUTE_ID]), and so does the payment's event stream.
+ * Adapts the gateway's chargeback callback, [ChargebackNotified], mounted under the payment: the dispute recorded on the
+ * payment it names. The command's headers keep the dispute ([DISPUTE_ID]), and so does the payment's event stream.
  */
 class Chargebacks : CommandTransformer {
     override val input: CommandType = CommandType.of(EshopPaymentContract.Payment.TYPE, ChargebackNotified::class.java)
@@ -40,15 +40,15 @@ class Chargebacks : CommandTransformer {
     override suspend fun transform(input: CommandInput): CommandTarget {
         val chargeback = input.body as ChargebackNotified
         return CommandTarget.of(
-            type = CommandType.of(EshopPaymentContract.Payment.TYPE, RefundPayment::class.java),
+            type = CommandType.of(EshopPaymentContract.Payment.TYPE, RecordChargeback::class.java),
             aggregateId = chargeback.merchantReference,
-            body = RefundPayment("Chargeback ${chargeback.disputeId}: ${chargeback.reason}"),
+            body = RecordChargeback(chargeback.disputeId, chargeback.reason),
             headers = input.headers + (DISPUTE_ID to chargeback.disputeId),
         )
     }
 
     companion object {
-        /** The header naming the gateway's dispute a refund comes from. */
+        /** The header naming the gateway's dispute. */
         const val DISPUTE_ID: String = "dispute-id"
     }
 }
