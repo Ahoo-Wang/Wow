@@ -130,15 +130,6 @@ class UnreadEventMembersTest {
         complete(EvLine::class.java)
     }
 
-    @Test
-    fun `a member the class's ignorals write and do not read back is a known miss, as the state's static check`() {
-        // No mark of its own says it is not read back: only a round trip of an instance would show it.
-        val written = EvNoted("a").apply { note = "kept" }
-        logOf(written).note.assert().isEqualTo("")
-
-        UnheldEventMembers.problems("e", EvNoted::class.java, WrittenModels()).assert().isEmpty()
-    }
-
     private fun complete(event: Class<*>): Manifest =
         SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels()).complete(
             Manifest(
@@ -171,6 +162,7 @@ class UnreadEventMembersTest {
             Row(EvTagged::class.java, "tags") { EvTagged("a").apply { tags["color"] = "red" } },
             Row(JavaReadOnlyNote::class.java, "note") { JavaReadOnlyNote().apply { note("kept") } },
             Row(EvJvmTotalled::class.java, "total") { EvJvmTotalled("a", 5) },
+            Row(EvNoted::class.java, "note") { EvNoted("a").apply { note = "kept" } },
         )
     }
 }

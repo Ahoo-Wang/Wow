@@ -18,7 +18,7 @@ import tools.jackson.databind.JavaType
 import kotlin.reflect.full.primaryConstructor
 
 /**
- * The classes of a state the snapshot probes ([StateSnapshotProbe], [StateRoundTripProbe]) cannot round-trip an
+ * The classes of a state or an event the snapshot probes ([StateSnapshotProbe], [StateRoundTripProbe]) cannot round-trip an
  * instance of, and why: the build cannot make one, or Wow's JSON cannot write or read back the one it made. Where they
  * cannot, the checks that a snapshot holds a member's value go only as far as the build can tell without one, and
  * refuse nothing on a guess (#9838); the build is told so, one warning a class.
@@ -47,7 +47,7 @@ internal object UnprobedClasses {
     /** The warning of [type], which the probes could not round-trip for [reason]. */
     fun warning(type: JavaType, reason: String): String =
         "The build could not probe ${type.rawClass.name} by a snapshot round trip: $reason. The checks that a " +
-            "snapshot holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves out " +
+            "snapshot or the event log holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves out " +
             "for some values, one @JsonSetter(nulls) skips) went only as far as the build can tell without one."
 
     private fun unbuiltReason(type: JavaType): String {
