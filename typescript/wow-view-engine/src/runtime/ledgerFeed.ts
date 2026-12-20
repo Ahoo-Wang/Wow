@@ -177,15 +177,23 @@ export function ledgerOf(engine: {
 export const callerChanged = (): ViewCommandError =>
   new ViewCommandError(issue('view.write.caller-changed', []));
 
-/**
- * Whoever is asking now, for a command that reaches `engine` only later — one
- * queued behind another, or one that opens a view first: the check it makes
- * just before, refused once another is asking (`ViewEngine.forgetCaller`).
- */
-export function sameCaller(engine: Parameters<typeof ledgerOf>[0]): () => void {
+/** Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). */
+export function callerStays(
+  engine: Parameters<typeof ledgerOf>[0],
+): () => boolean {
   const ledger = ledgerOf(engine);
   const caller = ledger?.caller();
+  return () => ledger?.caller() === caller;
+}
+
+/**
+ * `callerStays` for a command that reaches `engine` only later — one queued
+ * behind another, or one that opens a view first: the check it makes just
+ * before, refused once another is asking.
+ */
+export function sameCaller(engine: Parameters<typeof ledgerOf>[0]): () => void {
+  const stays = callerStays(engine);
   return () => {
-    if (ledger?.caller() !== caller) throw callerChanged();
+    if (!stays()) throw callerChanged();
   };
 }

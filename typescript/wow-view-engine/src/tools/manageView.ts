@@ -26,6 +26,7 @@ import {
   type ViewAudience,
 } from '../model/index.js';
 import type { ViewEngine } from '../runtime/index.js';
+import { callerStays } from '../runtime/ledgerFeed.js';
 import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
 import {
   allowedAudiencesOf,
@@ -315,6 +316,8 @@ function checkPolicyAndPermissions(
 interface ShownManage {
   readonly fingerprint: string;
   readonly shownAt: number;
+  /** Whether whoever was asked is still the one asking. */
+  readonly callerStays: () => boolean;
 }
 
 /**
@@ -393,6 +396,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         {
           fingerprint: resolved.fingerprint,
           shownAt: (deps.now ?? Date.now)(),
+          callerStays: callerStays(resolved.engine),
         },
         ctx.signal,
       );
@@ -464,13 +468,14 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       if (
         !frozen ||
         ctx.confirmedAt < frozen.shownAt ||
-        frozen.fingerprint !== resolved.fingerprint
+        frozen.fingerprint !== resolved.fingerprint ||
+        !frozen.callerStays()
       ) {
         return toolError(
           'stale_confirmation',
           !frozen
             ? 'Confirmation snapshot is missing or expired. Please confirm again before persisting view changes.'
-            : 'The view or the call changed after the confirmation prompt was shown; please re-inspect and confirm again.',
+            : 'The view, the call or who is signed in changed after the confirmation prompt was shown; please re-inspect and confirm again.',
           {
             hint: 'Call view_inspect to inspect the latest view state and request fresh user confirmation before retrying.',
           },
