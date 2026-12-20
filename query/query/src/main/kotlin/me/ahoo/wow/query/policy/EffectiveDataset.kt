@@ -17,6 +17,7 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -68,11 +69,22 @@ class EffectiveDataset private constructor(
     val hidesGroups: Boolean
         get() = decision.hidesGroups
 
-    /** Validates [query] against denied/protected columns, window restrictions, and position-bearing cursors/streams. */
+    /**
+     * Validates [query] against denied/protected columns, fail-closed k-anonymity (refusing row-level reads and window
+     * metrics when [hidesGroups]), and position-bearing cursors/streams.
+     */
     fun admitQuery(query: Any, positions: Boolean = false) {
         validateQuery(query)
-        if (query is AggregationQuery) {
-            refuseWindows(query, decision, dataset)
+        if (decision.hidesGroups) {
+            when (query) {
+                is AggregationQuery -> refuseWindows(query, decision, dataset)
+                is CountQuery -> Unit
+                else -> throw ReadDeniedException(
+                    FrameworkCodes.AUTH_FORBIDDEN,
+                    "Dataset [${dataset.name}] refuses row-level reads while dataset policy enforces " +
+                        "k-anonymity (minGroupCount=${decision.minGroupCount}). Query it with count or aggregate.",
+                )
+            }
         }
         if (positions) {
             requirePositionAllowed()
@@ -234,16 +246,22 @@ class EffectiveDataset private constructor(
         )
     }
 
-    /** [record] without what this caller is refused: positions holding a protected value, system filters on one. */
+    /** [record] without what this caller is refused: row-level reads under k-anonymity, protected positions, system filters. */
     private fun recordUnder(record: RecordDescriptor): RecordDescriptor {
         val refused = SYSTEM_OPERATORS.filterValues { column ->
             column(dataset)?.let { matchesProtected(it.path, nonComparable) } != null
         }.keys
         val offered = record.copy(rootOperators = record.rootOperators - refused)
-        return if (protectsPosition) {
-            offered.copy(paging = record.paging - PagingMode.CURSOR, stream = StreamDescriptor(resumable = false))
-        } else {
-            offered
+        return when {
+            decision.hidesGroups -> offered.copy(
+                paging = emptyList(),
+                stream = StreamDescriptor(resumable = false),
+            )
+            protectsPosition -> offered.copy(
+                paging = record.paging - PagingMode.CURSOR,
+                stream = StreamDescriptor(resumable = false),
+            )
+            else -> offered
         }
     }
 

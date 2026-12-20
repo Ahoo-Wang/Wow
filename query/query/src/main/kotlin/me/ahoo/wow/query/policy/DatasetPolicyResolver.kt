@@ -59,16 +59,17 @@ enum class ColumnAction(val severity: Int) {
  *   (tighten-only, never loosening source restrictions).
  * - [columnActions]: dynamic per-column actions (`ALLOW`/`MASK`/`REDACT`/`DENY`); never weakens static
  *   [SensitivityLevel.CONFIDENTIAL] lineage to plaintext.
- * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`) for `AGGREGATION` and `COUNT`. Above
- *   1 it also refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), which are computed from every group,
- *   the hidden ones among them, and hides a group where a metric is computed from 1 to the minimum less 1 of its
- *   records: those its own filter holds whose fields it reads hold a value. What it leaves: it counts the rows
- *   aggregated, so with `elements` it counts elements and one record of as many elements passes it, and an element
- *   that leaves a field empty is not counted out, nor is a record of an empty array, nor a field its storage cannot
- *   test for presence (there, a column that always holds a value); `MIN`, `MAX`,
- *   `ANY`, `FIRST`, `LAST` and a `PERCENTILE` near 0 or 100 answer one record's value out of a group however large; a
- *   division by zero counts the record it leaves empty; and two metrics, or two queries, whose filters differ by one
- *   record answer that record by their difference. A policy that must stop these denies the columns or the metrics.
+ * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`). Above 1 it fails closed on
+ *   row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`), suppresses `COUNT` values in `1..minGroupCount-1`
+ *   to `0`, refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), which are computed from every group,
+ *   the hidden ones among them, and hides an `AGGREGATION` group where a metric is computed from 1 to the minimum less
+ *   1 of its records: those its own filter holds whose fields it reads hold a value. What it leaves: it counts the
+ *   rows aggregated, so with `elements` it counts elements and one record of as many elements passes it, and an
+ *   element that leaves a field empty is not counted out, nor is a record of an empty array, nor a field its storage
+ *   cannot test for presence (there, a column that always holds a value); `MIN`, `MAX`, `ANY`, `FIRST`, `LAST` and a
+ *   `PERCENTILE` near 0 or 100 answer one record's value out of a group however large; a division by zero counts the
+ *   record it leaves empty; and two metrics, or two queries, whose filters differ by one record answer that record by
+ *   their difference. A policy that must stop these denies the columns or the metrics.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */

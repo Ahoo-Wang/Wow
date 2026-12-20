@@ -266,7 +266,7 @@ internal class PostgresAccessPredicates(
         is IsEmptyFilter -> isEmpty(filter.field)
         is IsNullFilter -> "${columnOf(filter.field).quoted} IS NULL"
         is IsNotNullFilter -> "${columnOf(filter.field).quoted} IS NOT NULL"
-        is ExistsFilter -> "${columnOf(filter.field).quoted} IS NOT NULL"
+        is ExistsFilter -> exists(filter.field)
         else -> throw QueryViolation.StorageUnsupported("access filter [${filter.javaClass.simpleName}]").rejection()
     }
 
@@ -277,19 +277,34 @@ internal class PostgresAccessPredicates(
         ).rejection()
     }
 
+    /**
+     * Checks key presence in [rawColumn] (including explicit JSON `null` values, matching ClickHouse `JSONHas`),
+     * guarding `::jsonb` casts behind a short-circuiting `CASE WHEN` so empty/NULL raw text never raises a cast error.
+     */
+    private fun exists(field: QueryField<*>): String {
+        columnOf(field)
+        if (field.path.holdsNul()) return FALSE
+        val key = parameters.bind(SqlParameter.Text(field.path))
+        return if (rawColumn.typeName == "jsonb") {
+            "jsonb_exists(${rawColumn.quoted}, $key)"
+        } else {
+            "(CASE WHEN ${rawColumn.quoted} IS NOT NULL AND ${rawColumn.quoted} <> '' " +
+                "THEN jsonb_exists(${rawColumn.quoted}::jsonb, $key) ELSE FALSE END)"
+        }
+    }
+
     private fun equal(field: QueryField<*>, value: Any?): String {
         val col = columnOf(field)
         if (value == null) return "${col.quoted} IS NULL"
-        if (value is String && value.holdsNul()) return FALSE
-        val bound = bindScalar(col, value)
+        val bound = bindScalarOrNull(col, value) ?: return FALSE
         return if (col.array) "$bound = ANY(${col.quoted})" else "${col.compared} = $bound"
     }
 
     private fun within(field: QueryField<*>, values: List<Any?>): String {
         val col = columnOf(field)
-        val nonNull = values.filterNotNull().filterNot { it is String && it.holdsNul() }
-        if (nonNull.isEmpty()) return FALSE
-        val arrayParam = bindArray(col, nonNull)
+        val matched = matchingValues(col, values)
+        if (matched.isEmpty()) return FALSE
+        val arrayParam = bindArray(col, matched)
         return if (col.array) {
             "(${col.quoted} && $arrayParam)"
         } else {
@@ -299,15 +314,21 @@ internal class PostgresAccessPredicates(
 
     private fun containsAll(field: QueryField<*>, values: List<Any?>): String {
         val col = columnOf(field)
-        val nonNull = values.filterNotNull()
-        if (nonNull.any { it is String && it.holdsNul() }) return FALSE
-        if (nonNull.isEmpty()) return "${col.quoted} IS NOT NULL"
-        val arrayParam = bindArray(col, nonNull)
-        return if (col.array) "(${col.quoted} @> $arrayParam)" else FALSE
+        if (values.isEmpty()) return "${col.quoted} IS NOT NULL"
+        val matched = matchingValues(col, values)
+        if (matched.size < values.size) return FALSE
+        return if (col.array) {
+            "(${col.quoted} @> ${bindArray(col, matched)})"
+        } else {
+            matched.joinToString(" AND ", "(", ")") { "${col.compared} = ${bindMatchedScalar(col, it)}" }
+        }
     }
 
     private fun startsWith(field: QueryField<*>, prefix: String): String {
         val col = columnOf(field)
+        if (col.family != PostgresDatasetTypeFamily.STRING && col.family != PostgresDatasetTypeFamily.STRING_ARRAY) {
+            return FALSE
+        }
         if (prefix.holdsNul()) return FALSE
         val pattern = parameters.bind(SqlParameter.Text("${prefix.escapeLike()}%"))
         return if (col.array) {
@@ -322,20 +343,40 @@ internal class PostgresAccessPredicates(
         return if (col.array) "(${col.quoted} IS NOT NULL AND cardinality(${col.quoted}) = 0)" else FALSE
     }
 
-    private fun bindScalar(col: PostgresDatasetColumn, value: Any): String = when (col.family) {
+    private fun matchValue(col: PostgresDatasetColumn, value: Any?): Any? = when (col.family) {
         PostgresDatasetTypeFamily.STRING, PostgresDatasetTypeFamily.STRING_ARRAY ->
-            parameters.bind(SqlParameter.Text(value.toString()))
-        PostgresDatasetTypeFamily.INTEGER -> parameters.bind(SqlParameter.Int8((value as Number).toLong()))
+            (value as? String)?.takeUnless { it.holdsNul() }
+        PostgresDatasetTypeFamily.INTEGER -> when (value) {
+            is Byte, is Short, is Int, is Long -> value.toLong()
+            else -> null
+        }
+        PostgresDatasetTypeFamily.BOOLEAN -> value as? Boolean
+        else -> null
+    }
+
+    private fun matchingValues(col: PostgresDatasetColumn, values: List<Any?>): List<Any> =
+        values.mapNotNull { matchValue(col, it) }
+
+    private fun bindScalarOrNull(col: PostgresDatasetColumn, value: Any): String? =
+        matchValue(col, value)?.let { bindMatchedScalar(col, it) }
+
+    private fun bindMatchedScalar(col: PostgresDatasetColumn, value: Any): String = when (col.family) {
+        PostgresDatasetTypeFamily.STRING, PostgresDatasetTypeFamily.STRING_ARRAY ->
+            parameters.bind(SqlParameter.Text(value as String))
+        PostgresDatasetTypeFamily.INTEGER -> parameters.bind(SqlParameter.Int8(value as Long))
         PostgresDatasetTypeFamily.BOOLEAN -> parameters.bind(SqlParameter.Bool(value as Boolean))
-        else -> parameters.bind(SqlParameter.Text(value.toString()))
+        else -> throw QueryViolation.StorageUnsupported(
+            "access column [${col.name}] of type [${col.typeName}]",
+        ).rejection()
     }
 
     private fun bindArray(col: PostgresDatasetColumn, values: List<Any>): String = when (col.family) {
-        PostgresDatasetTypeFamily.INTEGER -> {
-            val longs = values.map { (it as Number).toLong() }
-            parameters.bind(SqlParameter.Array("int8", longs))
-        }
+        PostgresDatasetTypeFamily.STRING, PostgresDatasetTypeFamily.STRING_ARRAY ->
+            parameters.bind(SqlParameter.Array("text", values))
+        PostgresDatasetTypeFamily.INTEGER -> parameters.bind(SqlParameter.Array("int8", values))
         PostgresDatasetTypeFamily.BOOLEAN -> parameters.bind(SqlParameter.Array("bool", values))
-        else -> parameters.bind(SqlParameter.Array("text", values.map(Any::toString)))
+        else -> throw QueryViolation.StorageUnsupported(
+            "access column [${col.name}] of type [${col.typeName}]",
+        ).rejection()
     }
 }

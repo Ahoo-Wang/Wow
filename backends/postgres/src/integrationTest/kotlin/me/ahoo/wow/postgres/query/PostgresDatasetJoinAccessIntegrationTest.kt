@@ -323,22 +323,33 @@ class PostgresDatasetJoinAccessIntegrationTest {
                 .list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             rowsFalse.map { it["order_id"].asString() }.assert().containsExactly("o1")
 
-            // 3. Layer 3 AND + k-anonymity on PostgreSQL: minGroupCount = 2 drops bucket of size 1, keeps bucket of size 2!
+            // 3. Layer 3 AND row filter + MASK on row-level list, and fail-closed k-anonymity when minGroupCount = 2.
             val amountAttr: AccessAttribute.Single<Any, Int> = AccessAttribute.single(
                 "amount",
                 Int::class.javaObjectType
             )
-            val layer3 = DatasetPolicyResolver { _, _, _ ->
+            val layer3Row = DatasetPolicyResolver { _, _, _ ->
+                DatasetPolicyDecision.of(
+                    rowFilter = AccessPredicate.Comparison(amountAttr, AccessOperator.IN, listOf(100, 200, 300)),
+                    columnActions = mapOf("store_name" to ColumnAction.MASK),
+                )
+            }
+            val gwLayer3Row = buildEngine(dsKeepUnmatched, listOf(layer3Row)).datasets[dsKeepUnmatched.name]!!
+            val l3Rows = gwLayer3Row.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
+            l3Rows.map { it["order_id"].asString() }.assert().containsExactly("o1", "o3")
+            l3Rows.all { it["store_name"].asString() == "***" }.assert().isTrue()
+
+            val layer3KAnon = DatasetPolicyResolver { _, _, _ ->
                 DatasetPolicyDecision.of(
                     rowFilter = AccessPredicate.Comparison(amountAttr, AccessOperator.IN, listOf(100, 200, 300)),
                     columnActions = mapOf("store_name" to ColumnAction.MASK),
                     minGroupCount = 2,
                 )
             }
-            val gwLayer3 = buildEngine(dsKeepUnmatched, listOf(layer3)).datasets[dsKeepUnmatched.name]!!
-            val l3Rows = gwLayer3.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
-            l3Rows.map { it["order_id"].asString() }.assert().containsExactly("o1", "o3")
-            l3Rows.all { it["store_name"].asString() == "***" }.assert().isTrue()
+            val gwLayer3 = buildEngine(dsKeepUnmatched, listOf(layer3KAnon)).datasets[dsKeepUnmatched.name]!!
+            org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.policy.ReadDeniedException> {
+                gwLayer3.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
+            }
 
             // Grouping by a MASKed column (store_name) is rejected; grouping by tenant_id ('t1' has 2 rows: o1 & o3)
             // passes minGroupCount = 2; COUNT on o1 alone (1 < 2) is suppressed to 0!

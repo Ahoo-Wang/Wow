@@ -185,7 +185,11 @@ internal class AccessPredicates(
         is AndFilter -> filter.operands.joinToString(" AND ", "(", ")") { compile(it) }
         is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { compile(it) }
         is NorFilter -> ClickHouseFilterCompiler.nor(filter.operands.map(::compile))
-        is EqualFilter -> holds(attributeOf(filter.field), listOf(filter.value))
+        is EqualFilter -> if (filter.value == null) {
+            isNull(attributeOf(filter.field), true)
+        } else {
+            holds(attributeOf(filter.field), listOf(filter.value))
+        }
         is InFilter -> holds(attributeOf(filter.field), filter.values)
         is ContainsAllFilter -> holdsAll(attributeOf(filter.field), filter.values)
         is StartsWithFilter -> startsWith(attributeOf(filter.field), filter.value)
@@ -209,12 +213,12 @@ internal class AccessPredicates(
         }
     }
 
-    /** Whether [attribute] holds every one of [values]: a single one only if they are one value. */
+    /** Whether [attribute] holds every one of [values]: empty matches any non-null value; a single one only if all equal it. */
     private fun holdsAll(attribute: Attribute, values: List<Any?>): String {
+        if (values.isEmpty()) return isNull(attribute, false)
         val bound = operands(attribute, values)
         return when {
             bound.size < values.size -> "0"
-            bound.isEmpty() -> "1"
             attribute.multiple -> "hasAll(${attribute.column}, [${bound.joinToString(", ")}])"
             else -> bound.joinToString(" AND ", "(", ")") { "${attribute.column} = $it" }
         }
@@ -238,10 +242,20 @@ internal class AccessPredicates(
         "${attribute.column} ${if (none) "IS NULL" else "IS NOT NULL"}"
     }
 
-    /** [values] of [attribute]'s type, bound; one of another type holds of no value of it. */
-    private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values
-        .filter { TypeOf.of(it) == attribute.element }
-        .map { parameters.bind(it.toString(), attribute.element.parameter) }
+    /** [values] of [attribute]'s type, bound; a null or wrong-typed operand holds of no value of it. */
+    private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values.mapNotNull { value ->
+        val normalized = normalizeOperand(attribute.element, value) ?: return@mapNotNull null
+        parameters.bind(normalized, attribute.element.parameter)
+    }
+
+    private fun normalizeOperand(expected: TypeOf, value: Any?): String? = when (expected) {
+        TypeOf.STRING -> value as? String
+        TypeOf.INTEGER -> when (value) {
+            is Byte, is Short, is Int, is Long -> value.toLong().toString()
+            else -> null
+        }
+        TypeOf.BOOLEAN -> (value as? Boolean)?.toString()
+    }
 
     private fun jsonType(attribute: Attribute): String = "JSONType($rawExpr, ${attribute.key})"
 
@@ -267,15 +281,6 @@ internal class AccessPredicates(
         ;
 
         companion object {
-            fun of(value: Any?): TypeOf = when (value) {
-                is String -> STRING
-                is Long -> INTEGER
-                is Boolean -> BOOLEAN
-                else -> throw QueryViolation.StorageUnsupported(
-                    "an access restriction's operand of type [${value?.javaClass?.simpleName ?: "null"}]",
-                ).rejection()
-            }
-
             fun ofColumn(element: String, type: String): TypeOf = entries.firstOrNull { it.parameter == element }
                 ?: throw QueryViolation.StorageUnsupported("an access column of type [$type]").rejection()
         }
