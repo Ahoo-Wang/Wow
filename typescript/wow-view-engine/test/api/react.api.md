@@ -1440,6 +1440,7 @@ interface DatasetResource {
 // @public
 class DatasetResources {
     constructor(engine: DatasetRegistrar, init: DatasetResourcesOptions);
+    forgetCaller(): void;
     refresh(options?: ReadOptions): Promise<DatasetRefresh>;
     get resources(): readonly DatasetResource[];
 }
@@ -3517,6 +3518,7 @@ interface RecordColumnView {
     kind: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;

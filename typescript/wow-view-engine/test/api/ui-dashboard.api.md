@@ -3127,6 +3127,7 @@ const enCatalogue: {
     'view.write.conflict-unreadable': string;
     'view.write.not-a-conflict': string;
     'view.write.not-pending': string;
+    'view.write.caller-changed': string;
     'view.write.in-flight': string;
     'view.write.unknown-pending': string;
     'view.write.conflict-pending': string;
@@ -5014,6 +5015,7 @@ interface RecordColumnView {
     kind: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;

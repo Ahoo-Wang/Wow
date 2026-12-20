@@ -1,4 +1,4 @@
-# Message keys — 2319.
+# Message keys — 2320.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -2305,6 +2305,7 @@ view.save.not-applied
 view.system.read-only
 view.title.empty
 view.title.too-long
+view.write.caller-changed
 view.write.conflict
 view.write.conflict-pending
 view.write.conflict-unreadable

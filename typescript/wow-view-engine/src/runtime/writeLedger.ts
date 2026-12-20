@@ -143,7 +143,23 @@ export class WriteLedger {
   }
 
   /**
-   * A new logical write: a fresh `requestId`, then the one path out.
+   * The way out for a command that begins now. A command reads before it
+   * writes — the revision to write against, the preferences to write over, a
+   * query to wait for — and what it then sends is this caller's, so it asks
+   * for this before its first wait: once another is asking (`forget`), it is
+   * refused (`view.write.caller-changed`) and nothing is sent in their name.
+   */
+  begin(): WriteLedger['dispatch'] {
+    const { calls } = this;
+    return async (payload, runtime, options) => {
+      this.requireCalling(calls);
+      return this.dispatch(payload, runtime, options);
+    };
+  }
+
+  /**
+   * A new logical write: a fresh `requestId`, then the one path out. Called
+   * directly only by a command that waited for nothing (`begin`).
    * `target` is a runtime the write's effect acts on that is not the one it
    * goes out through — the board a panel's view is saved from, whose own
    * writes this one must not wait behind (`applyWriteEffect`). `scope` is
@@ -186,6 +202,9 @@ export class WriteLedger {
    */
   forget(): void {
     this.calls = {};
+    for (const [requestId, owner] of this.owners)
+      if (owner.getSnapshot().write?.requestId === requestId)
+        owner.setWrite(null);
     this.writes.clear();
     this.settled.clear();
     this.inFlight.clear();
@@ -287,7 +306,10 @@ export class WriteLedger {
     const { calls } = this;
 
     try {
-      if (before) await before();
+      if (before) {
+        await before();
+        this.requireCalling(calls);
+      }
       const requestId = retryId ?? this.nextRequestId();
       const context: WriteOptions = { requestId };
       if (runtime) this.owners.set(requestId, runtime);
@@ -341,6 +363,12 @@ export class WriteLedger {
       shown.requestId === requestId ||
       !this.writes.has(shown.requestId)
     );
+  }
+
+  /** Refuses a command whose caller is no longer the one asking. */
+  private requireCalling(calls: object): void {
+    if (this.calls !== calls)
+      throw new ViewCommandError(issue('view.write.caller-changed', []));
   }
 
   /** Each action against its own method on the port. */

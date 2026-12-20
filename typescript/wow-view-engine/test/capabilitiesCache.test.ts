@@ -242,4 +242,36 @@ describe('the descriptor cache', () => {
     await cache.revalidate('unknown');
     expect(describe).toHaveBeenCalledTimes(1);
   });
+
+  it('asks again for the next caller: after a failure, a read on its way, and what it holds', async () => {
+    const failed = vi.fn();
+    const cache = new DescriptorCache({ now: () => 0, failed });
+    const describe = vi
+      .fn<Describe>()
+      .mockRejectedValueOnce(new Error('403'))
+      .mockResolvedValueOnce(read(ordersDescriptor()))
+      .mockResolvedValueOnce(notModified('sha256:orders-1'));
+    await expect(cache.load('orders', describe)).resolves.toBeNull();
+    cache.askAgain();
+    await expect(cache.load('orders', describe)).resolves.not.toBeNull();
+    cache.askAgain();
+    // Held meanwhile, and asked by the version held.
+    expect(cache.current('orders')?.version).toBe('sha256:orders-1');
+    await cache.load('orders', describe);
+    expect(describe).toHaveBeenCalledTimes(3);
+    expect(describe).toHaveBeenLastCalledWith('sha256:orders-1');
+
+    const late = deferred<never>();
+    const slow = vi
+      .fn<Describe>()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValue(read(ordersDescriptor()));
+    failed.mockClear();
+    const first = cache.load('slow', slow);
+    cache.askAgain();
+    await expect(cache.load('slow', slow)).resolves.not.toBeNull();
+    late.reject(new Error('403'));
+    await first;
+    expect(failed).not.toHaveBeenCalled();
+  });
 });

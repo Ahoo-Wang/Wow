@@ -234,7 +234,7 @@ export class ViewWriteError extends Error {
 - **分块、限流**：一次至多 `RuntimeLimits.referenceBatch`（200）个，导出与分组多的结果按块问；整个引擎同时在途的请求至多 `RuntimeLimits.referenceConcurrency`（4）个，不分 remote，其余按先来后到排队，有请求落地再发；排队中的请求同样可以并入，所有等它的调用方都取消了就直接丢掉、从不发出。**两条道**：视图自己的（页、分组、条件里的 id、读全的一条记录）排在导出前面，导出只在没有视图的请求在等时才占槽位，所以写文件从不拖慢屏上的名称；视图并入导出排着的请求，就把它带进自己这条道。导出把每个 remote 的全部 id 一次交给缓存（`lane: 'export'`），分块与限流都由缓存做；
 - **没回来就显示 id**：等待中、答里没有、读失败都显示 id 本身，不挡渲染；答里没有的记作「未解析」不再问，**失败不缓存**，下次再问，并经 `onError` 报（`kind: 'query'`、`operation: 'labels'`、`remote`）；
 - **取消与超时**：一个请求只在**所有**等它的调用方都取消后才取消，取消时**当即**让出槽位——源不理会 signal、永远不答也占不住它，迟到的答复丢掉；每个请求至多 `RuntimeLimits.referenceTimeout`（10 秒），超时按失败处理：不缓存、显示 id、经 `onError` 报（`ReferenceLabelTimeoutError`）。下一份结果问过之后，上一份的请求才放开，视图释放时一并取消；
-- **换了调用者**：`ViewEngine.forgetCaller()` 一次忘掉为前一个调用者读到与写下的：名称、列表、偏好、未了结的写入与没写出去的页签；在途的请求被叫停或落不进任何缓存，它的写入也不记结局。打开着的视图由宿主以调用者为 `key` 重画；
+- **换了调用者**：`ViewEngine.forgetCaller()` 一次忘掉为前一个调用者读到与写下的：名称、列表、偏好、未了结的写入与没写出去的页签；在途的请求被叫停或落不进任何缓存，它的写入也不记结局；命令从开始时就认定自己的调用者（`WriteLedger.begin`），换人之后还没发出的一律拒绝（`view.write.caller-changed`）；数据源的描述在下一次打开时重新问；`DatasetResources.forgetCaller()` 另外忘掉数据集与它们的措辞。打开着的视图由宿主以调用者为 `key` 重画；
 - **失效**：`ViewEngine.invalidateLabels(remote?, ids?)` 忘掉读过的名称，屏上的视图重画时再问；
 - **按名称排序与搜索不在这里**：服务端只能按存着的 id 排、按存着的文本搜，名称要排、要搜就冗余进读模型（例如 `customerName`）再按它排、按它搜（D354 ⑤）。规则只有一个 `sortable`，不另加字段：
   - **缺省不排**：`defineView` 给带 `remote` 的 `reference` 缺省 `sortable` 关，描述符能排也一样，规格写 `sortable: true` 才开；手写的 `FieldDefinition` 本来就要写 `true`；

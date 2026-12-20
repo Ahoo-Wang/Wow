@@ -1310,6 +1310,7 @@ export interface DatasetResource {
 // @public
 export class DatasetResources {
     constructor(engine: DatasetRegistrar, init: DatasetResourcesOptions);
+    forgetCaller(): void;
     refresh(options?: ReadOptions): Promise<DatasetRefresh>;
     get resources(): readonly DatasetResource[];
 }
@@ -3068,6 +3069,7 @@ export interface RecordColumnView {
     kind: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;

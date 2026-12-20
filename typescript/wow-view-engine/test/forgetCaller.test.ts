@@ -22,12 +22,23 @@ import {
   MemoryViewStore,
   ViewEngine,
   ViewStoreError,
+  isViewCommandError,
   isViewWriteError,
+  type ViewInstance,
+  type ViewPermissions,
   type ViewPreferences,
   type ViewStore,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
-import { deferred, mine, ordersDefinition } from './fixtures.js';
+import {
+  dashboardConfig,
+  deferred,
+  mine,
+  ordersDefinition,
+  overviewDefinition,
+  recordConfig,
+  testSource,
+} from './fixtures.js';
 
 /** Alice's store and Bob's, behind one port: whoever is asking now. */
 function twoCallers() {
@@ -176,5 +187,274 @@ describe('ViewEngine.forgetCaller', () => {
     expect(labels.text('customers', 'c2')).toBe('c2');
     await labels.want('customers', ['c1', 'c2']);
     expect(labels.text('customers', 'c2')).toBe('bob:c2');
+  });
+
+  it('drops the summaries read, and those of a list still on its way', async () => {
+    const { engine, stores, as } = twoCallers();
+    await engine.list('orders');
+    const late = deferred<Awaited<ReturnType<MemoryViewStore['list']>>>();
+    const aliceList = await stores.alice.list('orders');
+    vi.spyOn(stores.alice, 'list').mockReturnValue(late.promise);
+    const listing = engine.list('orders');
+    as('bob');
+    engine.forgetCaller();
+    late.resolve(aliceList);
+    await listing;
+    // With no list of Bob's own between, his rename reads the store.
+    const read = vi.spyOn(stores.bob, 'get');
+    await engine.rename('orders-1', 'Bob renames');
+    expect(read).toHaveBeenCalledWith('orders-1', expect.anything());
+    expect((await stores.bob.get('orders-1')).title).toBe('Bob renames');
+  });
+
+  it('takes the outcome off a view still open', async () => {
+    const { engine, stores } = twoCallers();
+    vi.spyOn(stores.alice, 'rename').mockRejectedValue(
+      new ViewStoreError('UNAVAILABLE', 'gone'),
+    );
+    const view = await engine.open('orders-1');
+    await expect(engine.rename('orders-1', 'A')).rejects.toThrow();
+    expect(view.getSnapshot().write).not.toBeNull();
+    engine.forgetCaller();
+    expect(view.getSnapshot().write).toBeNull();
+  });
+
+  it('has the next caller’s commands wait for none of the last one’s writes', async () => {
+    const { engine, stores, as } = twoCallers();
+    const never = vi
+      .spyOn(stores.alice, 'setPreferences')
+      .mockReturnValue(new Promise(() => {}));
+    void engine.rememberTab('orders', 'board', 'one');
+    await vi.waitFor(() => expect(never).toHaveBeenCalled());
+    as('bob');
+    engine.forgetCaller();
+    await engine.reorder('orders', ['system:orders:all']);
+    expect((await stores.bob.getPreferences('orders')).order).toEqual([
+      'system:orders:all',
+    ]);
+    await engine.rememberTab('orders', 'board', 'two');
+    expect((await stores.bob.getPreferences('orders')).lastTabs).toEqual({
+      board: 'two',
+    });
+  });
+
+  it('never rejects for a tab whose write fails after the change', async () => {
+    const { engine, stores, as } = twoCallers();
+    const late = deferred<never>();
+    const write = vi
+      .spyOn(stores.alice, 'setPreferences')
+      .mockReturnValue(late.promise);
+    const remembering = engine.rememberTab('orders', 'board', 'one');
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    as('bob');
+    engine.forgetCaller();
+    late.reject(new ViewStoreError('UNAVAILABLE', 'gone'));
+    await expect(remembering).resolves.toBeUndefined();
+  });
+
+  it('writes no tab the last caller switched to and had not written yet', async () => {
+    const { engine, stores, as } = twoCallers();
+    const go = deferred<void>();
+    const set = stores.alice.setPreferences.bind(stores.alice);
+    const write = vi
+      .spyOn(stores.alice, 'setPreferences')
+      .mockImplementation(async (...args) => {
+        await go.promise;
+        return set(...args);
+      });
+    const first = engine.rememberTab('orders', 'board', 'one');
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    const second = engine.rememberTab('orders', 'board', 'two');
+    as('bob');
+    engine.forgetCaller();
+    const read = vi.spyOn(stores.bob, 'getPreferences');
+    go.resolve();
+    await Promise.all([first, second]);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+const ADMIN = (): ViewPermissions => ({
+  createPersonal: true,
+  createShared: true,
+  reorder: true,
+  setDefault: true,
+  editSystem: true,
+  instance: () => ({
+    save: true,
+    rename: true,
+    delete: true,
+    changeAudience: true,
+  }),
+});
+
+const shared = (
+  id: string,
+  over: Partial<ViewInstance> = {},
+): ViewInstance => ({
+  id,
+  definitionId: 'orders',
+  title: id,
+  scope: 'shared',
+  revision: '1',
+  config: recordConfig(),
+  ...over,
+});
+
+/** The members of the store a command writes through. */
+const WRITES = [
+  'create',
+  'save',
+  'rename',
+  'changeAudience',
+  'delete',
+  'setPreferences',
+] as const;
+
+/**
+ * A command that has read and not yet written when the caller changes: it
+ * was asked for by the last one, so it is not sent as the next one's.
+ */
+describe('a command that has sent nothing when the caller changes', () => {
+  const BOARD = shared('board', {
+    definitionId: 'overview',
+    config: dashboardConfig({
+      panels: [
+        {
+          id: 'p',
+          kind: 'view',
+          instanceId: 'sys',
+          bindings: [],
+          layout: { x: 0, y: 0, w: 12, h: 4 },
+        },
+      ] as never,
+    }),
+  });
+
+  it.each<{
+    name: string;
+    /** The read the command is held at, and which call of it. */
+    reads: 'get' | 'getPreferences';
+    of?: string;
+    run(engine: ViewEngine): Promise<unknown>;
+  }>([
+    {
+      name: 'reorder',
+      reads: 'getPreferences',
+      run: engine => engine.reorder('orders', ['view']),
+    },
+    {
+      name: 'setDefault',
+      reads: 'getPreferences',
+      run: engine => engine.setDefault('orders', 'view'),
+    },
+    {
+      name: 'setAutoRun',
+      reads: 'getPreferences',
+      run: engine => engine.setAutoRun('orders', true),
+    },
+    {
+      name: 'rename',
+      reads: 'get',
+      of: 'view',
+      run: engine => engine.rename('view', 'Alice’s'),
+    },
+    {
+      name: 'changeAudience',
+      reads: 'get',
+      of: 'view',
+      run: engine => engine.changeAudience('view', 'personal'),
+    },
+    {
+      name: 'delete',
+      reads: 'get',
+      of: 'view',
+      run: engine => engine.delete('view'),
+    },
+    {
+      name: 'publishAsSystem',
+      reads: 'get',
+      of: 'view',
+      run: engine => engine.publishAsSystem('view'),
+    },
+    {
+      name: 'publishAsSystem, while a board’s panels are read',
+      reads: 'get',
+      of: 'sys',
+      run: engine => engine.publishAsSystem('board'),
+    },
+    {
+      name: 'addToDashboard',
+      reads: 'get',
+      of: 'view',
+      run: engine => engine.addToDashboard('board', 'view'),
+    },
+  ])('refuses $name, and writes nothing', async ({ reads, of, run }) => {
+    const store = new MemoryViewStore({
+      instances: [
+        shared('view'),
+        shared('sys', { scope: 'system', stored: true }),
+        BOARD,
+      ],
+      permissions: ADMIN,
+    });
+    const engine = new ViewEngine({
+      resources: [
+        { definition: ordersDefinition(), source: memorySource([]) },
+        { definition: overviewDefinition() },
+      ],
+      store,
+    });
+    const go = deferred<void>();
+    const real = store[reads].bind(store) as (id: string) => Promise<never>;
+    const read = vi.spyOn(store, reads).mockImplementation(async id => {
+      if (of === undefined || id === of) await go.promise;
+      return real(id);
+    });
+    const writes = WRITES.map(member => vi.spyOn(store, member));
+
+    const told = run(engine).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.waitFor(() =>
+      expect(
+        read.mock.calls.some(([id]) => of === undefined || id === of),
+      ).toBe(true),
+    );
+    engine.forgetCaller();
+    go.resolve();
+
+    const refused = await told;
+    expect(isViewCommandError(refused) && refused.issue.code).toBe(
+      'view.write.caller-changed',
+    );
+    for (const write of writes) expect(write).not.toHaveBeenCalled();
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('refuses a save whose query lands after the change', async () => {
+    const store = new MemoryViewStore({
+      instances: [shared('view')],
+      permissions: ADMIN,
+    });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: [{ definition: ordersDefinition(), source }],
+      store,
+    });
+    const view = await engine.open('view');
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().query.status).toBe('success'),
+    );
+    const save = vi.spyOn(store, 'save');
+    view.refresh();
+    const saving = engine.save(view);
+    const told = expect(saving).rejects.toMatchObject({
+      issue: { code: 'view.write.caller-changed' },
+    });
+    engine.forgetCaller();
+    await told;
+    expect(save).not.toHaveBeenCalled();
   });
 });

@@ -161,7 +161,11 @@ export class ViewEngine {
     current: definitionId => this.preferenceCache.current(definitionId),
     update: (definitionId, change) =>
       this.preferenceCommands.quietly(definitionId, change),
-    abandon: handle => this.ledger.abandonWrite(handle),
+    abandon: handle => {
+      // Let go of already where the caller it was written for was forgotten.
+      if (this.ledger.pendingWrites().has(handle.id))
+        this.ledger.abandonWrite(handle);
+    },
   });
 
   constructor(options: ViewEngineOptions) {
@@ -192,7 +196,10 @@ export class ViewEngine {
       cache: this.preferenceCache,
       guard: this.guard,
       permissions: definitionId => this.permissions(definitionId),
-      dispatch: payload => this.ledger.dispatch(payload, undefined),
+      begin: () => {
+        const dispatch = this.ledger.begin();
+        return payload => dispatch(payload, undefined);
+      },
     });
     this.writes = new InstanceWrites({
       store: this.store,
@@ -446,6 +453,7 @@ export class ViewEngine {
   /** First save creates, later saves overwrite. Both need a clean draft. */
   async save(runtime: ViewRuntime): Promise<ViewInstance> {
     const target = this.runtimes.require(runtime);
+    const dispatch = this.ledger.begin();
     const state = await savableState(target);
 
     if (!state.saved) {
@@ -456,7 +464,7 @@ export class ViewEngine {
         config: storable(target, state.draft),
       };
       this.guard.requireCreate(target.definition.id, state.scope);
-      return (await this.ledger.dispatch(
+      return (await dispatch(
         { action: 'create', input, intent: 'first-save' },
         target,
       )) as ViewInstance;
@@ -470,7 +478,7 @@ export class ViewEngine {
       revision: saved.revision,
       config: storable(target, state.draft),
     };
-    return (await this.ledger.dispatch(payload, target, {
+    return (await dispatch(payload, target, {
       scope: saved.scope,
     })) as ViewInstance;
   }
@@ -485,12 +493,13 @@ export class ViewEngine {
     input: SaveAsInput,
   ): Promise<ViewInstance> {
     const target = this.runtimes.require(runtime);
+    const dispatch = this.ledger.begin();
     // Judged at the scope it is going to, not the one it came from.
     const state = await savableState(target, input.scope);
     const title = requireTitle(input.title);
     this.guard.requireCreate(target.definition.id, input.scope);
 
-    return (await this.ledger.dispatch(
+    return (await dispatch(
       {
         action: 'create',
         input: {
@@ -724,18 +733,23 @@ export class ViewEngine {
   /**
    * Forgets what was read and written for the caller so far: the lists and
    * preferences, the names of reference ids, every write not settled and its
-   * draft's outcome. A host that keeps one engine while who is asking changes
+   * draft's outcome; a source's description is asked again. A host that keeps one engine while who is asking changes
    * — another user signs in, the reader switches space — calls it at the
    * change, and draws its views anew (a `key` of the caller on each surface):
    * an open view holds the rows it read until it is closed. What is on its
-   * way for the earlier caller lands in nothing.
+   * way for the earlier caller lands in nothing, and a command of theirs that
+   * has sent nothing yet is refused (`view.write.caller-changed`). A write
+   * already sent is the store's to answer, so the same caller back at once
+   * may read a list older than it.
    */
   forgetCaller(): void {
     this.ledger.forget();
     this.tabs.forget();
+    this.preferenceCommands.forget();
     this.preferenceCache.forget();
     this.summaries.forget();
     this.labels.forget(new DOMException('The caller changed.', 'AbortError'));
+    this.capabilities.forgetCaller();
   }
 
   dispose(): void {

@@ -168,6 +168,11 @@ export class SourceCapabilities {
     }
   }
 
+  /** Asks each source again at its next opening: another caller is asking. */
+  forgetCaller(): void {
+    this.cache.askAgain();
+  }
+
   /**
    * Starts reading a source's descriptor without waiting, for a view made
    * from nothing (`create`), which cannot wait: it runs on what is held,
