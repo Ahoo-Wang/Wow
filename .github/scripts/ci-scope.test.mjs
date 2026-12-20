@@ -913,13 +913,23 @@ test('the tests of the CI scripts run on every pull request, whatever its scope'
   );
   const job = /^ {2}ci-scripts:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
   assert.match(job, /run: npm run --silent test:ci-scripts$/m);
-  assert.doesNotMatch(job, /^ {4}(?:if|needs):/m);
-  assert.doesNotMatch(job, /continue-on-error/);
+  assert.doesNotMatch(job, /^ +(?:if|needs|ref|continue-on-error):/m);
+  assert.equal(
+    JSON.parse(
+      readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+    ).scripts['test:ci-scripts'],
+    'node --test .github/scripts/*.test.mjs scripts/*.test.mjs',
+  );
+  // Nor do the triggers leave a change out.
+  assert.doesNotMatch(
+    /^on:\n((?: .*\n)+)/m.exec(ci)[1],
+    /^ +(?:paths|paths-ignore|types):/m,
+  );
   assert.match(
     /^ {2}ci-gate:\n[\s\S]*?needs:\s*\[([^\]]+)\]/m.exec(ci)[1],
     /\bci-scripts,/,
   );
-  // Only there: no other job runs them a second time.
+  // Only there: no other job runs the whole suite a second time.
   assert.equal(ci.match(/test:ci-scripts/g).length, 1);
 });
 
@@ -927,6 +937,16 @@ test('a pull request is scoped by the rules of its base commit, its own only add
   const ci = readFileSync(
     new URL('../workflows/ci.yml', import.meta.url),
     'utf8',
+  );
+  const scope = /^ {2}scope:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
+  assert.doesNotMatch(scope, /continue-on-error/);
+  assert.match(
+    scope,
+    /if: github\.event_name == 'pull_request'\n +env:\n +BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n +run: git worktree add/,
+  );
+  assert.match(
+    scope,
+    /HEAD_ROOT: \$\{\{ github\.event_name == 'pull_request' && github\.workspace \|\| '' \}\}\n/,
   );
   assert.match(
     ci,
@@ -980,6 +1000,11 @@ test('a pull request is scoped by the rules of its base commit, its own only add
       ),
     );
     assert.notEqual(readFileSync(scriptOf(head), 'utf8'), rules);
+    // And a module of its own, which the base's tree does not have.
+    appendFileSync(
+      join(head, 'settings.gradle.kts'),
+      '\ninclude(":brand-new")\nproject(":brand-new").projectDir = file("core/brand-new")\n',
+    );
     git('init', '-q');
     git('config', 'user.email', 'test@example.invalid');
     git('config', 'user.name', 'test');
@@ -1012,7 +1037,7 @@ test('a pull request is scoped by the rules of its base commit, its own only add
           .map(line => line.split('=')),
       );
     };
-    // What its own rules turn off stays on, its shards too.
+    // What its own rules turn off stays on.
     const script = scoped('.github/scripts/ci-scope.mjs');
     assert.ok(
       ['typescript', 'docs', 'jvm', 'workflows'].every(
@@ -1021,6 +1046,14 @@ test('a pull request is scoped by the rules of its base commit, its own only add
       JSON.stringify(script),
     );
     assert.equal(scoped('documentation/docs/en/index.md').docs, 'true');
+    // The shards are those of the pull request's modules, by the base's rules.
+    assert.deepEqual(
+      JSON.parse(
+        scoped('core/brand-new/src/test/kotlin/NewTest.kt').checkShards,
+      ),
+      ['rest'],
+    );
+    assert.ok(JSON.parse(script.checkShards).includes('host'));
     // What they turn on is on, and nothing else.
     const licence = scoped('LICENSE');
     assert.deepEqual(

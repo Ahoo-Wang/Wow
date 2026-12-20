@@ -106,7 +106,9 @@ jobs:
         run: node .github/scripts/integration-shards.mjs
       # A pull request is scoped by the rules its base commit has, beside its
       # own: its own turn jobs on, and only the base's turn one off. Rules it
-      # narrows narrow the runs after its merge.
+      # narrows narrow the runs after its merge. The base's copy reads the pull
+      # request's modules and shards, so a change of how they are written goes
+      # in after a pull request that teaches ci-scope.mjs to read it.
       - name: Take the rules of the base commit
         if: github.event_name == 'pull_request'
         env:
@@ -516,7 +518,7 @@ jobs:
   # and release notes, the self-hosted runners' dispatcher, the recorded
   # benchmark noise. They read files all over the repository, so no list of
   # paths says when they are needed; they take about a minute, with Node and
-  # git alone.
+  # the runner's own git, bash, Python and Java, and install no package.
   ci-scripts:
     name: CI scripts
     timeout-minutes: 10
@@ -528,6 +530,14 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.24.0
+      # One of them runs the Gradle wrapper, whose distribution the cache holds.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
       - name: Test the CI scripts and what they hold
         run: npm run --silent test:ci-scripts
 
