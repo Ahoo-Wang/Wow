@@ -32,4 +32,9 @@ tasks.test {
     val scaleCheckDataset = rootProject.file("test/benchmarks/harness/measure/transfer.account_rows.json")
     inputs.file(scaleCheckDataset).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("scaleCheckDataset")
     systemProperty("wow-test.clickhouse.scale-check-dataset", scaleCheckDataset.absolutePath)
+    // ClickHouseDatasetSettingsTest holds the operations pages' dataset settings to the ones accepted.
+    val docs = rootProject.file("documentation/docs")
+    inputs.files(rootProject.fileTree(docs) { include("*/operate/clickhouse.md") })
+        .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("operationsPages")
+    systemProperty("wow-test.clickhouse.docs", docs.absolutePath)
 }

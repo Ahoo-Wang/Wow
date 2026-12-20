@@ -78,15 +78,13 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
     /** How long a table's columns and engine are reused before `system.columns` is read again. */
     val metadataTtl: Duration = Duration.ofMinutes(1),
     /**
-     * Server settings every statement runs under, such as `max_memory_usage` or `max_rows_to_read`: ClickHouse fails
-     * a query over such a limit rather than truncating it. Refused: the execution time, which comes from each query's
-     * budget (`AdmittedQuery.timeout`); a setting that decides how rows are written (`output_format_*` and those Wow
-     * sets itself), which Wow's reading relies on; an overflow mode other than `throw` (`result_overflow_mode`,
-     * `read_overflow_mode`, ...), which answers part of a result as if it were all of it; and, set to other than its
-     * default, a setting that changes what a statement answers: `limit` and `offset` cap or shift its rows,
-     * `skip_unavailable_shards` drops a dead shard's, `additional_table_filters` and `additional_result_filter` filter
-     * them, `distributed_group_by_no_merge` leaves each shard's groups unmerged, and `transform_null_in` changes what
-     * the compiled `IN` and `NOT IN` mean for NULL.
+     * Resource limits every statement runs under, such as `max_memory_usage` or `max_rows_to_read`: ClickHouse fails
+     * a query over such a limit rather than truncating it. Only the listed settings are accepted: the
+     * memory, rows, bytes, threads, network and concurrent queries one may use (ClickHouse's operations page names
+     * each, and so does a refusal), none of which changes what a query answers; an `..._overflow_mode` among them
+     * only as `throw`, since any other answers part of a result as if it were all of it. Any other setting is refused
+     * whatever its value, the execution time included, which comes from each query's budget
+     * (`AdmittedQuery.timeout`).
      */
     val settings: Map<String, String> = emptyMap(),
     /**
@@ -105,20 +103,15 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
             "The execution time comes from each query's budget, not from settings."
         }
         settings.forEach { (name, value) ->
-            require(name !in ClickHouseExecutor.OWN_SETTINGS && !name.startsWith(OUTPUT_FORMAT)) {
-                "ClickHouse setting [$name] decides how a dataset's rows are written, which Wow reads: " +
-                    "Wow sets it itself; leave it out of the dataset settings."
+            // No refusal shows the value: a dataset setting is free text, which the start's log never prints (#7640).
+            require(name in RESOURCE_SETTINGS) {
+                "ClickHouse setting [$name] is not a resource limit a dataset query may run under, and another setting " +
+                    "can change what the query answers: leave it out. The settings accepted are $RESOURCE_SETTINGS."
             }
-            require(OVERFLOW_MODE !in name || value.equals(THROW, ignoreCase = true)) {
-                // Its value is not shown: a dataset setting is free text, which the start's log never prints (#7640).
+            require(!name.contains(OVERFLOW_MODE) || value.equals(THROW, ignoreCase = true)) {
                 "ClickHouse setting [$name], set to other than [$THROW], answers a query over its limit with part of " +
                     "the result as if it were all of it: set it to [$THROW] or leave it out, so the query fails " +
                     "instead."
-            }
-            require(ANSWER_SETTINGS[name]?.invoke(value.trim().lowercase()) ?: true) {
-                // Its value is not shown, as above (#7640).
-                "ClickHouse setting [$name] changes what a dataset query answers, which would then be answered as " +
-                    "if it were the whole of it: leave it out or at its default."
             }
         }
     }
@@ -138,25 +131,75 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
         /** The default maximum offset page window (`offset + limit`). */
         const val DEFAULT_MAX_OFFSET_WINDOW: Int = 10_000
 
-        private const val OUTPUT_FORMAT = "output_format_"
         private const val OVERFLOW_MODE = "_overflow_mode"
         private const val THROW = "throw"
 
-        private val ZERO: (String) -> Boolean = { it.toLongOrNull() == 0L }
-        private val OFF: (String) -> Boolean = { ZERO(it) || it == "false" || it == "off" }
-
         /**
-         * The settings that change what a statement answers, each with what tells a value (trimmed, lower-cased) that
-         * leaves its answer alone: its default, however it is written.
+         * The server settings a dataset's statements may run under: what a query may use of the server, whose excess
+         * fails it, makes it wait or spills it to disk. A setting joins them only when no value of it can change which
+         * rows a statement reads or what it answers.
          */
-        private val ANSWER_SETTINGS: Map<String, (String) -> Boolean> = mapOf(
-            "limit" to ZERO,
-            "offset" to ZERO,
-            "skip_unavailable_shards" to OFF,
-            "additional_table_filters" to { it.filterNot(Char::isWhitespace).let { map -> map.isEmpty() || map == "{}" } },
-            "additional_result_filter" to { it.isEmpty() },
-            "distributed_group_by_no_merge" to ZERO,
-            "transform_null_in" to OFF,
+        internal val RESOURCE_SETTINGS: Set<String> = linkedSetOf(
+            // Memory, and what spills to disk before it runs out.
+            "max_memory_usage",
+            "max_memory_usage_for_user",
+            "memory_overcommit_ratio_denominator",
+            "memory_overcommit_ratio_denominator_for_user",
+            "memory_usage_overcommit_max_wait_microseconds",
+            "max_bytes_before_external_group_by",
+            "max_bytes_ratio_before_external_group_by",
+            "max_bytes_before_external_sort",
+            "max_bytes_ratio_before_external_sort",
+            "max_temporary_data_on_disk_size_for_query",
+            "max_temporary_data_on_disk_size_for_user",
+            // Rows and bytes of one query, each with the mode that fails a query over it.
+            "max_rows_to_read",
+            "max_bytes_to_read",
+            "read_overflow_mode",
+            "max_rows_to_read_leaf",
+            "max_bytes_to_read_leaf",
+            "read_overflow_mode_leaf",
+            "max_rows_to_group_by",
+            "group_by_overflow_mode",
+            "max_rows_to_sort",
+            "max_bytes_to_sort",
+            "sort_overflow_mode",
+            "max_rows_in_distinct",
+            "max_bytes_in_distinct",
+            "distinct_overflow_mode",
+            "max_rows_in_set",
+            "max_bytes_in_set",
+            "set_overflow_mode",
+            "max_rows_in_join",
+            "max_bytes_in_join",
+            "join_overflow_mode",
+            "max_rows_to_transfer",
+            "max_bytes_to_transfer",
+            "transfer_overflow_mode",
+            "max_result_rows",
+            "max_result_bytes",
+            "result_overflow_mode",
+            "max_partitions_to_read",
+            "max_columns_to_read",
+            "max_temporary_columns",
+            "max_temporary_non_const_columns",
+            // Threads, the speed of reads and of the network, and the queries that run at once.
+            "max_threads",
+            "max_final_threads",
+            "max_execution_speed",
+            "max_execution_speed_bytes",
+            "max_local_read_bandwidth",
+            "max_local_write_bandwidth",
+            "max_remote_read_network_bandwidth",
+            "max_remote_write_network_bandwidth",
+            "max_network_bandwidth",
+            "max_network_bandwidth_for_user",
+            "max_network_bandwidth_for_all_users",
+            "max_network_bytes",
+            "max_concurrent_queries_for_user",
+            "max_concurrent_queries_for_all_users",
+            "priority",
+            "workload",
         )
     }
 }
