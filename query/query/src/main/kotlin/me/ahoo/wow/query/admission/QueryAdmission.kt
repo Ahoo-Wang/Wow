@@ -172,10 +172,12 @@ class QueryAdmission @InternalWowApi constructor(
      * wrote ([submitted]) whose leading field the storage sorts without an index: an index leading with it, after the
      * tenant, reads the sort in its order and sorts only within each of its values. The default order of a query that
      * writes none, and the tie-breakers admission appends, are not the caller's, so they never count; a field whose
-     * storage does not say ([me.ahoo.wow.query.schema.QueryFieldBinding.indexed] `null`) is never refused.
+     * storage does not say ([me.ahoo.wow.query.schema.QueryFieldBinding.indexed] `null`) is never refused. An
+     * aggregation's sort names its groups' and metrics' aliases, no record field, so it is never judged here: the
+     * budget judges an aggregation's sort ([QueryBudget], a metric's sort is expensive) (#9810).
      */
     private fun requireIndexedSorts(budget: QueryBudget, submitted: Any, admitted: AdmittedQuery<*>) {
-        if (!budget.unindexedSortExpensive || budget.allowExpensiveOperators) return
+        if (!budget.unindexedSortExpensive || budget.allowExpensiveOperators || submitted is AggregationQuery) return
         val written = (submitted as? SortCapable)?.sort ?: return
         if (written.isEmpty()) return
         // The admitted query is the one submitted, resolved: it keeps the sort, which admission may only extend.
