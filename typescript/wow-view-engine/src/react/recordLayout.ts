@@ -13,11 +13,12 @@
 
 import {
   nearestPageSize,
+  type DataViewDefinition,
   type RecordLayout,
   type RecordViewConfig,
   type RuntimeLimits,
 } from '../model/index.js';
-import { defaultKanbanSpec } from '../record/index.js';
+import { defaultKanbanSpec, isLaneField } from '../record/index.js';
 import type { RecordViewRuntime } from '../runtime/index.js';
 import { pendingBesides } from '../runtime/pending.js';
 
@@ -60,8 +61,12 @@ export function switchLayout(
     ),
     current,
   );
+  // A stored kanban half whose lane is no lane field (now withheld, say) is
+  // replaced by the default one, as a missing half is.
   const kanban =
-    layout === 'kanban' && !draft.kanban && runtime.definition.kind === 'data'
+    layout === 'kanban' &&
+    runtime.definition.kind === 'data' &&
+    !holdsLane(runtime.definition, draft.kanban?.lane)
       ? defaultKanbanSpec(runtime.definition)
       : undefined;
   const crosses = (layout === 'kanban') !== (draft.layout === 'kanban');
@@ -88,4 +93,13 @@ export function switchLayout(
     !pendingBesides(state, {})
   )
     runtime.apply();
+}
+
+function holdsLane(
+  definition: DataViewDefinition,
+  lane: string | undefined,
+): boolean {
+  if (lane === undefined) return false;
+  const field = definition.fields.find(found => found.name === lane);
+  return field !== undefined && isLaneField(field);
 }

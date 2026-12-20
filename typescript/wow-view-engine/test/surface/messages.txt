@@ -1,4 +1,4 @@
-# Message keys — 2312.
+# Message keys — 2314.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -335,6 +335,7 @@ definition.fieldGroup.field-unknown
 definition.fieldGroup.invalid
 definition.id.separator
 definition.option.undescribed
+definition.record.kanban-lane-withheld
 definition.record.kanban-no-lane
 definition.record.layouts-empty
 definition.record.max-sort-fields-invalid
@@ -2169,6 +2170,7 @@ record.field.unknown
 record.filter.required
 record.kanban.invalid
 record.kanban.lane-not-enum
+record.kanban.lane-sensitive
 record.kanban.missing
 record.kanban.too-many-lanes
 record.layout.unsupported

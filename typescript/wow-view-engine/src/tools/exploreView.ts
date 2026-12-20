@@ -38,6 +38,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { isClosedKanbanEntry } from './inspectRecord.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError } from './wait.js';
 
@@ -408,6 +409,16 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         if (left) return left;
         entry.binding.explore.toDashboard();
         return toToolJsonObject({ ok: true, action: 'to_dashboard' });
+      }
+
+      if (action === 'export_csv' && isClosedKanbanEntry(entry, panelId)) {
+        return toolError(
+          'forbidden',
+          'This record view is a kanban over a sensitive lane field; its rows are not exported by the tools.',
+          {
+            hint: 'Switch the view to a table or card layout, or ask the user to export it in the interface.',
+          },
+        );
       }
 
       if (action === 'export_csv') {

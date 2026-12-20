@@ -2880,6 +2880,7 @@ export interface RecordInspectOutput extends ViewInspectBase {
         readonly summaries: Readonly<Record<string, ToolJsonValue>> | null;
         readonly kanban?: {
             readonly laneField: string;
+            readonly withheld?: string;
             readonly lanes: readonly {
                 readonly id: string;
                 readonly label: string;

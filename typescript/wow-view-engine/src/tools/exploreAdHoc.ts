@@ -21,7 +21,8 @@ import type {
 import { validateDataConfig } from '../runtime/execute.js';
 import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
-import { extractChartInsights } from './insights.js';
+import { buildAnalysisExportFieldMaps } from './exploreExport.js';
+import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import {
   entryFiltersShapeRefusal,
@@ -43,6 +44,8 @@ import {
   refusedFor,
   scopeNotCarried,
 } from './carriedScope.js';
+import { isSensitiveKanban } from './inspectRecord.js';
+import { qualifiedFields } from './redact.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -107,6 +110,18 @@ export async function handleOpenAdHoc(
     config,
   ).filter(found => found.severity === 'error');
   if (errors.length > 0) return buildAdHocValidationError(def, errors);
+  if (
+    config.kind === 'record' &&
+    isSensitiveKanban(config, qualifiedFields(def.fields))
+  ) {
+    return toolError(
+      'forbidden',
+      'An ad-hoc kanban over a sensitive lane field is not opened by the tools: its lanes would tell which lane each record is in.',
+      {
+        hint: 'Use a table or card layout, or a lane field that is not sensitive.',
+      },
+    );
+  }
 
   // The active view's scope travels with an ad-hoc question (#9914): as it
   // is within its dataset, carried whole onto another, or refused.
@@ -191,8 +206,14 @@ export async function handleOpenAdHoc(
       displayedInWorkbench: false,
       queryStatus: settled.query.status,
       rowCount: data ? data.view.rows.length : 0,
-      ...(data?.kind === 'analysis'
-        ? { insights: extractChartInsights(data.view.chart) }
+      ...(data?.kind === 'analysis' && config.kind === 'analysis'
+        ? {
+            insights: chartInsightsShown(
+              data.view.chart,
+              config,
+              buildAnalysisExportFieldMaps(def.fields, config).redactionMap,
+            ),
+          }
         : {}),
       ...labelFields,
     });

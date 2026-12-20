@@ -136,6 +136,8 @@ const ISSUE_HINTS: Readonly<Record<string, string>> = {
     'Use only displayable scalar/value fields as table columns or card fields.',
   'record.summary.unsupported':
     'Use a summary function supported by this field ("sum", "avg", "min", "max", or "count"); check catalog_discover(action: "view_schema").',
+  'record.kanban.lane-sensitive':
+    'Set kanban.laneField to an enum field that is not sensitive.',
   'record.kanban.lane-not-enum':
     'Set kanban.laneField to an enum field with declared options.',
   'record.kanban.missing':

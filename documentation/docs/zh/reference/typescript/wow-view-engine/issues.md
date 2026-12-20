@@ -397,6 +397,7 @@ export type IssuePath = (string | number)[];
 | `definition.fieldGroup.invalid` | 字段分组需要 id 和标签。 |
 | `definition.id.separator` | 定义 id 不能带 {separator}。 |
 | `definition.option.undescribed` | {value} 不是数据源为 {field} 列出的值。 |
+| `definition.record.kanban-lane-withheld` | 能用来分栏的字段都是敏感字段（{fields}）；看板会显示每条记录被遮掩的值，所以看板视图无法分栏。 |
 | `definition.record.kanban-no-lane` | 看板视图要一个带选项的枚举字段来分栏。 |
 | `definition.record.layouts-empty` | 记录能力没有给出布局。 |
 | `definition.record.max-sort-fields-invalid` | 排序字段上限必须是整数个字段，而不是 {value}。 |
@@ -492,6 +493,7 @@ export type IssuePath = (string | number)[];
 | `record.filter.required` | 这个数据源只在有条件时列出记录：先添加一个条件。 |
 | `record.kanban.invalid` | 看板视图的设置读不出来。 |
 | `record.kanban.lane-not-enum` | 「{field}」没有选项，不能用来分栏。 |
+| `record.kanban.lane-sensitive` | 「{field}」是敏感字段，它的值被遮掩；按它分栏的看板会显示每条记录的值。 |
 | `record.kanban.missing` | 看板视图还没有分栏字段。 |
 | `record.kanban.too-many-lanes` | 看板视图显示了 {count} 栏，最多 {max} 栏，请收起几栏。 |
 | `record.layout.unsupported` | 这里没有「{layout}」布局。 |

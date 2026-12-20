@@ -394,6 +394,8 @@ export const recordMessages = {
   'record.layout.unsupported': 'The {layout} layout is not available here.',
   'record.kanban.invalid': 'The kanban settings could not be read.',
   'record.kanban.missing': 'The kanban has no lane field yet.',
+  'record.kanban.lane-sensitive':
+    "{field} is sensitive, so its values are masked; a board laid out by it would show each record's value.",
   'record.kanban.lane-not-enum': '{field} has no options to lay lanes out by.',
   'record.kanban.too-many-lanes':
     'The kanban shows {count} lanes; it shows at most {max}. Fold some away.',

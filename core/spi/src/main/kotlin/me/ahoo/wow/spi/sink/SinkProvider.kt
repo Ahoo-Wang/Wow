@@ -50,6 +50,13 @@ interface SinkProvider {
      */
     val options: List<ProviderOption<*>> get() = emptyList()
 
+    /**
+     * The settings it reads of each aggregate type, set under `wow.aggregates.[<context>.<aggregate>].sinks.<type>` and
+     * given to it as `aggregates.<context>.<aggregate>.<key>`, each by its key there (`history.enabled` say). The host
+     * refuses at start any other key there, as it refuses an unknown `wow.*` key (#9806): none by default.
+     */
+    val aggregateOptions: List<ProviderOption<*>> get() = emptyList()
+
     /** Whether [config] configures a sink of this type: the settings it cannot do without are set, and not disabled. */
     fun available(config: SinkConfig): Boolean
 

@@ -142,6 +142,55 @@ class HostClickHouseSinkTest {
     }
 
     @Test
+    fun `a misspelt per-aggregate Sink type or setting should refuse the start, naming it and what is read (#9806)`() {
+        fun failureOf(vararg properties: String): WowConfigurationException {
+            lateinit var found: WowConfigurationException
+            runner.withPropertyValues(
+                ENABLED,
+                "wow.clickhouse.endpoint=http://127.0.0.1:1",
+                *properties
+            ).run { context ->
+                found = generateSequence(context.startupFailure) { it.cause }
+                    .filterIsInstance<WowConfigurationException>().first()
+            }
+            return found
+        }
+        // A type no Sink of the node has.
+        failureOf("wow.aggregates.[example.account].sinks.clikhouse.history.enabled=false").let {
+            it.key.assert().isEqualTo("wow.aggregates.[example.account].sinks.clikhouse")
+            it.message.assert().contains("No Sink of this node is of the type clikhouse", "clickhouse")
+        }
+        // A setting the Sink does not read, in either part of its key.
+        listOf("histroy.enabled", "history.enabeld").forEach { key ->
+            failureOf("wow.aggregates.[example.account].sinks.clickhouse.$key=false").let {
+                it.key.assert().isEqualTo("wow.aggregates.[example.account].sinks.clickhouse.$key")
+                it.message.assert().contains(
+                    "The Sink clickhouse reads no setting $key",
+                    "history.enabled, history.ttl"
+                )
+            }
+        }
+        // An unknown key's value is never printed: it may be a secret.
+        failureOf("wow.aggregates.[example.account].sinks.clickhouse.histroy.enabled=s3cr3t").let {
+            it.value.assert().isNull()
+            it.message.assert().doesNotContain("s3cr3t")
+        }
+        // A declared setting is read at start, and refused under the key it was written at.
+        failureOf("wow.aggregates.[example.account].sinks.clickhouse.history.enabled=maybe").key.assert()
+            .isEqualTo("wow.aggregates.[example.account].sinks.clickhouse.history.enabled")
+        // The settings it reads pass the check and the node starts, as on main.
+        runner.withPropertyValues(
+            ENABLED,
+            "wow.clickhouse.endpoint=http://127.0.0.1:1",
+            "wow.aggregates.[example.account].sinks.clickhouse.history.enabled=TRUE",
+            "wow.aggregates.[example.account].sinks.clickhouse.history.ttl=30d",
+        ).run { context ->
+            context.startupFailure.assert()
+                .describedAs(generateSequence(context.startupFailure) { it.cause }.lastOrNull().toString()).isNull()
+        }
+    }
+
+    @Test
     fun `a host should run a ClickHouse sink subscription per published aggregate`() {
         startHost(
             "wow.clickhouse.sink.enabled" to "true",

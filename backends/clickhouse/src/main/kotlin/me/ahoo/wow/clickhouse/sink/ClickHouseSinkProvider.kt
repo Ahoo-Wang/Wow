@@ -64,6 +64,8 @@ class ClickHouseSinkProvider : SinkProvider {
         AGGREGATES,
     )
 
+    override val aggregateOptions: List<ProviderOption<*>> get() = listOf(HISTORY_ENABLED, HISTORY_TTL)
+
     override fun available(config: SinkConfig): Boolean = config.settings.option(ENABLED)
 
     override fun open(config: SinkConfig): StreamSinks =
@@ -202,6 +204,10 @@ class ClickHouseSinkProvider : SinkProvider {
         private val HISTORY_TTL: ProviderOption<Duration> =
             ProviderOption.duration("history.ttl", "how long an aggregate type's history keeps a row.")
 
+        /** Whether the Sink writes an aggregate type's history; it does unless set false. */
+        private val HISTORY_ENABLED: ProviderOption<Boolean> =
+            ProviderOption.boolean("history.enabled", "whether the Sink writes an aggregate type's history.")
+
         /** The Sink's `ddl` when neither it nor the host (`wow.ddl`) sets one. */
         private val DEFAULT_DDL: Ddl = Ddl.AUTO
 
@@ -245,7 +251,10 @@ class ClickHouseSinkProvider : SinkProvider {
         private fun aggregates(config: SinkConfig): Map<AggregateType, AggregateSinkOptions> =
             histories(config, config.settings.options(AGGREGATES)).mapValues { (type, history) ->
                 AggregateSinkOptions(
-                    history = history["enabled"]?.toBooleanStrict() ?: true,
+                    history = history["enabled"]?.let {
+                        val key = "${config.key}.${AGGREGATES.key}.${type.context}.${type.name}.history.enabled"
+                        HISTORY_ENABLED.parse(it, key)
+                    } ?: true,
                     historyTtl = history["ttl"]?.let {
                         val key = "${config.key}.${AGGREGATES.key}.${type.context}.${type.name}.history.ttl"
                         HISTORY_TTL.parse(it, key)
