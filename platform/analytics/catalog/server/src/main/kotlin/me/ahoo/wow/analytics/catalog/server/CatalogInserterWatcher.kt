@@ -138,6 +138,8 @@ class CatalogInserterWatcher(
     private suspend fun rows(sql: String, parameters: Map<String, Any> = emptyMap()): List<JsonNode> =
         withContext(Dispatchers.IO) {
             val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
+            // A profile that cut the list short would leave an account out.
+            ClickHouseWarehouseCatalog.READ.forEach { (name, value) -> settings.serverSetting(name, value) }
             client.query(sql, parameters, settings).awaitResponse().use { response ->
                 response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
                     .map { WowJson.mapper.readTree(it) }.toList()
