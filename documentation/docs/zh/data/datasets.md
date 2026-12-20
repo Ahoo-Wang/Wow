@@ -16,6 +16,8 @@ description: 在分析目录中基于数仓的表定义数据集，审核它的�
 - **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。它只从 `writer` 列为 `MATERIALIZED currentUser()`、引擎为 `ReplacingMergeTree` 的 `wow_catalog` 读取这些行，与 Sink 建表时一样，这样一行才说明是哪个账户插入的；若某个库的 `wow_catalog` 是别的形态，同步该库的源会失败，并指出这张表。
 - **分析人员的表**从它的列起草（`DraftSource`）并接受审核：声明它的租户、所有者和空间列，以及它对已知聚合的引用（`ReviseSource`），或者把它声明为共享维度（`tenantless`），即没有租户列、任何租户的数据集都可以关联的表，例如地区；记录每个字符串列的保护级别（`ReviewSourceSensitivity`）；最后由审批人把它标记为已审核（`MarkSourceReviewed`）。
 
+一行若说明表中的行由访问策略决定，则无论由谁写入都会被遵守，因为它只要求更多的保护。在它的写入者受信任之前，这样的表两者都不是：分析人员不能起草它；分析人员的源若其表后来有了这样的一行，就既不能标记为已审核，也不能批准，任何数据集都不读取它。原本读取它的数据集转为需要修订，其查询以 409 `wow.query.dataset-unavailable` 回答。要让它重新提供服务，把写入者设为该上下文的受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`），分析目录随后把这张表采纳为 Wow 源。没有说明是否由策略决定的行按有策略处理；同一写入者的行只以最后一行为准。
+
 Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降低了它时，要由审批人接受这个改变（`ApproveSensitivityChange`），数据集才会看到它。
 
 服务自己的数据集继承同样的保护，取自服务自己的 Manifest 而不是 `wow_catalog`，但它们没有审批人：声明只能收紧保护；不是本服务状态的表，需要作者声明 `"lineage": "none"`（[保护跟随来源](../guide/datasets#protection)）。需要降低保护、或读取别的服务的表的数据集，在这里定义。
