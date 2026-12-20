@@ -260,9 +260,9 @@ describe('React toolRegistry hooks & UI auto-wiring', () => {
       ],
       elements: [],
     };
-    const quickFetcher = new Fetcher({
-      baseURL: 'http://localhost',
-      fetch: vi.fn((url: string, init?: RequestInit) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
         const method = (init?.method ?? 'GET').toUpperCase();
         if (method === 'GET') {
           return Promise.resolve(
@@ -295,6 +295,9 @@ describe('React toolRegistry hooks & UI auto-wiring', () => {
           ),
         );
       }) as typeof fetch,
+    );
+    const quickFetcher = new Fetcher({
+      baseURL: 'http://localhost',
     });
     const datasetEntry = {
       name: 'sales.orders',
@@ -304,85 +307,92 @@ describe('React toolRegistry hooks & UI auto-wiring', () => {
       path: '/wow/dataset/sales/orders/query',
     };
 
-    const { unmount } = render(
-      <StrictMode>
-        <ViewHost engine={engine} surfaceHost={registry}>
-          <RegistryProbe />
-          <DataWorkbench definitionId="orders" instanceId="system:orders:all" />
-          <EmbeddedView instanceId="system:orders:by-wh" />
-          <QuickAnalysis fetcher={quickFetcher} dataset={datasetEntry} />
-          <QuickTable fetcher={quickFetcher} dataset={datasetEntry} />
-          <DashboardWorkbench
-            definitionId="exec-board"
-            instanceId="system:exec-board:main"
-          />
-          <EmbeddedDashboard instanceId="system:exec-board:main" />
-          <DatasetWorkbench
-            datasets={{
-              datasets: [
-                {
-                  id: 'orders',
-                  entry: {
-                    context: 'sales',
-                    dataset: 'orders',
-                    title: 'Orders Dataset',
-                    tags: ['ops'],
+    try {
+      const { unmount } = render(
+        <StrictMode>
+          <ViewHost engine={engine} surfaceHost={registry}>
+            <RegistryProbe />
+            <DataWorkbench
+              definitionId="orders"
+              instanceId="system:orders:all"
+            />
+            <EmbeddedView instanceId="system:orders:by-wh" />
+            <QuickAnalysis fetcher={quickFetcher} dataset={datasetEntry} />
+            <QuickTable fetcher={quickFetcher} dataset={datasetEntry} />
+            <DashboardWorkbench
+              definitionId="exec-board"
+              instanceId="system:exec-board:main"
+            />
+            <EmbeddedDashboard instanceId="system:exec-board:main" />
+            <DatasetWorkbench
+              datasets={{
+                datasets: [
+                  {
+                    id: 'orders',
+                    entry: {
+                      context: 'sales',
+                      dataset: 'orders',
+                      title: 'Orders Dataset',
+                      tags: ['ops'],
+                    },
+                    catalog: 0,
                   },
-                  catalog: 0,
-                },
-              ],
-              duplicates: [],
-              status: 'success',
-              error: null,
-              refresh: () => {},
-            }}
-            datasetId="orders"
-          />
-        </ViewHost>
-      </StrictMode>,
-    );
-
-    expect(seenRegistry).toHaveBeenCalledWith(registry);
-    expect(registry.getHostContext().engine).toBe(engine);
-
-    await waitFor(() => {
-      const surfaces = registry.getSnapshot().surfaces;
-      const kinds = surfaces.map(
-        s => `${s.binding.surfaceRole}:${s.binding.kind}`,
+                ],
+                duplicates: [],
+                status: 'success',
+                error: null,
+                refresh: () => {},
+              }}
+              datasetId="orders"
+            />
+          </ViewHost>
+        </StrictMode>,
       );
-      expect(kinds).toContain('workbench:record');
-      expect(kinds).toContain('embed:analysis');
-      expect(kinds).toContain('workbench:dashboard');
-      expect(kinds).toContain('embed:dashboard');
-    });
 
-    // EmbeddedDashboard must be non-editable while DashboardWorkbench is editable or respects permissions
-    const embedDash = registry
-      .getSnapshot()
-      .surfaces.find(
-        s =>
-          s.binding.kind === 'dashboard' && s.binding.surfaceRole === 'embed',
-      );
-    expect(
-      embedDash?.binding.kind === 'dashboard' && embedDash.binding.editable,
-    ).toBe(false);
+      expect(seenRegistry).toHaveBeenCalledWith(registry);
+      expect(registry.getHostContext().engine).toBe(engine);
 
-    // DatasetWorkbench populated listDatasets into hostContext
-    const listed = await registry.getHostContext().listDatasets?.();
-    expect(listed?.[0].id).toBe('orders');
+      await waitFor(() => {
+        const surfaces = registry.getSnapshot().surfaces;
+        const kinds = surfaces.map(
+          s => `${s.binding.surfaceRole}:${s.binding.kind}`,
+        );
+        expect(kinds).toContain('workbench:record');
+        expect(kinds).toContain('embed:analysis');
+        expect(kinds).toContain('workbench:dashboard');
+        expect(kinds).toContain('embed:dashboard');
+      });
 
-    // View tools can inspect registered surfaces seamlessly
-    const tools = createViewEngineTools({ registry, profile: 'readonly' });
-    const inspect = tools.find(t => t.name === 'view_inspect')!;
-    const out = (await inspect.execute(
-      { targetId: embedDash!.targetId },
-      { signal: new AbortController().signal },
-    )) as Record<string, unknown>;
-    expect(out.ok).toBe(true);
-    expect(out.editable).toBe(false);
+      // EmbeddedDashboard must be non-editable while DashboardWorkbench is editable or respects permissions
+      const embedDash = registry
+        .getSnapshot()
+        .surfaces.find(
+          s =>
+            s.binding.kind === 'dashboard' && s.binding.surfaceRole === 'embed',
+        );
+      expect(
+        embedDash?.binding.kind === 'dashboard' && embedDash.binding.editable,
+      ).toBe(false);
 
-    unmount();
-    expect(registry.getSnapshot().surfaces).toHaveLength(0);
-    engine.dispose();
+      // DatasetWorkbench populated listDatasets into hostContext
+      const listed = await registry.getHostContext().listDatasets?.();
+      expect(listed?.[0].id).toBe('orders');
+
+      // View tools can inspect registered surfaces seamlessly
+      const tools = createViewEngineTools({ registry, profile: 'readonly' });
+      const inspect = tools.find(t => t.name === 'view_inspect')!;
+      const out = (await inspect.execute(
+        { targetId: embedDash!.targetId },
+        { signal: new AbortController().signal },
+      )) as Record<string, unknown>;
+      expect(out.ok).toBe(true);
+      expect(out.editable).toBe(false);
+
+      unmount();
+      expect(registry.getSnapshot().surfaces).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+      engine.dispose();
+    }
   });
 });
