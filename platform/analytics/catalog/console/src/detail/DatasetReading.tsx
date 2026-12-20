@@ -28,7 +28,8 @@ import {
   Lines,
   SaveBar,
   Section,
-  useReseed,
+  useEdition,
+  type Edition,
   useSaving,
   versionOf,
   useYesNo,
@@ -45,20 +46,18 @@ import {
 function DefinitionForm({
   id,
   state,
-  version,
+  edition,
   refresh,
-  reload,
 }: {
   id: string;
   state: DatasetState;
-  /** The version the form is seeded at, sent as the one it was edited from. */
-  version: number | undefined;
+  /** The version the record's forms edit from. */
+  edition: Edition;
   refresh: () => void;
-  reload: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh, version);
+  const saving = useSaving(refresh, edition);
   const [title, setTitle] = useState(state.title ?? "");
   const [text, setText] = useState(
     definitionText(state.requested ?? state.definition),
@@ -99,7 +98,7 @@ function DefinitionForm({
         <SaveBar
           saving={saving}
           disabled={"error" in parsed}
-          reload={reload}
+          reload={edition.reload}
         />
       </Section>
     </form>
@@ -285,7 +284,7 @@ export function DatasetReading({
   const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
-  const { seed, reload } = useReseed(id, versionOf(row.data), refresh);
+  const edition = useEdition(id, versionOf(row.data), refresh);
   const versions = versionsInOrder(state);
   const { commands } = useServices();
   const rolling = useSaving(refresh);
@@ -345,12 +344,11 @@ export function DatasetReading({
       ) : null}
       {complete ? (
         <DefinitionForm
-          key={`definition-${id}-${seed}`}
+          key={`definition-${id}-${edition.seed}`}
           id={id}
           state={state}
-          version={seed}
+          edition={edition}
           refresh={refresh}
-          reload={reload}
         />
       ) : null}
       {versions.length ? (

@@ -111,20 +111,74 @@ function isVersionConflict(error: unknown): boolean {
 }
 
 /**
- * A detail's edits: one at a time, the record read again after each. Each
- * is sent with the version the form was opened from (`version`, the
- * record's when the form was seeded), so an edit over another editor's is
- * refused rather than written over it.
+ * The version a record's forms edit from, shared by all of them: the
+ * record's when they were seeded, moved on by each of their own saves (so a
+ * source's scope saved, then its sensitivity, is not a conflict), and
+ * seeded again on `reload` once the record is read at another version (a
+ * key with `seed` in it changes). A record not yet read whole has no
+ * version: its forms are seeded at the first one read, as they are for
+ * another record.
  */
-export function useSaving(
+export interface Edition {
+  /** The version the forms were seeded at: part of their keys. */
+  seed: number | undefined;
+  /** The version the next edit is sent as made from. */
+  base: number | undefined;
+  /** An own save left the record at `version`. */
+  advance(version: number): void;
+  reload(): void;
+}
+
+export function useEdition(
+  id: string,
+  version: number | undefined,
   refresh: () => void,
-  version?: number,
-): Saving {
+): Edition {
+  const [state, setState] = useState({
+    id,
+    seed: version,
+    base: version,
+    waiting: false,
+  });
+  if (
+    state.id !== id ||
+    (state.seed === undefined && version !== undefined) ||
+    (state.waiting && version !== state.seed)
+  ) {
+    setState({ id, seed: version, base: version, waiting: false });
+  }
+  const advance = useCallback(
+    (after: number) =>
+      setState((current) =>
+        current.id === id ? { ...current, base: after } : current,
+      ),
+    [id],
+  );
+  const reload = useCallback(() => {
+    setState((current) => ({ ...current, waiting: true }));
+    refresh();
+  }, [refresh]);
+  const current = state.id === id;
+  return {
+    seed: current ? state.seed : version,
+    base: current ? state.base : version,
+    advance,
+    reload,
+  };
+}
+
+/**
+ * A detail's edits: one at a time, the record read again after each. Each
+ * is sent with the version the record's forms edit from (`edition`), so an
+ * edit over another editor's is refused rather than written over it.
+ */
+export function useSaving(refresh: () => void, edition?: Edition): Saving {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [base, setBase] = useState(version);
+  const base = edition?.base;
+  const advance = edition?.advance;
   const save = useCallback(
     (command: (expectedVersion: number | undefined) => Promise<unknown>) => {
       setBusy(true);
@@ -134,7 +188,7 @@ export function useSaving(
       command(base).then(
         (result) => {
           const after = (result as Partial<CommandResult> | null)?.version;
-          if (typeof after === "number") setBase(after);
+          if (typeof after === "number") advance?.(after);
           setBusy(false);
           setSaved(true);
           refresh();
@@ -146,36 +200,9 @@ export function useSaving(
         },
       );
     },
-    [refresh, base],
+    [refresh, base, advance],
   );
   return { save, busy, error, conflict, saved };
-}
-
-/**
- * The version a record's forms are seeded at, and how they are seeded again:
- * `reload` reads the record again and, once it arrives at another version,
- * the forms are seeded anew from it (a key with `seed` in it changes). A
- * record not yet read whole has no version: its forms are seeded at the
- * first one read, as they are for another record.
- */
-export function useReseed(
-  id: string,
-  version: number | undefined,
-  refresh: () => void,
-): { seed: number | undefined; reload: () => void } {
-  const [seeded, setSeeded] = useState({ id, seed: version, waiting: false });
-  if (
-    seeded.id !== id ||
-    (seeded.seed === undefined && version !== undefined) ||
-    (seeded.waiting && version !== seeded.seed)
-  ) {
-    setSeeded({ id, seed: version, waiting: false });
-  }
-  const reload = useCallback(() => {
-    setSeeded((current) => ({ ...current, waiting: true }));
-    refresh();
-  }, [refresh]);
-  return { seed: seeded.id === id ? seeded.seed : version, reload };
 }
 
 /** The version of a record a detail read whole (its snapshot's), if it has one. */

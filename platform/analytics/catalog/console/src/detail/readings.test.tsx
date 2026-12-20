@@ -186,6 +186,37 @@ describe("a source's detail", () => {
     ).toBeInTheDocument();
   });
 
+  it("sends a form's edit from the version another form's save left (#9971)", async () => {
+    const { commands } = renderConsole(EDITOR, {
+      path: open("sources", SOURCE_ROWS[0].aggregateId),
+    });
+    commands.reviseSource.mockResolvedValue({ version: 4 });
+    const scope = await screen.findByRole(
+      "form",
+      { name: "Scope" },
+      FIRST_RENDER,
+    );
+    await userEvent.click(within(scope).getByRole("button", { name: "Save" }));
+    expect(await within(scope).findByRole("status")).toHaveTextContent(
+      "Saved.",
+    );
+    const sensitivity = screen.getByRole("form", { name: "Sensitivity" });
+    await userEvent.selectOptions(
+      within(sensitivity).getByRole("combobox", { name: "Level id" }),
+      "confidential",
+    );
+    await userEvent.click(
+      within(sensitivity).getByRole("button", { name: "Save" }),
+    );
+    await waitFor(() =>
+      expect(commands.reviewSensitivity).toHaveBeenCalledWith(
+        SOURCE_ROWS[0].aggregateId,
+        expect.anything(),
+        4,
+      ),
+    );
+  });
+
   it("reads a Wow table as its catalog row declares it, and its pending protection", async () => {
     renderConsole(EDITOR, {
       path: open("sources", SOURCE_ROWS[1].aggregateId),

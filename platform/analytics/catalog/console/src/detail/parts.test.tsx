@@ -14,52 +14,62 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { useReseed, useSaving } from "./parts.tsx";
+import { useEdition, useSaving } from "./parts.tsx";
 
-describe("a form's version (#9971)", () => {
-  it("is the one it was opened from, then the one its own save left", async () => {
-    const { result } = renderHook(() => useSaving(() => {}, 3));
+describe("a record's forms' version (#9971)", () => {
+  it("is the one they were seeded at, then the one any of their own saves left", async () => {
+    const { result } = renderHook(() => {
+      const edition = useEdition("a", 3, () => {});
+      return {
+        edition,
+        scope: useSaving(() => {}, edition),
+        sensitivity: useSaving(() => {}, edition),
+      };
+    });
     const sent: (number | undefined)[] = [];
     await act(async () =>
-      result.current.save(async (expectedVersion) => {
+      result.current.scope.save(async (expectedVersion) => {
         sent.push(expectedVersion);
         return { version: 4 };
       }),
     );
+    // Another form of the record goes on from the version that save left.
     await act(async () =>
-      result.current.save(async (expectedVersion) => {
+      result.current.sensitivity.save(async (expectedVersion) => {
         sent.push(expectedVersion);
         return {};
       }),
     );
     expect(sent).toEqual([3, 4]);
+    // Not seeded again: what is typed stays.
+    expect(result.current.edition.seed).toBe(3);
   });
 
   it("is seeded again only when reloaded, or for another record", () => {
     const refresh = vi.fn();
     const { result, rerender } = renderHook(
       ({ id, version }: { id: string; version: number | undefined }) =>
-        useReseed(id, version, refresh),
+        useEdition(id, version, refresh),
       { initialProps: { id: "a", version: undefined as number | undefined } },
     );
     expect(result.current.seed).toBeUndefined();
     // Read whole: seeded at its version.
     rerender({ id: "a", version: 3 });
-    expect(result.current.seed).toBe(3);
-    // Another editor's save: the form keeps what it was opened from.
+    expect(result.current).toMatchObject({ seed: 3, base: 3 });
+    // Another editor's save: the forms keep what they were opened from.
     rerender({ id: "a", version: 4 });
-    expect(result.current.seed).toBe(3);
+    expect(result.current).toMatchObject({ seed: 3, base: 3 });
     // Reloaded: seeded at the version the record is read at.
     act(() => result.current.reload());
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(result.current.seed).toBe(4);
+    expect(result.current).toMatchObject({ seed: 4, base: 4 });
     rerender({ id: "a", version: 5 });
     expect(result.current.seed).toBe(4);
-    // Reloaded before the record read again arrives: seeded once it does.
+    // Reloaded while the record read again has not arrived: seeded once it does.
     act(() => result.current.reload());
     rerender({ id: "a", version: 5 });
     expect(result.current.seed).toBe(5);
     rerender({ id: "b", version: 1 });
-    expect(result.current.seed).toBe(1);
+    expect(result.current).toMatchObject({ seed: 1, base: 1 });
   });
 });

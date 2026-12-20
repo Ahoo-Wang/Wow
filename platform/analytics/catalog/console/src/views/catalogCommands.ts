@@ -71,12 +71,12 @@ const OPTIONS: CommandOptions = {
   wait: WaitPlan.of(AnalyticsCatalogContract.Wait.snapshot()),
 };
 
-/** A blank title is no title. */
 /** The options of an edit made from a form opened at `expectedVersion` (`If-Match`). */
 function editedFrom(expectedVersion: number | undefined): CommandOptions {
   return expectedVersion === undefined ? OPTIONS : { ...OPTIONS, expectedVersion };
 }
 
+/** A blank title is no title. */
 function titleOf(title: string | undefined): { title?: string } {
   const trimmed = title?.trim();
   return trimmed ? { title: trimmed } : {};

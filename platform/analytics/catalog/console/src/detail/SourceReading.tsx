@@ -25,7 +25,8 @@ import {
   Lines,
   SaveBar,
   Section,
-  useReseed,
+  useEdition,
+  type Edition,
   useSaving,
   useYesNo,
   versionOf,
@@ -43,20 +44,18 @@ import {
 function ScopeForm({
   id,
   state,
-  version,
+  edition,
   refresh,
-  reload,
 }: {
   id: string;
   state: SourceState;
-  /** The version the form is seeded at, sent as the one it was edited from. */
-  version: number | undefined;
+  /** The version the record's forms edit from. */
+  edition: Edition;
   refresh: () => void;
-  reload: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh, version);
+  const saving = useSaving(refresh, edition);
   const [tenant, setTenant] = useState(state.tenantColumn ?? "");
   const [owner, setOwner] = useState(state.ownerColumn ?? "");
   const [space, setSpace] = useState(state.spaceColumn ?? "");
@@ -138,7 +137,7 @@ function ScopeForm({
           </p>
         ) : null}
       </Section>
-      <SaveBar saving={saving} disabled={"line" in parsed} reload={reload} />
+      <SaveBar saving={saving} disabled={"line" in parsed} reload={edition.reload} />
     </form>
   );
 }
@@ -156,20 +155,18 @@ const LEVEL_WORDS = {
 function SensitivityForm({
   id,
   rows,
-  version,
+  edition,
   refresh,
-  reload,
 }: {
   id: string;
   rows: SensitivityRow[];
-  /** The version the form is seeded at, sent as the one it was edited from. */
-  version: number | undefined;
+  /** The version the record's forms edit from. */
+  edition: Edition;
   refresh: () => void;
-  reload: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh, version);
+  const saving = useSaving(refresh, edition);
   const [edited, setEdited] = useState<Record<string, FieldSensitivity>>({});
   const changed = changedSensitivity(rows, edited);
   const edit = (row: SensitivityRow, change: Partial<FieldSensitivity>) =>
@@ -268,7 +265,7 @@ function SensitivityForm({
         <SaveBar
           saving={saving}
           disabled={changed.length === 0}
-          reload={reload}
+          reload={edition.reload}
         />
       </Section>
     </form>
@@ -290,7 +287,7 @@ export function SourceReading({
   const state = sourceOf(row.data);
   const id = String(row.key);
   const analyst = state.kind !== "WOW";
-  const { seed, reload } = useReseed(id, versionOf(row.data), refresh);
+  const edition = useEdition(id, versionOf(row.data), refresh);
   const enrichment = state.enrichment;
   return (
     <div className="flex flex-col gap-5">
@@ -328,24 +325,22 @@ export function SourceReading({
       <Lines title={t("refusals")} lines={state.refusals ?? []} />
       {!complete ? null : analyst ? (
         <ScopeForm
-          key={`scope-${id}-${seed}`}
+          key={`scope-${id}-${edition.seed}`}
           id={id}
           state={state}
-          version={seed}
+          edition={edition}
           refresh={refresh}
-          reload={reload}
         />
       ) : (
         <p className="text-sm text-muted-foreground">{t("readOnlySource")}</p>
       )}
       {complete ? (
         <SensitivityForm
-          key={`sensitivity-${id}-${seed}`}
+          key={`sensitivity-${id}-${edition.seed}`}
           id={id}
           rows={sensitivityRows(state)}
-          version={seed}
+          edition={edition}
           refresh={refresh}
-          reload={reload}
         />
       ) : null}
     </div>
