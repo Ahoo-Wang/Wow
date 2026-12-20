@@ -217,7 +217,7 @@ class DatasetMinimumGroupTest {
     }
 
     @Test
-    fun `a count the query declares for a metric's filter is the one the minimum is judged by, and kept`(): Unit =
+    fun `a count the query declares is reused, and kept`(): Unit =
         runTest {
             fun query(filter: EqualFilter) = AggregationQuery(
                 groupBy = listOf(day),

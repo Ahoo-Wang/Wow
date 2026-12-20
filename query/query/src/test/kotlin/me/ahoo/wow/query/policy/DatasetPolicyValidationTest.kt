@@ -249,6 +249,13 @@ class DatasetPolicyValidationTest {
         ungroupedPlan.stripAliases.assert().containsExactly("_k_count", "_k_count_1")
         // The sum is computed from the records that hold an amount: those are counted too.
         ungroupedPlan.filteredCountAliases.assert().containsExactly("_k_count_1")
+        // Unless the field is never empty (a column proven to hold a value), or the query reads elements.
+        enforceKAnonymity(ungroupedQuery, 3) { false }.stripAliases.assert().containsExactly("_k_count")
+        val elements = AggregationQuery(
+            elements = listOf(AggregationElement.of(QueryField("lines"))),
+            metrics = ungroupedQuery.metrics,
+        )
+        enforceKAnonymity(elements, 3).stripAliases.assert().containsExactly("_k_count")
         ungroupedPlan.query.having.assert().isNull()
 
         val maxMetrics = (1..AggregationQuery.MAX_METRICS).map { idx ->

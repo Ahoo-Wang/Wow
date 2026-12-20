@@ -29,6 +29,8 @@ import me.ahoo.wow.query.aggregation.windows
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModelSchema
 import tools.jackson.databind.node.ObjectNode
 
 private const val K_COUNT_PREFIX = "_k_count"
@@ -77,20 +79,32 @@ internal data class KAnonymityPlan(
 
 /**
  * The records this metric is computed from: those its own filter holds ([AggregationMetric.filter]) and, for a value
- * of fields, whose every field holds a value, since a record that leaves one empty adds nothing to a `SUM`, an `AVG`, a
- * `PERCENTILE` or a `DISTINCT_COUNT`. A division by zero, which is empty too, is not counted out.
+ * of fields, whose every field that [mayBeEmpty] holds a value, since a record that leaves one empty adds nothing to a
+ * numeric function (`SUM`, `AVG`, `MIN`, `MAX` and the others), a `PERCENTILE` or a `DISTINCT_COUNT`. A division by
+ * zero, which is empty too, is not counted out.
  */
-private val AggregationMetric.computedFrom: FilterExpression
-    get() {
-        val inputs = when (this) {
-            is AggregationMetric.Numeric -> expression.fields()
-            is AggregationMetric.Percentile -> expression.fields()
-            is AggregationMetric.DistinctCount -> expression.fields()
-            else -> emptyList()
-        }.distinct()
-        val operands = listOf(filter).filter { it !== MatchAllFilter } + inputs.map(IsNotNullFilter::of)
-        return operands.singleOrNull() ?: if (operands.isEmpty()) filter else AndFilter.of(operands)
-    }
+private fun AggregationMetric.computedFrom(mayBeEmpty: (QueryField<*>) -> Boolean): FilterExpression {
+    val inputs = when (this) {
+        is AggregationMetric.Numeric -> expression.fields()
+        is AggregationMetric.Percentile -> expression.fields()
+        is AggregationMetric.DistinctCount -> expression.fields()
+        else -> emptyList()
+    }.distinct().filter(mayBeEmpty)
+    val operands = listOf(filter).filter { it !== MatchAllFilter } + inputs.map(IsNotNullFilter::of)
+    return operands.singleOrNull() ?: if (operands.isEmpty()) filter else AndFilter.of(operands)
+}
+
+/**
+ * Whether a record may leave the root [field] empty and a metric filter can say so: its storage grants presence (a
+ * column proven to hold a value does not, and needs no count) and it holds one value (a metric filter names no array).
+ * A field of an element, or one this schema does not know, is not counted out.
+ */
+internal fun QueryModelSchema.mayBeEmpty(field: QueryField<*>): Boolean {
+    val known = field(definition.canonical(field)) ?: return false
+    return known.elementAncestors?.isEmpty() == true &&
+        known.binding(QueryCapability.PRESENCE) != null &&
+        known.effective.inMetricFilter
+}
 
 private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
     is AggregationExpression.Field -> listOf(field)
@@ -101,17 +115,24 @@ private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
 
 /**
  * Enforces k-anonymity (`minGroupCount > 1`) on [query]: a count of the group's records, and one of the records each
- * metric is computed from ([computedFrom]) per distinct set of them. A count the query declares for such a set is
- * reused (keeping the caller's metric intact); the others are appended under non-colliding aliases stripped from
- * emitted buckets, or the query is refused with 400 when they do not fit [AggregationQuery.MAX_METRICS]. A group is
- * kept by `HAVING` only when its count reaches the minimum and each other count is 0 or reaches it; the caller's own
- * `HAVING`, when an `AND`, keeps its depth. [KAnonymityPlan.hides] checks each row again.
+ * metric is computed from ([computedFrom], over the fields [mayBeEmpty] judges) per distinct set of them. A count the
+ * query declares for such a set is reused (keeping the caller's metric intact); the others are appended under
+ * non-colliding aliases stripped from emitted buckets, or the query is refused with 400 when they do not fit
+ * [AggregationQuery.MAX_METRICS]. A group is kept by `HAVING` only when its count reaches the minimum and each other
+ * count is 0 or reaches it; the caller's own `HAVING`, when an `AND`, keeps its depth. [KAnonymityPlan.hides] checks
+ * each row again.
  */
-internal fun enforceKAnonymity(query: AggregationQuery, minGroupCount: Int?): KAnonymityPlan {
+internal fun enforceKAnonymity(
+    query: AggregationQuery,
+    minGroupCount: Int?,
+    mayBeEmpty: (QueryField<*>) -> Boolean = { true },
+): KAnonymityPlan {
     if (minGroupCount == null || minGroupCount <= 1) return KAnonymityPlan(query)
+    // With elements a metric's inputs are an element's: their counts would be of elements, as the group's is.
+    val empty: (QueryField<*>) -> Boolean = if (query.elements.isEmpty()) mayBeEmpty else { _ -> false }
     val filters = LinkedHashSet<FilterExpression>().apply {
         add(MatchAllFilter)
-        query.metrics.mapTo(this) { it.computedFrom }
+        query.metrics.mapTo(this) { it.computedFrom(empty) }
     }
     val declared = filters.associateWith { filter ->
         query.metrics.firstOrNull { it is AggregationMetric.Count && it.filter == filter }?.alias
