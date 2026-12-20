@@ -16,11 +16,13 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
@@ -29,6 +31,7 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -140,7 +143,11 @@ class DatasetAccessSourcesPolicyTest {
         mode = DatasetJoinAccessMode.REFERENCE_ONLY,
     )
 
-    private fun datasetOf(sources: List<QueryDatasetAccessSource>): QueryDataset = QueryDataset.of(datasetType) {
+    private fun datasetOf(
+        sources: List<QueryDatasetAccessSource>,
+        bound: String? = null,
+    ): QueryDataset = QueryDataset.of(datasetType) {
+        bound?.let { access(it, "order_id") }
         tenant("tenant_id")
         owner("owner_id")
         identity("order_id")
@@ -159,6 +166,7 @@ class DatasetAccessSourcesPolicyTest {
     private suspend fun schemaOf(
         dataset: QueryDataset,
         datasetAccessSupport: SupportMode? = SupportMode.NATIVE,
+        datasetSourcesSupport: SupportMode? = datasetAccessSupport,
     ): QueryModelSchema {
         val storage = InMemoryDatasetStorage()
         val datasets = QueryDatasets(listOf(dataset))
@@ -169,7 +177,7 @@ class DatasetAccessSourcesPolicyTest {
         )
         val compiled = catalog.schema(dataset.name, QueryModel.DATASET)
         // null: the schema as the in-memory storage compiles it.
-        if (datasetAccessSupport == null || compiled.storage.datasetAccess == datasetAccessSupport) return compiled
+        if (datasetAccessSupport == null || datasetSourcesSupport == null) return compiled
         return QueryModelSchema(
             model = compiled.model,
             capabilities = compiled.capabilities,
@@ -180,6 +188,7 @@ class DatasetAccessSourcesPolicyTest {
             storage = StorageSupport.of(
                 aggregation = compiled.storage.aggregation,
                 datasetAccess = datasetAccessSupport,
+                datasetSources = datasetSourcesSupport,
             ),
             provisional = compiled.provisional,
             profile = compiled.profile,
@@ -194,12 +203,123 @@ class DatasetAccessSourcesPolicyTest {
             // The in-memory evaluation reads no per-alias restriction or masked column (#9819).
             val governed = datasetOf(listOf(primarySource.copyRule(AccessRule.Allow), leftMaskSource.copyRule(null)))
             val compiled = schemaOf(governed, datasetAccessSupport = null)
-            compiled.storage.datasetAccess.assert().isEqualTo(SupportMode.NONE)
+            compiled.storage.datasetSources.assert().isEqualTo(SupportMode.NONE)
             policy.evaluate(queryCaller, contextOf(compiled)).assert().isEqualTo(MatchNoneFilter)
             // A dataset whose sources are references only keeps the storage's dataset access.
             schemaOf(datasetOf(listOf(refOnlySource)), datasetAccessSupport = null).storage.datasetAccess
                 .assert().isEqualTo(SupportMode.NATIVE)
         }
+
+    private fun policiesOf(vararg policies: AccessPolicy<*>) = AccessPolicies.of(
+        manifest = manifest,
+        contexts = setOf("shop"),
+        policies = policies.toList(),
+        aggregatesOf = { listOf(orderType) },
+    )
+
+    /** The policy of the aggregate the rows are bound to: the caller's own department's orders. */
+    private val ownDepartment = policiesOf(
+        accessPolicy<OrderState> {
+            read(regionAttr eq callerClaim("dept"))
+            write(denyAll())
+        },
+    )
+
+    private val boundRestriction = DatasetAccess.restriction(EqualFilter(DatasetAccess.fieldOf(regionAttr), "east"))
+
+    @Test
+    fun `a dataset bound to an aggregate with governed sources is read under both restrictions`() = runTest {
+        val policy = AccessQueryPolicy(ownDepartment)
+        val customerSource = primaryOf(customerType, customerRule)
+        val customers = DatasetAccess.sourceRestriction(
+            "p",
+            EqualFilter(DatasetAccess.fieldOf(AccessAttribute.OWNER), "u-1")
+        )
+
+        // Every source a reference only: the aggregate's policy is still read.
+        val references = schemaOf(datasetOf(listOf(refOnlySource), bound = "shop.order"))
+        policy.evaluate(callerOf(), contextOf(references)).assert().isEqualTo(boundRestriction)
+        // A governed source: both.
+        val governed = schemaOf(datasetOf(listOf(customerSource), bound = "shop.order"))
+        policy.evaluate(callerOf(), contextOf(governed)).assert()
+            .isEqualTo(AndFilter(listOf(customers, boundRestriction)))
+        // Without a policy of the aggregate, or with one that grants every aggregate, the sources' alone.
+        AccessQueryPolicy(AccessPolicies.NONE).evaluate(callerOf(), contextOf(governed)).assert().isEqualTo(customers)
+        val open = policiesOf(
+            accessPolicy<OrderState> {
+                read(allowAll())
+                write(denyAll())
+            },
+        )
+        AccessQueryPolicy(open).evaluate(callerOf(), contextOf(governed)).assert().isEqualTo(customers)
+        // A source whose decision refuses the caller refuses it still.
+        val refused = schemaOf(datasetOf(listOf(primaryOf(customerType, null)), bound = "shop.order"))
+        assertThrows<ReadDeniedException> { policy.evaluate(callerOf(), contextOf(refused)) }
+    }
+
+    @Test
+    fun `a storage that reads one of the two restrictions alone reads no row under both`() = runTest {
+        val policy = AccessQueryPolicy(ownDepartment)
+        val dataset = datasetOf(listOf(primaryOf(customerType, customerRule)), bound = "shop.order")
+        listOf(
+            SupportMode.NATIVE to SupportMode.NONE,
+            SupportMode.NONE to SupportMode.NATIVE
+        ).forEach { (access, sources) ->
+            policy.evaluate(callerOf(), contextOf(schemaOf(dataset, access, sources))).assert()
+                .describedAs("access=$access, sources=$sources").isEqualTo(MatchNoneFilter)
+        }
+        // A storage that reads the sources alone still serves a dataset whose aggregate no policy restricts.
+        AccessQueryPolicy(AccessPolicies.NONE)
+            .evaluate(callerOf(), contextOf(schemaOf(dataset, SupportMode.NONE, SupportMode.NATIVE))).assert()
+            .isNotEqualTo(MatchNoneFilter)
+        // And one whose sources are references only reads no governed source.
+        val references = datasetOf(listOf(refOnlySource), bound = "shop.order")
+        policy.evaluate(callerOf(), contextOf(schemaOf(references, SupportMode.NATIVE, SupportMode.NONE))).assert()
+            .isEqualTo(boundRestriction)
+        policy.evaluate(callerOf(), contextOf(schemaOf(references, SupportMode.NONE, SupportMode.NATIVE))).assert()
+            .isEqualTo(MatchNoneFilter)
+    }
+
+    /** The default rule of the aggregate the rows are bound to, its owner, is another source's policy's only for its own rows. */
+    @Test
+    fun `a governed primary source decides the owner of its own aggregate alone`() = runTest {
+        val scope = ScopeQueryPolicy(
+            ownerships = QueryOwnership.OWNERS,
+            restrictions = OwnerRestrictions.BY_OWNERSHIP,
+            access = AccessPolicies.NONE,
+        )
+        val owner = QueryCaller.of(Caller.of(subject = "u-1", tenantId = "t-1", scope = Scope("u-1", null)))
+        val ofAnother = schemaOf(datasetOf(listOf(primaryOf(customerType, customerRule)), bound = "shop.order"))
+        scope.evaluate(owner, contextOf(ofAnother)).assert()
+            .isEqualTo(AndFilter(listOf(TenantIdFilter("t-1"), OwnerIdFilter("u-1"))))
+        val ofItsOwn = schemaOf(datasetOf(listOf(primarySource), bound = "shop.order"))
+        scope.evaluate(owner, contextOf(ofItsOwn)).assert().isEqualTo(TenantIdFilter("t-1"))
+        // Hosted here without a policy, the aggregate is read by the default rule whatever a source's rule grants.
+        val hosted = ScopeQueryPolicy(
+            ownerships = QueryOwnership.OWNERS,
+            restrictions = OwnerRestrictions.BY_OWNERSHIP,
+            access = AccessPolicies.of(
+                manifest = manifest,
+                contexts = setOf("crm"),
+                policies = emptyList(),
+                aggregatesOf = { emptyList() },
+            ),
+        )
+        val ofCustomers = schemaOf(datasetOf(listOf(primaryOf(customerType, AccessRule.Allow)), bound = "crm.customer"))
+        hosted.evaluate(owner, contextOf(ofCustomers)).assert()
+            .isEqualTo(AndFilter(listOf(TenantIdFilter("t-1"), OwnerIdFilter("u-1"))))
+    }
+
+    private fun primaryOf(aggregate: AggregateType, rule: AccessRule?) = QueryDatasetAccessSource.of(
+        alias = "p",
+        aggregate = aggregate,
+        role = DatasetAccessSourceRole.PRIMARY,
+        mode = DatasetJoinAccessMode.RESTRICT,
+        accessColumnPrefix = "__access_p_",
+        rawAccessColumn = "__access_p__raw",
+        accessRule = rule,
+        ownership = Ownership.OWNER,
+    )
 
     private fun contextOf(schema: QueryModelSchema): QueryContext<ListQuery> =
         QueryContext(ListQuery(MatchAllFilter), datasetType, schema, QueryType.LIST, QueryEntry.HTTP)

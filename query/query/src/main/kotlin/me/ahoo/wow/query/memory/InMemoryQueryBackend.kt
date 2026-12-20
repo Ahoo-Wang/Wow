@@ -288,18 +288,12 @@ internal object InMemoryReferenceStorageAdapter :
 
 /**
  * The facts of [InMemoryQueryStorageAdapter] with a dataset's access restriction ([InMemoryDatasetStorage], which
- * holds the current access record of each aggregate).
+ * holds the current access record of each aggregate), and none of a governed source's: the evaluation reads neither
+ * its restriction per alias nor its masked columns, so the policy of a dataset with one fails closed with its reason
+ * (#9819).
  */
 internal object InMemoryDatasetStorageAdapter :
     QueryStorageAdapter by InMemoryStorageAdapter(InMemoryStorageAdapter.DATASET_SUPPORT)
-
-/**
- * The facts of a dataset with governed access sources on [InMemoryDatasetStorage]: [InMemoryQueryStorageAdapter]'s,
- * with no dataset access. The evaluation reads an aggregate's access record, not a governed source's restrictions per
- * alias nor its masked columns, so such a dataset's policy fails closed with its reason (#9819).
- */
-internal object InMemoryGovernedDatasetStorageAdapter :
-    QueryStorageAdapter by InMemoryStorageAdapter(InMemoryStorageAdapter.SUPPORT)
 
 /**
  * The in-memory storage's facts, under [support]; a date string ([Temporal.Date]) compares, sorts and groups as its
@@ -380,10 +374,11 @@ internal class InMemoryStorageAdapter(
             parallelArraySort = SupportMode.NONE,
         )
 
-        /** [SUPPORT], and the access restriction of a dataset bound to an aggregate. */
+        /** [SUPPORT], and the access restriction of a dataset bound to an aggregate, but no governed source's (#9819). */
         val DATASET_SUPPORT: StorageSupport = StorageSupport.of(
             aggregation = SUPPORT.aggregation,
             datasetAccess = SupportMode.NATIVE,
+            datasetSources = SupportMode.NONE,
         )
     }
 }

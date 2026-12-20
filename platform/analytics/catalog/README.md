@@ -40,10 +40,10 @@ until a revision is published or its sources come back.
 
 | Command | Who | Effect |
 | --- | --- | --- |
-| `DraftSource` | editor, admin | Drafts an analyst's table from its columns; refused for a table with a trusted `wow_catalog` row |
+| `DraftSource` | editor, admin | Drafts an analyst's table from its columns; refused for a table with a trusted `wow_catalog` row, or with any row that says an access policy decides its rows |
 | `ReviseSource` | editor, admin | Declares an analyst's tenant, owner and space columns and its references to known aggregates, or that it is a shared dimension (`tenantless`) |
 | `ReviewSourceSensitivity` | editor, admin | Records each value's protection; a Wow source's values are only tightened |
-| `MarkSourceReviewed` | approver, admin | Draft → reviewed, once the tenant column (or a shared dimension) is declared and every string column reviewed |
+| `MarkSourceReviewed` | approver, admin | Draft → reviewed, once the tenant column (or a shared dimension) is declared and every string column reviewed, and no `wow_catalog` row says an access policy decides the table's rows |
 | `SyncSource` | the watcher (internal) | Reads the table and its `wow_catalog` rows again; adopts a trusted row |
 | `ApproveSensitivityChange` | approver | Accepts the lower protection a Wow source's row now gives the pending values |
 | `DraftDataset` | editor, admin | Drafts the dataset `<context>.<name>` from a definition checked against the catalog |

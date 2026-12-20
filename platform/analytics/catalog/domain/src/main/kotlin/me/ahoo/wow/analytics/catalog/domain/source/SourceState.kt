@@ -43,7 +43,9 @@ import me.ahoo.wow.analytics.catalog.api.source.keyOf
  *   analyst's source without one is not reviewed yet.
  * - A Wow source's [enrichment] is the `wow_catalog` row it adopted, [claimed] what that row says of each value,
  *   [pending] the keys a row lowered or no longer names, kept as they were until approved; [enrichmentLost] once no
- *   trusted row describes the table, and [refusals] the reasons its rows were last refused.
+ *   trusted row describes the table, and [refusals] the reasons its rows were last refused. An analyst's source has
+ *   [refusals] only while a row no one trusts says an access policy decides its table's rows: no dataset reads it then
+ *   ([governedUntrusted]).
  */
 class SourceState {
     var connection: String = ""
@@ -111,6 +113,9 @@ class SourceState {
      */
     var declaredPaths: List<String> = emptyList()
         private set
+
+    /** Whether an untrusted `wow_catalog` row says an access policy decides the rows of this analyst's table. */
+    internal fun governedUntrusted(): Boolean = kind == SourceKind.ANALYST && refusals.isNotEmpty()
 
     /** Whether the source exists: it was drafted or adopted. */
     val exists: Boolean get() = table.isNotEmpty()
