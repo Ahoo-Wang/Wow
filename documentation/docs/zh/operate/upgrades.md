@@ -193,6 +193,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 - **由访问策略决定行的表。** `SELECT database, table, writer, argMax(access, written_at) AS says FROM <database>.wow_catalog GROUP BY database, table, writer HAVING says != 'default'` 找出分析人员的源不能描述的表。`says` 为空说明写入的节点没有查询引擎：每个其 Sink 为分析目录供数的节点都要运行查询引擎（[wow_catalog](./clickhouse#wow-catalog)）。
 - **需要修订的数据集。** 如果已发布版本的保护低于同一个定义今天会给出的保护，或本版本拒绝它的定义，从它读取的源下一次改变起，查询以 409 `wow.query.dataset-unavailable` 回答，而预发布版会继续提供它。请修订并发布控制台在 _Needs revision_ 中列出的数据集。
 - **固定的版本。** 通道或应用固定到较早的版本时，如果那个版本的保护更低，或它的定义在本版本中以别的方式读取源，固定会移到数据集正在提供的版本。要再次固定较早的定义，先把数据集切回它（`RollbackDataset`），再固定由此得到的版本。
+- **由 CoSec 决定时的角色。** 目录的控制台只向令牌写明[文档所列角色](./analytics-catalog-console)的调用者提供控件，由 CoSec 的策略决定命令时也一样；预发布版在这种部署中提供所有控件。除了策略之外，还要在令牌中授予该角色；共享视图与系统视图需要 `view-store.shared-writer` 和 `view-store.system-writer`。没有角色时，控制台把控件显示为禁用，而 API 仍按策略的决定回答。
 
 ### 客户端、配置与部署 {#clients-configuration-and-deployment}
 
