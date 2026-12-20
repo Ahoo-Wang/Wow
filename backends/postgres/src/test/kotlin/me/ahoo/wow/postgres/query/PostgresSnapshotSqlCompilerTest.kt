@@ -564,8 +564,9 @@ class PostgresSnapshotSqlCompilerTest {
         val name = PostgresSnapshotQueryExpressions.value(NAME, PostgresQueryType.TEXT)
         statement.sql.assert()
             .contains(
-                "trim_scale(sum($amount) FILTER (WHERE ($name = ?)) / " +
-                    "NULLIF(count($amount) FILTER (WHERE ($name = ?)) * 1.0000000000000000000000000000000000, 0)) AS m0",
+                "regexp_replace((sum($amount) FILTER (WHERE ($name = ?)) / " +
+                    "NULLIF(count($amount) FILTER (WHERE ($name = ?)) * 1.0000000000000000000000000000000000, 0))" +
+                    "::text, '([.][0-9]*[1-9])0+$|[.]0+$', E'\\\\1')::numeric AS m0",
             )
             .contains("avg((($amount)::float8 * ?::float8)) AS m1")
             .contains("stddev_pop(($quantity)::float8) AS m2")
