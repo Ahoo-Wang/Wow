@@ -158,7 +158,7 @@ class DatasetAccessSourcesPolicyTest {
 
     private suspend fun schemaOf(
         dataset: QueryDataset,
-        datasetAccessSupport: SupportMode = SupportMode.NATIVE,
+        datasetAccessSupport: SupportMode? = SupportMode.NATIVE,
     ): QueryModelSchema {
         val storage = InMemoryDatasetStorage()
         val datasets = QueryDatasets(listOf(dataset))
@@ -168,7 +168,8 @@ class DatasetAccessSourcesPolicyTest {
             datasets = datasets,
         )
         val compiled = catalog.schema(dataset.name, QueryModel.DATASET)
-        if (compiled.storage.datasetAccess == datasetAccessSupport) return compiled
+        // null: the schema as the in-memory storage compiles it.
+        if (datasetAccessSupport == null || compiled.storage.datasetAccess == datasetAccessSupport) return compiled
         return QueryModelSchema(
             model = compiled.model,
             capabilities = compiled.capabilities,
@@ -181,6 +182,21 @@ class DatasetAccessSourcesPolicyTest {
             profile = compiled.profile,
         )
     }
+
+    @Test
+    fun `the in-memory storage reads no governed source, so its policy fails closed instead of every query failing`() =
+        runTest {
+            val queryCaller = callerOf()
+            val policy = AccessQueryPolicy(AccessPolicies.NONE)
+            // The in-memory evaluation reads no per-alias restriction or masked column (#9819).
+            val governed = datasetOf(listOf(primarySource.copyRule(AccessRule.Allow), leftMaskSource.copyRule(null)))
+            val compiled = schemaOf(governed, datasetAccessSupport = null)
+            compiled.storage.datasetAccess.assert().isEqualTo(SupportMode.NONE)
+            policy.evaluate(queryCaller, contextOf(compiled)).assert().isEqualTo(MatchNoneFilter)
+            // A dataset whose sources are references only keeps the access restriction of its aggregate.
+            schemaOf(datasetOf(listOf(refOnlySource)), datasetAccessSupport = null).storage.datasetAccess
+                .assert().isEqualTo(SupportMode.NATIVE)
+        }
 
     private fun contextOf(schema: QueryModelSchema): QueryContext<ListQuery> =
         QueryContext(ListQuery(MatchAllFilter), datasetType, schema, QueryType.LIST, QueryEntry.HTTP)

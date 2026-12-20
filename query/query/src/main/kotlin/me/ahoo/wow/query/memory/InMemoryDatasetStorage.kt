@@ -19,6 +19,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSources
@@ -105,7 +106,12 @@ class InMemoryDatasetStorage(
         val table = dataset.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()
         require(table != null) { "Dataset [${dataset.name}] names no in-memory [$TABLE] in its storage binding." }
         val backend = InMemoryQueryBackend(dataset.name, { rows(table) }, delay, rowAccess(dataset))
-        return QueryBackendBinding(backend, InMemoryDatasetStorageAdapter)
+        // The evaluation reads the one restriction of an aggregate's access record, not a governed source's per alias
+        // nor its masked columns: such a dataset's storage declares no dataset access, and its policy fails closed
+        // with its reason, where a restriction it cannot evaluate would fail every query (#9819).
+        val governed = dataset.scope.accessSources.any { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+        val adapter = if (governed) InMemoryQueryStorageAdapter else InMemoryDatasetStorageAdapter
+        return QueryBackendBinding(backend, adapter)
     }
 
     /** The current access record of the aggregate each row of [dataset] is of; none for a dataset bound to none. */
