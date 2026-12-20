@@ -261,6 +261,7 @@ src/
     buckets.ts                — A date-histogram bucket as instants: `bucketRange` (the inverse of date bucketing, K1: a bucket's start to the next one's in its zone), `bucketStart`, `wallClockAt`; a leaf drilling, the time axis and the granularity all read
     drill.ts                  — One result row back into the conditions that select its records: `drillConditions` and the same by dimension (`drillGroups`), a span of buckets as one range `[first start, last end)` (`drillSpan`, D33 Q52: a brush, or two rows picked with Shift; not on the root entry), and the two follow-ups' patches, `focusOn` and `splitBy`; hands out conditions and config patches only (K6)
     drillFilter.ts            — A drilled group's conditions joined to the ones it was drilled under (`drillFilter`: flattened into a simple tree, the row's stretch taking the place of a scope's that holds it whole, or nested beside a same-field scope it cannot replace, since a group holds one condition per field), and whether a filter still narrows to them (`narrowsTo`)
+    mapAcross.ts              — `mapFilterAcross`: a filter carried onto another dataset's fields, a part left behind only where that widens the answer and named; `targetFieldOf` picks the target field by aggregate reference, then by name
     dangling.ts               — `withoutDangling`: what a metric leaving takes along — the derived metrics that read it, in cascade, and the having rules on it (an `OR` whole); no dimension, no having; only what the edit broke, measured against the config it started from (`before`). Read by `withElements` and `useAnalysisEditor`'s reshape; imported by path, not on the root entry
     expand.ts                 — The config re-scoped to an expansion chain (D20 屏 G): `withElements` keeps what still names the new unit's fields and starts the metrics again otherwise; `withLevel`, `withoutLevelsFrom`, `nextExpansion`; `dropped` says what a step took away (D71)
     granularity.ts            — The granularity a new time dimension starts at (K4): `recommendDateUnit` from the applied range's span (`rangeSpan`) or the result's buckets (`resultSpan`)
@@ -443,6 +444,7 @@ src/
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
     contentUrls.ts            — Where a URL a tool's caller writes may lead (on top of the board's `isSafeContentUrl`): a path inside the application or a `#fragment`, an http(s) URL only on an origin of `allowedContentOrigins` (`contentUrlRuleOf`, which throws for an entry that is no origin); a page click's template judged filled, as a router takes it, and empty where `fillUrl` would open that (what `.` or `..` in a value does, `fillUrl` judges at the press); a markdown note's links read in one place, `markdownLinks`, with the renderer's own parser (`mdast-util-from-markdown`), a markdown panel's only, a note holding a text key's marks refused (the panel says keys away before it parses), a backslash refused in a URL with a scheme since the renderer writes it as `%5C`; `inAppPathProblem` for `view_explore`'s `navigation.path`
     compose.ts                — `composeWowTools` composition helper sharing `WowCatalogProvider` across view-engine and client tools with deterministic deduplication
+    carriedScope.ts           — A scope a drill or an ad-hoc question carries onto another dataset, admitted there as a runtime admits one (`carriedScopeRefusal`, `admittedOn`), or the tool's `forbidden` refusal
     controlDashboard.ts       — `dashboard_control` tool covering reading controls and opt-in draft authoring with held-filter protection
     controlDashboardDraft.ts  — In-memory panel, tab, filter, and layout draft editing commands delegated by `dashboard_control`
     controlDashboardPanelValidation.ts — Per-kind `add_panel`, `update_panel` and layout validators delegated by `controlDashboardDraft`, and `validatePanelSpecUrls`, every URL of a `panelSpec` held to `contentUrls.ts`
@@ -453,6 +455,8 @@ src/
     exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and a CSV export preview (never a file)
     exportFile.ts             — A built export: its sanitised file name, the view and filters it shows, the payload handed to `onExportCsv` and what became of it
     exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
+    filterInputShape.ts       — A model-written filter's shape at any depth: a group given two ways, naming a field, or with op and logic differing is refused (`filterShapeRefusal`); group operators lowered (`lowerGroupOps`)
+    filterShape.ts            — A model-written filter's conditions read whole or refused (`readFilterNodes`, `groupOperatorOf`), and a condition with no value refused (`blankConditionRefusal`)
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
     inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
@@ -476,6 +480,7 @@ src/
     normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
     normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion
+    nullCondition.ts          — `nullCondition`: eq/ne written with null read as is-null/is-not-null
     prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
     queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
     queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`
@@ -485,6 +490,7 @@ src/
     resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
     runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
     snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
+    strictDateBound.ts        — `strictDateBound`: a strict date bound (gt, lt) as the inclusive bound of the same meaning, or refused
     submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and an execute held to the very submission its confirmation showed
     submitFormShown.ts        — What a `form_submit` confirmation shows and binds: every value the submission sends, whole, the model's note as a labelled line, a 16 KiB bound
     text.ts                   — Marked text key localization, sort direction normalization, JSON sanitization, and structured tool error builders
