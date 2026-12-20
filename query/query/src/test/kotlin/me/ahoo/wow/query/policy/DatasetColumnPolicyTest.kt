@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
@@ -40,6 +41,8 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.SpaceIdFilter
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -50,7 +53,9 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
@@ -298,6 +303,83 @@ class DatasetColumnPolicyTest {
         other.resumes(ListQuery(MatchAllFilter), ann).assert().isTrue()
         other.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), ann).nextCursor.assert().isNotNull()
         other.describe(QueryEntry.HTTP, ann).record.paging.assert().contains(PagingMode.CURSOR)
+    }
+
+    @Test
+    fun `a system field's filter is a comparison of the column that holds it, and of none where the dataset has none`() {
+        val filters = mapOf(
+            IdFilter("o1") to "order_id",
+            IdsFilter(listOf("o1", "o2")) to "order_id",
+            TenantIdFilter("t1") to "tenant_id",
+            OwnerIdFilter("w1") to "owner_id",
+            SpaceIdFilter("s1") to "space_id",
+        )
+        fun datasetOf(scoped: Boolean) = QueryDataset.of(name) {
+            if (scoped) {
+                tenant("tenant_id")
+                owner("owner_id")
+                space("space_id")
+                identity("order_id")
+            } else {
+                tenantless()
+            }
+            lineage(QueryDatasetLineage.NONE)
+            storage(InMemoryDatasetStorage.binding("orders_deep"))
+            filters.values.toSet().forEach { field(it) { types(QueryValueType.STRING) } }
+        }
+        filters.forEach { (filter, column) ->
+            val decision = DatasetPolicyDecision.of(columnActions = mapOf(column to ColumnAction.REDACT))
+            val query = CountQuery(filter)
+            assertThrows<ReadDeniedException>(column) {
+                DatasetPolicyEnforcement.validateQuery(query, decision, datasetOf(scoped = true))
+            }
+            DatasetPolicyEnforcement.validateQuery(query, decision, datasetOf(scoped = false))
+        }
+    }
+
+    @Test
+    fun `an action passes over a record that holds no such column`() {
+        val actions = mapOf(
+            "address.city" to ColumnAction.DENY,
+            "lines.sku" to ColumnAction.MASK,
+            "region" to ColumnAction.MASK,
+            "a.b" to ColumnAction.DENY,
+        )
+        fun applied(record: String) = DatasetPolicyEnforcement.applyColumnActions(
+            WowJson.mapper.readTree(record) as ObjectNode,
+            DatasetPolicyDecision.of(columnActions = actions),
+            dataset,
+        ).toString()
+        applied("""{"address":"Lyon","lines":[null,{"price":1},{"sku":null}],"region":null}""").assert()
+            .isEqualTo("""{"address":"Lyon","lines":[null,{"price":1},{"sku":null}],"region":null}""")
+        applied("""{"lines":null,"a.b":1,"region":"east"}""").assert().isEqualTo("""{"lines":null,"region":"***"}""")
+    }
+
+    @Test
+    fun `a total over fewer records than the minimum is answered by no row, one over more as it is`(): Unit = runTest {
+        val total = AggregationMetric.Numeric(
+            AggregationFunction.MAX,
+            AggregationExpression.Field(QueryField("placed_at")),
+            "latest",
+        )
+        val query = AggregationQuery(metrics = listOf(total))
+        val region = mapOf("region" to ColumnAction.DENY)
+        gateway(region, minGroupCount = 3).aggregate(query, ann).toList().assert().isEmpty()
+        gateway(region, minGroupCount = 2).aggregate(query, ann).toList().single().propertyNames().toList().assert()
+            .containsExactly("latest")
+        gateway(region).aggregate(query, ann).toList().assert().hasSize(1)
+        mapOf(1 to 2L, 2 to 2L, 3 to 0L).forEach { (min, count) ->
+            gateway(region, minGroupCount = min).count(CountQuery(MatchAllFilter), ann).count.assert().isEqualTo(count)
+        }
+    }
+
+    /** A read that forgets to say which policy it runs under fails; it never runs without one. */
+    @Test
+    fun `a read outside a policy operation is refused`(): Unit = runTest {
+        val action = ReadAction.of(name, QueryModel.DATASET, QueryType.LIST, QueryEntry.HTTP)
+        assertThrows<IllegalStateException> {
+            DatasetPolicyEnforcement.after(ReadAuthorizer.ALLOW_ALL).authorize(ann.caller!!, action)
+        }
     }
 
     @Test
