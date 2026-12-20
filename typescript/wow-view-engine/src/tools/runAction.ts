@@ -20,6 +20,7 @@ import type {
   WowToolErrorCode,
 } from '@ahoo-wang/wow-client/dsl';
 import type { RecordKey } from '../model/index.js';
+import type { RecordRow } from '../record/index.js';
 import {
   ActionRefusedError,
   runOne,
@@ -88,6 +89,8 @@ interface PendingActionSnapshot {
   readonly actionId: string;
   readonly place: WorkbenchActionPlace;
   readonly resolvedRowKeys: readonly RecordKey[];
+  /** The records as the prompt was shown over them: the ones `run` is handed. */
+  readonly rowByKey: ReadonlyMap<RecordKey, RecordRow>;
   readonly moveToLane?: string;
   readonly choice?: string | number;
   readonly shownAt: number;
@@ -117,9 +120,15 @@ function buildActionConfirmationPrompt(
   });
 }
 
+/**
+ * Runs `plan` over the records as they were confirmed (`confirmedRows`); what
+ * the view has read of them since is asked as well, and never sent in their
+ * place. A host's own runner is handed the keys.
+ */
 async function runResolvedActionPlan(
   deps: RunActionDeps,
   plan: ResolvedActionPlan,
+  confirmedRows: ReadonlyMap<RecordKey, RecordRow>,
   nowDate: Date,
   ctx: ToolCallContext,
 ): Promise<ToolJsonObject> {
@@ -225,9 +234,14 @@ async function runResolvedActionPlan(
       });
     }
     try {
-      await runOne(declared, plan.rowByKey.get(key), input, nowDate, {
-        signal: ctx.signal,
-      });
+      await runOne(
+        declared,
+        confirmedRows.get(key),
+        input,
+        nowDate,
+        { signal: ctx.signal },
+        plan.rowByKey.get(key),
+      );
       succeededKeys.push(key);
     } catch (error) {
       const reason =
@@ -349,6 +363,7 @@ export function createViewRunActionTool(
           actionId: plan.actionId,
           place: plan.place,
           resolvedRowKeys: [...plan.resolvedRowKeys],
+          rowByKey: plan.rowByKey,
           ...(plan.moveToLane !== undefined
             ? { moveToLane: plan.moveToLane }
             : {}),
@@ -435,7 +450,7 @@ export function createViewRunActionTool(
         );
       }
 
-      return runResolvedActionPlan(deps, plan, nowDate, ctx);
+      return runResolvedActionPlan(deps, plan, frozen.rowByKey, nowDate, ctx);
     },
   };
 }
