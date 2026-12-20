@@ -264,7 +264,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
   });
 
   it('refuses masked group drill, prevents exposing withheld scope across definitions, and sanitizes first save title', async () => {
-    const { engine, ordersDef, billingDef } = createWithheldEngine();
+    const { engine, store, ordersDef, billingDef } = createWithheldEngine();
     const base = defaultAnalysisConfig(ordersDef);
     const analysisRt = engine.create(ordersDef.id, {
       title: 'Orders · Executive VIP',
@@ -361,5 +361,77 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
     )) as ToolJsonObject;
     expect(saved.ok).toBe(true);
     expect(saved.title).toBe('Orders');
+
+    // cross_dataset_drill omits withheld group when target field is not withheld, refusing non-null withheld values
+    const savedMixed = await store.create(
+      {
+        definitionId: ordersDef.id,
+        title: 'Mixed',
+        audience: 'personal',
+        config: {
+          ...base,
+          groups: [
+            {
+              type: AggregationGroupType.TERMS,
+              field: 'region',
+              alias: 'region',
+            },
+            { type: AggregationGroupType.TERMS, field: 'ssn', alias: 'ssn' },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+          sort: [],
+          chart: {
+            type: 'bar',
+            cartesian: { x: 'region', series: [{ metric: 'cnt' }] },
+          },
+        },
+      },
+      {},
+    );
+    const mixedRt = (await engine.open(savedMixed.id)) as AnalysisViewRuntime;
+    const crossNavigate = vi.fn();
+    const crossRegistry = createViewToolRegistry();
+    crossRegistry.setHostContext({ engine });
+    crossRegistry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana-mixed',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: mixedRt,
+      explore: {
+        navigate: crossNavigate,
+        canBack: false,
+        canReturnToDashboard: false,
+      },
+    });
+    const crossExplore = createViewEngineTools({
+      registry: crossRegistry,
+      profile: 'operator',
+    }).find(tool => tool.name === 'view_explore')!;
+
+    const crossDrillRefused = (await crossExplore.execute(
+      {
+        targetId: 'ana-mixed',
+        action: 'cross_dataset_drill',
+        targetDefinitionId: billingDef.id,
+        row: { region: 'north', ssn: 'ssn-vip' },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(crossDrillRefused.ok).toBe(false);
+    expect(crossDrillRefused.code).toBe('unsupported');
+    expect(crossNavigate).not.toHaveBeenCalled();
+
+    const crossDrillNull = (await crossExplore.execute(
+      {
+        targetId: 'ana-mixed',
+        action: 'cross_dataset_drill',
+        targetDefinitionId: billingDef.id,
+        row: { region: 'north', ssn: null },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(crossDrillNull.ok).toBe(true);
+    expect(crossNavigate).toHaveBeenCalledTimes(1);
   });
 });

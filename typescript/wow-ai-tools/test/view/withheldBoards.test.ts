@@ -13,6 +13,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AggregationGroupType,
+  AggregationMetricType,
+} from '@ahoo-wang/wow-client/dsl';
+import { FilterOperators } from '../../src/view/wire.js';
+import {
+  defaultAnalysisConfig,
   emptyDashboardConfig,
   type DashboardRuntime,
 } from '@ahoo-wang/wow-view-engine';
@@ -279,5 +285,286 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
       toolCtx(),
     )) as ToolJsonObject;
     expect(removeAfterClear.ok).toBe(true);
+  });
+
+  it('refuses masked cross_filter press, strips withheld filter options/default from cross_filter outcome, and blocks open_ad_hoc on held withheld board scope', async () => {
+    const ctx = createWithheldEngine();
+    const { engine, store, ordersDef, billingDef } = ctx;
+    const savedAnalysis = await store.create(
+      {
+        definitionId: ordersDef.id,
+        title: 'By SSN',
+        scope: 'personal',
+        config: {
+          ...defaultAnalysisConfig(ordersDef),
+          groups: [
+            {
+              type: AggregationGroupType.TERMS,
+              field: 'ssn',
+              alias: 'ssn',
+            },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+          sort: [],
+          chart: {
+            type: 'bar',
+            cartesian: { x: 'ssn', series: [{ metric: 'cnt' }] },
+          },
+        },
+      },
+      { requestId: 'req-ana-ssn' },
+    );
+    const savedBoard = await store.create(
+      {
+        definitionId: 'exec-board',
+        title: 'Cross Board',
+        scope: 'personal',
+        config: {
+          ...emptyDashboardConfig(),
+          fields: [
+            {
+              name: 'customerCode',
+              label: 'Customer',
+              kind: 'string',
+              options: [{ value: 'ssn-vip', label: 'VIP' }],
+              default: ['ssn-vip'],
+            },
+          ],
+          panels: [
+            {
+              id: 'p-ana',
+              kind: 'view',
+              instanceId: savedAnalysis.id,
+              title: 'By SSN',
+              layout: { x: 0, y: 0, w: 6, h: 4 },
+              bindings: [{ dashboardField: 'customerCode', panelField: 'ssn' }],
+              click: { kind: 'filter', filter: 'customerCode' },
+            },
+            {
+              id: 'p-billing',
+              kind: 'view',
+              instanceId: `system:${billingDef.id}:all`,
+              title: 'Billing',
+              layout: { x: 6, y: 0, w: 6, h: 4 },
+              bindings: [{ dashboardField: 'customerCode', panelField: 'ssn' }],
+            },
+          ],
+        },
+      },
+      { requestId: 'req-cross-board' },
+    );
+    const runtime = (await engine.open(savedBoard.id)) as DashboardRuntime;
+    await runtime.ready();
+    await vi.waitFor(() => {
+      const panelRt = runtime.panelRuntime('p-ana');
+      expect(panelRt?.getSnapshot().result?.config.kind).toBe('analysis');
+    });
+
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'board-cross',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+      allowDashboardDraftEdit: true,
+    });
+    const dashCtrl = tools.find(tool => tool.name === 'dashboard_control')!;
+    const explore = tools.find(tool => tool.name === 'view_explore')!;
+
+    // Pressing a masked group value is refused
+    const maskedPress = (await dashCtrl.execute(
+      {
+        targetId: 'board-cross',
+        action: 'cross_filter',
+        panelId: 'p-ana',
+        row: { ssn: '[REDACTED]' },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(maskedPress.ok).toBe(false);
+    expect(maskedPress.code).toBe('forbidden');
+
+    // Pressing a real group value strips options & default from outcome.filter
+    const realPress = (await dashCtrl.execute(
+      {
+        targetId: 'board-cross',
+        action: 'cross_filter',
+        panelId: 'p-ana',
+        row: { ssn: 'ssn-std' },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(realPress.ok).toBe(true);
+    const outcome = realPress.outcome as ToolJsonObject;
+    const outcomeFilter = outcome.filter as ToolJsonObject;
+    expect(outcomeFilter.options).toBeUndefined();
+    expect(outcomeFilter.default).toBeUndefined();
+
+    // Holding the withheld filter blocks open_ad_hoc onto public-billing
+    runtime.holdFilters({ values: { customerCode: ['ssn-vip'] } });
+    const adHocBlocked = (await explore.execute(
+      {
+        targetId: 'board-cross',
+        action: 'open_ad_hoc',
+        targetDefinitionId: billingDef.id,
+        adHoc: {
+          kind: 'record',
+          config: { kind: 'record' },
+          showInWorkbench: false,
+        },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(adHocBlocked.ok).toBe(false);
+    expect(JSON.stringify(adHocBlocked)).toContain('withheld');
+  });
+
+  it('refuses fixed-scope filter removal, tab removal, panel replacement, undo, and hides unresolved time filter wires', async () => {
+    const ctx = createWithheldEngine();
+    const { engine, store, ordersDef, billingDef } = ctx;
+    const savedBoard = await store.create(
+      {
+        definitionId: 'exec-board',
+        title: 'Fixed & Tab Board',
+        scope: 'personal',
+        config: {
+          ...emptyDashboardConfig(),
+          tabs: [
+            { id: 't1', title: 'Main' },
+            { id: 't2', title: 'Hidden' },
+          ],
+          fields: [
+            { name: 'customerCode', label: 'Customer', kind: 'string' },
+            { name: 'when', label: 'When', kind: 'datetime' },
+          ],
+          fixed: {
+            op: FilterOperators.AND,
+            children: [
+              {
+                field: 'customerCode',
+                operator: FilterOperators.EQ,
+                value: 'ssn-vip',
+              },
+            ],
+          },
+          panels: [
+            {
+              id: 'p-secret',
+              kind: 'view',
+              tab: 't2',
+              instanceId: `system:${ordersDef.id}:all`,
+              title: 'Secret Tab Panel',
+              layout: { x: 0, y: 0, w: 6, h: 4 },
+              bindings: [{ dashboardField: 'customerCode', panelField: 'ssn' }],
+            },
+            {
+              id: 'p-missing',
+              kind: 'view',
+              tab: 't1',
+              instanceId: 'missing-saved-view',
+              title: 'Unresolved Panel',
+              layout: { x: 6, y: 0, w: 6, h: 4 },
+              bindings: [],
+            },
+          ],
+        },
+      },
+      { requestId: 'req-fixed-board' },
+    );
+    const runtime = (await engine.open(savedBoard.id)) as DashboardRuntime;
+    await runtime.ready();
+    runtime.setFilterValue('when', {
+      type: 'absolute',
+      from: '2026-06-01',
+      to: '2026-06-30',
+    });
+
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'board-fixed',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+      allowDashboardDraftEdit: true,
+    });
+    const inspect = tools.find(tool => tool.name === 'view_inspect')!;
+    const dashCtrl = tools.find(tool => tool.name === 'dashboard_control')!;
+
+    // Implicit time filter wire on unresolved panel hides `when` value
+    const overview = (await inspect.execute(
+      { targetId: 'board-fixed' },
+      toolCtx(),
+    )) as ToolJsonObject;
+    const whenFilter = (overview.filters as ToolJsonObject[]).find(
+      f => f.name === 'when',
+    )!;
+    expect(whenFilter.value).toBe('[REDACTED]');
+    expect(typeof whenFilter.withheld).toBe('string');
+
+    // Removing tab holding p-secret is refused
+    const removeTab = (await dashCtrl.execute(
+      {
+        targetId: 'board-fixed',
+        action: 'manage_tab',
+        tabSpec: { op: 'remove', tabId: 't2' },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(removeTab.ok).toBe(false);
+    expect(removeTab.code).toBe('forbidden');
+
+    // Replacing p-secret with a non-withheld view is refused
+    const replacePanel = (await dashCtrl.execute(
+      {
+        targetId: 'board-fixed',
+        action: 'update_panel',
+        panelId: 'p-secret',
+        panelSpec: { instanceId: `system:${billingDef.id}:all` },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(replacePanel.ok).toBe(false);
+    expect(replacePanel.code).toBe('forbidden');
+
+    // Removing a filter referenced by fixed scope is refused
+    const removeFixedFilter = (await dashCtrl.execute(
+      {
+        targetId: 'board-fixed',
+        action: 'manage_filter',
+        filterSpec: { op: 'remove', name: 'customerCode' },
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(removeFixedFilter.ok).toBe(false);
+    expect(removeFixedFilter.code).toBe('forbidden');
+
+    // Adding a duplicate panel then attempting undo while fixed withheld wire exists is refused
+    const added = (await dashCtrl.execute(
+      {
+        targetId: 'board-fixed',
+        action: 'duplicate_panel',
+        panelId: 'p-secret',
+      },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(added.ok).toBe(true);
+    const undoRefused = (await dashCtrl.execute(
+      { targetId: 'board-fixed', action: 'undo' },
+      toolCtx(),
+    )) as ToolJsonObject;
+    expect(undoRefused.ok).toBe(false);
+    expect(undoRefused.code).toBe('forbidden');
   });
 });

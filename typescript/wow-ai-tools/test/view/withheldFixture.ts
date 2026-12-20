@@ -235,7 +235,15 @@ export function publicBillingDefinition(): DataViewDefinition {
     title: 'Public Billing',
     fields: [
       { name: 'id', label: 'ID', kind: 'string', sortable: true },
-      { name: 'region', label: 'Region', kind: 'enum' },
+      {
+        name: 'region',
+        label: 'Region',
+        kind: 'enum',
+        options: [
+          { value: 'north', label: 'North' },
+          { value: 'south', label: 'South' },
+        ],
+      },
       { name: 'ssn', label: 'Reference Code', kind: 'string' },
       { name: 'amount', label: 'Amount', kind: 'number' },
     ],
