@@ -279,6 +279,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun system fields filter by aggregate, tenant, owner, version, commit time and operator ()V
 	public final fun the gateway reads each event as the aggregate reads it now and masks its body ()V
 	public final fun the pair of a policy's is null holds alone, under a NOR, inside an OR and beside other operands ()V
+	public final fun whether a body field an upgraded event declares is there is not asked of the stored body ()V
 }
 
 public final class me/ahoo/wow/query/tck/EventQueryBackendSpec$Companion {
