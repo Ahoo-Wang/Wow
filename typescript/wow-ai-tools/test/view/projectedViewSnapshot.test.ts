@@ -20,13 +20,13 @@ import {
   AggregationExpressionOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import {
-  FilterOperators,
   defaultAnalysisConfig,
   defaultRecordConfig,
   type AnalysisViewRuntime,
   type RecordViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../../src/core/contract.js';
+import { FilterOperators } from '../../src/view/wire.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
@@ -191,10 +191,20 @@ describe('projectForAssistant & ProjectedViewSnapshot', () => {
           },
         ],
         having: {
-          op: 'and',
+          type: 'and',
           operands: [
-            { metric: 'costRatio', operator: 'gt', value: 0.77 },
-            { metric: 'totalAmount', operator: 'gt', value: 500 },
+            {
+              type: 'condition',
+              metric: 'costRatio',
+              operator: 'gt',
+              value: 0.77,
+            },
+            {
+              type: 'condition',
+              metric: 'totalAmount',
+              operator: 'gt',
+              value: 500,
+            },
           ],
         },
       },
@@ -224,13 +234,15 @@ describe('projectForAssistant & ProjectedViewSnapshot', () => {
     expect(isWithheldToken(havingOperands[0])).toBe(true);
     expect('value' in havingOperands[0]).toBe(false);
     expect(havingOperands[1]).toEqual({
+      type: 'condition',
       metric: 'totalAmount',
       operator: 'gt',
       value: 500,
     });
 
     // catalog_discover(view_schema) masks definition metric filter operands
-    const registry = createViewToolRegistry({ engine });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
     const tools = createViewEngineTools({ registry, profile: 'readonly' });
     const catalog = tools.find(tool => tool.name === 'catalog_discover')!;
     const schema = (await catalog.execute(

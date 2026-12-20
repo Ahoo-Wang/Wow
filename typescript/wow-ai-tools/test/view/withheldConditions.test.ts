@@ -18,13 +18,13 @@ import {
   AggregationMetricType,
 } from '@ahoo-wang/wow-client/dsl';
 import {
-  FilterOperators,
   defaultAnalysisConfig,
   defaultRecordConfig,
   type AnalysisViewRuntime,
   type RecordViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../../src/core/contract.js';
+import { FilterOperators } from '../../src/view/wire.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
@@ -48,7 +48,8 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
       },
     }) as RecordViewRuntime;
 
-    const registry = createViewToolRegistry({ engine });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
     registry.registerSurface({
       kind: 'record',
       targetId: 'rec-1',
@@ -163,16 +164,27 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
           },
         ],
         having: {
-          op: 'and',
+          type: 'and',
           operands: [
-            { metric: 'secretCost', operator: 'gt', value: 2500 },
-            { metric: 'totalAmount', operator: 'gt', value: 1000 },
+            {
+              type: 'condition',
+              metric: 'secretCost',
+              operator: 'gt',
+              value: 2500,
+            },
+            {
+              type: 'condition',
+              metric: 'totalAmount',
+              operator: 'gt',
+              value: 1000,
+            },
           ],
         },
       },
     }) as AnalysisViewRuntime;
 
-    const registry = createViewToolRegistry({ engine });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
     registry.registerSurface({
       kind: 'analysis',
       targetId: 'ana-1',
@@ -192,7 +204,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
 
     // Round-trip projected metrics & having while modifying non-withheld having threshold
     const projectedHaving = question.having as {
-      op: string;
+      type: string;
       operands: ToolJsonObject[];
     };
     const roundTripped = (await query.execute(
@@ -201,10 +213,15 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
         analysis: {
           metrics: question.metrics,
           having: {
-            op: 'and',
+            type: 'and',
             operands: [
               projectedHaving.operands[0],
-              { metric: 'totalAmount', operator: 'gt', value: 2000 },
+              {
+                type: 'condition',
+                metric: 'totalAmount',
+                operator: 'gt',
+                value: 2000,
+              },
             ],
           },
         },
@@ -275,14 +292,15 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
     }) as AnalysisViewRuntime;
 
     const navigate = vi.fn();
-    const registry = createViewToolRegistry({ engine });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
     registry.registerSurface({
       kind: 'analysis',
       targetId: 'ana-drill',
       surfaceRole: 'workbench',
       engine,
       runtime: analysisRt,
-      explore: { navigate },
+      explore: { navigate, canBack: false, canReturnToDashboard: false },
     });
     const tools = createViewEngineTools({
       registry,

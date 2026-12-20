@@ -35,14 +35,18 @@ export function toolCtx(aborted = false): ToolCallContext {
   return { signal: controller.signal };
 }
 
+const CONFIDENTIAL = { level: 'confidential', comparable: true } as const;
+
 export function sensitiveOrdersDefinition(): DataViewDefinition {
   const def: DataViewDefinition = {
     id: 'secret-orders',
     kind: 'data',
+    source: 'secret-orders',
     title: 'Orders',
     recordNoun: 'Order',
     timeField: 'createdAt',
     access: {
+      scoped: false,
       maskedColumns: ['cost'],
     },
     fields: [
@@ -61,7 +65,7 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
         name: 'ssn',
         label: 'SSN',
         kind: 'string',
-        sensitivity: 'confidential',
+        sensitivity: CONFIDENTIAL,
         options: [
           { value: 'ssn-vip', label: 'Executive VIP' },
           { value: 'ssn-std', label: 'Standard' },
@@ -101,7 +105,7 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
             name: 'unitCost',
             label: 'Unit Cost',
             kind: 'number',
-            sensitivity: 'confidential',
+            sensitivity: CONFIDENTIAL,
           },
         ],
       },
@@ -109,13 +113,17 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
     metrics: [
       {
         name: 'vipRevenue',
-        label: 'VIP Revenue',
-        function: AggregationFunction.SUM,
-        field: 'amount',
-        filter: {
-          op: FilterOperator.EQ,
-          field: 'ssn',
-          value: '999-secret-000',
+        title: 'VIP Revenue',
+        metric: {
+          type: AggregationMetricType.NUMERIC,
+          alias: 'vipRevenue',
+          function: AggregationFunction.SUM,
+          expression: { type: 'field', field: 'amount' },
+          filter: {
+            op: FilterOperator.EQ,
+            field: 'ssn',
+            value: '999-secret-000',
+          },
         },
       },
     ],
@@ -155,14 +163,14 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
       elements: [
         {
           path: 'items',
-          fields: [
+          aggregations: [
             {
-              field: 'items.sku',
+              field: 'sku',
               groups: [AggregationGroupType.TERMS],
               functions: [],
             },
             {
-              field: 'items.unitCost',
+              field: 'unitCost',
               groups: [],
               functions: [AggregationFunction.SUM],
             },
@@ -215,6 +223,7 @@ export function publicBillingDefinition(): DataViewDefinition {
   const def: DataViewDefinition = {
     id: 'public-billing',
     kind: 'data',
+    source: 'public-billing',
     title: 'Public Billing',
     fields: [
       { name: 'id', label: 'ID', kind: 'string' },

@@ -12,13 +12,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { builtinFieldKindRegistry } from '../../src/filter/index.js';
 import {
-  defaultFieldKinds,
   FilterOperators,
   type FieldDefinition,
   type FilterTree,
-} from '../../src/index.js';
+} from '../../src/model/index.js';
 import { describeFilter } from '../../src/spi.js';
+
+const CONFIDENTIAL = { level: 'confidential', comparable: true } as const;
 
 const FIELDS: readonly FieldDefinition[] = [
   { name: 'region', label: 'Region', kind: 'string' },
@@ -26,13 +28,13 @@ const FIELDS: readonly FieldDefinition[] = [
     name: 'ssn',
     label: 'SSN',
     kind: 'string',
-    sensitivity: 'confidential',
+    sensitivity: CONFIDENTIAL,
   },
   {
     name: 'salary',
     label: 'Salary',
     kind: 'number',
-    sensitivity: 'confidential',
+    sensitivity: CONFIDENTIAL,
   },
   {
     name: 'items',
@@ -44,7 +46,7 @@ const FIELDS: readonly FieldDefinition[] = [
         name: 'cost',
         label: 'Cost',
         kind: 'number',
-        sensitivity: 'confidential',
+        sensitivity: CONFIDENTIAL,
       },
     ],
   },
@@ -52,13 +54,13 @@ const FIELDS: readonly FieldDefinition[] = [
     name: 'secrets',
     label: 'Secrets',
     kind: 'array',
-    sensitivity: 'confidential',
+    sensitivity: CONFIDENTIAL,
     elements: [{ name: 'note', label: 'Note', kind: 'string' }],
   },
 ];
 
 describe('describeFilter maskLeaf option', () => {
-  const kinds = defaultFieldKinds();
+  const kinds = builtinFieldKindRegistry;
 
   it('masks leaf values on matching fields without affecting non-matching fields', () => {
     const tree: FilterTree = {
@@ -69,7 +71,7 @@ describe('describeFilter maskLeaf option', () => {
       ],
     };
     const items = describeFilter(FIELDS, tree, kinds, {
-      maskLeaf: field => field.sensitivity === 'confidential',
+      maskLeaf: field => field.sensitivity?.level === 'confidential',
     });
     expect(items).toHaveLength(2);
     expect(items[0].text).toContain('north');
@@ -152,7 +154,7 @@ describe('describeFilter maskLeaf option', () => {
       ],
     };
     const items = describeFilter(FIELDS, tree, kinds, {
-      maskLeaf: field => field.sensitivity === 'confidential',
+      maskLeaf: field => field.sensitivity?.level === 'confidential',
     });
     expect(items).toHaveLength(2);
     expect(items[0].text).toContain('A1');

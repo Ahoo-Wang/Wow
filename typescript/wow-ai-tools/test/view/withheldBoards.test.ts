@@ -92,7 +92,8 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     expect(projected.filterValues.secretFilter).toBe('[REDACTED]');
     expect(projected.filterValues.regionFilter).toEqual(['north']);
 
-    const registry = createViewToolRegistry({ engine });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
     registry.registerSurface(binding);
     const tools = createViewEngineTools({
       registry,
@@ -170,7 +171,8 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
 
   it('refuses draft edits that detach the last withheld wire while a filter holds a value, and allows after clearing', async () => {
     const { engine, runtime } = await openWiredBoard();
-    const registry = createViewToolRegistry({ engine });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
     registry.registerSurface({
       kind: 'dashboard',
       targetId: 'board-edit',
