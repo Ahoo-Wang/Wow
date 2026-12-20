@@ -657,9 +657,9 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     const abortedCtrl = new AbortController();
     abortedCtrl.abort();
     const snapStore = new ConfirmationSnapshotStore<string>({ maxEntries: -1 });
-    snapStore.set('k1', 'v1', abortedCtrl.signal);
+    snapStore.put('k1', 'v1', abortedCtrl.signal);
     expect(snapStore.size).toBe(0);
-    snapStore.set('k2', 'v2');
+    snapStore.put('k2', 'v2');
     expect(snapStore.size).toBe(0);
 
     let calls = 0;
@@ -673,7 +673,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
         return 120;
       },
     });
-    expiryStore2.set('k3', 'v3');
+    expiryStore2.put('k3', 'v3');
     expect(expiryStore2.take('k3')).toBeUndefined();
 
     expect(stableFingerprint({ b: 2, a: 1, skip: undefined })).toBe(

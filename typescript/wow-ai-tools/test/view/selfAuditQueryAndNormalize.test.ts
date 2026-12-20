@@ -63,7 +63,10 @@ function abortedCtx(): ToolCallContext {
 
 describe('wow-view-engine tools self-audit: hints, normalizers, validation, and edge hardening', () => {
   it('maps 100% of config.*, filter.*, record.*, analysis.*, and chart.* issue codes to actionable hints', () => {
-    const issuesPath = resolve(__dirname, '../surface/issues.txt');
+    const issuesPath = resolve(
+      __dirname,
+      '../../../wow-view-engine/test/surface/issues.txt',
+    );
     const codes = readFileSync(issuesPath, 'utf8')
       .split('\n')
       .map(line => line.trim())

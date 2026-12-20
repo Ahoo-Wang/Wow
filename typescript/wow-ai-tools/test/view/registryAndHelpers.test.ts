@@ -350,15 +350,15 @@ describe('budget, redact, text, and snapshots helpers', () => {
       now: () => now,
     });
     const ac = new AbortController();
-    store.set('k1', { v: 1 }, ac.signal);
-    store.set('k2', { v: 2 });
-    store.set('k3', { v: 3 });
+    store.put('k1', { v: 1 }, ac.signal);
+    store.put('k2', { v: 2 });
+    store.put('k3', { v: 3 });
     expect(store.size).toBe(2);
     expect(store.take('k1')).toBeUndefined();
     expect(store.take('k2')).toEqual({ v: 2 });
 
     const ac2 = new AbortController();
-    store.set('k4', { v: 4 }, ac2.signal);
+    store.put('k4', { v: 4 }, ac2.signal);
     ac2.abort();
     expect(store.take('k4')).toBeUndefined();
 

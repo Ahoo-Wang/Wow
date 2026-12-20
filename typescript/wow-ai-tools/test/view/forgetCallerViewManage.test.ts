@@ -42,10 +42,9 @@ const ADMIN: ViewPermissions = {
 const WRITES = [
   'create',
   'save',
-  'remove',
   'rename',
   'changeAudience',
-  'setDefault',
+  'delete',
   'setPreferences',
 ] as const satisfies readonly (keyof ViewStore)[];
 

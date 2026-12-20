@@ -186,7 +186,7 @@ describe('tools/snapshots', () => {
   it('enforces bounded LRU <= 16, TTL expiration, default options, and AbortSignal cleanup', () => {
     const defaultStore = new ConfirmationSnapshotStore<string>();
     defaultStore.put('a', 'v1');
-    expect(defaultStore.consume('a')).toBe('v1');
+    expect(defaultStore.take('a')).toBe('v1');
 
     let clock = 1_000;
     const store = new ConfirmationSnapshotStore<number>({
@@ -199,26 +199,26 @@ describe('tools/snapshots', () => {
       store.put(`k-${i}`, i);
     }
     expect(store.size).toBe(16);
-    expect(store.consume('k-0')).toBeUndefined();
-    expect(store.consume('k-19')).toBe(19);
-    expect(store.consume('k-19')).toBeUndefined();
+    expect(store.take('k-0')).toBeUndefined();
+    expect(store.take('k-19')).toBe(19);
+    expect(store.take('k-19')).toBeUndefined();
 
     // AbortSignal removes snapshot automatically
     const abort = new AbortController();
     store.put('aborted-live', 42, abort.signal);
     abort.abort();
-    expect(store.consume('aborted-live')).toBeUndefined();
+    expect(store.take('aborted-live')).toBeUndefined();
 
     // Already-aborted signal is not stored
     const preAborted = new AbortController();
     preAborted.abort();
     store.put('pre-aborted', 7, preAborted.signal);
-    expect(store.consume('pre-aborted')).toBeUndefined();
+    expect(store.take('pre-aborted')).toBeUndefined();
 
     // TTL expiration
     store.put('expiring', 99);
     clock += 6_000;
-    expect(store.consume('expiring')).toBeUndefined();
+    expect(store.take('expiring')).toBeUndefined();
     expect(store.size).toBe(0);
 
     // Non-existent delete is a no-op
@@ -257,12 +257,12 @@ describe('tools/snapshots', () => {
     // LRU evicts oldest when a 3rd entry arrives even though neither signal aborted
     const keyTurn3 = snapshotKeyOf({ turnId: 'turn-3', callId: 'call-1' });
     store.put(keyTurn3, 'payload-turn-3');
-    expect(store.consume(keyTurn1)).toBeUndefined();
-    expect(store.consume(keyTurn2)).toBe('payload-turn-2');
+    expect(store.take(keyTurn1)).toBeUndefined();
+    expect(store.take(keyTurn2)).toBe('payload-turn-2');
 
     // TTL reclaims unconsumed entry even when its signal never aborts
     clock += 1_001;
-    expect(store.consume(keyTurn3)).toBeUndefined();
+    expect(store.take(keyTurn3)).toBeUndefined();
     expect(store.size).toBe(0);
   });
 });

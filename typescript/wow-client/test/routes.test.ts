@@ -341,7 +341,7 @@ describe('ServiceRoutes', () => {
         { fetcher: testFetcher(), basePath: '/api' },
         'shop',
         'summary',
-        summaryRoute,
+        summaryRoute.route,
         {
           path: { day: 'mon day' },
           query: { limit: 3, open: true, skip: undefined },
@@ -352,11 +352,13 @@ describe('ServiceRoutes', () => {
     });
 
     const closeRoute = MANIFEST.contexts[0].routes[2];
-    expect(previewRouteRequest(client(), 'shop', 'close', closeRoute)).toEqual({
+    expect(
+      previewRouteRequest(client(), 'shop', 'close', closeRoute.route),
+    ).toEqual({
       target: '/shop/close',
     });
     expect(() =>
-      previewRouteRequest(client(), 'shop', 'summary', summaryRoute, {
+      previewRouteRequest(client(), 'shop', 'summary', summaryRoute.route, {
         path: { day: '..' },
       }),
     ).toThrow(TypeError);

@@ -32,28 +32,28 @@ const OPTIONS = [
   { value: 'B', label: 'B' },
 ];
 
-const TIER: FieldDefinition = {
-  id: 'tier',
-  path: 'state.tier',
-  label: 'Tier',
-  type: 'enum',
-  options: OPTIONS,
-  sensitivity: 'confidential',
-};
+function laneField(
+  name: string,
+  sensitivity?: FieldDefinition['sensitivity'],
+): FieldDefinition {
+  return {
+    name,
+    label: name,
+    kind: 'enum',
+    options: OPTIONS,
+    ...(sensitivity ? { sensitivity } : {}),
+  };
+}
 
-const STAGE: FieldDefinition = {
-  id: 'stage',
-  path: 'state.stage',
-  label: 'Stage',
-  type: 'enum',
-  options: OPTIONS,
-};
+const TIER = laneField('tier', { level: 'confidential', comparable: true });
+const STAGE = laneField('stage');
 
 function definition(fields: readonly FieldDefinition[]): DataViewDefinition {
   const base = ordersDefinition();
   return {
     ...base,
-    fields: [base.fields[0], ...fields],
+    record: { rowKey: 'id', paging: 'paged', layouts: ['table', 'kanban'] },
+    fields: [...base.fields, ...fields],
   };
 }
 

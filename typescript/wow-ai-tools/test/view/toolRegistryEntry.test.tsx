@@ -66,9 +66,9 @@ import {
 } from '../../src/view/redact.js';
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '../..');
-const MAX_SHELL_ENTRY_GZIP_BYTES = 5 * 1024;
-// Includes unified sensitiveKey + pendingActionForm bridge.
-const MAX_FULL_ENTRY_GZIP_BYTES = 9 * 1024;
+// `./registry` owns createViewToolRegistry + pendingActionForm bridge (moved out of wow-view-engine/react).
+const MAX_SHELL_ENTRY_GZIP_BYTES = 9 * 1024;
+const MAX_FULL_ENTRY_GZIP_BYTES = 10 * 1024;
 const FORBIDDEN_IN_ENTRY = [
   'createViewEngineTools',
   'ViewEngine',
@@ -584,7 +584,7 @@ describe('@ahoo-wang/wow-ai-tools/registry', () => {
   });
 
   it(
-    'keeps initial Vite consumer bundle <= 3 KB gzipped and code-splits ViewEngine and all 11 tool builders into lazy chunks',
+    'keeps initial Vite consumer bundle <= 9 KB gzipped and code-splits ViewEngine and all 11 tool builders into lazy chunks',
     { timeout: 30_000 },
     async () => {
       const distRegistry = join(PACKAGE_ROOT, 'dist/registry.es.js');

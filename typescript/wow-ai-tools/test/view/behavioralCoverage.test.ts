@@ -868,9 +868,9 @@ describe('tools behavioral coverage for inspect, drill, manage, form_submit, and
       ttlMs: 100,
       now: () => clock,
     });
-    store.set('t1#c1', 'v1');
-    store.set('t2#c1', 'v2');
-    store.set('t3#c1', 'v3');
+    store.put('t1#c1', 'v1');
+    store.put('t2#c1', 'v2');
+    store.put('t3#c1', 'v3');
     expect(store.size).toBe(2);
     expect(store.take('t1#c1')).toBeUndefined(); // evicted by LRU
     clock += 150;
