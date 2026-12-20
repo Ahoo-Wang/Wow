@@ -94,7 +94,7 @@ sealed interface AccessValue {
         override fun toString(): String = "CallerApp"
     }
 
-    /** The first value of the caller's claim [name] (`caller.attributes[name]?.firstOrNull()`). */
+    /** The first value of the caller's claim [name] that is not blank; a caller without one holds no value of it. */
     class CallerClaim(val name: String) : Single {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
@@ -108,7 +108,7 @@ sealed interface AccessValue {
         override fun toString(): String = "CallerClaim($name)"
     }
 
-    /** All values of the caller's claim [name] (`caller.attributes[name].orEmpty()`). */
+    /** All values of the caller's claim [name] that are not blank. */
     class CallerClaims(val name: String) : Multiple {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }

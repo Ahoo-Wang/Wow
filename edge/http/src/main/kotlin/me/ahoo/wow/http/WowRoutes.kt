@@ -144,7 +144,7 @@ fun wowRoutes(
     val commands = CommandHandler(gateway, authenticator, headers, statuses, options, scope)
     // The read side's scope rules are:query's, over the tenants commands act in, the Manifest's ownerships, which the
     // reserved targets' rule and the state reads' scope check both read, and what a reserved target of another tenant
-    // opens of each type, by its access policy (a dataset's by its rows' aggregate's), as the query engine's do (#8499).
+    // opens of each type, by its access policy (a dataset's by the one that decides its rows' owner), as the query engine's do (#8499).
     val restrictions = queries.access.ownerRestrictions { queries.datasets[it]?.dataset }
     val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)

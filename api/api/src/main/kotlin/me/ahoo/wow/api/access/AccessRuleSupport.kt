@@ -20,8 +20,8 @@ import java.security.MessageDigest
 
 /**
  * Evaluates a declarative [AccessRule] for [caller] and [ownership] into an [AccessPredicate] with strict fail-closed
- * semantics: missing or empty claims yield [AccessPredicate.Unknown] (which denies even under negation), and missing
- * roles yield [AccessPredicate.Denied].
+ * semantics: missing, empty or blank claims yield [AccessPredicate.Unknown] (which denies even under negation), and
+ * missing roles yield [AccessPredicate.Denied].
  *
  * When [attributes] supplies the source aggregate's typed [AccessAttribute] references (e.g. an enum attribute),
  * local evaluation preserves the typed attribute and enum constants so in-process kernel checks work identically to
@@ -91,6 +91,15 @@ fun sha256Hex(text: String): String {
 
 private const val HEX_CHARS = "0123456789abcdef"
 
+/**
+ * The values of [caller]'s claim [name] a policy compares, by a rule and by a closure alike: none when the caller does
+ * not hold it, a blank one left out. An identity provider that sends `""` says it has no value: compared as one, it
+ * would be the prefix of every value, and equal to an attribute still at its default `""`. Beside other values it is left
+ * out alone, and the comparison, negated or not, is with those.
+ */
+internal fun claimsOf(caller: Caller, name: String): List<String> =
+    caller.attributes[name].orEmpty().filter { it.isNotBlank() }
+
 private fun evaluateComparison(
     rule: AccessRule.Comparison,
     caller: Caller,
@@ -106,8 +115,8 @@ private fun evaluateComparison(
         AccessValue.CallerOwner -> listOfNotNull(caller.scope.ownerId)
         AccessValue.CallerSpace -> listOfNotNull(caller.scope.spaceId)
         AccessValue.CallerApp -> listOfNotNull(caller.app)
-        is AccessValue.CallerClaim -> listOfNotNull(caller.attributes[value.name]?.firstOrNull())
-        is AccessValue.CallerClaims -> caller.attributes[value.name].orEmpty()
+        is AccessValue.CallerClaim -> listOfNotNull(claimsOf(caller, value.name).firstOrNull())
+        is AccessValue.CallerClaims -> claimsOf(caller, value.name)
         is AccessValue.Literal -> listOf(value.value)
         is AccessValue.Literals -> value.values
     }
