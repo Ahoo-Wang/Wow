@@ -254,10 +254,15 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
     writeFileSync(
       join(dir, 'Dockerfile'),
       [
-        'ARG BASE=x',
+        'ARG BASE=registry.example/jdk:25@sha256:def',
+        'ARG OTHER="registry.example/tool:2" NONE',
         'FROM registry.example/base:1@sha256:abc AS base',
         'FROM base AS build',
         'FROM --platform=$BUILDPLATFORM ${BASE}',
+        'FROM $OTHER',
+        'FROM ${NONE}',
+        'ARG LATE=registry.example/late:1',
+        'FROM ${LATE}',
         'FROM scratch',
         'FROM eclipse-temurin:25',
         '',
@@ -270,12 +275,16 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
         'echo "$*" >> "$DIR/pulls"\n[ "$n" -ge "$FAILURES" ]\n',
       { mode: 0o755 },
     );
-    const run = failures => {
+    const run = (failures, files = ['$DIR/Dockerfile']) => {
       rmSync(join(dir, 'count'), { force: true });
       rmSync(join(dir, 'pulls'), { force: true });
       const result = spawnSync(
         'bash',
-        ['-c', `log() { :; }\n${pullBases}\npull_bases "$DIR/Dockerfile"`],
+        [
+          '-c',
+          `set -euo pipefail\nlog() { :; }\n${pullBases}\n` +
+            files.map(file => `pull_bases "${file}"`).join('\n'),
+        ],
         {
           env: {
             ...process.env,
@@ -292,16 +301,34 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
         pulls: readFileSync(join(dir, 'pulls'), 'utf8').trim().split('\n'),
       };
     };
-    // Two resets, then each real base once: stage names, ARG-made references and scratch are left to the build.
+    // Two resets, then each real base once. A reference made of a global ARG (one before the first FROM) is its
+    // default, which is what the build uses (no --build-arg is passed); a stage name, an ARG with no default, one
+    // declared after a FROM (not global) and scratch are left to the build.
     assert.deepEqual(run(2), {
       status: 0,
       pulls: [
         'pull -q registry.example/base:1@sha256:abc',
         'pull -q registry.example/base:1@sha256:abc',
         'pull -q registry.example/base:1@sha256:abc',
+        'pull -q registry.example/jdk:25@sha256:def',
+        'pull -q registry.example/tool:2',
         'pull -q eclipse-temurin:25',
       ],
     });
+    // The eShop images build FROM ${BASE_IMAGE}: their base is pulled too, and before any of them is built.
+    const eshop = readFileSync(
+      join(ROOT, 'deploy/eshop-catalog/Dockerfile'),
+      'utf8',
+    );
+    const eshopBase = /^ARG BASE_IMAGE=(\S+)$/m.exec(eshop)?.[1];
+    assert.ok(
+      eshopBase,
+      'deploy/eshop-catalog/Dockerfile has an ARG BASE_IMAGE default',
+    );
+    assert.deepEqual(
+      run(0, [join(ROOT, 'deploy/eshop-catalog/Dockerfile')]).pulls,
+      [`pull -q ${eshopBase}`],
+    );
     // Three: the build is not tried on a base that never came.
     assert.equal(run(3).status, 1);
   } finally {

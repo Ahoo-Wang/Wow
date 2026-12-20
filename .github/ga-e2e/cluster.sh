@@ -97,11 +97,35 @@ agent() {
 }
 
 # The base images a Dockerfile builds from, pulled first with a few tries: a registry that resets one connection
-# failed the whole night's build (#10071), where the jars above are fetched with retries. A stage name, an
-# ARG-made reference and `scratch` are left to the build.
+# failed the whole night's build (#10071), where the jars above are fetched with retries. A reference made of a
+# global ARG (one declared before the first FROM) is read as its default, which is what the build uses: no
+# --build-arg is passed here. A stage name, an ARG with no such default and `scratch` are left to the build.
 pull_bases() {
-  local file=$1 base attempt
-  for base in $(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; break } }' "$file"); do
+  local file=$1 base attempt bases
+  bases='
+    toupper($1) == "ARG" && !from {
+      for (i = 2; i <= NF; i++) if ((eq = index($i, "=")) > 0) {
+        value = substr($i, eq + 1)
+        gsub(/^["\047]|["\047]$/, "", value)
+        arg[substr($i, 1, eq - 1)] = value
+      }
+    }
+    toupper($1) == "FROM" {
+      from = 1
+      ref = ""
+      for (i = 2; i <= NF; i++) if ($i !~ /^--/) { ref = $i; break }
+      out = ""
+      while (match(ref, /\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*/)) {
+        name = substr(ref, RSTART, RLENGTH)
+        gsub(/[${}]/, "", name)
+        if (!(name in arg)) break
+        out = out substr(ref, 1, RSTART - 1) arg[name]
+        ref = substr(ref, RSTART + RLENGTH)
+      }
+      print out ref
+    }
+  '
+  for base in $(awk "$bases" "$file"); do
     case "$base" in
     *'$'* | scratch) continue ;;
     */* | *:* | *@*) ;;
