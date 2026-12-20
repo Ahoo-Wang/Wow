@@ -118,7 +118,10 @@ internal fun verifyCaller(
 ): Caller {
     if (caller == null) {
         throw ProblemException(
-            statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "The request carries no credentials accepted here."),
+            statuses.problemOf(
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                "The request carries no credentials accepted here.",
+            ),
         )
     }
     val forbidden = forbiddenCaller(caller, spaceHeaderValue, internalPort, platformRoles)

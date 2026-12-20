@@ -107,7 +107,8 @@ internal class RequestHeaders(
      * Parses combined `Wow-Scope` lines with query syntax (including multi-tenant targets), or throws 400
      * `wow.request.malformed`.
      */
-    fun queryTargetFromLines(combined: String?): ScopeHeader.QueryTarget? = parseScope(combined, ScopeHeader::parseQuery)
+    fun queryTargetFromLines(combined: String?): ScopeHeader.QueryTarget? =
+        parseScope(combined, ScopeHeader::parseQuery)
 
     private fun <T> scope(request: ServerRequest, parse: (String) -> T): T? =
         parseScope(request.lines(WowHeaders.SCOPE), parse)
