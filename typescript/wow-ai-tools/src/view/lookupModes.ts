@@ -233,6 +233,14 @@ export function resolvePanelDefinition(
   return null;
 }
 
+/** The definition a system view's id names (`system:<definition>:<view>`). */
+function systemDefinitionOf(
+  instanceId: string | undefined,
+): string | undefined {
+  const parts = instanceId?.split(':') ?? [];
+  return parts.length === 3 && parts[0] === 'system' ? parts[1] : undefined;
+}
+
 /** Whether a panel's saved view reference is still awaiting resolution. */
 export function awaitsPanelDefinition(
   panel: DashboardViewPanel,
@@ -240,6 +248,12 @@ export function awaitsPanelDefinition(
   engine: ViewEngine,
 ): boolean {
   if (resolvePanelDefinition(panel, runtime, engine) !== null) return false;
+  // Data the engine has no definition of yet may be registered later.
+  const definitionId =
+    panel.owned?.definitionId ?? systemDefinitionOf(panel.instanceId);
+  if (definitionId !== undefined && !engine.definitions.has(definitionId)) {
+    return true;
+  }
   const snap = runtime.getSnapshot();
   if (!snap.resolving) return false;
   const state = (snap.panels ?? []).find(entry => entry.id === panel.id);
