@@ -517,6 +517,17 @@ class ClickHouseCatalogTest {
             .isEqualTo(2 to emptyList<String>())
     }
 
+    @Test
+    fun `a check cancelled while it adds the constraint ends as cancelled, and the next one adds it`(): Unit = runTest {
+        val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
+        statements.create(schema)
+        val bare = ClickHouseCatalog.ddl("default").replace(Regex(",\n +CONSTRAINT .*"), "")
+        val guard = Guard(bare, failAlter = CancellationException("the node stops"))
+        val sink = ClickHouseSink(schema, guard)
+        repeat(2) { assertThrows<CancellationException> { sink.prepare() } }
+        guard.altered.assert().isEqualTo(2)
+    }
+
     private fun engineOf(sortingKey: String) =
         ClickHouseEngine("ReplacingMergeTree", "written_at", sortingKey, partitionKey = "", ttl = null)
 
