@@ -50,10 +50,11 @@ until a revision is published or its sources come back.
 | `ReviseDataset` | editor, admin | Replaces the dataset's definition, checked again |
 | `PublishDataset` | editor, admin | Compiles the definition as the next version and creates its view; queries then read it |
 | `RollbackDataset` | editor, admin | Switches queries back to an earlier version when its definition compiles today as it was published (its view created again if gone); otherwise publishes that definition as the next version, or requests it of an approver |
+| `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | editor, admin | Says who receives the dataset and pins published versions to channels and applications; an older version is pinned only while a publication of it today would protect no more |
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any computing from, filtering on or joining on sensitive values or lowering a protection |
 | `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source |
-| `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed |
+| `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed, and holds the versions its channels and applications are pinned to to the sources as they are now |
 
 The internal commands (`@InternalCommand`) are the catalog's own: its watcher, its recompilation saga and a retirement's schedule send them in process, and the public port answers their routes `404`. The watcher syncs each changed table every `refresh-interval` and every table when the node starts, including each table the catalog holds a source of that the warehouse no longer lists, so a table dropped while the catalog was down is marked missing.
 

@@ -78,6 +78,7 @@ The catalog checks a definition against the catalog when it is drafted or revise
 | `PublishDataset` | Publishes the definition as the next version |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | Decide a publication that needs an approver |
 | `RollbackDataset` | Serves an earlier version again when its definition compiles today as it was published, its view created again if it was dropped; otherwise publishes that definition as the next version, or asks an approver as a publication would. A definition that no longer compiles is refused |
+| `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | Pin a published version to a channel (`stable`, `canary`) or to one application. Another version than the current one is pinned only when a publication of its definition today would protect no value and no row more than it does |
 | `RetireDataset` | Stops the queries; the views are dropped after the retention, 7 days by default, and publishing again before then brings the dataset back |
 
 A publication needs an approver when it computes from sensitive values, filters or joins on them, or lowers a protection, and every publication does with `wow.analytics.catalog.require-publication-approval`; `require-source-approval` makes every source wait for `ApproveSource` before a dataset reads it. Both switches are off by default.
@@ -87,6 +88,8 @@ A publication needs an approver when it computes from sensitive values, filters 
 A change to a source recompiles every published dataset that reads it. A dataset that compiles to the same columns, the same names and types, is published as its next version by itself: a stricter mask, another rendering. Anything else marks it `NEEDS_REVISION`: a column that would change, a definition that no longer compiles, or a publication that would now need an approver.
 
 A dataset that needs revision goes on serving its published version as long as that version's view still gives the columns it was published with. Once it no longer does, its queries are answered 409 `wow.query.dataset-unavailable` until a revision is published or the sources come back; the problems are recorded in the dataset's state.
+
+The versions its channels and applications are pinned to are held to the sources too, at each change of a source one of them reads and at each publication. A pin to a version that now protects a value or a row less than a publication of its definition would follows the version the dataset serves, when that is the same definition with the same columns. Otherwise the pin ends: the channel or the application reads what it would read without it.
 
 ## Query a dataset
 
