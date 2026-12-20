@@ -14,7 +14,7 @@
 import type { RecordRow } from "@ahoo-wang/wow-view-engine";
 import type { ParkedState } from "@/generated/index.ts";
 import { PARKED_WORDS } from "@/views/parked.ts";
-import type { Locale } from "@/views/words.ts";
+import type { Locale } from "@ahoo-wang/wow-console-kit";
 
 export type ParkedField = keyof (typeof PARKED_WORDS)["en"];
 

@@ -27,7 +27,7 @@ import {
   CONSOLE_CONFIG_PATH,
   DEFAULT_CONSOLE_CONFIG,
   loadConsoleConfig,
-} from "./config.ts";
+} from "@ahoo-wang/wow-console-kit";
 import { createOpsServices } from "./ops.ts";
 
 function jsonResponse(status: number, body: string): Response {

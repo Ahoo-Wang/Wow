@@ -550,6 +550,9 @@ importers:
       '@ahoo-wang/wow-client':
         specifier: workspace:*
         version: link:../../../../typescript/wow-client
+      '@ahoo-wang/wow-console-kit':
+        specifier: workspace:*
+        version: link:../../../console-kit
       '@ahoo-wang/wow-view-engine':
         specifier: workspace:*
         version: link:../../../../typescript/wow-view-engine
@@ -668,6 +671,9 @@ importers:
       '@ahoo-wang/wow-client':
         specifier: workspace:*
         version: link:../../../../typescript/wow-client
+      '@ahoo-wang/wow-console-kit':
+        specifier: workspace:*
+        version: link:../../../console-kit
       '@ahoo-wang/wow-view-engine':
         specifier: workspace:*
         version: link:../../../../typescript/wow-view-engine
@@ -772,6 +778,67 @@ importers:
         specifier: 'catalog:'
         version: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(@vitest/ui@4.1.12)(jsdom@30.1.3)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
+  platform/console-kit:
+    dependencies:
+      '@ahoo-wang/cosec-fetcher':
+        specifier: 'catalog:'
+        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
+      '@ahoo-wang/fetcher':
+        specifier: 'catalog:'
+        version: 8.0.0
+      '@ahoo-wang/wow-client':
+        specifier: workspace:*
+        version: link:../../typescript/wow-client
+      '@ahoo-wang/wow-view-engine':
+        specifier: workspace:*
+        version: link:../../typescript/wow-view-engine
+      '@base-ui/react':
+        specifier: 'catalog:'
+        version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      class-variance-authority:
+        specifier: 'catalog:'
+        version: 0.7.1
+      clsx:
+        specifier: 'catalog:'
+        version: 2.1.1
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.91.0(@types/react@19.3.3)(react@19.3.1)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-router:
+        specifier: 'catalog:'
+        version: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      tailwind-merge:
+        specifier: 'catalog:'
+        version: 3.7.3
+    devDependencies:
+      '@eslint/js':
+        specifier: 'catalog:'
+        version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.3
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      eslint-plugin-react-hooks:
+        specifier: 'catalog:'
+        version: 7.1.1(eslint@10.17.0(jiti@2.7.0))
+      eslint-plugin-react-refresh:
+        specifier: 'catalog:'
+        version: 0.5.8(eslint@10.17.0(jiti@2.7.0))
+      globals:
+        specifier: 'catalog:'
+        version: 17.15.0
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      typescript-eslint:
+        specifier: 'catalog:'
+        version: 8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3)
+
   platform/ops/console:
     dependencies:
       '@ahoo-wang/cosec-fetcher':
@@ -792,6 +859,9 @@ importers:
       '@ahoo-wang/wow-client':
         specifier: workspace:*
         version: link:../../../typescript/wow-client
+      '@ahoo-wang/wow-console-kit':
+        specifier: workspace:*
+        version: link:../../console-kit
       '@ahoo-wang/wow-view-engine':
         specifier: workspace:*
         version: link:../../../typescript/wow-view-engine
