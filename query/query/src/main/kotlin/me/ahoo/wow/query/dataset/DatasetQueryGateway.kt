@@ -233,7 +233,8 @@ class DefaultDatasetQueryGateway private constructor(
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
         under(null) { operation ->
-            operation.effective.applyDescriptor(delegate.describe(entry, caller, defaultListSize))
+            val base = delegate.describe(entry, caller, defaultListSize)
+            operation.effective.applyDescriptor(base)
         }
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean = effectiveDataset(caller) != null
