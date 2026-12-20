@@ -610,6 +610,108 @@ test('the jdk-saturation suites take closed-loop samples alone, ABBA, and judge 
   assert.match(report, /## Saturation samples \(closed loop\)/);
 });
 
+test('saturation samples at the ceiling are lower bounds, and a generator-bound one names no winner (#9979)', () => {
+  const arms = [{ id: 'jdk21' }, { id: 'jdk25' }];
+  const high = [3900, 3800, 3950, 3850];
+  const low = [3300, 3400, 3350, 3380];
+  // Every search of an arm found its peak with [found].
+  const sampled = (first, second, found21 = {}, found25 = {}) => ({
+    name: 'jdk-e1-pg-saturation',
+    kind: 'paired',
+    arms,
+    runs: [],
+    saturations: {
+      jdk21: first.map(throughput => ({
+        status: 'ok',
+        throughput,
+        ...found21,
+      })),
+      jdk25: second.map(throughput => ({
+        status: 'ok',
+        throughput,
+        ...found25,
+      })),
+    },
+  });
+  const capped = { capped: true };
+  const driven = { capped: false, generatorCores: 1.2, generatorCpus: 2 };
+  const bound = { capped: true, generatorCores: 1.9, generatorCpus: 2 };
+  for (const [suite, verdict, mark] of [
+    [sampled(high, low, driven, driven), 'jdk21 higher', ''],
+    // The higher arm's peak at the ceiling: it is at least that high, so it is higher all the same.
+    [sampled(high, low, capped, driven), 'jdk21 higher', '≤'],
+    [sampled(low, high, driven, capped), 'jdk25 higher', '≥'],
+    // The lower arm's: how high it goes is not known.
+    [sampled(high, low, driven, capped), 'undetermined (a lower bound)', '≥'],
+    [sampled(low, high, capped, driven), 'undetermined (an upper bound)', '≤'],
+    [
+      sampled(high, low, capped, capped),
+      'undetermined (both lower bounds)',
+      '~',
+    ],
+  ]) {
+    const samples = saturationSamples(suite);
+    assert.equal(samples.verdict, verdict);
+    assert.equal(samples.range.bound, mark);
+  }
+  // The generator at 1.9 of its 2 CPUs: the searches measured it, so the row has no ratio and no range.
+  const generator = sampled(high, low, bound, driven);
+  const samples = saturationSamples(generator);
+  assert.equal(samples.verdict, GENERATOR_BOUND);
+  assert.equal(samples.median, undefined);
+  assert.equal(samples.range, undefined);
+  assert.match(
+    renderReport([generator], {}),
+    /\| - \| - \| \d+\.\d% \| invalid: generator-bound \|/,
+  );
+  assert.match(
+    renderReport([sampled(high, low, driven, capped)], {}),
+    /\| ≥ 0\.\d+–0\.\d+ \| \d+\.\d% \| undetermined \(a lower bound\) \|/,
+  );
+});
+
+test("an arm's saturation keeps its searches' ceiling and their busiest generator (#9979)", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  const benchPath = join(dir, 'bench.sh');
+  // JDK 21's third search is the generator's: 1.9 of its 2 cores, at the ceiling.
+  writeFileSync(
+    benchPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const opt = name => process.argv.find(a => a.startsWith('--' + name + '='))?.split('=').slice(1).join('=');
+const third = opt('label').endsWith('jdk21-3');
+fs.mkdirSync(opt('out'), { recursive: true });
+fs.writeFileSync(opt('out') + '/saturation.json', JSON.stringify({ saturationThroughput: 3900, saturationConcurrency: third ? 2048 : 512, generatorCores: third ? 1.9 : 1.1, availableProcessors: 2 }));
+`,
+  );
+  chmodSync(benchPath, 0o755);
+  const suite = runSuite('jdk-e1-pg-saturation', {
+    benchPath,
+    out: join(dir, 'out'),
+    warmUp: 1,
+    measure: 5,
+    repeats: 1,
+    fraction: 0.8,
+    env: {
+      JAVA_HOME_21_X64: fakeJdk(dir, '21.0.9+10-LTS'),
+      JAVA_HOME_25_X64: fakeJdk(dir, '25.0.1+8-LTS'),
+    },
+  });
+  assert.deepEqual(suite.saturation.jdk21, {
+    status: 'ok',
+    throughput: 3900,
+    samples: 4,
+    capped: true,
+    generatorCores: 1.9,
+    generatorCpus: 2,
+  });
+  assert.equal(suite.saturation.jdk25.generatorCores, 1.1);
+  assert.equal(suite.saturation.jdk25.capped, false);
+  // The significance row's own check fires on the aggregate.
+  assert.equal(saturationRatioBound(suite), true);
+  assert.equal(saturationSamples(suite).verdict, GENERATOR_BOUND);
+});
+
 test('a four-round suite runs no drift round: its median already outvotes one disagreeing run', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   // The fake's r1-head runs 10% slow, so an arm drifts whatever the repeats.

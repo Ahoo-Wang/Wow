@@ -3941,11 +3941,23 @@ export function runSuite(name, options) {
         sample => sample.status === 'ok',
       );
       if (ok.length > 0) {
+        // The search whose load generator worked hardest: one it bound makes the arm's figure the generator's.
+        const busiest = ok.reduce((most, sample) =>
+          (sample.generatorCores ?? 0) > (most.generatorCores ?? 0)
+            ? sample
+            : most,
+        );
         suite.saturation[arm.id] = {
           status: 'ok',
           throughput: median(ok.map(sample => sample.throughput)),
           samples: ok.length,
           capped: ok.some(sample => sample.capped),
+          ...(busiest.generatorCores === undefined
+            ? {}
+            : {
+                generatorCores: busiest.generatorCores,
+                generatorCpus: busiest.generatorCpus,
+              }),
         };
       }
     }
@@ -4670,7 +4682,7 @@ export function renderReport(suites, meta = {}) {
       '',
       '## Saturation samples (closed loop)',
       '',
-      "Closed-loop searches alone, several an arm in turn (ABBA), each from empty stores. The range runs from the lowest b over the highest a to the highest over the lowest; the A/A spread is the larger of the two arms' (their most over their least, less 1), and a range within it is level.",
+      "Closed-loop searches alone, several an arm in turn (ABBA), each from empty stores. The range runs from the lowest b over the highest a to the highest over the lowest; the A/A spread is the larger of the two arms' (their most over their least, less 1), and a range within it is level. A search at the ceiling of clients is a lower bound, so the range is marked: `≥` with one of b's, `≤` with one of a's, `~` with both. A search the load generator bound has no ratio.",
       '',
       ...samplesTable(sampled),
     );
