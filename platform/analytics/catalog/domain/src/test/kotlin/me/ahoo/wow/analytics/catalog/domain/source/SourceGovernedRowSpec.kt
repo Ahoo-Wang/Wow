@@ -188,7 +188,90 @@ class SourceGovernedRowSpec {
         }
     }
 
+    @Test
+    fun `a renamed table should be the one its row describes by its uuid`() = spec(ORDERS_ID) {
+        // The service's table renamed since: its row still names it as it was.
+        catalog.put(ORDERS_TABLE.copy(uuid = STATE_TABLE.uuid))
+        catalog.rows += stateRow(access = "policy")
+        whenCommand(DraftSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectRejected(SourceRejections.WOW_SOURCE) {
+                message.assert().contains("the access policy of shop.order decides the rows")
+            }
+        }
+        // A database that gives its tables no uuid has the same zeros for each: they name none.
+        catalog.put(ORDERS_TABLE.copy(uuid = NO_UUID))
+        catalog.rows.clear()
+        catalog.rows += stateRow(access = "policy", tableUuid = NO_UUID)
+        whenCommand(DraftSource(FakeCatalog.DATABASE, ORDERS)) { expectEventTypes(SourceDrafted::class) }
+    }
+
+    @Test
+    fun `a table with the rows of another should be no analyst's while a row of that one says so`() = spec(ORDERS_ID) {
+        catalog.sameRows[ORDERS] = listOf(STATE)
+        val draft = DraftSource(FakeCatalog.DATABASE, ORDERS)
+        for (row in listOf(stateRow(), stateRow(writer = "intruder", access = "policy"))) {
+            catalog.rows.clear()
+            catalog.rows += row
+            whenCommand(draft) {
+                expectRejected(SourceRejections.WOW_SOURCE) { message.assert().contains("has the same rows") }
+            }
+        }
+        // An untrusted row that says the default rule reads the rows claims nothing.
+        catalog.rows.clear()
+        catalog.rows += stateRow(writer = "intruder")
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(draft, ReviseSource("tenant"), ReviewSourceSensitivity(all), MarkSourceReviewed)
+        catalog.rows += stateRow(writer = "other", access = "policy")
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectEventTypes(WowEnrichmentRefused::class)
+            expectState { governedUntrusted().assert().isTrue() }
+        }
+        catalog.rows.clear()
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
+        // A row of the table itself says nothing of what the other one's said.
+        catalog.rows += stateRow(writer = "intruder", table = ORDERS_TABLE)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
+        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        // The other one's writer says otherwise: the refusal ends.
+        catalog.rows += stateRow(writer = "other")
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectEvents(WowEnrichmentRefused(emptyList())) }
+    }
+
+    @Test
+    fun `a review and an approval should look at the table that has the name now`() = spec(ORDERS_ID) {
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        // The service's table took the name since, and nothing synced it.
+        catalog.put(ORDERS_TABLE.copy(uuid = STATE_TABLE.uuid))
+        catalog.rows += stateRow(access = "policy")
+        whenCommand(MarkSourceReviewed) {
+            expectRejected(SourceRejections.WOW_SOURCE) {
+                message.assert().contains("shop__order__state, which is analytics.orders now")
+            }
+        }
+    }
+
+    @Test
+    fun `a policy row should hold a table whose own table, or the linked one it names, is gone`() = spec(ORDERS_ID) {
+        // The linked table is gone, its row is not.
+        catalog.sameRows[ORDERS] = listOf(STATE)
+        catalog.tables.remove("${FakeCatalog.DATABASE}.$STATE")
+        catalog.rows += stateRow(access = "policy")
+        whenCommand(DraftSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectRejected(SourceRejections.WOW_SOURCE) { message.assert().contains("has the same rows") }
+        }
+        catalog.sameRows.clear()
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        givenCommands(MarkSourceReviewed)
+        // The table itself is gone, and no sync has said so yet.
+        catalog.tables.remove("${FakeCatalog.DATABASE}.$ORDERS")
+        catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+    }
+
     private companion object {
+        const val NO_UUID = "00000000-0000-0000-0000-000000000000"
         const val LATER = "2026-10-20 10:00:00.000"
     }
 }

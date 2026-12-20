@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /** A warehouse in memory: its [tables] and their `wow_catalog` [rows], as a test sets them. */
@@ -48,8 +49,15 @@ class FakeCatalog(override val connection: String = CONNECTION) : WarehouseCatal
 
     override suspend fun table(database: String, table: String): WarehouseTable? = tables["$database.$table"]
 
-    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
-        rows.filter { it.database == database && it.table == table }
+    /** The other tables that have a table's rows, by its name. */
+    val sameRows = mutableMapOf<String, List<String>>()
+
+    override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
+        sameRows[table].orEmpty().map { WarehouseTableName(database, it) }
+
+    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> = rows.filter {
+        it.database == database && (it.table == table || it.tableUuid == tables["$database.$table"]?.uuid)
+    }
 
     override suspend fun catalogChanges(database: String): Map<String, String> =
         rows.filter { it.database == database }.groupBy { it.table }.mapValues { (_, it) -> it.maxOf { row -> row.writtenAt } }

@@ -21,6 +21,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.util.concurrent.CompletableFuture
@@ -77,4 +78,38 @@ class ClickHouseWarehouseCatalogTest {
         tableLookupSql.assert().contains("NOT startsWith(name, '.')")
         tableLookupSql.assert().doesNotContain("'.inner'")
     }
+
+    @Test
+    fun `the tables a Distributed definition links should be followed within the catalog's databases`(): Unit = runBlocking {
+        val client = mockk<Client>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            when {
+                "engine = 'Distributed'" in sql -> responseOf(
+                    listOf(
+                        spread("a", "whole", "Distributed('c', 'a', 'part')"),
+                        spread("a", "far", "Distributed('c', 'outside', 'part')"),
+                        spread("a", "odd", "Distributed('c', concat('a', 'b'), 'part')"),
+                        spread("b", "whole", "Distributed('c', 'a', 'part')"),
+                    ).joinToString("\n"),
+                )
+                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""")
+                "GROUP BY `table`" in sql -> responseOf("""{"table":"part","written_at":"t1","rows":"7"}""")
+                else -> error("Unexpected SQL: $sql")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("a", "b"))
+
+        catalog.sameRows("a", "part").assert()
+            .containsExactlyInAnyOrder(WarehouseTableName("a", "whole"), WarehouseTableName("b", "whole"))
+        catalog.sameRows("b", "whole").assert()
+            .containsExactlyInAnyOrder(WarehouseTableName("a", "part"), WarehouseTableName("a", "whole"))
+        // One over a table the catalog does not read, and one whose definition it cannot read, are linked to none.
+        catalog.sameRows("a", "far").assert().isEmpty()
+        catalog.sameRows("a", "odd").assert().isEmpty()
+        catalog.catalogChanges("a").assert().isEqualTo(mapOf("part" to "t1|7", "whole" to "part=t1|7"))
+    }
+
+    private fun spread(database: String, name: String, definition: String) =
+        """{"database":"$database","name":"$name","engine_full":"$definition"}"""
 }
