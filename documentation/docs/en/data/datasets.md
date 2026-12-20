@@ -87,7 +87,7 @@ The row the catalog adopted is not the only one it listens to. Where that row sa
 | `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | Pin a published version to a channel (`stable`, `canary`) or to one application. Another version than the current one is pinned only when its definition compiles today, reads its sources as it did, and protects no value more than the version does |
 | `RetireDataset` | Stops the queries; the views are dropped after the retention, 7 days by default, and publishing again before then brings the dataset back |
 
-A publication needs an approver when it computes from sensitive values, filters or joins on them, groups a rollup by them, expands an array its source marks sensitive, or lowers a protection, and every publication does with `wow.analytics.catalog.require-publication-approval`; `require-source-approval` makes every source wait for `ApproveSource` before a dataset reads it. Both switches are off by default.
+A publication needs an approver when it computes from sensitive values, filters or joins on them, groups a rollup by them, expands an array whose number of elements is protected (the array or a value that holds it is marked, or every value of its elements is `CONFIDENTIAL`), or lowers a protection, and every publication does with `wow.analytics.catalog.require-publication-approval`; `require-source-approval` makes every source wait for `ApproveSource` before a dataset reads it. Both switches are off by default. A source joined with `REFERENCE_ONLY` gives no sensitive value to a column, a filter or its own join keys, and a rollup joined so reads none: such a definition is refused.
 
 ## When a source changes
 

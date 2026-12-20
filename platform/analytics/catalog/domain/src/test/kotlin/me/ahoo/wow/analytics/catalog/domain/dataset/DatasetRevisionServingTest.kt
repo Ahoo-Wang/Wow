@@ -18,12 +18,20 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
@@ -131,7 +139,41 @@ class DatasetRevisionServingTest {
         },
     )
 
+    private fun grouped(mode: JoinAccessMode?) = DEFINITION.copy(
+        rollups = listOf(
+            DatasetRollup(
+                "w",
+                REGIONS_ID,
+                groupBy = listOf(DatasetRollupKey("code", "w.code"), DatasetRollupKey("name", "w.name")),
+                metrics = listOf(DatasetRollupMetric("cnt", DatasetRollupFunction.COUNT)),
+            ),
+        ),
+        joins = DEFINITION.joins +
+            DatasetJoin("w", on = listOf(DatasetJoinKey("o.region", "w.code")), accessMode = mode),
+        columns = DEFINITION.columns.filter { it.name != "region" },
+    )
+
+    /** Reads the regions without the policy of their rows, and shows one of their values. */
+    private val exempt = DEFINITION.copy(
+        joins = DEFINITION.joins.map { if (it.alias == "r") it.copy(accessMode = REFERENCE_ONLY) else it },
+    )
+    private val marked = mapOf(ORDERS_ID to orders(reviewed = false), REGIONS_ID to regions(DISPLAY))
+
     private val rows = listOf(
+        Row("a rollup's group key marked since", false, grouped(null), now = mapOf(REGIONS_ID to regions(DISPLAY))),
+        Row(
+            "an exempt rollup's group key marked, the subject under review",
+            false,
+            grouped(REFERENCE_ONLY),
+            now = marked
+        ),
+        Row("an exempt source's shown value marked, the subject under review", false, exempt, now = marked),
+        Row(
+            "an exempt source's values as before, the subject under review",
+            true,
+            exempt,
+            now = mapOf(ORDERS_ID to orders(reviewed = false)),
+        ),
         Row(
             "a value named by another one's name, marked since",
             false,

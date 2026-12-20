@@ -123,13 +123,25 @@ internal object DatasetLineage {
     }
 
     /**
-     * The level of the array [ref] names, or null when only values inside it are sensitive: expanding it shows how many
-     * elements it has, which a mark of the array, or of a value that holds it, protects.
+     * The level at which the number of elements of the array [ref] names is protected, or null when it is not: that of
+     * the array's own mark or of a value that holds it, or `CONFIDENTIAL` when every value its elements declare is, as a
+     * query folds such an array to an empty one ([SensitivityLevel.CONFIDENTIAL]). Any other mark inside says nothing
+     * of the number.
      */
-    fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = marks(source, ref)
+    fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = levelOf(source, ref)
+        ?: SensitivityLevel.CONFIDENTIAL.takeIf { confidential ->
+            val array = (listOf(ref.column) + ref.path).joinToString(".")
+            val inside = source.declaredPaths.filter { it.startsWith("$array.") }
+            val values = inside.filter { path -> inside.none { it.startsWith("$path.") } }
+            values.isNotEmpty() && values.map { it.split('.') }
+                .all { levelOf(source, DatasetExpression.Ref(ref.alias, it.first(), it.drop(1))) == confidential }
+        }
+
+    /** The highest level of the marks of the value [ref] reads and of those that hold it, or null for none. */
+    private fun levelOf(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = marks(source, ref)
         .filter { (whole, mark) -> whole && !source.isSyntheticRollup(mark) }
-        .mapNotNull { (_, mark) -> mark.level }
-        .maxByOrNull { SourceSensitivity.rank(it) }
+        .map { (_, mark) -> checkNotNull(mark.level) }
+        .maxOrNull()
 
     /**
      * The sensitive marks of [source] on the value [ref] reads: a mark of that value or of one that holds it

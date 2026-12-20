@@ -54,7 +54,7 @@ revision"; the problems are in the dataset's state and the log) until a revision
 | `RollbackDataset` | editor, admin | Switches queries back to an earlier version when its definition compiles today as it was published (its view created again if gone); otherwise publishes that definition as the next version, or requests it of an approver |
 | `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | editor, admin | Says who receives the dataset and pins published versions to channels and applications; an older version is pinned only when a publication of its definition today would protect no more |
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
-| `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any computing from, filtering on or joining on sensitive values or lowering a protection |
+| `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any that computes from, filters, joins or groups a rollup by sensitive values, expands an array protected as a whole, or lowers a protection |
 | `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source; ends what a sync recorded of a Wow table's policy row once no row says so |
 | `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed, and moves a channel or an application pinned to a version its sources protect more now to the version served |
 

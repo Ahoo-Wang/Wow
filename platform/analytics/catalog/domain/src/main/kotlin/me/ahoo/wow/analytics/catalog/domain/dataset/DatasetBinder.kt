@@ -275,9 +275,10 @@ internal object DatasetBinder {
                 !knownTarget -> problems += "$what: ${join.alias} is not an alias of the sources."
             }
             if (join.on.isEmpty()) problems += "$what has no key."
+            val rights = mutableListOf<DatasetExpression.Ref>()
             val keys = join.on.mapNotNull { key ->
                 val left = ref(key.left, joined, what)
-                val right = ref(key.right, setOf(join.alias), what)
+                val right = ref(key.right, setOf(join.alias), what)?.also { rights += it }
                 val badRollupKey = right != null && rollups[right.alias]?.keyByName(right.column) == null &&
                     right.alias in rollups
                 if (badRollupKey) {
@@ -298,18 +299,21 @@ internal object DatasetBinder {
             if (join.kind == DatasetJoinKind.INNER && effectiveMode == JoinAccessMode.MASK_COLUMNS) {
                 problems += "$what uses MASK_COLUMNS, which is only allowed on a LEFT JOIN."
             }
+            // Held whatever is there of the other side: what the joined source protects now is known.
+            if (effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
+                val rightSensitive = sensitiveRefs(rights, aliases, unnests, rollups)
+                if (rightSensitive.isNotEmpty()) {
+                    problems += "$what uses REFERENCE_ONLY and cannot key on sensitive values $rightSensitive."
+                }
+                if (rollups[join.alias]?.readsSensitive() == true) {
+                    problems += "$what uses REFERENCE_ONLY and its rollup cannot read sensitive values."
+                }
+            }
             val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
             if (source != null && keys.size == join.on.size && subject != null) {
                 tenantProblem(source, keys, aliases, rollups, subject)?.let { problems += "$what $it" }
                 val sensitive = sensitiveRefs(keys.flatMap { listOf(it.first, it.second) }, aliases, unnests, rollups)
                 if (effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
-                    val rightSensitive = sensitiveRefs(keys.map { it.second }, aliases, unnests, rollups)
-                    if (rightSensitive.isNotEmpty()) {
-                        problems += "$what uses REFERENCE_ONLY and cannot key on sensitive values $rightSensitive."
-                    }
-                    if (rollups[join.alias]?.readsSensitive() == true) {
-                        problems += "$what uses REFERENCE_ONLY and its rollup cannot read sensitive values."
-                    }
                     val aggregate = source.state.enrichment?.let { "${it.context}.${it.aggregate}" } ?: source.id
                     approvals += "$what exempts row-level access policy (REFERENCE_ONLY) on $aggregate."
                 }
@@ -332,8 +336,8 @@ internal object DatasetBinder {
             .distinct()
             .forEach { problems += "The source $it is never joined." }
 
-        val referenceOnlyAliases = joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
-            .mapTo(HashSet()) { it.source.alias }
+        val referenceOnlyAliases = definition.joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
+            .mapTo(HashSet()) { it.alias }
         // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
         checkHiddenAccessCollisions(subject, joins, problems)
 

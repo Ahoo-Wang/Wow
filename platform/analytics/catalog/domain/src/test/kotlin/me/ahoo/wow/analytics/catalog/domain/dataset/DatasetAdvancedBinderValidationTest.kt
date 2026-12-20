@@ -54,7 +54,8 @@ class DatasetAdvancedBinderValidationTest {
             SourceColumn("amount", "Decimal(18, 2)"),
             SourceColumn("status", "String"),
         )
-        val sens = listOf(FieldSensitivity("state.items.phone", SensitivityLevel.DISPLAY, keepPrefix = 3)) + marks
+        val sens = (listOf(FieldSensitivity("state.items.phone", SensitivityLevel.DISPLAY, keepPrefix = 3)) + marks)
+            .associateBy { it.path }.values.toList()
         onSourcing(
             WowEnrichmentAdopted(
                 connection = FakeCatalog.CONNECTION,
@@ -415,6 +416,31 @@ class DatasetAdvancedBinderValidationTest {
         reasons(rolledUp(listOf(tenantKey, cardKey), onCard)).assert().containsExactly(join)
         reasons(rolledUp(listOf(tenantKey, cardKey, DatasetRollupKey("again", "p.card")), onCard)).assert()
             .containsExactly(join, "The rollup p groupBy again reads the sensitive values [p.card (DISPLAY)].")
+        // A key named otherwise than its value: its join names the key alone.
+        val renamed = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.k"))
+        reasons(rolledUp(listOf(tenantKey, DatasetRollupKey("k", "p.card")), renamed)).assert().containsExactly(
+            "The join of p keys on the sensitive values [p.k (DISPLAY)].",
+            "The rollup p groupBy k reads the sensitive values [p.card (DISPLAY)].",
+        )
+        // Each rollup's keys are those of its own join.
+        val one = rolledUp(listOf(tenantKey, cardKey), onCard)
+        val two = one.copy(
+            rollups = one.rollups + one.rollups.single().copy(
+                alias = "q",
+                groupBy = listOf("tenant_id", "order_id", "card").map { DatasetRollupKey(it, "q.$it") },
+                metrics = listOf(DatasetRollupMetric("cnt", DatasetRollupFunction.COUNT)),
+            ),
+            joins = one.joins + DatasetJoin(
+                alias = "q",
+                kind = DatasetJoinKind.LEFT,
+                on = listOf(
+                    DatasetJoinKey("o.tenant_id", "q.tenant_id"),
+                    DatasetJoinKey("o.aggregate_id", "q.order_id")
+                ),
+            ),
+        )
+        reasons(two).assert()
+            .containsExactly(join, "The rollup q groupBy card reads the sensitive values [q.card (DISPLAY)].")
     }
 
     @Test
@@ -448,6 +474,21 @@ class DatasetAdvancedBinderValidationTest {
             onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("state", confidential))))
         }
         reasons(expanded, reviewed).assert().isEqualTo(both)
+        // The highest of the marks that hold it.
+        val display = SensitivityLevel.DISPLAY
+        val marks =
+            arrayOf(FieldSensitivity("state.items", display), FieldSensitivity("state.items.tags", confidential))
+        reasons(expanded, orderSource(*marks)).assert().containsExactly(
+            "The unnest item expands the sensitive values [o.state.items (DISPLAY)].",
+            "The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].",
+        )
+        // Every value of its elements confidential: a query folds the array, so that its length does not show.
+        val values = listOf("sku", "phone", "tags").map { FieldSensitivity("state.items.$it", confidential) }
+        val folded = orderSource(*values.toTypedArray())
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), folded).assert()
+            .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*values.drop(1).toTypedArray())).assert()
+            .isEmpty()
         // The whole document, whose mark is that of the values inside it until a reviewer marks the document.
         val documents = expanded.copy(unnests = listOf(DatasetUnnest("part", "o.state")))
         reasons(documents).assert().isEmpty()

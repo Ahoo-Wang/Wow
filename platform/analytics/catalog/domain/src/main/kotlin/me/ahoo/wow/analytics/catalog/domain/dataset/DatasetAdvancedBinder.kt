@@ -83,15 +83,16 @@ internal data class BoundRollup(
         groupBy.map { it.ref } + metrics.mapNotNull { it.ref } + filters.flatMap { it.refs() }
 
     /** Whether any group key, metric or filter of this rollup reads a sensitive value of its source. */
-    fun readsSensitive(): Boolean = filterSensitiveRefs.isNotEmpty() ||
-        metrics.any { it.sensitiveRefs.isNotEmpty() } || groupBy.any { it.sensitiveRefs.isNotEmpty() }
+    fun readsSensitive(): Boolean =
+        (filterSensitiveRefs + metrics.flatMap { it.sensitiveRefs } + groupBy.flatMap { it.sensitiveRefs }).isNotEmpty()
 
     /**
      * Why grouping by a sensitive value takes an approver, whether the dataset shows the key or not: each of its values
-     * is a row of its own. A key of [joinedOn] is named by its join already.
+     * is a row of its own. A key of [joinedOn] its join names already, unless the key has another name than its value.
      */
     fun keyApprovals(joinedOn: Set<String>): List<String> =
-        groupBy.filter { it.name !in joinedOn && it.sensitiveRefs.isNotEmpty() }
+        groupBy.filter { it.sensitiveRefs.isNotEmpty() }
+            .filterNot { it.name in joinedOn && it.ref == DatasetExpression.Ref(alias, it.name) }
             .map { "The rollup $alias groupBy ${it.name} reads the sensitive values ${it.sensitiveRefs}." }
 }
 
