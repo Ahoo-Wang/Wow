@@ -33,9 +33,10 @@ import java.util.BitSet
  * - Day of month: `L` is the last day of the month, `L-n` the n-th day before it, `LW` its last weekday, `nW` the
  *   weekday nearest to day `n` within the month.
  * - Day of week: `dL` is the last day `d` of the month (`5L`, `FRIL`), `d#n` its n-th day `d` (`MON#1`). A step from
- *   `*` or `?` counts from Monday, as Spring's does: a step of 2 is Monday, Wednesday, Friday and Sunday. One
- *   difference from Spring stays: a range from Sunday spelled 7 to itself (`SUN-SUN`, `7-7`) is Sunday alone, where
- *   Spring reads every day.
+ *   `*` or `?` counts from Monday, as Spring's does: a step of 2 is Monday, Wednesday, Friday and Sunday; a step from
+ *   `SUN` is Sunday alone, as Spring names Sunday 7. A difference from Spring stays: a range from Sunday spelled 7 to
+ *   itself (`SUN-SUN`, `7-7`) is Sunday alone, where Spring reads every day; and Wow takes some expressions Spring
+ *   refuses (`?` with a step or in a list, a range ending at 0) and refuses `7-2`.
  * - A day must match both day fields, as Spring reads them.
  * - The macros `@yearly` (`@annually`), `@monthly`, `@weekly`, `@daily` (`@midnight`) and `@hourly`.
  *
@@ -183,6 +184,7 @@ class CronExpression private constructor(
         private const val MAX_DAY = 31
         private const val MAX_MONTH = 12
         private const val MAX_WEEKDAY = 7
+        private const val SUNDAY_NAME_LENGTH = 3
         private const val SUNDAY = 7
 
         private val MACROS = mapOf(
@@ -334,8 +336,17 @@ class CronExpression private constructor(
                         }
                     }
 
-                    // `*/2` is Monday, Wednesday, Friday and Sunday, as Spring reads it (#9822).
-                    else -> addPart(cron, part, 0, MAX_WEEKDAY, DAY_NAMES, wrapZeroEnd = true, wildcardMin = 1)
+                    // `*/2` is Monday, Wednesday, Friday and Sunday, as Spring reads it; and Spring names Sunday 7, so a
+                    // step from `SUN` is Sunday alone (#9822).
+                    else -> addPart(
+                        cron,
+                        if (upper.startsWith("SUN/")) "7" + part.substring(SUNDAY_NAME_LENGTH) else part,
+                        0,
+                        MAX_WEEKDAY,
+                        DAY_NAMES,
+                        wrapZeroEnd = true,
+                        wildcardMin = 1,
+                    )
                 }
             }
             val iso = BitSet(MAX_WEEKDAY + 1)

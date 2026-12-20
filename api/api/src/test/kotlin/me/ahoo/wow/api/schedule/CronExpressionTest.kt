@@ -106,6 +106,16 @@ class CronExpressionTest {
         times("0 0 9 * * ?/2", "2026-01-04T10:00", count = 1).assert().isEqualTo(local("2026-01-05T09:00"))
         times("0 0 0 * * */7", "2026-01-01T00:00", count = 2).assert()
             .isEqualTo(local("2026-01-05T00:00", "2026-01-12T00:00"))
+        // A step from a value counts from it: 0 is Sunday; Spring names Sunday 7, so a step from SUN is Sunday alone.
+        times("0 0 9 * * 0/2", "2026-01-04T10:00", count = 2).assert()
+            .isEqualTo(local("2026-01-06T09:00", "2026-01-08T09:00"))
+        times("0 0 9 * * SUN/2", "2026-01-04T10:00", count = 2).assert()
+            .isEqualTo(local("2026-01-11T09:00", "2026-01-18T09:00"))
+        // A step beyond the week is Monday alone; a list joins its parts.
+        times("0 0 9 * * */8", "2026-01-04T10:00", count = 2).assert()
+            .isEqualTo(local("2026-01-05T09:00", "2026-01-12T09:00"))
+        times("0 0 9 * * */2,TUE", "2026-01-04T10:00", count = 3).assert()
+            .isEqualTo(local("2026-01-05T09:00", "2026-01-06T09:00", "2026-01-07T09:00"))
         // Without a step, every day, Sunday included.
         times("0 0 0 * * *", "2026-01-03T00:00", count = 2).assert()
             .isEqualTo(local("2026-01-04T00:00", "2026-01-05T00:00"))
