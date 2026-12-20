@@ -14,11 +14,10 @@
 import type { Fetcher } from '@ahoo-wang/fetcher';
 import { readProblem, WowProblemError } from '@ahoo-wang/wow-client';
 import {
-  isSystemInstanceId,
-  type InstancePermissions,
   type ReadOptions,
   type ViewPermissions,
   type ViewScope,
+  viewPermissionsFromCapabilities,
 } from '@ahoo-wang/wow-view-engine';
 import { failureOf, guard } from './errors.js';
 
@@ -81,23 +80,6 @@ const NO_AUDIENCE: AudienceCapabilities = Object.freeze({
   delete: false,
 });
 
-const READ_ONLY_INSTANCE: InstancePermissions = Object.freeze({
-  save: false,
-  rename: false,
-  delete: false,
-  changeAudience: false,
-});
-
-const READ_ONLY_PERMISSIONS: ViewPermissions = Object.freeze({
-  createPersonal: false,
-  createShared: false,
-  reorder: false,
-  setDefault: false,
-  editSystem: false,
-  editDatasetWording: false,
-  instance: () => READ_ONLY_INSTANCE,
-});
-
 /**
  * Fallback returned by {@link WowViewStore.capabilities} when the server
  * responds `404` or `501` (view-store not deployed or capabilities endpoint
@@ -124,56 +106,16 @@ export const UNAVAILABLE_VIEW_STORE_CAPABILITIES: ViewStoreCapabilities =
  * When `capabilities.available` is `false`, every permission is `false`.
  * When `resolveScope` is supplied, `instance(id)` evaluates the exact audience
  * (`'personal'`, `'shared'`, or `'system'`) of `id`; code-declared system views
- * (`system:*`) are always read-only.
+ * (`system:*`) are always read-only. The view engine's
+ * `viewPermissionsFromCapabilities`, which judges each view by the audience
+ * it holds.
  */
 export function toViewPermissions(
   capabilities: ViewStoreCapabilities,
   resolveScope?: (id: string) => ViewScope | undefined,
 ): ViewPermissions {
-  if (!capabilities.available) return READ_ONLY_PERMISSIONS;
-  const { personal, shared, system } = capabilities.audiences;
-  return {
-    createPersonal: personal.create,
-    createShared: shared.create,
-    reorder: capabilities.preferences.reorder,
-    setDefault: capabilities.preferences.setDefault,
-    editSystem: system.edit,
-    editDatasetWording: capabilities.datasetWording.edit,
-    instance: (id: string): InstancePermissions => {
-      if (isSystemInstanceId(id)) return READ_ONLY_INSTANCE;
-      const scope = resolveScope?.(id);
-      if (scope === 'personal') {
-        return {
-          save: personal.save,
-          rename: personal.rename,
-          delete: personal.delete,
-          changeAudience: capabilities.changeAudience,
-        };
-      }
-      if (scope === 'shared') {
-        return {
-          save: shared.save,
-          rename: shared.rename,
-          delete: shared.delete,
-          changeAudience: capabilities.changeAudience,
-        };
-      }
-      if (scope === 'system') {
-        return {
-          save: system.edit,
-          rename: system.edit,
-          delete: system.edit,
-          changeAudience: false,
-        };
-      }
-      return {
-        save: personal.save || shared.save || system.edit,
-        rename: personal.rename || shared.rename || system.edit,
-        delete: personal.delete || shared.delete || system.edit,
-        changeAudience: capabilities.changeAudience,
-      };
-    },
-  };
+  // One mapping, the view engine's (#9887).
+  return viewPermissionsFromCapabilities(capabilities, resolveScope);
 }
 
 const CAPABILITIES_PATH = '/view-store/capabilities';

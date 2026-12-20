@@ -69,6 +69,12 @@ const UNAUTHENTICATED_VIEW_PERMISSIONS: ViewPermissions = {
  *   system view edits require {@link VIEW_STORE_ROLES.SYSTEM_WRITER};
  * - code-declared system views (`isSystemInstanceId(id)`) are always read-only.
  *
+ * `instance(id)` is answered by id alone, which does not tell a view's
+ * audience: the view engine, which holds each view's audience, holds a
+ * shared view's save, rename, delete and move to `createShared` (the shared
+ * writer role) and a stored system view's to `editSystem` (the system writer
+ * role), so the controls offered are the ones the service allows.
+ *
  * The service still enforces authorization on every write; this resolver keeps
  * the UI's controls in sync with the caller's roles.
  *

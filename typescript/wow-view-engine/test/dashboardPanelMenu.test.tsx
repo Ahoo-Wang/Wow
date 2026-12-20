@@ -409,9 +409,11 @@ describe('复制为共享视图并替换… (D22 B)', () => {
     );
     cleanup();
 
-    // Not without the right to make a shared view.
+    // Not without the right to make a shared view: a shared board is then
+    // not the user's to edit at all (#9887).
     setup = open({ panels: [onMine()], createShared: false });
-    await enter(setup.user);
+    await screen.findByText('My orders', { selector: 'h3' });
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(await items(setup.user, 'My orders')).not.toContain(
       'Copy as a shared view and replace…',
     );
