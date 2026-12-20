@@ -16,7 +16,7 @@ package me.ahoo.wow.elasticsearch.query
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
+import ch.qos.logback.core.AppenderBase
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
@@ -36,7 +36,12 @@ import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -47,6 +52,7 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.slf4j.LoggerFactory
@@ -127,6 +133,8 @@ class ElasticsearchRewritesTest {
         }
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     private val rewrites = ElasticsearchRewrites(
         client,
         { _, fields ->
@@ -139,11 +147,17 @@ class ElasticsearchRewritesTest {
         },
         { _, _ -> mapsNow },
         time,
+        scope = scope,
         rewritePaged = { index, fields, active ->
             pagedCalls.incrementAndGet()
             pagedHandler(index, fields, active)
         },
     )
+
+    @AfterEach
+    fun tearDown() {
+        scope.cancel()
+    }
 
     /** A mapping put and acknowledged by every node. */
     private val mapped: suspend () -> Boolean = { true }
@@ -209,15 +223,21 @@ class ElasticsearchRewritesTest {
 
     /** The events the rewrites logged at [level] while [block] ran. */
     private fun logged(level: Level, block: () -> Unit): List<String> {
-        val logger = LoggerFactory.getLogger(ElasticsearchRewrites::class.java.packageName) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val logger = LoggerFactory.getLogger(ElasticsearchRewrites::class.java) as Logger
+        val events = CopyOnWriteArrayList<ILoggingEvent>()
+        val appender = object : AppenderBase<ILoggingEvent>() {
+            override fun append(eventObject: ILoggingEvent) {
+                events += eventObject
+            }
+        }.apply { start() }
         logger.addAppender(appender)
         try {
             block()
         } finally {
             logger.detachAppender(appender)
+            appender.stop()
         }
-        return appender.list.filter { it.level == level }.map { it.formattedMessage }
+        return events.filter { it.level == level }.map { it.formattedMessage }
     }
 
     @Test
@@ -540,7 +560,7 @@ class ElasticsearchRewritesTest {
         list().size.assert().isEqualTo(1)
         val look = checkNotNull(launched)
         look.isActive.assert().isTrue()
-        look.cancel()
+        look.cancelAndJoin()
     }
 
     @Test
@@ -645,25 +665,31 @@ class ElasticsearchRewritesTest {
                     }
                 }
             }
+            val localScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val rewrites = ElasticsearchRewrites(
                 client,
                 { _, _ -> "node:1" },
                 { _, _ -> true },
                 clock,
+                scope = localScope,
                 rewritePaged = { _, _, _ -> PagedRewriteResult() },
             )
-            rewrites.owe(INDEX, listOf("state.name"), mapped)
-            time += 10.seconds
-            val first = checkNotNull(rewrites.follow(INDEX))
-            time += 10.seconds
-            // This query reads the time while the first look still reads its task; then that read fails, and the look
-            // backs off before this query claims.
-            interleave = {
-                held.completeExceptionally(IOException("timed out"))
-                runBlocking { first.join() }
+            try {
+                rewrites.owe(INDEX, listOf("state.name"), mapped)
+                time += 10.seconds
+                val first = checkNotNull(rewrites.follow(INDEX))
+                time += 10.seconds
+                // This query reads the time while the first look still reads its task; then that read fails, and the look
+                // backs off before this query claims.
+                interleave = {
+                    held.completeExceptionally(IOException("timed out"))
+                    runBlocking { first.join() }
+                }
+                rewrites.follow(INDEX).assert().isNull()
+                reads.get().assert().isEqualTo(1)
+            } finally {
+                localScope.cancel()
             }
-            rewrites.follow(INDEX).assert().isNull()
-            reads.get().assert().isEqualTo(1)
         }
 
     @Test
@@ -678,6 +704,7 @@ class ElasticsearchRewritesTest {
             },
             { _, _ -> true },
             time,
+            scope = scope,
             clear = { _, fields ->
                 if (clearFails > 0) {
                     clearFails--
@@ -733,6 +760,7 @@ class ElasticsearchRewritesTest {
                 },
                 { _, _ -> true },
                 time,
+                scope = scope,
                 clear = { _, fields -> cleared += fields },
                 rewritePaged = { _, _, _ ->
                     PagedRewriteResult(

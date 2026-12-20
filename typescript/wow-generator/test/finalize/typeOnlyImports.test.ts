@@ -173,4 +173,48 @@ describe('applyTypeOnlyImports', () => {
     expect(file.getFullText()).toBe(once);
     expect(once).toContain("import { type A, b } from './mod';");
   });
+
+  it('prunes unused named imports and removes empty import declarations when pruneUnused is set', () => {
+    const file = project.createSourceFile(
+      `/src-${++directories}/pruned.ts`,
+      `import { UnusedA, UnusedB } from './unused';\nimport { UsedType, UnusedC, usedVal } from './mixed';\n\nexport const v: UsedType = usedVal;\n`,
+    );
+    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    expect(file.getFullText()).toBe(
+      `import { type UsedType, usedVal } from './mixed';\n\nexport const v: UsedType = usedVal;\n`,
+    );
+    project.removeSourceFile(file);
+  });
+
+  it('sorts external modules before relative modules, specifiers in code-unit order, and barrel exports', () => {
+    const file = project.createSourceFile(
+      `/src-${++directories}/sorted.ts`,
+      `import { b, A } from './local.js';\nimport { z, Alpha } from '@scope/pkg';\n\nexport const x: A = b(z, Alpha);\n`,
+    );
+    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    expect(file.getFullText()).toBe(
+      `import { Alpha, z } from '@scope/pkg';\nimport { type A, b } from './local.js';\n\nexport const x: A = b(z, Alpha);\n`,
+    );
+    project.removeSourceFile(file);
+
+    const barrel = project.createSourceFile(
+      `/src-${++directories}/index.ts`,
+      `export * from './types.js';\nexport * from './basket/index.js';\nexport * from './client.js';\n`,
+    );
+    applyTypeOnlyImports([barrel], { pruneUnused: true, sort: true });
+    expect(barrel.getFullText()).toBe(
+      `export * from './basket/index.js';\nexport * from './client.js';\nexport * from './types.js';\n`,
+    );
+    project.removeSourceFile(barrel);
+  });
+
+  it('removes trailing blank lines when every import is pruned', () => {
+    const file = project.createSourceFile(
+      `/src-${++directories}/all-unused.ts`,
+      `import { Unused } from './mod';\n\nexport const x = 1;\n`,
+    );
+    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    expect(file.getFullText()).toBe(`export const x = 1;\n`);
+    project.removeSourceFile(file);
+  });
 });

@@ -58,9 +58,8 @@ export function finalizeSourceFiles(
       `Optimizing file [${sourceFile.getFilePath()}] - ${index + 1}/${sourceFiles.length}`,
     );
     sourceFile.formatText(FORMAT_SETTINGS);
-    sourceFile.organizeImports(FORMAT_SETTINGS);
   });
-  applyTypeOnlyImports(sourceFiles);
+  applyTypeOnlyImports(sourceFiles, { pruneUnused: true, sort: true });
   verifyGeneratedCode(sourceFiles);
   for (const sourceFile of sourceFiles) {
     sourceFile.insertText(0, GENERATED_FILE_HEADER);

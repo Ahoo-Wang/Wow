@@ -264,8 +264,9 @@ export function ShopPage() {
           retrying={products.retrying}
           onRetry={() => {
             reloadProducts();
-            // One alert names the catalog for both of its reads: its retry reads both again.
-            if (categories.status === "failed") reloadCategories();
+            // One alert names the catalog for both of its reads: retry reloads categories unless already loaded,
+            // replacing any failed or still-in-flight read so a fast retry never leaves stale errors behind.
+            if (categories.status !== "loaded") reloadCategories();
           }}
         />
       )}
