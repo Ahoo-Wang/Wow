@@ -39,7 +39,18 @@ import {
   maskHaving,
   withheldPaths,
 } from '../../src/view/withheldConditions.js';
-import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
+import {
+  analysisConfig,
+  dashboardConfig,
+  ordersDefinition,
+  recordConfig,
+} from '../fixtures.js';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  type DashboardRuntime,
+} from '@ahoo-wang/wow-view-engine';
+import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
   engineOf,
   is,
@@ -408,6 +419,48 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
 describe('a board whose panels cannot be read', () => {
   // Orders with no field withheld.
   const free = ordersDefinition();
+
+  it('keeps a saved view that could not be opened as one whose data may withhold', async () => {
+    const engine = new ViewEngine({
+      resources: [
+        { definition: { id: 'board', kind: 'dashboard', title: 'Board' } },
+        { definition: free, source: memorySource([]) },
+      ],
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'v1',
+            definitionId: 'later',
+            title: 'Later',
+            scope: 'personal',
+            revision: '1',
+            config: recordConfig(),
+          },
+          {
+            id: 'b1',
+            definitionId: 'board',
+            title: 'Main',
+            scope: 'personal',
+            revision: '1',
+            config: dashboardConfig(
+              board([panel('p1', { contact: 'who' }, { view: 'v1' })]),
+            ),
+          },
+        ],
+      }),
+    });
+    const runtime = (await engine.open('b1')) as DashboardRuntime;
+    await runtime.ready();
+    const call = toolsOver(engine, runtime);
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
+    expect(
+      await call('dashboard_control', {
+        action: 'remove_panel',
+        panelId: 'p1',
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
+  });
 
   it('lets a tool take off or replace a dead one where nothing is withheld', async () => {
     for (const edit of [

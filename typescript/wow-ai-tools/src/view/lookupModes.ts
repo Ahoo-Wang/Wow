@@ -255,8 +255,13 @@ export function awaitsPanelDefinition(
     return true;
   }
   const snap = runtime.getSnapshot();
-  if (!snap.resolving) return false;
   const state = (snap.panels ?? []).find(entry => entry.id === panel.id);
+  // A saved view that could not be opened: its data is not known, and may
+  // withhold what the panel is wired to.
+  if (state?.issues.some(found => found.code === 'dashboard.panel.failed')) {
+    return true;
+  }
+  if (!snap.resolving) return false;
   return !(
     state?.issues.some(found => found.code === 'dashboard.panel.unavailable') ??
     false
