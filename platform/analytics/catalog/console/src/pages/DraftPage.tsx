@@ -32,6 +32,7 @@ import {
 import {
   CONTROL,
   DefinitionProblem,
+  EditorFields,
   SaveBar,
   useSaving,
 } from "@/detail/parts.tsx";
@@ -128,7 +129,7 @@ function DraftCard({
           <CardDescription>{hint}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 py-4">
-          {children}
+          <EditorFields>{children}</EditorFields>
         </CardContent>
         <CardFooter className="flex-col items-start gap-2">{footer}</CardFooter>
       </form>

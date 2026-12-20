@@ -489,7 +489,7 @@ class ScheduleOps internal constructor(
         val effectiveTenant = scope.effectiveTenant
         val effectiveNow = scope.effectiveNow
         val executionRef = ScheduleJobs.typeOf(context.context)
-            .ref(effectiveTenant, "${instanceRef.id}@manual-${context.ids.global.next()}")
+            .ref(effectiveTenant, ScheduleJobModel.manualRunId(instanceRef.id, context.ids.global.next()))
         val operator = Operator.system(ScheduleJobs.COMPONENT, effectiveTenant)
         val syntheticState = jobStateOf(
             job = job.name,

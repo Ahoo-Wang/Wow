@@ -24,6 +24,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
@@ -107,18 +108,62 @@ class AccessPolicies private constructor(
     fun governs(dataset: QueryDataset): Boolean = dataset.scope.access?.let { governs(it.aggregate) } == true
 
     /**
-     * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies: a
-     * governed type by whether its policy's read predicate for the acting caller requires the target's owner
-     * ([TenantPolicy.restrictsTo]), a dataset [datasetOf] names whose rows are a governed aggregate's by that
-     * aggregate's policy, as the datasets stand when asked (they join and change at run time); any other by its
-     * ownership, as [scopeOf] holds it.
+     * The governed sources of [dataset] whose rows are the dataset's own and whose policy decides their owner and
+     * space: its primary one, unless its rows are bound to another aggregate, or to one this node hosts, whose own
+     * policy, or the default rule without one, is the one that holds. Where there is one, no default rule compares the
+     * owner ([ScopeQueryPolicy]).
+     */
+    internal fun primarySources(dataset: QueryDataset): List<QueryDatasetAccessSource> {
+        val bound = dataset.scope.access?.aggregate
+        return dataset.scope.accessSources.filter {
+            it.role == DatasetAccessSourceRole.PRIMARY && (bound == null || it.aggregate == bound && !has(bound))
+        }
+    }
+
+    /**
+     * The read predicate of [source] for [caller] as far as this node knows it: the policy it holds of the source's
+     * aggregate, else the rule the source carries; null for a source whose policy is decided elsewhere.
+     */
+    internal fun readOf(source: QueryDatasetAccessSource, caller: Caller): AccessPredicate? =
+        of(source.aggregate)?.read(caller, ownershipOf(source.aggregate))
+            ?: source.accessRule?.let { AccessRuleEvaluator.evaluate(it, caller, source.ownership) }
+
+    /**
+     * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies:
+     *
+     * - a governed type by whether its policy's read predicate for the acting caller requires the target's owner
+     *   ([TenantPolicy.restrictsTo]);
+     * - a dataset whose primary source decides its rows' owner ([primarySources]) by that source's predicate
+     *   ([readOf]). When this node does not know the predicate, the target does not open the dataset;
+     * - any other dataset whose rows are bound to a governed aggregate by that aggregate's policy;
+     * - any other type by its ownership, as [scopeOf] holds it.
+     *
+     * [datasetOf] gives the datasets as they stand when asked: they join and change at run time.
      */
     fun ownerRestrictions(datasetOf: (AggregateType) -> QueryDataset?): OwnerRestrictions {
         val access = this
         return object : OwnerRestrictions {
-            override fun governedOwnership(type: AggregateType): Ownership? = governedOf(type)?.let(access::ownershipOf)
+            override fun refusalOf(type: AggregateType, target: TargetScope): String? {
+                val source = primariesOf(type).firstOrNull()
+                    ?: return governedOf(type)
+                        ?.let { TenantPolicy.notRestrictedByOwner(target, type, access.ownershipOf(it), it) }
+                if (access.governs(source.aggregate) || source.accessRule != null) {
+                    return TenantPolicy.notRestrictedByOwner(target, type, source.ownership, source.aggregate)
+                }
+                return "The reserved target of tenant ${target.tenantId} and owner ${target.scope?.ownerId} opens no " +
+                    "$type to a caller of another tenant: the access policy of ${source.aggregate}, its primary source, " +
+                    "is decided by the service that has it. Write that policy's read as a declarative rule, which the " +
+                    "dataset carries, or do not reserve the target."
+            }
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean {
+                val primaries = primariesOf(type)
+                if (primaries.isNotEmpty()) {
+                    return primaries.all { source ->
+                        access.readOf(source, acting)
+                            ?.let { TenantPolicy.restrictsTo(ownerId, source.ownership, it) } == true
+                    }
+                }
                 val governed = governedOf(type)
                 if (governed == null) {
                     val bound = datasetOf(type)?.scope?.access?.aggregate
@@ -128,6 +173,10 @@ class AccessPolicies private constructor(
                 val owned = access.ownershipOf(governed)
                 return TenantPolicy.restrictsTo(ownerId, owned, access.policies.getValue(governed).read(acting, owned))
             }
+
+            /** The governed sources that decide the owner of the rows of [type], a dataset; none for any other. */
+            private fun primariesOf(type: AggregateType): List<QueryDatasetAccessSource> =
+                datasetOf(type)?.let(access::primarySources).orEmpty()
 
             /** The aggregate whose policy governs [type]: itself, or a dataset's rows' aggregate; null for none. */
             private fun governedOf(type: AggregateType): AggregateType? = type.takeIf { access.governs(it) }
@@ -446,12 +495,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
         source: QueryDatasetAccessSource,
         operation: QueryType,
     ): SourceAccessDecision {
-        access.of(source.aggregate)?.let { local ->
-            return SourceAccessDecision(true, local.read(caller, access.ownershipOf(source.aggregate)))
-        }
-        source.accessRule?.let { rule ->
-            return SourceAccessDecision(true, AccessRuleEvaluator.evaluate(rule, caller, source.ownership))
-        }
+        access.readOf(source, caller)?.let { return SourceAccessDecision(true, it) }
         return sourceResolver.resolve(caller, source, operation)
     }
 

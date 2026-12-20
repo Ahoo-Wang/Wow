@@ -352,7 +352,8 @@ class QueryTargetsTest {
         val policy = TenantPolicy.CALLERS.withReserved(listOf(team))
         val gina = user.copyWith(tenantId = "globex")
         fun governedBy(ownership: Ownership) = object : OwnerRestrictions {
-            override fun governedOwnership(type: AggregateType): Ownership = ownership
+            override fun refusalOf(type: AggregateType, target: TargetScope): String =
+                TenantPolicy.notRestrictedByOwner(target, type, ownership)
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) = false
         }
@@ -365,7 +366,7 @@ class QueryTargetsTest {
             .contains("belongs to its tenant and checks no owner")
         // Asked of no read whose target names the caller's own tenant, nor of a caller with reach.
         val unasked = object : OwnerRestrictions {
-            override fun governedOwnership(type: AggregateType): Ownership = error("asked")
+            override fun refusalOf(type: AggregateType, target: TargetScope): String = error("asked")
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) =
                 error("asked")

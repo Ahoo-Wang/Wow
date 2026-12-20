@@ -43,6 +43,7 @@ import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.AnonymousCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.serviceRefused
+import me.ahoo.wow.http.ops.refuseConfinedJobCommand
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
@@ -244,6 +245,7 @@ class FastCommandHandler(
         val hasIfMatch: Boolean
         try {
             verifiedCaller = verifyCaller(headers, syncCaller(headers))
+            statuses.refuseConfinedJobCommand(gateway, target, target.id ?: aggregateId, verifiedCaller)
             val ifMatchLines = joinedHeader(headers, IF_MATCH_ASCII)
             hasIfMatch = ifMatchLines != null
             expectedVersion = requestHeaders.expectedVersion(ifMatchLines, target.context, target.creates)
@@ -370,6 +372,7 @@ class FastCommandHandler(
                     return@launch
                 }
                 val verifiedCaller = verifyCaller(headers, caller)
+                statuses.refuseConfinedJobCommand(gateway, target, target.id ?: aggregateId, verifiedCaller)
                 val ifMatchLines = joinedHeader(headers, IF_MATCH_ASCII)
                 val expectedVersion = requestHeaders.expectedVersion(ifMatchLines, target.context, target.creates)
                 checkContentLength(headers)

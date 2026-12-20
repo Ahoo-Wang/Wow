@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import type { RecordDetailSectionContext } from "@ahoo-wang/wow-view-engine/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import type { DatasetArtifact, DatasetState } from "@/generated/index.ts";
 import { type Locale, useI18n } from "@/i18n.tsx";
 import { isEditor } from "@/services/caller.ts";
 import { DATASET_WORDS } from "@/views/datasets.ts";
-import { useCaller, useServices, useSettings } from "@/app/services.tsx";
+import { useCaller, useServices } from "@/app/services.tsx";
 import {
   CONTROL,
   DefinitionProblem,
@@ -57,6 +57,8 @@ function DefinitionForm({
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
+  // Read, and copied from, by every caller; revised by an editor.
+  const readOnly = !isEditor(useCaller());
   const saving = useSaving(refresh, edition);
   const [title, setTitle] = useState(state.title ?? "");
   const [text, setText] = useState(
@@ -84,12 +86,14 @@ function DefinitionForm({
           <span className="text-muted-foreground">{t("title")}</span>
           <Input
             value={title}
+            readOnly={readOnly}
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
         <textarea
           aria-label={t("definition")}
           spellCheck={false}
+          readOnly={readOnly}
           className={`${CONTROL} h-72 py-1 font-mono text-xs`}
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -285,7 +289,6 @@ export function DatasetReading({
   const { t, locale } = useI18n();
   const yesNo = useYesNo();
   const caller = useCaller();
-  const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
   // The page's row holds a version too, which may be older than the record's.
@@ -304,11 +307,12 @@ export function DatasetReading({
     setRolled({ id, version, from: state.current });
     rolling.save(() => commands.rollback(id, version, over));
   };
-  // Where the catalog's roles decide, only an editor rolls back; a dataset
-  // never published or retired has none to go back to here.
+  // Only an editor rolls back, which is said once above the versions; a
+  // dataset never published or retired has nothing to go back to here.
+  const editor = isEditor(caller);
   const rollsBack =
-    (settings?.rolesDecide !== true || isEditor(caller)) &&
-    (state.status === "PUBLISHED" || state.status === "NEEDS_REVISION");
+    state.status === "PUBLISHED" || state.status === "NEEDS_REVISION";
+  const editorsOnlyId = useId();
   return (
     <div className="flex flex-col gap-5">
       <Facts
@@ -367,6 +371,11 @@ export function DatasetReading({
               state={state}
             />
           ) : null}
+          {rollsBack && !editor && versions.length > 1 ? (
+            <p id={editorsOnlyId} className="text-xs text-muted-foreground">
+              {t("rollBackEditorsOnly")}
+            </p>
+          ) : null}
           {versions.map(({ artifact }) => {
             const serving = artifact.version === state.current;
             return (
@@ -375,7 +384,18 @@ export function DatasetReading({
                 artifact={artifact}
                 serving={serving}
                 rollBack={
-                  rollsBack && !serving && seen !== undefined ? (
+                  !rollsBack || serving || seen === undefined ? undefined : !editor ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="self-start"
+                      disabled
+                      aria-describedby={editorsOnlyId}
+                    >
+                      {t("rollBackTo", { version: artifact.version })}
+                    </Button>
+                  ) : (
                     <RollBack
                       key={`${id}-${artifact.version}-${state.current}`}
                       version={artifact.version}
@@ -383,7 +403,7 @@ export function DatasetReading({
                       busy={rolling.busy || edition.behind}
                       onRollBack={rollBack}
                     />
-                  ) : undefined
+                  )
                 }
               />
             );

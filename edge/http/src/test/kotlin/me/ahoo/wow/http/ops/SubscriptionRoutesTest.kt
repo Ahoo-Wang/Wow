@@ -150,7 +150,9 @@ class SubscriptionRoutesTest {
         read(user = "alice", admin = false).let {
             it.status.assert().isEqualTo(403)
             it.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-            it.body!!["detail"].asString().assert().contains("confined to tenant $TENANT")
+            it.body!!["detail"].asString().assert().contains(
+                "confined to tenant '$TENANT'"
+            ).contains("a caller that may act across scopes")
         }
         actions.assert().isEmpty()
         read(user = "mallory").let {

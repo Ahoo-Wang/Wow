@@ -22,7 +22,7 @@ export type { CatalogSettings };
 /**
  * The catalog's settings as the console has them: not read yet, read, or
  * not readable — an older catalog without the route, or a failure — in which
- * case the console offers everything and the service has the last word.
+ * case every view is shown and the service has the last word.
  */
 export type SettingsState =
   | { status: "reading" }

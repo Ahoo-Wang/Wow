@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { SourceState } from "@/generated/index.ts";
+import type { FieldSensitivity, SourceState } from "@/generated/index.ts";
 import {
   datasetOf,
   definitionText,
@@ -45,11 +45,35 @@ describe("a source's record", () => {
     expect(parseReferences("a=b")).toEqual({ line: 1 });
   });
 
-  it("keys a Wow table's value by its event, an analyst's by its column", () => {
+  it("keys an event's value by its path, event and revision, as the catalog does, another by its column", () => {
     expect(keyOf({ path: "buyer" })).toBe("buyer");
+    expect(
+      keyOf({ event: "OrderCreated", path: "address", revision: 2 }),
+    ).toBe("address@OrderCreated#2");
     expect(keyOf({ event: "OrderCreated", path: "address" })).toBe(
-      "OrderCreated/address",
+      "address@OrderCreated#0",
     );
+  });
+
+  it("shows each revision of an event's value with its own protection, and edits that one", () => {
+    const at = (revision: number, level: FieldSensitivity["level"]) =>
+      ({
+        event: "CustomerChanged",
+        path: "state.phone",
+        revision,
+        level,
+      }) as FieldSensitivity;
+    const rows = sensitivityRows({
+      kind: "WOW",
+      sensitivity: [at(1, "display"), at(2, "confidential")],
+    } as SourceState);
+    expect(rows.map((row) => [row.key, row.field.level])).toEqual([
+      ["state.phone@CustomerChanged#1", "display"],
+      ["state.phone@CustomerChanged#2", "confidential"],
+    ]);
+    expect(
+      changedSensitivity(rows, { [rows[0].key]: at(1, "confidential") }),
+    ).toEqual([at(1, "confidential")]);
   });
 
   it("reviews each column of an analyst's table, each value of a Wow table", () => {
@@ -71,7 +95,7 @@ describe("a source's record", () => {
         kind: "WOW",
         sensitivity: [{ event: "E", path: "p", level: "confidential" }],
       } as SourceState).map((row) => row.key),
-    ).toEqual(["E/p"]);
+    ).toEqual(["p@E#0"]);
     expect(sensitivityRows({} as SourceState)).toEqual([]);
   });
 

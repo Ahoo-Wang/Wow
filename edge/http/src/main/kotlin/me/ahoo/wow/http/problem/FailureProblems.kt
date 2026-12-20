@@ -31,6 +31,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.support.WebExchangeBindException
 import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.server.MissingRequestValueException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebInputException
@@ -400,4 +401,22 @@ internal class OnceSet<T : Any>(private val limit: Int, private val full: () -> 
         }
         return keys.add(key)
     }
+}
+
+/**
+ * [block]'s response, or the problem it was answered with on a route of [context] ([FailureProblems]): what the
+ * framework knows, a store that is unavailable where no result carries it (a state read, say) among it, as the
+ * application's routes answer it; else the application's mappers' problem; else a 500 that says nothing of its cause,
+ * which is logged: never Spring's bare error page.
+ */
+@Suppress("TooGenericExceptionCaught") // Whatever else a route throws is answered as a problem, not a bare 500.
+internal suspend inline fun FailureProblems.answering(
+    context: String? = null,
+    block: () -> ServerResponse,
+): ServerResponse = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    problemOf(failure, context).respond()
 }

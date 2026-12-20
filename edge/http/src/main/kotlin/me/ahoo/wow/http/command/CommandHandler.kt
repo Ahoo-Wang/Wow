@@ -37,6 +37,7 @@ import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.handingOver
 import me.ahoo.wow.http.jsonBytesResponse
+import me.ahoo.wow.http.ops.refuseConfinedJobCommand
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
@@ -97,7 +98,8 @@ internal data class CommandTarget(
  * - an operational command ([CommandTarget.operational]), a job's or the snapshot rebuild: on the public port, refused (403
  *   `wow.auth.forbidden`) unless one of the node's authorizers decides them ([CommandGateway.decidesOperational]),
  *   never allowed by default, and authorized by the node's authorizers otherwise, as any command; with `If-Match`
- *   refused on either port (400 `wow.request.malformed`), since the version it names is a built-in instance's;
+ *   refused on either port (400 `wow.request.malformed`), since the version it names is a built-in instance's; and a
+ *   command to a job that runs for every tenant refused to a caller confined to one ([refuseConfinedJobCommand]);
  * - `Wow-Call`, the root command of a service's synchronous call: refused (403) on the public port;
  *   on the internal port (`internal`) required, from a service identity only, for a command [permits] lets it call
  *   (403 [CallPermits.COMMAND_FORBIDDEN] otherwise), and answered once its command is committed, never
@@ -158,6 +160,8 @@ internal class CommandHandler(
         refuseQueryParameters(request)
         if (asThePublicPort) {
             refuseOperational(target)
+            val job = target.id ?: target.idVariable?.let(request::pathVariable)
+            statuses.refuseConfinedJobCommand(gateway, target, job, call?.callerOf(caller) ?: caller)
         }
         if (internal) {
             permits?.refusal(caller, target.context, target.aggregate, target.command)?.let { refusal ->

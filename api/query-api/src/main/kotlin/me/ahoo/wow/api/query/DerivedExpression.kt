@@ -195,8 +195,9 @@ sealed interface DerivedExpression {
      * [metric] of the group [shift] steps earlier along the `DATE_HISTOGRAM` group [along], every other group key
      * equal: a step is one bucket of [along], the bucket before in its sequence of buckets (across a daylight-saving
      * transition too, never the bucket itself), or one [period] (such as `YEAR` for the same period last year: the
-     * bucket holding the same local time then). The earlier groups are read over the query's own range of [along]'s
-     * field, shifted alike. `null` when that group has no records.
+     * bucket holding the same local time then). The earlier groups are read over the query's range of [along]'s
+     * field, and [metric] over that of its own filter, each shifted alike: so with a range in the metric's filter this is
+     * what it counts in the earlier period, not the value the earlier group shows. `null` when that group has no records.
      */
     class Previous @InternalWowApi constructor(
         override val metric: String,

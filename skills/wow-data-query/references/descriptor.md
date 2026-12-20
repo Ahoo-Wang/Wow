@@ -58,7 +58,7 @@ A property a kind does not have is refused (`unknown-property`): send only its o
  "limit": 31}
 ```
 
-**Windows** (only the functions `analysis.windows` lists) are nodes of a `derived` metric's `expression` over an earlier metric's alias: `total` (`within`: a share), `running` (`order`, `frame`, `function`: a running total or moving average), `previous` (`along` a `date-histogram` alias, `shift` or `period`: the previous period; it moves the root `filter`'s range of that date back, so a range on it in an element's `filter` or an `element-match` is refused), `rank` (`within`, `direction`; top N per group is `having` on it). The server computes them over every group before `having` and `limit`, which a hand computation over cut rows cannot.
+**Windows** (only the functions `analysis.windows` lists) are nodes of a `derived` metric's `expression` over an earlier metric's alias: `total` (`within`: a share), `running` (`order`, `frame`, `function`: a running total or moving average), `previous` (`along` a `date-histogram` alias, `shift` or `period`: the previous period; it moves the range of that date back in the root `filter` and in the metric's own, so a range on it in an element's `filter` or an `element-match`, or inside an `or`, is refused), `rank` (`within`, `direction`; top N per group is `having` on it). The server computes them over every group before `having` and `limit`, which a hand computation over cut rows cannot.
 
 **Events payload conditions** keep the name and the payload in one element predicate:
 

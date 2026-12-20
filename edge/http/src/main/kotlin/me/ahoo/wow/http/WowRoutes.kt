@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +35,7 @@ import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.query.DatasetActionsHandler
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.query.QueryHandler
@@ -144,7 +144,7 @@ fun wowRoutes(
     val commands = CommandHandler(gateway, authenticator, headers, statuses, options, scope)
     // The read side's scope rules are:query's, over the tenants commands act in, the Manifest's ownerships, which the
     // reserved targets' rule and the state reads' scope check both read, and what a reserved target of another tenant
-    // opens of each type, by its access policy (a dataset's by its rows' aggregate's), as the query engine's do (#8499).
+    // opens of each type, by its access policy (a dataset's by the one that decides its rows' owner), as the query engine's do (#8499).
     val restrictions = queries.access.ownerRestrictions { queries.datasets[it]?.dataset }
     val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)
@@ -665,22 +665,4 @@ private fun datasetOf(request: ServerRequest): AggregateType? = try {
     AggregateType(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME))
 } catch (_: IllegalArgumentException) {
     null
-}
-
-/**
- * [block]'s response, or the problem it was answered with on a route of [context] ([FailureProblems]): what the
- * framework knows, a store that is unavailable where no result carries it (a state read, say) among it, as the
- * application's routes answer it; else the application's mappers' problem; else a 500 that says nothing of its cause,
- * which is logged: never Spring's bare error page.
- */
-@Suppress("TooGenericExceptionCaught") // Whatever else a route throws is answered as a problem, not a bare 500.
-private suspend inline fun FailureProblems.answering(
-    context: String? = null,
-    block: () -> ServerResponse,
-): ServerResponse = try {
-    block()
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (failure: Exception) {
-    problemOf(failure, context).respond()
 }

@@ -31,6 +31,9 @@ const holding =
   () =>
     roles;
 
+/** A caller of every role, whom no role rules out of anything. */
+const ALL = holding(ADMIN_ROLE, APPROVER_ROLE, EDITOR_ROLE);
+
 /** The version every row here shows. */
 const SEEN = 7;
 
@@ -104,7 +107,7 @@ const DATASETS = [
 
 describe("the actions on a source", () => {
   it("mark an analyst's draft reviewed, and nothing else", () => {
-    const harness = actionHarness(sourceActions(commandsStub()), SOURCES);
+    const harness = actionHarness(sourceActions(commandsStub(), ALL), SOURCES);
     expect(harness.ids).toEqual(["markReviewed", "approve", "approveLower"]);
     expect(harness.state("markReviewed", "draft").available).toBe(true);
     expect(harness.state("markReviewed", "reviewed")).toMatchObject({
@@ -120,7 +123,7 @@ describe("the actions on a source", () => {
   });
 
   it("approve a reviewed or adopted source once", () => {
-    const harness = actionHarness(sourceActions(commandsStub()), SOURCES);
+    const harness = actionHarness(sourceActions(commandsStub(), ALL), SOURCES);
     expect(harness.state("approve", "reviewed").available).toBe(true);
     expect(harness.state("approve", "draft")).toMatchObject({
       reason: text("sourceActions.draft"),
@@ -133,7 +136,7 @@ describe("the actions on a source", () => {
   });
 
   it("accept a lower protection of a Wow table only, as a danger", () => {
-    const harness = actionHarness(sourceActions(commandsStub()), SOURCES);
+    const harness = actionHarness(sourceActions(commandsStub(), ALL), SOURCES);
     expect(harness.state("approveLower", "wow").available).toBe(true);
     expect(harness.state("approveLower", "draft")).toMatchObject({
       reason: text("sourceActions.analystTable"),
@@ -148,7 +151,7 @@ describe("the actions on a source", () => {
   });
 
   it("name the values whose lower protection is approved, the ones sent (#9966)", () => {
-    const harness = actionHarness(sourceActions(commandsStub()), [
+    const harness = actionHarness(sourceActions(commandsStub(), ALL), [
       ...SOURCES,
       row("wow-2", {
         kind: "WOW",
@@ -170,7 +173,7 @@ describe("the actions on a source", () => {
 
   it("send each command for the source", async () => {
     const sent = commandsStub();
-    const harness = actionHarness(sourceActions(sent), SOURCES);
+    const harness = actionHarness(sourceActions(sent, ALL), SOURCES);
     await harness.run("markReviewed", "draft", {});
     await harness.run("approve", "reviewed", {});
     await harness.run("approveLower", "wow", {});
@@ -190,7 +193,7 @@ describe("the actions on a source", () => {
       key,
       data: { ...data, version: undefined },
     })) as RecordRow[];
-    const harness = actionHarness(sourceActions(sent), unread);
+    const harness = actionHarness(sourceActions(sent, ALL), unread);
     for (const [id, key] of [
       ["markReviewed", "draft"],
       ["approve", "reviewed"],
@@ -243,9 +246,25 @@ describe("the actions on a source", () => {
   });
 });
 
+describe("a caller whose roles are not known", () => {
+  it("is offered no action a role is documented for, each saying the role", () => {
+    const sources = actionHarness(sourceActions(commandsStub()), SOURCES);
+    const datasets = actionHarness(datasetActions(commandsStub()), DATASETS);
+    for (const [harness, key] of [
+      [sources, "draft"],
+      [datasets, "requested"],
+    ] as const)
+      for (const id of harness.ids) {
+        const state = harness.state(id, key);
+        expect(state.available).toBe(false);
+        expect(state.reason).toMatch(/(editors|approvers|reviewers)Only/);
+      }
+  });
+});
+
 describe("the actions on a dataset", () => {
   it("roll back and retire only what was published and is not retired", () => {
-    const harness = actionHarness(datasetActions(commandsStub()), DATASETS);
+    const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), DATASETS);
     expect(harness.ids).toEqual([
       "publish",
       "approve",
@@ -271,7 +290,7 @@ describe("the actions on a dataset", () => {
   });
 
   it("decide only a publication that awaits an approver", () => {
-    const harness = actionHarness(datasetActions(commandsStub()), DATASETS);
+    const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), DATASETS);
     for (const id of ["approve", "refuse"]) {
       expect(harness.state(id, "requested").available).toBe(true);
       expect(harness.state(id, "published")).toMatchObject({
@@ -282,7 +301,7 @@ describe("the actions on a dataset", () => {
   });
 
   it("roll back to a version published that is not the one serving", () => {
-    const harness = actionHarness(datasetActions(commandsStub()), DATASETS);
+    const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), DATASETS);
     expect(harness.state("rollback", "whole", { version: 1 }).available).toBe(
       true,
     );
@@ -352,7 +371,7 @@ describe("the actions on a dataset", () => {
   });
 
   it("say what a requested publication takes an approver for, before it is decided (#9966)", () => {
-    const harness = actionHarness(datasetActions(commandsStub()), [
+    const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), [
       ...DATASETS,
       row("requested-2", {
         status: "DRAFT",
@@ -375,7 +394,7 @@ describe("the actions on a dataset", () => {
 
   it("send each command for the dataset, with what the form says", async () => {
     const sent = commandsStub();
-    const harness = actionHarness(datasetActions(sent), DATASETS);
+    const harness = actionHarness(datasetActions(sent, { roles: ALL }), DATASETS);
     await harness.run("publish", "draft", {});
     await harness.run("approve", "requested", {});
     await harness.run("refuse", "requested", { reason: " Not yet. " });
@@ -411,7 +430,7 @@ describe("the actions on a dataset", () => {
         code: "wow.aggregate.version-mismatch",
       }),
     );
-    const harness = actionHarness(datasetActions(sent), DATASETS);
+    const harness = actionHarness(datasetActions(sent, { roles: ALL }), DATASETS);
     await expect(harness.run("approve", "requested", {})).rejects.toThrow(
       text("decisions.moved"),
     );
@@ -428,7 +447,7 @@ describe("the actions on a dataset", () => {
         code: "analytics.catalog.definition-invalid",
       }),
     );
-    const harness = actionHarness(datasetActions(sent), DATASETS);
+    const harness = actionHarness(datasetActions(sent, { roles: ALL }), DATASETS);
     await expect(harness.run("publish", "draft", {})).rejects.toThrow(
       "nothing is not a column. (analytics.catalog.definition-invalid)",
     );

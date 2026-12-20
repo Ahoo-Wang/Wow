@@ -121,10 +121,9 @@ export function CatalogHost({ children }: { children: ReactNode }) {
             : undefined;
         },
         {
-          // Only where the catalog's roles decide can the console tell
-          // what the caller's rule out; CoSec's policies it cannot read.
-          roles: () =>
-            settings?.rolesDecide === true ? (caller?.roles ?? []) : null,
+          // By the token's roles also where CoSec's policies decide, which
+          // the console cannot read ahead: what is not known is not offered.
+          roles: () => caller?.roles ?? [],
           settings,
         },
       ),
