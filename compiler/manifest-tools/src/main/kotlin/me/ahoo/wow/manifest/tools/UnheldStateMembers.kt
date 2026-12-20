@@ -119,13 +119,21 @@ internal object UnheldStateMembers {
      * properties there, a type argument of an ignored type there).
      */
     fun problems(label: String, state: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
-        val model = models.of(state, StateJson.mapper, StateJson.mapper)
+        return unheldOf(label, models.of(state, StateJson.mapper, StateJson.mapper), partly = true, warn)
+    }
+
+    /**
+     * The members of each object [model] holds that a value of its class can be assigned after construction and that the
+     * JSON of [label] does not hold: a state's, and an event's ([UnheldEventMembers]). With [partly], those it leaves out
+     * for some values only as well.
+     */
+    fun unheldOf(label: String, model: WrittenModel, partly: Boolean, warn: (String) -> Unit): List<Found> {
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
         val found = model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner) { probed += owner.type } }
+            .flatMap { owner -> unheld(writing, reading, owner, partly) { probed += owner.type } }
         probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
         return found
             .map { (member, why) ->
@@ -156,6 +164,7 @@ internal object UnheldStateMembers {
         writing: SerializationContext,
         reading: DeserializationContext,
         owner: Node.Object,
+        partly: Boolean,
         onProbed: () -> Unit,
     ): List<Pair<Assignable, Why>> {
         val type = owner.type
@@ -177,7 +186,8 @@ internal object UnheldStateMembers {
         val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
         val marked = ignoreMarked(reading, reads, writes)
         val accessMarked = accessMarked(reading, reads, writes)
-        val heldProperties = owner.properties.filter { it.written && it.read != null }
+        // None where a value left out for some values only is not asked for: then nothing is held in part.
+        val heldProperties = if (partly) owner.properties.filter { it.written && it.read != null } else emptyList()
         return members.mapNotNull { member ->
             val definitionNames = definitionNamesOf(member, writes, reads)
             val names = internalNamesOf(member, members, definitionNames)

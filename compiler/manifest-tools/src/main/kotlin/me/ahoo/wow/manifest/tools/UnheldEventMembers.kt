@@ -28,6 +28,8 @@ import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.javaSetter
+import me.ahoo.wow.manifest.tools.UnheldStateMembers.Found
+import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /**
@@ -43,44 +45,53 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * member itself is explicitly ignored (`@JsonIgnore` on its field or accessors, in a bundle or mix-in as well; its name
  * in the class's `@JsonIgnoreProperties`; or a `@JvmField @Transient` field), and, as the state's check refuses one
  * ([UnheldStateMembers]), when Wow's JSON writes it and never reads it back: marked `@JsonProperty(access = READ_ONLY)`,
- * or an `@JsonAnyGetter`'s map beside no `@JsonAnySetter` (#9839). Computed getters, `by lazy` properties and
- * non-constructor body `val`s are derived and accepted; a member read and not written is [UnwrittenReads]'.
+ * or an `@JsonAnyGetter`'s map beside no `@JsonAnySetter` (#9839).
+ *
+ * A member assigned after construction is held to the state's check as well (#10001), by a round trip of an instance
+ * where the build can make one and with that check's exemptions: one Jackson does not see, one its class's
+ * `@JsonIncludeProperties` leaves out and one of an `@JsonIgnoreType` type are lost on a replay as those are. Computed
+ * getters, `by lazy` properties and non-constructor body `val`s are derived and accepted; a member read and not written
+ * is [UnwrittenReads]'.
  */
 internal object UnheldEventMembers {
-    /** Why a member is not held: what Wow's JSON does with it. */
-    enum class Why(val text: String) {
-        IGNORED("ignored explicitly: by its own @JsonIgnore or access marks, or the class's @JsonIgnoreProperties"),
-        TRANSIENT("a @JvmField @Transient field, which Jackson does not see"),
-        UNREAD(UnheldStateMembers.Why.UNREAD.text),
-    }
-
-    /** A member [name] of [type] in the event [label] that the log does not hold, and [why]. */
-    data class Found(val label: String, val type: Class<*>, val name: String, val why: Why) {
-        override fun toString(): String = "${type.name}#$name (${why.text})"
-    }
-
-    /** The members of the events of [fragment], of the classes [types] holds by schema key, that the log does not hold. */
-    fun problems(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels): List<Found> = buildList {
-        fragment.contexts.forEach { context ->
-            context.aggregates.forEach { aggregate ->
-                aggregate.events.forEach { event ->
-                    val type = types[Manifest.schemaKey(event.schema)] ?: return@forEach
-                    val label = "${context.name}.${aggregate.name} event ${event.name} (${type.name})"
-                    addAll(problems(label, type, models))
+    /**
+     * The members of the events of [fragment], of the classes [types] holds by schema key, that the log does not hold;
+     * each class a probe could not round-trip told to [warn] once ([UnprobedClasses]).
+     */
+    fun problems(
+        fragment: Manifest,
+        types: Map<String, Class<*>>,
+        models: WrittenModels,
+        warn: (String) -> Unit = {},
+    ): List<Found> {
+        val told = HashSet<String>()
+        return buildList {
+            fragment.contexts.forEach { context ->
+                context.aggregates.forEach { aggregate ->
+                    aggregate.events.forEach { event ->
+                        val type = types[Manifest.schemaKey(event.schema)] ?: return@forEach
+                        val label = "${context.name}.${aggregate.name} event ${event.name} (${type.name})"
+                        addAll(problems(label, type, models) { if (told.add(it)) warn(it) })
+                    }
                 }
             }
         }
-    }.distinctBy { listOf(it.label, it.type, it.name) }
+    }
 
-    /** The members of [event], labelled [label], and of each object its JSON holds, that the log does not hold. */
-    fun problems(label: String, event: Class<*>, models: WrittenModels): List<Found> {
+    /**
+     * The members of [event], labelled [label], and of each object its JSON holds, that the log does not hold: those
+     * given at construction or assigned after it that their own marks say it does not, then those assigned after
+     * construction a state's snapshot would not hold (#10001).
+     */
+    fun problems(label: String, event: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
         val model = models.of(event, StateJson.mapper, StateJson.mapper)
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
             .flatMap { owner -> unheld(writing, reading, owner) }
             .map { (type, name, why) -> Found(label, type, name, why) }
-            .distinct()
+            .plus(UnheldStateMembers.unheldOf(label, model, partly = false, warn))
+            .distinctBy { it.type to it.name }
     }
 
     /** The failure of [problems]: each event's members, the cause and the ways out. */
@@ -91,7 +102,8 @@ internal object UnheldEventMembers {
             } + ". The committing node evolves from the decided event object, while every replay reads the event " +
             "back from the log, where such a member is not, so the same command can decide one way on the committing " +
             "node and another after a replay. Have Wow's JSON write it and read it back (remove what ignores it or " +
-            "marks it read-only), or derive it as a computed getter."
+            "marks it read-only), or derive it from what is written: a computed getter, a by lazy val, or a val its " +
+            "class computes from its constructor's arguments."
 
     private fun unheld(
         writing: SerializationContext,

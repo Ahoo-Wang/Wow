@@ -108,7 +108,7 @@ class S4ViewState(override val id: String, val hidden: String) : S4StateView
 @JsonIncludeProperties("sku")
 class S4IncludeOnlyEvent(
     val sku: String,
-    @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) var pin: String = ""
+    @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = ""
 )
 
 @JsonIncludeProperties("sku")

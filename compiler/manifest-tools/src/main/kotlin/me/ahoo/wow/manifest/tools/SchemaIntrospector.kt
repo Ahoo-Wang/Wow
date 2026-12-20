@@ -375,8 +375,8 @@ internal class SchemaIntrospector(
         val unheld = UnheldStateMembers.problems(fragment, types, models, warn)
         check(unheld.isEmpty()) { UnheldStateMembers.problem(unheld) }
         // An event's member given at construction or assigned after it that Wow's JSON does not write and read back
-        // (#9188, #9839).
-        val unheldEvents = UnheldEventMembers.problems(fragment, types, models)
+        // (#9188, #9839, #10001).
+        val unheldEvents = UnheldEventMembers.problems(fragment, types, models, warn)
         check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
