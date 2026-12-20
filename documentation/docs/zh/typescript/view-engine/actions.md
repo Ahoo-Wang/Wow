@@ -299,12 +299,12 @@ export const dealActions = (
 
 `confirm` 的措辞可以包含 `{count}`、`{value}` 和 `{record}`：单条时是记录名（定义给了行名 `record.rowName` 时），否则是记录键。表单字段是 `text`、`number` 或 `boolean`，或者选项；除非写 `required: false`，否则都是必填。字段的 `check(value)` 在发送之前，把服务会拒绝的值（例如负的次数）连同理由标在字段下面；照服务自己的规则写。
 
-条数和记录键说不清要做什么时，就用记录里的内容点名。`confirm` 写成函数时会收到输入，以及问句所数的 `rows`：按下的那条记录，或者选择里能接受命令的那些。要说的内容放进 `values`，措辞里写着对应 `{name}` 的地方就会说出来：
+条数和记录键说不清要做什么时，就用记录里的内容点名。`confirm` 写成函数时会收到输入，以及问句所数的 `rows`：按下的那条记录，或者选择里能接受命令的那些（一条都不能时是全部）。要说的内容放进 `values`，措辞里写着对应 `{name}` 的地方就会说出来：
 
 ```ts
 import { text, type ActionConfirm, type ActionInput, type RecordRow } from '@ahoo-wang/wow-view-engine';
 
-// orders.refundTitle: '退款 {customers} 的 {count} 个订单？'
+// orders.refundTitle: '为 {customers} 的 {count} 个订单退款？'
 export const refundConfirm = (_input: ActionInput, rows: readonly RecordRow[] = []): ActionConfirm => ({
   title: text('orders.refundTitle'),
   tone: 'danger',
@@ -314,7 +314,7 @@ export const refundConfirm = (_input: ActionInput, rows: readonly RecordRow[] = 
 });
 ```
 
-问句读取的每个字段都要声明在 `record.rowFields` 里，这样无论视图显示哪些列都取得到。助手的批准提示说的是同一句问话。
+问句读取的每个字段都要声明在 `record.rowFields` 里，这样无论视图显示哪些列都取得到。开发构建会报告漏掉的字段。助手的批准提示说的是同一句问话，复数形式按工具的语言取。
 
 **命令在对话框打开时的那些记录上执行。** 对话框开着时视图可能重新读取；`run` 收到的仍是读者看到的那条记录，所以它发送的版本就是读者确认的那个，记录已经变了时由服务拒绝。最新读到的记录不再能执行该操作时，不发送。
 

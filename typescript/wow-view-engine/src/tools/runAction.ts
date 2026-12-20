@@ -29,7 +29,6 @@ import {
 import type { WorkbenchActionPlace } from './types.js';
 import {
   buildActionPlan,
-  collectLoadedRows,
   type ResolvedActionPlan,
   type RunActionDeps,
 } from './actionPlan.js';
@@ -45,6 +44,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { collectLoadedRows } from './actionInput.js';
 import {
   buildActionUnavailableConfirmationPrompt,
   buildViewActionConfirmationPrompt,
@@ -306,9 +306,7 @@ function snapshotKey(ctx: ToolCallContext, plan: ResolvedActionPlan): string {
 }
 
 /** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
-export function createViewRunActionTool(
-  deps: RunActionDeps & { readonly locale?: ToolLocale },
-): WowTool {
+export function createViewRunActionTool(deps: RunActionDeps): WowTool {
   const now = deps.now ?? Date.now;
   const locale: ToolLocale = deps.locale ?? 'en';
   const snapshots = new ConfirmationSnapshotStore<PendingActionSnapshot>({

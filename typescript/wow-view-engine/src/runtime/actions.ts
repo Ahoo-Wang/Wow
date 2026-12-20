@@ -138,7 +138,8 @@ export interface ActionConfirm {
   /**
    * Words of the question's own, by name: what the records it was asked over
    * say, which no key can (`{where}` in 'Skip {count} entries of {where}?').
-   * Each is words or a key, said first. Where the engine has a `{count}`,
+   * Each is words or a key, said first; what is neither text nor a number is
+   * left out, its `{name}` staying as written. Where the engine has a `{count}`,
    * `{value}` or `{record}` of its own, that one is said.
    */
   values?: Readonly<Record<string, string>>;
@@ -192,7 +193,8 @@ export interface RecordAction {
    * one record) and the question's own `values`.
    *
    * `rows` are the records the question counts, as they were pressed: over a
-   * selection the ones that take the action, or all of them while none does.
+   * selection the ones that take the action, or all of them while none does;
+   * a record the view does not hold is counted and not among them.
    * The engine always hands them; they are optional for a caller of the
    * host's own that has none.
    */
@@ -437,6 +439,26 @@ export function invalidInput(
 }
 
 /**
+ * A question whose `values` are words, whatever the host's code put there —
+ * a column read as text that holds `null` — so every place that says it says
+ * the same, and none is taken down by it.
+ */
+function worded(asked: ActionConfirm): ActionConfirm {
+  if (asked.values === undefined) return asked;
+  const values: Record<string, string> = {};
+  for (const [name, value] of Object.entries(
+    (asked.values ?? {}) as Readonly<Record<string, unknown>>,
+  ))
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'bigint'
+    )
+      values[name] = String(value);
+  return { ...asked, values };
+}
+
+/**
  * The question an action asks with this input over these records, or `null`.
  * A question the host computes and that throws is the host's bug: the action
  * is asked by its name rather than sent unasked or taking the surface down.
@@ -448,7 +470,7 @@ export function confirmOf(
 ): ActionConfirm | null {
   const confirm = action.confirm;
   if (!confirm) return null;
-  if (typeof confirm !== 'function') return confirm;
+  if (typeof confirm !== 'function') return worded(confirm);
   try {
     const asked: unknown = confirm(input, rows);
     if (
@@ -456,7 +478,7 @@ export function confirmOf(
       asked !== null &&
       typeof (asked as ActionConfirm).title === 'string'
     )
-      return asked as ActionConfirm;
+      return worded(asked as ActionConfirm);
   } catch {
     // Asked by name, below.
   }

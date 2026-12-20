@@ -135,9 +135,11 @@ function parked(row: RecordRow): true | string {
  * Where the entries a question is asked over are parked: service, context
  * and subscription, which an aggregate's id alone does not tell. One entry's
  * place, or each place of a selection with how many of it are parked there,
- * the most first — all of them, since a skip cannot be undone.
+ * the most first — all of them, since a skip cannot be undone. What the rows
+ * in hand do not tell is a `?`.
  */
 function parkedIn(rows: readonly RecordRow[] = []): string {
+  if (rows.length === 0) return "?";
   const places = new Map<string, number>();
   for (const row of rows) {
     const state = (row.data.state ?? {}) as Record<string, unknown>;

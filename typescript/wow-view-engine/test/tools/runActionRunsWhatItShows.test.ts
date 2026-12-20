@@ -39,6 +39,7 @@ import {
 } from '../../src/tools/index.js';
 import type { WorkbenchActionProvider } from '../../src/tools/types.js';
 import { createViewRunActionTool } from '../../src/tools/runAction.js';
+import type { ToolLocale } from '../../src/tools/titles.js';
 import { waitForRuntimeQuery } from '../../src/tools/wait.js';
 import { ordersDefinition } from '../fixtures.js';
 
@@ -91,6 +92,7 @@ async function setup(
   allowDanger = false,
   source: ViewSource = memorySource(ROWS),
   textWords?: Readonly<Record<string, string>>,
+  locale: ToolLocale = 'en',
 ) {
   const engine = new ViewEngine({
     resources: [{ definition: laneDefinition(), source }],
@@ -116,6 +118,7 @@ async function setup(
     policy: { enabled: true, allowedActions: [...allowed], allowDanger },
     now: () => clock,
     ...(textWords ? { textWords } : {}),
+    locale,
   });
   const ctx = (extra: Partial<ToolCallContext> = {}): ToolCallContext => ({
     signal: new AbortController().signal,
@@ -518,6 +521,39 @@ describe('view_run_action shows everything the run depends on', () => {
         await t.ask({ actionId: 'grade', rowKeys: ['o1'], choice: 'A' }),
       ),
     ).toContain('Grade o1 as Excellent?');
+  });
+
+  it('takes the plural form of its language, a key inside words said as it is, and a form’s initial', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'ship',
+          label: 'Ship',
+          on: ['row'],
+          form: { mode: { label: 'Mode', initial: 'hard' } },
+          confirm: ({ mode }) => ({
+            title: text('shipTitle'),
+            body: `${text('note')} {mode}`,
+            values: { mode: String(mode) },
+          }),
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['ship'],
+      undefined,
+      false,
+      memorySource(ROWS),
+      {
+        shipTitle: '发货 {count} 单？',
+        'shipTitle-one': 'one',
+        note: 'Note {mode}:',
+      },
+      'zh-CN',
+    );
+    // As the dialog does: only the words around a key are filled.
+    expect(
+      promptText(await t.ask({ actionId: 'ship', rowKeys: ['o1'] })),
+    ).toContain('发货 1 单？ Note {mode}: hard');
   });
 
   it('draws the prompt in the tone of the question the action asks', async () => {

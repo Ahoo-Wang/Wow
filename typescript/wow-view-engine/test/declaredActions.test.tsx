@@ -1143,6 +1143,27 @@ describe('a question that says what it is asked over', () => {
     expect(described(dialog)).toContain('Statuses: o-1 PENDING.');
   });
 
+  it('leaves out a value that is no word, rather than taking the surface down', async () => {
+    await open(
+      actions([
+        {
+          ...release(vi.fn(() => Promise.resolve())),
+          confirm: () => ({
+            title: 'Release {a} {b} {c}?',
+            values: { a: null, b: 7, c: { d: 1 } } as unknown as Record<
+              string,
+              string
+            >,
+          }),
+        },
+      ]),
+    );
+    await userEvent.click(
+      within(rowOf('o-1')).getByRole('button', { name: 'Ship' }),
+    );
+    await screen.findByRole('dialog', { name: 'Release {a} 7 {c}?' });
+  });
+
   it('decides by the record whether a press asks, the menu and the press alike', async () => {
     const run = vi.fn(() => Promise.resolve());
     await open(
@@ -1176,6 +1197,68 @@ describe('a question that says what it is asked over', () => {
     await press('o-2');
     await screen.findByRole('alertdialog', { name: 'Cancel 1 order?' });
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the records a waiting question is asked over', () => {
+  const order = (key: string, status: string): RecordRow => ({
+    key,
+    data: { id: key, status },
+  });
+  /** Says each record it is handed, and the engine's own count and record. */
+  const declared = actions([
+    {
+      ...ship(),
+      confirm: (_input, rows = []) => ({
+        title: '{count}',
+        action: 'Ship {count} {record}',
+        values: {
+          over: rows.map(row => `${row.key} ${statusOf(row.data)}`).join(','),
+          // The engine's own are the ones said.
+          count: '99',
+          record: 'R',
+        },
+      }),
+    },
+  ]);
+  const tableOf = (
+    rows: readonly RecordRow[],
+    selection: readonly string[],
+  ): RecordActionTable => ({
+    rows,
+    selection,
+    selectedRows: rows.filter(row => selection.includes(String(row.key))),
+    select: () => {},
+    refresh: () => {},
+  });
+
+  it('stay the ones pressed while the view reads them again, and are the able ones once only those are picked', async () => {
+    const first = [order('a', 'NEW'), order('b', 'NEW'), order('c', 'SHIPPED')];
+    const all = ['a', 'b', 'c'];
+    const { result, rerender } = renderHook(
+      ({ table }: { table: RecordActionTable }) =>
+        useRecordActions({ actions: declared, table }),
+      { initialProps: { table: tableOf(first, all) } },
+    );
+    const over = () => result.current.pending?.confirm?.values?.over;
+    act(() => result.current.start('ship', 'bulk'));
+    expect(over()).toBe('a NEW,b NEW');
+    // `a` read again in another state, `b` gone from the page.
+    rerender({ table: tableOf([order('a', 'PAID')], all) });
+    expect(over()).toBe('a NEW,b NEW');
+    // `a` takes it no longer: neither sent, counted nor named.
+    rerender({ table: tableOf([order('a', 'SHIPPED')], all) });
+    expect(over()).toBe('b NEW');
+    act(() => result.current.onlyAble());
+    expect(result.current.pending?.keys).toEqual(['b']);
+    expect(over()).toBe('b NEW');
+
+    act(() => result.current.confirm());
+    await waitFor(() => expect(result.current.outcome).not.toBeNull());
+    expect(result.current.outcome?.values).toMatchObject({
+      count: '1',
+      record: 'b',
+    });
   });
 });
 

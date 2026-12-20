@@ -24,10 +24,12 @@ import { rowNameOf } from '../record/path.js';
 import {
   choiceOf,
   confirmOf,
+  initialInput,
   type ActionInput,
   type RecordAction,
 } from '../runtime/actions.js';
-import type { WorkbenchActionPlace } from './types.js';
+import type { ToolLocale } from './titles.js';
+import type { RecordSurfaceBinding, WorkbenchActionPlace } from './types.js';
 import { formatBoundedList, formatUnknownArg, resolveText } from './text.js';
 
 /** The record keys an argument names, or `undefined` when it is no list. */
@@ -269,6 +271,33 @@ export function hostPressInput(
   );
 }
 
+/** The records the surface holds now, by key: the page, its lanes, the detail. */
+export function collectLoadedRows(
+  binding: RecordSurfaceBinding,
+): Map<RecordKey, RecordRow> {
+  const map = new Map<RecordKey, RecordRow>();
+  const data = binding.runtime.getSnapshot().result?.data;
+  if (data?.kind === 'record') {
+    for (const row of data.view.rows) map.set(row.key, row);
+    for (const lane of data.view.lanes ?? []) {
+      for (const row of lane.rows) {
+        if (!map.has(row.key)) map.set(row.key, row);
+      }
+    }
+  }
+  if (
+    binding.detail?.openKey != null &&
+    binding.detail.record &&
+    !map.has(binding.detail.openKey)
+  ) {
+    map.set(binding.detail.openKey, {
+      key: binding.detail.openKey,
+      data: binding.detail.record,
+    });
+  }
+  return map;
+}
+
 /**
  * Why `keys` name no records an action may run on, or `null`: each must be
  * a record loaded on screen (a row, a card, the open detail), as the screen
@@ -299,25 +328,36 @@ export function rowKeysProblem(
 /** `{field}` and friends, as the surface's own words carry them. */
 const PLACEHOLDER = /\{(\w+)\}/g;
 
+/** The words a question is said in: the keys' own, and their language. */
+export interface AskedWords {
+  readonly resolver: TextResolver;
+  readonly locale: ToolLocale;
+}
+
 /**
  * A question's words as its dialog says them: a key in the words in force,
- * its `-one` form for one record where they have one, and each `{name}` said
- * from `values`; one they do not hold stays as written.
+ * in the plural form the language takes for `count` where they have one
+ * (`<key>-one`), and each `{name}` said from `values`; one they do not hold
+ * stays as written.
  */
 function sayAsked(
   words: string,
   count: number,
   values: Readonly<Record<string, string>>,
-  resolver: TextResolver,
+  { resolver, locale }: AskedWords,
 ): string {
   const key = textKeyOf(words);
-  const one = key !== null && count === 1 ? resolver(`${key}-one`) : undefined;
-  return (one ?? say(words, resolver)).replace(
-    PLACEHOLDER,
-    (whole, name: string) =>
-      Object.prototype.hasOwnProperty.call(values, name)
-        ? say(String(values[name]), resolver)
-        : whole,
+  const form = new Intl.PluralRules(locale).select(count);
+  const template =
+    key === null
+      ? words
+      : ((form === 'other' ? undefined : resolver(`${key}-${form}`)) ??
+        say(words, resolver));
+  return say(
+    template.replace(PLACEHOLDER, (whole, name: string) =>
+      Object.prototype.hasOwnProperty.call(values, name) ? values[name] : whole,
+    ),
+    resolver,
   );
 }
 
@@ -332,26 +372,31 @@ export function askedBy(
   { input, chosen, lane }: PressInput,
   rows: readonly RecordRow[],
   rowName: string | undefined,
-  resolver: TextResolver,
+  words: AskedWords,
 ): {
   question?: { title: string; body?: string; tone?: 'default' | 'danger' };
 } {
   const value = chosen?.label ?? lane?.label;
-  const asked = confirmOf(action, input, rows);
+  const asked = confirmOf(
+    action,
+    // A form's question is asked over what the form opens with.
+    { ...initialInput(action), ...input },
+    rows,
+  );
   if (!asked) return {};
   const count = rows.length;
   const values = {
     ...asked.values,
-    count: String(count),
+    count: new Intl.NumberFormat(words.locale).format(count),
     ...(count === 1 ? { record: rowNameOf(rows[0], rowName) } : {}),
     ...(value === undefined ? {} : { value }),
   };
   return {
     question: {
-      title: sayAsked(asked.title, count, values, resolver),
+      title: sayAsked(asked.title, count, values, words),
       ...(asked.body === undefined
         ? {}
-        : { body: sayAsked(asked.body, count, values, resolver) }),
+        : { body: sayAsked(asked.body, count, values, words) }),
       ...(asked.tone === undefined ? {} : { tone: asked.tone }),
     },
   };

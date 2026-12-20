@@ -103,13 +103,14 @@ export async function decided<T>(
 
 /**
  * What the rows a question is asked over say, for its words: one row's own
- * lines, or each row's under its id.
+ * lines, or each row's under its id; `?` over no row in hand.
  */
 export function saidBy(
   rows: readonly RecordRow[] = [],
   linesOf: (row: RecordRow) => readonly string[],
   separator: string,
 ): string {
+  if (rows.length === 0) return "?";
   return rows
     .map((row) => {
       const lines = linesOf(row).join(separator);

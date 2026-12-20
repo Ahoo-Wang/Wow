@@ -34,6 +34,7 @@ import type {
 } from './types.js';
 import {
   askedBy,
+  collectLoadedRows,
   hostPressInput,
   pressInput,
   parsePlace,
@@ -49,6 +50,7 @@ import {
   resolveText,
 } from './text.js';
 import { closedKanbanRefusal } from './inspectRecord.js';
+import type { ToolLocale } from './titles.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_MAX_BULK_COUNT = 20;
@@ -58,6 +60,8 @@ export interface RunActionDeps {
   readonly policy: ViewActionPolicy;
   readonly textWords?: TextWords;
   readonly now?: () => number;
+  /** The language the tools speak, whose plural forms a question takes. */
+  readonly locale?: ToolLocale;
 }
 
 export interface ResolvedActionPlan {
@@ -108,33 +112,6 @@ function isActionWhitelisted(
     policy.allowedActions.includes(`${definitionId}:${actionId}`) ||
     policy.allowedActions.includes(actionId)
   );
-}
-
-/** The records the surface holds now, by key: the page, its lanes, the detail. */
-export function collectLoadedRows(
-  binding: RecordSurfaceBinding,
-): Map<RecordKey, RecordRow> {
-  const map = new Map<RecordKey, RecordRow>();
-  const data = binding.runtime.getSnapshot().result?.data;
-  if (data?.kind === 'record') {
-    for (const row of data.view.rows) map.set(row.key, row);
-    for (const lane of data.view.lanes ?? []) {
-      for (const row of lane.rows) {
-        if (!map.has(row.key)) map.set(row.key, row);
-      }
-    }
-  }
-  if (
-    binding.detail?.openKey != null &&
-    binding.detail.record &&
-    !map.has(binding.detail.openKey)
-  ) {
-    map.set(binding.detail.openKey, {
-      key: binding.detail.openKey,
-      data: binding.detail.record,
-    });
-  }
-  return map;
 }
 
 function findProviderDescriptor(
@@ -337,7 +314,10 @@ function evaluateDeclaredActionPlan(params: {
       ...(moveToLane !== undefined ? { moveToLane } : {}),
       ...(chosen !== undefined ? { choice: chosen } : {}),
       ...(lane !== undefined ? { lane } : {}),
-      ...askedBy(declaredAction, pressed, askedRows, rowName, resolver),
+      ...askedBy(declaredAction, pressed, askedRows, rowName, {
+        resolver,
+        locale: deps.locale ?? 'en',
+      }),
       input,
       declaredAction,
       rowByKey,
