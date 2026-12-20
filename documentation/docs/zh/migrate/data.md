@@ -92,7 +92,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 
 - **服务的类。** 一个 init 容器把服务的 `lib` 从其节点所运行的镜像复制到工具读取的卷里（`"classpath": ["/service/lib"]`）。配置不写 `manifests`：工具从这个 `lib` 中各模块的片段读取每个服务的 Manifest，与节点启动时相同。
 - **配置和密钥。** 配置文件和映射文件来自 ConfigMap，密码来自 Secret，由 `env:NAME` 读取。
-- **检查点。** 它们保存在目标里（`"checkpoint": "target:<name>"`），所以在另一个节点上重启的 Pod 会从上一个停下的地方继续。每类运行同时只有一个写它们；第二个会等前一个的租约，或者失败并给出前一个（[检查点](../reference/migrate-data#checkpoints)）。
+- **检查点。** 它们保存在目标里（`"checkpoint": "target:<name>"`），所以在另一个节点上重启的 Pod 会从上一个停下的地方继续。每类运行同时只有一个写它们；第二个会等前一个的租约，或者失败并给出前一个（[检查点](../reference/migrate-data#checkpoints)）。它们记录所针对的 9.x 源和 V10 目标，针对其他存储的运行会被拒绝，而不是从那些存储缺少的进度继续（[检查点所针对的存储](../reference/migrate-data#the-stores-they-were-made-against)）。本版本带来两个变化：新的运行（检查点保存在文件中时也是如此）会在 `wow_migrate_checkpoint` 中记录目标的标识，所以在 `target.ddl` 为 `validate` 时先创建 `wow_migrate_checkpoint` 和 `wow_migrate_imported_key`（及其索引），为 `none` 时先创建 `wow_migrate_checkpoint`（较早版本写下的检查点在它们存在之前会带警告地继续）；本版本写下的检查点会被较早版本拒绝，所以请用开始记录它们的版本完成迁移。
 - **网络。** NetworkPolicy 不放行任何入站流量，只允许 Pod 访问 DNS 和它的存储：9.x 的 MongoDB 和 V10 目标。
 
 Job 以工具的退出码结束。检查失败、用法错误和发现差异会让它立即失败，因为再运行一次也不会改变什么。因节点或内存上限而丢失的 Pod、JVM 因 `OutOfMemoryError` 结束的运行（退出码 `3`），以及因某个存储或网络不可用或超时而结束的运行（`5`），都会重新运行，并从检查点继续。

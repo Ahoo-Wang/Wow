@@ -105,6 +105,9 @@ internal interface ImportedKeys {
 
     /** Keeps the recorded keys of [name] for which [keep] is true, and every key of other names. */
     suspend fun retain(name: String, keep: suspend (ImportedKey) -> Boolean)
+
+    /** Forgets every recorded key: they were confirmed in another target than this run's (#9850). */
+    suspend fun clear()
 }
 
 /** In memory: a dry run's, which records nothing it would keep, and the tests'. */
@@ -127,6 +130,10 @@ internal class InMemoryImportedKeys : ImportedKeys {
             keys.clear()
             keys += kept
         }
+    }
+
+    override suspend fun clear() {
+        synchronized(keys) { keys.clear() }
     }
 }
 
@@ -207,6 +214,17 @@ internal class FileImportedKeys(
             }
             blocking {
                 replacement.writer.write(kept.toString())
+                replacement.commit()
+            }
+        }
+    }
+
+    /** Replaces the record, when there is one, with its format mark alone, as [retain] replaces it. */
+    override suspend fun clear() {
+        blockingUse({ if (Files.exists(path)) files.replacing(path) else null }) { replacement ->
+            replacement ?: return@blockingUse
+            blocking {
+                replacement.writer.write(MARK)
                 replacement.commit()
             }
         }

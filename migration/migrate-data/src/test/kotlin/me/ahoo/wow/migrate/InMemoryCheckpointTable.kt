@@ -27,6 +27,28 @@ internal class InMemoryCheckpointTable : CheckpointTable {
     /** Runs before each [load], as another run might write between two steps of one. */
     var beforeLoad: () -> Unit = {}
 
+    /** The target's identity, recorded by the first [identity]; null until then, as a new target's. */
+    var recordedIdentity: String? = null
+
+    /** How many times [identity] recorded one. */
+    var identitiesRecorded: Int = 0
+
+    @Synchronized
+    override fun removeAllKeys(name: String, admit: (Map<String, Long>) -> Unit) {
+        admit(checkpoints[name]?.fences.orEmpty())
+        keys.removeAll { it.first == name }
+    }
+
+    /** Refuses [identity] with it, as a target refuses a checkpoint table it may not create (ddl validate, none). */
+    var identityRefusal: String? = null
+
+    @Synchronized
+    override fun identity(): String = identityRefusal?.let { throw MigrationException(it) }
+        ?: recordedIdentity ?: java.util.UUID.randomUUID().toString().also {
+        recordedIdentity = it
+        identitiesRecorded++
+    }
+
     override fun load(name: String): StoredCheckpoints? {
         beforeLoad()
         return synchronized(this) { checkpoints[name] }

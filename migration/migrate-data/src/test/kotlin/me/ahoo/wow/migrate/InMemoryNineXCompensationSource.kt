@@ -18,6 +18,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** The 9.x compensation service's executions in memory, read as the MongoDB source reads them: unresolved, by id. */
 internal class InMemoryNineXCompensationSource(executions: Collection<NineXExecutionFailed> = emptyList()) :
     NineXCompensationSource {
+    /** The executions' collection's UUID: another stands for another compensation database. */
+    var uuid: String = "uuid-execution_failed_snapshot"
+
+    override fun identity(): Map<String, String?> = mapOf(MongoNineXCompensationSource.COLLECTION to uuid)
+
     private val executions = CopyOnWriteArrayList(executions)
 
     fun add(execution: NineXExecutionFailed) {

@@ -37,7 +37,8 @@ class ComparisonFingerprintTest {
         sample: Int = 100,
         zone: ZoneId = ZoneId.of("UTC"),
         tool: Path? = directory.resolve("tool"),
-    ) = ComparisonFingerprint.of(config, sample, zone, tool)
+        stores: StoreIdentities = StoreIdentities(mapOf("order_event_stream" to "source"), "target"),
+    ) = ComparisonFingerprint.of(config, sample, stores, zone, tool)
 
     private fun write(path: Path, text: String) {
         Files.createDirectories(path.parent)
@@ -69,6 +70,13 @@ class ComparisonFingerprintTest {
         fingerprint(sample = 10).assert().isNotEqualTo(first)
         fingerprint(zone = ZoneId.of("Asia/Shanghai")).assert().isNotEqualTo(first)
         fingerprint(tool = null).assert().isNotEqualTo(first)
+        // #9850: a result recorded against one pair of stores never stands for another.
+        fingerprint(
+            stores = StoreIdentities(mapOf("order_event_stream" to "another source"), "target")
+        ).assert().isNotEqualTo(first)
+        fingerprint(
+            stores = StoreIdentities(mapOf("order_event_stream" to "source"), "another target")
+        ).assert().isNotEqualTo(first)
         write(directory.resolve("lib/classes/State.class"), "state, changed")
         val model = fingerprint()
         model.assert().isNotEqualTo(first)
@@ -81,7 +89,8 @@ class ComparisonFingerprintTest {
     @Test
     fun `the tool's own code counts by default, its whole distribution when it runs from a jar`() {
         files(directory)
-        ComparisonFingerprint.of(config(), 100).assert().isNotEqualTo(fingerprint(tool = null))
+        ComparisonFingerprint.of(config(), 100, StoreIdentities(mapOf("order_event_stream" to "source"), "target"))
+            .assert().isNotEqualTo(fingerprint(tool = null))
         val jar = directory.resolve("tool/migrate-data.jar")
         ComparisonFingerprint.toolOf(jar).assert().isEqualTo(jar.parent)
         val classes = directory.resolve("lib/classes")

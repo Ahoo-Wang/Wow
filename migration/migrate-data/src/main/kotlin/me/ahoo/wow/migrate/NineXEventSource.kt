@@ -57,6 +57,13 @@ internal interface NineXEventSource {
     fun inventory(): List<NineXInventory>
 
     /**
+     * The store's identity as [aggregates] read it ([StoreIdentities.source]): what identifies each collection of theirs,
+     * by its name, null for one that does not exist yet; the same for the same store under any address, another for
+     * another store or a copy that did not keep what identifies it (#9850).
+     */
+    fun identity(aggregates: Collection<NineXAggregate>): Map<String, String?>
+
+    /**
      * At most [limit] ids of [aggregate]'s instances after [after] (from the first when null), in id order: by id,
      * then by tenant, each instance by its version-1 stream.
      */
