@@ -26,6 +26,8 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
 
 /** Entries of names the class has no property of, written and read back. */
 abstract class UsOpen {
@@ -133,6 +135,36 @@ class UsIgnoringHolder(@JsonIgnoreProperties("mark") val line: UsLine = UsLine()
 
 class UsIncludingHolder(@JsonIncludeProperties("sku") val line: UsLine = UsLine())
 
+/** A line whose mark its holder leaves out, beside a paired any-setter. */
+class UsOpenLine(val sku: String = "") : UsOpen() {
+    var mark: String = ""
+}
+
+class UsOpenHolder(@JsonIgnoreProperties(value = ["mark"], allowGetters = true) val line: UsOpenLine = UsOpenLine())
+
+/** A holder whose inclusions leave out nothing Jackson writes: the size is none of its properties. */
+class UsSizeHolder(@JsonIncludeProperties("sku") val held: JavaComputedSize)
+
+/** A count its class's ignorals write and do not read back, which its builder reads back by another name. */
+@JsonIgnoreProperties(value = ["count"], allowGetters = true)
+@JsonDeserialize(builder = UsBuilt.Builder::class)
+class UsBuilt(val code: UpCode) {
+    var count: Int = 0
+    val total: Int get() = count
+
+    @JsonPOJOBuilder
+    class Builder {
+        private lateinit var code: UpCode
+        private var total = 0
+
+        fun withCode(value: UpCode): Builder = apply { code = value }
+
+        fun withTotal(value: Int): Builder = apply { total = value }
+
+        fun build(): UsBuilt = UsBuilt(code).also { it.count = total }
+    }
+}
+
 /** A note given at construction that the class's own ignorals write and do not read back. */
 @JsonIgnoreProperties(value = ["note"], allowGetters = true)
 data class UsNoted(val sku: String = "", @get:JsonProperty val note: String = "")
@@ -176,6 +208,21 @@ class UnreadEventMemberSitesTest {
     }
 
     @Test
+    fun `a member Jackson makes no property of is not left out by its holder`() {
+        logOf(UsSizeHolder(JavaComputedSize("abc"))).held.size().assert().isEqualTo(3)
+
+        problemsOf(UsSizeHolder::class.java).assert().isEmpty()
+    }
+
+    @Test
+    fun `a member a builder reads back by another name is accepted`() {
+        logOf(UsBuilt(UpCode("ABC")).apply { count = 4 }).count.assert().isEqualTo(4)
+
+        problemsOf(UsBuilt::class.java).assert().isEmpty()
+        UnheldStateMembers.problems("s", UsBuilt::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
     fun `a member that may be read back, in an event the build cannot probe, is a known miss`() {
         logOf(UsUnbuiltTotal(UpCode("ABC"), 5)).total.assert().isEqualTo(0)
 
@@ -209,6 +256,9 @@ class UnreadEventMemberSitesTest {
             Row(UsBridgedTotal(5, "a"), "total", "UNREAD") { (it as UsBridgedTotal).total },
             Row(UsBridgedNote("kept", "a"), "note", "IGNORED") { (it as UsBridgedNote).note },
             Row(UsHolder(marked()), "mark", "UNREAD") { (it as UsHolder).line.mark },
+            Row(UsOpenHolder(UsOpenLine("a").apply { mark = "kept" }), "mark", "UNREAD") {
+                (it as UsOpenHolder).line.mark
+            },
             Row(UsIgnoringHolder(marked()), "mark", "IGNORED") { (it as UsIgnoringHolder).line.mark },
             Row(UsIncludingHolder(marked()), "mark", "EXCLUDED") { (it as UsIncludingHolder).line.mark },
             Row(UsNoted("a", "kept"), "note", "UNREAD") { (it as UsNoted).note },

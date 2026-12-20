@@ -15,6 +15,8 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.UnheldStateMembers.Found
+import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.DeserializationContext
@@ -30,8 +32,6 @@ import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.javaSetter
-import me.ahoo.wow.manifest.tools.UnheldStateMembers.Found
-import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /**
@@ -47,7 +47,10 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * member itself is explicitly ignored (`@JsonIgnore` on its field or accessors, in a bundle or mix-in as well; its name
  * in the class's `@JsonIgnoreProperties`; or a `@JvmField @Transient` field), and, as the state's check refuses one
  * ([UnheldStateMembers]), when Wow's JSON writes it and never reads it back: marked `@JsonProperty(access = READ_ONLY)`,
- * or an `@JsonAnyGetter`'s map beside no `@JsonAnySetter` (#9839).
+ * named in its class's `@JsonIgnoreProperties(allowGetters = true)`, or an `@JsonAnyGetter`'s map beside no
+ * `@JsonAnySetter` (#9839, #10025); and when the property holding the object leaves it out by its own
+ * `@JsonIgnoreProperties` or `@JsonIncludeProperties`. Beside a setter, a creator's parameter or an any-setter that may
+ * read any member back, a member's own marks refuse it only where a round trip of an instance shows it lost (#10024).
  *
  * A member assigned after construction is held to the state's check as well (#10001), by a round trip of an instance
  * where the build can make one and with that check's exemptions: one Jackson does not see, one its class's
@@ -58,24 +61,19 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
 internal object UnheldEventMembers {
     /**
      * The members of the events of [fragment], of the classes [types] holds by schema key, that the log does not hold;
-     * each class a probe could not round-trip told to [warn] once ([UnprobedClasses]).
+     * each class a probe could not round-trip told to [warn] for each event that holds it ([UnprobedClasses]).
      */
     fun problems(
         fragment: Manifest,
         types: Map<String, Class<*>>,
         models: WrittenModels,
         warn: (String) -> Unit = {},
-    ): List<Found> {
-        val told = HashSet<String>()
-        return buildList {
-            fragment.contexts.forEach { context ->
-                context.aggregates.forEach { aggregate ->
-                    aggregate.events.forEach { event ->
-                        val type = types[Manifest.schemaKey(event.schema)] ?: return@forEach
-                        val label = "${context.name}.${aggregate.name} event ${event.name} (${type.name})"
-                        addAll(problems(label, type, models) { if (told.add(it)) warn(it) })
-                    }
-                }
+    ): List<Found> = fragment.contexts.flatMap { context ->
+        context.aggregates.flatMap { aggregate ->
+            aggregate.events.flatMap { event ->
+                types[Manifest.schemaKey(event.schema)]?.let { type ->
+                    problems("${context.name}.${aggregate.name} event ${event.name} (${type.name})", type, models, warn)
+                }.orEmpty()
             }
         }
     }
@@ -90,7 +88,7 @@ internal object UnheldEventMembers {
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner) }
+            .flatMap { owner -> Judged(writing, reading, owner).unheld() }
             .map { (type, name, why) -> Found(label, type, name, why) }
             .plus(UnheldStateMembers.unheldOf(label, model, partly = false, warn))
             .distinctBy { it.type to it.name }
@@ -104,68 +102,92 @@ internal object UnheldEventMembers {
             } + ". The committing node evolves from the decided event object, while every replay reads the event " +
             "back from the log, where such a member is not, so the same command can decide one way on the committing " +
             "node and another after a replay. Have Wow's JSON write it and read it back (remove what ignores it or " +
-            "marks it read-only), or derive it from what is written: a computed getter, a by lazy val, or a val its " +
-            "class computes from its constructor's arguments."
+            "marks it read-only), or derive it from what is written: a computed getter, a by lazy val, or a val with no " +
+            "such mark its class computes from its constructor's arguments."
 
-    private fun unheld(
+    /** The members of [owner]'s class, as the model holds it at its position, that its JSON does not hold. */
+    private class Judged(
         writing: SerializationContext,
-        reading: DeserializationContext,
-        owner: Node.Object,
-    ): List<Triple<Class<*>, String, Why>> {
-        val type = owner.type
-        val writes = writing.introspectBeanDescription(type)
-        val reads = reading.introspectBeanDescription(type)
-        val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
-        val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
-        val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
-        val members = carriedOf(type.rawClass)
-        val bridging = isBridging(writes, reads, written, read, members)
-        val classIgnoredNames = attempt {
+        private val reading: DeserializationContext,
+        val owner: Node.Object
+    ) {
+        private val type = owner.type
+        private val writes = writing.introspectBeanDescription(type)
+        private val reads = reading.introspectBeanDescription(type)
+        private val definitions = writes.findProperties() + reads.findProperties()
+        private val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
+        private val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
+        private val members = carriedOf(type.rawClass)
+        private val classIgnoredNames = attempt {
             reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
         }.orEmpty()
-        val memberIgnoredNames = reads.ignoredPropertyNames
-        val marked = ignoreMarked(reading, reads, writes)
-        val accessMarks = accessMarksOf(reading, reads, writes)
-        val definitions = writes.findProperties() + reads.findProperties()
-        val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
-        return members.mapNotNull { member ->
+        private val marked = ignoreMarked(reading, reads, writes)
+        private val accessMarks = accessMarksOf(reading, reads, writes)
+        private val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
+
+        /** Whether a bridge or an any-setter may read any member back. */
+        private val readsAny = owner.open?.anyGetter != null && owner.anySetter != null ||
+            isBridging(writes, reads, written, read, members)
+
+        fun unheld(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
             val ownDefinitions = definitions.filter { definition ->
                 membersOf(definition).any { it.member in member.accessors }
             }
             val names = internalNamesOf(member, members, ownDefinitions)
+            whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+        }
+
+        private fun whyUnheld(member: Carried, ownDefinitions: List<BeanPropertyDefinition>, names: Set<String>): Why? {
             val isWritten = names.any { it in written }
             val isRead = names.any { it in read }
-            val unpairedAnyGetter = unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true
+            return when {
+                isWritten && isRead -> null
+                unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
+                isRead -> null
+                else -> holderWhy(ownDefinitions, names, isWritten)
+                    // Lost only where a round trip shows it, if something may read it back (#10024).
+                    ?: ownWhy(member, ownDefinitions, names, isWritten)
+                        ?.takeUnless { readsAny && !isLostGiven(type, member) }
+            }
+        }
+
+        /** Why [owner]'s holder leaves out a member (#10025): one Jackson makes no property of is not left out by it. */
+        private fun holderWhy(
+            ownDefinitions: List<BeanPropertyDefinition>,
+            names: Set<String>,
+            isWritten: Boolean
+        ): Why? {
+            if (ownDefinitions.isEmpty()) return null
             val wireNames = definitions.filter { it.internalName in names || it in ownDefinitions }
-                .mapTo(HashSet()) { it.name }.ifEmpty { names }
-            val holderWhy = UnheldStateMembers.holderUnheldWhy(owner, wireNames, isWritten)
+                .mapTo(HashSet()) { it.name }
+            return UnheldStateMembers.holderUnheldWhy(owner, wireNames, isWritten)
+        }
+
+        /** Why [member]'s own marks or its class's ignorals leave it out, written or not (#9839, #10025). */
+        private fun ownWhy(
+            member: Carried,
+            ownDefinitions: List<BeanPropertyDefinition>,
+            names: Set<String>,
+            isWritten: Boolean,
+        ): Why? {
             val explicitlyIgnored = isExplicitlyIgnored(
                 member = member,
                 ownDefinitions = ownDefinitions,
                 names = names,
                 marked = marked,
                 accessMarks = accessMarks,
-                memberIgnoredNames = memberIgnoredNames,
+                memberIgnoredNames = reads.ignoredPropertyNames,
                 classIgnoredNames = classIgnoredNames,
             )
-            val why = when {
-                isWritten && isRead -> null
-                unpairedAnyGetter -> Why.UNREAD
-                isRead -> null
-                holderWhy != null -> holderWhy
-                // Written and never read back, as its own mark or its class's ignorals say: a replay reads the event
-                // without it (#9839, #10025).
+            return when {
                 isWritten -> Why.UNREAD.takeIf {
-                    explicitlyIgnored || isReadOnlyMarked(reading, writes, reads, names, member.accessors)
+                    isReadOnlyMarked(reading, writes, reads, names, member.accessors) ||
+                        explicitlyIgnored && !isReadByBuilder(reading, reads)
                 }
                 explicitlyIgnored -> Why.IGNORED
                 member.transientField -> Why.TRANSIENT
                 else -> null
             }
-            // A bridge or an any-setter may read any member back: lost only where a round trip shows it (#10024).
-            val mayBeRead = (bridging || entriesHeld) && why != holderWhy && !unpairedAnyGetter
-            why?.takeUnless { mayBeRead && !isLostGiven(type, member) }
-                ?.let { Triple(member.declaring, member.name, it) }
         }
     }
 
@@ -290,9 +312,8 @@ internal object UnheldEventMembers {
                 val setter = (property as? KMutableProperty<*>)?.let { attempt { it.javaSetter } }
                 val accessors = listOfNotNull(field, getter, setter)
                 val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
-                val read = property.takeIf { it !is KMutableProperty<*> }?.let { given ->
-                    { target: Any -> given.apply { isAccessible = true }.getter.call(target) }
-                }
+                val read = { target: Any -> property.apply { isAccessible = true }.getter.call(target) }
+                    .takeIf { property !is KMutableProperty<*> }
                 Carried(level, property.name, accessors, jvmFieldTransient, read)
             }
     }

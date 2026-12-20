@@ -320,7 +320,7 @@ class UnheldEventMembersTest {
                 "back from the log, where such a member is not, so the same command can decide one way on the " +
                 "committing node and another after a replay. Have Wow's JSON write it and read it back (remove what " +
                 "ignores it or marks it read-only), or derive it from what is written: a computed getter, a by lazy " +
-                "val, or a val its class computes from its constructor's arguments.",
+                "val, or a val with no such mark its class computes from its constructor's arguments.",
         )
         valueOf(roundTrip(event)).assert().describedAs("$name: decoded event loses decided value")
             .isNotEqualTo(valueOf(event))

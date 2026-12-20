@@ -64,7 +64,9 @@ class ReadOnlyCreatorParameterTest {
     @MethodSource("events")
     fun `an event's member only such a parameter would read is refused`(row: Row) {
         val json = StateJson.mapper.writeValueAsString(row.of)
-        StateJson.mapper.writeValueAsString(StateJson.mapper.readValue(json, row.of.javaClass)).assert().isNotEqualTo(json)
+        StateJson.mapper.writeValueAsString(
+            StateJson.mapper.readValue(json, row.of.javaClass)
+        ).assert().isNotEqualTo(json)
 
         UnheldEventMembers.problems("e", row.of.javaClass, WrittenModels()).map { it.name to it.why.name }
             .assert().containsExactly(row.member to "UNREAD")

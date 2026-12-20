@@ -47,7 +47,7 @@ import kotlin.reflect.jvm.javaField
 import java.lang.reflect.Array as JvmArray
 
 /**
- * Verifies whether an assignable state member survives a real [StateJson.mapper] snapshot round trip (#9213).
+ * Verifies whether an assignable member of a state or an event survives a real [StateJson.mapper] snapshot round trip (#9213).
  *
  * Rather than guessing from Jackson descriptions whether a creator parameter, a setter of another name, an inherited
  * accessor pair, a Java getter/setter over an aliased field, or an `@JsonAnySetter` restores a private or renamed
@@ -60,7 +60,7 @@ import java.lang.reflect.Array as JvmArray
  * - `null` means the build could not decide (indeterminate: the caller falls back to static evidence only).
  *
  * The probe runs the domain's code inside the build: the constructors, `init` blocks, property initialisers, getters
- * and setters of each state and of the values it holds, with the probe's sample values. A state whose initialiser
+ * and setters of each state and event and of the values it holds, with the probe's sample values. One whose initialiser
  * reads a clock, a registry or a system property is run so, and a setter's side effects take place in the build.
  */
 internal object StateSnapshotProbe {
@@ -128,9 +128,9 @@ internal object StateSnapshotProbe {
 
     /**
      * Whether [changed], the snapshot of [instance] once the member [member] reads was given another value than
-     * [current], holds that value: `false` if it is [unchanged] itself; `true` if it reads back what [instance] holds; `false` if it reads back
-     * what [unchanged] does, or anything else where the instance as built has no snapshot ([unchanged] none); `null` if
-     * the assignment changed nothing or it reads back neither.
+     * [current], holds that value: `false` if it is [unchanged] itself; `true` if it reads back what [instance] holds;
+     * `false` if it reads back what [unchanged] does, or anything else where the instance as built has no snapshot
+     * ([unchanged] none); `null` if the assignment changed nothing or it reads back neither.
      */
     private fun verdictOf(
         member: (Any) -> Any?,

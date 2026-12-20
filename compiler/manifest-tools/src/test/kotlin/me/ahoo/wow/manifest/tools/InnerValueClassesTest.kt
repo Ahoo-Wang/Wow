@@ -84,7 +84,8 @@ class InnerValueClassesTest {
         assertThrows<DatabindException> { StateJson.mapper.readValue(json, type) }
 
         fragmentsOf(type).forEach { fragment ->
-            val failure = assertThrows<IllegalStateException> { SchemaIntrospector(javaClass.classLoader).complete(fragment) }
+            val failure =
+                assertThrows<IllegalStateException> { SchemaIntrospector(javaClass.classLoader).complete(fragment) }
             failure.message.assert().contains(
                 "${type.name}${row.path} (${row.inner.name}): is an inner class, which Jackson cannot build: it has no " +
                     "instance of ${row.inner.enclosingClass.name} to build it in",

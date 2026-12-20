@@ -285,6 +285,10 @@ private fun creatorParametersOf(reads: BeanDescription, names: Set<String>): Lis
     }
 }
 
+/** Whether the class of [reads] is read through a builder, which may set any member. */
+internal fun isReadByBuilder(reading: DeserializationContext, reads: BeanDescription): Boolean =
+    attempt { reading.annotationIntrospector.findPOJOBuilder(reading.config, reads.classInfo) } != null
+
 /**
  * Whether [anyGetter], the name the writer gives a class's any-getter, is that of a member [named] with the internal
  * [names] of the properties Jackson makes of it: its own name, one of those, or its getter's.

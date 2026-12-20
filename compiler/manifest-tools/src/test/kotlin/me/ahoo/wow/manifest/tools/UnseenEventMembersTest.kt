@@ -18,6 +18,11 @@ import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -132,17 +137,20 @@ class UnseenEventMembersTest {
     }
 
     @Test
-    fun `an event's class the build cannot probe is told once`() {
+    fun `a class the build cannot probe, which a state and two events hold, is told once`() {
+        val type = UeUnbuiltBridged::class.java
+        val schema = Manifest.schemaRef(type.name)
+        val aggregate = AggregateManifest(
+            name = "plan",
+            state = StateManifest(schema),
+            events = listOf(EventManifest("Noted", schema = schema), EventManifest("NotedAgain", schema = schema)),
+        )
         val warned = mutableListOf<String>()
-        val fragment = SchemaIntrospectorFixtures.eventFragment(UeUnbuiltBridged::class.java)
-        UnheldEventMembers.problems(
-            fragment,
-            mapOf(UeUnbuiltBridged::class.java.name to UeUnbuiltBridged::class.java),
-            WrittenModels(),
-            warned::add,
-        ).assert().isEmpty()
 
-        warned.single().assert().contains("could not probe ${UeUnbuiltBridged::class.java.name}", "parameter code")
+        SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels(), warned::add)
+            .complete(Manifest(contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate)))))
+
+        warned.filter { "could not probe ${type.name}" in it }.assert().hasSize(1)
     }
 
     companion object {
