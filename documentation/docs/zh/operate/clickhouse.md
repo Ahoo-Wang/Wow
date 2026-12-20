@@ -542,7 +542,7 @@ Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，
 
 **其 Sink 为分析目录供数的节点要运行查询引擎。** 只有带查询引擎的节点才知道服务的访问策略：没有它的节点，其 Sink 会让 `access` 留空，读作受策略约束，因此只由这类节点写入的表，分析目录的任何数据集都不读取。有了查询引擎，这一行就会写明 `default` 或 `policy`。
 
-`writer` 是插入该行的账号。约束 `writer_is_the_account` 拒绝声明其他账号的插入，`writer` 又是表的键的一部分，因此一行只替换同一账号先前写入的行。**只把 `wow_catalog` 的 `INSERT` 授予各 Sink 的账号。** 这项授权才是边界：表并不保证写入者，持有它的账号与分析目录所信任的每个写入者同样可信（[分析目录与控制台](./analytics-catalog-console)）。
+`writer` 是插入该行的账号。约束 `writer_is_the_account` 拒绝声明其他账号的插入，`writer` 又是表的键的一部分，因此一行只替换同一账号先前写入的行。**只把 `wow_catalog` 的 `INSERT` 授予各 Sink 的账号。** 这项授权才是边界：表并不保证写入者，持有它的账号与分析目录所信任的每个写入者同样可信。分析目录在能读取授权时，会对持有它的其他账号发出警告（[分析目录与控制台](./analytics-catalog-console)）。
 
 10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次，直到把它复制到带有该键的表中：
 

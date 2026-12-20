@@ -93,6 +93,18 @@ class AnalyticsCatalogConfigurationTest {
     }
 
     @Test
+    fun `the accounts trusted for a context should be the writers the grants are held to`() {
+        val client = mockk<Client>()
+        val nobody = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("idle" to mutableListOf()))
+        val watcher = configuration.catalogInserterWatcher(provider(client), WarehouseCatalog.NONE, nobody)
+        // Nobody is trusted: it asks the server nothing, which this client would refuse.
+        runBlocking { watcher.look() }.assert().isEmpty()
+        val trusting = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("sink" to mutableListOf("shop")))
+        runBlocking { configuration.catalogInserterWatcher(provider(client), WarehouseCatalog.NONE, trusting).look() }
+            .single().assert().contains("checks nothing")
+    }
+
+    @Test
     fun `the datasets should be published into the configured database and served with their metrics`() {
         configuration.datasetWarehouse(provider<Client>(null)).assert().isSameAs(DatasetWarehouse.NONE)
         configuration.datasetWarehouse(provider(mockk<Client>())).assert()
