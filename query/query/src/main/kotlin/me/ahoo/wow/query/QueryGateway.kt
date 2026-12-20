@@ -292,7 +292,8 @@ class DefaultQueryGateway(
         chunkSize: Int,
     ): Flow<PositionedRecord> {
         val chunks = CursorQuery(query.filter, query.projection, query.sort, chunkSize, after)
-        return stream(QueryOperation.STREAM, chunks, caller) { admitted, trail ->
+        // Observed as a list, so its audit's shape is the list's it streams.
+        return stream(QueryOperation.STREAM, chunks, caller, audited = query) { admitted, trail ->
             val reader = admitted.reader(caller, trail)
             backend.chunks(admitted, query.limit).map { PositionedRecord(reader(it.record), it.position) }
         }
@@ -438,17 +439,21 @@ class DefaultQueryGateway(
         }
     }
 
-    /** Runs one streaming query: admitted when collected, executed, and its outcome observed and audited. */
+    /**
+     * Runs one streaming query: admitted when collected, executed, and its outcome observed and audited. Its audit
+     * takes the shape of [audited], the query of the operation's query type ([QueryOperation.queryType]).
+     */
     @Suppress("TooGenericExceptionCaught") // Every failure is observed, then propagates.
     private fun <Q : RewritableFilter<Q>, T> stream(
         operation: QueryOperation<Q>,
         query: Q,
         caller: QueryCaller,
+        audited: Any = query,
         execute: (AdmittedQuery<Q>, QueryAuditTrail?) -> Flow<T>,
     ): Flow<T> = flow {
         // Its rows are emitted to the collector, so the observation times the stream without running it in its context.
         val observed = observer.started(aggregateType, operation.queryType, model)
-        val trail = trail(operation.queryType, query, caller)
+        val trail = trail(operation.queryType, audited, caller)
         try {
             val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
             trail?.admitted(admitted.query)

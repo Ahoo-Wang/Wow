@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
+import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.ElementMatchFilter
@@ -314,6 +315,24 @@ class QueryGatewayObservationTest {
             terminals.assert().containsExactly("complete")
             audits.single().queryType.assert().isEqualTo(QueryType.AGGREGATION)
             audits.single().rows.assert().isEqualTo(1)
+        }
+    }
+
+    /** #9818: a stream is observed as a list, and its audit has the shape of the list it streams. */
+    @Test
+    fun `a stream's audit has the shape of the list it streams, for a cross-tenant caller too`() {
+        runTest {
+            val audits = mutableListOf<QueryAudit>()
+            val query = ListQuery(EqualFilter(QueryField("aggregateId"), "secret-value"), limit = 10)
+            val auditing = gateway(GatewayBackend(), observer = auditObserver { audits += it })
+            auditing.stream(query, QueryCaller.IN_PROCESS, after = null, chunkSize = 2).toList().assert().isEmpty()
+            audits.single().queryType.assert().isEqualTo(QueryType.LIST)
+            audits.single().fingerprint.assert().isEqualTo(fingerprintOf(QueryType.LIST, query))
+            audits.single().toString().assert().doesNotContain("secret-value")
+
+            // A cross-tenant caller is always audited: its audit is logged as the stream ends, which then ends cleanly.
+            val across = QueryCaller(crossTenant = CrossTenant.ALL)
+            gateway(GatewayBackend()).stream(query, across, after = null, chunkSize = 2).toList().assert().isEmpty()
         }
     }
 
