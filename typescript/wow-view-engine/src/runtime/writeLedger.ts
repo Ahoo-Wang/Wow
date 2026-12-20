@@ -123,6 +123,8 @@ export class WriteLedger {
    */
   private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
+  /** Whose writes these are: another object once `forget` was called. */
+  private calls: object = {};
   /** What the UI follows of `writes`; see `ledgerFeed.ts`. */
   private readonly feed = new LedgerFeed(
     this.writes,
@@ -175,6 +177,22 @@ export class WriteLedger {
             requireSystemPanels(into.config, this.host.referenceOf, into.scope)
         : undefined,
     );
+  }
+
+  /**
+   * Forgets every outcome, held or settled, and leaves a write in flight to
+   * its caller alone: it lands in the store or not, and nothing is held of it,
+   * retried, or put in a cache for whoever calls next.
+   */
+  forget(): void {
+    this.calls = {};
+    this.writes.clear();
+    this.settled.clear();
+    this.inFlight.clear();
+    this.owners.clear();
+    this.targets.clear();
+    this.scopes.clear();
+    this.feed.changed();
   }
 
   /** Replays the original intent under its original `requestId`. */
@@ -266,6 +284,7 @@ export class WriteLedger {
       );
     this.requireNoUnknownWrite(key, retryId);
     this.inFlight.add(key);
+    const { calls } = this;
 
     try {
       if (before) await before();
@@ -279,19 +298,26 @@ export class WriteLedger {
         result = await this.send(payload, context);
       } catch (error) {
         const state = await this.toWriteState(error, requestId, payload);
+        if (this.calls !== calls) throw new ViewWriteError(state);
+        // A delete that conflicts is answered by confirming again (§7.4), so
+        // the summary the user confirms against is the one the store now
+        // holds rather than the title and revision they asked to delete.
+        if (payload.action === 'delete' && state.kind === 'conflict')
+          this.host.noteInstance(state.remote as ViewInstance);
         this.writes.set(requestId, state);
         this.feed.changed();
         if (runtime && this.mayShow(runtime, payload, requestId))
           runtime.setWrite(state);
         throw new ViewWriteError(state);
       }
+      if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
       applyWriteEffect(this.host, payload, result, runtime, target);
       this.settle(requestId, 'landed');
       return result;
     } finally {
-      this.inFlight.delete(key);
+      if (this.calls === calls) this.inFlight.delete(key);
     }
   }
 
@@ -420,11 +446,6 @@ export class WriteLedger {
             payload,
             issue: issue('view.write.conflict-unreadable', []),
           };
-        // A delete that conflicts is answered by confirming again (§7.4), so
-        // the summary the user confirms against is the one the store now
-        // holds rather than the title and revision they asked to delete.
-        if (payload.action === 'delete')
-          this.host.noteInstance(remote as ViewInstance);
         return { kind: 'conflict', remote, requestId, payload };
       }
       default:

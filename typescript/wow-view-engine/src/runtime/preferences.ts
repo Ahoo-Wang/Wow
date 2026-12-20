@@ -33,9 +33,9 @@ import type { WritePayload } from './write.js';
 
 export class PreferenceCache {
   private readonly store: ViewStore;
-  private readonly cache = new Map<string, ViewPreferences>();
+  private cache = new Map<string, ViewPreferences>();
   /** Which read of a definition's preferences may still be applied (`Generations`). */
-  private readonly generations = new Generations<string>();
+  private generations = new Generations<string>();
 
   constructor(store: ViewStore) {
     this.store = store;
@@ -52,16 +52,25 @@ export class PreferenceCache {
     definitionId: string,
     options: ReadOptions = {},
   ): Promise<ViewPreferences> {
-    return this.generations.run(definitionId, async ticket => {
+    // What a read lands in is what it was issued for: `forget` leaves both
+    // behind, so an earlier caller's answer is never a later one's.
+    const { cache, generations } = this;
+    return generations.run(definitionId, async ticket => {
       const preferences = await this.store.getPreferences(
         definitionId,
         options,
       );
-      const newer = this.cache.get(definitionId);
-      if (!this.generations.admit(ticket) && newer) return newer;
-      this.cache.set(definitionId, preferences);
+      const newer = cache.get(definitionId);
+      if (!generations.admit(ticket) && newer) return newer;
+      cache.set(definitionId, preferences);
       return preferences;
     });
+  }
+
+  /** Forgets every preference read, those still on their way included. */
+  forget(): void {
+    this.cache = new Map();
+    this.generations = new Generations();
   }
 
   /** Remembers preferences a write has just confirmed. */

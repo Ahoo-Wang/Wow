@@ -721,6 +721,23 @@ export class ViewEngine {
     this.labels.invalidate(remote, ids);
   }
 
+  /**
+   * Forgets what was read and written for the caller so far: the lists and
+   * preferences, the names of reference ids, every write not settled and its
+   * draft's outcome. A host that keeps one engine while who is asking changes
+   * — another user signs in, the reader switches space — calls it at the
+   * change, and draws its views anew (a `key` of the caller on each surface):
+   * an open view holds the rows it read until it is closed. What is on its
+   * way for the earlier caller lands in nothing.
+   */
+  forgetCaller(): void {
+    this.ledger.forget();
+    this.tabs.forget();
+    this.preferenceCache.forget();
+    this.summaries.forget();
+    this.labels.forget(new DOMException('The caller changed.', 'AbortError'));
+  }
+
   dispose(): void {
     this.runtimes.disposeAll();
     this.runner.cancelAll();

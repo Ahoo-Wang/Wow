@@ -88,9 +88,9 @@ export async function storedSummaries(
 }
 
 export class SummaryCache {
-  private readonly cache = new Map<string, ViewInstanceSummary>();
+  private cache = new Map<string, ViewInstanceSummary>();
   /** Which listing may still say what a view is (`Generations.admit`). */
-  private readonly generations = new Generations<string>();
+  private generations = new Generations<string>();
 
   /**
    * A definition's list, read through and remembered: the views it declares
@@ -106,18 +106,26 @@ export class SummaryCache {
     declared: readonly ViewInstanceSummary[],
     read: () => Promise<T>,
   ): Promise<Omit<T, 'stored'> & { items: ViewInstanceSummary[] }> {
-    return this.generations.run(`list\u0000${definitionId}`, async ticket => {
+    // What a listing lands in is what it was issued for; see `forget`.
+    const { cache, generations } = this;
+    return generations.run(`list\u0000${definitionId}`, async ticket => {
       const { stored, ...told } = await read();
       const items = [...declared, ...stored].flatMap(summary => {
-        if (this.generations.admit(ticket, summary.id)) {
-          this.cache.set(summary.id, summary);
+        if (generations.admit(ticket, summary.id)) {
+          cache.set(summary.id, summary);
           return [summary];
         }
-        const known = this.cache.get(summary.id);
+        const known = cache.get(summary.id);
         return known ? [known] : [];
       });
       return { items, ...told };
     });
+  }
+
+  /** Forgets every summary, those of a listing still on its way included. */
+  forget(): void {
+    this.cache = new Map();
+    this.generations = new Generations();
   }
 
   /** Remembers the instance a write has just confirmed, as its summary. */

@@ -306,6 +306,18 @@ export class ReferenceLabels implements ReferenceLabelReader {
     this.changed();
   }
 
+  /**
+   * Forgets every name, and calls off every request: one in flight was
+   * asked for who was asking then, and its answer is not read as current.
+   */
+  forget(reason: unknown): void {
+    const asked = new Set(
+      [...this.asked.values()].flatMap(inFlight => [...inFlight.values()]),
+    );
+    for (const each of asked) this.callOff(each, reason);
+    this.invalidate();
+  }
+
   /** Told after every change to what an id reads as. */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
