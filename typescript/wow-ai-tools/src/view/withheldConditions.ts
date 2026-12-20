@@ -14,6 +14,7 @@
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import type {
   AnalysisMetric,
+  DashboardRuntime,
   AnalysisViewConfig,
   DataViewConfig,
   DataViewDefinition,
@@ -38,7 +39,11 @@ import {
   collectDerivedMetricRefs,
   metricSourceFields,
 } from './definitionFields.js';
-import { isWithheldIn, withholdsAnywhere } from './lookupModes.js';
+import {
+  hiddenFilterReason,
+  isWithheldIn,
+  withholdsAnywhere,
+} from './lookupModes.js';
 import { isSensitiveFieldDefinition, REDACTED_VALUE } from './redact.js';
 import { isRecordObject, toolError, toToolJson } from './text.js';
 import { AggregationMetricTypes } from './wire.js';
@@ -426,6 +431,22 @@ export function whyNotCarried(
   );
 }
 
+/** Whether a filter of `board` holds a value, a default or a fixed condition its rule withholds. */
+function boardHoldsWithheld(
+  board: DashboardRuntime,
+  engine: ViewEngine,
+): boolean {
+  if (!withholdsAnywhere(engine)) return false;
+  const { draft, filters } = board.getSnapshot();
+  return board.fields.some(
+    field =>
+      (!holdsNothing(filters.values[field.name]) ||
+        !holdsNothing((field as { readonly default?: unknown }).default) ||
+        leavesIn(draft.fixed, at => at === field.name).length > 0) &&
+      hiddenFilterReason(field, board, engine) !== null,
+  );
+}
+
 /**
  * Executes an async source read and sanitizes thrown errors whenever the
  * active view or dashboard may have sent a withheld value in the query, so a
@@ -437,7 +458,7 @@ export async function withheldSafeError<T>(
   read: () => Promise<T>,
   target:
     | { readonly view: ViewRuntime<DataViewConfig> }
-    | { readonly boardOf: ViewEngine },
+    | { readonly boardOf: ViewEngine; readonly board?: DashboardRuntime },
   signal?: AbortSignal,
 ): Promise<
   { readonly ok: true; readonly value: T } | { readonly error: ToolJsonObject }
@@ -448,7 +469,9 @@ export async function withheldSafeError<T>(
     if (signal?.aborted) throw error;
     const holdsWithheld =
       'boardOf' in target
-        ? withholdsAnywhere(target.boardOf)
+        ? target.board
+          ? boardHoldsWithheld(target.board, target.boardOf)
+          : withholdsAnywhere(target.boardOf)
         : (() => {
             const withholds = withheldPaths(target.view.definition);
             return (
