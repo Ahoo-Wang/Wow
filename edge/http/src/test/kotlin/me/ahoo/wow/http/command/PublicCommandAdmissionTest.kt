@@ -92,7 +92,7 @@ class PublicCommandAdmissionTest {
     }
 
     @Test
-    fun `admitDirect enforces auth before Wow-Scope syntax, confined jobs, If-Match, and Content-Length`() {
+    fun `admitDirect enforces auth before Wow-Scope syntax, caller restrictions, and confined jobs`() {
         val options = WowHttpOptions(platformRoles = PlatformRoles.of(setOf("platform-admin")))
         val admission = newAdmission(options)
         val cartTarget = CommandTarget(CONTEXT, "cart", "AddItem", idVariable = CommandHandler.ID)
@@ -131,6 +131,13 @@ class PublicCommandAdmissionTest {
         assertThrows<ProblemException> {
             admission.admitDirect(defaultTenantCaller, emptyView, jobTarget, "nightly", 1024)
         }.problem.status.assert().isEqualTo(403)
+    }
+
+    @Test
+    fun `admitDirect and buildDirectCommand enforce Content-Length and assemble If-Match, scope, and requestId`() {
+        val admission = newAdmission()
+        val cartTarget = CommandTarget(CONTEXT, "cart", "AddItem", idVariable = CommandHandler.ID)
+        val alice = Caller.of(tenantId = TENANT, scope = Scope(ownerId = "alice", spaceId = "s1"), subject = "alice")
 
         // Content-Length above maxInMemorySize fails with DataBufferLimitException
         val hugeView = NettyHeaderView(DefaultHttpHeaders().set(HttpHeaderNames.CONTENT_LENGTH, "4096"))
