@@ -47,13 +47,15 @@ import kotlin.coroutines.resumeWithException
  *   (their data is in the tables they write `TO`), ClickHouse's dot-prefixed internal or temporary tables (such as
  *   `.inner.*`, `.inner_id.*`, `.tmp.inner_id.*`), and `wow_catalog` itself;
  * - a table's columns are `system.columns`', in order;
- * - the `wow_catalog` rows of a table are those of format 1 in its database's `wow_catalog`, read
- *   with `FINAL`: a row of the same content written again is one row. A database without `wow_catalog` has none.
+ * - the `wow_catalog` rows of a table are those of format 1 in its database's `wow_catalog`, the last each account
+ *   wrote of one content ([lastRows]): a row written again is one row, and no account's row hides another's. A database
+ *   without `wow_catalog` has none.
  *   Its rows are read only from a table whose `writer` is `MATERIALIZED currentUser()` on a `ReplacingMergeTree`,
  *   as the ClickHouse sink creates it: the column is what makes a row say who inserted it, which the trust rules
  *   read. A `wow_catalog` of another shape is refused, naming it ([catalogRows]).
  *
- * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO].
+ * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO], and is whole and current whatever the ClickHouse
+ * user's profile says ([WHOLE]): a row left out may be the one that says an access policy decides a table's rows.
  */
 class ClickHouseWarehouseCatalog(
     private val client: Client,
@@ -206,24 +208,35 @@ class ClickHouseWarehouseCatalog(
         local?.let { Spread(whole, it) }
     }
 
+    /**
+     * The rows of [database]'s `wow_catalog` with their [columns], the last written of each table, content and writer.
+     * Not `FINAL`, which keeps one of each sorting key: a table the sink created before its key held the writer answers
+     * with one account's row in place of another's. Of rows written at the same time, one that says a policy comes first;
+     * the rest of the order only makes the answer the same each time.
+     */
+    private fun lastRows(database: String, columns: String): String =
+        "(SELECT $columns, $WRITER FROM ${identifier(database)}.$CATALOG WHERE `database` = {database:String} " +
+            "ORDER BY written_at DESC, access = 'default', table_uuid, columns_hash " +
+            "LIMIT 1 BY `table`, fingerprint, $WRITER)"
+
     private suspend fun queryCatalogRows(
         database: String,
         table: String,
         columns: Set<String>,
     ): List<CatalogRow> {
-        val accessSelect = optionalColumnsOf(columns)
-            .joinToString(separator = ", ", prefix = ", ")
-            .takeIf { it != ", " }
-            .orEmpty()
+        val plain = (
+            listOf(
+                "`database`", "`table`", "role", "service", "context", "aggregate", "ownership", "tenant_column",
+                "owner_column", "space_column", "sensitive", "`references`", "event_revisions", "fingerprint",
+                "columns_hash", "access", DECLARED_PATHS,
+            ) + optionalColumnsOf(columns)
+            ).joinToString()
         return try {
             rows(
-                "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
-                    "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
-                    "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access, " +
-                    "$DECLARED_PATHS$accessSelect " +
-                    "FROM ${identifier(database)}.$CATALOG AS c FINAL " +
+                "SELECT $plain, $WRITER, toString(c.table_uuid) AS table_uuid, toString(c.written_at) AS written_at " +
+                    "FROM ${lastRows(database, "$plain, format, table_uuid, written_at")} AS c " +
                     // A table renamed since has its row under its old name, by the uuid it kept.
-                    "WHERE format = $FORMAT AND `database` = {database:String} AND (`table` = {table:String} OR " +
+                    "WHERE format = $FORMAT AND (`table` = {table:String} OR " +
                     "c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid IN (SELECT uuid FROM system.tables " +
                     "WHERE database = {database:String} AND name = {table:String}))",
                 mapOf("database" to database, "table" to table),
@@ -248,8 +261,7 @@ class ClickHouseWarehouseCatalog(
                 // Every row counts, not the last alone: what one writer says of a table stands beside another's.
                 "SELECT `table`, toString(max(written_at)) AS written_at, " +
                     "toString(sum(cityHash64(c.writer, c.fingerprint, c.access, c.written_at))) AS `rows` " +
-                    "FROM ${identifier(database)}.$CATALOG AS c FINAL " +
-                    "WHERE `database` = {database:String} GROUP BY `table`",
+                    "FROM ${lastRows(database, "`table`, fingerprint, access, written_at")} AS c GROUP BY `table`",
                 mapOf("database" to database),
             )
             val changes = read.associate { it.text("table") to it.text("written_at") }
@@ -414,6 +426,7 @@ class ClickHouseWarehouseCatalog(
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
         val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
+        WHOLE.forEach { (name, value) -> settings.serverSetting(name, value) }
         client.query(sql, parameters, settings).awaitResponse().use { response ->
             response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).map(json::readTree).toList()
         }
@@ -445,6 +458,21 @@ class ClickHouseWarehouseCatalog(
             ACCESS_POLICY_DIGEST,
             ACCESS_POLICY_RULE,
         )
+
+        /** A read over a limit fails rather than answer part of the rows, and none is answered from the query cache. */
+        internal val WHOLE: Map<String, String> = listOf(
+            "read_overflow_mode",
+            "read_overflow_mode_leaf",
+            "group_by_overflow_mode",
+            "sort_overflow_mode",
+            "distinct_overflow_mode",
+            "set_overflow_mode",
+            "join_overflow_mode",
+            "transfer_overflow_mode",
+            "result_overflow_mode",
+            "timeout_overflow_mode",
+            "timeout_overflow_mode_leaf",
+        ).associateWith { "throw" } + ("use_query_cache" to "0")
         private const val MATERIALIZED = "MATERIALIZED"
         private const val WRITER_EXPRESSION = "currentUser()"
         private const val REPLACING_ENGINE = "ReplacingMergeTree"
