@@ -40,12 +40,17 @@ class PostgresMinimumServerSqlTest {
     }
 
     private companion object {
-        /** Functions and clauses added in PostgreSQL 13 to 18 that a store or query backend could emit. */
+        /**
+         * Functions, clauses and settings added in PostgreSQL 13 to 18 that a store or query backend could emit: a list,
+         * so a newer catalog column or `jsonb` subscripting is the reviewer's to catch.
+         */
         val NEWER_THAN_12 = listOf(
             // 13
-            "trim_scale", "min_scale", "gcd", "lcm", "WITH\\s+TIES",
+            "trim_scale", "min_scale", "gcd", "lcm", "WITH\\s+TIES", "gen_random_uuid", "jsonb_set_lax",
+            "jsonb_path_exists_tz", "jsonb_path_match_tz", "jsonb_path_query_tz", "jsonb_path_query_array_tz",
+            "jsonb_path_query_first_tz", "pg_current_xact_id", "pg_xact_status", "pg_current_snapshot",
             // 14
-            "trim_array", "date_bin", "string_to_table", "bit_count", "range_agg", "unistr",
+            "trim_array", "date_bin", "string_to_table", "bit_count", "range_agg", "unistr", "idle_session_timeout",
             // 15
             "regexp_count", "regexp_instr", "regexp_like", "regexp_substr", "MERGE\\s+INTO", "NULLS\\s+NOT\\s+DISTINCT",
             // 16
@@ -53,8 +58,9 @@ class PostgresMinimumServerSqlTest {
             "json_array", "json_arrayagg", "json_objectagg",
             // 17
             "json_table", "json_exists", "json_query", "json_value", "json_scalar", "json_serialize",
+            "transaction_timeout",
             // 18
-            "uuidv7", "uuid_extract_timestamp", "casefold", "array_reverse", "array_sort",
+            "uuidv4", "uuidv7", "uuid_extract_timestamp", "casefold", "array_reverse", "array_sort",
         ).map { Regex("(?i)\\b$it\\b") }
     }
 }
