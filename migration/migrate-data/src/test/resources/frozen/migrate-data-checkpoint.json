@@ -94,7 +94,8 @@
       "pending" : 2,
       "expired" : 1,
       "unresolved" : 1,
-      "released" : 1
+      "released" : 1,
+      "pageSize" : 500
     }
   },
   "compensation" : {

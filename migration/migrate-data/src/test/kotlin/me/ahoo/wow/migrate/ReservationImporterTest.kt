@@ -453,6 +453,101 @@ class ReservationImporterTest {
     }
 
     @Test
+    fun `a resume records the interrupted page's keys once, with a smaller page or a record read in another order (#9851)`(
+        @TempDir directory: Path,
+    ): Unit = runTest {
+        val numbers = (1..50).map { "%02d".format(it) }
+        val pagedEvents = InMemoryNineXEventSource(
+            NineXExample.streams() + numbers.map { number ->
+                created.copy(id = "stream-$number", aggregateId = NineXAggregateId("order-$number", "tenant-$number"))
+            },
+        )
+        val pagedKeys = InMemoryNineXReservationSource(
+            numbers.map { number -> key("order_no", "NO-$number", """{"orderId":"order-$number"}""") },
+        )
+
+        /**
+         * Runs the import with each of [runs]' page sizes, each but the last stopped at its key's confirm, and the last
+         * to its end, [beforeLast] run on the checkpoints before it.
+         */
+        suspend fun resumed(
+            case: String,
+            runs: List<Pair<Int, String?>>,
+            beforeLast: suspend (InMemoryCheckpointRepository) -> Unit = {},
+            record: (ImportedKeys) -> ImportedKeys = { it },
+        ) {
+            val pagedStore = InMemoryReservationStore()
+            val pagedCheckpoints = InMemoryCheckpointRepository(
+                ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
+            )
+            val recordPath = directory.resolve("$case.jsonl")
+            fun storeOf(failAt: String?): ReservationStore = object : ReservationStore by pagedStore {
+                var failNext = failAt != null
+                override suspend fun confirm(
+                    scope: ReservationScope,
+                    key: String,
+                    owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                    version: Int,
+                ): ConfirmOutcome {
+                    if (failNext && key == failAt) {
+                        failNext = false
+                        throw StorageUnavailableException("The reservation store is unavailable; retry later.")
+                    }
+                    return pagedStore.confirm(scope, key, owner, version)
+                }
+            }
+            fun runImporter(failAt: String?, pageSize: Int) = ReservationImporter(
+                pagedEvents,
+                pagedKeys,
+                plan,
+                { storeOf(failAt) },
+                pagedCheckpoints,
+                ImportOptions(pageSize = pageSize),
+                {},
+                {},
+                { now },
+                record(FileImportedKeys(recordPath)),
+            )
+            runs.dropLast(1).forEach { (pageSize, failAt) ->
+                assertThrows<StorageUnavailableException> { runImporter(failAt, pageSize).importAll("order_no") }
+            }
+            // The largest page any run took.
+            pagedCheckpoints.load().reservationsOf("order_no")!!.pageSize.assert().describedAs(case)
+                .isEqualTo(runs.dropLast(1).maxOf { it.first })
+            beforeLast(pagedCheckpoints)
+            runImporter(null, runs.last().first).importAll("order_no").let { it.imported + it.already }
+                .assert().describedAs(case).isEqualTo(50L)
+            // A resume saves its page when it is the larger, or when none is recorded.
+            pagedCheckpoints.load().reservationsOf("order_no")!!.pageSize.assert().describedAs(case)
+                .isEqualTo(runs.maxOf { it.first })
+            val recorded = mutableListOf<String>()
+            FileImportedKeys(recordPath).forEach("order_no") { recorded += it.key }
+            recorded.assert().describedAs(case).hasSize(50).doesNotHaveDuplicates()
+        }
+
+        // The interrupted page was 10 keys, the resume's 2: its window of 6 would hold 6 of the 10.
+        resumed("smaller page", listOf(10 to "NO-13", 2 to null))
+        // A resume with a larger page, stopped inside it, then one with a smaller: the larger is the one recorded.
+        resumed("page changed twice", listOf(10 to "NO-13", 30 to "NO-35", 2 to null))
+        // A checkpoint an earlier version wrote, without the page size: the resume's own counts.
+        resumed("no page size", listOf(10 to "NO-13", 10 to null), beforeLast = { checkpoints ->
+            checkpoints.update { it.with("order_no", it.reservationsOf("order_no")!!.copy(pageSize = null)) }
+            WowJson.mapper.writeValueAsString(checkpoints.load()).assert().doesNotContain("pageSize")
+        })
+        // The record read in another order than it was written, as a MongoDB target's client ids may sort across
+        // machines: the 30 keys read last are not the 10 of the interrupted page.
+        resumed("read order", listOf(10 to "NO-33", 10 to null)) { inner ->
+            object : ImportedKeys by inner {
+                override suspend fun forEach(name: String, action: suspend (ImportedKey) -> Unit) {
+                    val all = mutableListOf<ImportedKey>()
+                    inner.forEach(name) { all += it }
+                    all.asReversed().forEach { action(it) }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `pre-existing duplicate records in ImportedKeys are counted once by compare and collapsed by converge (#9415)`():
         Unit = runTest {
         importer().importAll("order_no")

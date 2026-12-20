@@ -54,10 +54,14 @@ internal class PartitionGate(@Volatile var renewedAt: TimeMark, private val unre
 
     val overdue: Boolean get() = renewedAt.elapsedNow() >= unrenewedLimit
 
-    /** Whether the partition takes commands here: accepting, and its lease renewed recently enough. */
-    val open: Boolean get() = accepting && !overdue
+    /**
+     * Whether the partition takes commands here: accepting, its lease not [lost], and renewed recently enough. A lost
+     * gate never takes a command, whatever [accepting] says: [started] reads [lost] and then writes [accepting], and a
+     * loss written between the two (a renewal round's, a fence's) leaves it accepting.
+     */
+    val open: Boolean get() = accepting && !lost && !overdue
 
-    /** The partition has started: it takes commands, unless its lease was lost meanwhile. */
+    /** The partition has started: it takes commands, unless its lease was lost meanwhile ([open]). */
     fun started() {
         accepting = !lost
         starting = false

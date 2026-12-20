@@ -449,8 +449,10 @@ src/
     controlDashboardSchema.ts — Action lists and JSON parameter schema builder delegated by `controlDashboard`
     exploreAdHoc.ts           — Ad-hoc record and analysis view validation, workbench navigation, and headless execution with optional label resolution for `view_explore`
     exploreDrill.ts           — Analysis bucket drill, cross-dataset drill, focus_group, and split_by handlers delegated by `view_explore`
-    exploreExport.ts          — Formula-neutralized CSV export helper delegated by `view_explore`
-    exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and CSV export
+    exploreExport.ts          — Builds the formula-neutralized, redacted CSV of a view or dashboard panel; `view_explore`'s `export_csv` preview of it
+    exploreView.ts            — `view_explore` tool for drill-to-records, cross-dataset drill, focus/split, ad-hoc views, navigation, and a CSV export preview (never a file)
+    exportFile.ts             — A built export: its sanitised file name, the view and filters it shows, the payload handed to `onExportCsv` and what became of it
+    exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
     inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
@@ -468,7 +470,8 @@ src/
     manageViewArgs.ts         — How `view_manage` reads its arguments: ids given empty refused, titles without the engine's text marks, audiences, and the refusal it answers
     manageViewConfirm.ts      — What a `view_manage` call does, resolved before it is confirmed: the saved views it reads through `ViewEngine.instance` (and the store, for a write that reads it), the arguments that change its effect, the pending write of the view it targets; the arguments `execute` runs with
     manageViewExec.ts         — Confirmed `ViewEngine` persistence and conflict-resolution command dispatcher for `view_manage`
-    manageViewFacts.ts        — The facts a `view_manage` confirmation shows of a resolved effect, and whether it is destructive
+    manageViewFacts.ts        — The facts a `view_manage` confirmation shows of a resolved effect, and whether it is destructive (it drops or moves work, or writes over a shared or system view or board)
+    manageViewPolicy.ts       — The policy held to what a resolved `view_manage` effect writes: the stored audience of the view it renames, deletes or moves, of the board it adds to, what a pending write sends again; a default set to another definition's view refused
     manageViewWrite.ts        — A pending write as `resolve_conflict` shows it: what a retry or an overwrite sends, and what the store holds now
     normalizeConfig.ts        — Partial ad-hoc record/analysis config default merging and chart slot fitting for `view_explore(open_ad_hoc)`
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
@@ -482,8 +485,10 @@ src/
     resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
     runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
     snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
-    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and anti-TOCTOU session checks
+    submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and an execute held to the very submission its confirmation showed
+    submitFormShown.ts        — What a `form_submit` confirmation shows and binds: every value the submission sends, whole, the model's note as a labelled line, a 16 KiB bound
     text.ts                   — Marked text key localization, sort direction normalization, JSON sanitization, and structured tool error builders
+    unsavedWork.ts            — The user's unsaved work no tool discards: dirty surfaces and forms, the `blocked_dirty` refusals of a reset, revert or navigation away, the hint to ask the user
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
     wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
@@ -525,7 +530,8 @@ src/
     actionFieldOptions.ts     — `useActionFieldOptions`: resolves `ActionFormField.optionsFor` per pending dialog opening (sync or async with `AbortSignal`, retry and stale selection pruning, UI-38)
     useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
-    pendingActionForm.ts      — Internal `FormToolHandle` factory bridging `RecordActionsController.pending` forms, dynamic `optionsFor`, validation, prefill, and confirmation
+    pendingActionForm.ts      — Internal `FormToolHandle` factory bridging `RecordActionsController.pending` forms, dynamic `optionsFor`, validation, prefill (through `fillInput`, never over the reader's `edited` fields), and confirmation
+    readerInput.ts            — The dialog's `setInput` (the reader's entry, counted in `edited`) and `fillInput` (a fill for the reader, never over an edited field)
     toolRegistry.ts           — React context and StrictMode-safe hooks registering mounted workbenches, dashboards, surfaces, and pending action forms into a `ViewToolRegistry`
     detailBridge.ts           — Host detail-drawer bridge hooks (`useRecordDetailBridge`, `useReportRecordDetail`) and declarative surface capability overlay hook (`useAttachSurfaceCapabilities`)
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)

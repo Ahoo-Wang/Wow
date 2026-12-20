@@ -244,22 +244,42 @@ async function setupExportHarness(options?: {
     ? composeWowTools({ viewEngine: viewEngineOptions })
     : createViewEngineTools(viewEngineOptions);
   const explore = tools.find(t => t.name === 'view_explore')!;
+  const exportTool = tools.find(t => t.name === 'view_export');
+  // The export the user approves: its prompt shown, then run.
+  const exportRun = async (args: ToolJsonObject) => {
+    if (!exportTool) throw new Error('view_export is not registered');
+    const ctx = { ...callCtx(), callId: `c${++calls}` };
+    const prompt = await exportTool.confirmation!(args, ctx);
+    const out = (await exportTool.execute(args, ctx)) as ToolJsonObject;
+    return { prompt, out };
+  };
 
-  return { engine, recRt, anaRt, dashRt, panelId, registry, explore };
+  return {
+    engine,
+    recRt,
+    anaRt,
+    dashRt,
+    panelId,
+    registry,
+    explore,
+    exportTool,
+    exportRun,
+  };
 }
 
+let calls = 0;
+
 describe('view_explore(action: "export_csv") delivery callback & downloaded contract', () => {
-  it('documents downloaded: true vs false clearly in view_explore schema and descriptions', async () => {
+  it('says in view_explore’s schema and description that export_csv only previews', async () => {
     const { engine, explore } = await setupExportHarness();
-    expect(explore.description).toContain('downloaded: true');
-    expect(explore.description).toContain('downloaded: false');
+    expect(explore.description).toContain('preview');
+    expect(explore.description).toContain('view_export');
     const props = explore.parameters.properties as Record<
       string,
       { description?: string }
     >;
-    expect(props.action.description).toContain('downloaded: true');
-    expect(props.action.description).toContain('downloaded: false');
-    expect(props.export.description).toContain('downloaded');
+    expect(props.action.description).toContain('preview');
+    expect(props.export.description).toContain('never');
     engine.dispose();
   });
 
@@ -280,7 +300,7 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     expect(recRes.rowCount).toBe(8);
     expect(recRes.preview).toHaveLength(6); // header + 5 preview lines
     expect(String(recRes.note)).toContain('Preview only');
-    expect(String(recRes.note)).toContain('onExportCsv');
+    expect(String(recRes.note)).not.toContain('view_export');
     expect(String(recRes.note)).toContain('Do not tell the user');
     expect(recRes.warnings).toEqual([recRes.note]);
 
@@ -309,38 +329,28 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     const onExportCsv: ExportCsvHandler = payload => {
       received.push(payload);
     };
-    const { engine, recRt, explore } = await setupExportHarness({
+    const { engine, recRt, exportRun } = await setupExportHarness({
       onExportCsv,
     });
 
-    const recRes = (await explore.execute(
-      {
-        targetId: 'rec-orders',
-        action: 'export_csv',
-        export: { filename: '  q1-orders.csv  ', previewLines: 3 },
-      },
-      callCtx(),
-    )) as ToolJsonObject;
+    const { out: recRes } = await exportRun({
+      targetId: 'rec-orders',
+      filename: '  q1-orders.csv  ',
+    });
 
     expect(recRes.ok).toBe(true);
     expect(recRes.downloaded).toBe(true);
     expect(recRes.filename).toBe('q1-orders.csv');
     expect(recRes.rowCount).toBe(8);
     expect(recRes.truncated).toBe(false);
-    expect(recRes.note).toBeUndefined();
-    expect(recRes.warnings).toBeUndefined();
-    expect(recRes.preview).toHaveLength(4); // header + 3 preview lines
 
     // Selected-row scope delivery also passes only selected redacted rows
     recRt.select(['ord-2']);
-    const selRes = (await explore.execute(
-      {
-        targetId: 'rec-orders',
-        action: 'export_csv',
-        export: { scope: 'selected', filename: 'selected.csv' },
-      },
-      callCtx(),
-    )) as ToolJsonObject;
+    const { out: selRes } = await exportRun({
+      targetId: 'rec-orders',
+      scope: 'selected',
+      filename: 'selected.csv',
+    });
     expect(selRes.ok).toBe(true);
     expect(selRes.downloaded).toBe(true);
     expect(selRes.rowCount).toBe(1);
@@ -386,7 +396,6 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
       columns: payload.columns,
       rows: payload.rows,
       csv: payload.csv,
-      preview: recRes.preview,
     });
     expect(serializedAll).not.toContain('SECRET-NID-');
     expect(serializedAll).not.toContain('MASKED-CODE-');
@@ -408,21 +417,11 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
 
     // Analysis view delivery with async true return & redaction
     const asyncTrueHandler = vi.fn<ExportCsvHandler>(async () => true);
-    const { engine: anaEngine, explore: anaExplore } = await setupExportHarness(
-      { onExportCsv: asyncTrueHandler },
-    );
-    const anaRes = (await anaExplore.execute(
-      {
-        targetId: 'ana-orders',
-        action: 'export_csv',
-        export: { previewLines: 0 },
-      },
-      callCtx(),
-    )) as ToolJsonObject;
+    const { engine: anaEngine, exportRun: anaExport } =
+      await setupExportHarness({ onExportCsv: asyncTrueHandler });
+    const { out: anaRes } = await anaExport({ targetId: 'ana-orders' });
     expect(anaRes.ok).toBe(true);
     expect(anaRes.downloaded).toBe(true);
-    expect(anaRes.note).toBeUndefined();
-    expect(anaRes.preview).toHaveLength(1); // header only when previewLines: 0
     expect(asyncTrueHandler).toHaveBeenCalledTimes(1);
     const anaPayload = asyncTrueHandler.mock.calls[0][0];
     expect(anaPayload.rowCount).toBeGreaterThan(0);
@@ -434,9 +433,9 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     anaEngine.dispose();
   });
 
-  it('sets downloaded: false with declined preview-only warning when onExportCsv returns false', async () => {
+  it('says no file was delivered when onExportCsv returns false, and shows a capped export as capped', async () => {
     const onExportCsv = vi.fn<ExportCsvHandler>(async () => false);
-    const { engine, recRt, explore } = await setupExportHarness({
+    const { engine, recRt, exportRun } = await setupExportHarness({
       onExportCsv,
     });
 
@@ -445,21 +444,19 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
       capped: true,
     });
 
-    const res = (await explore.execute(
-      { targetId: 'rec-orders', action: 'export_csv' },
-      callCtx(),
-    )) as ToolJsonObject;
-
+    const { prompt, out: res } = await exportRun({ targetId: 'rec-orders' });
+    expect(prompt.lines).toContainEqual(
+      expect.objectContaining({
+        label: 'Rows',
+        value: expect.stringContaining('capped'),
+      }),
+    );
     expect(onExportCsv).toHaveBeenCalledTimes(1);
-    expect(res.ok).toBe(true);
+    expect(onExportCsv.mock.calls[0][0].truncated).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('refused');
     expect(res.downloaded).toBe(false);
-    expect(res.truncated).toBe(true);
-    expect(String(res.note)).toContain('declined delivery');
-    expect(String(res.note)).toContain('Do not tell the user');
-    expect(res.warnings).toEqual([
-      expect.stringContaining('declined delivery'),
-      expect.stringContaining('capped'),
-    ]);
+    expect(String(res.hint)).toContain('do not claim a file was downloaded');
 
     engine.dispose();
   });
@@ -468,17 +465,13 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     const throwingError = vi.fn<ExportCsvHandler>(async () => {
       throw new Error('Blob download blocked by sandbox');
     });
-    const { engine: eng1, explore: explore1 } = await setupExportHarness({
+    const { engine: eng1, exportRun: export1 } = await setupExportHarness({
       onExportCsv: throwingError,
     });
-    const errRes1 = (await explore1.execute(
-      {
-        targetId: 'rec-orders',
-        action: 'export_csv',
-        export: { filename: 'blocked.csv' },
-      },
-      callCtx(),
-    )) as ToolJsonObject;
+    const { out: errRes1 } = await export1({
+      targetId: 'rec-orders',
+      filename: 'blocked.csv',
+    });
     expect(errRes1.ok).toBe(false);
     expect(errRes1.code).toBe('failed');
     expect(errRes1.downloaded).toBe(false);
@@ -490,13 +483,10 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     const throwingString = vi.fn<ExportCsvHandler>(() => {
       throw 'disk full';
     });
-    const { engine: eng2, explore: explore2 } = await setupExportHarness({
+    const { engine: eng2, exportRun: export2 } = await setupExportHarness({
       onExportCsv: throwingString,
     });
-    const errRes2 = (await explore2.execute(
-      { targetId: 'ana-orders', action: 'export_csv' },
-      callCtx(),
-    )) as ToolJsonObject;
+    const { out: errRes2 } = await export2({ targetId: 'ana-orders' });
     expect(errRes2.ok).toBe(false);
     expect(errRes2.code).toBe('failed');
     expect(errRes2.downloaded).toBe(false);
@@ -506,17 +496,22 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     eng2.dispose();
   });
 
-  it('forwards onExportCsv through composeWowTools without stripping it', async () => {
+  it('forwards onExportCsv through composeWowTools to view_export, and never to view_explore', async () => {
     const onExportCsv = vi.fn<ExportCsvHandler>(() => true);
-    const { engine, explore } = await setupExportHarness({
+    const { engine, explore, exportRun } = await setupExportHarness({
       onExportCsv,
       useCompose: true,
     });
 
-    const res = (await explore.execute(
+    const preview = (await explore.execute(
       { targetId: 'rec-orders', action: 'export_csv' },
       callCtx(),
     )) as ToolJsonObject;
+    expect(preview.downloaded).toBe(false);
+    expect(String(preview.note)).toContain('view_export');
+    expect(onExportCsv).not.toHaveBeenCalled();
+
+    const { out: res } = await exportRun({ targetId: 'rec-orders' });
     expect(res.ok).toBe(true);
     expect(res.downloaded).toBe(true);
     expect(onExportCsv).toHaveBeenCalledTimes(1);

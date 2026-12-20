@@ -219,6 +219,13 @@ export interface SurfaceBindingBase {
   readonly surfaceRole: SurfaceRole;
   /** Optional human-readable title overriding the runtime title. */
   readonly title?: string;
+  /**
+   * Whether leaving this surface now would lose the user's work, by the
+   * surface's own leave rule (a workbench's leave guard). Absent, a draft
+   * that differs from its saved view counts. An `'embed'` surface never
+   * holds such work: it has no save.
+   */
+  readonly unsavedWork?: () => boolean;
   /** Owning view engine instance. */
   readonly engine: ViewEngine;
   /** Optional localized text words resolving marked keys. */
@@ -348,6 +355,12 @@ export interface FormSnapshot {
   readonly commandName?: string;
   readonly mode: FormMode;
   readonly aggregateId?: string;
+  /**
+   * The ids of every record the submission is sent to, when it acts on
+   * records (a record action over a selection): `form_submit` shows and
+   * binds them.
+   */
+  readonly targetIds?: readonly string[];
   readonly risk: FormRiskLevel;
   readonly readOnly: boolean;
   readonly submitting: boolean;
@@ -374,6 +387,10 @@ export interface FormPrefillPatch {
 
 /** Options controlling `form_prefill` behavior. */
 export interface FormPrefillOptions {
+  /**
+   * Whether the handle may change a field the user edited. `form_prefill`
+   * always passes `false`: a field in `dirtyFields` is never changed by it.
+   */
   readonly overwriteDirty?: boolean;
   readonly validate?: boolean;
   readonly signal?: AbortSignal;
@@ -591,7 +608,10 @@ export interface ExportCsvPayload {
   readonly truncated: boolean;
 }
 
-/** Host callback invoked by `view_explore(action: "export_csv")` to deliver a generated CSV file. */
+/**
+ * Host callback `view_export` hands a generated CSV file to, once the user
+ * approved the prompt showing what it exports.
+ */
 export type ExportCsvHandler = (
   payload: ExportCsvPayload,
 ) => void | boolean | Promise<void | boolean>;
@@ -631,13 +651,12 @@ export interface CreateViewEngineToolsOptions {
    */
   readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
   /**
-   * Optional host callback invoked by `view_explore(action: "export_csv")` to
-   * deliver the generated CSV (for example triggering a browser download).
-   *
-   * Returning `void`, `undefined`, or `true` confirms delivery (`downloaded: true`).
-   * Returning `false` declines delivery (`downloaded: false`, preview-only).
-   * When omitted, `export_csv` returns `downloaded: false` with a preview-only
-   * note and warning.
+   * Optional host callback a CSV export is handed to. Set, the tools gain
+   * `view_export` (every profile but `'readonly'`): it shows the user the
+   * view, its filters, the row count and limit, the columns and the file
+   * name, and hands over exactly that file once approved. Returning
+   * `false` declines delivery. `view_explore(action: "export_csv")` only
+   * previews and never calls it.
    */
   readonly onExportCsv?: ExportCsvHandler;
   /**

@@ -345,7 +345,10 @@ internal fun Observation.skipped() {
     end()
 }
 
-/** What a stop tells the work it abandons: an operator's action queued, and an entry's handling not finished. */
+/**
+ * What a stop tells the work it abandons: an entry's handling not finished. An operator's retry or skip answers as
+ * stopped here instead (#9783).
+ */
 internal const val STOPPED = "The subscription runtime stopped."
 
 /** Ends this observation of an entry's handling with the stop's cancellation: a stop abandoned the entry. */

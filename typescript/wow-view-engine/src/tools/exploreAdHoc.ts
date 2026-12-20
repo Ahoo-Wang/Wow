@@ -32,6 +32,8 @@ import { waitForRuntimeQuery } from './wait.js';
 export interface OpenAdHocOptions {
   readonly resolveLabels?: boolean;
   readonly resolver?: TextResolver;
+  /** Refuses leaving the page while unsaved work would be lost. */
+  readonly beforeLeave?: (what: string) => ToolJsonObject | undefined;
 }
 
 /** Opens an ad-hoc validated record or analysis view in the workbench or computes it headlessly. */
@@ -117,6 +119,8 @@ export async function handleOpenAdHoc(
       return workbenchResponse();
     }
     if (entry?.binding.explore?.navigate) {
+      const left = options?.beforeLeave?.('Opening the ad-hoc view');
+      if (left) return left;
       entry.binding.explore.navigate({
         kind: 'unsaved',
         definitionId: defId,

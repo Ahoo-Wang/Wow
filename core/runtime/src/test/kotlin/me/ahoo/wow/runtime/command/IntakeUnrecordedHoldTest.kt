@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.command
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
@@ -604,7 +603,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         // Stopping must not block for the 1-hour stopTimeout.
         withTimeout(10.seconds) { first.stop() }
         nodes -= first
-        retrying.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        // The partition stopped here: the retry answers so (#9783), and the next owner retries it.
+        retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.NOT_HERE)
         requestsOf(ref).assert().containsExactly("r-c-0")
 
         store.down = false

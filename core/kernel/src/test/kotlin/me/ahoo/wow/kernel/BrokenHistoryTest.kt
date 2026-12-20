@@ -211,9 +211,9 @@ class BrokenHistoryTest {
             val queued = listOf(
                 QueuedCommand(Command("c-b1", "r-b1", ref, AddItem("grape", 1), scope = owned)),
             )
-            val failure = assertThrows<IllegalStateException> {
-                kernel.executeBatch(countingModel(decided), queued)
-            }
+            // The first command runs alone, as execute runs it, when its state does not load (#9791).
+            val failure = (kernel.executeBatch(countingModel(decided), queued).single() as BatchOutcome.Failed).failure
+            failure.assert().isInstanceOf(IllegalStateException::class.java)
             decided.get().assert().isZero()
             failure.message.assert().contains(ref.toString()).contains("$expected").contains("$actual")
         }

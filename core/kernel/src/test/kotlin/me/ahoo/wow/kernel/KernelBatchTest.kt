@@ -58,6 +58,36 @@ class KernelBatchTest {
     private fun BatchOutcome.version(): Int = (outcome() as CommandOutcome.Committed).stream.version
 
     @Test
+    fun `#9791 a batch whose load fails answers a committed request's retry as its duplicate, as execute does`() =
+        runTest {
+            val committed = kernel.execute(cartModel, Command("c-0", "r-committed", ref, CreateCart("alice")))
+            val stream = (committed as CommandOutcome.Committed).stream
+            // A later stream the model cannot read: an event of a type it does not know.
+            log.append(
+                EventStreamRecord(
+                    ref,
+                    stream.version + 1,
+                    "c-x",
+                    "r-x",
+                    "cart.Unknown",
+                    0L,
+                    listOf(EventRecord("cart.Unreadable", 1, "{}")),
+                    Scope.NONE,
+                ),
+            )
+            val fresh = Kernel(log, states = MapCache(), options = KernelOptions(recentRequests = 256))
+
+            val outcomes = fresh.executeBatch(
+                cartModel,
+                listOf(queued(CreateCart("alice"), requestId = "r-committed"), queued(AddItem("apple", 1))),
+            )
+
+            (outcomes.first().outcome() as CommandOutcome.AlreadyCommitted).stream.version.assert()
+                .isEqualTo(stream.version)
+            outcomes.drop(1).assert().containsExactly(BatchOutcome.Again)
+        }
+
+    @Test
     fun `an aggregate's queued commands commit with one append, in order`() = runTest {
         create()
         val outcomes = batch(queued(AddItem("a", 1)), queued(AddItem("a", 2)), queued(AddItem("b", 1)))

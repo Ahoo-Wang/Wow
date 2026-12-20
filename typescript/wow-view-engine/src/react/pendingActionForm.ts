@@ -40,7 +40,6 @@ export interface PendingSubmitWaiter {
 
 export interface PendingActionHandleRefs {
   readonly controllerRef: { readonly current: RecordActionsController | null };
-  readonly dirtyRef: { readonly current: Set<string> };
   readonly waiterRef: { current: PendingSubmitWaiter | null };
   readonly sessionIdRef: { readonly current: string };
 }
@@ -139,6 +138,7 @@ export function buildPendingFormSnapshot(
     ...(pending.keys.length === 1
       ? { aggregateId: String(pending.keys[0]) }
       : {}),
+    targetIds: pending.able.map(String),
     risk: pending.action.tone === 'danger' ? 'destructive' : 'confirm',
     readOnly: false,
     submitting: controller.running !== null,
@@ -155,6 +155,10 @@ export function buildPendingFormSnapshot(
     fieldErrors,
     formErrors,
   };
+}
+
+function ownField(form: object, path: string): boolean {
+  return Object.prototype.hasOwnProperty.call(form, path);
 }
 
 function validatePendingAction(
@@ -192,9 +196,13 @@ function validatePendingAction(
   return issues;
 }
 
+/** The fields the reader edited in the dialog; a tool's fill is not one. */
+function editedOf(pending: PendingAction | null | undefined): string[] {
+  return [...(pending?.edited ?? [])];
+}
+
 function prefillPendingAction(
   current: RecordActionsController | null,
-  dirtySet: Set<string>,
   patch: FormPrefillPatch,
 ): FormPrefillResult {
   const activePending = current?.pending;
@@ -208,7 +216,7 @@ function prefillPendingAction(
         message: 'Action form is closed.',
       })),
       valid: false,
-      dirtyFields: [...dirtySet],
+      dirtyFields: editedOf(activePending),
       fieldErrors: {},
       formErrors: ['Action form is closed.'],
     };
@@ -217,9 +225,10 @@ function prefillPendingAction(
   const applied: { path: string; value: ToolJsonValue }[] = [];
   const skipped: { path: string; reason: 'user_dirty' | 'unchanged' }[] = [];
   const rejected: FormPrefillResult['rejected'][number][] = [];
+  const edited = editedOf(activePending);
 
   for (const [path, value] of Object.entries(patch.values)) {
-    if (!(path in activePending.action.form)) {
+    if (!ownField(activePending.action.form, path)) {
       rejected.push({
         path,
         reason: 'unknown_path',
@@ -227,12 +236,17 @@ function prefillPendingAction(
       });
       continue;
     }
+    // Never a field the reader edited, whatever the caller asks.
+    if (edited.includes(path)) {
+      skipped.push({ path, reason: 'user_dirty' });
+      continue;
+    }
     if (Object.is(activePending.input[path], value)) {
       skipped.push({ path, reason: 'unchanged' });
       continue;
     }
-    current.setInput(path, value);
-    dirtySet.add(path);
+    // A fill never lands on a field the reader edits before it applies.
+    (current.fillInput ?? current.setInput)(path, value);
     applied.push({ path, value });
   }
 
@@ -243,7 +257,7 @@ function prefillPendingAction(
     valid:
       activePending.missing.length === 0 &&
       Object.keys(activePending.invalid).length === 0,
-    dirtyFields: [...dirtySet],
+    dirtyFields: edited,
     fieldErrors: activePending.invalid,
     formErrors: activePending.returned?.reason
       ? [activePending.returned.reason]
@@ -261,7 +275,9 @@ function searchPendingOptions(
   readonly nextCursor: string | null;
 } {
   const activePending = current?.pending;
-  const field = activePending?.action.form?.[path];
+  const form = activePending?.action.form;
+  const field =
+    form !== undefined && ownField(form, path) ? form[path] : undefined;
   if (!activePending || !field) {
     return { items: [], nextCursor: null };
   }
@@ -323,17 +339,12 @@ export function createPendingActionHandle(
         refs.sessionIdRef.current,
         current,
         activePending,
-        [...refs.dirtyRef.current],
+        editedOf(activePending),
       );
     },
     validate: () =>
       Promise.resolve(validatePendingAction(refs.controllerRef.current)),
-    prefill: patch =>
-      prefillPendingAction(
-        refs.controllerRef.current,
-        refs.dirtyRef.current,
-        patch,
-      ),
+    prefill: patch => prefillPendingAction(refs.controllerRef.current, patch),
     searchOptions: (path, query, searchOpts) =>
       Promise.resolve(
         searchPendingOptions(

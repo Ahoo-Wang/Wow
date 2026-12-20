@@ -208,6 +208,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 194 — with its kind and the
 | `pagination` | function | Creates a Pagination object with the provided parameters. | — |
 | `projection` | function | Creates a `Projection` whose literal `include` paths stay narrow, so query factories and query clients narrow the returned records (`Projected`). | — |
 | `singleQuery` | function | Builds the body of a `single` query. | — |
-| `visibleText` | function | `text` as a confirmation prompt shows it: each character it would draw as nothing or out of its order spelled as its `\uXXXX` escape, so what the user reads is every character that is sent. | — |
+| `visibleText` | function | `text` as a confirmation prompt shows it: each character it would draw as nothing or out of its order spelled as its `\uXXXX` escape (`\u{XXXXX}` past the first plane), so what the user reads is every character that is sent. | — |
 
 :::

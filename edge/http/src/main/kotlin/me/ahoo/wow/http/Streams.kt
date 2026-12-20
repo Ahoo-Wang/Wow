@@ -119,11 +119,12 @@ internal suspend fun <T> ReceiveChannel<*>.handingOver(
 }
 
 /**
- * [response], calling [ended] once its write ends, however it ends. A write may end before the client read the body
- * (a test client reads it after the write), so only a body never started is the write's to cancel.
+ * [response], calling [ended] once its write ends, however it ends, a write that throws before it returns its `Mono`
+ * included (the status and headers of a response already committed, #9801). A write may end before the client read the
+ * body (a test client reads it after the write), so only a body never started is the write's to cancel.
  */
 private class HandedOver(private val response: ServerResponse, private val ended: () -> Unit) :
     ServerResponse by response {
     override fun writeTo(exchange: ServerWebExchange, context: ServerResponse.Context): Mono<Void> =
-        response.writeTo(exchange, context).doFinally { ended() }
+        Mono.defer { response.writeTo(exchange, context) }.doFinally { ended() }
 }

@@ -23,6 +23,8 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.TRANSFER_SPACE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -309,7 +311,7 @@ class BaselinesTest {
     }
 
     @Test
-    fun `a baseline of another generator revision should report the revision mismatch instead of breaks`(
+    fun `a baseline of another generator revision should report the revision mismatch, and record what goes by name compared`(
         @TempDir directory: File,
     ) {
         val baseline = File(directory, "manifest/baseline.json")
@@ -336,17 +338,23 @@ class BaselinesTest {
             .doesNotContain("breaking change", "command removed", "unreadable")
         report.readText().assert().contains("schema generator revision $otherRevision")
 
+        // What goes by name is still compared across the revision change: the removed command is refused within the
+        // line without -Pwow.manifest.allowBreaking (#9835).
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(current, baseline, allowBreaking = false, report = recordReport, owner = owner)
+        }.message.orEmpty().assert().contains("breaking change", "AddItem")
         val warnings = mutableListOf<String>()
         ManifestTools.recordBaseline(
             current,
             baseline,
-            allowBreaking = false,
+            allowBreaking = true,
             report = recordReport,
             owner = owner,
             warn = { warnings += it },
         )
         val expectedNote = "Schema generator revision changed from $otherRevision to ${SchemaIntrospector.REVISION}: " +
-            "recorded baseline.json without comparing against the earlier generator revision; review the diff."
+            "recorded baseline.json comparing what goes by name with the earlier generator revision's, not its \$defs " +
+            "schemas; review the diff."
         warnings.assert().containsExactly(expectedNote)
         recordReport.readText().assert().contains(
             "Schema generator revision ${SchemaIntrospector.REVISION}",
@@ -393,5 +401,58 @@ class BaselinesTest {
         val invalidManifest = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
         invalidManifest.reason.assert().isNotEmpty()
         invalidManifest.cause.assert().isNotNull()
+    }
+
+    @Test
+    fun `across a generator revision change, what goes by name is refused and a schema change is not compared (#9835)`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/baseline.txt")
+        val owner = "project ':shop-server'"
+        val revised = BASELINE.cart { cart -> cart.copyWith(events = cart.events.map { it.copyWith(revision = 2) }) }
+        fun recordOver(earlier: Manifest, built: Manifest, flags: Boolean = false) {
+            Baseline.of(earlier, 10, generatorRevision = SchemaIntrospector.REVISION + 1).write(baseline)
+            ManifestJson.write(built.copyWith(service = ServiceInfo("shop-service", "10.2.0")), current)
+            ManifestTools.recordBaseline(
+                current,
+                baseline,
+                allowBreaking = flags,
+                report = report,
+                owner = owner,
+                discardHistory = flags,
+            )
+        }
+        val refused = mapOf(
+            "an event removed" to (BASELINE to BASELINE.cart { it.copyWith(events = emptyList()) }),
+            "an event's revision lowered" to (revised to BASELINE),
+            "an aggregate removed" to (BASELINE to BASELINE.context { it.copyWith(aggregates = emptyList()) }),
+        )
+        refused.forEach { (case, change) ->
+            val (earlier, built) = change
+            assertThrows<IllegalStateException> { recordOver(earlier, built) }.message.orEmpty().assert()
+                .describedAs(case).contains("refuses to record")
+            recordOver(earlier, built, flags = true)
+            Baseline.read(baseline).generatorRevision.assert().describedAs(case).isEqualTo(SchemaIntrospector.REVISION)
+        }
+        // A command timers stored, which the baseline no longer schedules, removed: unreadable, as on one revision.
+        Baseline.of(BASELINE, 10, generatorRevision = SchemaIntrospector.REVISION + 1)
+            .copy(storedCommands = mapOf("shop.cart.AddItem" to StoredCommand())).write(baseline)
+        ManifestJson.write(
+            BASELINE.cart { it.copyWith(commands = it.commands - ADD_ITEM) }
+                .copyWith(service = ServiceInfo("shop-service", "10.2.0")),
+            current,
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(current, baseline, allowBreaking = true, report = report, owner = owner)
+        }.message.orEmpty().assert().contains("leave the service's own stored history unreadable", "AddItem")
+        // Another generator's schemas are not compared: a field's type changed is recorded, as on main.
+        val retyped = BASELINE.copyWith(
+            defs = BASELINE.defs + ("shop.ItemAdded" to schema("productId" to mapOf("type" to "integer"))),
+        )
+        recordOver(BASELINE, retyped)
+        Baseline.read(baseline).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        report.readText().assert().contains("Schema generator revision changed from", "not its \$defs schemas")
     }
 }

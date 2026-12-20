@@ -47,10 +47,10 @@ import me.ahoo.wow.kernel.committedContextOf
 import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.kernel.invokeShared
 import me.ahoo.wow.kernel.rejectionContextOf
-import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.test.ProcessorSpec.Handled
+import tools.jackson.core.JacksonException
 import kotlin.time.Duration
 
 /**
@@ -224,14 +224,31 @@ internal class ProcessorHandling(
 
     /**
      * [commit] as a node hands it to one handler: its state decoded from its JSON on the handler's first read
-     * (`SubscriptionBindings.stateEventOf`), so each handler reads a copy of its own, without what the JSON does not
-     * keep (`@JsonIgnore`, a computed field). The model of a given aggregate decodes it, as a node's view is decoded;
-     * a state no given model is of is decoded as its class.
+     * (`SubscriptionBindings.stateEventOf`), and its events decoded from their JSON (#9863), so each handler reads a
+     * copy of its own, without what the JSON does not keep (`@JsonIgnore`, a computed field, a number's own class in a
+     * map). The model of a given aggregate decodes them, as a node decodes the log's records; a state or an event no
+     * given model is of is written to its JSON text and read back as its class with the same codec, as a node reads
+     * another context's published stream from its text (`PeerEvents.decode`). A commit without a state keeps none, its
+     * events still copied. A state or an event that cannot be written, or an event that cannot be read back, fails the
+     * specification ([survived]).
      */
     private fun ownCopy(commit: StateEvent<*>): StateEvent<*> {
-        val state = commit.state ?: return commit
-        val model = models().firstOrNull { it.type == commit.ref.type && it.stateType.isInstance(state) }
-        val text = codec.stateText(state)
+        val state = commit.state
+        val model = models().firstOrNull {
+            it.type == commit.ref.type && (state == null || it.stateType.isInstance(state))
+        }
+        val events = commit.events.map { ownCopy(model, it) }
+        // Written now, read on the handler's first read: what the state is at this commit, not after a later one.
+        val decode: () -> Any? = if (state == null) {
+            { null }
+        } else {
+            val text = survived("state", state) { codec.stateText(state) }
+            if (model != null) {
+                { codec.decodeState(model, text) }
+            } else {
+                { codec.decodeTree(codec.mapper.readTree(text), state.javaClass) }
+            }
+        }
         return StateEvent.deferred(
             commit.ref,
             commit.version,
@@ -239,12 +256,48 @@ internal class ProcessorHandling(
             commit.requestId,
             commit.commandType,
             commit.commitTime,
-            commit.events,
+            events,
             commit.scope,
             commit.causation,
             commit.headers,
             commit.operator,
-        ) { if (model != null) codec.decodeState(model, text) else WowJson.mapper.readValue(text, state.javaClass) }
+            decode,
+        )
+    }
+
+    /** [event] decoded from its JSON as a node decodes it: by [model] when it declares the event, else as its class. */
+    private fun ownCopy(model: AggregateModel<*>?, event: Any): Any {
+        // An event the spec gives that its aggregate's model does not declare is decoded as its class.
+        val declaring = model?.takeIf { runCatching { it.eventType(event.javaClass) }.isSuccess }
+        return survived("event", event) {
+            if (declaring != null) {
+                codec.decode(declaring, codec.encode(declaring, event))
+            } else {
+                codec.decodeTree(codec.mapper.readTree(codec.stateText(event)), event.javaClass)
+            }
+        }
+    }
+
+    /**
+     * What [copy] makes of [value], the commit's [what]; a [value] that cannot be written to its JSON or read back
+     * fails the specification, naming its class and the member, since a node hands a handler only what it decoded.
+     */
+    private fun <T> survived(what: String, value: Any, copy: () -> T): T = try {
+        copy()
+    } catch (failure: JacksonException) {
+        val member = failure.path.joinToString("") { reference ->
+            when {
+                reference.propertyName != null -> ".${reference.propertyName}"
+                reference.index >= 0 -> "[${reference.index}]"
+                else -> ""
+            }
+        }.removePrefix(".").ifEmpty { "(the $what)" }
+        throw AssertionError(
+            "The $what ${value.javaClass.name} does not survive its JSON at $member: a node hands each processor " +
+                "handler the $what decoded from its JSON, so this specification decodes it too." +
+                failure.originalMessage?.let { " $it" }.orEmpty(),
+            failure,
+        )
     }
 
     /**

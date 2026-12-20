@@ -24,7 +24,12 @@ import java.util.PriorityQueue
  *
  * - **parked** from an ordinal ([EntrySource.ordinalOf]): its entries from there on are skipped until the parking is
  *   resolved;
- * - **retrying**: a retry handles the parked entries in the aggregate's lane, and its new entries queue behind it;
+ * - **retrying**: a retry handles the parked entries in the aggregate's lane. While it runs from a standing ledger
+ *   entry ([holding]), its new entries from the parked one on are skipped and held as a parked aggregate's are, so the
+ *   watermark and the partition's other aggregates go on (#9782); the ledger entry, which the retry resolves only at
+ *   its end, still parks them. The retry reads on past them before it ends ([readsOn]); its aggregate's entries
+ *   arriving before it runs, or after its last read, queue behind it. A retry that fails or stops leaves them parked
+ *   by the ledger entry, from which the next retry reads them again;
  * - **skipping**: a skip resolves the ledger entry; the entries the parking skips stay skipped meanwhile, and a retry
  *   asked for meanwhile starts nothing, so what the skip discards is never handled.
  *
@@ -42,6 +47,11 @@ internal class ParkStates(
     parked: Map<AggregateRef, ParkedAggregate>,
     ordinalOf: (ParkedAggregate) -> Long,
     watermark: Long = 0L,
+    /**
+     * Told of each aggregate whose parking is resolved here, with that parking as this worker resolved it in the ledger
+     * (null when unknown), under the worker's monitor ([ResolutionMarks]).
+     */
+    private val resolvedHere: (AggregateRef, ParkedAggregate?) -> Unit = { _, _ -> },
 ) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
@@ -66,11 +76,18 @@ internal class ParkStates(
     /** Number of aggregates currently tracked in [retriedThrough]; internal for tests (#8426). */
     internal val retriedCount: Int get() = retriedThrough.size
 
-    /** Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it. Marked if it is. */
+    /**
+     * Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it, or retried from a ledger
+     * entry at or before it. Marked if it is.
+     */
     fun holds(ref: AggregateRef, ordinal: Long): Boolean {
         if (states.isEmpty()) return false
-        val from = states[ref]?.fromOrdinal ?: return false
-        return (ordinal >= from).also { if (it) held[ref] = checks }
+        val state = states[ref] ?: return false
+        val from = state.fromOrdinal ?: return false
+        if (ordinal < from) return false
+        held[ref] = checks
+        if (state is State.Retrying) state.heldThrough = maxOf(state.heldThrough ?: ordinal, ordinal)
+        return true
     }
 
     /**
@@ -125,7 +142,7 @@ internal class ParkStates(
     }
 
     /** Clears [held]'s aggregate, only while its state is still the one read. */
-    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state)
+    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state).also { if (it) resolvedHere(held.ref, null) }
 
     /**
      * Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry already handled: a resolved retry, or an
@@ -176,15 +193,8 @@ internal class ParkStates(
      */
     fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
-            is State.Retrying -> if (state.heldInLaneFrom == null || ordinal < state.heldInLaneFrom) {
-                states[ref] = State.Retrying(
-                    state.result,
-                    ordinal,
-                    state.failedAt,
-                    state.joinable,
-                    state.handledFrom,
-                    state.handledThrough,
-                )
+            is State.Retrying -> if (state.heldInLaneFrom.let { it == null || ordinal < it }) {
+                state.heldInLaneFrom = ordinal
             }
             is State.Skipping -> if (state.parked == null || ordinal < state.parked.fromOrdinal) {
                 states[ref] = State.Skipping(State.Parked(ordinal, entry))
@@ -229,8 +239,9 @@ internal class ParkStates(
     }
 
     /**
-     * Marks [ref] retrying, with the retry's [result]: from now on its new entries queue behind the retry, while
-     * [fromOrdinal] (or any earlier ordinal already held) still holds back a live item already popped from its lane.
+     * Marks [ref] retrying, with the retry's [result]: from now on its new entries queue behind the retry until it runs
+     * ([holding]), while [fromOrdinal] (or any earlier ordinal already held) still holds back a live item already
+     * popped from its lane.
      */
     fun retrying(
         ref: AggregateRef,
@@ -244,6 +255,29 @@ internal class ParkStates(
             else -> current ?: fromOrdinal
         }
         states[ref] = State.Retrying(result, heldFrom, failedAt)
+    }
+
+    /**
+     * [ref]'s retry answering [result] runs while a ledger entry parks the aggregate from [fromOrdinal] or earlier: its
+     * new entries from [fromOrdinal] on are held, as a parked aggregate's are, until it reads on to them ([readsOn]).
+     */
+    fun holding(ref: AggregateRef, result: CompletableDeferred<RetryOutcome>, fromOrdinal: Long) {
+        val state = states[ref] as? State.Retrying ?: return
+        if (state.result === result) state.holdFrom = fromOrdinal
+    }
+
+    /**
+     * Whether [ref]'s retry answering [result], having handled its aggregate's entries through the ordinal [handled],
+     * reads on: it held an entry past them (#9782). Otherwise it holds no more of them, and the entries arriving until
+     * it ends queue behind it.
+     */
+    fun readsOn(ref: AggregateRef, result: CompletableDeferred<RetryOutcome>, handled: Long?): Boolean {
+        val state = states[ref] as? State.Retrying ?: return false
+        if (state.result !== result) return false
+        val held = state.heldThrough
+        if (held != null && (handled == null || held > handled)) return true
+        state.holdFrom = null
+        return false
     }
 
     /** [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. */
@@ -285,9 +319,10 @@ internal class ParkStates(
         }
     }
 
-    /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it. */
-    fun resolved(ref: AggregateRef) {
+    /** [ref] is no longer parked: the ledger has no entry of it, or its retry resolved it, [parking] when known. */
+    fun resolved(ref: AggregateRef, parking: ParkedAggregate? = null) {
         states.remove(ref)
+        resolvedHere(ref, parking)
     }
 
     /**
@@ -306,9 +341,14 @@ internal class ParkStates(
      * Ends the skip of [ref] ([skipping]): the aggregate is no longer parked when its ledger entry was [resolved], and
      * is parked as it was when the ledger write failed. Only one skip of it runs at a time, so the skip is this one.
      */
-    fun skipped(ref: AggregateRef, resolved: Boolean) {
+    fun skipped(ref: AggregateRef, resolved: Boolean, parking: ParkedAggregate? = null) {
         val parked = (states[ref] as? State.Skipping ?: return).parked
-        if (resolved || parked == null) states.remove(ref) else states[ref] = parked
+        if (resolved || parked == null) {
+            states.remove(ref)
+            resolvedHere(ref, parking)
+        } else {
+            states[ref] = parked
+        }
     }
 
     private class Retried(val ref: AggregateRef, val ordinal: Long, val sequence: Long)
@@ -320,19 +360,25 @@ internal class ParkStates(
         class Parked(override val fromOrdinal: Long, val entry: ParkedAggregate) : State
 
         /**
-         * A retry queued or running: [fromOrdinal] is null so newly admitted entries queue behind the retry rather than
-         * being skipped, while [heldInLaneFrom] preserves the parked ordinal so a live item already popped from the
-         * lane before the retry was queued is still held back and cannot overtake it (#8231).
+         * A retry queued or running. While it runs from a ledger entry, [holdFrom] is that entry's ordinal: newly admitted
+         * entries from there on are skipped and held, the highest of them [heldThrough], until the retry has read on to
+         * them (#9782); then, and for a replay, which no ledger entry parks, it is null, so newly admitted entries queue
+         * behind the retry rather than being skipped. [heldInLaneFrom] preserves the parked ordinal so a live item
+         * already popped from the lane before the retry was queued is still held back and cannot overtake it (#8231).
          */
         class Retrying(
             val result: CompletableDeferred<RetryOutcome>,
-            val heldInLaneFrom: Long?,
+            var heldInLaneFrom: Long?,
             val failedAt: Long? = null,
             var joinable: Boolean = true,
             var handledFrom: Long? = null,
             var handledThrough: Long? = null,
+            var holdFrom: Long? = null,
         ) : State {
-            override val fromOrdinal: Long? get() = null
+            /** The highest ordinal held from [holdFrom], null while none is. */
+            var heldThrough: Long? = null
+
+            override val fromOrdinal: Long? get() = holdFrom
         }
 
         /** A skip resolves the ledger entry: the entries [parked] skips stay skipped until it is resolved. */

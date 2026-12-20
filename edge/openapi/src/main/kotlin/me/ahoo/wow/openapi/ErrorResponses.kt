@@ -87,7 +87,24 @@ internal class ErrorResponses(
         val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
         return listed.entries.associateTo(LinkedHashMap()) { (status, entries) ->
             val name = alike?.takeIf { (_, theirs) -> theirs[status] == entries }?.first ?: kind
-            status.toString() to register("$scope.$name.$status", response(entries))
+            status.toString() to registerOwn("$scope.$name.$status", response(entries))
+        }
+    }
+
+    /**
+     * [register] of [response] as [name], or, when [name] holds another list, under a name of its own content,
+     * `<name>.<digest>`: two routes of one kind list different codes (the state read and the trace, the snapshot and
+     * the events query), which never meet at one status with the tables' statuses, and do once a host moves one of
+     * those codes to a status the other route lists (#9829). The document of the tables' statuses keeps its names.
+     * Under such an override the plain name is the list registered first, so which route's list it names follows the
+     * routes a document holds and their order; each name still refers to one content, and the others' are digests.
+     */
+    private fun registerOwn(name: String, response: Map<String, Any?>): Map<String, Any?> {
+        val known = registered[name]
+        return if (known == null || known == response) {
+            register(name, response)
+        } else {
+            register("$name.${"%08x".format(response.toString().hashCode())}", response)
         }
     }
 
@@ -128,7 +145,8 @@ internal class ErrorResponses(
      * port's among them, with 406, 413 and 415 when it takes a [body], and 415 when it is [typed], a `POST`), in a
      * route's words, and the statuses of the
      * codes it refuses with, its [errors], each with the codes of that status
-     * alone. A status the framework's codes alone answer is the shared `wow.route.<status>`; one that carries a code of
+     * alone. A status the framework's codes alone answer is the shared `wow.route.<status>` (another list there, under
+     * a host's override, its own by [registerOwn]); one that carries a code of
      * the route's is the route's own, `<context>.route.<name>.<status>`. A route refuses with its codes' statuses, so
      * it lists no `422` of a domain rejection it does not list. A code's status is the edge's: the host's override,
      * else its table's.
@@ -151,8 +169,13 @@ internal class ErrorResponses(
         val routeStatuses = own.map { it.first }.toSet()
         return (answers + own).groupBy({ it.first }, { it.second }).toSortedMap()
             .entries.associateTo(LinkedHashMap()) { (status, listed) ->
-                val scope = if (status in routeStatuses) "$context.route.$name" else "${WowSchemas.PREFIX}route"
-                status.toString() to register("$scope.$status", response(listed))
+                if (status in routeStatuses) {
+                    status.toString() to register("$context.route.$name.$status", response(listed))
+                } else {
+                    // Routes with and without a body list different answers at 413 and 415, which meet a framework
+                    // code once a host moves it there (#9829).
+                    status.toString() to registerOwn("${WowSchemas.PREFIX}route.$status", response(listed))
+                }
             }
     }
 

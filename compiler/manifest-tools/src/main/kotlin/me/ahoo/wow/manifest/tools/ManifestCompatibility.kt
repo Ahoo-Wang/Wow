@@ -197,9 +197,12 @@ object ManifestCompatibility {
         currentSource: String,
         eventTombstones: Map<String, EventTombstone> = emptyMap(),
         storedCommands: Map<String, StoredCommand> = emptyMap(),
+        schemas: Boolean = true,
     ): CompatibilityReport {
+        // Without [schemas], each side's `$defs` schemas compare as the empty schema; references are named as ever.
+        fun compared(defs: Map<String, Any?>) = if (schemas) defs else defs.mapValues { emptyMap<String, Any?>() }
         val changes = Changes(
-            SchemaCompatibility(baseline.defs, current.defs, baselineSource, currentSource),
+            SchemaCompatibility(compared(baseline.defs), compared(current.defs), baselineSource, currentSource),
             ReferencedCommands(baseline, current, peers),
             ScheduledCommands(baseline, peers),
             eventTombstones,

@@ -47,7 +47,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * tenant and scope), under [requestId], its reads on [queries] and its commands through [commands].
  *
  * The call acts in its caller's own tenant and scope unless [target] names others, as a node's call acts in the
- * `Wow-Scope` target of a caller that may name one: [RouteCall.caller] stays the caller in its own tenant and scope.
+ * `Wow-Scope` target of a caller that may name one: [RouteCall.caller] stays the caller in its own tenant and scope. A
+ * caller that may not name [target] is refused when the call is built, with the node's `403 wow.auth.forbidden`
+ * ([WowProblemException]), as a service route refuses the request before its handler runs.
  * Its reads are [queries], the query side before a caller is chosen (what `memoryQueries` gives), asked as [caller] in
  * [target]; its commands are [commands] sending as [caller], in [target] for what a request leaves out. Both by the
  * rules a node applies to them ([RouteCallQueries], [RouteCallCommands]).
@@ -114,6 +116,11 @@ private class TestRouteCall(
      */
     private val target: TargetScope? = tenants.targetOf(caller, givenTarget)
 
+    init {
+        // Admitted before anything of the call is used, as a service route refuses before its handler runs (#9864).
+        admitTarget()
+    }
+
     override val tenantId: String = target?.tenantId ?: caller.tenantId
 
     override val scope: Scope = target?.scope ?: caller.scope
@@ -127,7 +134,6 @@ private class TestRouteCall(
 
     override val queries: Queries
         get() {
-            admitTarget()
             return RouteCallQueries.of(
                 checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
                 caller,

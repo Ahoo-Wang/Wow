@@ -136,3 +136,25 @@ object Hrw {
         }
     }
 }
+
+/**
+ * [Hrw]'s assignment of [partitions] to the member set asked last, kept until another set is asked: an owner looked up
+ * once per command or notification costs one assignment per membership, not one each (#9762).
+ */
+internal class HrwAssignments(private val partitions: Int) {
+    private class Entry(val nodes: Set<String>, val owners: Map<Int, String>)
+
+    @Volatile
+    private var last: Entry? = null
+
+    /** The owner of [partition] when [nodes] are the members, or null when none applies, as [Hrw.owner]. */
+    fun ownerOf(partition: Int, nodes: Set<String>): String? {
+        if (partition !in 0 until partitions || nodes.isEmpty()) {
+            return null
+        }
+        val entry = last?.takeIf { it.nodes == nodes } ?: Entry(nodes, Hrw.assignment(nodes, partitions)).also {
+            last = it
+        }
+        return entry.owners[partition]
+    }
+}

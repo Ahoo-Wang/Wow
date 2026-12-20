@@ -12,6 +12,7 @@
  */
 
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import { isSurfaceDirty } from '../../src/tools/unsavedWork.js';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -210,8 +211,7 @@ describe('DashboardWorkbench tool registration bindings', () => {
     expect(blocked).toEqual({
       ok: false,
       blockedBy: 'dirty',
-      message:
-        'Current dashboard has unsaved changes; pass forceDiscardDirty: true to discard them.',
+      message: 'Current dashboard has unsaved changes.',
     });
 
     // switchView while dirty with forceDiscardDirty: true -> reverts and switches
@@ -377,6 +377,28 @@ describe('DataWorkbench and RecordParts tool registration bindings', () => {
       expect(getRecordBinding().explore?.canBack).toBe(false);
     });
 
+    // The binding reports the workbench's own leave rule.
+    expect(getRecordBinding().unsavedWork?.()).toBe(false);
+    act(() => {
+      getRecordBinding().runtime.edit({
+        filter: {
+          op: FilterOperator.AND,
+          children: [
+            { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+          ],
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(getRecordBinding().unsavedWork?.()).toBe(true);
+    });
+    act(() => {
+      getRecordBinding().runtime.revert();
+    });
+    await waitFor(() => {
+      expect(getRecordBinding().unsavedWork?.()).toBe(false);
+    });
+
     // switchView: not_found, dirty blocked, dirty forced
     expect(await getRecordBinding().switchView?.('missing-view')).toEqual({
       ok: false,
@@ -394,8 +416,7 @@ describe('DataWorkbench and RecordParts tool registration bindings', () => {
     ).toEqual({
       ok: false,
       blockedBy: 'dirty',
-      message:
-        'Current view has unsaved changes; pass forceDiscardDirty: true to discard them.',
+      message: 'Current view has unsaved changes.',
     });
 
     // Force-discard switch to analysis view
@@ -657,6 +678,19 @@ describe('ViewHost, DatasetWorkbench, EmbeddedDashboard, EmbeddedView, and Recor
         );
       expect(modalSurface).toBeDefined();
     });
+    // An embedded view has no save: even edited, it holds no work to lose.
+    const nested = registry
+      .getSnapshot()
+      .surfaces.find(
+        s => s.binding.kind === 'record' && s.binding.surfaceRole === 'modal',
+      )!;
+    const nestedBinding = nested.binding;
+    if (nestedBinding.kind !== 'record') throw new Error('expected record');
+    act(() => {
+      nestedBinding.runtime.edit({ pageSize: 3 });
+    });
+    expect(nested.binding.unsavedWork?.()).toBe(false);
+    expect(isSurfaceDirty(nested)).toBe(false);
 
     engine.dispose();
   });

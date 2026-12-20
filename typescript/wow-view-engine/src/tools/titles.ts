@@ -25,13 +25,14 @@ export type ToolLocale = 'zh-CN' | 'en';
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
 
-/** Built-in Simplified Chinese titles for all 11 `@ahoo-wang/wow-view-engine/tools` tools. */
+/** Built-in Simplified Chinese titles for all 12 `@ahoo-wang/wow-view-engine/tools` tools. */
 export const ZH_CN_VIEW_ENGINE_TOOL_TITLES: Readonly<Record<string, string>> = {
   catalog_discover: '发现目录与结构',
   field_lookup_values: '查询字段候选项',
   view_inspect: '查看当前视图',
   view_query: '查询并配置视图',
-  view_explore: '探索与导出视图',
+  view_explore: '探索视图',
+  view_export: '导出视图数据',
   dashboard_control: '控制仪表盘',
   form_inspect: '查看当前表单',
   form_prefill: '预填表单草稿',
@@ -283,19 +284,24 @@ export function buildManageViewUnavailablePrompt(
 export function buildFormUnavailableConfirmationPrompt(
   locale: ToolLocale,
   formId?: string,
+  reason?: string,
 ): ToolConfirmationPrompt {
   const isZh = locale === 'zh-CN';
+  const shownId = formId === undefined ? undefined : visibleText(formId);
   return {
     title: isZh ? '提交表单' : 'Submit Form',
     lines: [
       {
-        value: isZh
-          ? formId
-            ? `表单「${formId}」已关闭。`
-            : '当前没有打开的表单。'
-          : formId
-            ? `Form "${formId}" is no longer open.`
-            : 'No open form is currently available.',
+        value:
+          reason !== undefined
+            ? visibleText(reason)
+            : isZh
+              ? shownId
+                ? `表单「${shownId}」已关闭。`
+                : '当前没有打开的表单。'
+              : shownId
+                ? `Form "${shownId}" is no longer open.`
+                : 'No open form is currently available.',
       },
     ],
     tone: 'danger',
@@ -308,32 +314,64 @@ export function formConfirmationLabels(locale: ToolLocale): {
   readonly form: string;
   readonly command: string;
   readonly targetId: string;
+  readonly summary: string;
+  /** Marks a sent value of a field the form does not show. */
+  readonly hidden: string;
+  /** Marks a sent value that is no field of the form. */
+  readonly notAField: string;
+  readonly targets: string;
+  /** Stands for a secret value: sent, bound, never shown. */
+  readonly secret: string;
+  /** Names the parts of a value that are secret and not shown. */
+  readonly secretParts: (paths: string) => string;
 } {
   return locale === 'zh-CN'
-    ? { form: '表单', command: '命令', targetId: '目标 ID' }
-    : { form: 'Form', command: 'Command', targetId: 'Target ID' };
+    ? {
+        form: '表单',
+        command: '命令',
+        targetId: '目标 ID',
+        summary: '模型的说明',
+        hidden: '（隐藏字段）',
+        notAField: '（非表单字段）',
+        targets: '目标记录',
+        secret: '［敏感值，不显示］',
+        secretParts: paths => `（敏感部分不显示：${paths}）`,
+      }
+    : {
+        form: 'Form',
+        command: 'Command',
+        targetId: 'Target ID',
+        summary: "Model's note",
+        hidden: ' (hidden field)',
+        notAField: ' (not a field of the form)',
+        targets: 'Targets',
+        secret: '[sensitive value, not shown]',
+        secretParts: paths => ` (sensitive parts not shown: ${paths})`,
+      };
 }
 
-/** Builds the localized confirmation prompt for `form_submit`. */
+/**
+ * Builds the localized confirmation prompt for `form_submit`: its note is
+ * always the built-in one, so a note the model wrote is only ever a
+ * labelled line among those `lines` holds.
+ */
 export function buildFormSubmitConfirmationPrompt(
   locale: ToolLocale,
   input: {
     readonly title: string;
     readonly mode: FormMode;
     readonly lines: readonly ToolConfirmationLine[];
-    readonly customNote?: string;
     readonly destructive: boolean;
   },
 ): ToolConfirmationPrompt {
   const isZh = locale === 'zh-CN';
-  const note =
-    input.customNote ??
-    (isZh
-      ? `确认提交「${input.title}」（${ZH_CN_FORM_MODES[input.mode]}）。`
-      : `Submit "${input.title}" (${input.mode}).`);
+  const title = visibleText(input.title);
+  const note = isZh
+    ? `确认提交「${title}」（${ZH_CN_FORM_MODES[input.mode]}），发送以上每一个值。`
+    : `Submit "${title}" (${input.mode}) with every value listed above.`;
 
   return {
-    title: isZh ? `提交表单：${input.title}` : `Submit ${input.title}`,
+    title: isZh ? `提交表单：${title}` : `Submit ${title}`,
     lines: input.lines,
     note,
     tone: input.destructive ? 'danger' : 'default',

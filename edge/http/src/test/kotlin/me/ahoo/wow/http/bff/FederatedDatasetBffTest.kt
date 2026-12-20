@@ -13,10 +13,15 @@
 
 package me.ahoo.wow.http.bff
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.reactor.awaitSingleOrNull
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.internal.InternalServer
@@ -27,12 +32,17 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest
+import org.springframework.mock.web.server.MockServerWebExchange
 import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.reactive.function.server.HandlerStrategies
+import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyAndAwait
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
+import org.springframework.web.reactive.result.view.ViewResolver
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -559,6 +569,107 @@ class FederatedDatasetBffTest {
                 .take(1)
                 .blockFirst()
             firstEvent.assert().isNotNull()
+        }
+    }
+
+    @Test
+    fun `a relayed stream dropped unwritten after its head should stop the upstream's read (#9801)`() {
+        // As WebFlux drops a response when the request's coroutine is cancelled after the handler returned, or its
+        // write ends before it starts the body: nothing subscribes the body, so only the handover can stop the read.
+        val upstreamEnded = CompletableDeferred<Throwable?>()
+        val streamRoutes = coRouter {
+            POST("/wow/dataset/shop/live/query") {
+                val events = flow {
+                    var i = 0
+                    while (true) {
+                        emit(ServerSentEvent.builder("""{"seq":${i++}}""").event("row").build())
+                        delay(5)
+                    }
+                }.onCompletion { upstreamEnded.complete(it) }
+                ServerResponse.ok().contentType(MediaType.TEXT_EVENT_STREAM).bodyAndAwait(events)
+            }
+        }
+        InternalServer(streamRoutes).use { upstream ->
+            val options = FederatedDatasetBffOptions(mapOf("live" to URI.create("http://${upstream.address}")))
+            val exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/datasets/live/wow/dataset/shop/live/query")
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("""{"kind":"list"}"""),
+            )
+            val request = ServerRequest.create(exchange, HandlerStrategies.withDefaults().messageReaders())
+            val response = federatedDatasetBffRoutes(options).route(request).flatMap { it.handle(request) }
+                .block(java.time.Duration.ofSeconds(10))!!
+            response.statusCode().assert().isEqualTo(HttpStatus.OK)
+            // The write ends before it starts the body: the exchange's response was committed meanwhile, so its
+            // headers are written to no more and the body is never subscribed.
+            val dropped = MockServerWebExchange.from(MockServerHttpRequest.get("/"))
+            dropped.response.setComplete().block()
+            runCatching { response.writeTo(dropped, WRITE_CONTEXT).block(java.time.Duration.ofSeconds(10)) }
+            runBlocking { withTimeout(10.seconds) { upstreamEnded.await() } }
+                .assert().isInstanceOf(CancellationException::class.java)
+        }
+    }
+
+    @Test
+    fun `a relayed stream dropped unwritten releases every buffer read and stops an idle upstream (#9801)`() {
+        // Pooled-style buffers whose release is counted: the relay must release each it read, wherever it holds it.
+        val allocator = io.netty.buffer.UnpooledByteBufAllocator(false)
+        val factory = org.springframework.core.io.buffer.NettyDataBufferFactory(allocator)
+        val read = CopyOnWriteArrayList<org.springframework.core.io.buffer.NettyDataBuffer>()
+        val cancelled = CompletableDeferred<Unit>()
+        fun buffer() = factory.wrap(allocator.buffer(16).writeBytes("data: {}\n\n".toByteArray())).also { read += it }
+        val bodies = mapOf<String, reactor.core.publisher.Flux<org.springframework.core.io.buffer.DataBuffer>>(
+            // As fast as asked: anything read ahead of the response must be released when it is dropped.
+            "fast" to reactor.core.publisher.Flux.generate { sink -> sink.next(buffer() as org.springframework.core.io.buffer.DataBuffer) },
+            // One event, then idle, as an SSE stream between events: only the channel's close can stop it.
+            "idle" to reactor.core.publisher.Flux.concat(
+                reactor.core.publisher.Mono.fromCallable<org.springframework.core.io.buffer.DataBuffer> { buffer() },
+                reactor.core.publisher.Flux.never(),
+            ).doOnCancel { cancelled.complete(Unit) },
+        )
+        for ((case, body) in bodies) {
+            val webClient = org.springframework.web.reactive.function.client.WebClient.builder()
+                .exchangeFunction {
+                    reactor.core.publisher.Mono.just(
+                        org.springframework.web.reactive.function.client.ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
+                            .body(body)
+                            .build(),
+                    )
+                }
+                .build()
+            val options = FederatedDatasetBffOptions(mapOf("live" to URI.create("http://upstream.test")))
+            val exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/datasets/live/wow/dataset/shop/live/query")
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("""{"kind":"list"}"""),
+            )
+            val request = ServerRequest.create(exchange, HandlerStrategies.withDefaults().messageReaders())
+            val response = federatedDatasetBffRoutes(options, webClient = webClient).route(request)
+                .flatMap { it.handle(request) }
+                .block(java.time.Duration.ofSeconds(10))!!
+            // Let the read run ahead of the response before it is dropped.
+            Thread.sleep(200)
+            val dropped = MockServerWebExchange.from(MockServerHttpRequest.get("/"))
+            dropped.response.setComplete().block()
+            runCatching { response.writeTo(dropped, WRITE_CONTEXT).block(java.time.Duration.ofSeconds(10)) }
+            if (case == "idle") {
+                runBlocking { withTimeout(10.seconds) { cancelled.await() } }
+            }
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (read.any { it.nativeBuffer.refCnt() > 0 } && System.nanoTime() < deadline) Thread.sleep(10)
+            read.filter { it.nativeBuffer.refCnt() > 0 }.size.assert().describedAs(case).isZero()
+            read.clear()
+        }
+    }
+
+    private companion object {
+        val WRITE_CONTEXT = object : ServerResponse.Context {
+            override fun messageWriters() = HandlerStrategies.withDefaults().messageWriters()
+
+            override fun viewResolvers(): List<ViewResolver> = emptyList()
         }
     }
 }

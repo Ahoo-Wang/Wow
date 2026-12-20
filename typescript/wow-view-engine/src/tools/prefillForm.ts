@@ -62,10 +62,6 @@ const FORM_PREFILL_SCHEMA: ToolSchemaObject = {
       description:
         'Optional display labels for reference/multi_reference fields.',
     },
-    overwriteDirty: {
-      type: 'boolean',
-      description: 'Default false: skips fields already edited by the user.',
-    },
     validate: {
       type: 'boolean',
       description: 'Run validation after prefill; defaults to true.',
@@ -170,7 +166,7 @@ function buildPrefillFeedback(
   }
   if (allSkipped.some(entry => entry.reason === 'user_dirty')) {
     hintParts.push(
-      'Pass overwriteDirty: true to overwrite user-edited dirty fields if intended.',
+      'Fields the user edited are kept as the user wrote them: to change one, ask the user to change it in the form.',
     );
   }
   return {
@@ -182,7 +178,6 @@ function buildPrefillFeedback(
 function partitionPrefillValues(
   snap: FormSnapshot,
   rawValues: Readonly<Record<string, unknown>>,
-  overwriteDirty: boolean,
 ): {
   readonly acceptedValues: Record<string, ToolJsonValue>;
   readonly preSkipped: FormPrefillResult['skipped'][number][];
@@ -286,7 +281,7 @@ function partitionPrefillValues(
       });
       continue;
     }
-    if (!overwriteDirty && dirtySet.has(path)) {
+    if (dirtySet.has(path)) {
       preSkipped.push({ path, reason: 'user_dirty' });
       continue;
     }
@@ -313,7 +308,7 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
     name: 'form_prefill',
     title: 'Prefill Active Form Draft',
     description:
-      'Fill draft values into the topmost open form without submitting. Respects user dirtyFields by default and rejects readOnly, disabled, hidden, secret/sensitive, unknown, or invalid-option fields.',
+      'Fill draft values into the topmost open form without submitting. Never changes a field the user edited (dirtyFields); rejects readOnly, disabled, hidden, secret/sensitive, unknown, or invalid-option fields.',
     domain: 'form',
     safety: 'draft',
     risk: 'safe',
@@ -373,10 +368,9 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
         );
       }
 
-      const overwriteDirty = args.overwriteDirty === true;
       const shouldValidate = args.validate !== false;
       const { acceptedValues, preSkipped, preRejected, editablePaths } =
-        partitionPrefillValues(snap, rawValues, overwriteDirty);
+        partitionPrefillValues(snap, rawValues);
       const filteredLabels = filterAcceptedLabels(args.labels, acceptedValues);
 
       let result: FormPrefillResult;
@@ -387,7 +381,7 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
             ...(filteredLabels ? { labels: filteredLabels } : {}),
           },
           {
-            overwriteDirty,
+            overwriteDirty: false,
             validate: shouldValidate,
             signal: ctx.signal,
           },

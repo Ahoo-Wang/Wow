@@ -21,6 +21,7 @@ import type {
 import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
 import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
 import { handleDraftEdit } from './controlDashboardDraft.js';
+import { discardRefusal, isSurfaceDirty, leaveRefusal } from './unsavedWork.js';
 import {
   buildDashboardControlSchema,
   DASHBOARD_EDIT_ACTIONS,
@@ -348,6 +349,14 @@ async function handleReadAction(
         },
       );
     }
+    // Only a panel that can be opened leaves the board.
+    const known = runtime
+      .getSnapshot()
+      .draft.panels.some(panel => panel.id === panelId);
+    const left = known
+      ? leaveRefusal(deps.registry, 'Opening the panel in a workbench')
+      : undefined;
+    if (left) return left;
     if (await binding.openPanelInWorkbench(panelId)) {
       return toToolJsonObject({ ok: true, action, panelId });
     }
@@ -405,6 +414,10 @@ export function createDashboardControlTool(
       if (EDIT_ACTIONS.has(action)) {
         if (!deps.allowDraftEdit || binding.editable === false) {
           return draftEditForbiddenError(deps, binding, action);
+        }
+        // A revert takes back every unsaved change, the user's included.
+        if (action === 'revert' && isSurfaceDirty(resolved.entry)) {
+          return discardRefusal('Reverting the dashboard', binding.targetId);
         }
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,
