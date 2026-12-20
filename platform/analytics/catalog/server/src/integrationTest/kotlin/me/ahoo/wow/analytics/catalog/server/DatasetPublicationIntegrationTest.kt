@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
+import me.ahoo.wow.api.wire.DevelopmentHeaders.OWNER
 import me.ahoo.wow.api.wire.DevelopmentHeaders.TENANT
 import me.ahoo.wow.api.wire.DevelopmentHeaders.USER
 import me.ahoo.wow.tck.containers.WowContainers
@@ -46,7 +47,7 @@ class DatasetPublicationIntegrationTest {
         .build()
 
     init {
-        listOf(DATABASE, VIEWS).forEach { execute("DROP DATABASE IF EXISTS $it") }
+        listOf(DATABASE, VIEWS, SCOPED_VIEWS).forEach { execute("DROP DATABASE IF EXISTS $it") }
         execute("CREATE DATABASE $DATABASE")
         execute(
             "CREATE TABLE $DATABASE.shop__order__state (id String, tenant_id String, owner_id String, version UInt32, " +
@@ -110,22 +111,78 @@ class DatasetPublicationIntegrationTest {
         )
     }
 
+    private fun start(views: String) = startCatalog(
+        "wow.clickhouse.endpoint" to container.httpUrl,
+        "wow.clickhouse.username" to container.username,
+        "wow.clickhouse.password" to container.password,
+        "wow.clickhouse.database" to DATABASE,
+        "wow.analytics.catalog.databases" to DATABASE,
+        "wow.analytics.catalog.connection" to "warehouse",
+        "wow.analytics.catalog.trusted-writers.${container.username}" to "shop",
+        "wow.analytics.catalog.refresh-interval" to "200ms",
+        "wow.analytics.catalog.datasets.database" to views,
+        "wow.analytics.catalog.datasets.refresh-interval" to "100ms",
+    )
+
+    @Test
+    fun `a scope's column should be masked and limited as its source marks it, and still scope the rows`() {
+        execute("CREATE TABLE $DATABASE.visits (tenant String, owner UInt64, id String) ENGINE = MergeTree ORDER BY id")
+        execute("INSERT INTO $DATABASE.visits VALUES ('t-one', 139, 'v1'), ('t-one', 150, 'v2'), ('t-two', 139, 'v3')")
+        start(SCOPED_VIEWS).use { node ->
+            val visits = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "visits")
+            node.command(visits, "draft-source", """{"database":"$DATABASE","table":"visits"}""").assertOk()
+            node.command(visits, "revise-source", """{"tenantColumn":"tenant","ownerColumn":"owner"}""").assertOk()
+            node.command(
+                visits,
+                "review-source-sensitivity",
+                """{"fields":[{"path":"tenant","level":"display","keepPrefix":2},{"path":"id"},""" +
+                    """{"path":"owner","level":"confidential"}]}""",
+            ).assertOk()
+            node.command(visits, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            val id = AnalyticsCatalogContext.datasetIdOf("shop", "visits")
+            val definition = """{"sources":[{"alias":"v","sourceId":"$visits"}],"subject":"v",""" +
+                """"columns":[{"name":"visit_id","from":"v.id"}],"identity":"visit_id"}"""
+            node.datasetCommand(
+                id,
+                "draft-dataset",
+                """{"context":"shop","name":"visits","definition":$definition}""",
+                Who.EDITOR,
+            ).assertOk()
+            node.datasetCommand(id, "publish-dataset", "{}", Who.EDITOR).assertOk()
+
+            val path = "/wow/dataset/shop/visits/query"
+            fun query(kind: String, filter: String = """{"op":"match-all"}""") =
+                """{"kind":"$kind","filter":$filter,"sort":[{"field":"visit_id","direction":"asc"}]}"""
+            val tenant = Who(mapOf(USER to "reader", TENANT to "t-one"))
+            val owner = Who(tenant.headers + (OWNER to "139"))
+            eventually("the dataset served") { node.post(path, query("list"), tenant).status == OK }
+            val rows = node.post(path, query("list"), tenant).assertOk().json["list"].values().toList()
+            rows.map { it["visit_id"].asString() }.assert().containsExactly("v1", "v2")
+            rows.forEach { row ->
+                row["tenant_id"].asString().assert().startsWith("t-").isNotEqualTo("t-one")
+                row["owner_id"].asString().assert().doesNotContain("139").doesNotContain("150")
+            }
+            // The scope compares what is stored: an owner reads its own rows of its own tenant.
+            node.post(path, query("list"), owner).assertOk().json["list"].values().map { it["visit_id"].asString() }
+                .toList().assert().containsExactly("v1")
+            listOf(
+                """{"op":"eq","field":"owner_id","value":"139"}""",
+                """{"op":"owner-id","value":"139"}""",
+            ).forEach { node.post(path, query("list", it), tenant).status.assert().isEqualTo(BAD_REQUEST) }
+            // A position holds the tenant: read by page.
+            node.post(path, query("cursor"), tenant).status.assert().isEqualTo(BAD_REQUEST)
+            node.post(path, query("paged"), tenant).assertOk()
+            val record = node.get(path, tenant).assertOk().json["record"]
+            record["paging"].values().map { it.asString() }.toList().assert().doesNotContain("cursor")
+            record["stream"]["resumable"].asBoolean().assert().isFalse()
+        }
+    }
+
     @Test
     @Suppress("LongMethod") // A dataset's life from publication to retirement, in the order it is lived.
     fun `a wide table over a Wow table and an analyst's table should be published, queried masked, and retired`() {
         appendRow()
-        startCatalog(
-            "wow.clickhouse.endpoint" to container.httpUrl,
-            "wow.clickhouse.username" to container.username,
-            "wow.clickhouse.password" to container.password,
-            "wow.clickhouse.database" to DATABASE,
-            "wow.analytics.catalog.databases" to DATABASE,
-            "wow.analytics.catalog.connection" to "warehouse",
-            "wow.analytics.catalog.trusted-writers.${container.username}" to "shop",
-            "wow.analytics.catalog.refresh-interval" to "200ms",
-            "wow.analytics.catalog.datasets.database" to VIEWS,
-            "wow.analytics.catalog.datasets.refresh-interval" to "100ms",
-        ).use { node ->
+        start(VIEWS).use { node ->
             val orders = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__order__state")
             eventually("the Wow table adopted") {
                 node.get("/analytics-catalog/source/$orders/state", Who.VIEWER).status == OK
@@ -254,6 +311,7 @@ class DatasetPublicationIntegrationTest {
     private companion object {
         const val DATABASE = "wow_dataset_publication_it"
         const val VIEWS = "wow_datasets_it"
+        const val SCOPED_VIEWS = "wow_datasets_scoped_it"
         const val QUERY = "/wow/dataset/shop/order_customers/query"
         const val OK = 200
         const val BAD_REQUEST = 400

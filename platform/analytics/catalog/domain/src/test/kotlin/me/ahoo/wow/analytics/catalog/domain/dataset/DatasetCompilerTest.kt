@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
@@ -24,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
+import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
@@ -306,7 +308,7 @@ class DatasetCompilerTest {
             listOf(SourceColumn("tenant", "String"), SourceColumn("doc", "JSON")),
             tenant = "tenant",
             sensitivity = listOf(
-                me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity("doc", SensitivityLevel.DISPLAY)
+                FieldSensitivity("doc", SensitivityLevel.DISPLAY)
             ),
         )
         val inside = DatasetDefinition(
@@ -316,6 +318,41 @@ class DatasetCompilerTest {
         )
         DatasetCompiler.compile(bound(inside, mapOf("events" to json)), "shop", "events", 1).ddl.assert()
             .contains("toString(`e`.`doc`.`address`.`city`) AS `city`")
+    }
+
+    @Test
+    fun `a scope's column should be protected as its source marks it, shown by its text when it is not text`() {
+        fun compiled(vararg marks: FieldSensitivity): DatasetArtifact {
+            val orders = DatasetFixtures.analyst(
+                "orders",
+                listOf(SourceColumn("tenant", "String"), SourceColumn("owner", "UInt64"), SourceColumn("id", "String")),
+                tenant = "tenant",
+                owner = "owner",
+                sensitivity = marks.toList(),
+            )
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("o", "orders")),
+                subject = "o",
+                columns = listOf(DatasetColumn("order_id", from = "o.id")),
+            )
+            return DatasetCompiler.compile(bound(definition, mapOf("orders" to orders)), "shop", "orders", 1)
+        }
+        val marked = compiled(
+            FieldSensitivity("tenant", SensitivityLevel.DISPLAY, keepPrefix = 2),
+            FieldSensitivity("owner", SensitivityLevel.CONFIDENTIAL),
+        )
+        marked.fields.map { it.name to it.sensitivity }.assert().containsExactly(
+            "tenant_id" to DatasetSensitivity(SensitivityLevel.DISPLAY, 2),
+            "owner_id" to DatasetSensitivity(SensitivityLevel.CONFIDENTIAL),
+            "order_id" to null,
+        )
+        marked.fields.first().inputs.assert().containsExactly("orders/tenant")
+        marked.ddl.assert().contains("`o`.`tenant` AS `tenant_id`").contains("toString(`o`.`owner`) AS `owner_id`")
+        marked.approvals.assert().isEmpty()
+
+        val unmarked = compiled(FieldSensitivity("tenant"), FieldSensitivity("owner"))
+        unmarked.fields.map { it.name }.assert().containsExactly("order_id")
+        unmarked.ddl.assert().contains("`o`.`owner` AS `owner_id`")
     }
 
     @Test
