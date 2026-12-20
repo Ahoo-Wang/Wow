@@ -24,10 +24,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.reactor.ReactorContext
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
@@ -43,11 +45,12 @@ import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveBefore
 import me.ahoo.wow.http.withKeepAlive
-import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -85,6 +88,62 @@ internal data class CommandTarget(
      * on this port, which the public port refuses on a node without an authorizer.
      */
     val operational: Boolean get() = command in SystemCommandGroups.OPERATIONAL
+
+    companion object {
+        /** Builds a [CommandTarget] for a Manifest command of [aggregate] in [context]. */
+        fun forManifest(
+            context: String,
+            aggregate: String,
+            command: CommandManifest,
+            idVariable: String?,
+        ): CommandTarget = if (command.system) {
+            system(context, aggregate, command.name, idVariable)
+        } else {
+            CommandTarget(
+                context = context,
+                aggregate = aggregate,
+                command = command.name,
+                idVariable = idVariable,
+                creates = command.creation == Creation.REQUIRED,
+                internal = command.internal,
+            )
+        }
+
+        /**
+         * The command the route of the system command [name] sends, of [aggregate] (null for a context's command) in
+         * [context]: a lifecycle command to the aggregate of the path's id; the snapshot rebuild to the instance of the
+         * built-in rebuild aggregate named by [aggregate], whose snapshots it rebuilds; a job command to the instance
+         * of the built-in job aggregate the path's id names.
+         */
+        fun system(
+            context: String,
+            aggregate: String?,
+            name: String,
+            idVariable: String? = CommandHandler.ID,
+        ): CommandTarget = when {
+            name == SnapshotRebuilds.REBUILD_SNAPSHOT -> CommandTarget(
+                context = context,
+                aggregate = SnapshotRebuilds.AGGREGATE,
+                command = name,
+                idVariable = null,
+                id = checkNotNull(aggregate),
+            )
+
+            name in ScheduleJobs.COMMANDS -> CommandTarget(
+                context = context,
+                aggregate = ScheduleJobs.AGGREGATE,
+                command = name,
+                idVariable = idVariable,
+            )
+
+            else -> CommandTarget(
+                context = context,
+                aggregate = checkNotNull(aggregate) { "The system command $name has no aggregate." },
+                command = name,
+                idVariable = idVariable,
+            )
+        }
+    }
 }
 
 /**
@@ -142,6 +201,8 @@ internal class CommandHandler(
     /** The commands each service may call on the internal port; every one without. */
     private val permits: CallPermits? = null,
 ) {
+    private val admission = PublicCommandAdmission(gateway, statuses, headers, options)
+
     /** Admits the internal caller and `Wow-Call` header without executing a command, for excluded catch-all paths. */
     suspend fun authenticateCall(request: ServerRequest) {
         val caller = authenticator.authenticate(request)
@@ -180,22 +241,19 @@ internal class CommandHandler(
         Negotiation.checkJsonBody(request, typeRequired = request.method() == HttpMethod.POST)
         refuseIfMatch(request, target)
         val expectedVersion = headers.expectedVersion(request, target.context, target.creates)
-        val command = ServerCommandRequest(
-            context = target.context,
-            aggregate = target.aggregate,
-            command = target.command,
-            body = CommandBody.Bytes(request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: EMPTY_BODY),
+        val bodyBytes = request.awaitBytesOrNull() ?: PublicCommandAdmission.EMPTY_BYTES
+        val aggregateId = target.idVariable?.let(request::pathVariable)
+        val targetScope = headers.target(request)
+        val command = admission.buildCommand(
+            target = target,
+            aggregateId = aggregateId,
             caller = caller,
-            aggregateId = target.id ?: target.idVariable?.let(request::pathVariable),
-            targetScope = headers.target(request),
-            requestId = headers.requestId(request, options.requestIdHeaders),
+            headers = SpringHeaderView(request.headers()),
+            remoteAddress = request.remoteAddress().orElse(null),
             expectedVersion = expectedVersion,
-            headers = headers.facts(request, options.requestFacts),
-            wait = headers.wait(request, gateway.defaultWaitTimeout(target.context)),
-            trace = traceOf(request),
+            bodyBytes = bodyBytes,
+            targetScope = targetScope,
             call = call,
-            // A request id the calling service's client derived, which its root marks (#7692).
-            frameworkRequestId = call?.request?.frameworkRequestId == true,
         )
         val ifMatch = request.headers().firstHeader(WowHeaders.IF_MATCH) != null
         return if (eventStream) stream(command, ifMatch) else execute(command, ifMatch)
@@ -335,19 +393,8 @@ internal class CommandHandler(
         /** The W3C trace context header that names the caller's span; without it a request carries no trace. */
         const val TRACEPARENT: String = "traceparent"
 
-        /** The W3C trace context headers that go with [TRACEPARENT]. */
-        private val TRACE_STATE = listOf("tracestate", "baggage")
-
         /** The W3C trace context [request] carries; empty without a [TRACEPARENT]. */
-        internal fun traceOf(request: ServerRequest): Map<String, String> {
-            val headers = request.headers()
-            val parent = headers.firstHeader(TRACEPARENT) ?: return emptyMap()
-            return buildMap {
-                put(TRACEPARENT, parent)
-                TRACE_STATE.forEach { name -> headers.firstHeader(name)?.let { put(name, it) } }
-            }
-        }
-
-        private val EMPTY_BODY = "{}".toByteArray()
+        internal fun traceOf(request: ServerRequest): Map<String, String> =
+            PublicCommandAdmission.traceOf(SpringHeaderView(request.headers()))
     }
 }

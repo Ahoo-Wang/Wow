@@ -101,24 +101,25 @@ internal class RequestHeaders(
     }
 
     /** Parses combined `Wow-Scope` lines into a single-tenant [TargetScope], or throws 400 `wow.request.malformed`. */
-    fun targetFromLines(combined: String?): TargetScope? = combined?.let {
+    fun targetFromLines(combined: String?): TargetScope? = parseScope(combined, ScopeHeader::parse)
+
+    /**
+     * Parses combined `Wow-Scope` lines with query syntax (including multi-tenant targets), or throws 400
+     * `wow.request.malformed`.
+     */
+    fun queryTargetFromLines(combined: String?): ScopeHeader.QueryTarget? = parseScope(combined, ScopeHeader::parseQuery)
+
+    private fun <T> scope(request: ServerRequest, parse: (String) -> T): T? =
+        parseScope(request.lines(WowHeaders.SCOPE), parse)
+
+    private fun <T> parseScope(combined: String?, parse: (String) -> T): T? = combined?.let {
         try {
-            ScopeHeader.parse(it)
+            parse(it)
         } catch (invalid: IllegalArgumentException) {
             // ScopeHeader names what does not parse in every refusal of its own.
             throw problem(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!)
         }
     }
-
-    private fun <T> scope(request: ServerRequest, parse: (String) -> T): T? =
-        request.lines(WowHeaders.SCOPE)?.let {
-            try {
-                parse(it)
-            } catch (invalid: IllegalArgumentException) {
-                // ScopeHeader names what does not parse in every refusal of its own.
-                throw problem(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!)
-            }
-        }
 
     /**
      * The expected version of `If-Match` ([EntityTags.ifMatch]), null without it, for a command of [context] that
