@@ -17,6 +17,7 @@ package me.ahoo.wow.analytics.catalog.server
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -37,12 +38,15 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.analytics.catalog.server.DatasetPublicationsRoute.FeedQuery
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.FilterOperator
+import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
@@ -141,6 +145,33 @@ class DatasetPublicationWatcherTest {
             now += Duration.ofMinutes(5).toMillis()
             watcher.sync().assert().isEqualTo(1)
             datasets[AggregateType("shop", "orders")].assert().isNull()
+        }
+
+    @Test
+    fun `the feed should answer a change of an earlier time that became readable after the cursor moved past it`(): Unit =
+        runBlocking {
+            // Answers what the read asks for, as the store does.
+            every { api.trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+                val since = when (val filter = firstArg<ListQuery>().filter) {
+                    is GreaterThanOrEqualFilter -> filter.value as Long
+                    is GreaterThanFilter -> filter.value as Long + 1
+                    else -> Long.MIN_VALUE
+                }
+                rows.filter { it.lastEventTime >= since }.asFlow()
+            }
+            val route = DatasetPublicationsRoute({ api }, { null })
+            suspend fun poll(since: Long) =
+                route.loadFeed(FeedQuery(app = null, emptySet(), emptySet(), DatasetDistribution.STABLE_CHANNEL, since))
+            rows = listOf(row("items", 1, at = 103_000L))
+            poll(since = 90_000L).cursor.assert().isEqualTo(103_000L)
+            // Committed before it, readable after it.
+            rows = listOf(row("orders", 1, at = 100_000L, retired = true)) + rows
+            val late = poll(since = 103_000L)
+            late.cursor.assert().isEqualTo(103_000L)
+            late.datasets.map { it.name to it.status }.assert()
+                .containsExactly("shop.items" to DatasetStatus.PUBLISHED, "shop.orders" to DatasetStatus.RETIRED)
+            // Older than the margin: the next full read's.
+            poll(since = 130_001L).datasets.map { it.name }.assert().containsExactly("shop.items")
         }
 
     @Test

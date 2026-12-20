@@ -250,7 +250,13 @@ class DatasetPublicationsServerTest {
         val unchanged = node.get("/analytics-catalog/publications?app=eshop-web&since=$cursor1", Who.VIEWER)
             .assertOk().json
         unchanged["incremental"].asBoolean().assert().isTrue()
-        unchanged["datasets"].size().assert().isEqualTo(0)
+        // The last changes are answered again, with the same entity tag at each poll.
+        unchanged["datasets"].values().single()["catalogVersion"].asInt().assert().isEqualTo(1)
+        unchanged["cursor"].asLong().assert().isEqualTo(cursor1)
+        val poll = "/analytics-catalog/publications?app=eshop-web&since=$cursor1"
+        val polled = node.get(poll, Who.VIEWER).assertOk().header(HttpHeaders.ETAG)!!
+        node.server.http.get(poll, Who.VIEWER.headers + (HttpHeaders.IF_NONE_MATCH to polled)).status.assert()
+            .isEqualTo(NOT_MODIFIED)
 
         Thread.sleep(5)
         node.datasetCommand(ordersId, "promote-dataset-channel", """{"channel":"stable","version":2}""", Who.EDITOR)
