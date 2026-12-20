@@ -41,9 +41,11 @@ import org.springframework.web.reactive.function.server.support.HandlerFunctionA
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping
 import org.springframework.web.reactive.function.server.support.ServerResponseResultHandler
 import org.springframework.web.server.ServerWebExchange
+import org.springframework.web.server.WebExceptionHandler
 import org.springframework.web.server.WebFilter
 import org.springframework.web.server.WebFilterChain
 import org.springframework.web.server.adapter.WebHttpHandlerBuilder
+import org.springframework.web.server.handler.ResponseStatusExceptionHandler
 import reactor.core.publisher.Mono
 
 /**
@@ -81,13 +83,21 @@ class DirectIngressGuardTest {
             host.isDirect().assert().isFalse()
             host.command().headers.getFirst(SEEN).assert().isEqualTo("yes")
         }
+        startHost(parent = PrototypeMappingInFront::class.java).use { host ->
+            host.isDirect().assert().isFalse()
+            host.command().headers.getFirst(SEEN).assert().isEqualTo("yes")
+        }
         startHost(parent = ParentRouter::class.java).use { host -> host.isDirect().assert().isFalse() }
         startHost(parent = Nothing::class.java).use { host -> host.isDirect().assert().isTrue() }
     }
 
     @Test
     fun `an exception handler or an observation registry a customizer gives, and an API version, are seen`() {
-        listOf(CustomizerExceptionHandler::class.java, CustomizerObservation::class.java).forEach { config ->
+        listOf(
+            CustomizerExceptionHandler::class.java,
+            OwnStatusHandler::class.java,
+            CustomizerObservation::class.java,
+        ).forEach { config ->
             startHost(sources = listOf(HostTestApp::class.java, config)).use { host ->
                 host.isDirect().assert().describedAs(config.simpleName).isFalse()
                 host.command().status.assert().describedAs(config.simpleName).isEqualTo(200)
@@ -218,6 +228,13 @@ class DirectIngressGuardTest {
         fun handlerCustomizer() = WebHttpHandlerBuilderCustomizer { builder ->
             builder.exceptionHandlers { handlers -> handlers.add { _, failure -> Mono.error(failure) } }
         }
+    }
+
+    /** An application's subclass of WebFlux's own. */
+    @Configuration(proxyBeanMethods = false)
+    class OwnStatusHandler {
+        @Bean
+        fun statusHandler(): WebExceptionHandler = object : ResponseStatusExceptionHandler() {}
     }
 
     @Configuration(proxyBeanMethods = false)

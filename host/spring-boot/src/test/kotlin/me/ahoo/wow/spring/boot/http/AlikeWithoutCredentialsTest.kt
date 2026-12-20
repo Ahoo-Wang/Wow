@@ -25,6 +25,8 @@ import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.Ordered
+import org.springframework.core.annotation.Order
 import org.springframework.http.HttpMethod
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.config.ApiVersionConfigurer
@@ -53,6 +55,7 @@ class AlikeWithoutCredentialsTest {
             mapOf("Origin" to "https://other.example"),
             mapOf("Wow-Scope" to "owner"),
             mapOf("X-Version" to "9"),
+            mapOf("X-Version" to "1"),
         )
         listOf(
             SignedIn::class.java to true,
@@ -93,6 +96,15 @@ class AlikeWithoutCredentialsTest {
 
         override fun addCorsMappings(registry: CorsRegistry) {
             registry.addMapping("/**").allowedOrigins("https://shop.example").allowedMethods("*")
+        }
+
+        /** Overlaps the one above and comes first: the order they are read in decides. */
+        @Bean
+        @Order(Ordered.HIGHEST_PRECEDENCE)
+        fun firstCors(): WebFluxConfigurer = object : WebFluxConfigurer {
+            override fun addCorsMappings(registry: CorsRegistry) {
+                registry.addMapping("/bank/**").allowedOrigins("https://bank.example").allowedMethods("GET")
+            }
         }
     }
 

@@ -145,7 +145,7 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 
 ### 先于 WebFlux 处理的命令 {#direct-ingress}
 
-节点可以先于 WebFlux，直接在 Reactor Netty 上回答公开端口的命令，答案与经过 WebFlux 时相同。只有当应用自己的任何东西都不会在 WebFlux 中作用于命令时它才这样做，并在启动时按实际构建的结果来判断，无论它以哪种方式进入其中（任意作用域的 Bean、`WebHttpHandlerBuilderCustomizer`、父上下文）。存在下列任何一项时，每条命令都经过 WebFlux：Wow 不认识的过滤器、异常处理器、处理器适配器或结果处理器，应用自己的 `HttpHandler` 或 `HttpHandlerDecoratorFactory`，生效的 `ObservationRegistry`，`spring.webflux.base-path`，应用的任何路由函数 Bean，排在服务 Wow 路由的映射之前的处理器映射，CORS 映射或 API 版本管理，以及 CoSec 的调用方解析器。节点在启动日志中说明是否使用直接路径，以及不使用的原因。`wow.http.direct-ingress.enabled: false` 关闭它；默认打开。
+节点可以先于 WebFlux，直接在 Reactor Netty 上回答公开端口的命令，答案与经过 WebFlux 时相同。只有当应用自己的任何东西都不会在 WebFlux 中作用于命令时它才这样做，并在启动时按实际构建的结果来判断，无论它以哪种方式进入其中（任意作用域的 Bean、`WebHttpHandlerBuilderCustomizer`、父上下文）。存在下列任何一项时，每条命令都经过 WebFlux：Wow 不认识的过滤器、异常处理器、处理器适配器或结果处理器，应用自己的 `HttpHandler` 或 `HttpHandlerDecoratorFactory`，生效的 `ObservationRegistry`，`spring.webflux.base-path`，应用的任何路由函数 Bean，排在服务 Wow 路由的映射之前、Wow 不认识的处理器映射，CORS 映射或 API 版本管理，以及 CoSec 的调用方解析器。节点在启动日志中说明是否使用直接路径，以及不使用的原因。`wow.http.direct-ingress.enabled: false` 关闭它；默认打开。
 
 ### 聚合 ID {#aggregate-ids}
 

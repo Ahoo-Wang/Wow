@@ -298,11 +298,15 @@ internal class FastCommandActivation(
             .firstOrNull { it !in ALLOWED_ROUTER_BEANS }
             ?.let { "custom RouterFunction bean '$it' is present" }
 
+    /** One of WebFlux's own classes, and no proxy of it, which an aspect acts through. */
+    private fun Any.isWebFluxOwn(): Boolean =
+        javaClass.name.startsWith(WEBFLUX_PACKAGE) && ClassUtils.CGLIB_CLASS_SEPARATOR !in javaClass.name
+
     /** What the dispatcher runs a route's handler and writes its answer with, which it shows to no one. */
     private fun checkDispatch(): String? =
         listOf(HandlerAdapter::class.java, HandlerResultHandler::class.java).firstNotNullOfOrNull { type ->
             BeanFactoryUtils.beansOfTypeIncludingAncestors(beanFactory, type, true, false).values
-                .firstOrNull { !it.javaClass.name.startsWith(WEBFLUX_PACKAGE) }
+                .firstOrNull { !it.isWebFluxOwn() }
                 ?.let { "a custom ${type.simpleName} (${it.javaClass.name}) is present" }
         }
 

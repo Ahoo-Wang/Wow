@@ -58,6 +58,7 @@ import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
@@ -317,10 +318,10 @@ internal class NodePublicPort {
         mappers: ObjectProvider<ProblemMapper>,
         codecConfigurer: ObjectProvider<ServerCodecConfigurer>,
         configurers: ObjectProvider<WebFluxConfigurer>,
-        versions: ObjectProvider<ApiVersionStrategy>,
+        @Qualifier("webFluxApiVersionStrategy") versions: ObjectProvider<ApiVersionStrategy>,
     ): HandlerMapping {
         val fallback = wowFallbackRoutes(manifest, callers, options, mappers.orderedStream().toList())
-        val cors = ConfiguredCors().also { registry -> configurers.forEach { it.addCorsMappings(registry) } }
+        val cors = ConfiguredCors().also { registry -> configurers.orderedStream().forEach { it.addCorsMappings(registry) } }
         val delegate = RouterFunctionMapping(fallback).apply {
             setMessageReaders(codecConfigurer.getIfAvailable { ServerCodecConfigurer.create() }.readers)
             setCorsConfigurations(cors.configurations())

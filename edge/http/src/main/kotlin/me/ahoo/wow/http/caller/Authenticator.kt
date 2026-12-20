@@ -49,7 +49,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
  *
  * What the public port's filter refuses of a request by its route ([PublicRequests.heldFor]) is refused here, once the
  * caller is known, so that a request without credentials is answered 401 on every path. So is a [resolver] that fails
- * answered alike on every path, by [failed], whatever its route makes of a failure of its own.
+ * answered alike on every path of a context, by [failed], whatever its route makes of a failure of its own.
  */
 internal class Authenticator(
     private val resolver: CallerResolver,
