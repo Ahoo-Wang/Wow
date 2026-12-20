@@ -14,7 +14,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { FieldOption, RecordKey } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
-import { rowNameOf } from '../record/path.js';
 import {
   type ActionInputError,
   actionState,
@@ -49,6 +48,13 @@ import {
   useActionFieldOptions,
   type PendingFieldOptions,
 } from './actionFieldOptions.js';
+import {
+  namesOf,
+  pressedRowOf,
+  rowsHeld,
+  useNewestRecords,
+  type RowOf,
+} from './pressedRecords.js';
 import { useInputWriters } from './readerInput.js';
 import { SYSTEM_CLOCK, useAskedAt, useRulesClock } from './rulesClock.js';
 
@@ -204,7 +210,8 @@ export interface RecordActionsController extends Pick<
   /**
    * Presses an action: on `row`, at `row` or `detail`; on the selection at
    * `bulk`. With a question or a form it waits (`pending`), otherwise it
-   * runs. A choice's option comes as the input.
+   * runs. A choice's option comes as the input. `row` is the record as the
+   * reader saw it, whole: the action's `run` is handed that very object.
    */
   start(
     id: string,
@@ -278,33 +285,6 @@ function handBack(
     rows: rows.filter(row => refusals.has(row.key)),
     returned: { reason: first.reason, fields, input },
   };
-}
-
-type RowOf = (key: RecordKey) => RecordRow | undefined;
-
-/** The records of a press by key, as they were pressed. */
-function pressedRowOf(pressed: Pressed): RowOf {
-  const rows = new Map(pressed.rows.map(row => [row.key, row]));
-  return key => rows.get(key);
-}
-
-/**
- * What the dialog and the outcome line call the records a command is for,
- * where the definition names rows.
- */
-function namesOf(
-  keys: readonly RecordKey[],
-  rowOf: RowOf,
-  rowName: string | undefined,
-): ReadonlyMap<RecordKey, string> | undefined {
-  return rowName === undefined
-    ? undefined
-    : new Map(
-        keys.map(key => [
-          key,
-          rowNameOf(rowOf(key) ?? { key, data: {} }, rowName),
-        ]),
-      );
 }
 
 /** The fields the source refused that still hold the value it was sent. */
@@ -442,7 +422,7 @@ function buildPendingAction(
   fieldOptions: Readonly<Record<string, PendingFieldOptions>> | undefined,
 ): PendingAction {
   const { action, place, keys, input, returned, edited } = pressed;
-  const rowOf = pressedRowOf(pressed);
+  const rowOf = pressedRowOf(pressed.rows);
   const split = splitFor(action, keys, rowOf, { now, input }, newestOf);
   const choice = choiceOf(action);
   const names = namesOf(keys, rowOf, rowName);
@@ -501,22 +481,15 @@ export function useKeyedRecordActions({
   );
   useRulesClock(actions, rows, asked, now, clock, setNow);
 
-  // The newest read of each record, the one an action is offered by.
-  const known = useMemo(() => {
-    const map = new Map<RecordKey, RecordRow>();
-    for (const row of [...(pressed?.rows ?? []), ...also, ...rows])
-      map.set(row.key, row);
-    return map;
-  }, [pressed, also, rows]);
-  const rowOf = useCallback((key: RecordKey) => known.get(key), [known]);
+  const { rowOf, newestAt, newest } = useNewestRecords(
+    pressed?.rows ?? NO_ROWS,
+    also,
+    rows,
+  );
 
   const targetRows = useMemo(
     () =>
-      pressed
-        ? pressed.keys
-            .map(pressedRowOf(pressed))
-            .filter((row): row is RecordRow => row !== undefined)
-        : NO_ROWS,
+      pressed ? rowsHeld(pressed.keys, pressedRowOf(pressed.rows)) : NO_ROWS,
     [pressed],
   );
 
@@ -554,7 +527,7 @@ export function useKeyedRecordActions({
       const { action, place, keys, input } = pressed;
       const confirm = confirmOf(action, input);
       const value = valueOf(action, input, resolvedOptions);
-      const pressedOf = pressedRowOf(pressed);
+      const pressedOf = pressedRowOf(pressed.rows);
       const names = namesOf(keys, pressedOf, rowName);
       // The records whose input the source refused, which the form comes
       // back over once the run has settled — the runner's refresh.
@@ -585,7 +558,7 @@ export function useKeyedRecordActions({
                 input,
                 clock.now(),
                 options,
-                rowOf(key),
+                newest.current(place)(key),
               );
             } catch (error) {
               if (isActionInputError(error)) refusals.set(key, error);
@@ -595,7 +568,7 @@ export function useKeyedRecordActions({
         },
       );
     },
-    [run, select, reread, rowOf, rowName, clock],
+    [run, select, reread, newest, rowName, clock],
   );
 
   const start = useCallback(
@@ -610,22 +583,31 @@ export function useKeyedRecordActions({
         place,
         keys: place === 'bulk' ? [...selection] : [row!.key],
         input,
-        rows: place === 'bulk' ? selectedRows : [row!],
+        rows:
+          place === 'bulk'
+            ? [...rowsHeld(selection, rowOf), ...selectedRows]
+            : [row!],
       };
       if (target.keys.length === 0) return;
       setNow(clock.now());
       if (asksFirst(action, place, input)) setPressed(target);
       else execute(target);
     },
-    [actions, busy, selection, selectedRows, execute, clock, setNow],
+    [actions, busy, selection, selectedRows, rowOf, execute, clock, setNow],
   );
 
   const pending = useMemo<PendingAction | null>(
     () =>
       pressed
-        ? buildPendingAction(pressed, rowOf, rowName, now, fieldOptions)
+        ? buildPendingAction(
+            pressed,
+            newestAt(pressed.place),
+            rowName,
+            now,
+            fieldOptions,
+          )
         : null,
-    [pressed, rowOf, rowName, now, fieldOptions],
+    [pressed, newestAt, rowName, now, fieldOptions],
   );
 
   const { forRow, forSelection } = useActionViews(

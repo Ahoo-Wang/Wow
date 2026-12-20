@@ -29,6 +29,7 @@ import {
 import type { WorkbenchActionPlace } from './types.js';
 import {
   buildActionPlan,
+  collectLoadedRows,
   type ResolvedActionPlan,
   type RunActionDeps,
 } from './actionPlan.js';
@@ -240,7 +241,8 @@ async function runResolvedActionPlan(
         input,
         nowDate,
         { signal: ctx.signal },
-        plan.rowByKey.get(key),
+        // Read at the record's turn: the view may be read again meanwhile.
+        collectLoadedRows(plan.binding).get(key),
       );
       succeededKeys.push(key);
     } catch (error) {
@@ -363,7 +365,12 @@ export function createViewRunActionTool(
           actionId: plan.actionId,
           place: plan.place,
           resolvedRowKeys: [...plan.resolvedRowKeys],
-          rowByKey: plan.rowByKey,
+          rowByKey: new Map(
+            plan.resolvedRowKeys.flatMap(rowKey => {
+              const row = plan.rowByKey.get(rowKey);
+              return row ? [[rowKey, row] as const] : [];
+            }),
+          ),
           ...(plan.moveToLane !== undefined
             ? { moveToLane: plan.moveToLane }
             : {}),

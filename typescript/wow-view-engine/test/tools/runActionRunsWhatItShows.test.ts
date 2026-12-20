@@ -903,4 +903,40 @@ describe('view_run_action runs on the records its prompt was shown over', () => 
     });
     expect(amounts(run)).toEqual([200]);
   });
+
+  it('asks a record again at its turn, of what was read during the run', async () => {
+    let rows: readonly Record<string, unknown>[] = ROWS;
+    const source: ViewSource = {
+      ...memorySource(ROWS),
+      paged: (...query) => memorySource(rows).paged!(...query),
+    };
+    const sent: unknown[] = [];
+    const declared = actions([
+      {
+        id: 'ship',
+        label: 'Ship',
+        available: row =>
+          (row.data as { amount?: number }).amount === 0
+            ? 'Already done.'
+            : true,
+        run: async row => {
+          sent.push(row.key);
+          rows = ROWS.map(each =>
+            each.id === 'o2' ? { ...each, amount: 0 } : each,
+          );
+          await waitForRuntimeQuery(t.runtime, () => t.runtime.refresh(), {
+            signal: new AbortController().signal,
+          });
+        },
+      },
+    ]);
+    const t = await setup(declared, ['ship'], undefined, false, source);
+    const args = { actionId: 'ship', place: 'bulk', rowKeys: ['o1', 'o2'] };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({
+      succeededKeys: ['o1'],
+      failed: [{ key: 'o2', reason: 'Already done.' }],
+    });
+    expect(sent).toEqual(['o1']);
+  });
 });

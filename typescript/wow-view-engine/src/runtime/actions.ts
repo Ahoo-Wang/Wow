@@ -487,10 +487,12 @@ function pressedState(
   newest: RecordRow | undefined,
   context: ActionContext,
 ): ActionState {
-  const state = actionState(action, row, context);
-  return !state.available || newest === undefined || newest === row
-    ? state
-    : actionState(action, newest, context);
+  // The newest read's reason where both refuse: it is the one that holds now.
+  if (newest !== undefined && newest !== row) {
+    const state = actionState(action, newest, context);
+    if (!state.available) return state;
+  }
+  return actionState(action, row, context);
 }
 
 /**
