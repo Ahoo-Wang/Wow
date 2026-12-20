@@ -127,6 +127,11 @@ describe('redactToolValue', () => {
       ],
     ],
     ['two words side by side', ['token', 'abc']],
+    ['JSON text with a yes-or-no only', '{"isConfidential":true,"n":5}'],
+    [
+      'what stands beside a text too long to be a name',
+      { name: `TOKEN${'A'.repeat(40_000)}`, value: 'x' },
+    ],
     ['JSON with nothing to withhold', { raw: '{"id":12345678901234567890}' }],
     ['text that only starts like JSON', { raw: '{password} is a placeholder' }],
     ['an entry with no value', { name: 'password', value: null }],

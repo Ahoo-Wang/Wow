@@ -126,8 +126,10 @@ export function redactFormValue(
 
 /**
  * Recursively scans a `form_prefill` payload for nested keys or paths matching
- * declared `sensitivePaths` or well-known sensitive key patterns. Fails closed
- * if nesting exceeds the maximum depth.
+ * declared `sensitivePaths` or well-known sensitive key patterns, and for a
+ * credential named beside its value, in a pair or in JSON text: whatever
+ * `redactFormValue` hides from the user who approves the form is written by no
+ * tool. Fails closed if nesting exceeds the maximum depth.
  */
 export function findSensitiveNestedPaths(
   field: Pick<FormFieldDescriptor, 'path' | 'sensitivePaths'>,
@@ -135,7 +137,6 @@ export function findSensitiveNestedPaths(
   formSensitivePaths?: readonly string[],
   initialRelSegments: readonly string[] = [],
 ): readonly string[] {
-  if (value === null || typeof value !== 'object') return [];
   const baseSegments = splitPathSegments(field.path);
   const compiled: CompiledSensitivePaths = {
     formPatterns: compilePatterns(formSensitivePaths),
@@ -149,6 +150,8 @@ export function findSensitiveNestedPaths(
     relSegments: readonly string[],
     depth: number,
   ): void => {
+    if (typeof current === 'string' && holdsCredentialJson(current))
+      matches.push([...baseSegments, ...relSegments].join('.'));
     if (current === null || typeof current !== 'object') return;
     if (depth > MAX_REDACT_DEPTH) {
       matches.push([...baseSegments, ...relSegments].join('.'));
@@ -159,10 +162,14 @@ export function findSensitiveNestedPaths(
     ancestors.add(current);
     try {
       if (Array.isArray(current)) {
+        const pairs = credentialPairs(current);
         for (let idx = 0; idx < current.length; idx += 1) {
           const nextRel = [...relSegments, String(idx)];
           const full = [...baseSegments, ...nextRel];
-          if (isNestedPathDeclaredSensitive(full, nextRel, compiled)) {
+          if (
+            pairs.has(idx) ||
+            isNestedPathDeclaredSensitive(full, nextRel, compiled)
+          ) {
             matches.push(full.join('.'));
             continue;
           }
@@ -178,6 +185,7 @@ export function findSensitiveNestedPaths(
         const full = [...baseSegments, ...nextRel];
         if (
           isSensitiveSegmentName(key) ||
+          holdsNamedCredential(current as Record<string, unknown>, key) ||
           isNestedPathDeclaredSensitive(full, nextRel, compiled)
         ) {
           matches.push(full.join('.'));

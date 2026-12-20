@@ -56,6 +56,9 @@ const COUNTING_BEFORE: ReadonlySet<string> = new Set([
   'used',
 ]);
 
+/** How long a name is read as one; what stands beside a longer text is not named by it. */
+const MAX_NAME_LENGTH = 256;
+
 /** A key's words: split on camel case, digits, `_`, `-`, `.` and spaces. */
 function wordsOf(key: string): string[] {
   return key
@@ -85,6 +88,9 @@ const CREDENTIAL_RUN = new RegExp(`(?:${CREDENTIAL_TEXT.source})s?$`);
  * file, which its tests hold to wow-client's.
  */
 export function isSensitiveKey(key: string): boolean {
+  // Longer than any name: its words are not told apart, which takes time.
+  if (key.length > MAX_NAME_LENGTH)
+    return CREDENTIAL_TEXT.test(key.toLowerCase());
   if (CREDENTIAL_PAIR.test(key) || PASS_PAIR.test(key)) return true;
   const runs = key.match(/[A-Z]{3,}(?=[a-z])/g) ?? [];
   if (runs.some(run => CREDENTIAL_RUN.test(run.toLowerCase()))) return true;
@@ -120,6 +126,7 @@ const VALUE_MEMBERS: ReadonlySet<string> = new Set([
 function isCredential(name: unknown, value: unknown): boolean {
   return (
     typeof name === 'string' &&
+    name.length <= MAX_NAME_LENGTH &&
     isSensitiveKey(name) &&
     (typeof value === 'string' || (typeof value === 'object' && value !== null))
   );
@@ -186,7 +193,9 @@ function holdsCredential(value: unknown, depth: number): boolean {
   const entry = value as Readonly<Record<string, unknown>>;
   return Object.keys(entry).some(
     key =>
-      (entry[key] !== null && isSensitiveKey(key)) ||
+      (entry[key] !== null &&
+        typeof entry[key] !== 'boolean' &&
+        isSensitiveKey(key)) ||
       holdsNamedCredential(entry, key) ||
       holdsCredential(entry[key], depth + 1),
   );
