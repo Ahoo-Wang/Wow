@@ -498,7 +498,15 @@ export function createWowServiceRouteTool(
     },
 
     async confirmation(args, ctx): Promise<ToolConfirmationPrompt> {
-      const checked = await validateAndResolve(args, ctx.signal);
+      let checked: Awaited<ReturnType<typeof validateAndResolve>>;
+      try {
+        checked = await validateAndResolve(args, ctx.signal);
+      } catch (error) {
+        return buildRouteUnavailablePrompt(
+          locale,
+          formatClientError(error, ctx.signal).message,
+        );
+      }
       if (!checked.ok) {
         return buildRouteUnavailablePrompt(locale, checked.message);
       }

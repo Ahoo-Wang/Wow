@@ -48,7 +48,7 @@ export type ToolRisk = 'safe' | 'confirm' | 'destructive';
 /**
  * Three-tier execution approval mode governing how confirming write tools are authorized before execution.
  *
- * - `'review'`: prompt the user before every tool declaring `confirm: 'user'`.
+ * - `'review'`: prompt the user before every tool that declares `confirm: 'user'`, writes, or carries a risk.
  * - `'auto'`: auto-approve non-destructive write operations while still prompting on `'destructive'` invocations.
  * - `'turbo'`: auto-approve all confirming write operations while preserving host gates, `precheck`, anti-TOCTOU `confirmation()` capture, and `confirmedAt` auditing.
  */

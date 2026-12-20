@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -54,10 +60,15 @@ import {
   isSensitiveFieldName as isToolsSensitiveFieldName,
   redactSensitiveValues as redactToolsSensitiveValues,
 } from '../../src/tools/index.js';
+import {
+  isSensitiveFormField,
+  redactRecordCells,
+} from '../../src/tools/redact.js';
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '../..');
 const MAX_SHELL_ENTRY_GZIP_BYTES = 3 * 1024;
-const MAX_FULL_ENTRY_GZIP_BYTES = 5 * 1024;
+// 5,418 B with the whole rule a credential is withheld by (`sensitiveKey.ts`).
+const MAX_FULL_ENTRY_GZIP_BYTES = 6 * 1024;
 const FORBIDDEN_IN_ENTRY = [
   'createViewEngineTools',
   'ViewEngine',
@@ -268,6 +279,71 @@ async function bundleAndVerifyConsumerApp(
     rmSync(scratch, { recursive: true, force: true });
   }
 }
+
+describe('the names the registry withholds by', () => {
+  it('are wow-client’s: the rule is the same file', () => {
+    const rule = (path: string) =>
+      readFileSync(resolve(PACKAGE_ROOT, path), 'utf8');
+    expect(rule('src/tool-registry/sensitiveKey.ts')).toBe(
+      rule('../wow-client/src/tools/sensitiveKey.ts'),
+    );
+  });
+
+  it.each([
+    'apiKeys',
+    'privateKeys',
+    'passphrases',
+    'doorPasscodes',
+    'passWord',
+    'dbpassword',
+    'clientsecrets',
+    'accesstokens',
+    'proxyauthorization',
+    'confidentialNote',
+    'connection.apiKeys',
+  ])('withholds %s, as wow-client’s tools do', name => {
+    expect(isSensitiveFieldName(name)).toBe(true);
+    const key = name.slice(name.lastIndexOf('.') + 1);
+    expect(redactSensitiveValues({ [key]: 'x' })).not.toEqual({ [key]: 'x' });
+  });
+
+  it('withholds a credential by the name beside it, in pairs and in JSON text, on records and forms alike', () => {
+    const held = {
+      headers: [{ name: 'Authorization', value: 'Bearer x' }],
+      pairs: [
+        ['password', 'x'],
+        ['city', 'Rome'],
+      ],
+      raw: '{"password":"hunter2"}',
+      share: [{ name: 'AUTHORIZATION', value: 12 }],
+    };
+    const shown = {
+      headers: [{ name: 'Authorization', value: '[REDACTED]' }],
+      pairs: [
+        ['password', '[REDACTED]'],
+        ['city', 'Rome'],
+      ],
+      raw: '[REDACTED]',
+      share: [{ name: 'AUTHORIZATION', value: 12 }],
+    };
+    expect(redactSensitiveValues(held)).toEqual(shown);
+    expect(redactRecordCells(held, new Map())).toEqual(shown);
+  });
+
+  it('holds back no form for a yes-or-no called confidential', () => {
+    const field = (path: string, type: 'boolean' | 'string') =>
+      isSensitiveFormField({ path, type });
+    expect(field('isConfidential', 'boolean')).toBe(false);
+    expect(field('password', 'string')).toBe(true);
+  });
+
+  it.each(['secretary', 'maxTokens', 'tokenCount', 'customerName'])(
+    'shows %s',
+    name => {
+      expect(isSensitiveFieldName(name)).toBe(false);
+    },
+  );
+});
 
 describe('@ahoo-wang/wow-view-engine/tool-registry', () => {
   it('shares exact singleton references with /react and /tools for every runtime export', () => {

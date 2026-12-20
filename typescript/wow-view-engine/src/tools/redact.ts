@@ -19,6 +19,9 @@ import {
   compilePatterns,
   isNestedPathDeclaredSensitive,
   isSensitiveFieldName,
+  credentialPairs,
+  holdsCredentialJson,
+  holdsNamedCredential,
   isSensitiveSegmentName,
   matchesPatternSegments,
   redactValueTree,
@@ -65,14 +68,15 @@ export function isSensitiveFieldDefinition(
 /**
  * Returns `true` when a form field must be redacted during inspection and
  * blocked from prefill/submission. Checks explicit `field.sensitive === true`
- * first, before `type`/`widget` checks and regex field-name heuristics.
+ * first, before `type`/`widget` checks and the field-name heuristics. A
+ * yes-or-no is no secret whatever it is called (`isConfidential`).
  */
 export function isSensitiveFormField(
   field: Pick<FormFieldDescriptor, 'path' | 'type' | 'widget' | 'sensitive'>,
 ): boolean {
   if (field.sensitive === true) return true;
   if (field.type === 'secret' || field.widget === 'password') return true;
-  return isSensitiveKeyName(field.path);
+  return field.type !== 'boolean' && isSensitiveKeyName(field.path);
 }
 
 /**
@@ -122,8 +126,10 @@ export function redactFormValue(
 
 /**
  * Recursively scans a `form_prefill` payload for nested keys or paths matching
- * declared `sensitivePaths` or well-known sensitive key patterns. Fails closed
- * if nesting exceeds the maximum depth.
+ * declared `sensitivePaths` or well-known sensitive key patterns, and for a
+ * credential named beside its value, in a pair or in JSON text: whatever
+ * `redactFormValue` hides from the user who approves the form is written by no
+ * tool. Fails closed if nesting exceeds the maximum depth.
  */
 export function findSensitiveNestedPaths(
   field: Pick<FormFieldDescriptor, 'path' | 'sensitivePaths'>,
@@ -131,7 +137,6 @@ export function findSensitiveNestedPaths(
   formSensitivePaths?: readonly string[],
   initialRelSegments: readonly string[] = [],
 ): readonly string[] {
-  if (value === null || typeof value !== 'object') return [];
   const baseSegments = splitPathSegments(field.path);
   const compiled: CompiledSensitivePaths = {
     formPatterns: compilePatterns(formSensitivePaths),
@@ -145,6 +150,8 @@ export function findSensitiveNestedPaths(
     relSegments: readonly string[],
     depth: number,
   ): void => {
+    if (typeof current === 'string' && holdsCredentialJson(current))
+      matches.push([...baseSegments, ...relSegments].join('.'));
     if (current === null || typeof current !== 'object') return;
     if (depth > MAX_REDACT_DEPTH) {
       matches.push([...baseSegments, ...relSegments].join('.'));
@@ -155,10 +162,14 @@ export function findSensitiveNestedPaths(
     ancestors.add(current);
     try {
       if (Array.isArray(current)) {
+        const pairs = credentialPairs(current);
         for (let idx = 0; idx < current.length; idx += 1) {
           const nextRel = [...relSegments, String(idx)];
           const full = [...baseSegments, ...nextRel];
-          if (isNestedPathDeclaredSensitive(full, nextRel, compiled)) {
+          if (
+            pairs.has(idx) ||
+            isNestedPathDeclaredSensitive(full, nextRel, compiled)
+          ) {
             matches.push(full.join('.'));
             continue;
           }
@@ -174,6 +185,7 @@ export function findSensitiveNestedPaths(
         const full = [...baseSegments, ...nextRel];
         if (
           isSensitiveSegmentName(key) ||
+          holdsNamedCredential(current as Record<string, unknown>, key) ||
           isNestedPathDeclaredSensitive(full, nextRel, compiled)
         ) {
           matches.push(full.join('.'));
@@ -297,9 +309,24 @@ function redactAt(
   const field = fieldsByName.get(path) ?? fieldsByName.get(key);
   if (isSensitiveFieldDefinition(field, path)) return maskedOrNull(raw);
   if (Array.isArray(raw)) {
-    return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
+    return redactList(raw, path, fieldsByName, depth);
   }
   return redactInside(raw, path, fieldsByName, depth + 1);
+}
+
+/** A list's items, each at the list's path; a map's pairs by their own key. */
+function redactList(
+  list: readonly unknown[],
+  path: string,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  depth: number,
+): ToolJsonValue {
+  const pairs = credentialPairs(list);
+  return list.map((item, at) =>
+    pairs.has(at)
+      ? [(item as readonly [string, unknown])[0], REDACTED_VALUE]
+      : redactInside(item, path, fieldsByName, depth + 1),
+  );
 }
 
 function redactInside(
@@ -314,13 +341,21 @@ function redactInside(
   // The bound is on going deeper: a leaf at it keeps its value.
   if (nested && depth > MAX_REDACT_DEPTH) return '[depth_limit]';
   if (Array.isArray(raw)) {
-    return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
+    return redactList(raw, path, fieldsByName, depth);
   }
+  if (typeof raw === 'string' && holdsCredentialJson(raw))
+    return REDACTED_VALUE;
   if (raw !== null && typeof raw === 'object' && !(raw instanceof Date)) {
     const out: Record<string, ToolJsonValue> = {};
     for (const [key, entry] of Object.entries(raw)) {
       const full = path === '' ? key : `${path}.${key}`;
-      setOwnKey(out, key, redactAt(entry, full, key, fieldsByName, depth));
+      setOwnKey(
+        out,
+        key,
+        holdsNamedCredential(raw as Record<string, unknown>, key)
+          ? maskedOrNull(entry)
+          : redactAt(entry, full, key, fieldsByName, depth),
+      );
     }
     return out;
   }

@@ -239,6 +239,45 @@ describe('nested sensitive key detection, path splitting, and form redaction hel
     ).toBe(false);
     expect(findSensitiveNestedPaths(field, 'primitive')).toEqual([]);
   });
+
+  it.each<{ what: string; value: unknown; at: string[] }>([
+    { what: 'plain text', value: 'hello', at: [] },
+    {
+      what: 'JSON text with a credential',
+      value: '{"to":"acct-9","password":"x"}',
+      at: ['payload'],
+    },
+    {
+      what: 'JSON text with a yes-or-no only',
+      value: '{"amount":1000000,"to":"acct-9","isConfidential":true}',
+      at: [],
+    },
+    {
+      what: 'an entry named beside its value',
+      value: { headers: [{ name: 'Authorization', value: 'Bearer x' }] },
+      at: ['payload.headers.0.value'],
+    },
+    {
+      what: 'pairs',
+      value: [
+        ['city', 'Rome'],
+        ['token', 'x'],
+      ],
+      at: ['payload.1'],
+    },
+    {
+      what: 'text in a list',
+      value: ['a', '{"token":"x"}'],
+      at: ['payload.1'],
+    },
+  ])(
+    'lets no tool write what the approval prompt would hide: $what',
+    ({ value, at }) => {
+      const payload = makeField({ path: 'payload', type: 'object' });
+      expect(findSensitiveNestedPaths(payload, value)).toEqual(at);
+      expect(redactFormValue(payload, value).redactedPaths).toEqual(at);
+    },
+  );
 });
 
 describe('form_inspect and form_prefill defense-in-depth nested sensitive protection', () => {
