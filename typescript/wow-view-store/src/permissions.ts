@@ -15,6 +15,7 @@ import {
   isSystemInstanceId,
   type InstancePermissions,
   type ViewPermissions,
+  type ViewScope,
 } from '@ahoo-wang/wow-view-engine';
 
 /**
@@ -44,6 +45,11 @@ const READ_ONLY_INSTANCE_PERMISSIONS: InstancePermissions = {
   changeAudience: false,
 };
 
+/** Save, rename and delete as `may`, and the audience move as `move`. */
+function writes(may: boolean, move: boolean): InstancePermissions {
+  return { save: may, rename: may, delete: may, changeAudience: move && may };
+}
+
 const UNAUTHENTICATED_VIEW_PERMISSIONS: ViewPermissions = {
   createPersonal: false,
   createShared: false,
@@ -69,14 +75,23 @@ const UNAUTHENTICATED_VIEW_PERMISSIONS: ViewPermissions = {
  *   system view edits require {@link VIEW_STORE_ROLES.SYSTEM_WRITER};
  * - code-declared system views (`isSystemInstanceId(id)`) are always read-only.
  *
+ * `instance(id)` answers by the view's audience when `resolveScope` says it
+ * (a shared view's writes the shared writer's, a stored system view's the
+ * system writer's, none for an id whose audience it does not know); without
+ * it, the view engine holds a shared view to `createShared` and a system
+ * view to `editSystem` by the audience it has for the view.
+ *
  * The service still enforces authorization on every write; this resolver keeps
  * the UI's controls in sync with the caller's roles.
  *
  * @param readRoles - Returns the caller's current roles for `definitionId`, or
  * `null` / `undefined` when unauthenticated.
+ * @param resolveScope - The audience of a view by its id, when known (a
+ * `WowViewStore`'s `scopeOf`).
  */
 export function createRoleViewPermissions(
   readRoles: (definitionId: string) => Iterable<string> | null | undefined,
+  resolveScope?: (id: string) => ViewScope | undefined,
 ): (definitionId: string) => ViewPermissions {
   return (definitionId: string): ViewPermissions => {
     const raw = readRoles(definitionId);
@@ -96,12 +111,13 @@ export function createRoleViewPermissions(
       editDatasetWording: sharedWriter,
       instance: (id: string): InstancePermissions => {
         if (isSystemInstanceId(id)) return READ_ONLY_INSTANCE_PERMISSIONS;
-        return {
-          save: true,
-          rename: true,
-          delete: true,
-          changeAudience: sharedWriter,
-        };
+        if (resolveScope === undefined) return writes(true, sharedWriter);
+        const scope = resolveScope(id);
+        // A view whose audience is not known is offered nothing (#9887).
+        if (scope === undefined) return READ_ONLY_INSTANCE_PERMISSIONS;
+        if (scope === 'personal') return writes(true, sharedWriter);
+        if (scope === 'shared') return writes(sharedWriter, sharedWriter);
+        return writes(systemWriter, false);
       },
     };
   };

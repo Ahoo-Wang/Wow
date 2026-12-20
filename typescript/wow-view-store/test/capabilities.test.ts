@@ -443,11 +443,11 @@ describe('toViewPermissions and WowViewStore.permissionsFrom', () => {
       delete: false,
       changeAudience: false,
     });
-    // Unknown scope falls back to union of editable audiences.
+    // An id whose audience the store does not know is offered nothing.
     expect(perms.instance('v-unknown')).toEqual({
-      save: true,
-      rename: true,
-      delete: true,
+      save: false,
+      rename: false,
+      delete: false,
       changeAudience: false,
     });
 
