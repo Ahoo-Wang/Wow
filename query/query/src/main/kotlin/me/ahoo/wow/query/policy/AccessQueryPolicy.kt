@@ -24,6 +24,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
@@ -128,18 +129,32 @@ class AccessPolicies private constructor(
             ?: source.accessRule?.let { AccessRuleEvaluator.evaluate(it, caller, source.ownership) }
 
     /**
-     * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies: a
-     * governed type by whether its policy's read predicate for the acting caller requires the target's owner
-     * ([TenantPolicy.restrictsTo]), a dataset [datasetOf] names whose rows are a governed aggregate's by that
-     * aggregate's policy, as the datasets stand when asked (they join and change at run time), a dataset whose primary
-     * source a policy governs by that source's ([primarySources]), and by nothing when this node does not know the
-     * predicate ([readOf]); any other by its ownership, as [scopeOf] holds it.
+     * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies:
+     *
+     * - a governed type by whether its policy's read predicate for the acting caller requires the target's owner
+     *   ([TenantPolicy.restrictsTo]);
+     * - a dataset whose primary source decides its rows' owner ([primarySources]) by that source's predicate
+     *   ([readOf]). When this node does not know the predicate, the target does not open the dataset;
+     * - any other dataset whose rows are bound to a governed aggregate by that aggregate's policy;
+     * - any other type by its ownership, as [scopeOf] holds it.
+     *
+     * [datasetOf] gives the datasets as they stand when asked: they join and change at run time.
      */
     fun ownerRestrictions(datasetOf: (AggregateType) -> QueryDataset?): OwnerRestrictions {
         val access = this
         return object : OwnerRestrictions {
-            override fun governedOwnership(type: AggregateType): Ownership? =
-                primariesOf(type).firstOrNull()?.ownership ?: governedOf(type)?.let(access::ownershipOf)
+            override fun refusalOf(type: AggregateType, target: TargetScope): String? {
+                val source = primariesOf(type).firstOrNull()
+                    ?: return governedOf(type)
+                        ?.let { TenantPolicy.notRestrictedByOwner(target, type, access.ownershipOf(it), it) }
+                if (access.governs(source.aggregate) || source.accessRule != null) {
+                    return TenantPolicy.notRestrictedByOwner(target, type, source.ownership, source.aggregate)
+                }
+                return "The reserved target of tenant ${target.tenantId} and owner ${target.scope?.ownerId} opens no " +
+                    "$type to a caller of another tenant: the access policy of ${source.aggregate}, its primary source, " +
+                    "is decided by the service that has it. Write that policy's read as a declarative rule, which the " +
+                    "dataset carries, or do not reserve the target."
+            }
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean {
                 val primaries = primariesOf(type)

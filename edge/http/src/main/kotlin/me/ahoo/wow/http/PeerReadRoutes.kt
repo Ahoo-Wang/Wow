@@ -119,7 +119,7 @@ fun peerReadRoutes(
     val headers = RequestHeaders(statuses, targetOf = PeerRoots::targetOf)
     // The read side's scope rules are:query's, over the tenants commands act in, the Manifest's ownerships, which the
     // reserved targets' rule and the state reads' scope check both read, and what a reserved target of another tenant
-    // opens of each type, by its access policy (a dataset's by its rows' aggregate's), as the query engine's do (#8499).
+    // opens of each type, by its access policy (a dataset's by the one that decides its rows' owner), as the query engine's do (#8499).
     val restrictions = queries.access.ownerRestrictions { queries.datasets[it]?.dataset }
     val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
     // A peer's reads: the failures the framework knows, never the application's mappers.

@@ -191,7 +191,7 @@ class QueryTargets(
     /**
      * Why [target], a reserved target or one an entry admitted with no type, does not open [type] to [acting], the
      * caller of the tenant [originTenantId] acting in it, by [TenantPolicy.opens]: a governed type's policy that does not
-     * hold the caller to the target's owner says so and what to write ([TenantPolicy.notRestrictedByOwner]); any other,
+     * hold the caller to the target's owner says so and what to write ([OwnerRestrictions.refusalOf]); any other,
      * [elsewhere]; null when it opens it. What [restrictions] answer is asked only where the target names another
      * tenant: no other read builds a policy's predicate for it.
      */
@@ -209,8 +209,7 @@ class QueryTargets(
         if (opens) {
             return null
         }
-        return restrictions.governedOwnership(type)?.let { TenantPolicy.notRestrictedByOwner(target, type, it) }
-            ?: elsewhere
+        return restrictions.refusalOf(type, target) ?: elsewhere
     }
 
     /**
