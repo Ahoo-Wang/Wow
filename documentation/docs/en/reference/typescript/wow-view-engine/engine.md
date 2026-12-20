@@ -127,7 +127,7 @@ The members a host uses most; the full signature is in the [API report](https://
 | `instance(id, options?)` | One saved view's summary as a rename, a delete, a change of audience or an add to a board reads it: an open view's baseline, else what the last list read, else the store — a code-declared view as its definition declares it. It opens nothing and runs no query; a read that fails rejects with the store's error, and an id nobody holds is `NOT_FOUND`. `view_manage` reads the view it shows in its confirmation this way |
 | `open(instanceId, options?)` | Opens a saved view, or a view declared in code without touching the store. `options.scopeFilter` is admitted with the config, in force from the first query |
 | `create(definitionId, input)` | An unsaved view, carrying a complete config (from `defaultRecordConfig` and its kin), executed at once. It writes nothing to the store, unlike the store's `create`: the first `save` creates the stored view, and asks for permission then |
-| `save(runtime)`, `saveAs(runtime, input)` | The first save creates, later saves overwrite; both need a draft without errors. `saveAs` with `scope: 'system'` makes a stored system view, which needs `editSystem` |
+| `save(runtime, first?)`, `saveAs(runtime, input)` | The first save creates, later saves overwrite; both need a draft without errors. `first.title` names a view never saved, where the name on screen is not the one to store. `saveAs` with `scope: 'system'` makes a stored system view, which needs `editSystem` |
 | `rename`, `delete`, `changeAudience` | Renaming carries no config, so a draft with errors does not block it. `changeAudience` needs the store's optional method of that name, or it is refused (`view.changeAudience.unsupported`) |
 | `publishAsSystem(id)` | "Publish as system view": copies the saved view — as saved, not an open draft — into a stored system view; needs `editSystem` |
 | `retryWrite`, `abandonWrite`, `resolveConflict` | The three recovery actions: replay under the original `requestId`; drop the outcome and keep the draft; `reload` the server's state, or `overwrite` against the revision the conflict reported (a new logical write, so a new `requestId`) |
@@ -161,7 +161,10 @@ export declare class ViewEngine {
   reorder(definitionId: string, order: string[]): Promise<ViewPreferences>;
   resolveConflict(target: WriteTarget, choice: ConflictChoice): Promise<ViewInstance | ViewPreferences | void>;
   retryWrite(target: WriteTarget): Promise<ViewInstance | ViewPreferences | void>;
-  save(runtime: ViewRuntime): Promise<ViewInstance>;
+  save(
+    runtime: ViewRuntime,
+    first?: { readonly title?: string },
+  ): Promise<ViewInstance>;
   saveAs(runtime: ViewRuntime, input: SaveAsInput): Promise<ViewInstance>;
   setAutoRun(definitionId: string, autoRun: boolean): Promise<ViewPreferences>;
   setDefault(definitionId: string, instanceId: string | null): Promise<ViewPreferences>;

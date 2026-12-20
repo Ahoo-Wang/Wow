@@ -12,7 +12,6 @@
  */
 
 import { FilterOperators } from '../model/index.js';
-import { shownMaskRefusal } from './shownMask.js';
 import { isRecordObject } from './text.js';
 
 const GROUP_OPS = new Set<string>([
@@ -86,13 +85,10 @@ export function lowerGroupOps(input: unknown): unknown {
 /**
  * Why a filter input cannot be read as one meaning, at any depth: a group
  * that gives its conditions more than one way (`conditions`, `children`,
- * `operands`), that also names a field, or whose `op` and `logic` differ; or
- * one given the mask a withheld value is shown as. `undefined` where none of
- * these is found.
+ * `operands`), that also names a field, or whose `op` and `logic` differ.
+ * `undefined` where none of these is found.
  */
 export function filterShapeRefusal(input: unknown): string | undefined {
-  const masked = shownMaskRefusal(input);
-  if (masked) return masked;
   const pending: unknown[] = [input];
   while (pending.length > 0) {
     const next = pending.pop();

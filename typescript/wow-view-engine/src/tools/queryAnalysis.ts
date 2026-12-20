@@ -40,10 +40,7 @@ import { countLeaves, isSimpleTree } from '../filter/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { AnalysisSurfaceBinding } from './types.js';
 import { buildNextFilterWithWarnings } from './normalizeConfig.js';
-import {
-  topValidationHint,
-  validationIssueHint,
-} from './normalizeDateValue.js';
+import { topValidationHint } from './normalizeDateValue.js';
 import { normalizeFilterInput } from './normalizeFilter.js';
 import {
   formatBoundedList,
@@ -53,11 +50,15 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { entryFiltersShapeRefusal } from './filterInputShape.js';
-import { blankConditionRefusal } from './filterShape.js';
+import { blankConditionRefusal, filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '../filter/index.js';
-import { withHeldParts, withheldChanges } from './heldConditions.js';
-import { shownParams, withheldPaths } from './shownConditions.js';
-import { filterRefusal } from './shownMask.js';
+import {
+  issuesShown,
+  withHeldParts,
+  withheldChanges,
+} from './heldConditions.js';
+import { withheldPaths } from './shownConditions.js';
+import { shownMaskRefusal } from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 function hasAliasedObjects(
@@ -334,6 +335,8 @@ export async function handleAnalysisQuery(
   const analysisArg = isRecordObject(args.analysis)
     ? withHeldParts(args.analysis, snap.draft, withholds)
     : null;
+  const mask = shownMaskRefusal(withholds, args.filter, analysisArg);
+  if (mask) return mask;
 
   let nextConfig: AnalysisViewConfig = { ...snap.draft };
   let configChanged = false;
@@ -430,16 +433,7 @@ export async function handleAnalysisQuery(
             chart: nextConfig.chart,
           })
         : null;
-      const issuePayloads = errors.map(found => {
-        const hint = validationIssueHint(found.code, found.params);
-        return {
-          severity: found.severity,
-          code: found.code,
-          path: found.path.join('.'),
-          params: shownParams(found, nextConfig, withholds),
-          ...(hint ? { hint } : {}),
-        };
-      });
+      const issuePayloads = issuesShown(errors, nextConfig, withholds);
       const recommendedChart = fits
         ? (CHART_TYPES.find(type => fits[type].recommended === true) ?? null)
         : null;

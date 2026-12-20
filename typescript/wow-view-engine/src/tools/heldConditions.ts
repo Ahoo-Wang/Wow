@@ -21,63 +21,114 @@
 import type {
   AnalysisViewConfig,
   DataViewConfig,
-  FilterLeaf,
+  Issue,
 } from '../model/index.js';
 import {
-  shownHaving,
-  shownMetrics,
-  withheldLeaves,
+  heldConditions,
+  heldHaving,
+  shownParams,
+  type HeldCondition,
   type WithholdsPath,
 } from './shownConditions.js';
+import { validationIssueHint } from './normalizeDateValue.js';
 import { stableFingerprint } from './snapshots.js';
-import { formatBoundedList } from './text.js';
+import { formatBoundedList, isRecordObject } from './text.js';
 
-const isSame = (one: unknown, other: unknown): boolean =>
-  stableFingerprint(one) === stableFingerprint(other);
+type Members = Readonly<Record<string, unknown>>;
 
 /**
- * An `analysis` argument with each metric, and the 「只保留」, that is exactly
- * what a tool showed of the one in force put back as it is: the only way to
- * change one metric beside another whose own filter is withheld.
+ * `input` with each condition marked withheld given the value `heldBy` finds
+ * for it; one it finds none for is left as it is, for its reader to refuse.
+ */
+function restored(
+  input: unknown,
+  heldBy: (given: Members) => object | undefined,
+): unknown {
+  if (Array.isArray(input)) return input.map(each => restored(each, heldBy));
+  if (!isRecordObject(input)) return input;
+  if (input.withheld === true) return heldBy(input) ?? input;
+  return Object.fromEntries(
+    Object.entries(input).map(([key, value]) => [key, restored(value, heldBy)]),
+  );
+}
+
+/** Takes, once each, the held condition that asks what a given one does. */
+function taking(
+  own: readonly HeldCondition[],
+  others: readonly HeldCondition[] = [],
+): (given: Members) => object | undefined {
+  const left = own.map(held => held.condition as Members);
+  const asks = (given: Members) => (held: Members) =>
+    ['field', 'metric', 'type', 'operator'].every(
+      key => held[key] === given[key],
+    );
+  return given => {
+    const at = left.findIndex(asks(given));
+    if (at >= 0) return left.splice(at, 1)[0];
+    // Of another metric, where they all hold the same: a metric renamed.
+    const same = others
+      .map(held => held.condition as Members)
+      .filter(asks(given));
+    return new Set(same.map(stableFingerprint)).size === 1
+      ? same[0]
+      : undefined;
+  };
+}
+
+/**
+ * An `analysis` argument with the values its withheld conditions hold put
+ * back: those of its metrics' own filters, by the metric's alias, and those of
+ * 「只保留」. So one part is edited beside another whose value is not shown.
  */
 export function withHeldParts(
-  analysisArg: Record<string, unknown>,
+  analysisArg: Members,
   current: AnalysisViewConfig,
   withholds: WithholdsPath,
 ): Record<string, unknown> {
   const { metrics, having } = analysisArg;
-  const shown = shownMetrics(current.metrics, withholds);
+  const heldIn = (entries: AnalysisViewConfig['metrics'][number][]) =>
+    entries.flatMap(metric =>
+      'filter' in metric && metric.filter
+        ? heldConditions(
+            { kind: 'record', filter: metric.filter } as DataViewConfig,
+            withholds,
+          )
+        : [],
+    );
   return {
     ...analysisArg,
     ...(Array.isArray(metrics)
       ? {
-          metrics: metrics.map((metric: unknown) => {
-            const at = shown.findIndex(each => isSame(each, metric));
-            return at < 0 ? metric : current.metrics[at];
+          metrics: metrics.map((given: unknown) => {
+            const alias = isRecordObject(given) ? given.alias : undefined;
+            return restored(
+              given,
+              taking(
+                heldIn(current.metrics.filter(each => each.alias === alias)),
+                heldIn([...current.metrics]),
+              ),
+            );
           }),
         }
       : {}),
-    ...(having !== undefined &&
-    having !== null &&
-    current.having &&
-    isSame(shownHaving(current, withholds), having)
-      ? { having: current.having }
-      : {}),
+    ...(having === undefined
+      ? {}
+      : { having: restored(having, taking(heldHaving(current, withholds))) }),
   };
 }
 
-const fieldsOf = (leaves: readonly FilterLeaf[]): string[] => [
-  ...new Set(leaves.map(leaf => leaf.field)),
+const namesOf = (held: readonly HeldCondition[]): string[] => [
+  ...new Set(held.map(each => each.name)),
 ];
 
-/** The leaves of `some` that `others` does not hold, each counted once. */
+/** The conditions of `some` that `others` does not hold, each counted once. */
 function beyond(
-  some: readonly FilterLeaf[],
-  others: readonly FilterLeaf[],
-): readonly FilterLeaf[] {
-  const left = [...others];
-  return some.filter(leaf => {
-    const at = left.findIndex(other => isSame(other, leaf));
+  some: readonly HeldCondition[],
+  others: readonly HeldCondition[],
+): readonly HeldCondition[] {
+  const left = others.map(stableFingerprint);
+  return some.filter(held => {
+    const at = left.indexOf(stableFingerprint(held));
     if (at >= 0) left.splice(at, 1);
     return at < 0;
   });
@@ -93,10 +144,11 @@ export function withheldChanges(
   withholds: WithholdsPath,
   said: readonly string[],
 ): { readonly note?: string; readonly warnings?: readonly string[] } {
-  const had = withheldLeaves(before, withholds);
-  const has = withheldLeaves(after, withholds);
-  const set = fieldsOf(beyond(has, had));
-  const dropped = fieldsOf(beyond(had, has));
+  const had = heldConditions(before, withholds);
+  const has = heldConditions(after, withholds);
+  const set = namesOf(beyond(has, had));
+  // One given another value is replaced: it narrows the view all the same.
+  const dropped = namesOf(beyond(had, has)).filter(name => !set.includes(name));
   const warnings =
     dropped.length > 0
       ? [
@@ -112,4 +164,22 @@ export function withheldChanges(
       : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+/** The issues a patched `config` is refused with, as a tool answers them. */
+export function issuesShown(
+  issues: readonly Issue[],
+  config: DataViewConfig,
+  withholds: WithholdsPath,
+) {
+  return issues.map(found => {
+    const hint = validationIssueHint(found.code, found.params);
+    return {
+      severity: found.severity,
+      code: found.code,
+      path: found.path.join('.'),
+      params: shownParams(found, config, withholds),
+      ...(hint ? { hint } : {}),
+    };
+  });
 }

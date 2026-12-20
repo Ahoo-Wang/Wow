@@ -35,6 +35,7 @@ import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
   conditionLines,
+  scopeLines,
   shownHaving,
   shownMetrics,
   withheldInView,
@@ -151,6 +152,8 @@ export interface BuildAnalysisInspectOptions {
   readonly include: ReadonlySet<string>;
   readonly rowLimit: number;
   readonly resolver: TextResolver;
+  /** The fields a board hands withheld values on (`withheldOnPanel`). */
+  readonly withheldScope?: ReadonlySet<string>;
 }
 
 /** Builds a polymorphic `AnalysisInspectOutput` snapshot for an `AnalysisViewRuntime`. */
@@ -160,6 +163,7 @@ export function buildAnalysisInspect({
   include,
   rowLimit,
   resolver,
+  withheldScope,
 }: BuildAnalysisInspectOptions): AnalysisInspectOutput {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
@@ -183,7 +187,7 @@ export function buildAnalysisInspect({
     fields: readonly FieldDefinition[] = def.fields,
   ) => conditionLines(fields, tree, runtime.kinds, withholds);
   const appliedFilterSummary = linesOf(snap.applied.filter);
-  const lockedScopeFilterSummary = linesOf(runtime.scopeFilter);
+  const lockedScopeFilterSummary = scopeLines(runtime, withheldScope);
   const withholdsPath = withheldPaths(def);
 
   const elementsSummary = (draft.elements ?? []).map((element, index) => {

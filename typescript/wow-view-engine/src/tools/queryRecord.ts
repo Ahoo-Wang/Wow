@@ -36,10 +36,7 @@ import {
   patchRecordColumns,
   patchRecordSummaries,
 } from './normalizeConfig.js';
-import {
-  topValidationHint,
-  validationIssueHint,
-} from './normalizeDateValue.js';
+import { topValidationHint } from './normalizeDateValue.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -48,9 +45,14 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { withheldChanges } from './heldConditions.js';
-import { shownParams, withheldPaths } from './shownConditions.js';
-import { filterRefusal, maskedSearchRefusal } from './shownMask.js';
+import { filterRefusal } from './filterShape.js';
+import { issuesShown, withheldChanges } from './heldConditions.js';
+import { withheldPaths } from './shownConditions.js';
+import {
+  holdsShownMask,
+  MASKED_SEARCH,
+  shownMaskRefusal,
+} from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export { buildNextFilter } from './normalizeConfig.js';
@@ -343,8 +345,9 @@ export async function handleRecordQuery(
   const def = runtime.definition;
   const validFields = new Set(def.fields.map(field => field.name));
   const recordArg = isRecordObject(args.record) ? args.record : null;
-
   const withholds = withheldPaths(def);
+  const mask = shownMaskRefusal(withholds, args.filter);
+  if (mask) return mask;
 
   let nextConfig: RecordViewConfig = { ...snap.draft };
   let configChanged = false;
@@ -390,8 +393,8 @@ export async function handleRecordQuery(
       );
     }
     const text = typeof args.search === 'string' ? args.search : '';
-    const masked = maskedSearchRefusal(text);
-    if (masked) return masked;
+    if (withholds(searchField.name) && holdsShownMask(text))
+      return MASKED_SEARCH;
     nextConfig = {
       ...nextConfig,
       filter: withRootSearch(nextConfig.filter, searchField.name, text),
@@ -436,16 +439,7 @@ export async function handleRecordQuery(
     );
     const errors = issues.filter(found => found.severity === 'error');
     if (errors.length > 0) {
-      const issuePayloads = errors.map(found => {
-        const hint = validationIssueHint(found.code, found.params);
-        return {
-          severity: found.severity,
-          code: found.code,
-          path: found.path.join('.'),
-          params: shownParams(found, nextConfig, withholds),
-          ...(hint ? { hint } : {}),
-        };
-      });
+      const issuePayloads = issuesShown(errors, nextConfig, withholds);
       const topHint = topValidationHint(
         errors,
         issuePayloads,

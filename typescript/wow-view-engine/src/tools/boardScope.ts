@@ -19,8 +19,9 @@ import {
   type FilterNode,
   type FilterTree,
 } from '../model/index.js';
-import type { DashboardRuntime } from '../runtime/index.js';
+import type { DashboardRuntime, ViewEngine } from '../runtime/index.js';
 import { scopeNotCarried } from './carriedScope.js';
+import { shownOffBoard } from './shownConditions.js';
 import { stableFingerprint } from './snapshots.js';
 
 /**
@@ -40,12 +41,13 @@ export function boardHolds(board: DashboardRuntime): boolean {
 /**
  * What a board holds (`boardHolds`) over `def`: what its panels of `def` run
  * under, every one's together, those on a tab not shown yet included. An
- * error where no panel says how that narrows `def`, or one cannot be read
- * and might.
+ * error where no panel says how that narrows `def`, one cannot be read and
+ * might, or what is held is withheld on the board and not in `def`.
  */
 export function boardScopeOnto(
   board: DashboardRuntime,
   def: DataViewDefinition,
+  engine: ViewEngine,
 ): { readonly scope: FilterTree | null } | { readonly error: ToolJsonObject } {
   if (!boardHolds(board)) return { scope: null };
   const refused = (why: string) => ({ error: scopeNotCarried(def.id, [why]) });
@@ -60,6 +62,11 @@ export function boardScopeOnto(
     over += 1;
     const handed = board.handOver(id);
     if (!handed) return refused(`panel "${id}" cannot be read`);
+    const shownThere = shownOffBoard(board, engine, id, handed.scopeFilter);
+    if (shownThere.length > 0)
+      return refused(
+        `the value held on ${shownThere.join(', ')} is withheld on the dashboard, and would be shown there`,
+      );
     conditions.push(...(handed.scopeFilter?.children ?? []));
   }
   return over === 0

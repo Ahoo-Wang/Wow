@@ -14,6 +14,7 @@
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import {
   FilterOperators,
+  groupFieldsOf,
   type AnalysisViewConfig,
   type DataViewConfig,
   type DataViewDefinition,
@@ -47,7 +48,12 @@ import {
 } from './carriedScope.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from './budget.js';
-import { shownTitle } from './shownConditions.js';
+import {
+  carriedFields,
+  shownTitle,
+  titledByTool,
+  withheldPaths,
+} from './shownConditions.js';
 import { maskedGroupRefusal } from './shownMask.js';
 import {
   formatBoundedList,
@@ -106,7 +112,7 @@ function handleCrossDatasetDrill(
   const snap = analysisRuntime.getSnapshot();
   const mapped = crossDatasetDrillConditions(
     snap.applied,
-    analysisRuntime.definition.fields,
+    carriedFields(analysisRuntime.definition, targetDef),
     targetDef.fields,
     analysisRuntime.kinds,
     row,
@@ -209,7 +215,7 @@ export function carryFilterAndScope(
       readonly warnings: readonly string[];
     }
   | { readonly error: ToolJsonObject } {
-  const sourceFields = runtime.definition.fields;
+  const sourceFields = carriedFields(runtime.definition, target);
   const admits = admittedOn(target.fields, runtime.kinds);
   const scope = mapFilterAcross(
     runtime.scopeFilter,
@@ -325,6 +331,7 @@ async function handleSplitByAction(params: {
     );
   }
   const title = `${resolveText(shownTitle(analysisRuntime), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  titledByTool(patched, title);
   await entry.binding.explore.follow(patched, title, conditions);
   return toToolJsonObject({
     ok: true,
@@ -372,7 +379,14 @@ export async function handleAnalysisDrillAction(
   const throughRow = isRecordObject(args.throughRow)
     ? (args.throughRow as RecordData)
     : null;
-  const masked = maskedGroupRefusal(groupAliases, row, throughRow);
+  const withholds = withheldPaths(def);
+  const masked = maskedGroupRefusal(
+    config.groups
+      .filter(group => groupFieldsOf(group).some(withholds))
+      .map(group => group.alias),
+    row,
+    throughRow,
+  );
   if (masked) return masked;
 
   if (action === 'cross_dataset_drill') {
@@ -474,6 +488,7 @@ export async function handleAnalysisDrillAction(
       );
     }
     const title = `${resolveText(shownTitle(analysisRuntime), resolver)} (Focused)`;
+    titledByTool(patched, title);
     await entry.binding.explore.follow(patched, title, conditions);
     return toToolJsonObject({
       ok: true,

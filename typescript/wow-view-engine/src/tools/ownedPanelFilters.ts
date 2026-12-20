@@ -25,6 +25,8 @@ import { blankConditionRefusal } from './filterShape.js';
 import { ownedLaneRefusal } from './inspectRecord.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { buildAdHocValidationError } from './normalizeDateValue.js';
+import { withheldPaths } from './shownConditions.js';
+import { shownMaskRefusal } from './shownMask.js';
 import { isRecordObject, toolError } from './text.js';
 
 /**
@@ -47,6 +49,8 @@ function readOwnedFilters(
     filterShapeRefusal(raw.filter) ??
     entryFiltersShapeRefusal(raw.elements, raw.metrics);
   if (shape) return { error: toolError('invalid_arguments', shape) };
+  const mask = shownMaskRefusal(withheldPaths(definition), raw);
+  if (mask) return { error: mask };
   // Without a kind its filters are read as an analysis's, the only view a
   // panel owns; admission then says the kind is missing.
   const read = normalizeAdHocConfig(

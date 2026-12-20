@@ -31,6 +31,7 @@ import type {
   DataViewDefinition,
   FilterNode,
   FilterTree,
+  RecordViewConfig,
   ViewEngine,
 } from '../../src/index.js';
 import {
@@ -329,6 +330,219 @@ describe.each(WITHHELD)('a condition on a field %s', (_how, definition) => {
   });
 });
 
+describe('a withheld part of an analysis', () => {
+  const definition = orders({ sensitivity: pii });
+  const over = (metric: string, value: number) => ({
+    type: 'condition',
+    metric,
+    operator: 'gt',
+    value,
+  });
+  const asked = () =>
+    analysisOver(definition, {
+      metrics: [
+        {
+          type: 'count',
+          alias: 'theirs',
+          filter: tree(leaf('contact', PHONE), leaf('warehouse', 'CN')),
+        },
+        {
+          type: 'numeric',
+          alias: 'top',
+          function: 'max',
+          expression: { type: 'field', field: 'price' },
+        },
+      ],
+      having: {
+        type: 'and',
+        operands: [over('top', PRICE), over('theirs', 4)],
+      },
+    } as unknown as Partial<AnalysisViewConfig>);
+  const draftOf = (runtime: { getSnapshot(): { draft: unknown } }) =>
+    runtime.getSnapshot().draft as AnalysisViewConfig;
+
+  it('keeps its value while its metric, or another operand, is edited', async () => {
+    const { runtime, call } = asked();
+    const { question } = (await call('view_inspect')) as {
+      question: {
+        metrics: ToolJsonObject[];
+        having: { type: string; operands: ToolJsonObject[] };
+      };
+    };
+    const [theirs, top] = question.metrics as [ToolJsonObject, ToolJsonObject];
+    const [withheld] = question.having.operands as [ToolJsonObject];
+    const edited = await call('view_query', {
+      analysis: {
+        metrics: [{ ...theirs, alias: 'ours' }, top],
+        having: { type: 'and', operands: [withheld, over('ours', 9)] },
+      },
+    });
+    expect(edited).toMatchObject({ ok: true });
+    expect(edited.warnings).toBeUndefined();
+    expect(JSON.stringify(edited)).not.toContain(PHONE);
+    const draft = draftOf(runtime);
+    expect(draft.metrics[0]).toMatchObject({
+      alias: 'ours',
+      filter: tree(leaf('contact', PHONE), leaf('warehouse', 'CN')),
+    });
+    expect(draft.having).toEqual({
+      type: 'and',
+      operands: [over('top', PRICE), over('ours', 9)],
+    });
+  });
+
+  it('marked withheld where none is in force is refused, with the way out', async () => {
+    const { runtime, call } = asked();
+    const before = runtime.getSnapshot().draft;
+    const refused = await call('view_query', {
+      analysis: {
+        metrics: [
+          {
+            type: 'count',
+            alias: 'n',
+            filter: {
+              op: 'and',
+              children: [{ field: 'contact', operator: 'ne', withheld: true }],
+            },
+          },
+        ],
+      },
+    });
+    expect(refused).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(refused.hint).toContain('send back a metric');
+    expect(runtime.getSnapshot().draft).toBe(before);
+  });
+
+  it('is named when its 「只保留」 is dropped, and said to be set when set', async () => {
+    const { call } = asked();
+    const dropped = await call('view_query', {
+      analysis: { having: over('theirs', 4) },
+    });
+    expect(dropped).toMatchObject({ ok: true });
+    expect(dropped.warnings).toEqual([expect.stringContaining('on top was')]);
+    const set = await call('view_query', {
+      analysis: { having: over('top', PRICE) },
+    });
+    expect(set).toMatchObject({
+      ok: true,
+      note: expect.stringContaining('top is set as given'),
+    });
+    expect(JSON.stringify([dropped, set])).not.toContain(String(PRICE));
+  });
+});
+
+describe('a withheld condition given another value', () => {
+  it('is said to be set, not to be gone', async () => {
+    const { call } = recordOver(
+      orders({ sensitivity: pii }),
+      tree(leaf('contact', PHONE)),
+    );
+    const answer = await call('view_query', {
+      filter: { mode: 'merge', conditions: [leaf('contact', '139')] },
+    });
+    expect(answer.note).toContain('contact is set as given');
+    expect(JSON.stringify(answer.warnings ?? [])).not.toContain('taken off');
+  });
+
+  it('is refused by an operator that is named', async () => {
+    const { call } = recordOver(orders({ sensitivity: pii }), tree());
+    const refused = await call('view_query', {
+      filter: {
+        conditions: [
+          { field: 'contact', operator: 'frobnicate', value: PHONE },
+        ],
+      },
+    });
+    expect((refused.issues as ToolJsonObject[])[0]!.params).toEqual({
+      field: 'contact',
+      operator: 'frobnicate',
+    });
+  });
+});
+
+describe('a view of other data a tool opens', () => {
+  const other = { ...orders({}), id: 'other', title: 'Other' };
+  const from = async (filter: FilterTree, scopeFilter: FilterTree | null) => {
+    const engine = engineOf(orders({ sensitivity: pii }), undefined, [other]);
+    const runtime = engine.create('orders', {
+      title: 'Amounts',
+      audience: 'personal',
+      config: analysisConfig({ filter }),
+      scopeFilter,
+    });
+    await expect
+      .poll(() => runtime.getSnapshot().query.status, { timeout: 2_000 })
+      .toBe('success');
+    // Saved, so that nothing unsaved is left behind.
+    await engine.save(runtime);
+    const navigate = vi.fn();
+    return {
+      navigate,
+      call: toolsOver(engine, runtime, { explore: { navigate } }),
+    };
+  };
+  const drill = {
+    action: 'cross_dataset_drill',
+    targetDefinitionId: 'other',
+    row: { warehouse: 'CN' },
+  };
+
+  it('is handed no withheld value on a field that shows it', async () => {
+    const { navigate, call } = await from(is('contact', PHONE), null);
+    const drilled = await call('view_explore', drill);
+    expect(drilled).toMatchObject({ ok: true });
+    expect(JSON.stringify(drilled.warnings)).toContain('contact');
+    expect(JSON.stringify([drilled, navigate.mock.calls])).not.toContain(PHONE);
+  });
+
+  it('is not opened where the scope holds one', async () => {
+    const { navigate, call } = await from(tree(), is('contact', PHONE));
+    for (const args of [
+      drill,
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'other',
+        adHoc: { kind: 'record', config: {} },
+      },
+    ]) {
+      const refused = await call('view_explore', args);
+      expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
+      expect(JSON.stringify(refused)).not.toContain(PHONE);
+    }
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('goes by the name it was opened under by a tool', async () => {
+    const engine = engineOf(orders({ sensitivity: pii }));
+    const first = engine.create('orders', {
+      title: 'Orders',
+      audience: 'personal',
+      config: recordConfig({}),
+    });
+    let opened = first;
+    const follow = vi.fn((config: RecordViewConfig, title: string) => {
+      opened = engine.create('orders', {
+        title,
+        audience: 'personal',
+        config,
+      });
+    });
+    await toolsOver(engine, first, { explore: { follow } })('view_explore', {
+      action: 'open_ad_hoc',
+      targetDefinitionId: 'orders',
+      adHoc: {
+        kind: 'record',
+        title: 'VIP callbacks',
+        config: { filter: tree(leaf('contact', PHONE)) } as never,
+      },
+    });
+    const seen = await toolsOver(engine, opened)('view_inspect');
+    expect(opened).not.toBe(first);
+    expect((seen.target as ToolJsonObject).title).toBe('VIP callbacks');
+    expect(JSON.stringify(seen)).not.toContain(PHONE);
+  });
+});
+
 describe('what stands for a withheld field', () => {
   it('is a search that looks in one, and not one that does not', async () => {
     const searching = (searchFields: string[]): DataViewDefinition => {
@@ -348,18 +562,23 @@ describe('what stands for a withheld field', () => {
         search: string;
         appliedFilterSummary: string[];
       };
-      const refused = await call('view_query', { search: REDACTED_VALUE });
-      expect(refused).toMatchObject({ ok: false, code: 'invalid_arguments' });
-      expect(JSON.stringify(runtime.getSnapshot().applied.filter)).toContain(
-        PHONE,
-      );
-      return { set, seen };
+      const masked = await call('view_query', { search: REDACTED_VALUE });
+      const after = JSON.stringify(runtime.getSnapshot().applied.filter);
+      return { set, seen, masked, keeps: after.includes(PHONE) };
     };
     const hidden = await asked(['warehouse', 'contact']);
     expect(hidden.seen.search).toBe(REDACTED_VALUE);
+    expect(hidden.masked).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+    });
+    expect(hidden.keeps).toBe(true);
     expect(JSON.stringify(hidden)).not.toContain(PHONE);
     const said = await asked(['warehouse']);
     expect(said.seen.search).toBe(PHONE);
+    // On a field that is shown, the mask's text is a text like any other.
+    expect(said.masked.ok).toBe(true);
+    expect(said.keeps).toBe(false);
     expect(said.seen.appliedFilterSummary.join()).toContain(PHONE);
   });
 
@@ -485,9 +704,7 @@ describe('how a withheld condition is read', () => {
     expect(lines(own, leaf('contact', PHONE), frozen)).toEqual([
       `Contact is ${REDACTED_VALUE}`,
     ]);
-    expect(lines(own, leaf('warehouse', 'CN'), frozen)).toEqual(
-      expect.any(Array),
-    );
+    expect(lines(own, leaf('status', 'CN'), frozen)).toEqual(['is CN']);
   });
 
   it('takes no value out of a kind’s words, whatever it calls the value', () => {
@@ -660,7 +877,163 @@ describe('a board’s filter wired to a withheld field', () => {
     expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
   });
 
-  it('takes no default, and no press, from the mask', async () => {
+  /** `who` wired to the withheld field on p1 and to a plain one on p2. */
+  const twice = () =>
+    board({
+      panels: ['contact', 'warehouse'].map((panelField, at) => ({
+        id: `p${at + 1}`,
+        kind: 'view',
+        instanceId: 'system:orders:all',
+        bindings: [{ dashboardField: 'who', panelField }],
+        layout: { x: at * 6, y: 0, w: 6, h: 4 },
+      })),
+    });
+
+  it('is withheld in every panel it narrows, whatever the field there', async () => {
+    const { engine, runtime } = await openBoard(twice());
+    const openPanelInWorkbench = vi.fn(async () => true);
+    const call = toolsOver(engine, runtime, { openPanelInWorkbench });
+    await call('dashboard_control', {
+      action: 'set_filter',
+      filterName: 'who',
+      filterValue: [PHONE],
+    });
+    await expect
+      .poll(
+        () =>
+          JSON.stringify(runtime.panelRuntime('p2')?.scopeFilter).split(PHONE)
+            .length,
+        { timeout: 2_000 },
+      )
+      .toBeGreaterThan(2);
+    const seen = await call('view_inspect', { panelId: 'p2' });
+    const query = (seen.panelDetail as ToolJsonObject).query as ToolJsonObject;
+    expect(query.lockedScopeFilterSummary).toEqual([
+      expect.stringContaining(REDACTED_VALUE),
+      expect.stringContaining(REDACTED_VALUE),
+    ]);
+    const refused = [
+      await call('dashboard_control', { action: 'open_panel', panelId: 'p2' }),
+      await call('view_explore', {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: { kind: 'record', config: {} },
+      }),
+    ];
+    expect(refused.map(answer => answer.code)).toEqual([
+      'forbidden',
+      'forbidden',
+    ]);
+    expect(JSON.stringify([seen, refused])).not.toContain(PHONE);
+    // Where the panel's own view withholds it too, nothing is shown there.
+    expect(
+      await call('dashboard_control', { action: 'open_panel', panelId: 'p1' }),
+    ).toMatchObject({ ok: true });
+    expect(openPanelInWorkbench).toHaveBeenCalledTimes(1);
+  });
+
+  const broken = (panelField: string) =>
+    board({
+      fields: [
+        { name: 'who', label: 'Who', kind: 'string', default: ['v-1'] },
+        { name: 'where', label: 'Where', kind: 'string' },
+      ],
+      fixed: is('who', 'v-1'),
+      panels: [
+        {
+          id: 'p1',
+          kind: 'view',
+          instanceId: 'not-there',
+          bindings: [{ dashboardField: 'who', panelField }],
+          layout: { x: 0, y: 0, w: 6, h: 4 },
+        },
+      ],
+    });
+
+  it('stays withheld when its panel, never read, is taken off', async () => {
+    const { runtime, call } = await openBoard(broken('contact'));
+    expect(runtime.panelDefinition('p1')).toBeNull();
+    const edited = await call('dashboard_control', {
+      action: 'remove_panel',
+      panelId: 'p1',
+    });
+    expect(edited.ok).toBe(true);
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain('v-1');
+  });
+
+  it('is shown over a panel that cannot be read, where no data withholds the field', async () => {
+    const { call } = await openBoard(broken('warehouse'));
+    const seen = await call('view_inspect');
+    expect((seen.filters as ToolJsonObject[])[0]!.value).toEqual(['v-1']);
+    await call('dashboard_control', { action: 'remove_panel', panelId: 'p1' });
+    expect(
+      ((await call('view_inspect')).filters as ToolJsonObject[])[0]!.value,
+    ).toEqual(['v-1']);
+  });
+
+  it('stays withheld on the board closed and opened again', async () => {
+    const { engine, runtime, call } = await openBoard(board());
+    await call('dashboard_control', {
+      action: 'manage_filter',
+      filterSpec: { op: 'unbind', name: 'who', panelId: 'p1' },
+    });
+    await engine.save(runtime);
+    engine.close(runtime);
+    const again = await engine.open('b1');
+    expect(again).not.toBe(runtime);
+    const seen = await toolsOver(engine, again)('view_inspect');
+    expect(seen.fixedScopeSummary).toEqual([`Who is ${REDACTED_VALUE}`]);
+  });
+
+  it('is pressed by no masked group, and by one that is shown', async () => {
+    const { runtime, call } = await openBoard(
+      board({
+        fixed: { op: 'and', children: [] as FilterNode[] },
+        panels: [
+          {
+            id: 'p1',
+            kind: 'view',
+            owned: {
+              definitionId: 'orders',
+              config: analysisConfig({
+                groups: [
+                  { type: 'terms', field: 'contact', alias: 'c' },
+                  { type: 'terms', field: 'warehouse', alias: 'w' },
+                ],
+              } as unknown as Partial<AnalysisViewConfig>),
+            },
+            click: { kind: 'filter', filter: 'who' },
+            bindings: [
+              { dashboardField: 'who', panelField: 'contact' },
+              { dashboardField: 'where', panelField: 'warehouse' },
+            ],
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+          },
+        ],
+      }),
+    );
+    await expect
+      .poll(() => runtime.panelRuntime('p1')?.getSnapshot().query.status, {
+        timeout: 2_000,
+      })
+      .toBe('success');
+    const press = (c: string) =>
+      call('dashboard_control', {
+        action: 'cross_filter',
+        panelId: 'p1',
+        row: { c, w: 'CN', count: 1 },
+      });
+    expect(await press(REDACTED_VALUE)).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+    });
+    expect(runtime.getSnapshot().filters.values.who).toBeUndefined();
+    const pressed = await press(PHONE);
+    expect(pressed).toMatchObject({ ok: true, outcome: { kind: 'set' } });
+    expect(JSON.stringify(pressed)).not.toContain(PHONE);
+  });
+
+  it('takes no default from the mask', async () => {
     const { call } = await openBoard(board());
     expect(
       await call('dashboard_control', {

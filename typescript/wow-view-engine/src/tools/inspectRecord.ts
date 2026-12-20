@@ -39,7 +39,11 @@ import type {
 } from './inspectTypes.js';
 import { buildRecordActionsSummary } from './inspectRecordActions.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
-import { conditionLines, withheldInView } from './shownConditions.js';
+import {
+  conditionLines,
+  scopeLines,
+  withheldInView,
+} from './shownConditions.js';
 import {
   isSensitiveFieldDefinition,
   maskedOrNull,
@@ -258,6 +262,8 @@ export function buildRecordInspect(options: {
   readonly rowLimit: number;
   readonly actionRowKeys?: readonly RecordKey[];
   readonly resolver: TextResolver;
+  /** The fields a board hands withheld values on (`withheldOnPanel`). */
+  readonly withheldScope?: ReadonlySet<string>;
 }): RecordInspectOutput {
   const {
     base,
@@ -269,6 +275,7 @@ export function buildRecordInspect(options: {
     rowLimit,
     actionRowKeys,
     resolver,
+    withheldScope,
   } = options;
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
@@ -284,7 +291,7 @@ export function buildRecordInspect(options: {
   const linesOf = (tree: FilterTree | null | undefined) =>
     conditionLines(def.fields, tree, runtime.kinds, withholds);
   const appliedFilterSummary = linesOf(snap.applied.filter);
-  const lockedScopeFilterSummary = linesOf(runtime.scopeFilter);
+  const lockedScopeFilterSummary = scopeLines(runtime, withheldScope);
 
   let paging: RecordInspectPaging | null = null;
   if (view) {

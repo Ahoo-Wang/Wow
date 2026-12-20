@@ -127,7 +127,7 @@ export interface RuntimeEnvironment {
 | `instance(id, options?)` | 按改名、删除、修改可见范围、放进仪表盘读到的样子给出一个保存视图的摘要：先取打开着的视图的基线，再取上次列表读到的，最后问存储；代码声明的视图按定义的声明给出。它不打开视图、不跑查询；读取失败时以存储的错误拒绝，谁都没有的 id 是 `NOT_FOUND`。`view_manage` 在确认里展示的视图就是这样读到的 |
 | `open(instanceId, options?)` | 打开一个保存的视图，或不碰存储地打开代码声明的视图。`options.scopeFilter` 与配置一起准入，从第一次查询起生效 |
 | `create(definitionId, input)` | 一个未保存的视图，带着完整配置（`defaultRecordConfig` 等生成）立刻执行。它不写存储，不同于存储的 `create`：首次 `save` 才创建存储里的视图，那时才问权限 |
-| `save(runtime)`、`saveAs(runtime, input)` | 首次保存即创建，之后覆盖，都要求草稿没有错误。`saveAs` 的 `scope: 'system'` 是存储型系统视图，需要 `editSystem` |
+| `save(runtime, first?)`、`saveAs(runtime, input)` | 首次保存即创建，之后覆盖，都要求草稿没有错误。`first.title` 给从未保存的视图命名，用于屏幕上的名字不该存下来的时候。`saveAs` 的 `scope: 'system'` 是存储型系统视图，需要 `editSystem` |
 | `rename`、`delete`、`changeAudience` | 改名不带配置，所以草稿有错也不挡它。`changeAudience` 需要存储实现可选的同名方法，否则被拒（`view.changeAudience.unsupported`） |
 | `publishAsSystem(id)` | 「发布为系统视图」：把保存的视图（按已保存的样子，不是打开着的草稿）复制成存储型系统视图；需要 `editSystem` |
 | `retryWrite`、`abandonWrite`、`resolveConflict` | 三种恢复动作：按原 `requestId` 重放；放弃结局保留草稿；`reload` 取服务端状态、`overwrite` 以冲突报告的修订号重放（新的逻辑写，所以换新 `requestId`） |
@@ -161,7 +161,10 @@ export declare class ViewEngine {
   reorder(definitionId: string, order: string[]): Promise<ViewPreferences>;
   resolveConflict(target: WriteTarget, choice: ConflictChoice): Promise<ViewInstance | ViewPreferences | void>;
   retryWrite(target: WriteTarget): Promise<ViewInstance | ViewPreferences | void>;
-  save(runtime: ViewRuntime): Promise<ViewInstance>;
+  save(
+    runtime: ViewRuntime,
+    first?: { readonly title?: string },
+  ): Promise<ViewInstance>;
   saveAs(runtime: ViewRuntime, input: SaveAsInput): Promise<ViewInstance>;
   setAutoRun(definitionId: string, autoRun: boolean): Promise<ViewPreferences>;
   setDefault(definitionId: string, instanceId: string | null): Promise<ViewPreferences>;

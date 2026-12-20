@@ -172,25 +172,87 @@ function withheldNow(
     : null;
 }
 
+/**
+ * Whether a panel field that cannot be read may be withheld: where any
+ * definition withholds the field of its name, and where none declares one.
+ */
+function mayBeWithheld(name: string, engine: ViewEngine): boolean {
+  const declared = [...engine.definitions.values()].flatMap(definition => {
+    const field =
+      definition.kind === 'data'
+        ? definition.fields.find(entry => entry.name === name)
+        : undefined;
+    return field && definition.kind === 'data'
+      ? [isWithheldIn(definition, field)]
+      : [];
+  });
+  return declared.length === 0 || declared.some(Boolean);
+}
+
+/** The wires of the filter `name`, each by its panel and the field it names. */
+function wiresOf(name: string, runtime: DashboardRuntime) {
+  return runtime.getSnapshot().applied.panels.flatMap(panel =>
+    panel.kind === 'view'
+      ? panel.bindings
+          .filter(binding => binding.dashboardField === name)
+          .map(({ panelField }) => ({
+            key: JSON.stringify([panel.id, panelField]),
+            panelField,
+            isRead:
+              runtime
+                .panelDefinition(panel.id)
+                ?.fields.some(field => field.name === panelField) === true,
+          }))
+      : [],
+  );
+}
+
+/** The wires of a filter that cannot be read and may lead to a withheld field. */
+function openWires(
+  name: string,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): readonly string[] {
+  return wiresOf(name, runtime)
+    .filter(wire => !wire.isRead && mayBeWithheld(wire.panelField, engine))
+    .map(wire => wire.key);
+}
+
 /** The filters of each open board seen withheld since a tool first read it. */
-const seenWithheld = new WeakMap<DashboardRuntime, ReadonlySet<string>>();
+const seenWithheld = new WeakMap<DashboardRuntime, Set<string>>();
+
+/** The same by saved board, for one closed and opened again. */
+const seenOnSaved = new WeakMap<ViewEngine, Map<string, Set<string>>>();
 
 /**
  * The filters of `runtime` that are or were withheld. A filter keeps its
  * value, its default and its options when a wire is taken off it, so one seen
- * withheld stays so while the board is open, whoever rewires it.
+ * withheld stays so while the application is open, whoever rewires it; so
+ * does one that lost a wire before it could be read. A board first read after
+ * its wire was taken off, or copied, is judged by the wires it has.
  */
-function everWithheld(
+export function everWithheld(
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): ReadonlySet<string> {
   const known = seenWithheld.get(runtime);
   if (known) return known;
-  const seen = new Set<string>();
+  const saved = seenOnSaved.get(engine) ?? new Map<string, Set<string>>();
+  seenOnSaved.set(engine, saved);
+  const savedId = () => runtime.getSnapshot().saved?.id;
+  const seen = saved.get(savedId() ?? '') ?? new Set<string>();
+  const open = new Map<string, readonly string[]>();
   const note = () => {
+    for (const { name } of runtime.fields) {
+      const left = new Set(wiresOf(name, runtime).map(wire => wire.key));
+      if (open.get(name)?.some(key => !left.has(key))) seen.add(name);
+      open.set(name, openWires(name, runtime, engine));
+    }
     for (const field of runtime.fields)
       if (!seen.has(field.name) && withheldNow(field, runtime, engine))
         seen.add(field.name);
+    const id = savedId();
+    if (id !== undefined && seen.size > 0) saved.set(id, seen);
   };
   seenWithheld.set(runtime, seen);
   note();
@@ -200,23 +262,13 @@ function everWithheld(
   return seen;
 }
 
-/** Whether a wire of the filter `name` leads to a field that cannot be read. */
-export function hasUnreadWire(
-  name: string,
-  runtime: DashboardRuntime,
-): boolean {
-  return runtime
-    .wiredFields(name)
-    .some(wire => !wire.definition || !wire.field);
-}
-
 /**
- * Why a dashboard filter's values are withheld from a lookup, or `null`. A
- * filter lists the values of the panels' fields it is wired to, so one wired
- * to a sensitive or access-masked field is withheld as that field is, and
- * stays so once the wire is gone (`everWithheld`). A list of its own — its
- * options, its remote — stands for the wired fields' values too, so it is
- * withheld while a wire of it cannot be read.
+ * Why a dashboard filter's values are withheld, or `null`. A filter lists the
+ * values of the panels' fields it is wired to, so one wired to a sensitive or
+ * access-masked field is withheld as that field is, and stays so once the
+ * wire is gone (`everWithheld`). While a wire cannot be read it is withheld
+ * where the field may be; a list of its own — its options, its remote —
+ * stands for the wired fields' values too, so it is while any wire cannot.
  */
 export function withheldFilterReason(
   field: FieldDefinition,
@@ -227,8 +279,12 @@ export function withheldFilterReason(
   const now = withheldNow(field, runtime, engine);
   if (now !== null) return now;
   if (seen.has(field.name)) return 'was wired to a withheld field';
-  return (field.remote !== undefined || field.options !== undefined) &&
-    hasUnreadWire(field.name, runtime)
+  const isListed = field.remote !== undefined || field.options !== undefined;
+  return openWires(field.name, runtime, engine).length > 0 ||
+    (isListed &&
+      runtime
+        .wiredFields(field.name)
+        .some(wire => !wire.definition || !wire.field))
     ? 'is wired to a panel field that cannot be read'
     : null;
 }

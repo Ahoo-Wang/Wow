@@ -55,7 +55,7 @@ import {
   metricSourceFields,
 } from './exploreExport.js';
 import {
-  hasUnreadWire,
+  everWithheld,
   isWithheldIn,
   withheldFilterReason,
 } from './lookupModes.js';
@@ -65,6 +65,7 @@ import {
   REDACTED_VALUE,
 } from './redact.js';
 import { collectDefinitionFields } from './resolveLabels.js';
+import { targetFieldOf } from '../analysis/mapAcross.js';
 import { isRecordObject, toToolJson } from './text.js';
 
 /** Whether the values of a field are withheld from the assistant. */
@@ -88,17 +89,77 @@ export function withheldPaths(definition: DataViewDefinition): WithholdsPath {
   };
 }
 
-/**
- * What a board withholds: a filter, by the panels' fields it is or was wired
- * to. While one of them cannot be read it may be withheld, so it is.
- */
+/** What a board withholds: a filter, by the fields it is or was wired to. */
 export function withheldOnBoard(
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): Withholds {
-  return field =>
-    withheldFilterReason(field, runtime, engine) !== null ||
-    hasUnreadWire(field.name, runtime);
+  // Known from the moment a tool asks, before an edit takes a wire away.
+  everWithheld(runtime, engine);
+  return field => withheldFilterReason(field, runtime, engine) !== null;
+}
+
+/**
+ * The fields of a panel a withheld filter of its board is wired to: what the
+ * board hands the panel on one is that filter's value, whatever the field is
+ * in the panel's own view.
+ */
+export function withheldOnPanel(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+  panelId: string,
+): ReadonlySet<string> {
+  const panel = runtime
+    .getSnapshot()
+    .applied.panels.find(entry => entry.id === panelId);
+  if (panel?.kind !== 'view') return new Set();
+  const withholds = withheldOnBoard(runtime, engine);
+  const filters = new Map(runtime.fields.map(field => [field.name, field]));
+  return new Set(
+    panel.bindings
+      .filter(binding => {
+        const filter = filters.get(binding.dashboardField);
+        return filter !== undefined && withholds(filter);
+      })
+      .map(binding => binding.panelField),
+  );
+}
+
+/**
+ * The fields among what a board hands panel `panelId` whose value is withheld
+ * on the board and would be shown by a view of the panel's own data.
+ */
+export function shownOffBoard(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+  panelId: string,
+  ...handed: readonly (FilterTree | null | undefined)[]
+): readonly string[] {
+  const definition = runtime.panelDefinition(panelId);
+  if (!definition) return [];
+  const wired = withheldOnPanel(runtime, engine, panelId);
+  const withholds = withheldPaths(definition);
+  const found = handed.flatMap(tree =>
+    leavesIn(tree, name => wired.has(name) && !withholds(name)),
+  );
+  return [...new Set(found.map(leaf => leaf.field))];
+}
+
+/**
+ * The fields of `source` whose conditions a tool may carry onto `target`: a
+ * withheld one only onto a field withheld there too, or its value would be
+ * shown there.
+ */
+export function carriedFields(
+  source: DataViewDefinition,
+  target: DataViewDefinition,
+): readonly FieldDefinition[] {
+  if (source.id === target.id) return source.fields;
+  return source.fields.filter(field => {
+    if (!isWithheldIn(source, field)) return true;
+    const onto = targetFieldOf(field, target.fields);
+    return onto === undefined || isWithheldIn(target, onto);
+  });
 }
 
 /** Whether a condition holds nothing to mask. */
@@ -174,6 +235,23 @@ export function conditionLines(
         item => item.text,
       )
     : [];
+}
+
+/**
+ * The scope a view runs under, in words; `onPanel` are the fields its board
+ * hands withheld values on (`withheldOnPanel`).
+ */
+export function scopeLines(
+  { definition, scopeFilter, kinds }: ViewRuntime<DataViewConfig>,
+  onPanel: ReadonlySet<string> = new Set(),
+): string[] {
+  const withholds = withheldInView(definition);
+  return conditionLines(
+    definition.fields,
+    scopeFilter,
+    kinds,
+    field => withholds(field) || onPanel.has(field.name),
+  );
 }
 
 /**
@@ -297,8 +375,8 @@ export function shownFilterValues(
 
 /**
  * An issue's parameters as a tool shows them: where it was found on a
- * condition whose value is withheld, the field alone, for the others quote
- * the value. The view's own filter is judged at paths of its own, and a
+ * condition whose value is withheld, the field and the operator alone, for
+ * the others quote the value. The view's own filter is judged at paths of its own, and a
  * predicate's conditions at paths that leave its `value` out.
  */
 export function shownParams(
@@ -316,49 +394,90 @@ export function shownParams(
     if (isFilterLeaf(at)) field = at.field;
   }
   if (field === undefined || !withholds(field)) return found.params;
-  return 'field' in found.params ? { field: found.params.field } : {};
+  return Object.fromEntries(
+    Object.entries(found.params).filter(
+      ([name]) => name === 'field' || name === 'operator',
+    ),
+  );
+}
+
+/** The conditions in `tree` that hold a value on a field `asked`, at any depth. */
+function leavesIn(tree: unknown, asked: WithholdsPath): FilterLeaf[] {
+  if (!isFilterGroup(tree)) return [];
+  return tree.children.flatMap(node => {
+    if (!isFilterNode(node)) return [];
+    if (isFilterGroup(node)) return leavesIn(node, asked);
+    if (holdsNothing(node.value)) return [];
+    return asked(node.field) ? [node] : leavesIn(node.value, asked);
+  });
+}
+
+/** A condition that holds a withheld value: the field or metric, and itself. */
+export interface HeldCondition {
+  readonly name: string;
+  readonly condition: object;
+}
+
+/** The withheld conditions of a 「只保留」, each by its metric. */
+export function heldHaving(
+  config: Pick<AnalysisViewConfig, 'metrics' | 'having'>,
+  withholds: WithholdsPath,
+): HeldCondition[] {
+  const isWithheld = withheldAliases(config, withholds);
+  const walk = (having: unknown): HeldCondition[] => {
+    if (Array.isArray(having)) return having.flatMap(walk);
+    if (!isRecordObject(having)) return [];
+    return typeof having.metric === 'string' &&
+      isWithheld(having.metric) &&
+      Object.keys(having).some(key => OPERANDS.has(key))
+      ? [{ name: having.metric, condition: having }]
+      : walk(having.operands);
+  };
+  return walk(config.having);
 }
 
 /** The conditions of a config that hold a withheld value, wherever they are. */
-export function withheldLeaves(
+export function heldConditions(
   config: DataViewConfig,
   withholds: WithholdsPath,
-): readonly FilterLeaf[] {
-  const found: FilterLeaf[] = [];
-  const walk = (tree: unknown): void => {
-    if (!isFilterGroup(tree)) return;
-    for (const node of tree.children) {
-      if (!isFilterNode(node)) continue;
-      if (isFilterGroup(node)) walk(node);
-      else if (holdsNothing(node.value)) continue;
-      else if (withholds(node.field)) found.push(node);
-      else walk(node.value);
-    }
-  };
-  walk(config.filter);
-  if (config.kind === 'analysis') {
+): HeldCondition[] {
+  const trees: unknown[] = [config.filter];
+  if (config.kind === 'analysis')
     for (const entry of [...(config.elements ?? []), ...config.metrics])
-      if (isRecordObject(entry)) walk(entry.filter);
-  }
-  return found;
+      if (isRecordObject(entry)) trees.push(entry.filter);
+  return [
+    ...trees
+      .flatMap(tree => leavesIn(tree, withholds))
+      .map(leaf => ({ name: leaf.field, condition: leaf })),
+    ...(config.kind === 'analysis' ? heldHaving(config, withholds) : []),
+  ];
+}
+
+/** The titles the tools gave the views they opened, by the config opened. */
+const givenTitles = new WeakMap<object, string>();
+
+/** Keeps the title a tool opens `config` under: it names no withheld value. */
+export function titledByTool(config: object, title: string): void {
+  givenTitles.set(config, title);
 }
 
 /**
  * What a view is called to the assistant. One never saved and opened from a
  * group is named by the group (「订单 · 华南」): where what it was opened with
  * narrows it by a withheld value, it goes by its definition's name, whatever
- * has been taken off since.
+ * has been taken off since; but for a title a tool opened it under.
  */
 export function shownTitle(runtime: ViewRuntime<DataViewConfig>): string {
   const { definition, scopeFilter } = runtime;
   const { saved, title, applied } = runtime.getSnapshot();
   if (saved) return title;
-  const withholds = withheldPaths(definition);
   const opened = runtime.opened ?? applied;
+  if (givenTitles.get(opened) === title) return title;
+  const withholds = withheldPaths(definition);
   const named = [
     opened,
     { ...opened, filter: scopeFilter ?? opened.filter },
-  ].some(config => withheldLeaves(config, withholds).length > 0);
+  ].some(config => heldConditions(config, withholds).length > 0);
   return named ? definition.title : title;
 }
 

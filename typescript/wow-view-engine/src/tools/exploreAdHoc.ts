@@ -48,6 +48,12 @@ import {
 } from './carriedScope.js';
 import { isSensitiveKanban } from './inspectRecord.js';
 import { qualifiedFields } from './redact.js';
+import {
+  carriedFields,
+  titledByTool,
+  withheldPaths,
+} from './shownConditions.js';
+import { shownMaskRefusal } from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -101,6 +107,8 @@ export async function handleOpenAdHoc(
     filterShapeRefusal(rawConfig.filter) ??
     entryFiltersShapeRefusal(rawConfig.elements, rawConfig.metrics);
   if (shape) return toolError('invalid_arguments', shape);
+  const mask = shownMaskRefusal(withheldPaths(def), rawConfig);
+  if (mask) return mask;
   const config = normalizeAdHocConfig(
     def,
     engine.limits,
@@ -145,6 +153,7 @@ export async function handleOpenAdHoc(
     typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
       ? adHoc.title.trim()
       : `${def.title} (Ad-hoc)`;
+  titledByTool(config, title);
   const basePayload = {
     ok: true,
     action: 'open_ad_hoc',
@@ -257,7 +266,7 @@ function scopeCarriedOnto(
   const { binding } = entry;
   let scope: FilterTree | null;
   if (binding.kind === 'dashboard') {
-    const held = boardScopeOnto(binding.runtime, def);
+    const held = boardScopeOnto(binding.runtime, def, engine);
     if ('error' in held) return held;
     scope = held.scope;
   } else {
@@ -267,7 +276,7 @@ function scopeCarriedOnto(
         ? { filter: source.scopeFilter, unmapped: [] }
         : mapFilterAcross(
             source.scopeFilter,
-            source.definition.fields,
+            carriedFields(source.definition, def),
             def.fields,
             admittedOn(def.fields, engine.kinds),
           );

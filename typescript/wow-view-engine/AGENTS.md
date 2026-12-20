@@ -459,7 +459,7 @@ src/
     exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
     filterInputShape.ts       — A model-written filter's shape at any depth: a group given two ways, naming a field, or with op and logic differing is refused (`filterShapeRefusal`); group operators lowered (`lowerGroupOps`)
     filterShape.ts            — A model-written filter's conditions read whole or refused (`readFilterNodes`, `groupOperatorOf`), and a condition with no value refused (`blankConditionRefusal`)
-    heldConditions.ts         — What a `view_query` patch does to conditions whose values are not shown: one sent back as shown keeps its value, one set is said to be set, one dropped is named
+    heldConditions.ts         — What a `view_query` patch does to conditions whose values are not shown: one sent back marked withheld keeps its value, one set is said to be set, one dropped is named; the issues it is refused with
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
     inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
@@ -504,6 +504,7 @@ src/
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
     wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
+    withheldOnBoard.ts        — What `dashboard_control` asks of a board's withheld filters: whether a value is answered, a press names a group, or a panel opened on its own would show one
   testing/                    — The `/testing` entry (D65): an in-memory `ViewSource` with Wow's query semantics, `admit` (host-integration.md 6), `resolveNavigation` (host-integration.md 4) and `actionHarness` (host-integration.md 6), for a host's tests — imports `model`, the `runtime/source` type, `runtime/admission`, `runtime/routes` and `runtime/actions`
     index.ts                  — Entry — `memorySource`, `matches`, `MemorySourceOptions`, each named
     actions.ts                — `actionHarness`: a host's declared actions read by the engine's own rules without a screen — where each is offered, a record's state and reason, a selection's split, what a press asks, the form, when a record flips, and `run` as the engine sends it

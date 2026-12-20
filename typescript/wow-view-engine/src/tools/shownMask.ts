@@ -14,7 +14,8 @@
 /**
  * The mask a withheld value is shown as, given back as a value. Run, it would
  * look for the mask itself and find nothing, which reads as an answer: it is
- * refused by every reader of a model's filter, search or row.
+ * refused wherever a model's filter, search, default or row is read. On a
+ * field that is shown it is a text like any other.
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
@@ -28,62 +29,70 @@ export function holdsShownMask(value: unknown): boolean {
   return isRecordObject(value) && Object.values(value).some(holdsShownMask);
 }
 
-/** What keeps a condition whose value is not shown, said with its refusal. */
-export const KEEP_WITHHELD_HINT =
-  'A condition in force keeps its value: to change the others, use filter.mode "merge" and leave that field out. To replace it, pass the value the user gives.';
-
-/** Why a filter input that gives the mask as a value is refused, if it does. */
-export function shownMaskRefusal(input: unknown): string | undefined {
-  if (!holdsShownMask(input)) return undefined;
-  const field = maskedField(input);
-  return `The condition${field === undefined ? '' : ` on "${field}"`} was given the mask its value is shown as, not a value. ${KEEP_WITHHELD_HINT} Nothing was changed.`;
-}
-
-/** The field of the innermost condition that holds the mask. */
-function maskedField(input: unknown): string | undefined {
-  const entries = Array.isArray(input)
-    ? input
-    : isRecordObject(input)
-      ? Object.values(input)
-      : [];
-  for (const entry of entries) {
-    if (typeof entry === 'string' || !holdsShownMask(entry)) continue;
-    const inner = maskedField(entry);
-    if (inner !== undefined) return inner;
-  }
-  return isRecordObject(input) && typeof input.field === 'string'
-    ? input.field
-    : undefined;
-}
-
-/** A filter that cannot be read, refused with what to do instead. */
-export function filterRefusal(refused: string): ToolJsonObject {
-  return toolError('invalid_arguments', refused, {
-    hint: refused.includes(KEEP_WITHHELD_HINT)
-      ? KEEP_WITHHELD_HINT
-      : 'Use op "and", "or" or "nor" for a filter group.',
-  });
-}
-
-/** The refusal of a search for the mask, if `text` is one. */
-export function maskedSearchRefusal(text: string): ToolJsonObject | undefined {
-  return holdsShownMask(text)
-    ? toolError(
+/**
+ * The refusal of a condition, at any depth of `inputs`, that gives the mask
+ * as its value or is marked withheld and stands for none in force: it names
+ * the field, and what keeps the value it holds.
+ */
+export function shownMaskRefusal(
+  withholds: (path: string) => boolean,
+  ...inputs: readonly unknown[]
+): ToolJsonObject | undefined {
+  const name = maskedName(inputs, withholds);
+  return name === undefined
+    ? undefined
+    : toolError(
         'invalid_arguments',
-        'The search was given the mask its text is shown as, not a text to look for.',
+        `The condition on "${name}" was given the mask its value is shown as, not a value. Nothing was changed.`,
         {
-          hint: 'Leave search out to keep the one in force, or pass the text the user gives.',
+          hint: 'A condition in force keeps its value: to change the others, use filter.mode "merge" and leave that field out, or send back a metric or a having with its withheld conditions as view_inspect shows them. To replace it, pass the value the user gives.',
         },
-      )
-    : undefined;
+      );
 }
+
+/** The field, or the metric, of the first condition that gives the mask. */
+function maskedName(
+  input: unknown,
+  withholds: (path: string) => boolean,
+): string | undefined {
+  if (Array.isArray(input)) {
+    for (const entry of input) {
+      const found = maskedName(entry, withholds);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!isRecordObject(input)) return undefined;
+  const { field, metric } = input;
+  const name = typeof field === 'string' ? field : metric;
+  if (
+    typeof name === 'string' &&
+    (input.withheld === true ||
+      (typeof field === 'string' && holdsShownMask(input) && withholds(field)))
+  )
+    return name;
+  return maskedName(Object.values(input), withholds);
+}
+
+/** The refusal of a withheld search given the mask as its text. */
+export const MASKED_SEARCH: ToolJsonObject = toolError(
+  'invalid_arguments',
+  'The search was given the mask its text is shown as, not a text to look for.',
+  {
+    hint: 'Leave search out to keep the one in force, or pass the text the user gives.',
+  },
+);
 
 /** The refusal of a `manage_filter` whose default is given as the mask. */
 export function maskedDefaultRefusal(
   args: ToolJsonObject,
+  hides: (name: string) => boolean,
 ): ToolJsonObject | undefined {
-  return isRecordObject(args.filterSpec) &&
-    holdsShownMask(args.filterSpec.defaultValue)
+  const spec = args.filterSpec;
+  return isRecordObject(spec) &&
+    holdsShownMask(spec.defaultValue) &&
+    typeof spec.name === 'string' &&
+    hides(spec.name)
     ? toolError(
         'invalid_arguments',
         'filterSpec.defaultValue was given the mask a withheld value is shown as, not a value.',

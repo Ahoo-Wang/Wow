@@ -50,7 +50,7 @@ import {
   resolveText,
   toolError,
 } from './text.js';
-import { shownTitle } from './shownConditions.js';
+import { shownTitle, withheldOnPanel } from './shownConditions.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -421,12 +421,14 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         return finalizeInspectOutput(raw, maxBytes);
       }
 
+      const board = entry.binding;
       const inspectPanelRuntime = (
         id: string,
         childRuntime: ViewRuntime<DataViewConfig>,
         panelRows: number,
       ): ToolJsonObject => {
         const childState = childRuntime.getSnapshot();
+        const withheldScope = withheldOnPanel(board.runtime, board.engine, id);
         const childBase: ViewInspectBase = {
           ok: true,
           targets: [],
@@ -450,6 +452,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
                 include,
                 rowLimit: panelRows,
                 resolver,
+                withheldScope,
               }) as unknown as ToolJsonObject)
             : (buildAnalysisInspect({
                 base: childBase,
@@ -457,6 +460,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
                 include,
                 rowLimit: panelRows,
                 resolver,
+                withheldScope,
               }) as unknown as ToolJsonObject);
         const withoutTargets = { ...raw };
         delete withoutTargets.targets;

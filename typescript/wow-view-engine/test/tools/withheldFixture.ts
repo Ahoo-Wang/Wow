@@ -113,6 +113,7 @@ export const is = (field: string, value: unknown): FilterTree =>
 export function engineOf(
   definition: DataViewDefinition,
   board?: Partial<DashboardViewConfig>,
+  others: readonly DataViewDefinition[] = [],
 ) {
   return new ViewEngine({
     resources: [
@@ -122,6 +123,7 @@ export function engineOf(
           { id: '1', contact: PHONE, price: PRICE, amount: 1 },
         ]),
       },
+      ...others.map(other => ({ definition: other, source: memorySource([]) })),
       { definition: { id: 'board', kind: 'dashboard', title: 'Board' } },
     ],
     store: new MemoryViewStore({
