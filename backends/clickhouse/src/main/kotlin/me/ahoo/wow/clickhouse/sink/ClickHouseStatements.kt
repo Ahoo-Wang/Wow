@@ -69,6 +69,12 @@ internal interface ClickHouseStatements {
     /** How [database]'s table [name] keeps its rows, as `system.tables` reads it; null when there is no such one. */
     suspend fun engine(database: String, name: String): ClickHouseEngine?
 
+    /**
+     * The statement [database]'s table [name] was created by and stands as now (`system.tables.create_table_query`), or
+     * the local one's of a `Distributed` table; null when there is no such table the account sees.
+     */
+    suspend fun definition(database: String, name: String): String? = null
+
     /** How [database]'s materialized view [name] is defined, as `system.tables` reads it; null when absent. */
     suspend fun view(database: String, name: String): ClickHouseMaterializedView?
 
@@ -197,18 +203,29 @@ internal class ClientStatements(
     }
 
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
-        val found = tableOf(database, name) ?: return@clickhouse null
+        localOf(database, name)?.let { it.row.engine().copy(table = it.table, cluster = it.cluster) }
+    }
+
+    override suspend fun definition(database: String, name: String): String? =
+        dispatcher.clickhouse { localOf(database, name)?.row?.definition }
+
+    /** A table as it keeps its rows: the local [table] on [cluster] of a `Distributed` one, else the table itself. */
+    private class LocalTable(val row: TableRow, val table: String? = null, val cluster: String? = null)
+
+    private fun localOf(database: String, name: String): LocalTable? {
+        val found = tableOf(database, name) ?: return null
         if (found.engine != DISTRIBUTED) {
-            return@clickhouse found.engine()
+            return LocalTable(found)
         }
         // A Distributed table in front of a local one: Distributed('<cluster>', <database>, <table>[, <sharding key>]).
         val (cluster, localDatabase, localTable) =
             ClickHouseEngine.arguments(DISTRIBUTED, found.engineFull).takeIf { it.size >= DISTRIBUTED_ARGUMENTS }
-                ?: return@clickhouse null
+                ?: return null
         val localDb = unquoted(localDatabase)
         val localName = unquoted(localTable)
-        val local = tableOf(localDb, localName) ?: return@clickhouse null
-        local.engine().copy(
+        val local = tableOf(localDb, localName) ?: return null
+        return LocalTable(
+            local,
             table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
             cluster = cluster,
         )
@@ -235,12 +252,13 @@ internal class ClientStatements(
         val engineFull: String,
         val sortingKey: String,
         val partitionKey: String,
+        val definition: String,
     ) {
         fun engine(): ClickHouseEngine = ClickHouseEngine.of(engine, engineFull, sortingKey, partitionKey)
     }
 
     private fun tableOf(database: String, name: String): TableRow? = client.queryAll(
-        "SELECT engine, engine_full, sorting_key, partition_key FROM system.tables " +
+        "SELECT engine, engine_full, sorting_key, partition_key, create_table_query FROM system.tables " +
             "WHERE database = {database:String} AND name = {name:String}",
         mapOf<String, Any>("database" to database, "name" to name),
     ).firstOrNull()?.let {
@@ -249,6 +267,7 @@ internal class ClientStatements(
             it.getString("engine_full"),
             it.getString("sorting_key"),
             it.getString("partition_key"),
+            it.getString("create_table_query"),
         )
     }
 

@@ -98,10 +98,11 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `access_policy_digest` String,
     `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
-    `writer` String MATERIALIZED currentUser()
+    `writer` String MATERIALIZED currentUser(),
+    CONSTRAINT writer_is_the_account CHECK writer = currentUser()
 )
 ENGINE = ReplacingMergeTree(written_at)
-ORDER BY (`database`, `table`, fingerprint);
+ORDER BY (`database`, `table`, fingerprint, writer);
 
 CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
 (
@@ -226,7 +227,7 @@ The sorting key is a row's identity: a row with the same key as an earlier one r
 | `_state_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version)` |
 | `_state` | `ReplacingMergeTree(replacing_order)`: the highest version of a key stays, and of one version's rows the newest access attributes | none | `(tenant_id, aggregate_id)` |
 | `_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version, event_index)` |
-| `wow_catalog` | `ReplacingMergeTree(written_at)` | none | `(database, table, fingerprint)` |
+| `wow_catalog` | `ReplacingMergeTree(written_at)` | none | `(database, table, fingerprint, writer)` |
 
 An imported history keeps its original commit times, so its commits land in the months they were made, and one insert of the sink may span many of them: its inserts set `max_partitions_per_insert_block = 0`, so a batch is never refused for the number of months it touches.
 
@@ -540,6 +541,17 @@ Wow 9.x's BI sync also created a table of commands, `<ctx>_<agg>_command`, fille
 The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), its events' revisions, whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's), and the sub-paths the state and event schemas declare inside its JSON document columns (`declared_paths`, `{key}` for a typed map's values; open objects declare no sub-paths below themselves). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read no table whose aggregate has a policy, and bind no sub-path of a Wow table's document column that `declared_paths` does not declare. A failed write to it is logged and never fails the sink.
 
 **A node whose sink feeds the analytics catalog runs a query engine.** Only a node with one knows the service's access policies: a sink on a node without it leaves `access` empty, which reads as a policy's, so no dataset of the catalog reads a table only such nodes write. With a query engine the row says `default` or `policy`.
+
+`writer` is the account that inserted a row. The constraint `writer_is_the_account` refuses an insert that states another, and `writer` is part of the table's key, so a row replaces only an earlier one of the same account. **Grant `INSERT` on `wow_catalog` to the sinks' accounts alone.** That grant is the boundary: the table does not guarantee the writer, and an account that holds it is as trusted as every writer the analytics catalog trusts ([The Analytics Catalog and Its Console](./analytics-catalog-console)).
+
+A `wow_catalog` created before 10.0.0 has neither. Under `ddl: auto` the sink adds the constraint as a service starts (`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`); under `validate`, or when its account may not, it logs the statement to run. Under `none` it looks at nothing: run it yourself. The rows the table holds already are not checked. ClickHouse does not change a key in place: the table keeps working, and the sink warns of it once per node, until you copy it into one with the key:
+
+1. Upgrade every node of every service whose sink writes to the database, and look at who wrote the rows: `SELECT writer, count() FROM <db>.wow_catalog FINAL GROUP BY writer`.
+2. Create `<db>.wow_catalog_new` by the statement above, without its `CONSTRAINT` line, with the engine your table has, and any column of your own.
+3. Copy the rows with their writers: `INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog FINAL SETTINGS insert_allow_materialized_columns = 1`, where the columns are all of them, `written_at` and `writer` included. Leave out the rows of a writer you do not trust.
+4. `EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new`, then restart the services: each sink adds the constraint and appends its rows, those written during the copy among them. Drop `wow_catalog_new`.
+
+Do not drop the table instead: the rows of tables no running sink keeps, such as a retired service's, are written by nobody again, and with them goes what they say of an access policy. On a cluster, keep one `ReplacingMergeTree` or `ReplicatedReplacingMergeTree` that the sinks and the analytics catalog both reach: the catalog does not read a `Distributed` one.
 
 ## Datasets
 

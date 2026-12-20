@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -98,6 +99,8 @@ class ClickHouseSink internal constructor(
     private val checkServerVersion: suspend () -> Unit = {},
     /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
     private val includeClientFacts: Boolean = false,
+    /** Whether the database's `wow_catalog` was guarded ([guardCatalog]): once a node. */
+    private val catalogGuarded: AtomicBoolean = AtomicBoolean(false),
 ) : Sink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -274,6 +277,7 @@ class ClickHouseSink internal constructor(
             val lineage = if (ddl.creates) create() else lineage()
             validate(lineage)
             describe()
+            guardCatalog()
             checkedAt = clock()
         }
     }
@@ -293,6 +297,66 @@ class ClickHouseSink internal constructor(
             failure: Exception,
         ) {
             logger.debug(failure) { "The tables of ${schema.type} under their former names were not looked for." }
+        }
+    }
+
+    /**
+     * Looks once at who may write what into the Sink's `wow_catalog` ([ClickHouseCatalog.isCatalog]): `auto` adds the
+     * constraint that a row says its own account as its writer to a table without it, and a key without the writer is
+     * warned of ([ClickHouseCatalog.keyWarningOf]). A look that fails, or no table yet, is taken again at the next check;
+     * a constraint the account may not add is warned of with its statement. Neither fails the write.
+     */
+    private suspend fun guardCatalog() {
+        if (catalogGuarded.get()) {
+            return
+        }
+        val database = schema.database
+        val table = ClickHouseCatalog.TABLE
+        var taken = false
+        try {
+            val definition = statements.definition(database, table) ?: return
+            val engine = statements.engine(database, table) ?: return
+            taken = catalogGuarded.compareAndSet(false, true)
+            if (!taken || !ClickHouseCatalog.isCatalog(definition)) {
+                return
+            }
+            if (!ClickHouseCatalog.checksWriter(definition)) {
+                constrainWriter(ClickHouseCatalog.addWriterConstraint(database, engine))
+            }
+            ClickHouseCatalog.keyWarningOf(database, engine)?.let { logger.warn { it } }
+        } catch (cancelled: CancellationException) {
+            if (taken) catalogGuarded.set(false)
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Looking at the catalog never fails the Sink's writes.
+            failure: Exception,
+        ) {
+            if (taken) catalogGuarded.set(false)
+            logger.debug(failure) { "Who may write what into $database.$table was not looked at." }
+        }
+    }
+
+    /** Runs [sql], which adds the constraint on a row's writer, as [ddl] lets it, or says to run it. */
+    private suspend fun constrainWriter(sql: String) {
+        var refused: Exception? = null
+        if (ddl.creates) {
+            try {
+                statements.execute(sql)
+                return
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (unavailable: StorageUnavailableException) {
+                throw unavailable
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // The account may not: said, with what to run.
+                failure: Exception,
+            ) {
+                refused = failure
+            }
+        }
+        logger.warn(refused) {
+            "${schema.database}.${ClickHouseCatalog.TABLE} does not check that a row's writer is the account that " +
+                "inserts it. Run: $sql"
         }
     }
 
@@ -318,7 +382,8 @@ class ClickHouseSink internal constructor(
                 statements.insert(
                     schema.qualified(ClickHouseCatalog.TABLE),
                     text.toByteArray(Charsets.UTF_8),
-                    "catalog:" + ClickHouseCatalog.sha256(text),
+                    // Of this instance: a replicated table drops a repeated token's rows whichever account sends them.
+                    "catalog:$instanceId:" + ClickHouseCatalog.sha256(text),
                 )
                 described = text
             }
