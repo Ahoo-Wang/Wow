@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson

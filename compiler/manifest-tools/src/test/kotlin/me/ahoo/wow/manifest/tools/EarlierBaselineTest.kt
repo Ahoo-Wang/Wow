@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import java.io.File
 

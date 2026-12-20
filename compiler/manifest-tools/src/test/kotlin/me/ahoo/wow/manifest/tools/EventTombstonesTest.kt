@@ -24,6 +24,11 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.itemAdded
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.EventTombstone
+import me.ahoo.wow.manifest.tools.compat.EventTombstones
+import me.ahoo.wow.manifest.tools.compat.UnreadableBaselineException
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

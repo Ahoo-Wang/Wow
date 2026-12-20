@@ -17,6 +17,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

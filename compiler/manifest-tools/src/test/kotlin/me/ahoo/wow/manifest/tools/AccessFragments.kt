@@ -19,6 +19,8 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.WriteOnlyAttributes
 
 // The fragments the access attribute rows generate (#7849): states, each with the attributes the compiler lists.
 

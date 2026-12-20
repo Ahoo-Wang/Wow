@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+
 /**
  * A [SchemaIntrospector] for a test, a run of its own with models of its own. Main code constructs the one
  * [WrittenModels] of a run in [ManifestTools.completeFragment] and passes it at each call, so a call cannot forget it.

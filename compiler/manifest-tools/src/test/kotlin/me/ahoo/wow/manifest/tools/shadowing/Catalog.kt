@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.shadowing
+package me.ahoo.wow.manifest.tools
 
 // A domain whose own classes are named as Kotlin's implicitly imported types are: legal, and a view copies them.
 

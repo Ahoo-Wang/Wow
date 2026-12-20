@@ -25,6 +25,9 @@ import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.MARKS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.PROCESSOR
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.QUERY_FIELDS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.UNWRITTEN
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.StateQueryFields
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource

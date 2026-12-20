@@ -17,6 +17,7 @@ import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.schema.Requiredness
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 

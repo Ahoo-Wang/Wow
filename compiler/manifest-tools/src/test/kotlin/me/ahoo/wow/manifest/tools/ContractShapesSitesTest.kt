@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
 import me.ahoo.wow.compiler.model.symbol.JacksonLeafTypes
+import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import org.junit.jupiter.api.Test
 
 /**
