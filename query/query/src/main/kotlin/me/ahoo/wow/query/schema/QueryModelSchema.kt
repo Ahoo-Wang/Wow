@@ -226,6 +226,12 @@ class QueryModelSchema(
     private val bindingIndex = QueryBindingIndex(this.bindings)
     private val dynamicFields = ConcurrentHashMap<QueryField<*>, QueryFieldSchema>()
     private val descriptors = ConcurrentHashMap<DescriptorKey, QueryModelDescriptor>()
+
+    /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
+    internal val eventBodies: EventBodyDeclarations? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        (profile as? EventsQueryModelProfile)?.let { EventBodyDeclarations.of(root, it) }
+    }
+
     private val staticFields: Map<QueryField<*>, QueryFieldSchema?> = definition.staticMatches.mapValues { (field, matches) ->
         resolveField(field, matches)
     }
@@ -299,11 +305,6 @@ class QueryModelSchema(
         revealsDisplay = revealsDisplay,
         told = told,
     )
-
-    /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
-    internal val eventBodies: EventBodyDeclarations? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        (profile as? EventsQueryModelProfile)?.let { EventBodyDeclarations.of(root, it) }
-    }
 
     /**
      * How the responses of a query that reveals `DISPLAY` values are masked ([QueryCaller.revealsDisplay][me.ahoo.wow.
@@ -402,7 +403,9 @@ class QueryModelSchema(
                 }
             }.orEmpty()
         }
-        val common = fields.firstOrNull().orEmpty().mapNotNull { (capability, first) ->
+        // Several events reach the path, and one of them is past revision 1: its stored bodies are not those a reader sees.
+        val unstable = eventBodies?.upgraded(field) == true
+        val common = fields.firstOrNull().orEmpty().takeUnless { unstable }.orEmpty().mapNotNull { (capability, first) ->
             val alternatives = fields.map { it[capability] ?: return@mapNotNull null }
             if (alternatives.any { it.physicalField != first.physicalField || it.physicalScope != first.physicalScope }) {
                 return@mapNotNull null

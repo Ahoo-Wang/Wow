@@ -41,9 +41,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * **Revision-stable body fields.** A pushed-down condition reads the body as the log stores it, at the revision it was
  * committed at, while a record shows it upgraded to the current revision. A body path is stable when
- * every event that declares it is at revision 1: no upgrader ever ran, so the stored body is the body read. An event
- * declares a path as [EventBodyDeclarations] reads it: by its names, through a map, or below a value it leaves open. A
- * body path an event past revision 1 declares keeps no capability ([adapter]): filters, presence included (an upgrade adds and
+ * every event that declares it is at revision 1: no upgrader ever ran, so the stored body is the body read. A body path
+ * an event past revision 1 declares keeps no capability: [adapter] takes it from every path such an event declares by its
+ * names, and [QueryModelSchema.field] from one it reaches another way, through a map, as
+ * [EventBodyDeclarations.upgraded] says. Filters, presence included (an upgrade adds and
  * drops fields), sorts and aggregations on it are rejected (`UNSUPPORTED_CAPABILITY`). The body itself, which every
  * stored event has at any revision, keeps `PRESENCE` alone, undescribed bodies included.
  *
@@ -149,10 +150,10 @@ class EventsQuerySchemas(
             stable(storage.facts(logicalSchema), logicalSchema)
 
         private fun stable(facts: QueryStorageFacts, logicalSchema: LogicalQuerySchema): QueryStorageFacts {
-            val unstable = unstableBodies(logicalSchema)
+            val unstable = unstableBodyPaths(logicalSchema)
             return QueryStorageFacts(
                 bindings = facts.bindings.mapValues { (path, bindings) ->
-                    if (!path.isBodyPath() || path.belowBody().let { below -> unstable.none { it.reaches(below) } }) {
+                    if (!path.isBodyPath() || path.bodyNames() !in unstable) {
                         bindings
                     } else {
                         // The body itself, not a key of one that is a map.
@@ -173,35 +174,28 @@ class EventsQuerySchemas(
         }
 
         /**
-         * The bodies of every variant whose event is past revision 1, or whose body is not described (a system event's,
-         * or any event's of an aggregate the Manifest does not hold).
+         * The body paths, as their property names below `body`, of every variant whose event is past revision 1, or
+         * whose body is not described (a system event's, or any event's of an aggregate the Manifest does not hold).
          */
-        private fun unstableBodies(logicalSchema: LogicalQuerySchema): List<QueryValueSchema> =
-            logicalSchema.root.properties[EventStreamFields.EVENTS]?.items?.alternativesOrSelf().orEmpty()
-                .filter { variant ->
+        private fun unstableBodyPaths(logicalSchema: LogicalQuerySchema): Set<List<String>> {
+            val items = logicalSchema.root.properties[EventStreamFields.EVENTS]?.items ?: return emptySet()
+            val variants = items.alternativesOrSelf().filter { it.kind == QueryValueKind.OBJECT }
+            return buildSet {
+                variants.filter { variant ->
                     val revision = variant.variant?.let(profile.revisions::get)
-                    variant.kind == QueryValueKind.OBJECT && (revision == null || revision > 1)
+                    revision == null || revision > 1
+                }.forEach { variant ->
+                    variant.properties[EventFields.BODY]?.let { body -> collect(body, emptyList(), this) }
                 }
-                .mapNotNull { it.properties[EventFields.BODY] }
-
-        /**
-         * Whether a path [names] stands for reads a value of this body: a map's key, in the path or in the body, stands
-         * for every name, and a value of unknown shape holds every path below it. An array is read through.
-         */
-        private fun QueryValueSchema.reaches(names: List<QueryPathSegment>): Boolean {
-            val name = names.firstOrNull() ?: return true
-            val below = names.drop(1)
-            return when (kind) {
-                QueryValueKind.UNKNOWN -> true
-                QueryValueKind.UNION -> alternatives.any { it.reaches(names) }
-                QueryValueKind.ARRAY -> checkNotNull(items).reaches(names)
-                QueryValueKind.OBJECT -> if (name is QueryPathSegment.Property) {
-                    (properties[name.name] ?: additionalProperties)?.reaches(below) == true
-                } else {
-                    properties.values.any { it.reaches(below) } || additionalProperties?.reaches(below) == true
-                }
-                else -> false
             }
+        }
+
+        private fun collect(value: QueryValueSchema, names: List<String>, into: MutableSet<List<String>>) {
+            into += names
+            value.properties.forEach { (name, child) -> collect(child, names + name, into) }
+            value.items?.let { collect(it, names, into) }
+            value.additionalProperties?.let { collect(it, names, into) }
+            value.alternatives.forEach { collect(it, names, into) }
         }
 
         private fun QueryPathTemplate.isBodyPath(): Boolean = segments.size >= BODY_DEPTH &&
@@ -209,9 +203,8 @@ class EventsQuerySchemas(
             segments[1] == QueryPathSegment.Item &&
             segments[2] == QueryPathSegment.Property(EventFields.BODY)
 
-        /** The names and the map keys of this path below `body`. */
-        private fun QueryPathTemplate.belowBody(): List<QueryPathSegment> =
-            segments.drop(BODY_DEPTH).filter { it != QueryPathSegment.Item }
+        private fun QueryPathTemplate.bodyNames(): List<String> =
+            segments.drop(BODY_DEPTH).filterIsInstance<QueryPathSegment.Property>().map { it.name }
     }
 
     private companion object {
@@ -279,6 +272,16 @@ internal class EventBodyDeclarations private constructor(
                 .mapValues { (_, names) -> names.flatMapTo(linkedSetOf()) { it } }
                 .toSortedMap()
         }
+    }
+
+    /**
+     * Whether [field] is a body path that an event past revision 1 declares ([declaring]): a condition on it would read
+     * that event's bodies as they were stored, not upgraded.
+     */
+    fun upgraded(field: QueryField<*>): Boolean {
+        val body = "${events.path}.${EventFields.BODY}."
+        return field.path.startsWith(body) &&
+            declaring(QueryField(field.path.removePrefix(body)).toPathTemplate()).keys.any { it > 1 }
     }
 
     internal companion object {

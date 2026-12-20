@@ -126,6 +126,8 @@ class EventsUpgradedBodyPathsTest {
 
     private fun keyed(values: Map<String, Any?>) = mapOf("type" to "object", "additionalProperties" to values)
 
+    private fun array(items: Map<String, Any?>) = mapOf("type" to "array", "items" to items)
+
     private val text = mapOf("type" to "string")
 
     private fun paths(first: Map<String, Any?>, upgraded: Map<String, Any?>) =
@@ -136,23 +138,29 @@ class EventsUpgradedBodyPathsTest {
         QueryAdmission.Trusted.count(CountQuery(ElementMatchFilter(events, filter)), schema)
     }
 
+    private class Row(
+        val first: Map<String, Any?>,
+        val upgraded: Map<String, Any?>,
+        val refused: String,
+        val answered: String,
+    )
+
     /** One rule says which events declare a path, whichever way their bodies reach it (#10131). */
     @Test
     fun `a path an upgraded event reaches through a map or an open value should be refused, and any other answered`() {
         val named = props("m" to props("foo" to text, "bar" to text), "own" to text)
         val nested = props("m" to keyed(props("a" to text)), "own" to text)
-        class Row(
-            val first: Map<String, Any?>,
-            val upgraded: Map<String, Any?>,
-            val refused: String,
-            val answered: String
-        )
+        val several = props("m" to array(props("foo" to text)), "own" to text)
+        val deep = props("m" to props("foo" to keyed(text)), "own" to text)
         listOf(
             Row(named, props("m" to keyed(text)), "body.m.foo", "body.own"),
             Row(named, keyed(text), "body.own", "body.m.foo"),
             Row(named, props("m" to mapOf("description" to "any")), "body.m.foo", "body.own"),
-            Row(named, props("m" to mapOf("type" to "array", "items" to keyed(text))), "body.m.foo", "body.own"),
-            Row(nested, props("m" to props("foo" to props("a" to text))), "body.m.foo.a", "body.own"),
+            Row(named, props("m" to array(keyed(text))), "body.m.foo", "body.own"),
+            Row(several, props("m" to array(keyed(text))), "body.m.foo", "body.own"),
+            Row(named, props("m" to mapOf("oneOf" to listOf(keyed(text), text))), "body.m.foo", "body.own"),
+            Row(deep, props("m" to keyed(props("b" to text))), "body.m.foo.b", "body.m.foo.c"),
+            Row(nested, props("m" to props("foo" to props("a" to text))), "body.m.foo.a", "body.m.bar.a"),
             Row(nested, props("m" to keyed(props("a" to text))), "body.m.foo.a", "body.own"),
             Row(named, props("m" to props("foo" to text)), "body.m.foo", "body.m.bar"),
         ).forEach { row ->
