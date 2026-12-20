@@ -383,8 +383,6 @@ export function buildActionPlan(
   }
   const binding = surface.entry.binding as RecordSurfaceBinding;
   const snap = binding.runtime.getSnapshot();
-  const closed = closedKanbanRefusal(binding);
-  if (closed) return closed;
   const definitionId = binding.runtime.definition.id;
   if (!isActionWhitelisted(deps.policy, definitionId, actionId)) {
     return {
@@ -423,6 +421,9 @@ export function buildActionPlan(
           : binding.detail?.openKey != null
             ? 'detail'
             : 'global');
+  // A global action touches no row of a closed kanban.
+  const closed = place === 'global' ? undefined : closedKanbanRefusal(binding);
+  if (closed) return closed;
 
   let resolvedRowKeys: readonly RecordKey[] = [];
   if (place === 'bulk') {

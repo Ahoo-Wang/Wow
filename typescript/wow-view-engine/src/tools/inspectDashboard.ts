@@ -219,7 +219,7 @@ function summarizeLoadedPanel(
 
   return toToolJsonObject({
     kind: 'record',
-    total,
+    total: sensitiveLane ? null : total,
     pageRowCount: sensitiveLane ? 0 : view.rows.length,
     ...(summaries ? { summaries } : {}),
     ...(lanes ? { lanes } : {}),

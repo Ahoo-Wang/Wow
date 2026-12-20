@@ -527,6 +527,8 @@ describe('the tools lay out no kanban by a sensitive field', () => {
     const found = JSON.stringify(out).match(/"kanban":(\{[^}]*\})/);
     expect(found?.[1]).toContain('lanes and rows are not shown');
     expect(found?.[1]).toContain('"lanes":[]');
+    // A kanban's paging is its first lane's: none shown.
+    expect(JSON.stringify(out)).toContain('"paging":null');
   });
 });
 

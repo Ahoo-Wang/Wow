@@ -372,7 +372,8 @@ export function buildRecordInspect(options: {
         field: item.field,
         direction: item.direction,
       })),
-      paging,
+      // A kanban's paging is its first lane's: none for a sensitive one.
+      paging: closed ? null : paging,
       summaries,
       ...(kanban ? { kanban } : {}),
     },
