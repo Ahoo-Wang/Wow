@@ -171,9 +171,9 @@ export class PreferenceCommands {
       this.parts.permissions(definitionId).reorder,
       'view.preferences.reorder-forbidden',
     );
-    const dispatch = this.parts.begin();
+    const write = this.begin();
     const current = await this.current(definitionId);
-    return this.write(dispatch, definitionId, { ...current, order });
+    return write(definitionId, { ...current, order });
   }
 
   /** See `ViewEngine.setDefault`. */
@@ -185,9 +185,9 @@ export class PreferenceCommands {
       this.parts.permissions(definitionId).setDefault,
       'view.preferences.default-forbidden',
     );
-    const dispatch = this.parts.begin();
+    const write = this.begin();
     const current = await this.current(definitionId);
-    return this.write(dispatch, definitionId, {
+    return write(definitionId, {
       ...current,
       defaultInstanceId: instanceId,
     });
@@ -198,9 +198,9 @@ export class PreferenceCommands {
     definitionId: string,
     autoRun: boolean,
   ): Promise<ViewPreferences> {
-    const dispatch = this.parts.begin();
+    const write = this.begin();
     const current = await this.current(definitionId);
-    return this.write(dispatch, definitionId, { ...current, autoRun });
+    return write(definitionId, { ...current, autoRun });
   }
 
   /**
@@ -230,15 +230,21 @@ export class PreferenceCommands {
     return this.parts.cache.current(definitionId);
   }
 
-  /** A reader's preferences write, dispatched through the ledger. */
-  private write(
-    dispatch: Dispatch,
-    definitionId: string,
-    next: ViewPreferences,
-  ): Promise<ViewPreferences> {
-    const written = dispatch(preferencesOf(definitionId, next));
-    hold(this.own, definitionId, written);
-    return written as Promise<ViewPreferences>;
+  /**
+   * A reader's preferences write, dispatched through the ledger: for the
+   * caller its command began under, and kept among that caller's.
+   */
+  private begin() {
+    const { own } = this;
+    const dispatch = this.parts.begin();
+    return (
+      definitionId: string,
+      next: ViewPreferences,
+    ): Promise<ViewPreferences> => {
+      const written = dispatch(preferencesOf(definitionId, next));
+      hold(own, definitionId, written);
+      return written as Promise<ViewPreferences>;
+    };
   }
 }
 

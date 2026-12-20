@@ -12,7 +12,8 @@
  */
 
 import { listenerSet } from './listeners.js';
-import type { WriteState } from './write.js';
+import { issue } from '../filter/index.js';
+import { ViewCommandError, type WriteState } from './write.js';
 
 /** How a pending write was settled in the ledger (#8179). */
 export type SettledWriteOutcome = 'landed' | 'abandoned' | 'resolved';
@@ -50,6 +51,8 @@ export class LedgerFeed {
       SettledWriteOutcome
     > = new Map(),
     private readonly owners: ReadonlyMap<string, unknown> = new Map(),
+    /** Whose writes these are now; another object after `WriteLedger.forget`. */
+    readonly caller: () => object = () => writes,
   ) {
     LEDGERS.set(writes, this);
   }
@@ -168,4 +171,21 @@ export function ledgerOf(engine: {
   pendingWrites(): ReadonlyMap<string, WriteState>;
 }): LedgerFeed | undefined {
   return LEDGERS.get(engine.pendingWrites());
+}
+
+/** The refusal of a command whose caller is no longer the one asking. */
+export const callerChanged = (): ViewCommandError =>
+  new ViewCommandError(issue('view.write.caller-changed', []));
+
+/**
+ * Whoever is asking now, for a command that reaches `engine` only later — one
+ * queued behind another, or one that opens a view first: the check it makes
+ * just before, refused once another is asking (`ViewEngine.forgetCaller`).
+ */
+export function sameCaller(engine: Parameters<typeof ledgerOf>[0]): () => void {
+  const ledger = ledgerOf(engine);
+  const caller = ledger?.caller();
+  return () => {
+    if (ledger?.caller() !== caller) throw callerChanged();
+  };
 }

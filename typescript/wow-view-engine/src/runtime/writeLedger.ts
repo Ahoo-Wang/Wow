@@ -22,7 +22,11 @@ import {
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
 import { storeCodeWord } from './failure/issues.js';
-import { LedgerFeed, type SettledWriteOutcome } from './ledgerFeed.js';
+import {
+  callerChanged,
+  LedgerFeed,
+  type SettledWriteOutcome,
+} from './ledgerFeed.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -130,6 +134,7 @@ export class WriteLedger {
     this.writes,
     this.settled,
     this.owners,
+    () => this.calls,
   );
 
   constructor(host: WriteLedgerHost) {
@@ -319,7 +324,12 @@ export class WriteLedger {
       try {
         result = await this.send(payload, context);
       } catch (error) {
-        const state = await this.toWriteState(error, requestId, payload);
+        const state = await this.toWriteState(
+          error,
+          requestId,
+          payload,
+          this.calls === calls,
+        );
         if (this.calls !== calls) throw new ViewWriteError(state);
         // A delete that conflicts is answered by confirming again (§7.4), so
         // the summary the user confirms against is the one the store now
@@ -367,8 +377,7 @@ export class WriteLedger {
 
   /** Refuses a command whose caller is no longer the one asking. */
   private requireCalling(calls: object): void {
-    if (this.calls !== calls)
-      throw new ViewCommandError(issue('view.write.caller-changed', []));
+    if (this.calls !== calls) throw callerChanged();
   }
 
   /** Each action against its own method on the port. */
@@ -419,6 +428,8 @@ export class WriteLedger {
     error: unknown,
     requestId: string,
     payload: WritePayload,
+    /** Whether its caller is still asking: what the store holds is read for no other. */
+    asking: boolean,
   ): Promise<WriteState> {
     if (!isViewStoreError(error))
       // Anything that does not speak the port's language is treated as an
@@ -466,7 +477,8 @@ export class WriteLedger {
         const remote =
           (payload.action === 'preferences'
             ? error.preferences
-            : error.instance) ?? (await this.fetchRemote(payload));
+            : error.instance) ??
+          (asking ? await this.fetchRemote(payload) : null);
         if (!remote)
           return {
             kind: 'rejected',

@@ -14,6 +14,7 @@
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type { ViewAudience, ViewScope } from '../model/index.js';
 import type { ViewEngine } from '../runtime/index.js';
+import { sameCaller } from '../runtime/ledgerFeed.js';
 import type { WriteHandle } from '../runtime/write.js';
 import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
 import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
@@ -259,8 +260,10 @@ async function executeSaveAndCopyActions(
         },
       );
     }
+    const stillAsked = sameCaller(engine);
     const opened = await engine.open(sourceId, { signal });
     try {
+      stillAsked();
       const copyTitle = title || `${opened.getSnapshot().title} (Copy)`;
       const saved = await engine.saveAs(opened, {
         title: copyTitle,

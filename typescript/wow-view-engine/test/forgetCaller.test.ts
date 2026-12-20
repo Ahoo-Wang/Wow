@@ -24,21 +24,28 @@ import {
   ViewStoreError,
   isViewCommandError,
   isViewWriteError,
+  type DataViewDefinition,
   type ViewInstance,
   type ViewPermissions,
   type ViewPreferences,
   type ViewStore,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
+import { executeManageAction } from '../src/tools/manageViewExec.js';
 import {
   dashboardConfig,
   deferred,
   mine,
+  nextTask,
   ordersDefinition,
   overviewDefinition,
   recordConfig,
   testSource,
 } from './fixtures.js';
+import {
+  ordersDescriptor,
+  read as descriptorRead,
+} from './fixtures/descriptor.js';
 
 /** Alice's store and Bob's, behind one port: whoever is asking now. */
 function twoCallers() {
@@ -456,5 +463,170 @@ describe('a command that has sent nothing when the caller changes', () => {
     engine.forgetCaller();
     await told;
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('refuses a save-as whose query lands after the change', async () => {
+    const store = new MemoryViewStore({
+      instances: [shared('view')],
+      permissions: ADMIN,
+    });
+    const engine = new ViewEngine({
+      resources: [{ definition: ordersDefinition(), source: testSource() }],
+      store,
+    });
+    const view = await engine.open('view');
+    const create = vi.spyOn(store, 'create');
+    view.refresh();
+    const told = expect(
+      engine.saveAs(view, { title: 'Copy', scope: 'personal' }),
+    ).rejects.toMatchObject({ issue: { code: 'view.write.caller-changed' } });
+    engine.forgetCaller();
+    await told;
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('copies no view the assistant opened for the last caller', async () => {
+    const store = new MemoryViewStore({
+      instances: [shared('view')],
+      permissions: ADMIN,
+    });
+    const engine = new ViewEngine({
+      resources: [{ definition: ordersDefinition(), source: testSource() }],
+      store,
+    });
+    const go = deferred<void>();
+    const get = store.get.bind(store);
+    const read = vi.spyOn(store, 'get').mockImplementation(async (...args) => {
+      await go.promise;
+      return get(...args);
+    });
+    const create = vi.spyOn(store, 'create');
+    const told = expect(
+      executeManageAction(
+        'duplicate',
+        { action: 'duplicate', instanceId: 'view' },
+        undefined,
+        engine,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ issue: { code: 'view.write.caller-changed' } });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    engine.forgetCaller();
+    go.resolve();
+    await told;
+    expect(create).not.toHaveBeenCalled();
+    expect(engine.openRuntimes()).toEqual([]);
+  });
+});
+
+describe('what the last caller leaves on its way', () => {
+  it('waits for the next caller’s own write, whatever a refused one does', async () => {
+    const { engine, stores, as } = twoCallers();
+    const read = deferred<ViewPreferences>();
+    vi.spyOn(stores.alice, 'getPreferences').mockReturnValue(read.promise);
+    const refused = expect(
+      engine.setDefault('orders', 'orders-1'),
+    ).rejects.toThrow();
+    as('bob');
+    engine.forgetCaller();
+    const go = deferred<void>();
+    const set = stores.bob.setPreferences.bind(stores.bob);
+    const write = vi
+      .spyOn(stores.bob, 'setPreferences')
+      .mockImplementationOnce(async (...args) => {
+        await go.promise;
+        return set(...args);
+      });
+    const own = engine.setDefault('orders', 'orders-1');
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    read.resolve({ order: [], defaultInstanceId: null, revision: '7' });
+    await refused;
+    const tab = engine.rememberTab('orders', 'board', 'two');
+    await nextTask();
+    go.resolve();
+    await Promise.all([own, tab]);
+    expect((await stores.bob.getPreferences('orders')).lastTabs).toEqual({
+      board: 'two',
+    });
+  });
+
+  it('reads no store in the next caller’s name for a conflict that comes late', async () => {
+    const { engine, stores, as } = twoCallers();
+    const late = deferred<never>();
+    const write = vi
+      .spyOn(stores.alice, 'setPreferences')
+      .mockReturnValue(late.promise);
+    const told = expect(engine.reorder('orders', [])).rejects.toSatisfy(
+      isViewWriteError,
+    );
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    as('bob');
+    engine.forgetCaller();
+    const read = vi.spyOn(stores.bob, 'getPreferences');
+    late.reject(new ViewStoreError('CONFLICT', 'moved'));
+    await told;
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('asks each source’s description again for the next caller', async () => {
+    const describeSource = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('403'))
+      .mockResolvedValue(descriptorRead(ordersDescriptor()));
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition(),
+          source: Object.assign(memorySource([]), { describe: describeSource }),
+        },
+      ],
+      store: new MemoryViewStore({ instances: [mine] }),
+    });
+    engine.close(await engine.open('orders-1'));
+    engine.close(await engine.open('orders-1'));
+    expect(describeSource).toHaveBeenCalledTimes(1);
+    engine.forgetCaller();
+    const view = await engine.open('orders-1');
+    expect(describeSource).toHaveBeenCalledTimes(2);
+    expect((view.definition as DataViewDefinition).narrowing?.version).toBe(
+      'sha256:orders-1',
+    );
+  });
+
+  it('blames no source for a check the change called off', async () => {
+    const late = deferred<ReturnType<typeof descriptorRead>>();
+    const onIssue = vi.fn();
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition(),
+          source: Object.assign(memorySource([]), {
+            describe: vi
+              .fn()
+              .mockResolvedValueOnce(descriptorRead(ordersDescriptor()))
+              .mockReturnValue(late.promise),
+          }),
+        },
+      ],
+      store: new MemoryViewStore({ instances: [mine] }),
+      onIssue,
+    });
+    const view = await engine.open('orders-1');
+    onIssue.mockClear();
+    const { capabilities } = engine as unknown as {
+      capabilities: {
+        recheck(source: string, code: string): Promise<boolean>;
+      };
+    };
+    const checking = capabilities.recheck(
+      (view.definition as DataViewDefinition).source,
+      'refused',
+    );
+    engine.forgetCaller();
+    late.resolve(
+      descriptorRead({ ...ordersDescriptor(), version: 'sha256:orders-2' }),
+    );
+    expect(await checking).toBe(false);
+    expect(onIssue).not.toHaveBeenCalled();
   });
 });

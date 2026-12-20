@@ -31,6 +31,7 @@ import { instanceAbilities, mayCreate } from '../runtime/permissions.js';
 import { useViewRuntime } from './useViewRuntime.js';
 import { usePendingWrites } from './pendingWrites.js';
 import { toIssue } from '../runtime/failure/issues.js';
+import { sameCaller } from '../runtime/ledgerFeed.js';
 import { comparePending } from '../runtime/pending.js';
 import {
   createCommandQueue,
@@ -289,6 +290,7 @@ export function useOwnSaveCommands(
     ): Promise<T> => {
       const commands = (queue.current ??=
         createCommandQueue<ViewRuntime | null>());
+      const stillAsked = sameCaller(engine);
       return enqueue(commands, runtime, async () => {
         // Asked at the front of the queue rather than at the click: the
         // command ahead may be the one that turned this view `unknown`, or
@@ -304,6 +306,7 @@ export function useOwnSaveCommands(
         if (!guarded(runtime, recovery)) return fallback;
         setProgress({ runtime, pending: true, error: null, savedAt: null });
         try {
+          stillAsked();
           const outcome = await command();
           if (landed?.(outcome) === true) {
             const at = engine.environment.now().getTime();
