@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.schedule.DisableJob
@@ -52,6 +53,7 @@ import kotlin.time.Duration
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class JobOptions @InternalWowApi constructor(
     val cron: String? = null,
     val timeZone: String? = null,
@@ -67,17 +69,6 @@ class JobOptions @InternalWowApi constructor(
 
     /** The parts it overrides, as a rule over the annotation's. */
     val rule: JobRule get() = JobRule(cron, timeZone, misfire)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is JobOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "JobOptions(cron=$cron, timeZone=$timeZone, misfire=$misfire, enabled=$enabled, retry=$retry, parked=$parked, " +
-            "stalledAfter=$stalledAfter)"
-
-    private fun valueFields(): List<Any?> = listOf(cron, timeZone, misfire, enabled, retry, parked, stalledAfter)
 }
 
 /**

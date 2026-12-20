@@ -14,6 +14,7 @@
 package me.ahoo.wow.http
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.RequestFacts
@@ -59,6 +60,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class WowHttpOptions @InternalWowApi constructor(
     val requestFacts: Set<String> = emptySet(),
     val errorStatuses: Map<String, Int> = emptyMap(),
@@ -126,31 +128,6 @@ class WowHttpOptions @InternalWowApi constructor(
         spaceHeader,
         opsEndpoints,
     )
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is WowHttpOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "WowHttpOptions(requestFacts=$requestFacts, errorStatuses=$errorStatuses, " +
-            "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, clientFacts=$clientFacts, " +
-            "requestIdHeaders=$requestIdHeaders, filterCodes=$filterCodes, platformRoles=$platformRoles, " +
-            "spaceHeader=$spaceHeader, opsEndpoints=$opsEndpoints)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(
-            requestFacts,
-            errorStatuses,
-            manifestEndpoint,
-            openApiEndpoint,
-            clientFacts,
-            requestIdHeaders,
-            filterCodes,
-            platformRoles,
-            spaceHeader,
-            opsEndpoints,
-        )
 }
 
 /** The paths of the framework's own public endpoints, under the reserved context `wow`. */

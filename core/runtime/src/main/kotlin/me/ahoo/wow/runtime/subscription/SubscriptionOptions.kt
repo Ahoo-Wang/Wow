@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.RetryDefaults
@@ -35,6 +36,7 @@ import kotlin.time.Duration.Companion.seconds
  * no timeout (a read's, a timer's). A subscription's handlers have [SubscriptionOptions.retry]'s, 5 minutes by
  * default ([DEFAULT_HANDLER_TIMEOUT]).
  */
+@Poko
 class RetryPolicy @InternalWowApi constructor(
     val maxAttempts: Int = HandlerRetry.DEFAULT_MAX_ATTEMPTS,
     val initialBackoff: Duration = 100.milliseconds,
@@ -71,16 +73,6 @@ class RetryPolicy @InternalWowApi constructor(
 
     /** The wait after [failures] failed calls (1 for the first). */
     fun backoff(failures: Int): Duration = RetryDefaults.backoff(initialBackoff, maxBackoff, multiplier, failures)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RetryPolicy && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "RetryPolicy(" +
-        "maxAttempts=$maxAttempts, initialBackoff=$initialBackoff, maxBackoff=$maxBackoff, multiplier=$multiplier, timeout=$timeout)"
-
-    private fun valueFields(): List<Any?> = listOf(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout)
 
     /** This RetryPolicy with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -151,6 +143,7 @@ class RetryPolicy @InternalWowApi constructor(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class SubscriptionOptions @InternalWowApi constructor(
     val maxInFlight: Int = 1_024,
     val retry: RetryPolicy = RetryPolicy(timeout = DEFAULT_HANDLER_TIMEOUT),
@@ -232,33 +225,6 @@ class SubscriptionOptions @InternalWowApi constructor(
         stalledAfter,
         stalledAfters,
     )
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SubscriptionOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SubscriptionOptions(maxInFlight=$maxInFlight, retry=$retry, checkpointInterval=$checkpointInterval, " +
-            "stopTimeout=$stopTimeout, readRetry=$readRetry, starts=$starts, parked=$parked, retries=$retries, " +
-            "systemic=$systemic, backpressure=$backpressure, maxCatchUps=$maxCatchUps, stalledAfter=$stalledAfter, " +
-            "stalledAfters=$stalledAfters)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        maxInFlight,
-        retry,
-        checkpointInterval,
-        stopTimeout,
-        readRetry,
-        starts,
-        parked,
-        retries,
-        systemic,
-        backpressure,
-        maxCatchUps,
-        stalledAfter,
-        stalledAfters,
-    )
 }
 
 /** The partitions a node catches up at once by default ([SubscriptionOptions.maxCatchUps]). */
@@ -310,6 +276,7 @@ internal val DEFAULT_HANDLER_TIMEOUT: Duration = 5.minutes
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class BackpressureOptions @InternalWowApi constructor(
     val maxAttempts: Int = RetryDefaults.BACKPRESSURE_MAX_ATTEMPTS,
     val initialBackoff: Duration = 100.milliseconds,
@@ -336,17 +303,6 @@ class BackpressureOptions @InternalWowApi constructor(
         val backoff = retries.backoff(failures)
         return (backoff * (1 - jitter * random)).coerceAtLeast(retryAfter ?: Duration.ZERO)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is BackpressureOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "BackpressureOptions(maxAttempts=$maxAttempts, initialBackoff=$initialBackoff, maxBackoff=$maxBackoff, " +
-            "jitter=$jitter, minConcurrency=$minConcurrency)"
-
-    private fun valueFields(): List<Any?> = listOf(maxAttempts, initialBackoff, maxBackoff, jitter, minConcurrency)
 }
 
 /**
@@ -367,6 +323,7 @@ class BackpressureOptions @InternalWowApi constructor(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class SystemicFailureOptions @InternalWowApi constructor(
     val failingAggregates: Int = 3,
     val window: Duration = 10.seconds,
@@ -391,18 +348,6 @@ class SystemicFailureOptions @InternalWowApi constructor(
 
     /** The wait before the probe after [failures] failed probes and the one that paused (1 for the first probe). */
     internal fun backoff(failures: Int): Duration = probes.backoff(failures)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SystemicFailureOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SystemicFailureOptions(failingAggregates=$failingAggregates, window=$window, initialBackoff=$initialBackoff, " +
-            "maxBackoff=$maxBackoff, maxInferredPause=$maxInferredPause)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(failingAggregates, window, initialBackoff, maxBackoff, maxInferredPause)
 }
 
 /**
@@ -418,6 +363,7 @@ class SystemicFailureOptions @InternalWowApi constructor(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class ParkedRetryOptions @InternalWowApi constructor(
     val spec: ParkedRetrySpec = ParkedRetrySpec(),
     val specs: Map<SubscriptionId, ParkedRetrySpec> = emptyMap(),
@@ -441,15 +387,6 @@ class ParkedRetryOptions @InternalWowApi constructor(
         specs: Map<SubscriptionId, ParkedRetrySpec> = this.specs,
         scanInterval: Duration = this.scanInterval,
     ): ParkedRetryOptions = ParkedRetryOptions(spec, specs, scanInterval)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ParkedRetryOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ParkedRetryOptions(spec=$spec, specs=$specs, scanInterval=$scanInterval)"
-
-    private fun valueFields(): List<Any?> = listOf(spec, specs, scanInterval)
 }
 
 /**

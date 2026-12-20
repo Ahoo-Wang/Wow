@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.state
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FirstCommit
@@ -76,6 +77,7 @@ class SerializedState(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class SharedStateOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
     val ttl: Duration = DEFAULT_TTL,
@@ -86,15 +88,6 @@ class SharedStateOptions @InternalWowApi constructor(
         require(ttl.isPositive()) { "A shared state is kept for a positive time." }
         require(maxBytes >= 1) { "The shared states hold at least one byte." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SharedStateOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "SharedStateOptions(capacity=$capacity, ttl=$ttl, maxBytes=$maxBytes)"
-
-    private fun valueFields(): List<Any?> = listOf(capacity, ttl, maxBytes)
 
     companion object {
         const val DEFAULT_CAPACITY: Int = 65_536

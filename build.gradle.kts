@@ -732,6 +732,7 @@ val pokoProjects = includedProjects(
     ":query-api",
     ":spi",
     ":kernel",
+    ":runtime",
     ":query",
     ":query-tck",
     ":postgres",
@@ -739,9 +740,12 @@ val pokoProjects = includedProjects(
     ":kafka",
     ":clickhouse",
     ":openapi",
+    ":http",
     ":client",
     ":cosec",
+    ":spring-boot",
     ":models",
+    ":test-dsl",
     ":test-query",
 )
 configure(pokoProjects) {

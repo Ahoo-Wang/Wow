@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.snapshot
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.kernel.KernelOptions
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -37,6 +38,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class SnapshotOptions @InternalWowApi constructor(
     val maintenanceInterval: Duration = DEFAULT_MAINTENANCE_INTERVAL,
     val rebuildPageSize: Int = DEFAULT_REBUILD_PAGE_SIZE,
@@ -58,28 +60,6 @@ class SnapshotOptions @InternalWowApi constructor(
         require(loadTimeout.isPositive()) { "A snapshot load's timeout is positive." }
         require(writesInFlight == null || writesInFlight >= 1) { "The snapshot writes run at least one at a time." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SnapshotOptions(maintenanceInterval=$maintenanceInterval, rebuildPageSize=$rebuildPageSize, " +
-            "rebuildMaxPages=$rebuildMaxPages, leaseTtl=$leaseTtl, " +
-            "memberTtl=$memberTtl, writeBatch=$writeBatch, loadTimeout=$loadTimeout, writesInFlight=$writesInFlight)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(
-            maintenanceInterval,
-            rebuildPageSize,
-            rebuildMaxPages,
-            leaseTtl,
-            memberTtl,
-            writeBatch,
-            loadTimeout,
-            writesInFlight,
-        )
 
     companion object {
         val DEFAULT_MAINTENANCE_INTERVAL: Duration = 5.seconds
