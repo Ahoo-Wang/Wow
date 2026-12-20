@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.security
 
 import io.mockk.mockk
+import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.cosec.document.route.RouteMap
 import me.ahoo.cosec.document.route.RouteResolution
 import me.ahoo.cosec.runtime.AuthorizationChecker
@@ -23,6 +24,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.client.ForwardedHeaders
 import me.ahoo.wow.cosec.CoSecCallerOptions
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
@@ -58,6 +60,11 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.buildAndAwait
+import org.springframework.web.reactive.function.server.coRouter
+import org.springframework.web.server.WebFilter
 @ExtendWith(OutputCaptureExtension::class)
 class CoSecAutoConfigurationTest {
     private val runner = ApplicationContextRunner()
@@ -126,26 +133,42 @@ class CoSecAutoConfigurationTest {
         }
     }
 
-    /** A request's `CoSec-Identity` goes to a peer only where a gateway wrote it; where CoSec decides here, a client did. */
+    /** A request's `CoSec-Identity` goes to a peer only where this host believes it itself. */
     @Test
-    fun `the identity header is forwarded to peers behind a gateway alone`() {
-        val filter = "wowCoSecIdentityForwardedFilter"
-        runner.withPropertyValues("cosec.pipeline.mode=gateway").run { context ->
-            context.containsBean(filter).assert().isTrue()
-        }
-        listOf("cosec.enabled=true", "cosec.pipeline.mode=enforce").forEach { mode ->
-            runner.withPropertyValues(mode).run { context ->
-                context.containsBean(filter).assert().describedAs(mode).isFalse()
+    fun `the identity header is forwarded to peers where the host takes its callers from it alone`() {
+        fun forwards(vararg settings: String): Boolean {
+            var forwarded: String? = null
+            runner.withInitializer { context ->
+                TestPropertyValues.of(*settings).applyTo(context)
+                CoSecModeEnvironmentPostProcessor().postProcessEnvironment(context.environment, SpringApplication())
+            }.run { context ->
+                val filters = context.getBeansOfType(WebFilter::class.java).values.toTypedArray()
+                val routes = coRouter {
+                    GET("/probe") {
+                        forwarded = currentCoroutineContext()[ForwardedHeaders]?.headers?.get("CoSec-Identity")
+                        ServerResponse.ok().buildAndAwait()
+                    }
+                }
+                WebTestClient.bindToRouterFunction(routes).webFilter<WebTestClient.RouterFunctionSpec>(*filters).build()
+                    .get().uri("/probe").header("CoSec-Identity", "id-1").exchange().expectStatus().isOk
             }
+            return forwarded == "id-1"
         }
-        runner.withPropertyValues("cosec.pipeline.mode=gateway", "cosec.enabled=false").run { context ->
-            context.containsBean(filter).assert().isFalse()
-        }
-        // The mode as wow.cosec.mode names it.
-        runner.withInitializer { context ->
-            TestPropertyValues.of("wow.cosec.mode=gateway").applyTo(context)
-            CoSecModeEnvironmentPostProcessor().postProcessEnvironment(context.environment, SpringApplication())
-        }.run { context -> context.containsBean(filter).assert().isTrue() }
+        listOf(
+            arrayOf("cosec.pipeline.mode=gateway"),
+            arrayOf("cosec.pipeline.mode= GATEWAY "),
+            arrayOf("wow.cosec.mode=gateway"),
+            arrayOf("cosec.pipeline.caller=forwarded-identity"),
+            arrayOf("cosec.pipeline.mode=enforce", "cosec.pipeline.caller=FORWARDED_IDENTITY"),
+        ).forEach { forwards(*it).assert().describedAs(it.joinToString()).isTrue() }
+        listOf(
+            arrayOf(),
+            arrayOf("cosec.pipeline.mode=enforce"),
+            arrayOf("cosec.pipeline.caller=credential"),
+            arrayOf("wow.cosec.mode=disabled"),
+            arrayOf("wow.cosec.mode=gateway", "cosec.pipeline.mode=enforce"),
+            arrayOf("cosec.enabled=false", "cosec.pipeline.mode=gateway"),
+        ).forEach { forwards(*it).assert().describedAs(it.joinToString()).isFalse() }
     }
 
     @Test

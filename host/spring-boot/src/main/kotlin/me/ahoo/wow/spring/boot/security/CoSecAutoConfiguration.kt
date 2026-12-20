@@ -121,14 +121,13 @@ class CoSecAutoConfiguration {
     )
 
     /**
-     * Behind a CoSec gateway (`cosec.pipeline.mode=gateway`), keeps the `CoSec-Identity` of a request in
-     * [me.ahoo.wow.client.ForwardedHeaders], so `AccessResolveClient` calls carry the identity the gateway verified to
-     * the owning services. Where CoSec decides the requests itself (`enforce`, its default), no gateway writes the
-     * header, and the service forwards none: whoever a request is of is what its credential says.
+     * Where the host takes its callers from the `CoSec-Identity` of their requests ([IdentityRelaying]), keeps the
+     * header of a request in [me.ahoo.wow.client.ForwardedHeaders], so the user-mode calls and the access resolve calls
+     * made while serving it carry that identity to the services they reach. Where CoSec verifies a credential itself
+     * (`enforce` with its default caller), or is off, the header is the client's own and the host forwards none.
      */
     @Bean
-    @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
-    @ConditionalOnProperty(COSEC_PIPELINE_MODE, havingValue = "gateway")
+    @Conditional(IdentityRelaying.Believed::class)
     @InternalWowApi
     fun wowCoSecIdentityForwardedFilter(): WebFilter = ForwardedHeadersFilter(listOf(CoSecIdentity.HEADER))
 
@@ -304,6 +303,9 @@ internal const val COSEC_ENABLED = "cosec.enabled"
 
 /** How CoSec's pipeline runs: `enforce`, deciding the requests itself (its default), or `gateway`. */
 internal const val COSEC_PIPELINE_MODE = "cosec.pipeline.mode"
+
+/** Where the callers of a host that decides itself come from: `credential` (its default), or `forwarded-identity`. */
+internal const val COSEC_PIPELINE_CALLER = "cosec.pipeline.caller"
 
 /** CoSec's pipeline configuration, whose route map the Manifest's routes take the place of. */
 internal const val COSEC_PIPELINE_AUTO_CONFIGURATION =
