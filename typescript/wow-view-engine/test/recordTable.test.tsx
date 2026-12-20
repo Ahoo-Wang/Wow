@@ -903,7 +903,7 @@ describe('the table chrome', () => {
  *
  * The columns come from the result, so a view that never got one has none:
  * what used to be drawn was a header of a single empty cell over no rows,
- * carrying a tab-reachable "Select all rows" that named rows there were none
+ * carrying a tab-reachable "Select the rows on this page" that named rows there were none
  * of and changed nothing when pressed. Two states have something to show and
  * keep their table — the first query's skeleton, and rows a failed refresh
  * could not replace — and everything else has nothing.
@@ -928,7 +928,7 @@ describe('a record view with no result', () => {
 
   /** The select-all, which is the control the dead table kept offering. */
   const selectAll = () =>
-    screen.queryByRole('checkbox', { name: 'Select all rows' });
+    screen.queryByRole('checkbox', { name: 'Select the rows on this page' });
 
   it('draws nothing at all when the first query failed', async () => {
     workbench(

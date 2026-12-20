@@ -593,7 +593,7 @@ describe('a selection’s declared actions', () => {
     const run = vi.fn(() => Promise.resolve());
     await open(actions([ship(run), cancel()]));
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     // How many take it, before the press (UX-6).
     await userEvent.click(
       await screen.findByRole('button', { name: 'Ship 1/2' }),
@@ -632,7 +632,7 @@ describe('a selection’s declared actions', () => {
   it('counts only for the first primary one, a second one drawn as any other', async () => {
     await open(actions([ship(), { ...cancel(), primary: true }]));
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     expect(
       await screen.findByRole('button', { name: 'Ship 1/2' }),
     ).toBeTruthy();
@@ -645,7 +645,7 @@ describe('a selection’s declared actions', () => {
     // under the result toolbar, so the bar's roving focus never reaches
     // its buttons (the export's window is detached for the same reason).
     await open(actions([ship(vi.fn(() => Promise.resolve())), cancel()]));
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     const pressed = await screen.findByRole('button', { name: 'Ship 1/2' });
     expect(pressed.closest('[role="toolbar"]')).not.toBeNull();
     await userEvent.click(pressed);
@@ -663,7 +663,7 @@ describe('a selection’s declared actions', () => {
     const run = vi.fn(() => Promise.resolve());
     await open(actions([ship(run)]));
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Ship 1/2' }),
     );
@@ -705,7 +705,7 @@ describe('a selection’s declared actions', () => {
     await open(
       actions([{ ...cancel(run), primary: true, confirm: undefined }]),
     );
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Cancel order 2' }),
     );
@@ -911,7 +911,7 @@ describe('the keyboard after a command', () => {
 
   it('lands on the line when the selection’s bar went with the selection', async () => {
     await open(actions([{ ...cancel(), confirm: undefined, primary: true }]));
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Cancel order 2' }),
     );
@@ -934,7 +934,7 @@ describe('the keyboard after a command', () => {
 
   it('keeps the selection’s actions in the toolbar’s one Tab stop, the arrows through them', async () => {
     await open(actions([ship(), cancel(), priority()]));
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     const ship2 = await screen.findByRole('button', { name: 'Ship 1/2' });
     const bar = ship2.closest<HTMLElement>('[role="toolbar"]')!;
     const clear = within(bar).getByRole('button', { name: 'Clear selection' });
@@ -1009,7 +1009,7 @@ describe('what the surface says, and to whom', () => {
       </MessagesProvider>,
     );
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Ship 1/2' }),
     );

@@ -63,9 +63,14 @@ export function SelectionGroup({
         className="fve:flex fve:items-center fve:gap-1"
       >
         <Badge variant="secondary" role="status">
-          {messages.label('label.toolbar.selected', {
-            count: table.selection.length,
-          })}
+          {/* A selection is of the rows on screen; where they are not the
+              whole result the count says so (#9969). */}
+          {messages.label(
+            wholeResult(table.paging)
+              ? 'label.toolbar.selected'
+              : 'label.toolbar.selected-on-page',
+            { count: table.selection.length },
+          )}
         </Badge>
         {/* **A glyph rather than a word** (P-05). As a `ghost` button
             with a label in it, this was 74px of unframed 13px text
@@ -131,4 +136,14 @@ export function SelectionBar(props: SelectionProps) {
       <SelectionGroup {...props} />
     </Toolbar>
   );
+}
+
+/**
+ * Whether the page on screen is the whole result: the first page of a paged
+ * answer with none after it. A cursor answer cannot say it is the first
+ * page, so its rows are always said to be the page's, which is true of a
+ * one-page answer too.
+ */
+function wholeResult(paging: RecordTableController['paging']): boolean {
+  return paging?.mode === 'paged' && paging.index === 1 && !paging.hasNext;
 }

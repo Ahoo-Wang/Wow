@@ -1,4 +1,4 @@
-# Message keys — 2314.
+# Message keys — 2315.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -2098,6 +2098,7 @@ label.toolbar.page-of
 label.toolbar.previous
 label.toolbar.refresh
 label.toolbar.selected
+label.toolbar.selected-on-page
 label.toolbar.title
 label.unknown.hint
 label.unknown.hint.keeps
