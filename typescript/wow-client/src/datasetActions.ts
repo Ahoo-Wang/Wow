@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { servicePath } from './datasetPath.js';
 import type { TextNumbers } from './exactJson.js';
 import {
   entityTag,
@@ -176,7 +177,7 @@ function resolveActionsPath(entryOrPath: DatasetActionsSource): string {
       'Dataset actionsPath is required to call dataset reference actions.',
     );
   }
-  return raw.replace(/\/+$/, '');
+  return servicePath(raw, 'Dataset actionsPath').replace(/\/+$/, '');
 }
 
 function requireTargetId(target: DatasetActionTarget): string {
