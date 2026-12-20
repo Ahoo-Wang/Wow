@@ -3110,6 +3110,31 @@ test('sustainableStep takes the most a step did within the p99 limit and with no
   );
 });
 
+test('the saturation point of a merged sweep is its best step within 1% failed, not a faster one past it (#9871)', () => {
+  const step = (concurrency, throughput, failed) => ({
+    concurrency,
+    throughput,
+    ok: throughput * 10,
+    errors: failed > 0 ? { 'http-429': failed } : {},
+    generatorCores: concurrency / 1024,
+  });
+  const parts = last => [
+    { steps: [step(512, 15_000, 0)], availableProcessors: 4 },
+    { steps: [step(1024, 20_000, 400), last], availableProcessors: 4 },
+  ];
+  const past = mergeSaturations(parts(step(2048, 21_000, 6_500)));
+  assert.equal(past.saturationThroughput, 20_000);
+  assert.equal(past.saturationConcurrency, 1024);
+  assert.equal(past.generatorCores, 1);
+  assert.equal(past.steps.length, 3);
+  // The sweep's top step is past the peak, so the peak is no lower bound.
+  assert.equal(sweepOf(past).peak.lowerBound, false);
+  const within = mergeSaturations(parts(step(2048, 21_000, 2_000)));
+  assert.equal(within.saturationThroughput, 21_000);
+  const none = mergeSaturations([{ steps: [step(1, 10, 50)] }]);
+  assert.equal(none.saturationThroughput, undefined);
+});
+
 test('mergeSaturations joins a sweep and the steps past its cap, peak and all', () => {
   const merged = mergeSaturations([
     {

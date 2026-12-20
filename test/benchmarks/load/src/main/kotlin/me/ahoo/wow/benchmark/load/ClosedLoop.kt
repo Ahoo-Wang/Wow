@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.LongAdder
  * when it completes, for a step of [stepSeconds] after [warmUpSeconds]; the concurrency grows [growth] times a step
  * from [startConcurrency] (doubles by default; 4 sweeps 1 to 1,024 in six steps instead of eleven) until the throughput stops growing by [minGain] two steps in a row (unless it [sweep]s), errors
  * pass [maxErrorRate], or [maxConcurrency] is reached; or, with [concurrencies], exactly those steps in that order, up
- * to the first whose errors pass [maxErrorRate]. The highest throughput seen is the saturation point the open-loop
- * runs take their 50% and 80% rates from. A closed loop's latencies understate a saturated server's (coordinated omission): they are
+ * to the first whose errors pass [maxErrorRate]. The highest throughput of a step within [maxErrorRate] is the
+ * [saturationPoint] the open-loop runs take their 50% and 80% rates from. A closed loop's latencies understate a saturated server's (coordinated omission): they are
  * recorded only to show where the knee is, never as a result.
  *
  * With [failAfterSeconds], a failing step ends early: once it has measured that long, its errors so far pass
@@ -228,6 +228,13 @@ class ClosedLoop(
             val rate = failed.toDouble() / maxOf(1, ok + failed)
             return rate > maxErrorRate && ok.toDouble() / seconds < best
         }
+
+        /**
+         * The step with the most throughput among those whose errors stay within [maxErrorRate], or null when none does:
+         * a step that failed more is where the servers stopped keeping up, however much it answered beside its failures.
+         */
+        fun saturationPoint(steps: List<Step>, maxErrorRate: Double = DEFAULT_MAX_ERROR_RATE): Step? =
+            steps.filter { it.errorRate <= maxErrorRate }.maxByOrNull { it.throughput }
 
         /** This JVM's CPU time so far, in seconds. */
         fun ownCpuSeconds(): Double =

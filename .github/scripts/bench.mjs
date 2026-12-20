@@ -1625,15 +1625,29 @@ export function mergeParts(parts) {
 export const SAME = 'same-rate';
 export const OWN = 'own-share';
 
-/** The load generator's searches of one sweep (saturation.json, the cap's and the steps past it) as one. */
+/** Whether at most 1% of a saturation.json's step failed: the load generator's bound on a saturation point. */
+const withinErrorBound = step => {
+  const failed = Object.values(step.errors ?? {}).reduce((a, b) => a + b, 0);
+  return failed <= (ANOMALY.errorPercent / 100) * ((step.ok ?? 0) + failed);
+};
+
+/**
+ * The load generator's searches of one sweep (saturation.json, the cap's and the steps past it) as one. The
+ * saturation point is the best step within the error bound, as the generator's own; none when every step is past it.
+ */
 export function mergeSaturations(parts) {
   const steps = parts.flatMap(part => part.steps ?? []);
-  const best = steps.reduce((a, b) => (b.throughput > a.throughput ? b : a));
+  const best = steps
+    .filter(withinErrorBound)
+    .reduce(
+      (a, b) => (a === undefined || b.throughput > a.throughput ? b : a),
+      undefined,
+    );
   return {
     steps,
-    saturationThroughput: best.throughput,
-    saturationConcurrency: best.concurrency,
-    generatorCores: best.generatorCores,
+    saturationThroughput: best?.throughput,
+    saturationConcurrency: best?.concurrency,
+    generatorCores: best?.generatorCores,
     availableProcessors: parts[0].availableProcessors,
   };
 }
@@ -4272,6 +4286,11 @@ export function runSuite(name, options) {
             fine.push(extra);
             run.extended = [...(run.extended ?? []), `${runName}-${more.next}`];
             continue;
+          }
+          if (swept.peak.throughput === undefined) {
+            // Every full-length step failed more than the bound: the sweep has no peak.
+            failed();
+            break;
           }
           if (more.next) suite.failures++;
           Object.assign(
