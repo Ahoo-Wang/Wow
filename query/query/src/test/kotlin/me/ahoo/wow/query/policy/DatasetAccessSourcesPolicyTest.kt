@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
@@ -41,6 +42,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryTargetException
+import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
@@ -49,6 +52,7 @@ import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
@@ -60,6 +64,7 @@ import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -308,6 +313,66 @@ class DatasetAccessSourcesPolicyTest {
         val ofCustomers = schemaOf(datasetOf(listOf(primaryOf(customerType, AccessRule.Allow)), bound = "crm.customer"))
         hosted.evaluate(owner, contextOf(ofCustomers)).assert()
             .isEqualTo(AndFilter(listOf(TenantIdFilter("t-1"), OwnerIdFilter("u-1"))))
+    }
+
+    /**
+     * A governed primary source decides the owner in place of the default rule, so a reserved target of another tenant
+     * opens the dataset only when that source's predicate requires the target's owner.
+     */
+    @Test
+    fun `a reserved target of another tenant opens a dataset by what its primary source's policy requires`() {
+        val owned = accessPolicy<CustomerState> {
+            read(ownerAndSpace())
+            write(denyAll())
+        }.readRule!!
+        val local = policiesOf(
+            accessPolicy<OrderState> {
+                read(ownerAndSpace())
+                write(denyAll())
+            },
+        )
+        // Each row: the dataset's sources and the aggregate its rows are bound to, this node's policies, and whether
+        // the target's owner holds the caller.
+        data class Row(
+            val name: String,
+            val sources: List<QueryDatasetAccessSource>,
+            val opens: Boolean,
+            val bound: String? = null,
+            val policies: AccessPolicies = AccessPolicies.NONE,
+        )
+        listOf(
+            Row("no source", emptyList(), true),
+            Row("references only", listOf(refOnlySource), true),
+            Row("a joined source", listOf(leftMaskSource), true),
+            Row("a rule that requires the owner", listOf(primaryOf(customerType, owned)), true),
+            Row("a rule that compares a claim", listOf(primarySource), false),
+            Row("a rule that grants every row", listOf(primaryOf(customerType, AccessRule.Allow)), false),
+            Row("a policy decided elsewhere", listOf(primaryOf(customerType, null)), false),
+            Row("a policy of this node's that requires the owner", listOf(primarySource), true, policies = local),
+            Row("a policy of this node's that compares a claim", listOf(primarySource), false, policies = ownDepartment),
+            Row("bound to the source's aggregate", listOf(primarySource), false, "shop.order"),
+            // The rows are another aggregate's, whose default rule holds the owner.
+            Row("bound to another aggregate", listOf(primaryOf(customerType, AccessRule.Allow)), true, "shop.order"),
+        ).forEach { (name, sources, opens, bound, policies) ->
+            val restrictions = policies.ownerRestrictions(mapOf(datasetType to datasetOf(sources, bound))::get)
+            val target = TargetScope.of("t-2", Scope("(team)"))
+            val targets = QueryTargets(
+                TenantPolicy.CALLERS.withReserved(listOf(target)),
+                QueryOwnership.OWNERS,
+                restrictions,
+                crossTenant = false,
+            )
+            val caller = callerOf().caller!!
+            if (opens) {
+                targets.of(datasetType, caller, target).tenantId.assert().describedAs(name).isEqualTo("t-2")
+            } else {
+                assertThrows<QueryTargetException>(name) { targets.of(datasetType, caller, target) }
+                    .errorCode.assert().describedAs(name).isEqualTo(QueryErrors.FORBIDDEN)
+            }
+            // A caller that may act across scopes opens it whatever the source's policy requires, as before.
+            val operator = Caller.of("t-1", subject = "root", crossScope = true)
+            targets.of(datasetType, operator, target).tenantId.assert().describedAs(name).isEqualTo("t-2")
+        }
     }
 
     private fun primaryOf(aggregate: AggregateType, rule: AccessRule?) = QueryDatasetAccessSource.of(

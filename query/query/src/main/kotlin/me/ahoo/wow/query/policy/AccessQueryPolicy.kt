@@ -107,18 +107,48 @@ class AccessPolicies private constructor(
     fun governs(dataset: QueryDataset): Boolean = dataset.scope.access?.let { governs(it.aggregate) } == true
 
     /**
+     * The governed sources of [dataset] whose rows are the dataset's own and whose policy decides their owner and
+     * space: its primary one, unless its rows are bound to another aggregate, or to one this node hosts, whose own
+     * policy, or the default rule without one, is the one that holds. Where there is one, no default rule compares the
+     * owner ([ScopeQueryPolicy]).
+     */
+    internal fun primarySources(dataset: QueryDataset): List<QueryDatasetAccessSource> {
+        val bound = dataset.scope.access?.aggregate
+        return dataset.scope.accessSources.filter {
+            it.role == DatasetAccessSourceRole.PRIMARY && (bound == null || it.aggregate == bound && !has(bound))
+        }
+    }
+
+    /**
+     * The read predicate of [source] for [caller] as far as this node knows it: the policy it holds of the source's
+     * aggregate, else the rule the source carries; null for a source whose policy is decided elsewhere.
+     */
+    internal fun readOf(source: QueryDatasetAccessSource, caller: Caller): AccessPredicate? =
+        of(source.aggregate)?.read(caller, ownershipOf(source.aggregate))
+            ?: source.accessRule?.let { AccessRuleEvaluator.evaluate(it, caller, source.ownership) }
+
+    /**
      * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies: a
      * governed type by whether its policy's read predicate for the acting caller requires the target's owner
      * ([TenantPolicy.restrictsTo]), a dataset [datasetOf] names whose rows are a governed aggregate's by that
-     * aggregate's policy, as the datasets stand when asked (they join and change at run time); any other by its
-     * ownership, as [scopeOf] holds it.
+     * aggregate's policy, as the datasets stand when asked (they join and change at run time), a dataset whose primary
+     * source a policy governs by that source's ([primarySources]), and by nothing when this node does not know the
+     * predicate ([readOf]); any other by its ownership, as [scopeOf] holds it.
      */
     fun ownerRestrictions(datasetOf: (AggregateType) -> QueryDataset?): OwnerRestrictions {
         val access = this
         return object : OwnerRestrictions {
-            override fun governedOwnership(type: AggregateType): Ownership? = governedOf(type)?.let(access::ownershipOf)
+            override fun governedOwnership(type: AggregateType): Ownership? =
+                primariesOf(type).firstOrNull()?.ownership ?: governedOf(type)?.let(access::ownershipOf)
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean {
+                val primaries = primariesOf(type)
+                if (primaries.isNotEmpty()) {
+                    return primaries.all { source ->
+                        access.readOf(source, acting)
+                            ?.let { TenantPolicy.restrictsTo(ownerId, source.ownership, it) } == true
+                    }
+                }
                 val governed = governedOf(type)
                 if (governed == null) {
                     val bound = datasetOf(type)?.scope?.access?.aggregate
@@ -128,6 +158,10 @@ class AccessPolicies private constructor(
                 val owned = access.ownershipOf(governed)
                 return TenantPolicy.restrictsTo(ownerId, owned, access.policies.getValue(governed).read(acting, owned))
             }
+
+            /** The governed sources that decide the owner of the rows of [type], a dataset; none for any other. */
+            private fun primariesOf(type: AggregateType): List<QueryDatasetAccessSource> =
+                datasetOf(type)?.let(access::primarySources).orEmpty()
 
             /** The aggregate whose policy governs [type]: itself, or a dataset's rows' aggregate; null for none. */
             private fun governedOf(type: AggregateType): AggregateType? = type.takeIf { access.governs(it) }
@@ -446,12 +480,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
         source: QueryDatasetAccessSource,
         operation: QueryType,
     ): SourceAccessDecision {
-        access.of(source.aggregate)?.let { local ->
-            return SourceAccessDecision(true, local.read(caller, access.ownershipOf(source.aggregate)))
-        }
-        source.accessRule?.let { rule ->
-            return SourceAccessDecision(true, AccessRuleEvaluator.evaluate(rule, caller, source.ownership))
-        }
+        access.readOf(source, caller)?.let { return SourceAccessDecision(true, it) }
         return sourceResolver.resolve(caller, source, operation)
     }
 
