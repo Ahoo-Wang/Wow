@@ -13,7 +13,7 @@
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { WowProblemError } from "@ahoo-wang/wow-client";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessToken } from "@/services/testing.ts";
@@ -151,14 +151,24 @@ describe("the console", () => {
     expect(commands.markReviewed).not.toHaveBeenCalled();
   });
 
-  it("offers every action where CoSec's policies decide, which the console cannot read", async () => {
-    renderConsole(EDITOR, {
-      path: `/sources?id=${encodeURIComponent(SOURCE_ROWS[0].aggregateId)}`,
-      settings: { ...SETTINGS, rolesDecide: false },
-    });
-    const press = await screen.findByRole("button", { name: "Mark reviewed" });
-    expect(press).toHaveAttribute("aria-disabled", "false");
-  });
+  it.each([
+    ["CoSec's policies decide", { ...SETTINGS, rolesDecide: false }],
+    ["the settings could not be read", null],
+  ])(
+    "offers by the caller's roles also where %s (#9972)",
+    async (_where, settings) => {
+      const path = `/sources?id=${encodeURIComponent(SOURCE_ROWS[0].aggregateId)}`;
+      renderConsole(EDITOR, { path, settings });
+      const held = await screen.findByRole("button", { name: "Mark reviewed" });
+      expect(held).toHaveAttribute("aria-disabled", "true");
+      cleanup();
+      renderConsole(APPROVER, { path, settings });
+      const press = await screen.findByRole("button", {
+        name: "Mark reviewed",
+      });
+      expect(press).toHaveAttribute("aria-disabled", "false");
+    },
+  );
 
   it("marks a draft source reviewed through the engine's action", async () => {
     const { commands } = renderConsole(APPROVER, {

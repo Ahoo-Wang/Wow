@@ -22,9 +22,13 @@ export function sourceOf(data: Record<string, unknown>): SourceState {
   return (data.state ?? {}) as SourceState;
 }
 
-/** A sensitivity's key: `event/path` for a Wow table's value, the column otherwise. */
-export function keyOf(field: FieldSensitivity): string {
-  return field.event ? `${field.event}/${field.path}` : field.path;
+/**
+ * A sensitivity's key, as the catalog reviews and approves it: the column, or
+ * `<path>@<event>#<revision>` for an event's value. The catalog holds each
+ * revision's protection apart, so each is a value of its own here too.
+ */
+export function keyOf({ path, event, revision }: FieldSensitivity): string {
+  return event ? `${path}@${event}#${revision ?? 0}` : path;
 }
 
 /** References as the form writes them: one `column=context.aggregate` a line. */

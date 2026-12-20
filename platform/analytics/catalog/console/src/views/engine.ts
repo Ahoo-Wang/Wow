@@ -33,7 +33,6 @@ import {
   isSystemViewWriter,
   type CatalogCaller,
 } from "@/services/caller.ts";
-import type { CatalogSettings } from "@/services/settings.ts";
 import { boards } from "./boards.ts";
 import { datasets } from "./datasets.ts";
 import { sources } from "./sources.ts";
@@ -80,20 +79,17 @@ export function browserViewStore(): ViewStore {
 }
 
 /**
- * View store UI permissions for the analytics catalog console. When the
- * catalog's roles decide (`settings()?.rolesDecide === true`), derives write
- * abilities from the caller's view store roles; otherwise leaves UI actions
- * enabled so CoSec policies and the view store service decide.
+ * View store UI permissions for the analytics catalog console, derived from
+ * the caller's view store roles. The view store service authorizes every
+ * write; this offers only what the caller's token says it may do.
  */
 export function catalogViewStorePermissions(
   caller: () => CatalogCaller | null,
-  settings: () => CatalogSettings | null,
 ): (definitionId: string) => ViewPermissions {
   return () => {
-    const rolesDecide = settings()?.rolesDecide === true;
     const current = caller();
-    const sharedWriter = !rolesDecide || isSharedViewWriter(current);
-    const systemWriter = !rolesDecide || isSystemViewWriter(current);
+    const sharedWriter = isSharedViewWriter(current);
+    const systemWriter = isSystemViewWriter(current);
     return {
       createPersonal: true,
       createShared: sharedWriter,
@@ -118,13 +114,12 @@ export function catalogViewStorePermissions(
 export function createCatalogViewStore(
   fetcher: Fetcher,
   caller: () => CatalogCaller | null,
-  settings: () => CatalogSettings | null,
   basePath = "",
 ): ViewStore {
   return new WowViewStore({
     fetcher,
     ...(basePath ? { basePath } : {}),
-    permissions: catalogViewStorePermissions(caller, settings),
+    permissions: catalogViewStorePermissions(caller),
   });
 }
 

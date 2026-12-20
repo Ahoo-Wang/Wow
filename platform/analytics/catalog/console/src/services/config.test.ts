@@ -32,7 +32,6 @@ import {
   DEFAULT_CONSOLE_CONFIG,
   loadConsoleConfig,
 } from "./config.ts";
-import type { CatalogSettings } from "./settings.ts";
 
 function jsonResponse(status: number, body: string): Response {
   return new Response(body, {
@@ -130,23 +129,13 @@ describe("loadConsoleConfig", () => {
 });
 
 describe("catalogViewStorePermissions", () => {
-  const baseSettings: CatalogSettings = {
-    connection: "default",
-    requireSourceApproval: false,
-    requirePublicationApproval: false,
-    rolesDecide: true,
-  };
-
-  it("derives shared, wording, and system write permissions from caller roles when rolesDecide is true", () => {
+  it("derives shared, wording, and system write permissions from caller roles", () => {
     let caller: CatalogCaller | null = {
       user: "eve",
       tenant: "(platform)",
       roles: [EDITOR_ROLE],
     };
-    const permissions = catalogViewStorePermissions(
-      () => caller,
-      () => baseSettings,
-    );
+    const permissions = catalogViewStorePermissions(() => caller);
 
     const basic = permissions(SOURCES);
     expect(basic.createPersonal).toBe(true);
@@ -189,34 +178,20 @@ describe("catalogViewStorePermissions", () => {
     expect(systemOnly.editSystem).toBe(true);
   });
 
-  it("leaves UI permissive when rolesDecide is false or settings are not loaded", () => {
-    const caller: CatalogCaller = {
-      user: "vic",
-      tenant: "(platform)",
-      roles: [],
-    };
-    for (const settings of [
-      { ...baseSettings, rolesDecide: false },
+  it("offers no write of what others read to a caller whose token names no role, or to nobody (#9972)", () => {
+    for (const caller of [
+      { user: "vic", tenant: "(platform)", roles: [] },
       null,
-    ] as const) {
-      const permissions = catalogViewStorePermissions(
-        () => caller,
-        () => settings,
-      )(SOURCES);
+    ]) {
+      const permissions = catalogViewStorePermissions(() => caller)(SOURCES);
       expect(permissions.createPersonal).toBe(true);
-      expect(permissions.createShared).toBe(true);
-      expect(permissions.editSystem).toBe(true);
-      expect(permissions.editDatasetWording).toBe(true);
+      expect(permissions.createShared).toBe(false);
+      expect(permissions.editSystem).toBe(false);
+      expect(permissions.editDatasetWording).toBe(false);
       expect(permissions.instance("v-1")).toEqual({
         save: true,
         rename: true,
         delete: true,
-        changeAudience: true,
-      });
-      expect(permissions.instance("system:all")).toEqual({
-        save: false,
-        rename: false,
-        delete: false,
         changeAudience: false,
       });
     }
