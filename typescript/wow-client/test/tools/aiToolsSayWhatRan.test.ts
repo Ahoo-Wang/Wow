@@ -121,8 +121,11 @@ describe('#9879 a key is sensitive by its whole words', () => {
 describe('#9880 executed says whether the tool reported success', () => {
   const tool = (output: ToolJsonObject): WowTool => ({
     name: 'sample_write',
+    title: 'Sample write',
     description: 'A write.',
-    inputSchema: { type: 'object', properties: {} },
+    domain: 'wow',
+    safety: 'write',
+    parameters: { type: 'object' },
     confirm: 'user',
     risk: 'confirm',
     execute: async () => output,
