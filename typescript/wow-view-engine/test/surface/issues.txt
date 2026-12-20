@@ -1,4 +1,4 @@
-# Issue codes — 540.
+# Issue codes — 541.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -352,6 +352,7 @@ filter.kind.unregistered
 filter.node.invalid
 filter.operator.unsupported
 filter.presence.empty-is-missing
+filter.scope.blank
 filter.tree.too-deep
 filter.tree.too-many-nodes
 filter.value.duration-from-not-time

@@ -21,7 +21,17 @@
  */
 
 import type { DataViewConfig, FilterTree, Issue } from '../model/index.js';
-import { isFilterGroup, isSimpleTree, mergeFilters } from '../filter/index.js';
+import {
+  isBlankLeafValue,
+  isFilterGroup,
+  isFilterLeaf,
+  isSimpleTree,
+  issue,
+  mergeFilters,
+  operatorsOf,
+  walkFilter,
+} from '../filter/index.js';
+import { validateDataConfig, type KernelContext } from './execute.js';
 
 /** Stable identity for "nothing was refused", so a reader can compare. */
 export const NO_REFUSAL: Issue[] = [];
@@ -122,4 +132,52 @@ function isError(found: Issue): boolean {
 
 function identity(found: Issue): string {
   return `${found.code}\u0000${found.path.join('\u0000')}`;
+}
+
+/**
+ * The leaves of a host's scope whose value is blank (`isBlankLeafValue`:
+ * `null`, left out, `''`, `[]`, or what a kind of its own calls blank) on a
+ * field the definition has, for an operator that takes a value. A user's
+ * blank condition is one not set yet; a host's would open every record, wider
+ * than the page says, so it holds the view as a refused scope does (#9902).
+ */
+export function blankScopeIssues(
+  scope: FilterTree | null,
+  { definition, kinds }: Pick<KernelContext, 'definition' | 'kinds'>,
+): Issue[] {
+  if (!scope || !isFilterGroup(scope)) return NO_REFUSAL;
+  const fields = new Map(definition.fields.map(field => [field.name, field]));
+  const found: Issue[] = [];
+  for (const { node, path } of walkFilter(scope)) {
+    if (!isFilterLeaf(node)) continue;
+    const field = fields.get(node.field);
+    const kind = field ? kinds.get(field.kind) : undefined;
+    // Any other leaf is refused by what admits the scope.
+    if (!field || !kind || !operatorsOf(field, kind).includes(node.operator))
+      continue;
+    if (isBlankLeafValue(node.value, node.operator, field, kind, kinds))
+      found.push(
+        issue('filter.scope.blank', ['scopeFilter', ...path], {
+          field: node.field,
+        }),
+      );
+  }
+  return found.length > 0 ? found : NO_REFUSAL;
+}
+
+/**
+ * What a config says under a host's scope: its issues with the scope merged
+ * in (`withScopeFilter`), less the warnings the merge alone raises, and the
+ * scope's blank leaves (`blankScopeIssues`).
+ */
+export function admitScoped(
+  context: Pick<KernelContext, 'definition' | 'kinds' | 'limits'>,
+  config: DataViewConfig,
+  scope: FilterTree | null,
+): Issue[] {
+  return withoutScopeModeWarning(
+    validateDataConfig(context, withScopeFilter(config, scope)),
+    config,
+    scope,
+  ).concat(blankScopeIssues(scope, context));
 }

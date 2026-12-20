@@ -32,10 +32,10 @@ import {
   type FieldKindRegistry,
 } from '../filter/index.js';
 import {
+  admitScoped,
   NO_REFUSAL,
   scopeRefusal,
   withScopeFilter,
-  withoutScopeModeWarning,
 } from './scope.js';
 import type { RuntimeEnvironment } from './environment.js';
 import { queryFailureReporter, viewPlace } from './failure/failures.js';
@@ -608,11 +608,7 @@ export class DataViewRuntime<
     config: C,
     scope: FilterTree | null = this.injectedScope,
   ): Issue[] {
-    const found = withoutScopeModeWarning(
-      validateDataConfig(this.context, withScopeFilter(config, scope)),
-      config,
-      scope,
-    );
+    const found = admitScoped(this.context, config, scope);
     return this.refusal ? [this.refusal, ...found] : found;
   }
 

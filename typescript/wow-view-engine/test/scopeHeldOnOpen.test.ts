@@ -78,6 +78,29 @@ describe('a view opened on a scope its definition refuses', () => {
       'filter.operator.unsupported',
       'Warehouse',
     ],
+    ...(
+      [
+        ['null', FilterOperator.EQ, null],
+        ['left out', FilterOperator.EQ, undefined],
+        ['empty text', FilterOperator.EQ, ''],
+        ['an empty list', FilterOperator.IN, []],
+      ] as const
+    ).map(
+      ([what, operator, value]) =>
+        [
+          `a value that is blank, ${what}`,
+          {
+            op: 'and',
+            children: [
+              value === undefined
+                ? { field: 'warehouse', operator }
+                : { field: 'warehouse', operator, value },
+            ],
+          } as unknown as FilterTree,
+          'filter.scope.blank',
+          'Warehouse',
+        ] as const,
+    ),
   ])(
     'is held by a scope it refuses on open: %s',
     async (_what, scopeFilter, code, named) => {
@@ -117,6 +140,20 @@ describe('a view opened on a scope its definition refuses', () => {
       expect(source.aggregate).not.toHaveBeenCalled();
     },
   );
+
+  it('takes a scope of an operator that asks without a value', async () => {
+    const { runtime, source } = openedOn({
+      scopeFilter: {
+        op: 'and',
+        children: [{ field: 'warehouse', operator: 'is-null' }],
+      } as unknown as FilterTree,
+    });
+    expect(runtime.refusedScopeFilter).toEqual([]);
+    runtime.apply();
+    await nextTask();
+    expect(source.paged).toHaveBeenCalled();
+    expect(runtime.getSnapshot().query.status).toBe('success');
+  });
 
   it.each([
     ['one it can take', () => warehouseCN, 'CN'],

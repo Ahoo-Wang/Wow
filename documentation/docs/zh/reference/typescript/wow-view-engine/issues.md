@@ -445,6 +445,7 @@ export type IssuePath = (string | number)[];
 | `filter.node.invalid` | 这个条件无法读取。 |
 | `filter.operator.unsupported` | 「{field}」不支持「{operator}」。 |
 | `filter.presence.empty-is-missing` | 在这个数据源上，「{field}」为空也算没有值。 |
+| `filter.scope.blank` | 页面给「{field}」的条件没有值，照它查会显示全部记录。 |
 | `filter.tree.too-deep` | 条件的嵌套超过了 {max} 层。 |
 | `filter.tree.too-many-nodes` | 条件超过了 {max} 条。 |
 | `filter.value.duration-from-not-time` | 「{field}」存的不是时刻。 |

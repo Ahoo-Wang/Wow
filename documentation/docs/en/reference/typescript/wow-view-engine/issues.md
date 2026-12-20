@@ -445,6 +445,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `filter.node.invalid` | This condition could not be read. |
 | `filter.operator.unsupported` | {field} does not support “{operator}”. |
 | `filter.presence.empty-is-missing` | On this source, an empty value of {field} counts as no value. |
+| `filter.scope.blank` | The page narrows {field} to no value, which would show every record. |
 | `filter.tree.too-deep` | The conditions nest deeper than {max} levels. |
 | `filter.tree.too-many-nodes` | The conditions exceed {max} entries. |
 | `filter.value.duration-from-not-time` | {field} holds no time. |
