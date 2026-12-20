@@ -27,7 +27,8 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { projectDashboardView } from './projectedView.js';
-import { maskMetricLabel, safeViewTitle } from './withheldConditions.js';
+import { maskMetricLabel } from './withheldConditions.js';
+import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
@@ -435,10 +436,11 @@ export function buildDashboardInspect({
           id: panel.id,
           kind: 'view',
           title:
-            panel.title ??
-            (panelState.runtime
-              ? safeViewTitle(panelState.runtime, binding.engine)
-              : panel.id),
+            panel.title !== undefined
+              ? safePanelTitle(panel.title, panelState.runtime)
+              : panelState.runtime
+                ? safeViewTitle(panelState.runtime, binding.engine)
+                : panel.id,
           tabId: panelState.tab,
           layout: {
             x: panel.layout.x,

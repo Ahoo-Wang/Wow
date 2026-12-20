@@ -50,10 +50,10 @@ import { isSensitiveKanban } from './inspectRecord.js';
 import { qualifiedFields } from './redact.js';
 import {
   admitsUnshown,
-  titledByTool,
   whyNotCarried,
   withheldPaths,
 } from './withheldConditions.js';
+import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
