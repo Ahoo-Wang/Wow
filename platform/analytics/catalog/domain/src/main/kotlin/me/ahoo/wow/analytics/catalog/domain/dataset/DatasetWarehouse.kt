@@ -59,7 +59,8 @@ class DatasetWarehouseException(message: String, cause: Throwable? = null) : Run
  * How the catalog publishes datasets: the warehouse [database] their views are created in (`wow_datasets`), how
  * long a retired dataset's views are kept ([retention], 7 days, -2), and the approval switches
  * (③b; off by default): whether every publication takes an approver ([approvePublications]; one that
- * reads sensitive values other than into a column that masks them, or lowers a protection, always does) and whether a dataset reads only the sources an
+ * reads sensitive values other than into a column that masks them, joins a source without its access policy, or
+ * lowers a protection, always does) and whether a dataset reads only the sources an
  * approver approved ([approveSources]).
  */
 data class DatasetPolicy(

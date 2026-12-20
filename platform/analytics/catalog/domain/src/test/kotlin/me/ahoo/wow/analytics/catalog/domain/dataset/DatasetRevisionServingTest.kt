@@ -162,6 +162,27 @@ class DatasetRevisionServingTest {
     private val exempt = DEFINITION.copy(
         joins = DEFINITION.joins.map { if (it.alias == "r") it.copy(accessMode = REFERENCE_ONLY) else it },
     )
+
+    /** Sums the amounts by a document, and by a member under the name of another column, the phone, which is marked. */
+    private val documented = DEFINITION.copy(
+        rollups = listOf(
+            DatasetRollup(
+                "w",
+                ORDERS_ID,
+                groupBy = listOf(
+                    DatasetRollupKey("tenant", "w.tenant"),
+                    DatasetRollupKey("phone", "w.member_id"),
+                    DatasetRollupKey("document", "w.document"),
+                ),
+                metrics = listOf(DatasetRollupMetric("total", DatasetRollupFunction.SUM, "w.amount")),
+            ),
+        ),
+        joins = DEFINITION.joins + DatasetJoin(
+            "w",
+            on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.phone")),
+            accessMode = REFERENCE_ONLY,
+        ),
+    )
     private val mixed = DatasetColumn("mixed", expression = "concat(o.region, r.name)")
     private val marked = mapOf(ORDERS_ID to orders(reviewed = false), REGIONS_ID to regions(DISPLAY))
 
@@ -194,6 +215,20 @@ class DatasetRevisionServingTest {
             false,
             exempt,
             now = marked + (REGIONS_ID to regions(code = DISPLAY)),
+        ),
+        Row(
+            "an exempt rollup's group key marked, the value it sums gone",
+            false,
+            documented,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+        ),
+        Row(
+            "the value an exempt rollup sums gone, its join key named as a marked column",
+            true,
+            documented,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders { it != "amount" }),
         ),
         Row(
             "an exempt source's values as before, the subject under review",

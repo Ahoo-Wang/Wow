@@ -133,7 +133,9 @@ internal object DatasetLineage {
         val inside = source.declaredPaths.map { it.split('.') }.filter { it.size > array.size && matches(it, array) }
         val values = inside.filter { path -> inside.none { it.size > path.size && it.subList(0, path.size) == path } }
         val folded = values.isNotEmpty() && values.all { path ->
-            levelOf(source, DatasetExpression.Ref(ref.alias, path.first(), path.drop(1))) == SensitivityLevel.CONFIDENTIAL
+            // Below the array as the definition names it: a mark may name a map's key too.
+            val value = ref.copy(path = ref.path + path.drop(array.size))
+            levelOf(source, value) == SensitivityLevel.CONFIDENTIAL
         }
         return if (folded) SensitivityLevel.CONFIDENTIAL else levelOf(source, ref)
     }

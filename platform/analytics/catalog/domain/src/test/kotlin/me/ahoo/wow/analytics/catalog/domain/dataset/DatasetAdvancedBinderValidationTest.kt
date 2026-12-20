@@ -510,6 +510,11 @@ class DatasetAdvancedBinderValidationTest {
             .containsExactly(
                 "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
             )
+        val main = FieldSensitivity("state.wallets.main.cards.number", confidential)
+        reasons(keyed, orderSource(main)).assert()
+            .containsExactly(
+                "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
+            )
         // The whole document, whose mark is that of the values inside it until a reviewer marks the document.
         val documents = expanded.copy(unnests = listOf(DatasetUnnest("part", "o.state")))
         reasons(documents).assert().isEmpty()

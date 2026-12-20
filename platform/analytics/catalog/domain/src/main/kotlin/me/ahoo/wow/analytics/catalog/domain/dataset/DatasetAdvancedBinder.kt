@@ -62,7 +62,6 @@ internal data class BoundRollup(
     val groupBy: List<BoundRollupKey>,
     val metrics: List<BoundRollupMetric>,
     val filters: List<DatasetExpression>,
-    val filterSensitiveRefs: List<String>,
 ) {
     val alias: String get() = source.alias
 
@@ -81,10 +80,6 @@ internal data class BoundRollup(
     /** Every underlying reference on [source] read by this rollup (group keys, metrics, filters). */
     fun allRefs(): List<DatasetExpression.Ref> =
         groupBy.map { it.ref } + metrics.mapNotNull { it.ref } + filters.flatMap { it.refs() }
-
-    /** Whether any group key, metric or filter of this rollup reads a sensitive value of its source. */
-    fun readsSensitive(): Boolean =
-        (filterSensitiveRefs + metrics.flatMap { it.sensitiveRefs } + groupBy.flatMap { it.sensitiveRefs }).isNotEmpty()
 
     /**
      * Why grouping by a sensitive value takes an approver, whether the dataset shows the key or not: each of its values
@@ -105,6 +100,10 @@ internal object DatasetAdvancedBinder {
     private val TIME_UNITS = setOf("nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days")
     private const val MAX_SCALE = 34
 
+    /**
+     * The [rollups] that bind, by alias; [onSensitive] is told of each whose group keys, metrics or filters read a
+     * sensitive value of its source, whether it binds or not.
+     */
     @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
     fun bindRollups(
         rollups: List<DatasetRollup>,
@@ -114,6 +113,7 @@ internal object DatasetAdvancedBinder {
         problems: DatasetProblems,
         approvals: MutableList<String>,
         unusable: (String, SourceState?, Boolean) -> String?,
+        onSensitive: (String) -> Unit,
         onForbidden: (SourceState) -> Unit,
     ): Map<String, BoundRollup> {
         val bound = linkedMapOf<String, BoundRollup>()
@@ -133,7 +133,13 @@ internal object DatasetAdvancedBinder {
                     } else {
                         val boundSource = BoundSource(rollup.alias, rollup.sourceId, state!!)
                         aliases[rollup.alias] = boundSource
-                        bindRollupBody(rollup, boundSource, problems, approvals)?.let { bound[rollup.alias] = it }
+                        bindRollupBody(
+                            rollup,
+                            boundSource,
+                            problems,
+                            approvals,
+                            onSensitive
+                        )?.let { bound[rollup.alias] = it }
                     }
                 }
             }
@@ -147,6 +153,7 @@ internal object DatasetAdvancedBinder {
         source: BoundSource,
         problems: DatasetProblems,
         approvals: MutableList<String>,
+        onSensitive: (String) -> Unit,
     ): BoundRollup? {
         val what = "The rollup ${rollup.alias}"
         val singleAlias = mapOf(source.alias to source)
@@ -237,7 +244,10 @@ internal object DatasetAdvancedBinder {
             expr
         }
 
-        return if (valid) BoundRollup(source, keys, metrics, filters, filterSensitive) else null
+        if ((filterSensitive + (keys.flatMap { it.sensitiveRefs } + metrics.flatMap { it.sensitiveRefs })).isNotEmpty()) {
+            onSensitive(rollup.alias)
+        }
+        return if (valid) BoundRollup(source, keys, metrics, filters) else null
     }
 
     /** [ref] with its level when what it reads is sensitive, else none. */

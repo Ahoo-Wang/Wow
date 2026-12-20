@@ -148,6 +148,7 @@ internal object DatasetBinder {
         }
         if (definition.sources.isEmpty()) problems += "A dataset reads one source at least."
         val approvals = mutableListOf<String>()
+        val sensitiveRollups = HashSet<String>()
         val rollups = DatasetAdvancedBinder.bindRollups(
             definition.rollups,
             sources,
@@ -156,6 +157,7 @@ internal object DatasetBinder {
             problems,
             approvals,
             ::unusable,
+            onSensitive = sensitiveRollups::add,
         ) { state -> forbidden = forbidden || unbindableGoverned(state) }
         val warehouses = aliases.values.map { it.state.connection to it.state.engine }.distinct()
         if (warehouses.size > 1) problems += "A dataset reads one warehouse only, not $warehouses."
@@ -323,7 +325,7 @@ internal object DatasetBinder {
                 if (rightSensitive.isNotEmpty()) {
                     problems += "$what uses REFERENCE_ONLY and cannot key on sensitive values $rightSensitive."
                 }
-                if (rollups[join.alias]?.readsSensitive() == true) {
+                if (join.alias in sensitiveRollups) {
                     problems += "$what uses REFERENCE_ONLY and its rollup cannot read sensitive values."
                 }
             }
