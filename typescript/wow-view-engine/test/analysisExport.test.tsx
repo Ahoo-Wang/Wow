@@ -43,7 +43,7 @@ import {
   zhCN,
   type WorkbenchFeatures,
 } from '../src/ui/index.js';
-import { analysisFile } from '../src/ui/analysis/exportOffer.js';
+import { analysisFile, holding } from '../src/ui/analysis/exportOffer.js';
 import {
   defaultMessages,
   formatIssue,
@@ -139,7 +139,9 @@ const FILE = [
   HEADER,
   'China,"$5,300.50","1,204"',
   'United States,$12.00,7',
-  'Total,"$5,313.50","1,214"',
+  // The totals cover every group, the rows the first two: the file says so
+  // where the table does, under the word (#9956).
+  'Total · Every record in the range · Includes groups past the first 2,"$5,313.50","1,214"',
 ].join('\r\n');
 
 describe('analysisFile', () => {
@@ -182,7 +184,22 @@ describe('analysisFile', () => {
       { totals: [WHOLE] },
     );
     expect(analysisFile(totalled, formatters(zhCN), {}).rows[2]?.[0]).toBe(
-      '合计',
+      '合计 · 范围内全部记录',
+    );
+  });
+
+  it('says a result that filled its limit may leave groups out, in the file and the window (#9956)', () => {
+    const view = {
+      ...projectAnalysis(definition(), config(), GROUPS.slice(0, 2), {
+        totals: [WHOLE],
+      }),
+      atLimit: 2,
+    };
+    expect(analysisFile(view, messages, {}).rows[2]?.[0]).toBe(
+      'Total · Every record in the range · May include groups past the first 2',
+    );
+    expect(holding(view, messages).rows).toBe(
+      'The first 2 groups (there may be more; the file leaves them out), then a totals row',
     );
   });
 
@@ -205,7 +222,7 @@ describe('analysisFile', () => {
         HEADER,
         "'=cmd|calc,-$12.00,2",
         'United States,"-$1,204.50",1',
-        'Total,"-$1,216.50",3',
+        'Total · Every record in the range,"-$1,216.50",3',
       ].join('\r\n')}\r\n`,
     );
     // The rows are the reading, before the writer neutralizes anything.

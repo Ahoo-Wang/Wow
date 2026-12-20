@@ -49,6 +49,7 @@ import {
 import { CSV_TYPE, neutralizesFormulas } from '../record/exportOffer.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { analysisCsvCell } from './tableColumns.js';
+import { totalsCellText } from './totalsScope.js';
 
 /** An analysis result as the file that takes it away holds it. */
 interface AnalysisFile {
@@ -128,8 +129,11 @@ export function analysisFile(
     const totals = read(view.totals);
     // The word the table's totals row starts with, in the group column it
     // is said in — there is always one: no dimension, no totals row.
+    // With its scope and what it holds that the rows above it do not, as
+    // the table says them under the word: a file of the first N groups and
+    // a total of all of them says why the two disagree (#9956).
     if (columns[0]?.role === 'group') {
-      const total = messages.label('label.summary.total');
+      const total = totalsCellText(view, messages, display.locale);
       totals[0] = { value: total, text: total, numeric: false };
     }
     cells.push(totals);
@@ -160,11 +164,12 @@ export function analysisFile(
 
 /**
  * What the file holds, in groups rather than records: 「12 组」, 「前 50 组
- * （后面还有组，不在文件里）」 where the result was cut short, 「1 行：范围内的
+ * （后面还有组，不在文件里）」 where the result was cut short, 「前 50 组（可能还有
+ * 组，不在文件里）」 where it filled its limit and may have been, 「1 行：范围内的
  * 全部记录」 with no dimension — each 「，另加一行合计」 where the totals row
  * is shown.
  */
-function holding(
+export function holding(
   view: AnalysisProjection,
   messages: MessageFormatters,
 ): NonNullable<ExportWindowOptions['holds']> {
@@ -174,7 +179,9 @@ function holding(
     ? messages.label('label.export.whole')
     : view.truncated
       ? messages.label('label.export.groups-first', { count })
-      : messages.label('label.export.groups', { count });
+      : view.atLimit !== undefined
+        ? messages.label('label.export.groups-maybe-first', { count })
+        : messages.label('label.export.groups', { count });
   const rows = view.totals
     ? messages.label('label.export.and-totals', { rows: groups })
     : groups;

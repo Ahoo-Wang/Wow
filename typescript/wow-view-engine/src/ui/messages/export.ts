@@ -85,6 +85,10 @@ export const exportMessages = {
     'The first {count} groups (there are more; the file leaves them out)',
   'label.export.groups-first-one':
     'The first group (there are more; the file leaves them out)',
+  'label.export.groups-maybe-first':
+    'The first {count} groups (there may be more; the file leaves them out)',
+  'label.export.groups-maybe-first-one':
+    'The first group (there may be more; the file leaves them out)',
   'label.export.whole': '1 row: every record in the range',
   'label.export.and-totals': '{rows}, then a totals row',
   'label.export.done-analysis': 'Exported: {rows}',

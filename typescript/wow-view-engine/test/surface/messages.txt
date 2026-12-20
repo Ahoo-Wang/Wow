@@ -1,4 +1,4 @@
-# Message keys — 2316.
+# Message keys — 2318.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1395,6 +1395,8 @@ label.export.file
 label.export.groups
 label.export.groups-first
 label.export.groups-first-one
+label.export.groups-maybe-first
+label.export.groups-maybe-first-one
 label.export.groups-one
 label.export.image-failed
 label.export.image-name

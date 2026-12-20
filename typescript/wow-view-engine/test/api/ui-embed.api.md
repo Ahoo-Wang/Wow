@@ -3466,6 +3466,8 @@ const enCatalogue: {
     'label.export.groups-one': string;
     'label.export.groups-first': string;
     'label.export.groups-first-one': string;
+    'label.export.groups-maybe-first': string;
+    'label.export.groups-maybe-first-one': string;
     'label.export.whole': string;
     'label.export.and-totals': string;
     'label.export.done-analysis': string;
