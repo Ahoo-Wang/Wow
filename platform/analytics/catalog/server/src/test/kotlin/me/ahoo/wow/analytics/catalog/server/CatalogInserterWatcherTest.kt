@@ -19,9 +19,11 @@ import com.clickhouse.client.api.query.QuerySettings
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -29,12 +31,13 @@ import java.util.concurrent.CompletableFuture
 class CatalogInserterWatcherTest {
     private var grants = ""
     private var roles = ""
-    private var refused = false
+    private var refused: Exception? = null
     private val client = mockk<Client> {
         every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
             val sql = firstArg<String>()
-            if (refused) {
-                CompletableFuture.failedFuture(IllegalStateException("Not enough privileges"))
+            val refusal = refused
+            if (refusal != null) {
+                CompletableFuture.failedFuture(refusal)
             } else {
                 responseOf(
                     when {
@@ -90,15 +93,18 @@ class CatalogInserterWatcherTest {
     @Test
     fun `it should say once that it may not read the grants, and look again`(): Unit = runBlocking {
         val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"))
-        refused = true
+        refused = IllegalStateException("Not enough privileges")
         watcher.look().single().assert().contains("checks nothing").contains("system.role_grants")
             .contains("Not enough privileges")
         watcher.look().assert().isEmpty()
-        refused = false
+        refused = null
         grants = grant("etl")
         watcher.look().single().assert().contains("[etl]")
-        refused = true
+        refused = IllegalStateException("Not enough privileges")
         watcher.look().single().assert().contains("checks nothing")
+        // A look cancelled says nothing of the grants.
+        refused = CancellationException("stopped")
+        assertThrows<CancellationException> { watcher.look() }
     }
 
     @Test
@@ -106,6 +112,7 @@ class CatalogInserterWatcherTest {
         runBlocking { CatalogInserterWatcher(client, listOf("db"), emptySet()).look() }.assert().isEmpty()
         verify(exactly = 0) { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) }
         val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"), Duration.ofMillis(1))
+        watcher.stop()
         watcher.isRunning.assert().isFalse()
         watcher.start()
         watcher.isRunning.assert().isTrue()
