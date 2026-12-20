@@ -274,8 +274,9 @@ object CatalogDatasetPublications {
      * protection this node cannot read is refused ([UnreadableProtectionException]), never served with less of it: an
      * access source without its alias, context or aggregate, or with a policy rule it cannot apply; a scope whose tenant
      * column and `tenantless` disagree, or that names a column the publication does not declare; a sensitive identity or
-     * event time; a mask it cannot apply. Any other publication it cannot read is an [IllegalArgumentException]. A field of a sensitivity level this node does not know is read as
-     * [SensitivityLevel.CONFIDENTIAL], as every reader of `wow_catalog` reads it: masked and never compared.
+     * event time; a mask it cannot apply. Any other publication it cannot read is an [IllegalArgumentException]. A
+     * field of a sensitivity level this node does not know is read as [SensitivityLevel.CONFIDENTIAL], as every reader
+     * of `wow_catalog` reads it: masked and never compared.
      */
     fun toQueryDataset(descriptor: Descriptor): QueryDataset {
         try {
@@ -315,15 +316,18 @@ object CatalogDatasetPublications {
 
     /**
      * A dataset of [descriptor]'s name that answers every query with [reason] ([QueryDataset.unavailable]), and holds
-     * nothing else of the publication but its title and its storage.
+     * nothing else of the publication but its title and its storage. It declares a tenant, an owner and a space of its
+     * own, so that whoever could see the dataset sees that it is unavailable ([DatasetVisibility.DEFAULT]).
      */
     fun toUnavailableDataset(descriptor: Descriptor, reason: String): QueryDataset =
         QueryDataset.of(descriptor.aggregateType) {
-            tenantless()
             descriptor.title?.let(::title)
             storage(buildStorageNode(descriptor.storage))
             lineage(QueryDatasetLineage.DECLARED)
-            field("unavailable") {}
+            listOf("tenant_id" to ::tenant, "owner_id" to ::owner, "space_id" to ::space).forEach { (name, declare) ->
+                field(name) {}
+                declare(name)
+            }
         }.withUnavailable(reason)
 
     /** Reads all that protects [descriptor]'s rows and values, before the rest of it: what fails here is its protection. */

@@ -28,6 +28,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * A publication whose protection this node cannot read is served unavailable, whatever was served under its name; any
@@ -115,6 +120,53 @@ class HostDatasetCatalogProtectionTest {
         offline.servingLkg.assert().isTrue()
         restarted[orders]!!.unavailable.assert().isEqualTo("this node cannot read its protection")
         offline.refused.keys.assert().containsExactly(orders)
+    }
+
+    @Test
+    fun `a withheld dataset keeps its own refusal after another, leaves with a full feed, and its snapshot is written again`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val datasets = QueryDatasets()
+        val unnamed = simpleDescriptor("orders").copy(catalogVersion = 3, identity = "undeclared")
+        val feeds = ArrayDeque(listOf(unreadable(), unnamed, unreadable(), null))
+        val parent = tempDir.resolve("lkg")
+        java.nio.file.Files.writeString(parent, "a file where the directory goes")
+        val lkg = parent.resolve("lkg.json")
+        val subscriber = HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(
+                endpoint = "http://catalog",
+                lkgPath = lkg,
+                reconcileInterval = Duration.ofMinutes(5)
+            ),
+            client = CatalogFeedClient { since, _ ->
+                val next = feeds.removeFirst()
+                val feed = CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOfNotNull(next))
+                CatalogFeedResult.Updated(feed, null)
+            },
+            clock = clock,
+        )
+        subscriber.sync()
+        val reason = subscriber.refused.getValue(orders)
+        subscriber.sync()
+        subscriber.refused.getValue(orders).assert().contains("undeclared")
+        datasets[orders]!!.unavailable.assert().isNotNull()
+        // No change, but the snapshot misses the publication: it is written once it can be.
+        java.nio.file.Files.delete(parent)
+        subscriber.sync()
+        subscriber.refused.getValue(orders).assert().isEqualTo(reason)
+        java.nio.file.Files.readString(lkg).assert().contains("shop.orders")
+        now += Duration.ofMinutes(6).toMillis()
+        subscriber.sync()
+        datasets[orders].assert().isNull()
+        subscriber.refused.assert().isEmpty()
+    }
+
+    private var now = 1_000L
+    private val clock = object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = this
+        override fun instant(): Instant = Instant.ofEpochMilli(now)
     }
 
     @Test

@@ -182,8 +182,8 @@ internal class HttpCatalogFeedClient(
  *   `since` cursors, running a full reconciliation every `reconcileInterval`.
  * - Persists the active dataset set atomically to `lkgPath` when configured; on cold-start outage loads the LKG
  *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
- * - Serves a dataset whose publication it cannot read the protection of as unavailable, until one it can read arrives; any
- *   other publication it refuses leaves what it served under that name.
+ * - Serves a dataset whose publication it cannot read the protection of as unavailable (not at all, when a
+ *   dataset listener refuses that too), until one it can read arrives; any other publication it refuses leaves what it served under that name.
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 @InternalWowApi
@@ -202,8 +202,11 @@ class HostDatasetCatalogSubscriber internal constructor(
     private val refusedByName = linkedMapOf<AggregateType, String>()
     private val skipped = HashSet<AggregateType>()
 
-    // Those of [applied] refused for their protection: served unavailable, and refused as long as they are applied.
-    private val withheld = HashSet<AggregateType>()
+    // Why each of [applied] refused for its protection is: served unavailable, or not at all, as long as it is applied.
+    private val withheld = HashMap<AggregateType, String>()
+
+    // Whether the LKG snapshot misses what was applied last: written again at the next sync.
+    private var unsaved = false
     private val syncMutex = Mutex()
     private val wakeup = Channel<Unit>(Channel.CONFLATED)
     private var cursor: Long = 0L
@@ -290,7 +293,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         synced = true
         servingLkg = false
         degraded = null
-        if (changes > 0 || full) {
+        if (changes > 0 || full || unsaved) {
             persistLkg(now)
         }
         changes
@@ -353,9 +356,17 @@ class HostDatasetCatalogSubscriber internal constructor(
                 DatasetPrecedence.CATALOG_FIRST -> Unit
             }
         }
-        if (applied[name] == descriptor && datasets[name] != null) {
-            if (name !in withheld && refusedByName.remove(name) != null) publishRefused()
-            return false
+        if (applied[name] == descriptor) {
+            val reason = withheld[name]
+            if (reason != null) {
+                // Refused still, whatever was refused under its name since.
+                if (refusedByName.put(name, reason) != reason) publishRefused()
+                return false
+            }
+            if (datasets[name] != null) {
+                if (refusedByName.remove(name) != null) publishRefused()
+                return false
+            }
         }
         return serve(descriptor)
     }
@@ -373,7 +384,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             return refuse(name, refused)
         }
         applied[name] = descriptor
-        withheld -= name
+        withheld.remove(name)
         if (refusedByName.remove(name) != null) publishRefused()
         return true
     }
@@ -389,7 +400,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         val dataset = datasets[name]?.withUnavailable(UNREADABLE_PROTECTION)
             ?: CatalogDatasetPublications.toUnavailableDataset(descriptor, UNREADABLE_PROTECTION)
         applied[name] = descriptor
-        withheld += name
+        withheld[name] = refusedByName.getValue(name)
         try {
             datasets.put(dataset)
         } catch (refused: IllegalArgumentException) {
@@ -409,7 +420,7 @@ class HostDatasetCatalogSubscriber internal constructor(
     /**
      * Lists [name]'s publication among the refused, by [refusal] (its conversion's, or a dataset listener's, such as a
      * dataset of an aggregate this node does not host): one publication does not stop the rest of the feed or the
-     * sync's bookkeeping (#9804). What the node served under that name stays.
+     * sync's bookkeeping (#9804). What the node served under that name stays, but for [withhold].
      */
     private fun refuse(name: AggregateType, refusal: RuntimeException): Boolean {
         val message = "Dataset [$name] of the analytics catalog is refused: ${refusal.message}"
@@ -421,7 +432,7 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     private fun removeCatalogDataset(name: AggregateType): Boolean {
-        withheld -= name
+        withheld.remove(name)
         if (applied.remove(name) == null) {
             if (refusedByName.remove(name) != null) publishRefused()
             return false
@@ -436,6 +447,7 @@ class HostDatasetCatalogSubscriber internal constructor(
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
     private fun persistLkg(now: Long) {
         val store = lkg ?: return
+        unsaved = true
         try {
             store.save(
                 CatalogDatasetPublications.LkgSnapshot(
@@ -445,6 +457,7 @@ class HostDatasetCatalogSubscriber internal constructor(
                     datasets = applied.values.toList(),
                 ),
             )
+            unsaved = false
         } catch (failure: Exception) {
             logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
         }

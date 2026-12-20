@@ -17,8 +17,11 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.AccessSource
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Descriptor
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Field
@@ -99,6 +102,11 @@ class CatalogDatasetPublicationsRefusalTest {
             .assert().contains("names one and is tenantless")
         CatalogDatasetPublications.toQueryDataset(descriptor(scope = Scope(tenantless = true)))
             .scope.tenantless.assert().isTrue()
+        // A blank name is none.
+        CatalogDatasetPublications.toQueryDataset(
+            descriptor(scope = Scope(" ", owner = " ", space = "", tenantless = true))
+        )
+            .scope.fields.assert().isEmpty()
     }
 
     @Test
@@ -127,7 +135,11 @@ class CatalogDatasetPublicationsRefusalTest {
         dataset.title.assert().isEqualTo("Orders")
         dataset.unavailable.assert().isEqualTo("why")
         dataset.backend.assert().isEqualTo("clickhouse")
-        dataset.declaration.fields.keys.map { it.path }.assert().containsExactly("unavailable")
+        dataset.declaration.fields.keys.map { it.path }.assert().containsExactly("tenant_id", "owner_id", "space_id")
+        // Whoever could see the dataset is told that it is unavailable, not that there is none.
+        val scoped = Caller.of("acme", me.ahoo.wow.api.aggregate.Scope("alice", "sp-1"))
+        DatasetVisibility.DEFAULT.visible(dataset, QueryCaller(scoped, QueryEntry.HTTP)).assert().isTrue()
+        CatalogDatasetPublications.toUnavailableDataset(descriptor(), "why").title.assert().isNull()
     }
 
     /** A level added within 10.x protects no more than masking, so it is read as the strongest this node enforces. */
