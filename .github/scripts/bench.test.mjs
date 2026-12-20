@@ -3809,6 +3809,44 @@ test("metrics read PostgreSQL's WAL bytes, the servers' collection time and thei
   );
 });
 
+test("a clean run's costs are per operation of the seconds each was read over, from its start edge on (#9871)", () => {
+  // 100/s for 40 s measured; the edge read 5 s before, so each delta holds 45 s of work: 2 commits, 500 WAL bytes,
+  // 1,000 bytes allocated an operation, and a collector busy 2% of the time.
+  const clean = (process, postgres) =>
+    metrics({
+      load: { measureSeconds: 40 },
+      results: { throughput: 100, ok: 4000, failed: 0, latencyMs: {} },
+      resources: {
+        seconds: 40,
+        processes: {
+          'node-1': {
+            averageCores: 1,
+            allocatedBytes: 4_500_000,
+            gc: { delta: { GCT: 0.92 } },
+            ...process,
+          },
+        },
+        stores: {
+          postgres: {
+            ...postgres,
+            delta: { xact_commit: 9000, wal_bytes: 2_250_000 },
+          },
+        },
+      },
+    });
+  // Nothing is sent after the phase: the second the end edge takes adds no operation, but is time collected over.
+  const m = clean(
+    { fromSecond: -5, toSecond: 41 },
+    { fromSecond: -5, toSecond: 40.5 },
+  );
+  assert.deepEqual(
+    [m.commitsPerOp, m.walBytesPerOp, m.allocatedBytesPerOp, m.gcShare],
+    [2, 500, 1000, 0.02],
+  );
+  // A result from before the spans were recorded keeps the measured phase's operations.
+  assert.equal(clean({}, {}).commitsPerOp, 2.25);
+});
+
 test("a session whose store lost an event makes its arm's numbers not comparable", () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   const benchPath = fakeSessionBench(dir);

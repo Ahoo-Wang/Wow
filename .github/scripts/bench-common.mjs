@@ -147,6 +147,21 @@ export function bench(benchPath, args, props, handover) {
   return result.status ?? -1;
 }
 
+/**
+ * The operations a delta covers that was read from `fromSecond` to `toSecond` of the measured clock ([span]: a store's,
+ * or a server process's), of a run ([result]) that did [operations] in its measured phase. The clean mode reads the start
+ * edge before that phase, so its delta holds the warm-up's last operations too: an open loop sends them at the measured
+ * phase's rate, and none after its end. A span not recorded (a result from before it was) is the measured phase.
+ */
+export function operationsOver(result, span, operations) {
+  const measured = result?.load?.measureSeconds;
+  const { fromSecond: from, toSecond: to } = span ?? {};
+  if (!(measured > 0) || !Number.isFinite(from) || !Number.isFinite(to))
+    return operations;
+  const seconds = Math.min(to, measured) - from;
+  return seconds > 0 ? (operations * seconds) / measured : operations;
+}
+
 export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 
 /** A JSON file a step may not have written, or written partly (a store query that failed): its value, or undefined. */

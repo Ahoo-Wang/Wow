@@ -21,6 +21,7 @@ import {
   ms,
   layoutOf,
   num,
+  operationsOver,
   poolsText,
   propsText,
   readJson,
@@ -2433,20 +2434,30 @@ export function metrics(result) {
   };
   const bottleneck = Object.entries(consumers).sort((a, b) => b[1] - a[1])[0];
   // The servers' heap allocation per operation, when every server JVM's counter was read at start and stop.
-  const allocated = Object.values(resources.processes ?? {}).map(
-    process => process.allocatedBytes,
-  );
-  const operations = (results.ok ?? 0) + (results.failed ?? 0);
-  const allocatedBytesPerOp =
-    allocated.length > 0 && allocated.every(Number.isFinite) && operations > 0
-      ? allocated.reduce((a, b) => a + b, 0) / operations
-      : undefined;
-  // PostgreSQL's transactions committed and WAL bytes written over the measured phase, per operation.
-  const commits = resources.stores?.postgres?.delta?.xact_commit;
-  const walBytes = resources.stores?.postgres?.delta?.wal_bytes;
-  // The servers' collection time over the measured phase (jstat's GCT), as a share of it, and their largest RSS.
+  // Each delta is divided by the operations of its own span (operationsOver): a clean run's starts before the phase.
   const processes = Object.values(resources.processes ?? {});
-  const gcSeconds = processes.map(process => process.gc?.delta?.GCT);
+  const operations = (results.ok ?? 0) + (results.failed ?? 0);
+  const allocated = processes.map(
+    process =>
+      process.allocatedBytes / operationsOver(result, process, operations),
+  );
+  const allocatedBytesPerOp =
+    processes.every(process => Number.isFinite(process.allocatedBytes)) &&
+    allocated.length > 0 &&
+    operations > 0
+      ? allocated.reduce((a, b) => a + b, 0)
+      : undefined;
+  // PostgreSQL's transactions committed and WAL bytes written, per operation.
+  const postgres = resources.stores?.postgres;
+  const commits = postgres?.delta?.xact_commit;
+  const walBytes = postgres?.delta?.wal_bytes;
+  const storeOperations = operationsOver(result, postgres, operations);
+  // The servers' collection time (jstat's GCT) as a share of the seconds it was read over, and their largest RSS.
+  const gcShares = processes.map(
+    process =>
+      process.gc?.delta?.GCT /
+      (process.toSecond - process.fromSecond || resources.seconds),
+  );
   return {
     rate,
     throughput,
@@ -2508,21 +2519,20 @@ export function metrics(result) {
     allocatedBytesPerOp,
     commitsPerOp:
       Number.isFinite(commits) && operations > 0
-        ? commits / operations
+        ? commits / storeOperations
         : undefined,
     // Every operation the run sent, its warm-up's too: those that reached their completion point and those that failed.
     sentOk: results.sent?.ok,
     sentFailed: results.sent?.failed,
     walBytesPerOp:
       Number.isFinite(walBytes) && operations > 0
-        ? walBytes / operations
+        ? walBytes / storeOperations
         : undefined,
     gcShare:
       processes.length > 0 &&
-      gcSeconds.every(Number.isFinite) &&
+      gcShares.every(Number.isFinite) &&
       resources.seconds > 0
-        ? gcSeconds.reduce((a, b) => a + b, 0) /
-          (resources.seconds * processes.length)
+        ? gcShares.reduce((a, b) => a + b, 0) / processes.length
         : undefined,
     rssMaxMb:
       processes.length > 0
