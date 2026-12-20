@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
 import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
 import org.springframework.core.type.AnnotatedTypeMetadata
@@ -56,9 +57,11 @@ class AnalyticsInsightsConfiguration {
     fun insightsConsoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
         webClientBuilder: ObjectProvider<WebClient.Builder>,
+        environment: Environment,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
         (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        environment,
     )
 
     @Bean

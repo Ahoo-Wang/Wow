@@ -212,6 +212,7 @@ class ConsoleViewStoreRoutesTest {
             startConsoleRelay(
                 "wow.console.view-store.enabled" to true,
                 "wow.console.view-store.upstream-url" to "http://127.0.0.1:$upstreamPort/",
+                "cosec.pipeline.mode" to "gateway",
             ).use { server ->
                 val config = server.http.get(ConsoleViewStoreRoutes.CONFIG_PATH).assertOk()
                 config.json["viewStore"]["enabled"].asBoolean().assert().isTrue()
@@ -242,7 +243,6 @@ class ConsoleViewStoreRoutesTest {
                 val optionsRes = client.send(
                     HttpRequest.newBuilder(URI.create("${server.http.base}/view-store"))
                         .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
-                        .header("Wow-Custom-Hop", "strip-via-connection")
                         .build(),
                     HttpResponse.BodyHandlers.ofString(),
                 )
@@ -262,6 +262,65 @@ class ConsoleViewStoreRoutesTest {
                     badRes.statusCode().assert().describedAs(badPath).isEqualTo(BAD_REQUEST)
                     badRes.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")
                         .assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                }
+            }
+        }
+    }
+
+    /** The relay is a route of the console's public port: the internal port's headers are no client's to send. */
+    @Test
+    fun `relay should refuse a Wow header no client sends and reach no upstream`() {
+        val captured = AtomicReference<Captured>()
+        withUpstream(captured) { upstreamPort ->
+            startConsoleRelay(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:$upstreamPort/",
+            ).use { server ->
+                val client = HttpClient.newHttpClient()
+                mapOf(
+                    "Wow-Service" to (FORBIDDEN to "wow.auth.forbidden"),
+                    "wow-call" to (FORBIDDEN to "wow.auth.forbidden"),
+                    "Wow-Reveal" to (FORBIDDEN to "wow.auth.forbidden"),
+                    "Wow-Wiat" to (BAD_REQUEST to "wow.request.malformed"),
+                ).forEach { (header, answer) ->
+                    val request = HttpRequest.newBuilder(URI.create("${server.http.base}/view-store/view/v-2"))
+                        .GET().header(header, "x").build()
+                    val refused = client.send(request, HttpResponse.BodyHandlers.ofString())
+                    refused.statusCode().assert().describedAs(header).isEqualTo(answer.first)
+                    refused.body().assert().contains(answer.second)
+                    refused.body().lowercase().assert().contains(header.lowercase())
+                    captured.get().assert().describedAs(header).isNull()
+                }
+            }
+        }
+    }
+
+    /** A CoSec-Identity the server does not take its callers from is the client's own. */
+    @Test
+    fun `relay should leave out an identity header the server does not believe`() {
+        mapOf(
+            mapOf("cosec.pipeline.mode" to "enforce") to false,
+            mapOf("cosec.pipeline.mode" to null) to false,
+            mapOf("cosec.pipeline.mode" to "gateway", "cosec.enabled" to "false") to false,
+            mapOf("cosec.pipeline.caller" to "credential") to false,
+            mapOf("cosec.pipeline.caller" to "forwarded-identity") to true,
+            mapOf("cosec.pipeline.caller" to "FORWARDED_IDENTITY", "cosec.pipeline.mode" to "enforce") to true,
+            mapOf("cosec.pipeline.mode" to " Gateway ") to true,
+            mapOf("wow.cosec.mode" to "gateway") to true,
+        ).forEach { (cosec, forwarded) ->
+            val captured = AtomicReference<Captured>()
+            withUpstream(captured) { upstreamPort ->
+                startConsoleRelay(
+                    "wow.console.view-store.enabled" to true,
+                    "wow.console.view-store.upstream-url" to "http://127.0.0.1:$upstreamPort/",
+                    *cosec.toList().toTypedArray(),
+                ).use { server ->
+                    HttpClient.newHttpClient()
+                        .send(postQueryRequest(server.http.base), HttpResponse.BodyHandlers.ofString())
+                        .statusCode().assert().isEqualTo(OK)
+                    captured.get().headers.keys.assert().describedAs("$cosec")
+                        .contains("authorization", "wow-user")
+                    ("cosec-identity" in captured.get().headers).assert().describedAs("$cosec").isEqualTo(forwarded)
                 }
             }
         }

@@ -98,22 +98,7 @@ internal class PublicRequests(
 
     /** The problem of the Wow header [name] given in [lines] lines, or null when it is read. */
     private fun header(name: String, lines: Int): Problem? = when {
-        name.equals(WowHeaders.CALL, ignoreCase = true) -> statuses.problemOf(
-            FrameworkCodes.AUTH_FORBIDDEN,
-            "${WowHeaders.CALL} is taken on the internal port alone, never on the public one.",
-        )
-
-        name.equals(WowHeaders.REVEAL, ignoreCase = true) -> statuses.problemOf(
-            FrameworkCodes.AUTH_FORBIDDEN,
-            "${WowHeaders.REVEAL} is a service's read of its peer on the internal port: a read on the public port is " +
-                "a caller's, whose DISPLAY values are masked.",
-        )
-
-        name.equals(WowHeaders.SERVICE, ignoreCase = true) -> statuses.problemOf(
-            FrameworkCodes.AUTH_FORBIDDEN,
-            "${WowHeaders.SERVICE} names the service a request to the internal port comes from: the public port takes no " +
-                "service's request.",
-        )
+        name in InternalPortHeaders -> InternalPortHeaders.refusal(name, statuses)
 
         name.equals(WowHeaders.SPACE, ignoreCase = true) && !spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true) ->
             malformed("${WowHeaders.SPACE} is not read on this host: send $spaceHeader instead.")
@@ -155,9 +140,7 @@ internal class PublicRequests(
             name: String,
             known: Set<String>,
             spaceHeader: String,
-        ): Boolean = !name.equals(WowHeaders.CALL, ignoreCase = true) &&
-            !name.equals(WowHeaders.REVEAL, ignoreCase = true) &&
-            !name.equals(WowHeaders.SERVICE, ignoreCase = true) &&
+        ): Boolean = name !in InternalPortHeaders &&
             !(
                 name.equals(WowHeaders.SPACE, ignoreCase = true) &&
                     !spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true)
