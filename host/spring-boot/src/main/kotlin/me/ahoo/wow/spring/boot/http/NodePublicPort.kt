@@ -361,6 +361,7 @@ internal class NodePublicPort {
         callers: CallerResolver,
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
         if (authorizer?.decidesOperational != true) {
@@ -370,7 +371,8 @@ internal class NodePublicPort {
                     "(CommandAuthorizer.operational, or CoSec's with wow.cosec.authorizer.enabled)."
             }
         }
-        return parkedRoutes(node.parked, manifest, authorizer, callers, options, node.schedules::jobScopeOf)
+        val own = mappers.orderedStream().toList()
+        return parkedRoutes(node.parked, manifest, authorizer, callers, options, own, node.schedules::jobScopeOf)
     }
 
     /**
@@ -387,10 +389,11 @@ internal class NodePublicPort {
         callers: CallerResolver,
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val served = drops.ifAvailable ?: return RouterFunction { Mono.empty() }
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
-        return queryIndexRoutes(served, manifest, authorizer, callers, options)
+        return queryIndexRoutes(served, manifest, authorizer, callers, options, mappers.orderedStream().toList())
     }
 
     /**
@@ -406,9 +409,10 @@ internal class NodePublicPort {
         callers: CallerResolver,
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
-        return scheduleOpsRoutes(node.schedules, manifest, authorizer, callers, options)
+        return scheduleOpsRoutes(node.schedules, manifest, authorizer, callers, options, mappers.orderedStream().toList())
     }
 
     /**

@@ -14,6 +14,7 @@
 package me.ahoo.wow.http.ops
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
@@ -22,7 +23,9 @@ import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.RouteAction
@@ -76,12 +79,14 @@ fun subscriptionRoutes(
     authorizer: ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
+    mappers: List<ProblemMapper> = emptyList(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val problems = FailureProblems.of(manifest, statuses, mappers)
     val authenticator = Authenticator.public(callerResolver, statuses, options)
     return coRouter {
         GET(OpsPaths.SUBSCRIPTIONS) { request ->
-            statuses.answering {
+            problems.answering {
                 authorize(request, authenticator, authorizer, statuses)
                 val view = sampler.node.subscriptionsView(sampler.latest, sampler.maxParked)
                 ServerResponse.ok().contentType(

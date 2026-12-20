@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.http.ops
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -24,6 +22,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.LedgerCommand
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.wire.WireNames
@@ -35,10 +34,11 @@ import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.describe
-import me.ahoo.wow.http.problem.tooLargeProblem
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -46,7 +46,6 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.node.ParkedKey
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.ParkedView
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -119,9 +118,11 @@ fun parkedRoutes(
     authorizer: CommandAuthorizer? = null,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
+    mappers: List<ProblemMapper> = emptyList(),
     jobScopeOf: (context: String, job: String) -> JobScope?,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ParkedHandler(
         ops,
         Authenticator.public(callerResolver, statuses, options),
@@ -131,15 +132,15 @@ fun parkedRoutes(
     )
     val parked = OpsPaths.PARKED
     return coRouter {
-        POST("$parked/${OpsPaths.LIST}") { request -> statuses.answering { handler.list(request) } }
-        POST("$parked/${OpsPaths.ENTRY}") { request -> statuses.answering { handler.get(request) } }
-        POST("$parked/${OpsPaths.RETRY}") { request -> statuses.answering { handler.retry(request) } }
-        POST("$parked/${OpsPaths.SKIP}") { request -> statuses.answering { handler.skip(request) } }
+        POST("$parked/${OpsPaths.LIST}") { request -> problems.answering { handler.list(request) } }
+        POST("$parked/${OpsPaths.ENTRY}") { request -> problems.answering { handler.get(request) } }
+        POST("$parked/${OpsPaths.RETRY}") { request -> problems.answering { handler.retry(request) } }
+        POST("$parked/${OpsPaths.SKIP}") { request -> problems.answering { handler.skip(request) } }
         POST("$parked/${OpsPaths.MARK_RECOVERABLE}") { request ->
-            statuses.answering { handler.markRecoverable(request) }
+            problems.answering { handler.markRecoverable(request) }
         }
         POST("$parked/${OpsPaths.APPLY_RETRY_SPEC}") { request ->
-            statuses.answering { handler.applyRetrySpec(request) }
+            problems.answering { handler.applyRetrySpec(request) }
         }
     }.filter(PublicRequests.of(statuses, options))
 }
@@ -555,28 +556,3 @@ private fun decodeCursor(cursor: String): ParkedKey? {
 
 private const val SEPARATOR = "\u0000"
 private const val CURSOR_PARTS = 6
-
-/**
- * [block]'s response, or the problem it was answered with, as on Wow's other routes: a store that is
- * unavailable is `wow.storage.unavailable` with `Retry-After`, a body larger than the codecs take 413, anything else a
- * 500 problem that says nothing of its cause, which is logged.
- */
-@Suppress("TooGenericExceptionCaught") // Whatever else a route throws is answered as a problem, not a bare 500.
-internal suspend inline fun ErrorStatuses.answering(block: () -> ServerResponse): ServerResponse = try {
-    block()
-} catch (problem: ProblemException) {
-    problem.problem.respond()
-} catch (unavailable: StorageUnavailableException) {
-    logger.warn(unavailable) { "An operator's request failed: a store is unavailable." }
-    problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE).respond()
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (failure: Exception) {
-    if (tooLargeProblem(failure) == null) {
-        logger.error(failure) { "An operator's request failed with an unexpected error." }
-    }
-    Problem.ofFailure(failure).respond()
-}
-
-private const val STORAGE_UNAVAILABLE = "The storage is unavailable."
-private val logger = KotlinLogging.logger {}

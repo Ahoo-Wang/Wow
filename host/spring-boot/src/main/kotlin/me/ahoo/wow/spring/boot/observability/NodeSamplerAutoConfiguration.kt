@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.observability
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.ops.subscriptionRoutes
@@ -68,11 +69,13 @@ class NodeSamplerAutoConfiguration {
         callers: CallerResolver,
         options: WowHttpOptions,
         routeAuthorizers: ObjectProvider<ServiceRouteAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> = subscriptionRoutes(
         sampler,
         manifest,
         ServiceRouteAuthorizer.allOf(routeAuthorizers.orderedStream().toList()),
         callers,
         options,
+        mappers.orderedStream().toList(),
     )
 }

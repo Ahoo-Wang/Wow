@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
@@ -33,8 +34,10 @@ import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
@@ -91,8 +94,10 @@ fun scheduleOpsRoutes(
     authorizer: CommandAuthorizer? = null,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
+    mappers: List<ProblemMapper> = emptyList(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ScheduleOpsHandler(
         ops,
         Authenticator.public(callerResolver, statuses, options),
@@ -101,10 +106,10 @@ fun scheduleOpsRoutes(
     )
     return coRouter {
         POST("${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}") { request ->
-            statuses.answering { handler.runJob(request) }
+            problems.answering { handler.runJob(request) }
         }
         POST("${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}") { request ->
-            statuses.answering { handler.fireTimer(request) }
+            problems.answering { handler.fireTimer(request) }
         }
     }.filter(PublicRequests.of(statuses, options))
 }
