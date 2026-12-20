@@ -373,7 +373,7 @@ export async function lookupFromDataField(
     const read = await withheldSafeError(
       () => candidateSource.search(query, { signal }),
       target.board
-        ? { boardOf: engine, board: target.board }
+        ? { boardOf: engine, board: target.board, panel: runtime }
         : { view: runtime },
       signal,
     );

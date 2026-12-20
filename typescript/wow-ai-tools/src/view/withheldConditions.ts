@@ -447,6 +447,15 @@ function boardHoldsWithheld(
   );
 }
 
+/** Whether a view's own conditions or scope hold a value it withholds. */
+function viewHoldsWithheld(view: ViewRuntime<DataViewConfig>): boolean {
+  const withholds = withheldPaths(view.definition);
+  return (
+    heldConditions(view.getSnapshot().applied, withholds).length > 0 ||
+    leavesIn(view.scopeFilter, withholds).length > 0
+  );
+}
+
 /**
  * Executes an async source read and sanitizes thrown errors whenever the
  * active view or dashboard may have sent a withheld value in the query, so a
@@ -458,7 +467,12 @@ export async function withheldSafeError<T>(
   read: () => Promise<T>,
   target:
     | { readonly view: ViewRuntime<DataViewConfig> }
-    | { readonly boardOf: ViewEngine; readonly board?: DashboardRuntime },
+    | {
+        readonly boardOf: ViewEngine;
+        readonly board?: DashboardRuntime;
+        /** The panel read, whose own view may hold a withheld condition. */
+        readonly panel?: ViewRuntime<DataViewConfig> | null;
+      },
   signal?: AbortSignal,
 ): Promise<
   { readonly ok: true; readonly value: T } | { readonly error: ToolJsonObject }
@@ -470,16 +484,10 @@ export async function withheldSafeError<T>(
     const holdsWithheld =
       'boardOf' in target
         ? target.board
-          ? boardHoldsWithheld(target.board, target.boardOf)
+          ? boardHoldsWithheld(target.board, target.boardOf) ||
+            (target.panel != null && viewHoldsWithheld(target.panel))
           : withholdsAnywhere(target.boardOf)
-        : (() => {
-            const withholds = withheldPaths(target.view.definition);
-            return (
-              heldConditions(target.view.getSnapshot().applied, withholds)
-                .length > 0 ||
-              leavesIn(target.view.scopeFilter, withholds).length > 0
-            );
-          })();
+        : viewHoldsWithheld(target.view);
     if (!holdsWithheld) throw error;
     return {
       error: toolError('failed', 'The source refused or failed the read.', {

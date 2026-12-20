@@ -340,6 +340,7 @@ export async function buildCsvExport(
               ...(entry.binding.kind === 'dashboard'
                 ? { board: entry.binding.runtime }
                 : {}),
+              panel: recordRuntime,
             },
         signal,
       );

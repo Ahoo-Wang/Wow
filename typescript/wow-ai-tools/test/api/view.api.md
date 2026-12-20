@@ -974,6 +974,7 @@ export function withheldSafeError<T>(read: () => Promise<T>, target: {
 } | {
     readonly boardOf: ViewEngine;
     readonly board?: DashboardRuntime;
+    readonly panel?: ViewRuntime<DataViewConfig> | null;
 }, signal?: AbortSignal): Promise<{
     readonly ok: true;
     readonly value: T;
