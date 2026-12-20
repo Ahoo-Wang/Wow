@@ -26,6 +26,7 @@ import {
   analysisScope,
   drillGroups,
   focusOn,
+  groupFieldsOf,
   groupFor,
   momentMetrics,
   splitBy,
@@ -50,6 +51,15 @@ import {
 } from './carriedScope.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from '../core/budget.js';
+import {
+  admitsUnshown,
+  safeViewTitle,
+  shownAcross,
+  titledByTool,
+  whyNotCarried,
+  withheldPaths,
+} from './withheldConditions.js';
+import { maskedGroupRefusal } from './withheldToken.js';
 import {
   formatBoundedList,
   isRecordObject,
@@ -105,9 +115,16 @@ function handleCrossDatasetDrill(
     );
   }
   const snap = analysisRuntime.getSnapshot();
+  const isShown = shownAcross(analysisRuntime.definition, targetDef);
   const mapped = crossDatasetDrillConditions(
     snap.applied,
-    analysisRuntime.definition.fields,
+    analysisRuntime.definition.fields.filter(
+      field =>
+        !isShown(field.name) ||
+        snap.applied.groups.every(
+          group => group.field !== field.name || row[group.alias] == null,
+        ),
+    ),
     targetDef.fields,
     analysisRuntime.kinds,
     row,
@@ -210,8 +227,13 @@ export function carryFilterAndScope(
       readonly warnings: readonly string[];
     }
   | { readonly error: ToolJsonObject } {
-  const sourceFields = runtime.definition.fields;
-  const admits = admittedOn(target.fields, runtime.kinds);
+  const source = runtime.definition;
+  const sourceFields = source.fields;
+  const admits = admitsUnshown(
+    admittedOn(target.fields, runtime.kinds),
+    source,
+    target,
+  );
   const scope = mapFilterAcross(
     runtime.scopeFilter,
     sourceFields,
@@ -222,9 +244,7 @@ export function carryFilterAndScope(
     return {
       error: scopeNotCarried(
         target.id,
-        scope.unmapped.map(
-          field => `${field} has no field there that admits it`,
-        ),
+        whyNotCarried(scope.unmapped, runtime.scopeFilter, source, target),
       ),
     };
   }
@@ -325,7 +345,8 @@ async function handleSplitByAction(params: {
       },
     );
   }
-  const title = `${resolveText(snap.title, resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  const title = `${resolveText(safeViewTitle(analysisRuntime, entry.binding.engine), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  titledByTool(entry.binding.engine, title);
   await entry.binding.explore.follow(patched, title, conditions);
   return toToolJsonObject({
     ok: true,
@@ -370,6 +391,19 @@ export async function handleAnalysisDrillAction(
     },
   };
 
+  const throughRow = isRecordObject(args.throughRow)
+    ? (args.throughRow as RecordData)
+    : null;
+  const withholds = withheldPaths(def);
+  const masked = maskedGroupRefusal(
+    config.groups
+      .filter(group => groupFieldsOf(group).some(withholds))
+      .map(group => group.alias),
+    row,
+    throughRow,
+  );
+  if (masked) return masked;
+
   if (action === 'cross_dataset_drill') {
     return handleCrossDatasetDrill(
       entry,
@@ -383,9 +417,6 @@ export async function handleAnalysisDrillAction(
     );
   }
 
-  const throughRow = isRecordObject(args.throughRow)
-    ? (args.throughRow as RecordData)
-    : null;
   const drilled = throughRow
     ? drillSpan(
         config,
@@ -471,7 +502,8 @@ export async function handleAnalysisDrillAction(
         },
       );
     }
-    const title = `${resolveText(snap.title, resolver)} (Focused)`;
+    const title = `${resolveText(safeViewTitle(analysisRuntime, entry.binding.engine), resolver)} (Focused)`;
+    titledByTool(entry.binding.engine, title);
     await entry.binding.explore.follow(patched, title, conditions);
     return toToolJsonObject({
       ok: true,

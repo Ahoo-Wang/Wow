@@ -232,6 +232,23 @@ export {
   isSensitiveFieldName,
   redactSensitiveValues,
 } from './redact.js';
+export {
+  type ProjectViewOptions,
+  type ProjectedAnalysisElement,
+  type ProjectedAnalysisView,
+  type ProjectedDashboardFilter,
+  type ProjectedDashboardView,
+  type ProjectedRecordView,
+  type ProjectedViewSnapshot,
+  type WithheldToken,
+  isWithheldToken,
+  projectAnalysisView,
+  projectDashboardView,
+  projectForAssistant,
+  projectRecordView,
+  withheldSafeError,
+} from './projectedView.js';
+export type { Withholds, WithholdsPath } from './withheldConditions.js';
 export { computeStableFingerprint } from '../core/snapshots.js';
 
 export type {

@@ -22,6 +22,7 @@ import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { maskExpression, withheldPaths } from './withheldConditions.js';
 import {
   formatBoundedList,
   resolveText,
@@ -137,7 +138,7 @@ export function describeDataDefinition(
           elements: def.analysis.elements ?? [],
         }
       : null,
-    metrics: def.metrics ?? [],
+    metrics: maskExpression(def.metrics ?? [], withheldPaths(def)),
     access: def.access ?? null,
     fields: def.fields.map(field =>
       describeField(field, def, engine, words, hostWords),

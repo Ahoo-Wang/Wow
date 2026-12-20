@@ -35,6 +35,16 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import {
+  hidesFilter,
+  lostWireRefusal,
+  maskBoardFilterValues,
+  maskCrossFilterOutcome,
+  maskedPressRefusal,
+  openedPanelRefusal,
+  withheldOnBoard,
+} from './withheldBoard.js';
+import { holdsShownMask, maskedDefaultRefusal } from './withheldToken.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -112,7 +122,7 @@ function panelIdError(
 }
 
 function handleSetFilter(
-  runtime: DashboardSurfaceBinding['runtime'],
+  { runtime, engine }: DashboardSurfaceBinding,
   args: Readonly<Record<string, unknown>>,
 ): ReturnType<typeof toToolJsonObject> {
   const name = typeof args.filterName === 'string' ? args.filterName : '';
@@ -135,6 +145,15 @@ function handleSetFilter(
   const value = (
     args.filterValue === undefined ? null : args.filterValue
   ) as FilterValue | null;
+  if (holdsShownMask(value) && hidesFilter(name, runtime, engine)) {
+    return toolError(
+      'invalid_arguments',
+      `Dashboard filter "${name}" was given the mask its value is shown as, not a value.`,
+      {
+        hint: 'Leave the filter as it is, pass the value the user gives, or filterValue: null to clear it.',
+      },
+    );
+  }
   const issues = runtime.setFilterValue(name, value);
   if (issues.length > 0) {
     const held = issues.some(found => found.code === 'dashboard.filter.held');
@@ -170,7 +189,12 @@ function handleSetFilter(
     ok: true,
     action: 'set_filter',
     filterName: name,
-    value: runtime.getSnapshot().filters.values[name] ?? null,
+    value: maskBoardFilterValues(runtime, engine)[name] ?? null,
+    ...(value !== null && hidesFilter(name, runtime, engine)
+      ? {
+          note: `Dashboard filter "${name}" is set as given; its value is not shown back.`,
+        }
+      : {}),
   });
 }
 
@@ -254,13 +278,13 @@ async function handleReadAction(
       activeTabId: runtime.getSnapshot().tab,
     });
   }
-  if (action === 'set_filter') return handleSetFilter(runtime, args);
+  if (action === 'set_filter') return handleSetFilter(binding, args);
   if (action === 'clear_filters') {
     runtime.clearFilters();
     return toToolJsonObject({
       ok: true,
       action,
-      filters: runtime.getSnapshot().filters.values,
+      filters: maskBoardFilterValues(runtime, binding.engine),
     });
   }
   if (action === 'set_time_grouping') {
@@ -278,11 +302,24 @@ async function handleReadAction(
         },
       );
     }
+    const click = runtime
+      .getSnapshot()
+      .panels.find(entry => entry.id === panelId)?.click;
+    const masked = maskedPressRefusal(
+      runtime,
+      panelId,
+      click?.kind === 'filter' ? click.filter : undefined,
+      row,
+    );
+    if (masked) return masked;
     return toToolJsonObject({
       ok: true,
       action,
       panelId,
-      outcome: runtime.crossFilter(panelId, row),
+      outcome: maskCrossFilterOutcome(
+        runtime.crossFilter(panelId, row),
+        withheldOnBoard(runtime, binding.engine),
+      ),
     });
   }
   if (action === 'brush_span') {
@@ -302,12 +339,23 @@ async function handleReadAction(
         },
       );
     }
+    const masked = maskedPressRefusal(
+      runtime,
+      panelId,
+      filterName,
+      row,
+      throughRow,
+    );
+    if (masked) return masked;
     return toToolJsonObject({
       ok: true,
       action,
       panelId,
       filterName,
-      outcome: runtime.pressSpan(panelId, filterName, row, throughRow),
+      outcome: maskCrossFilterOutcome(
+        runtime.pressSpan(panelId, filterName, row, throughRow),
+        withheldOnBoard(runtime, binding.engine),
+      ),
     });
   }
   if (action === 'refresh') {
@@ -357,6 +405,8 @@ async function handleReadAction(
       ? leaveRefusal(deps.registry, 'Opening the panel in a workbench')
       : undefined;
     if (left) return left;
+    const shown = openedPanelRefusal(binding, panelId);
+    if (shown) return shown;
     if (await binding.openPanelInWorkbench(panelId)) {
       return toToolJsonObject({ ok: true, action, panelId });
     }
@@ -419,6 +469,12 @@ export function createDashboardControlTool(
         if (action === 'revert' && isSurfaceDirty(resolved.entry)) {
           return discardRefusal('Reverting the dashboard', binding.targetId);
         }
+        const masked = maskedDefaultRefusal(args, name =>
+          hidesFilter(name, binding.runtime, binding.engine),
+        );
+        if (masked) return masked;
+        const lost = lostWireRefusal(binding, action, args);
+        if (lost) return lost;
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,
           deps.registry.getHostContext().textWords,

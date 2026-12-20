@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { ToolJsonObject } from '../core/contract.js';
 import { FilterOperators } from './wire.js';
 import type {
   FieldDefinition,
@@ -28,7 +29,7 @@ import {
   normalizeQueryCondition,
 } from './normalizeFilter.js';
 import { NESTS } from './filterInputShape.js';
-import { isRecordObject } from './text.js';
+import { isRecordObject, toolError } from './text.js';
 
 const GROUP_OPS = new Set<string>([
   FilterOperators.AND,
@@ -65,6 +66,13 @@ export function unknownGroupOp(
   return typeof input.field === 'string'
     ? 'A condition cannot carry the group operator "nor": put it in a group, { op: "nor", children: [ ... ] }.'
     : `Filter group operator "${String(input.op ?? input.logic)}" is not one of and, or, nor.`;
+}
+
+/** Formats a refused filter input as a tool error payload. */
+export function filterRefusal(refused: string): ToolJsonObject {
+  return toolError('invalid_arguments', refused, {
+    hint: 'Use op "and", "or" or "nor" for a filter group.',
+  });
 }
 
 /** Why a filter input could not be read. */

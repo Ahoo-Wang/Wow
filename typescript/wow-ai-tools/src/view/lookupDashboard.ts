@@ -30,6 +30,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { withheldSafeError } from './withheldConditions.js';
 
 const MAX_FORM_RESOLVE_LIMIT = 50;
 
@@ -262,7 +263,13 @@ export async function lookupFromDashboardFilter(
   if (mode === 'value_candidates') {
     const candidates = runtime.valueCandidates(filterName);
     if (candidates) {
-      const found = await candidates.search(query, { signal });
+      const read = await withheldSafeError(
+        () => candidates.search(query, { signal }),
+        { boardOf: engine },
+        signal,
+      );
+      if ('error' in read) return read.error;
+      const found = read.value;
       return toToolJsonObject({
         ok: true,
         source: 'dashboard_filter',
@@ -349,7 +356,13 @@ export async function lookupFromDashboardFilter(
   }
   const candidates = runtime.valueCandidates(filterName);
   if (candidates) {
-    const found = await candidates.search(query, { signal });
+    const read = await withheldSafeError(
+      () => candidates.search(query, { signal }),
+      { boardOf: engine },
+      signal,
+    );
+    if ('error' in read) return read.error;
+    const found = read.value;
     return toToolJsonObject({
       ok: true,
       source: 'dashboard_filter',

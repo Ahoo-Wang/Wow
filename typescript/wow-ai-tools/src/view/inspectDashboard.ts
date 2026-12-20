@@ -25,11 +25,9 @@ import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
-import { describeFilter } from '@ahoo-wang/wow-view-engine/spi';
-import {
-  resolveDashboardFilterLookupModes,
-  withheldFilterReason,
-} from './lookupModes.js';
+import { resolveDashboardFilterLookupModes } from './lookupModes.js';
+import { projectDashboardView } from './projectedView.js';
+import { maskMetricLabel, safeViewTitle } from './withheldConditions.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
@@ -147,7 +145,7 @@ function summarizeLoadedPanel(
         kind: 'analysis',
         chartType: 'funnel',
         stages: chart.stages.slice(0, MAX_PANEL_SLICES).map(stage => ({
-          label: stage.label,
+          label: maskMetricLabel(stage.label),
           value: stageValue(stage),
           conversion: stage.conversion ?? null,
         })),
@@ -340,18 +338,20 @@ export function buildDashboardInspect({
       }
     : null;
 
+  const projected = projectDashboardView(runtime, binding.engine);
+  const projectedByName = new Map(
+    projected.filters.map(entry => [entry.name, entry]),
+  );
   const runtimeFieldsByName = new Map(
     runtime.fields.map(field => [field.name, field]),
   );
   const filters = draft.fields.map(field => {
     const type = filterTypeOf(field.kind) ?? 'text';
-    const value = snap.filters.values[field.name] ?? null;
     const fromPanel = snap.filters.from?.[field.name] ?? null;
     const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
-    // A withheld filter lists none of its wired fields' values, the options
-    // they declare included. The value in force is shown, as a view's is.
-    const withheld =
-      withheldFilterReason(runtimeField, runtime, binding.engine) !== null;
+    const filterProj = projectedByName.get(field.name);
+    const withheld = filterProj?.withheldReason ?? null;
+    const hidden = filterProj?.hiddenReason ?? null;
     const options = withheld
       ? undefined
       : (field.options ?? runtime.wiredOptions(field.name) ?? undefined);
@@ -364,7 +364,8 @@ export function buildDashboardInspect({
       name: field.name,
       label: field.label,
       type,
-      value: toToolJson(value),
+      value: filterProj?.value ?? null,
+      ...(hidden === null ? {} : { withheld: hidden }),
       required: field.required === true,
       multiple: field.multiple === true,
       lockedByHost: runtime.holdsFilter?.(field.name) === true,
@@ -378,11 +379,7 @@ export function buildDashboardInspect({
     });
   });
 
-  const fixedScopeSummary = describeFilter(
-    runtime.fields,
-    draft.fixed,
-    runtime.kinds,
-  ).map(item => item.text);
+  const fixedScopeSummary = [...projected.fixedScopeSummary];
 
   const includeData = include.has('data');
   const panels = include.has('panels')
@@ -437,7 +434,11 @@ export function buildDashboardInspect({
         return toToolJsonObject({
           id: panel.id,
           kind: 'view',
-          title: panel.title ?? childSnap?.title ?? panel.id,
+          title:
+            panel.title ??
+            (panelState.runtime
+              ? safeViewTitle(panelState.runtime, binding.engine)
+              : panel.id),
           tabId: panelState.tab,
           layout: {
             x: panel.layout.x,

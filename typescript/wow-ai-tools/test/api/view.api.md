@@ -7,7 +7,9 @@
 import { AnalysisViewConfig } from '@ahoo-wang/wow-view-engine';
 import { AnalysisViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { DashboardRuntime } from '@ahoo-wang/wow-view-engine';
+import { DataViewConfig } from '@ahoo-wang/wow-view-engine';
 import { Fetcher } from '@ahoo-wang/fetcher';
+import { FieldDefinition } from '@ahoo-wang/wow-view-engine';
 import { FilterNode } from '@ahoo-wang/wow-view-engine';
 import { Manifest } from '@ahoo-wang/wow-client';
 import { RecordActions } from '@ahoo-wang/wow-view-engine';
@@ -22,6 +24,7 @@ import { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { ViewInstanceSummary } from '@ahoo-wang/wow-view-engine';
 import { ViewNavigation } from '@ahoo-wang/wow-view-engine';
 import { ViewRouter } from '@ahoo-wang/wow-view-engine';
+import { ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { ViewScope } from '@ahoo-wang/wow-view-engine';
 import { WaitPlan } from '@ahoo-wang/wow-client';
 
@@ -499,6 +502,106 @@ export interface HostDatasetSummary {
 export function isSensitiveFieldName(name: string): boolean;
 
 // @public
+export function isWithheldToken(value: unknown): value is WithheldToken;
+
+// @public
+export function projectAnalysisView(runtime: AnalysisViewRuntime, options?: ProjectViewOptions): ProjectedAnalysisView;
+
+// @public
+export function projectDashboardView(runtime: DashboardRuntime, engine: ViewEngine): ProjectedDashboardView;
+
+// @public
+export interface ProjectedAnalysisElement {
+    // (undocumented)
+    readonly filterSummary: readonly string[];
+    // (undocumented)
+    readonly path: string;
+}
+
+// @public
+export interface ProjectedAnalysisView {
+    // (undocumented)
+    readonly appliedFilterSummary: readonly string[];
+    // (undocumented)
+    readonly elements: readonly ProjectedAnalysisElement[];
+    // (undocumented)
+    readonly having: ToolJsonValue;
+    // (undocumented)
+    readonly kind: 'analysis';
+    // (undocumented)
+    readonly lockedScopeFilterSummary: readonly string[];
+    // (undocumented)
+    readonly maskLabel: (label: string) => string;
+    // (undocumented)
+    readonly metrics: readonly ToolJsonObject[];
+    // (undocumented)
+    readonly title: string;
+    // (undocumented)
+    readonly withholds: Withholds;
+    // (undocumented)
+    readonly withholdsPath: WithholdsPath;
+}
+
+// @public
+export interface ProjectedDashboardFilter {
+    // (undocumented)
+    readonly hiddenReason: string | null;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly value: ToolJsonValue;
+    // (undocumented)
+    readonly withheldReason: string | null;
+}
+
+// @public
+export interface ProjectedDashboardView {
+    // (undocumented)
+    readonly filters: readonly ProjectedDashboardFilter[];
+    // (undocumented)
+    readonly filterValues: Readonly<Record<string, ToolJsonValue>>;
+    // (undocumented)
+    readonly fixedScopeSummary: readonly string[];
+    // (undocumented)
+    readonly kind: 'dashboard';
+    // (undocumented)
+    readonly title: string;
+    // (undocumented)
+    readonly withholds: Withholds;
+}
+
+// @public
+export interface ProjectedRecordView {
+    // (undocumented)
+    readonly appliedFilterSummary: readonly string[];
+    // (undocumented)
+    readonly kind: 'record';
+    // (undocumented)
+    readonly lockedScopeFilterSummary: readonly string[];
+    // (undocumented)
+    readonly search: string | null;
+    // (undocumented)
+    readonly title: string;
+    // (undocumented)
+    readonly withholds: Withholds;
+}
+
+// @public
+export type ProjectedViewSnapshot = ProjectedRecordView | ProjectedAnalysisView | ProjectedDashboardView;
+
+// @public
+export function projectForAssistant(binding: SurfaceToolBinding, options?: Omit<ProjectViewOptions, 'engine'>): ProjectedViewSnapshot;
+
+// @public
+export function projectRecordView(runtime: RecordViewRuntime, options?: ProjectViewOptions): ProjectedRecordView;
+
+// @public
+export interface ProjectViewOptions {
+    readonly engine?: ViewEngine;
+    readonly withheldScope?: ReadonlySet<string>;
+}
+
+// @public
 export interface RecordDetailBridge {
     close(): void;
     open(rowKey: RecordKey): Promise<{
@@ -864,6 +967,30 @@ export interface ViewToolRegistry {
     updateForm(handle: FormToolHandle): void;
     updateSurface(binding: SurfaceToolBinding): void;
 }
+
+// @public
+export function withheldSafeError<T>(read: () => Promise<T>, target: {
+    readonly view: ViewRuntime<DataViewConfig>;
+} | {
+    readonly boardOf: ViewEngine;
+}, signal?: AbortSignal): Promise<{
+    readonly ok: true;
+    readonly value: T;
+} | {
+    readonly error: ToolJsonObject;
+}>;
+
+// @public
+export interface WithheldToken {
+    // (undocumented)
+    readonly withheld: true;
+}
+
+// @public
+export type Withholds = (field: FieldDefinition) => boolean;
+
+// @public
+export type WithholdsPath = (path: string) => boolean;
 
 // @public
 export interface WorkbenchActionDescriptor {

@@ -36,10 +36,16 @@ import {
   patchRecordColumns,
   patchRecordSummaries,
 } from './normalizeConfig.js';
+import { topValidationHint } from './normalizeDateValue.js';
+import { filterRefusal } from './filterShape.js';
+import { withheldPaths } from './withheldConditions.js';
 import {
-  topValidationHint,
-  validationIssueHint,
-} from './normalizeDateValue.js';
+  holdsShownMask,
+  issuesShown,
+  MASKED_SEARCH,
+  shownMaskRefusal,
+  withheldChanges,
+} from './withheldToken.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -340,6 +346,10 @@ export async function handleRecordQuery(
   const def = runtime.definition;
   const validFields = new Set(def.fields.map(field => field.name));
   const recordArg = isRecordObject(args.record) ? args.record : null;
+  const withholds = withheldPaths(def);
+  const searched = { field: searchFieldOf(def.fields)?.name };
+  const mask = shownMaskRefusal(withholds, args.filter);
+  if (mask) return mask;
 
   let nextConfig: RecordViewConfig = { ...snap.draft };
   let configChanged = false;
@@ -355,11 +365,7 @@ export async function handleRecordQuery(
       def.fields,
       runtime.kinds,
     );
-    if (next.refused) {
-      return toolError('invalid_arguments', next.refused, {
-        hint: 'Use op "and", "or" or "nor" for a filter group.',
-      });
-    }
+    if (next.refused) return filterRefusal(next.refused);
     filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
@@ -389,6 +395,9 @@ export async function handleRecordQuery(
       );
     }
     const text = typeof args.search === 'string' ? args.search : '';
+    if (withholds(searchField.name) && holdsShownMask(text)) {
+      return MASKED_SEARCH;
+    }
     nextConfig = {
       ...nextConfig,
       filter: withRootSearch(nextConfig.filter, searchField.name, text),
@@ -433,16 +442,7 @@ export async function handleRecordQuery(
     );
     const errors = issues.filter(found => found.severity === 'error');
     if (errors.length > 0) {
-      const issuePayloads = errors.map(found => {
-        const hint = validationIssueHint(found.code, found.params);
-        return {
-          severity: found.severity,
-          code: found.code,
-          path: found.path.join('.'),
-          params: found.params,
-          ...(hint ? { hint } : {}),
-        };
-      });
+      const issuePayloads = issuesShown(errors, nextConfig, withholds);
       const topHint = topValidationHint(
         errors,
         issuePayloads,
@@ -539,6 +539,9 @@ export async function handleRecordQuery(
     rowCount,
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
-    ...(filterWarnings.length > 0 ? { warnings: filterWarnings } : {}),
+    ...withheldChanges(snap.draft, finalState.draft, withholds, {
+      said: filterWarnings,
+      given: [args.filter, args.search !== undefined && searched],
+    }),
   });
 }

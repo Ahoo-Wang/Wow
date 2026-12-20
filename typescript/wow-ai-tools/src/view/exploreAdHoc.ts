@@ -48,6 +48,13 @@ import {
 } from './carriedScope.js';
 import { isSensitiveKanban } from './inspectRecord.js';
 import { qualifiedFields } from './redact.js';
+import {
+  admitsUnshown,
+  titledByTool,
+  whyNotCarried,
+  withheldPaths,
+} from './withheldConditions.js';
+import { shownMaskRefusal } from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -101,6 +108,8 @@ export async function handleOpenAdHoc(
     filterShapeRefusal(rawConfig.filter) ??
     entryFiltersShapeRefusal(rawConfig.elements, rawConfig.metrics);
   if (shape) return toolError('invalid_arguments', shape);
+  const mask = shownMaskRefusal(withheldPaths(def), rawConfig);
+  if (mask) return mask;
   const config = normalizeAdHocConfig(
     def,
     engine.limits,
@@ -163,6 +172,7 @@ export async function handleOpenAdHoc(
     });
 
   if (adHoc.showInWorkbench !== false) {
+    titledByTool(engine, title);
     if (
       entry !== null &&
       activeDefId === defId &&
@@ -257,7 +267,7 @@ function scopeCarriedOnto(
   const { binding } = entry;
   let scope: FilterTree | null;
   if (binding.kind === 'dashboard') {
-    const held = boardScopeOnto(binding.runtime, def);
+    const held = boardScopeOnto(binding.runtime, def, engine);
     if ('error' in held) return held;
     scope = held.scope;
   } else {
@@ -269,14 +279,21 @@ function scopeCarriedOnto(
             source.scopeFilter,
             source.definition.fields,
             def.fields,
-            admittedOn(def.fields, engine.kinds),
+            admitsUnshown(
+              admittedOn(def.fields, engine.kinds),
+              source.definition,
+              def,
+            ),
           );
     if (carried.unmapped.length > 0) {
       return {
         error: scopeNotCarried(
           def.id,
-          carried.unmapped.map(
-            field => `${field} has no field there that admits it`,
+          whyNotCarried(
+            carried.unmapped,
+            source.scopeFilter,
+            source.definition,
+            def,
           ),
         ),
       };

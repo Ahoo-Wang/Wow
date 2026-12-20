@@ -89,6 +89,15 @@ The list is generated from the packages' sources, with the entry each is importe
 | `WowVisualSuggestion` | interface | `@ahoo-wang/wow-ai-tools/client` |
 | `composeWowTools` | function | `@ahoo-wang/wow-ai-tools/view` |
 | `ComposeWowToolsOptions` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `isWithheldToken` | function | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedAnalysisElement` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedAnalysisView` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedDashboardFilter` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedDashboardView` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedRecordView` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `ProjectedViewSnapshot` | type | `@ahoo-wang/wow-ai-tools/view` |
+| `projectForAssistant` | function | `@ahoo-wang/wow-ai-tools/view` |
+| `WithheldToken` | interface | `@ahoo-wang/wow-ai-tools/view` |
 
 <!-- experimental:end -->
 

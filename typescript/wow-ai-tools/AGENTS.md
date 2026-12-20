@@ -7,7 +7,7 @@ Protocol-neutral AI tools extracted from `@ahoo-wang/wow-client` and `@ahoo-wang
 - `.` (`src/index.ts`): Zero external runtime imports (`src/core/`). Owns `WowTool` contract, approval runner, result/error formatting, byte-budget helpers, `ConfirmationSnapshotStore`, fingerprinting, and sensitive-key redaction.
 - `./client` (`src/client.ts`): Headless protocol tools over `@ahoo-wang/wow-client`. Must never import `react`, `@ahoo-wang/wow-view-engine`, or `mdast-util-from-markdown`.
 - `./registry` (`src/registry.ts`): Lightweight `ViewToolRegistry`, `ToolRegistryProvider` (bridges `ToolRegistryContext` into `@ahoo-wang/wow-view-engine/react`'s `ViewSurfaceHostContext`), `ToolSurfaceScope`, and surface/form/detail bridge hooks. Must never import `./view`, `./client`, or `mdast-util-from-markdown`.
-- `./view` (`src/view.ts`): Headless view-engine tools (`createViewEngineTools`) and `composeWowTools`. Must never import `react` or `@ahoo-wang/wow-view-engine/ui`.
+- `./view` (`src/view.ts`): Headless view-engine tools (`createViewEngineTools`), `composeWowTools`, and the canonical assistant projection boundary (`projectForAssistant`, `ProjectedViewSnapshot`, `WithheldToken`, `withheldSafeError`). Must never import `react` or `@ahoo-wang/wow-view-engine/ui`.
 
 ## Verification
 

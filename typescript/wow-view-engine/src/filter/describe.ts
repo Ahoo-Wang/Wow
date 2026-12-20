@@ -252,6 +252,24 @@ export function isGroupItem(item: FilterSummaryItem): boolean {
 }
 
 /**
+ * Options for {@link describeFilter}.
+ *
+ * When `maskLeaf` returns `true` for a leaf, its value is replaced by
+ * `redactedText` (`'[REDACTED]'` by default) in the emitted summary item,
+ * including inside nested predicate trees such as `ELEM_MATCH`.
+ */
+export interface DescribeFilterOptions {
+  /** Returns `true` when `leaf`'s value on `field` must be redacted. */
+  readonly maskLeaf?: (field: FieldDefinition, leaf: FilterLeaf) => boolean;
+  /** Replacement text for masked leaf values; defaults to `'[REDACTED]'`. */
+  readonly redactedText?: string;
+}
+
+const DEFAULT_REDACTED_TEXT = '[REDACTED]';
+
+let activeDescribeOptions: DescribeFilterOptions | undefined;
+
+/**
  * The conditions in force, one item per child of the root, so the summary
  * keeps the tree's logic: a group under the root is one item that reads out
  * its own conditions joined by its own operator, with a group inside it in
@@ -264,24 +282,33 @@ export function describeFilter(
   fields: readonly FieldDefinition[],
   tree: FilterTree,
   kinds: FieldKindRegistry,
+  options?: DescribeFilterOptions,
 ): FilterSummaryItem[] {
-  const byName = new Map(fields.map(field => [field.name, field]));
-  // Each leaf as its kind reads it, as it was admitted and compiled.
-  const items = describeGroup(
-    readFilter(fields, tree, kinds),
-    [],
-    byName,
-    kinds,
-  );
-  // Items side by side read as "all of", and one item alone reads the same
-  // under `or`; `nor` negates even a lone condition, so it always says so.
-  if (
-    tree.op === FilterOperators.AND ||
-    (tree.op === FilterOperators.OR && items.length < 2)
-  )
-    return items;
-  if (items.length === 0) return items;
-  return [groupItem(tree.op, [], items)];
+  const effective = options ?? activeDescribeOptions;
+  const previous = activeDescribeOptions;
+  if (options !== undefined) activeDescribeOptions = options;
+  try {
+    const byName = new Map(fields.map(field => [field.name, field]));
+    // Each leaf as its kind reads it, as it was admitted and compiled.
+    const items = describeGroup(
+      readFilter(fields, tree, kinds),
+      [],
+      byName,
+      kinds,
+      effective,
+    );
+    // Items side by side read as "all of", and one item alone reads the same
+    // under `or`; `nor` negates even a lone condition, so it always says so.
+    if (
+      tree.op === FilterOperators.AND ||
+      (tree.op === FilterOperators.OR && items.length < 2)
+    )
+      return items;
+    if (items.length === 0) return items;
+    return [groupItem(tree.op, [], items)];
+  } finally {
+    activeDescribeOptions = previous;
+  }
 }
 
 function describeGroup(
@@ -289,17 +316,18 @@ function describeGroup(
   path: IssuePath,
   byName: ReadonlyMap<string, FieldDefinition>,
   kinds: FieldKindRegistry,
+  options?: DescribeFilterOptions,
 ): FilterSummaryItem[] {
   const items: FilterSummaryItem[] = [];
   group.children.forEach((node, index) => {
     const at: IssuePath = [...path, 'children', index];
     if (!isFilterNode(node)) return;
     if (isFilterGroup(node)) {
-      const inner = describeGroup(node, at, byName, kinds);
+      const inner = describeGroup(node, at, byName, kinds, options);
       if (inner.length > 0) items.push(groupItem(node.op, at, inner));
       return;
     }
-    const item = describeCondition(node, at, byName, kinds);
+    const item = describeCondition(node, at, byName, kinds, options);
     if (item) items.push(item);
   });
   // Two comparisons are one segment only when both hold: under "any of" or
@@ -416,6 +444,7 @@ function describeCondition(
   path: IssuePath,
   byName: ReadonlyMap<string, FieldDefinition>,
   kinds: FieldKindRegistry,
+  options?: DescribeFilterOptions,
 ): FilterSummaryItem | null {
   const field = byName.get(node.field);
   const kind = field ? kinds.get(field.kind) : undefined;
@@ -444,6 +473,24 @@ function describeCondition(
       text: `${field?.label ?? node.field} ${OPERATOR_TEXT[node.operator]}`,
       unresolved: true,
     };
+  if (options?.maskLeaf?.(field, node)) {
+    const op = described.operator ?? node.operator;
+    const asked = `${field.label} ${OPERATOR_TEXT[op]}`;
+    const isPresence =
+      described.items === undefined && described.value.kind === 'none';
+    const redacted = options.redactedText ?? DEFAULT_REDACTED_TEXT;
+    return {
+      path,
+      field: field.name,
+      label: field.label,
+      ...fieldParts(field),
+      operator: op,
+      ...(described.relation ? { relation: described.relation } : {}),
+      value: isPresence ? { kind: 'none' } : { kind: 'text', value: redacted },
+      text: isPresence ? asked : `${asked} ${redacted}`,
+      unresolved: false,
+    };
+  }
   return {
     path,
     field: field.name,

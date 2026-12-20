@@ -517,6 +517,9 @@ interface AxisSpec {
 }
 
 // @public
+export function bindingsOf(panel: DashboardViewPanel): PanelBinding[];
+
+// @public
 export function boardWidth(config: {
     width?: unknown;
 }): DashboardWidth;
@@ -1091,7 +1094,13 @@ interface DerivedSeries {
 }
 
 // @public
-export function describeFilter(fields: readonly FieldDefinition[], tree: FilterTree, kinds: FieldKindRegistry): FilterSummaryItem[];
+export function describeFilter(fields: readonly FieldDefinition[], tree: FilterTree, kinds: FieldKindRegistry, options?: DescribeFilterOptions): FilterSummaryItem[];
+
+// @public
+export interface DescribeFilterOptions {
+    readonly maskLeaf?: (field: FieldDefinition, leaf: FilterLeaf) => boolean;
+    readonly redactedText?: string;
+}
 
 // @public
 export function drawnResultIssues(state: {
@@ -1422,6 +1431,9 @@ type FilterNode = FilterGroup | FilterLeaf;
 type FilterOperatorName = FilterOperator;
 
 // @public
+export function filtersOf(config: DashboardViewConfig): DashboardField[];
+
+// @public
 interface FilterSummaryItem {
     cell?: string;
     field?: string;
@@ -1742,6 +1754,9 @@ export function isFilterGroup(node: unknown): node is FilterGroup;
 export function isFilterLeaf(node: unknown): node is FilterLeaf;
 
 // @public
+export function isFilterNode(value: unknown): value is FilterNode;
+
+// @public
 export function isMaskedColumn(name: string, access: DatasetAccessDescriptor | undefined): boolean;
 
 // @public
@@ -1926,7 +1941,7 @@ interface MetricCondition {
 }
 
 // @public
-type MetricFunction = AggregationFunctionName | typeof AggregationMetricType.COUNT | typeof AggregationMetricType.DISTINCT_COUNT | typeof AggregationMetricType.PERCENTILE | typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST | typeof AggregationMetricType.ANY | typeof AggregationMetricType.DERIVED;
+export type MetricFunction = AggregationFunctionName | typeof AggregationMetricType.COUNT | typeof AggregationMetricType.DISTINCT_COUNT | typeof AggregationMetricType.PERCENTILE | typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST | typeof AggregationMetricType.ANY | typeof AggregationMetricType.DERIVED;
 
 // @public
 type MetricHeadline = 'last' | 'whole';
@@ -2096,6 +2111,12 @@ interface PanelPresentation {
     // (undocumented)
     table?: AnalysisTableSpec;
 }
+
+// @public
+export function panelsOf(config: Pick<DashboardViewConfig, 'panels'>): readonly DashboardPanel[];
+
+// @public
+export function panelTab(config: Pick<DashboardViewConfig, 'tabs'>, panel: Pick<DashboardPanel, 'tab'>): string | null;
 
 // @public
 interface ParallelData {
@@ -2737,6 +2758,9 @@ interface SystemView {
 }
 
 // @public
+export function targetFieldOf(source: FieldDefinition, targetFields: readonly FieldDefinition[]): FieldDefinition | undefined;
+
+// @public
 export function temporalOf(field: FieldDefinition): FieldTemporal;
 
 // @public
@@ -2765,6 +2789,9 @@ interface ThemeRiverSpec {
     value: string;
     x: string;
 }
+
+// @public
+export function timeFilterOf(config: DashboardViewConfig): DashboardField | null;
 
 // @public
 type TimePrecision = 'minute' | 'second';
@@ -2954,6 +2981,9 @@ export function withRootSearch(tree: FilterTree, field: string, text: string): F
 
 // @public
 export function withScopeFilter<C extends DataViewConfig>(config: C, scope: FilterTree | null): C;
+
+// @public
+export function wordReferences(text: string, word: (fn: MetricFunction, label: string, condition?: Pick<MetricCondition, 'value'>) => string): string;
 
 // @public
 type WritePayload = {

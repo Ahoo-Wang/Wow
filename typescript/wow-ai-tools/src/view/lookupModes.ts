@@ -11,20 +11,29 @@
  * limitations under the License.
  */
 
-import { isMaskedColumn } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  bindingsOf,
+  isMaskedColumn,
+  isViewPanel,
+  panelsOf,
+  timeFilterOf,
+  valueCandidateField,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type {
+  DashboardViewConfig,
+  DashboardViewPanel,
   DataViewConfig,
   DataViewDefinition,
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
-import { valueCandidateField } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   DashboardRuntime,
   OptionSource,
   ViewEngine,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { isSensitiveFieldDefinition } from './redact.js';
+import { collectDefinitionFields } from './definitionFields.js';
+import { isSensitiveFieldDefinition, qualifiedFields } from './redact.js';
 
 /** Valid `mode` values accepted by `field_lookup_values`. */
 export type FieldLookupMode =
@@ -104,14 +113,59 @@ export function resolveFieldLookupModes(
   return modes;
 }
 
-/** Whether the tools answer none of a field's values. */
-function isWithheldIn(
+/** Whether the field at `path`, or an array ancestor it belongs to, is withheld. */
+function isPathWithheld(definition: DataViewDefinition, path: string): boolean {
+  const byPath = qualifiedFields(definition.fields);
+  const segments = path.split('.');
+  return segments.some((_segment, at) => {
+    const here = segments.slice(0, at + 1).join('.');
+    return (
+      isSensitiveFieldDefinition(byPath.get(here), here) ||
+      isMaskedFieldInDefinition(definition, here)
+    );
+  });
+}
+
+/**
+ * Whether the tools answer none of a field's values: it is sensitive or
+ * masked by access policy, an entry field of a withheld array, or a search
+ * field that targets any withheld field.
+ */
+export function isWithheldIn(
   definition: DataViewDefinition,
   field: FieldDefinition,
 ): boolean {
-  return (
+  if (
     isSensitiveFieldDefinition(field) ||
-    isMaskedFieldInDefinition(definition, field.name)
+    isPathWithheld(definition, field.name)
+  ) {
+    return true;
+  }
+  const inside = field.name.slice(0, field.name.lastIndexOf('.') + 1);
+  return (field.searchFields ?? []).some(name =>
+    isPathWithheld(definition, `${inside}${name}`),
+  );
+}
+
+const markedWithheld = new WeakMap<DataViewDefinition, boolean>();
+
+/** Whether the tools withhold any field of `definition`. */
+export function withholdsAny(definition: DataViewDefinition): boolean {
+  const known = markedWithheld.get(definition);
+  if (known !== undefined) return known;
+  const fields = new Map<string, FieldDefinition>();
+  collectDefinitionFields(definition.fields, '', fields);
+  const found = [...fields.values()].some(field =>
+    isWithheldIn(definition, field),
+  );
+  markedWithheld.set(definition, found);
+  return found;
+}
+
+/** Whether any data definition registered with `engine` withholds a field. */
+export function withholdsAnywhere(engine: ViewEngine): boolean {
+  return [...engine.definitions.values()].some(
+    definition => definition.kind === 'data' && withholdsAny(definition),
   );
 }
 
@@ -131,6 +185,165 @@ function isRemoteWithheld(remote: string, engine: ViewEngine): boolean {
   return named.length > 0 && named.every(Boolean);
 }
 
+/** A wire of a dashboard filter to a panel field. */
+export interface FilterWire {
+  readonly panelId: string;
+  /** Identifies the panel, its view source, and the bound field. */
+  readonly key: string;
+  readonly panel: DashboardViewPanel;
+  readonly isRead: boolean;
+  /** Why the target field is withheld; `null` when shown or unreadable. */
+  readonly withheld: string | null;
+  /** True for an implicit time filter wire awaiting panel resolution. */
+  readonly isToCome?: boolean;
+}
+
+/** Resolves the `DataViewDefinition` of a dashboard view panel when known. */
+export function resolvePanelDefinition(
+  panel: DashboardViewPanel,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): DataViewDefinition | null {
+  if (panel.owned !== undefined) {
+    const def = engine.definitions.get(panel.owned.definitionId);
+    return def?.kind === 'data' ? def : null;
+  }
+  const applied = (runtime.getSnapshot().panels ?? []).find(
+    entry => entry.id === panel.id,
+  );
+  if (
+    applied &&
+    isViewPanel(applied.panel) &&
+    applied.panel.owned === undefined &&
+    applied.panel.instanceId === panel.instanceId
+  ) {
+    const known = runtime.panelDefinition?.(panel.id) ?? null;
+    if (known) return known;
+  }
+  if (typeof panel.instanceId === 'string') {
+    for (const def of engine.definitions.values()) {
+      if (
+        def.kind === 'data' &&
+        panel.instanceId.startsWith(`system:${def.id}:`)
+      ) {
+        return def;
+      }
+    }
+  }
+  return null;
+}
+
+/** Whether a panel's saved view reference is still awaiting resolution. */
+export function awaitsPanelDefinition(
+  panel: DashboardViewPanel,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): boolean {
+  if (resolvePanelDefinition(panel, runtime, engine) !== null) return false;
+  const snap = runtime.getSnapshot();
+  if (!snap.resolving) return false;
+  const state = (snap.panels ?? []).find(entry => entry.id === panel.id);
+  return !(
+    state?.issues.some(found => found.code === 'dashboard.panel.unavailable') ??
+    false
+  );
+}
+
+/** Resolves all wires of filter `name` on `board`. */
+export function wiresOf(
+  name: string,
+  board: DashboardViewConfig,
+  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
+): readonly FilterWire[] {
+  const isTime = timeFilterOf(board)?.name === name;
+  return panelsOf(board).flatMap(panel => {
+    if (!isViewPanel(panel)) return [];
+    const definition = definitionOf(panel);
+    const bound = bindingsOf(panel).filter(
+      binding => binding.dashboardField === name,
+    );
+    const keyOf = (panelField: string | null) =>
+      JSON.stringify([
+        panel.id,
+        panel.owned?.definitionId,
+        panel.instanceId,
+        panelField,
+      ]);
+    if (isTime && bound.length === 0 && !definition && !panel.ignoresTime) {
+      return [
+        {
+          panelId: panel.id,
+          key: keyOf(null),
+          panel,
+          isRead: false,
+          withheld: null,
+          isToCome: true,
+        },
+      ];
+    }
+    return bound.map(({ panelField }): FilterWire => {
+      const field = definition?.fields.find(each => each.name === panelField);
+      return {
+        panelId: panel.id,
+        key: keyOf(panelField),
+        panel,
+        isRead: field !== undefined,
+        withheld:
+          definition && field ? withheldFieldReason(definition, field) : null,
+      };
+    });
+  });
+}
+
+function withheldFieldReason(
+  definition: DataViewDefinition,
+  field: FieldDefinition,
+): string | null {
+  if (isSensitiveFieldDefinition(field)) return 'is wired to a sensitive field';
+  return isWithheldIn(definition, field)
+    ? 'is wired to a field masked by access policy'
+    : null;
+}
+
+/** Why a filter is withheld by its own declaration regardless of wires. */
+export function ownWithheldReason(
+  field: FieldDefinition,
+  engine: ViewEngine,
+): string | null {
+  if (isSensitiveFieldDefinition(field)) return 'is sensitive';
+  return field.remote !== undefined && isRemoteWithheld(field.remote, engine)
+    ? 'lists the entities of sensitive fields'
+    : null;
+}
+
+/** Returns the draft and applied configs of `runtime` (deduplicated when identical). */
+export function shownBoards(
+  runtime: DashboardRuntime,
+): readonly DashboardViewConfig[] {
+  const { draft, applied } = runtime.getSnapshot();
+  return draft === applied ? [draft] : [draft, applied];
+}
+
+function wiresShown(
+  name: string,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): readonly (readonly FilterWire[])[] {
+  const defOf = (panel: DashboardViewPanel) =>
+    resolvePanelDefinition(panel, runtime, engine);
+  const marked = withholdsAnywhere(engine);
+  return shownBoards(runtime).map(board =>
+    wiresOf(name, board, defOf).filter(
+      wire =>
+        !wire.isToCome ||
+        marked ||
+        awaitsPanelDefinition(wire.panel, runtime, engine),
+    ),
+  );
+}
+
+const UNREAD_WIRE = 'is wired to a panel field that cannot be read';
+
 /**
  * Why a dashboard filter's values are withheld from a lookup, or `null`. A
  * filter lists the values of the panels' fields it is wired to, so one wired
@@ -143,19 +356,34 @@ export function withheldFilterReason(
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): string | null {
-  if (isSensitiveFieldDefinition(field)) return 'is sensitive';
-  let unread = false;
-  for (const wire of runtime.wiredFields(field.name)) {
-    if (!wire.definition || !wire.field) unread = true;
-    else if (isSensitiveFieldDefinition(wire.field))
-      return 'is wired to a sensitive field';
-    else if (isWithheldIn(wire.definition, wire.field))
-      return 'is wired to a field masked by access policy';
-  }
-  if (field.remote !== undefined && isRemoteWithheld(field.remote, engine))
-    return 'lists the entities of sensitive fields';
-  return unread && (field.remote !== undefined || field.options !== undefined)
-    ? 'is wired to a panel field that cannot be read'
+  const wires = wiresShown(field.name, runtime, engine).flat();
+  return (
+    ownWithheldReason(field, engine) ??
+    wires.find(wire => wire.withheld !== null)?.withheld ??
+    ((field.remote !== undefined || field.options !== undefined) &&
+    wires.some(wire => !wire.isRead)
+      ? UNREAD_WIRE
+      : null)
+  );
+}
+
+/**
+ * Why the value a filter holds is hidden from the assistant, or `null`. A
+ * filter's value is shown only while every wire can be read and none leads
+ * to a withheld field, and an unwired filter only when no registered
+ * definition withholds any field.
+ */
+export function hiddenFilterReason(
+  field: FieldDefinition,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): string | null {
+  const reason = withheldFilterReason(field, runtime, engine);
+  if (reason !== null) return reason;
+  const boards = wiresShown(field.name, runtime, engine);
+  if (boards.flat().some(wire => !wire.isRead)) return UNREAD_WIRE;
+  return boards.some(wires => wires.length === 0) && withholdsAnywhere(engine)
+    ? 'is wired to no panel'
     : null;
 }
 

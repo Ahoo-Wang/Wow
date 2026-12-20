@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-ai-tools/view — 64 names, from src/view.ts.
+# @ahoo-wang/wow-ai-tools/view — 80 names, from src/view.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AnalysisInspectOutput
@@ -28,6 +28,13 @@ type  FormSubmitPolicy
 type  FormSubmitResult
 type  FormToolHandle
 type  HostDatasetSummary
+type  ProjectViewOptions
+type  ProjectedAnalysisElement
+type  ProjectedAnalysisView
+type  ProjectedDashboardFilter
+type  ProjectedDashboardView
+type  ProjectedRecordView
+type  ProjectedViewSnapshot
 type  RecordDetailBridge
 type  RecordInspectOutput
 type  RecordInspectPaging
@@ -48,6 +55,9 @@ type  ViewInspectTargetSummary
 type  ViewInspectViewEntry
 type  ViewManagePolicy
 type  ViewToolRegistry
+type  WithheldToken
+type  Withholds
+type  WithholdsPath
 type  WorkbenchActionDescriptor
 type  WorkbenchActionPlace
 type  WorkbenchActionProvider
@@ -64,4 +74,10 @@ value computeStableFingerprint
 value createViewEngineTools
 value createViewToolRegistry
 value isSensitiveFieldName
+value isWithheldToken
+value projectAnalysisView
+value projectDashboardView
+value projectForAssistant
+value projectRecordView
 value redactSensitiveValues
+value withheldSafeError

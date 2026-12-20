@@ -18,6 +18,7 @@ import { sameCaller } from '@ahoo-wang/wow-view-engine/spi';
 import type { WriteHandle } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
 import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
+import { safeViewTitle } from './withheldConditions.js';
 
 /** Supported `view_manage` action names. */
 export const VIEW_MANAGE_ACTIONS = [
@@ -151,6 +152,22 @@ function resolveDashboardId(args: ToolJsonObject): string | undefined {
   return undefined;
 }
 
+/**
+ * Returns the sanitized title to save an unsaved view under when its in-memory
+ * title may include a withheld group value; `undefined` when the existing
+ * title is safe or the view is already saved.
+ */
+export function firstSaveTitle(
+  entry: SurfaceRegistrationEntry,
+): string | undefined {
+  if (entry.binding.kind === 'dashboard') return undefined;
+  const { runtime } = entry.binding;
+  const snap = runtime.getSnapshot();
+  if (snap.saved !== null) return undefined;
+  const title = safeViewTitle(runtime, entry.binding.engine);
+  return title === snap.title ? undefined : title;
+}
+
 async function executeSaveAndCopyActions(
   action: string,
   args: ToolJsonObject,
@@ -164,12 +181,23 @@ async function executeSaveAndCopyActions(
         hint: 'Mount/focus a view surface or pass a valid targetId from view_inspect.',
       });
     }
-    const saved = await engine.save(entry.binding.runtime);
+    const safeTitle = firstSaveTitle(entry);
+    const { runtime } = entry.binding;
+    const saved =
+      safeTitle !== undefined
+        ? await engine.saveAs(runtime, {
+            title: safeTitle,
+            scope: runtime.getSnapshot().scope,
+          })
+        : await engine.save(runtime);
     return toToolJsonObject({
       ok: true,
       action,
       instanceId: saved.id,
-      title: saved.title,
+      title:
+        entry.binding.kind === 'dashboard'
+          ? saved.title
+          : (safeTitle ?? safeViewTitle(entry.binding.runtime, engine)),
       scope: saved.scope,
       revision: saved.revision,
     });
