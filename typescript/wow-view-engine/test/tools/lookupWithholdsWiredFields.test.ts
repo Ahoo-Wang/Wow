@@ -20,6 +20,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AggregationGroupType,
+  FilterOperator,
   type ToolJsonObject,
 } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -330,6 +331,52 @@ describe('a lookup of a dashboard filter wired to a withheld field', () => {
         action: 'clear_filters',
       });
       expect(cleared.filters).toEqual({ who: shown });
+    }
+  });
+
+  it('takes back an edit that would show the value a withheld filter holds', async () => {
+    for (const edit of [
+      {
+        action: 'manage_filter',
+        filterSpec: { op: 'unbind', name: 'who', panelId: 'p1' },
+      },
+      { action: 'remove_panel', panelId: 'p1' },
+    ] as ToolJsonObject[]) {
+      const { runtime, call, filter } = await board(PII);
+      runtime.setBuilding(true);
+      runtime.setFilterValue('who', ['13800001111']);
+      const answer = await call('dashboard_control', edit);
+      expect(answer).toMatchObject({ ok: false, code: 'forbidden' });
+      expect(JSON.stringify(answer)).not.toContain('13800001111');
+      expect((await filter()).value).toBe('[REDACTED]');
+      // Without a value there is nothing to show, and the edit goes through.
+      runtime.setFilterValue('who', null);
+      expect(await call('dashboard_control', edit)).toMatchObject({ ok: true });
+    }
+  });
+
+  it('names no value of a fixed condition on a withheld filter', async () => {
+    const fixed = {
+      op: 'and' as const,
+      children: [
+        {
+          field: 'who',
+          operator: FilterOperator.IN,
+          value: ['13800001111'],
+        },
+      ],
+    };
+    for (const [definition, shown] of [
+      [PII, false],
+      [ordersWith({}), true],
+    ] as const) {
+      const { call } = await board(definition, 'contact', {
+        config: { fixed },
+      });
+      const seen = await call('view_inspect', { targetId: 'board' });
+      expect(JSON.stringify(seen.fixedScopeSummary).includes('138')).toBe(
+        shown,
+      );
     }
   });
 });

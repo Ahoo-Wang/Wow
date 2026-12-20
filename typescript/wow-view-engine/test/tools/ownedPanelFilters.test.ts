@@ -223,3 +223,9 @@ describe.each(PLACES)('add_panel with an owned view: $place', row => {
     expect(panel.owned.config).toEqual(config);
   });
 });
+
+it('answers, and does not throw, where elements is no list', async () => {
+  const { add } = await setup();
+  for (const elements of ['x', {}])
+    await expect(add({ ...analysisConfig(), elements })).resolves.toBeDefined();
+});

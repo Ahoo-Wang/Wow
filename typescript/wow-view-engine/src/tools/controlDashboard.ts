@@ -35,8 +35,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { withheldFilterReason } from './lookupModes.js';
-import { maskedOrNull } from './redact.js';
+import { heldValuesShown, keepingWithheld } from './withheldFilters.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -174,27 +173,6 @@ function handleSetFilter(
     filterName: name,
     value: runtime.getSnapshot().filters.values[name] ?? null,
   });
-}
-
-/** The filters' values as a tool shows them: a withheld filter's masked. */
-function heldValuesShown(
-  runtime: DashboardSurfaceBinding['runtime'],
-  engine: DashboardSurfaceBinding['engine'],
-): Record<string, unknown> {
-  const byName = new Map(runtime.fields.map(field => [field.name, field]));
-  return Object.fromEntries(
-    Object.entries(runtime.getSnapshot().filters.values).map(
-      ([name, value]) => {
-        const field = byName.get(name);
-        return [
-          name,
-          field && withheldFilterReason(field, runtime, engine) !== null
-            ? maskedOrNull(value)
-            : value,
-        ];
-      },
-    ),
-  );
 }
 
 function handleSetTimeGrouping(
@@ -448,11 +426,13 @@ export function createDashboardControlTool(
           binding.engine,
         );
         return resolveJsonText(
-          handleDraftEdit(
-            binding,
-            action,
-            args,
-            deps.contentUrls ?? IN_APP_ONLY,
+          keepingWithheld(binding, () =>
+            handleDraftEdit(
+              binding,
+              action,
+              args,
+              deps.contentUrls ?? IN_APP_ONLY,
+            ),
           ),
           resolver,
         );

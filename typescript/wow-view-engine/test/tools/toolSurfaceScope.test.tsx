@@ -447,3 +447,27 @@ describe('a registry given inside a ToolSurfaceScope', () => {
     expect(registry.getSnapshot().forms).toEqual([]);
   });
 });
+
+it('gives no registry inside an inactive scope, nor below a host given none', () => {
+  const registry = createViewToolRegistry();
+  const seen: unknown[] = [];
+  function Reads() {
+    seen.push(useScopedToolRegistry(true));
+    return null;
+  }
+  render(
+    <ToolSurfaceScope active={false}>
+      <ToolRegistryContext.Provider value={registry}>
+        <Reads />
+      </ToolRegistryContext.Provider>
+    </ToolSurfaceScope>,
+  );
+  render(
+    <ToolRegistryContext.Provider value={registry}>
+      <ViewHost toolRegistry={null as never}>
+        <Reads />
+      </ViewHost>
+    </ToolRegistryContext.Provider>,
+  );
+  expect(seen).toEqual([null, null]);
+});

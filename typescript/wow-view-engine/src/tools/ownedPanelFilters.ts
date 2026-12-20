@@ -47,7 +47,8 @@ function readOwnedFilters(
     filterShapeRefusal(raw.filter) ??
     entryFiltersShapeRefusal(raw.elements, raw.metrics);
   if (shape) return { error: toolError('invalid_arguments', shape) };
-  // A panel's own view is an analysis unless it says otherwise.
+  // Without a kind its filters are read as an analysis's, the only view a
+  // panel owns; admission then says the kind is missing.
   const read = normalizeAdHocConfig(
     definition,
     engine.limits,
@@ -56,7 +57,9 @@ function readOwnedFilters(
   );
   // What admission takes for no condition is refused, as elsewhere.
   const scope =
-    read.kind === 'analysis' && definition.analysis
+    read.kind === 'analysis' &&
+    definition.analysis &&
+    (read.elements === undefined || Array.isArray(read.elements))
       ? analysisScope(definition, definition.analysis, read)
       : null;
   const blank = [

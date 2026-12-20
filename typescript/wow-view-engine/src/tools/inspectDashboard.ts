@@ -23,13 +23,13 @@ import {
   type TextResolver,
 } from '../model/index.js';
 import { stageValue } from '../analysis/funnel.js';
-import { describeFilter } from '../filter/index.js';
 import type { ViewRuntime } from '../runtime/index.js';
 import { DASHBOARD_EDIT_ACTIONS } from './controlDashboard.js';
 import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
+import { fixedScopeShown } from './withheldFilters.js';
 import {
   resolveDashboardFilterLookupModes,
   withheldFilterReason,
@@ -383,11 +383,7 @@ export function buildDashboardInspect({
     });
   });
 
-  const fixedScopeSummary = describeFilter(
-    runtime.fields,
-    draft.fixed,
-    runtime.kinds,
-  ).map(item => item.text);
+  const fixedScopeSummary = fixedScopeShown(runtime, binding.engine);
 
   const includeData = include.has('data');
   const panels = include.has('panels')
