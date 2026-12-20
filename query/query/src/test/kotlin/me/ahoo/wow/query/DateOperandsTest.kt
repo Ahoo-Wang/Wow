@@ -107,14 +107,21 @@ class DateOperandsTest {
 
     /** A metric's own filter stays one comparison, whose operands every backend reads (#10151). */
     @Test
-    fun `an operand of a metric's filter in a form admission alone reads should reach a backend as its instant`() {
+    fun `an operand of a metric's filter in a form some backend does not read should reach a backend as its instant`() {
         fun metric(filter: FilterExpression): FilterExpression {
             val query = AggregationQuery(metrics = listOf(AggregationMetric.Count("n", filter)))
             return QueryAdmission.Trusted.aggregate(query, schema).query.metrics.single().filter
         }
         val day = "2026-10-13T00:00:00Z"
         val last = "2026-10-13T01:02:03.400Z"
-        val forms = listOf("2026-10-13T00:00Z", "2026-10-13t00:00:00z", "2026-10-13t08:00:00+08:00")
+        val forms =
+            listOf(
+                "2026-10-13T00:00Z",
+                "2026-10-13t00:00:00z",
+                "2026-10-13t08:00:00+08:00",
+                "2026-10-13T08:00:00+08",
+                "2026-10-12T24:00:00Z"
+            )
         forms.forEach { form ->
             metric(EqualFilter(at, form)).assert().isEqualTo(EqualFilter(at, day))
             metric(NotEqualFilter(at, form)).assert().isEqualTo(NotEqualFilter(at, day))
@@ -128,6 +135,8 @@ class DateOperandsTest {
             metric(AndFilter(listOf(GreaterThanFilter(at, form), EqualFilter(QueryField("count"), 1)))).assert()
                 .isEqualTo(AndFilter(listOf(GreaterThanFilter(at, day), EqualFilter(QueryField("count"), 1))))
         }
+        val instant = Instant.parse(day)
+        metric(EqualFilter(at, instant)).assert().isEqualTo(EqualFilter(at, instant))
         // One every backend reads stays as it was sent.
         listOf("2026-10-13", day, "2026-10-13T08:00:00+08:00", "2026-10-13T08:00+08:00", last).forEach { form ->
             metric(EqualFilter(at, form)).assert().isEqualTo(EqualFilter(at, form))

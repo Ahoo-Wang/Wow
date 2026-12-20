@@ -81,8 +81,9 @@ internal object DateOperands {
 
     /**
      * [expression], a comparison on a date field in a metric's own filter, which a backend gets as one comparison and
-     * not as a [lower]ed range, each operand in a form that every backend reads ([parseInstant]): one of a form admission
-     * alone reads, such as `2026-02-01T00:00Z` or a lower-case `t`, as its instant at UTC, any other as it was sent.
+     * not as a [lower]ed range, each operand in a form the core and every backend read: one that some of them do not, such
+     * as `2026-02-01T00:00Z`, a lower-case `t`, an offset of hours alone (`+08`) or `T24:00:00Z`, as its instant at UTC,
+     * any other as it was sent.
      */
     fun spelled(expression: FilterExpression): FilterExpression = when (expression) {
         is EqualFilter -> expression.copy(value = read(expression.value))
@@ -99,7 +100,15 @@ internal object DateOperands {
     }
 
     private fun read(value: Any?): Any? =
-        value?.let(::textOf)?.takeIf { parseInstant(it) == null }?.let(::instantOf)?.let(::text) ?: value
+        value?.let(::textOf)?.takeUnless(::readByAll)?.let(::instantOf)?.let(::text) ?: value
+
+    /** Whether the core ([parseInstant]) and a backend that goes by [DateTimeFormatter.ISO_DATE_TIME] both read [text]. */
+    private fun readByAll(text: String): Boolean = parseInstant(text) != null && try {
+        DateTimeFormatter.ISO_DATE_TIME.parse(text)
+        true
+    } catch (_: DateTimeException) {
+        'T' !in text
+    }
 
     /** An equality or a membership as its operands' millisecond ranges: an `or`, an `and`, or a `nor` for negation. */
     private fun equality(expression: FilterExpression): FilterExpression? = when (expression) {

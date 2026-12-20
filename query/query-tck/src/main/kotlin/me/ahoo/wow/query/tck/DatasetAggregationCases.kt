@@ -430,6 +430,8 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             "2025-02-01t00:00:00z",
             "2025-02-01T08:00:00+08:00",
             "2025-02-01T08:00+08:00",
+            "2025-02-01T08:00:00+08",
+            "2025-01-31T24:00:00Z",
         ).forEach { form -> counted(form).assert().describedAs(form).isEqualTo(1L) }
     }
 
