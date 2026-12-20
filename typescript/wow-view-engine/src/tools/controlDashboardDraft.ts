@@ -28,6 +28,7 @@ import {
   validatePanelSpecUrls,
 } from './controlDashboardPanelValidation.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
+import { ownedLaneRefusal } from './inspectRecord.js';
 import type { DashboardSurfaceBinding } from './types.js';
 
 const FILTER_TYPE_SET: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
@@ -57,6 +58,8 @@ function handlePanelDraftEdit(
     if (!validated.ok) {
       return toolError('invalid_arguments', validated.message);
     }
+    const lane = ownedLaneRefusal(binding.engine, validated.panel);
+    if (lane) return lane;
     if (
       typeof args.tabId === 'string' &&
       draft.tabs.length > 0 &&

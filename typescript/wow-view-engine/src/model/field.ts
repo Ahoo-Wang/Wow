@@ -403,6 +403,28 @@ export interface FieldDuration {
   readonly timeUnit: EpochTimeUnit;
 }
 
+/** The confidentiality levels whose values are withheld from the assistant. */
+export const WITHHELD_LEVELS: ReadonlySet<string> = new Set([
+  'confidential',
+  'secret',
+  'restricted',
+  'pii',
+]);
+
+/**
+ * Whether a field's values are withheld from the assistant by its declared
+ * sensitivity: a confidential level, or a mask.
+ */
+export function isWithheldField(
+  field: Pick<FieldDefinition, 'sensitivity'> | undefined,
+): boolean {
+  const level = field?.sensitivity?.level?.toLowerCase();
+  if (level !== undefined && WITHHELD_LEVELS.has(level)) return true;
+  return (
+    field?.sensitivity?.mask !== undefined && field.sensitivity.mask !== ''
+  );
+}
+
 /**
  * Sensitivity metadata carried from a descriptor's `SensitivityDescriptor`,
  * preserving masking and aggregation boundaries.

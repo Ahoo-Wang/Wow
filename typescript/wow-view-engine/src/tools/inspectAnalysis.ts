@@ -13,15 +13,8 @@
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import {
-  AggregationMetricTypes,
   CHART_TYPES,
-  DerivedExpressionTypes,
-  expressionFieldsOf,
-  groupFieldsOf,
   WindowFunctions,
-  type AnalysisDerivedExpression,
-  type AnalysisMetric,
-  type AnalysisViewConfig,
   type FieldDefinition,
   type TextResolver,
 } from '../model/index.js';
@@ -35,112 +28,16 @@ import {
 import { drawnResultIssues } from '../runtime/execute.js';
 import type { AnalysisViewRuntime, ViewEngine } from '../runtime/index.js';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
-import { extractChartInsights } from './insights.js';
+import { buildAnalysisExportFieldMaps } from './exploreExport.js';
+import { chartInsightsShown } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
-import {
-  isSensitiveFieldDefinition,
-  REDACTED_VALUE,
-  redactRecordCells,
-} from './redact.js';
+import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
   containsMarkerValue,
   resolveJsonText,
   toToolJsonObject,
 } from './text.js';
-
-function collectFieldDefinitions(
-  fields: readonly FieldDefinition[],
-  prefix: string,
-  out: Map<string, FieldDefinition>,
-): void {
-  for (const field of fields) {
-    const qualified = prefix === '' ? field.name : `${prefix}.${field.name}`;
-    out.set(qualified, { ...field, name: qualified });
-    if (field.elements) {
-      collectFieldDefinitions(field.elements, qualified, out);
-    }
-  }
-}
-
-function collectDerivedMetricRefs(
-  expression: AnalysisDerivedExpression,
-  out: string[],
-): void {
-  if (expression.type === DerivedExpressionTypes.METRIC_REF) {
-    out.push(expression.metric);
-    return;
-  }
-  if (expression.type === DerivedExpressionTypes.BINARY) {
-    collectDerivedMetricRefs(expression.left, out);
-    collectDerivedMetricRefs(expression.right, out);
-  }
-}
-
-function metricSourceFields(metric: AnalysisMetric): readonly string[] {
-  if ('field' in metric) {
-    return [metric.field];
-  }
-  if (
-    metric.type !== AggregationMetricTypes.DERIVED &&
-    'expression' in metric
-  ) {
-    return expressionFieldsOf(metric.expression);
-  }
-  return [];
-}
-
-function buildAnalysisRedactionMap(
-  defFields: readonly FieldDefinition[],
-  config: AnalysisViewConfig,
-  reachable?: ReadonlyMap<string, FieldDefinition>,
-): ReadonlyMap<string, FieldDefinition> {
-  const allFields = new Map<string, FieldDefinition>();
-  collectFieldDefinitions(defFields, '', allFields);
-  if (reachable) {
-    for (const [name, field] of reachable) {
-      allFields.set(name, field);
-    }
-  }
-  const redactionMap = new Map<string, FieldDefinition>(allFields);
-  const findSensitiveSource = (
-    paths: readonly string[],
-  ): FieldDefinition | undefined => {
-    for (const path of paths) {
-      const field = allFields.get(path);
-      if (isSensitiveFieldDefinition(field, path)) {
-        return field ?? { name: path, label: path, kind: 'string' };
-      }
-    }
-    return undefined;
-  };
-  for (const group of config.groups) {
-    const sensitive = findSensitiveSource(groupFieldsOf(group));
-    if (sensitive) {
-      redactionMap.set(group.alias, sensitive);
-    }
-  }
-  for (const metric of config.metrics) {
-    if (metric.type === AggregationMetricTypes.DERIVED) continue;
-    const sensitive = findSensitiveSource(metricSourceFields(metric));
-    if (sensitive) {
-      redactionMap.set(metric.alias, sensitive);
-    }
-  }
-  for (const metric of config.metrics) {
-    if (metric.type !== AggregationMetricTypes.DERIVED) continue;
-    const refs: string[] = [];
-    collectDerivedMetricRefs(metric.expression, refs);
-    for (const ref of refs) {
-      const refField = redactionMap.get(ref);
-      if (refField && isSensitiveFieldDefinition(refField, ref)) {
-        redactionMap.set(metric.alias, refField);
-        break;
-      }
-    }
-  }
-  return redactionMap;
-}
 
 function buildAnalysisCapability(
   cap: NonNullable<AnalysisViewRuntime['definition']['analysis']>,
@@ -265,11 +162,11 @@ export function buildAnalysisInspect({
   const appliedScope = cap ? analysisScope(def, cap, snap.applied) : null;
   const bounds = limitBounds(cap, runtime.limits);
   const fieldsByName = new Map(def.fields.map(field => [field.name, field]));
-  const analysisFieldsByAlias = buildAnalysisRedactionMap(
+  const analysisFieldsByAlias = buildAnalysisExportFieldMaps(
     def.fields,
     snap.applied,
     appliedScope?.reachable,
-  );
+  ).redactionMap;
   const resultView =
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
@@ -386,7 +283,11 @@ export function buildAnalysisInspect({
 
   const insights =
     include.has('insights') && resultView?.chart
-      ? extractChartInsights(resultView.chart)
+      ? chartInsightsShown(
+          resultView.chart,
+          snap.applied,
+          analysisFieldsByAlias,
+        )
       : undefined;
 
   const drawnIssues = drawnResultIssues(snap);

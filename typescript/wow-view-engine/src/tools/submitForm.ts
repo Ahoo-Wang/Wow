@@ -256,8 +256,29 @@ async function evaluateSubmitGates(
   return { ok: true, snapshot: afterValidate };
 }
 
-function redactSensitiveJson(value: ToolJsonValue): ToolJsonValue {
-  return redactSensitiveValues(value);
+/**
+ * What a submission answered, as the model sees it: masked by the secret
+ * names, and by the form's own sensitive fields and declared sensitive
+ * paths, the paths `form_inspect` masks.
+ */
+function redactSensitiveJson(
+  value: ToolJsonValue,
+  snap: FormSnapshot,
+): ToolJsonValue {
+  const sensitivePaths = [
+    ...(snap.sensitivePaths ?? []),
+    ...snap.fields
+      .filter(field => isSensitiveFormField(field))
+      .map(field => field.path),
+    // A field's own declared paths, under the field or written whole.
+    ...snap.fields.flatMap(field =>
+      (field.sensitivePaths ?? []).flatMap(path => [
+        `${field.path}.${path}`,
+        path,
+      ]),
+    ),
+  ];
+  return redactSensitiveValues(value, { sensitivePaths });
 }
 
 /** The model's note for the user, when the call passed one. */
@@ -505,7 +526,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
           : {}),
         ...(result.message !== undefined ? { message: result.message } : {}),
         ...(result.data !== undefined
-          ? { data: redactSensitiveJson(toToolJson(result.data)) }
+          ? { data: redactSensitiveJson(toToolJson(result.data), currentSnap) }
           : {}),
       });
       return applyOutputBudget(payload, maxBytes, [

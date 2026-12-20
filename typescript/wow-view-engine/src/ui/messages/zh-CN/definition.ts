@@ -78,6 +78,8 @@ export const definitionZhCN = {
   'definition.field.name-invalid': '{field} 不是可用的字段名。',
   'definition.id.separator': '定义 id 不能带 {separator}。',
   'definition.record.layouts-empty': '记录能力没有给出布局。',
+  'definition.record.kanban-lane-withheld':
+    '能用来分栏的字段都是敏感字段（{fields}）；看板会显示每条记录被遮掩的值，所以看板视图无法分栏。',
   'definition.record.kanban-no-lane': '看板视图要一个带选项的枚举字段来分栏。',
   'definition.record.max-window-invalid':
     '分页窗口必须是大于零的整数行数，而不是 {value}。',

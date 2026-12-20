@@ -48,6 +48,7 @@ import {
   formatUnknownArg,
   resolveText,
 } from './text.js';
+import { closedKanbanRefusal } from './inspectRecord.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_MAX_BULK_COUNT = 20;
@@ -221,11 +222,8 @@ function evaluateDeclaredActionPlan(params: {
       rowByKey,
       resolver,
     );
-    const atPlaceFormatted = atPlaceItems.map(entry =>
-      entry.title && entry.title !== entry.id
-        ? `${entry.id} (${entry.title})`
-        : entry.id,
-    );
+    // Ids only: a title is the application's text, and stays in details.
+    const atPlaceFormatted = atPlaceItems.map(entry => entry.id);
     const altPlaces = (['global', 'row', 'bulk', 'detail'] as const).filter(
       p =>
         p !== place &&
@@ -295,7 +293,7 @@ function evaluateDeclaredActionPlan(params: {
         code: 'disabled',
         message: disabledReason,
         details: { disabledReason },
-        hint: `Action is disabled (${disabledReason}). Inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
+        hint: 'Action is disabled. Inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.',
       };
     }
   } else {
@@ -423,6 +421,9 @@ export function buildActionPlan(
           : binding.detail?.openKey != null
             ? 'detail'
             : 'global');
+  // A global action touches no row of a closed kanban.
+  const closed = place === 'global' ? undefined : closedKanbanRefusal(binding);
+  if (closed) return closed;
 
   let resolvedRowKeys: readonly RecordKey[] = [];
   if (place === 'bulk') {
@@ -486,7 +487,7 @@ export function buildActionPlan(
         code: 'disabled',
         message: disabledReason,
         details: { disabledReason },
-        hint: `Action is disabled (${disabledReason}). Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.`,
+        hint: 'Action is disabled. Inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.',
       };
     }
     const hostInput = hostPressInput(

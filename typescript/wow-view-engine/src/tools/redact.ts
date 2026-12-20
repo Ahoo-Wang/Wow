@@ -12,7 +12,7 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
-import type { FieldDefinition } from '../model/index.js';
+import { isWithheldField, type FieldDefinition } from '../model/index.js';
 import {
   MAX_REDACT_DEPTH,
   REDACTED_VALUE,
@@ -22,6 +22,7 @@ import {
   isSensitiveSegmentName,
   matchesPatternSegments,
   redactValueTree,
+  setOwnKey,
   splitPathSegments,
   type CompiledSensitivePaths,
 } from '../tool-registry/security.js';
@@ -35,13 +36,6 @@ export {
   splitPathSegments,
   type RedactSensitiveValuesOptions,
 } from '../tool-registry/security.js';
-
-const CONFIDENTIAL_LEVELS = new Set([
-  'confidential',
-  'secret',
-  'restricted',
-  'pii',
-]);
 
 /** Result of recursively redacting a form field value for `form_inspect`. */
 export interface RedactFormValueResult {
@@ -63,10 +57,7 @@ export function isSensitiveFieldDefinition(
   field: Pick<FieldDefinition, 'name' | 'sensitivity'> | undefined,
   fallbackName?: string,
 ): boolean {
-  const level = field?.sensitivity?.level?.toLowerCase();
-  if (level !== undefined && CONFIDENTIAL_LEVELS.has(level)) return true;
-  if (field?.sensitivity?.mask !== undefined && field.sensitivity.mask !== '')
-    return true;
+  if (isWithheldField(field)) return true;
   const name = field?.name ?? fallbackName ?? '';
   return name !== '' && isSensitiveKeyName(name);
 }
@@ -265,53 +256,90 @@ export function hasFormValue(value: unknown): boolean {
   return true;
 }
 
-/** Redacts sensitive cells from a projected row object according to `FieldDefinition.sensitivity` and heuristics. */
-export function redactRecordCells(
-  cells: Readonly<Record<string, unknown>>,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
-): ToolJsonObject {
-  const out: Record<string, ToolJsonValue> = {};
-  for (const [name, raw] of Object.entries(cells)) {
-    const field = fieldsByName.get(name);
-    if (isSensitiveFieldDefinition(field, name)) {
-      out[name] =
-        raw === undefined || raw === null || raw === '' ? null : REDACTED_VALUE;
-    } else {
-      out[name] = toToolJson(raw);
-    }
+/**
+ * Every field of a definition by its qualified path, element fields too
+ * (`items.cost` under `items`), as the record redactor reads them.
+ */
+export function qualifiedFields(
+  fields: readonly FieldDefinition[],
+  prefix = '',
+  out: Map<string, FieldDefinition> = new Map(),
+): Map<string, FieldDefinition> {
+  for (const field of fields) {
+    const path = prefix === '' ? field.name : `${prefix}.${field.name}`;
+    if (!out.has(path)) out.set(path, field);
+    if (field.elements) qualifiedFields(field.elements, path, out);
   }
   return out;
 }
 
-/** Redacts sensitive entries in a nested record or detail object. */
+/** A sensitive value as shown: masked, or `null` where there is none. */
+export function maskedOrNull(raw: unknown): ToolJsonValue {
+  return raw === undefined || raw === null || raw === ''
+    ? null
+    : REDACTED_VALUE;
+}
+
+/**
+ * `raw` at `path` as a tool may show it: a value at a sensitive field (by
+ * `FieldDefinition.sensitivity`, by its path, or by a secret-like name)
+ * masked; an object walked key by key and an array element by element, an
+ * element read at its array's path; an own `__proto__` key kept as an
+ * ordinary key.
+ */
+function redactAt(
+  raw: unknown,
+  path: string,
+  key: string,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  depth: number,
+): ToolJsonValue {
+  const field = fieldsByName.get(path) ?? fieldsByName.get(key);
+  if (isSensitiveFieldDefinition(field, path)) return maskedOrNull(raw);
+  if (Array.isArray(raw)) {
+    return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
+  }
+  return redactInside(raw, path, fieldsByName, depth + 1);
+}
+
+function redactInside(
+  raw: unknown,
+  path: string,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  depth: number,
+): ToolJsonValue {
+  const nested =
+    Array.isArray(raw) ||
+    (raw !== null && typeof raw === 'object' && !(raw instanceof Date));
+  // The bound is on going deeper: a leaf at it keeps its value.
+  if (nested && depth > MAX_REDACT_DEPTH) return '[depth_limit]';
+  if (Array.isArray(raw)) {
+    return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
+  }
+  if (raw !== null && typeof raw === 'object' && !(raw instanceof Date)) {
+    const out: Record<string, ToolJsonValue> = {};
+    for (const [key, entry] of Object.entries(raw)) {
+      const full = path === '' ? key : `${path}.${key}`;
+      setOwnKey(out, key, redactAt(entry, full, key, fieldsByName, depth));
+    }
+    return out;
+  }
+  return toToolJson(raw);
+}
+
+/** Redacts sensitive cells from a projected row object according to `FieldDefinition.sensitivity` and heuristics, inside nested values and arrays too. */
+export function redactRecordCells(
+  cells: Readonly<Record<string, unknown>>,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+): ToolJsonObject {
+  return redactObjectFields(cells, fieldsByName);
+}
+
+/** Redacts sensitive entries in a nested record or detail object, inside arrays too. */
 export function redactObjectFields(
   record: Readonly<Record<string, unknown>>,
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
   prefix = '',
 ): ToolJsonObject {
-  const out: Record<string, ToolJsonValue> = {};
-  for (const [key, raw] of Object.entries(record)) {
-    const fullPath = prefix === '' ? key : `${prefix}.${key}`;
-    const field = fieldsByName.get(fullPath) ?? fieldsByName.get(key);
-    if (isSensitiveFieldDefinition(field, fullPath)) {
-      out[key] =
-        raw === undefined || raw === null || raw === '' ? null : REDACTED_VALUE;
-      continue;
-    }
-    if (
-      raw !== null &&
-      typeof raw === 'object' &&
-      !Array.isArray(raw) &&
-      !(raw instanceof Date)
-    ) {
-      out[key] = redactObjectFields(
-        raw as Readonly<Record<string, unknown>>,
-        fieldsByName,
-        fullPath,
-      );
-    } else {
-      out[key] = toToolJson(raw);
-    }
-  }
-  return out;
+  return redactInside(record, prefix, fieldsByName, 0) as ToolJsonObject;
 }

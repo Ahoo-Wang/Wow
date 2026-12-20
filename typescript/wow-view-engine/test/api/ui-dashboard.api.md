@@ -1579,6 +1579,7 @@ const enCatalogue: {
     'definition.field.name-invalid': string;
     'definition.id.separator': string;
     'definition.record.layouts-empty': string;
+    'definition.record.kanban-lane-withheld': string;
     'definition.record.kanban-no-lane': string;
     'definition.record.max-window-invalid': string;
     'definition.record.max-sort-fields-invalid': string;
@@ -3669,6 +3670,7 @@ const enCatalogue: {
     'record.layout.unsupported': string;
     'record.kanban.invalid': string;
     'record.kanban.missing': string;
+    'record.kanban.lane-sensitive': string;
     'record.kanban.lane-not-enum': string;
     'record.kanban.too-many-lanes': string;
     'record.filter.required': string;

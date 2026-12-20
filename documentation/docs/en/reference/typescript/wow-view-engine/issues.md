@@ -397,6 +397,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.fieldGroup.invalid` | A field group needs an id and a label. |
 | `definition.id.separator` | A definition id cannot contain {separator}. |
 | `definition.option.undescribed` | {value} is not one of the values the source lists for {field}. |
+| `definition.record.kanban-lane-withheld` | Every field the kanban could be laid out by is sensitive ({fields}); a board would show each record's masked value, so no board can be laid out. |
 | `definition.record.kanban-no-lane` | The kanban layout needs an enum field with options to lay lanes out by. |
 | `definition.record.layouts-empty` | The record capability offers no layout. |
 | `definition.record.max-sort-fields-invalid` | The sort bound must be a whole number of fields, not {value}. |
@@ -492,6 +493,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `record.filter.required` | This data source lists records only under a condition: add one first. |
 | `record.kanban.invalid` | The kanban settings could not be read. |
 | `record.kanban.lane-not-enum` | {field} has no options to lay lanes out by. |
+| `record.kanban.lane-sensitive` | {field} is sensitive, so its values are masked; a board laid out by it would show each record's value. |
 | `record.kanban.missing` | The kanban has no lane field yet. |
 | `record.kanban.too-many-lanes` | The kanban shows {count} lanes; it shows at most {max}. Fold some away. |
 | `record.layout.unsupported` | The {layout} layout is not available here. |
