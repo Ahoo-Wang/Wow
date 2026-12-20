@@ -175,6 +175,15 @@ class UnknownBodyPathsTest {
     }
 
     @Test
+    fun `presence of the body itself should be asked of every event, an undescribed one's included`() {
+        val all = arrayOf("known", "newer", "newly-packed", "packed", "repacked", "unknown")
+        ids("""{"op":"element-match","field":"events","predicate":{"op":"exists","field":"body"}}""").sorted()
+            .assert().containsExactly(*all)
+        ids("""{"op":"element-match","field":"events","predicate":{"op":"not-exists","field":"body"}}""")
+            .assert().isEmpty()
+    }
+
+    @Test
     fun `a body condition should not match the stored body of an event the Manifest does not know`() {
         listOf(SECRET, SECRET2).forEach { secret ->
             ids(owner("eq", secret)).assert().describedAs(secret).isEmpty()

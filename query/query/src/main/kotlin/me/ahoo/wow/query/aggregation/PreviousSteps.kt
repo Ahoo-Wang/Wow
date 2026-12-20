@@ -117,16 +117,18 @@ internal data class PreviousStep(
     }
 
     /**
-     * [filter] with every condition on [field] moved back by this step, or `null` when it cannot be: the field is
-     * conditioned outside the top-level AND, or by a value that is not an instant [temporal] encodes or that moved back
-     * leaves the instants it can encode. Admission refuses such a query ([QueryViolation.PreviousUnshiftable]).
+     * [filter], the query's own, with every condition on the date group's field moved back by this step, or `null` when
+     * it cannot be: the field is conditioned outside the top-level AND (inside an `ELEMENT_MATCH` too), or by a value
+     * that is not an instant [temporal] encodes or that moved back leaves the instants it can encode. Admission refuses
+     * such a query ([QueryViolation.PreviousUnshiftable]). [field] is the group's field as [filter] names it, from the
+     * root: of a group inside an expanded element its absolute path, not the relative one the group names it by.
      */
-    fun shift(filter: FilterExpression, temporal: Temporal?): FilterExpression? {
+    fun shift(filter: FilterExpression, temporal: Temporal?, field: QueryField<*> = this.field): FilterExpression? {
         val operands = if (filter is AndFilter) filter.operands else listOf(filter)
         val shifted = operands.map { operand ->
             when {
                 operand is FieldPredicate && operand.field == field -> shift(operand, temporal) ?: return null
-                operand.mentions(field) -> return null
+                operand.conditions(field) -> return null
                 else -> operand
             }
         }
@@ -216,13 +218,17 @@ internal data class PreviousStep(
     }
 }
 
-/** Whether this filter conditions [field] anywhere, an ELEMENT_MATCH over a container of it included. */
-private fun FilterExpression.mentions(field: QueryField<*>): Boolean = when (this) {
+/**
+ * Whether this filter conditions the value of [field] anywhere, inside an ELEMENT_MATCH over a container of it included;
+ * both are named from the same scope. Its presence is no condition on its value: it holds in every period alike.
+ */
+internal fun FilterExpression.conditions(field: QueryField<*>): Boolean = when (this) {
+    is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter -> false
+    is ElementMatchFilter -> this.field == field || field.relativeTo(this.field)?.let(predicate::conditions) == true
     is FieldPredicate -> this.field == field
-    is ElementMatchFilter -> this.field == field || field.path.startsWith("${this.field.path}.")
     is ExpressionFilter -> field in expression.fields
     is SearchFilter -> field in fields
-    else -> childFilters().any { it.mentions(field) }
+    else -> childFilters().any { it.conditions(field) }
 }
 
 private fun AggregationDateUnit.temporalUnit(): TemporalUnit = when (this) {
