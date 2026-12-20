@@ -600,7 +600,7 @@
     }, {
       "code" : "analytics.catalog.not-requested",
       "status" : 409,
-      "description" : "No publication of the dataset awaits an approver."
+      "description" : "No publication of the dataset awaits an approver, or not for every reason it takes one for now."
     }, {
       "code" : "analytics.catalog.table-missing",
       "status" : 409,

@@ -73,7 +73,7 @@ class DatasetApprovalSpec {
         for (level in listOf(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL)) {
             regionNames(level)
             val reason = "The filter 1 reads the sensitive values [r.name ($level)]"
-            refusedFor(reason)
+            refusedFor("$reason. Publish it again")
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState { requestReasons.joinToString().assert().contains(reason) }
@@ -96,7 +96,7 @@ class DatasetApprovalSpec {
         givenCommands(DraftDataset("shop", "orders", northern), PublishDataset, ApproveDatasetPublication)
         givenCommands(ReviseDataset(DEFINITION), PublishDataset, ApproveDatasetPublication, RollbackDataset(1))
         regionNames(SensitivityLevel.DISPLAY)
-        refusedFor("The filter 1 reads")
+        refusedFor("Switch the dataset back to it again")
         whenCommand(RollbackDataset(1)) {
             expectEventTypes(DatasetPublicationRequested::class)
             expectState { requested.assert().isEqualTo(northern) }

@@ -155,8 +155,8 @@ class Dataset(private val state: DatasetState) {
 
     /**
      * Publishes the requested definition as it compiles against the sources now, for the reasons the request gave: one
-     * it did not give (a value it reads marked sensitive since, or at a higher level) is refused, as its approver was
-     * not shown it. Publishing again, or switching back again, requests it with the reasons it has by then.
+     * it did not give (a value it reads marked sensitive since, or at another level) is refused, as the request says
+     * nothing of it. Publishing again, or switching back again, requests it with the reasons it has by then.
      */
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand(schedules = [DropDatasetViews::class])
@@ -178,10 +178,11 @@ class Dataset(private val state: DatasetState) {
             is DatasetCompilation.Compiled -> {
                 val unseen = compiled.artifact.approvals - state.requestReasons.toSet()
                 if (unseen.isNotEmpty()) {
+                    val again = if (requested == state.definition) "Publish it" else "Switch the dataset back to it"
                     reject(
                         DatasetRejections.NOT_REQUESTED,
                         "The publication of ${state.context}.${state.name} was requested without a reason it takes an " +
-                            "approver for now: ${unseen.joinToString(" ")} Publish it, or switch back to it, again to request it for that.",
+                            "approver for now: ${unseen.joinToString(" ")} $again again, as an editor, to request it for that.",
                     )
                 }
                 published(compiled.artifact, requested, warehouse, scope)

@@ -23,7 +23,7 @@ export const AnalyticsCatalogContract = {
     ANALYTICS__CATALOG__NAME_TAKEN: 'analytics.catalog.name-taken',
     /** 409: The dataset was never published. */
     ANALYTICS__CATALOG__NOT_PUBLISHED: 'analytics.catalog.not-published',
-    /** 409: No publication of the dataset awaits an approver. */
+    /** 409: No publication of the dataset awaits an approver, or not for every reason it takes one for now. */
     ANALYTICS__CATALOG__NOT_REQUESTED: 'analytics.catalog.not-requested',
     /** 409: The source's table is no longer in the warehouse. */
     ANALYTICS__CATALOG__TABLE_MISSING: 'analytics.catalog.table-missing',
