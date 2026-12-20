@@ -73,6 +73,11 @@ export interface ChartCapture {
   palette: ChartTheme;
   /** What the legend beside it lists, as drawn: none when it shows none. */
   legend: readonly LegendEntry[];
+  /**
+   * What the chart says over its drawing on the page (`EChart`'s `notes`):
+   * drawn under the range, so its caveats go with the picture (#9937).
+   */
+  notes?: readonly string[];
 }
 
 /**
@@ -141,6 +146,7 @@ export function chartImageSvg(
     capture.legend,
     theme,
     width,
+    capture.notes,
   );
   const top = render(
     library,
@@ -203,14 +209,16 @@ function attribute(text: string): string {
 
 /**
  * The head's graphic elements and its height: the title, the range under
- * it, then the legend's entries — a dot, or a dash for a computed line, and
- * the name — in as many rows as the width takes.
+ * it, the chart's notes, each in as many lines as the width takes, then the
+ * legend's entries — a dot, or a dash for a computed line, and the name — in
+ * as many rows as the width takes.
  */
 export function headElements(
   head: ImageHead,
   legend: readonly LegendEntry[],
   theme: ChartTheme,
   width: number,
+  notes: readonly string[] = [],
 ): { elements: object[]; height: number } {
   const font = (size: number, weight = 400) =>
     `${weight} ${size}px ${theme.text.family}`;
@@ -243,6 +251,12 @@ export function headElements(
   }
   elements.push(line(head.range, y, TEXT_SIZE, theme.muted));
   y += LINE;
+  // A caveat is never cut short: it wraps, where a title may be truncated.
+  for (const note of notes)
+    for (const part of wrapped(note, room, theme.text.family)) {
+      elements.push(line(part, y, TEXT_SIZE, theme.muted));
+      y += LINE;
+    }
   let x = PAD;
   if (legend.length > 0) y += 4;
   for (const entry of legend) {
@@ -290,6 +304,30 @@ export function headElements(
   }
   if (legend.length > 0) y += LINE;
   return { elements, height: y + PAD / 2 };
+}
+
+/**
+ * `text` in lines no wider than `room`: broken at the last space that fits,
+ * or — in a script written without spaces, or a word wider than the room —
+ * at the last character that fits.
+ */
+function wrapped(text: string, room: number, family: string): string[] {
+  const lines: string[] = [];
+  let rest = text.trim();
+  while (rest !== '' && measureText(rest, family, TEXT_SIZE) > room) {
+    let end = 1;
+    while (
+      end < rest.length &&
+      measureText(rest.slice(0, end + 1), family, TEXT_SIZE) <= room
+    )
+      end++;
+    const space = rest.lastIndexOf(' ', end);
+    const cut = space > 0 ? space : end;
+    lines.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest !== '') lines.push(rest);
+  return lines;
 }
 
 /**

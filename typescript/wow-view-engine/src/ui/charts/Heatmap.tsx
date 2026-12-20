@@ -140,6 +140,7 @@ export function Heatmap({
       option={option}
       adapt={adapt}
       onClick={onClick}
+      notes={notes}
       legend={chartNotes(notes, 'heatmap-notes')}
       data={{
         'data-chart': 'heatmap',

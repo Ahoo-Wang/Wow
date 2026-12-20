@@ -127,7 +127,9 @@ export function optionOf(
       type: log ? 'log' : 'value',
       position: horizontal ? (side === 'left' ? 'bottom' : 'top') : side,
       ...(log
-        ? logBounds(axis, plan.valuesOn(side))
+        ? // As high as the linear axis reaches: a stack's top, a band, a
+          // derived line, not only each series' own values (#9936).
+          logBounds(axis, [...plan.valuesOn(side), reach.high])
         : owned
           ? { min: owned.min, max: owned.max, interval: owned.interval }
           : {

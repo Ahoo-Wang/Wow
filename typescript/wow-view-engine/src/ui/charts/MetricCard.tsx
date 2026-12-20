@@ -406,12 +406,16 @@ export function MetricCard({
   /**
    * The headline number as its own column reads it, so a card of money says
    * ¥10,230.00 where the table under it says the same. `MetricCardSpec.format`
-   * still wins: it is an instruction about this card.
+   * still wins: it is an instruction about this card, and a headline sent as
+   * a number's exact text (`measured`) is a number too, written by it through
+   * its decimal string (#9938). Only a moment, a text that is no number, is
+   * written as its column reads it whatever the card's format.
    */
   const show = (value: number | string) =>
-    card?.format === undefined || typeof value === 'string'
+    card?.format === undefined ||
+    (typeof value === 'string' && data.measured === undefined)
       ? label(card?.metric, value)
-      : formatValue(value, card.format, locale);
+      : formatValue(value as number | `${number}`, card.format, locale);
   // A change of the headline, signed, as `show` writes the headline — and a
   // percentage's in points (`ChangeAmount`).
   const amountOf = (delta: number) =>

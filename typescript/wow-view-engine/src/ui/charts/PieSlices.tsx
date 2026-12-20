@@ -104,6 +104,7 @@ export function PieSlices({
             other,
             total,
             adds: additive,
+            cutShort,
             animate,
             pickable,
           },
@@ -121,6 +122,7 @@ export function PieSlices({
       other,
       total,
       additive,
+      cutShort,
       animate,
       pickable,
       lit,
@@ -189,12 +191,11 @@ export function PieSlices({
   // note, so the slices' shares never go without their basis (#7970).
   const partBasis = cutShort === true || (data.omitted ?? 0) > 0;
   const leadSays = listed !== undefined && measure !== undefined;
+  const basis = messages.label('label.chart.share-basis');
   // The groups left out for want of a number are said above the legend, as
   // a cartesian chart's gaps are, and above the plot when there is none.
   const notes = [
-    ...(partBasis && !leadSays
-      ? [messages.label('label.chart.share-basis')]
-      : []),
+    ...(partBasis && !leadSays ? [basis] : []),
     ...(data.omitted
       ? [messages.label('label.chart.pie.omitted', { count: data.omitted })]
       : []),
@@ -217,6 +218,8 @@ export function PieSlices({
       onClick={onClick}
       hug={hug}
       legendEntries={listed ? entries : undefined}
+      // The picture has no lead: the basis is one of its notes.
+      notes={partBasis && leadSays ? [basis, ...notes] : notes}
       legend={
         at && {
           at,
@@ -230,9 +233,7 @@ export function PieSlices({
                       data-slot="pie-measure"
                       className="fve:text-foreground fve:font-medium"
                     >
-                      {partBasis
-                        ? `${measure} · ${messages.label('label.chart.share-basis')}`
-                        : measure}
+                      {partBasis ? `${measure} · ${basis}` : measure}
                     </li>
                   )
                 }

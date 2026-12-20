@@ -120,6 +120,7 @@ export function ScatterPoints({
       className={className}
       option={option}
       onClick={onClick}
+      notes={notes}
       legend={
         notes.length > 0
           ? {

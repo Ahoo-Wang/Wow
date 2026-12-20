@@ -160,6 +160,13 @@ interface EChartProps {
    */
   legendEntries?: readonly LegendEntry[];
   /**
+   * What the chart says over its drawing as text beside it — groups left
+   * out, a basis, a scale drawn otherwise than asked — the same strings, so
+   * a picture of it keeps its caveats in its head once it has left the page
+   * (#9937). Left out: nothing said.
+   */
+  notes?: readonly string[];
+  /**
    * The widest the plot grows beside a legend on its right, from its height
    * and the type; the two are then centred in the frame. A pie is a circle:
    * taking all the width the legend left, it stood a hand's width from the
@@ -212,6 +219,7 @@ export function EChart({
   zoomFor,
   onBrush,
   legendEntries,
+  notes,
   chunk,
   plotHeight,
 }: EChartProps) {
@@ -265,6 +273,7 @@ export function EChart({
     patterned,
     zoomFor,
     legendEntries,
+    notes,
   });
   useLayoutEffect(() => {
     latest.current = {
@@ -276,6 +285,7 @@ export function EChart({
       patterned,
       zoomFor,
       legendEntries,
+      notes,
     };
   });
   // The drawing as a picture takes it (D33 Q58): the option for the theme
@@ -300,6 +310,7 @@ export function EChart({
         height,
         palette: theme,
         legend: (now.legendEntries ?? []).filter(entry => !entry.hidden),
+        notes: now.notes ?? [],
       };
     });
     return () => image.register(null);

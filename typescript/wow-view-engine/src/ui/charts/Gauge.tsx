@@ -56,6 +56,7 @@ export function Gauge({
       className={className}
       option={option}
       chunk="statistics"
+      notes={notes}
       legend={chartNotes(notes, 'gauge-notes')}
       data={{
         'data-chart': 'gauge',

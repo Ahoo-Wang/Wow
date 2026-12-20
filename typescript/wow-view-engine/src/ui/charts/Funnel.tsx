@@ -151,6 +151,13 @@ export function Funnel({
           ? funnelPlotHeight(data.stages.length, horizontal)
           : undefined
       }
+      notes={[
+        ...(cumulative
+          ? [messages.label('label.chart.column.cumulative')]
+          : []),
+        ...(overall !== undefined ? [overall] : []),
+        ...(drawn.length > 1 ? [messages.label('label.chart.funnel.key')] : []),
+      ]}
       legend={
         drawn.length > 1 || cumulative
           ? {

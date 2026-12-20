@@ -87,6 +87,7 @@ export function Boxplot({
       option={option}
       onClick={onClick}
       chunk="statistics"
+      notes={notes}
       legend={chartNotes(notes, 'boxplot-notes')}
       data={{
         'data-chart': 'boxplot',

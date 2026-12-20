@@ -150,6 +150,7 @@ export function Profiles({
       adapt={adapt}
       onClick={onClick}
       chunk="statistics"
+      notes={notes}
       legend={legend}
       legendEntries={at ? entries : undefined}
       data={{
