@@ -380,4 +380,56 @@ class AccessResolveRoutesTest {
         res["authorized"].booleanValue().assert().isFalse()
         res["ttlSeconds"].intValue().assert().isEqualTo(0)
     }
+
+    @Test
+    fun `sanitizes resolver failures via FailureProblems, enforces spaceHeader, and rejects non-JSON Content-Type`() {
+        val failingRouter = accessResolveRoutes(
+            manifest = manifest,
+            access = accessPolicies,
+            callerResolver = CallerResolver { throw IllegalStateException("internal secret token") },
+            options = WowHttpOptions(spaceHeader = "CoSec-Space-Id"),
+            requireService = false,
+        )
+        val failingBody = WebTestClient.bindToRouterFunction(failingRouter).build()
+            .post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"requests":[{"aggregate":"docs.document","queryType":"list"}]}""")
+            .exchange()
+            .expectStatus().isEqualTo(500)
+            .expectBody(String::class.java).returnResult().responseBody!!
+        failingBody.assert().doesNotContain("internal secret token")
+
+        val spaceRouter = accessResolveRoutes(
+            manifest = manifest,
+            access = accessPolicies,
+            callerResolver = CallerResolver { fullCaller },
+            options = WowHttpOptions(spaceHeader = "CoSec-Space-Id"),
+            requireService = false,
+        )
+        val spaceClient = WebTestClient.bindToRouterFunction(spaceRouter).build()
+        val payload = """{"requests":[{"aggregate":"docs.document","queryType":"list"}]}"""
+
+        // Mismatched custom spaceHeader -> 403
+        spaceClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header("CoSec-Space-Id", "other-space")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isForbidden
+
+        // Default Wow-Space rejected when host configures a custom spaceHeader -> 400
+        spaceClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SPACE, "s-1")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isBadRequest
+
+        // Non-JSON Content-Type -> 415
+        spaceClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .contentType(MediaType.TEXT_PLAIN)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isEqualTo(415)
+    }
 }

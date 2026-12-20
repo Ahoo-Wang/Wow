@@ -42,6 +42,7 @@ import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.awaitBytesOrNull
+import me.ahoo.wow.http.caller.AcceptPolicy
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
@@ -163,7 +164,6 @@ internal class QueryHandler(
             // The caller in its own scope, which the read authorizers are asked about first: a descriptor reads no
             // Wow-Scope, since its content is the same in every scope.
             val caller = targets.of(target.type, authenticator.authenticate(request)).vouchedFor(request)
-            Negotiation.checkAcceptable(request, alsoEventStream = false)
             val gateway = checkNotNull(queries.gateway(target.type, target.model))
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
             tagged(request, described.version, QueryJson.mapper.writeValueAsBytes(described), target.rebuilding())
@@ -205,7 +205,6 @@ internal class QueryHandler(
         val tagFilter = datasetTagParameter(request)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
-        Negotiation.checkAcceptable(request, alsoEventStream = false)
         val actions = queries.datasetActions
         val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.mapNotNull { gateway ->
             val dataset = gateway.dataset
@@ -268,7 +267,7 @@ internal class QueryHandler(
 
     /** A dataset path that names no dataset: 404 `wow.query.dataset-not-found`. */
     suspend fun noDataset(request: ServerRequest): ServerResponse = answering(null) {
-        authenticator.authenticate(request)
+        authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset at ${request.path()}.").respond()
     }
 
@@ -310,7 +309,8 @@ internal class QueryHandler(
 
     /** The query caller of [request] for a query of [type]. */
     private suspend fun caller(request: ServerRequest, type: AggregateType): QueryCaller {
-        val caller = authenticator.authenticate(request)
+        // Deferred: POST /query negotiates SSE from the body; GET /query hides invisible datasets behind 404 first.
+        val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         val named = named(request)
         return targets.of(type, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
             .vouchedFor(request)

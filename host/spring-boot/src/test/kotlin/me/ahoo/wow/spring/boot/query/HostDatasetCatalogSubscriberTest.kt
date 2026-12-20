@@ -595,4 +595,19 @@ class HostDatasetCatalogSubscriberTest {
             subscriber.degraded.assert().isEqualTo(HostDatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
         }
     }
+
+    @Test
+    fun `http catalog feed client closes its owned HttpClient and subscriber closes shared client on stop`() {
+        val options = HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1")
+        HttpCatalogFeedClient(options).use { feedClient ->
+            feedClient.buildUri(null).toString().assert()
+                .isEqualTo("http://127.0.0.1:1/analytics-catalog/publications?channel=stable")
+        }
+        val subscriber = HostDatasetCatalogSubscriber(
+            QueryDatasets(),
+            options.copy(sseEnabled = true),
+        )
+        subscriber.close()
+        subscriber.isRunning.assert().isFalse()
+    }
 }

@@ -27,6 +27,7 @@ import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.http.bff.federatedDatasetBffRoutes
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
+import me.ahoo.wow.spring.boot.node.RoutesScope
 import me.ahoo.wow.spring.boot.security.IdentityRelaying
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -76,11 +77,17 @@ class DatasetBffAutoConfiguration {
         options = WowClientOptions(timeout = options.timeout, connectTimeout = options.connectTimeout),
     )
 
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
+    internal fun wowDatasetBffRoutesScope(): RoutesScope = RoutesScope()
+
     @Bean(name = [BFF_ROUTES_BEAN])
     @ConditionalOnMissingBean(name = [BFF_ROUTES_BEAN])
     internal fun wowDatasetBffRoutes(
         options: FederatedDatasetBffOptions,
         @Qualifier(BFF_CLIENT_BEAN) wowDatasetBffClient: WowClient,
+        routes: RoutesScope,
         environment: Environment,
     ): RouterFunction<ServerResponse> {
         val withheld = IdentityRelaying.withheldHeaders(environment)
@@ -102,7 +109,7 @@ class DatasetBffAutoConfiguration {
                 }
             }
         }
-        return federatedDatasetBffRoutes(options, fetcher, withheldHeaders = withheld)
+        return federatedDatasetBffRoutes(options, fetcher, scope = routes.scope, withheldHeaders = withheld)
     }
 
     private fun forwardedHeadersOf(request: ServerRequest, withheld: Set<String>): Map<String, String> {
