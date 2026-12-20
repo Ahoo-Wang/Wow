@@ -30,6 +30,7 @@ import {
   type FieldDefinition,
   type FieldOption,
   type FilterLeaf,
+  type FilterNode,
   type FilterOperatorName,
   type FilterTree,
   type FilterValue,
@@ -353,7 +354,8 @@ function pressedFrom(
 /**
  * The board's filters as the condition one panel is narrowed by, in its own
  * field names: each filter wired to it (`bindings`) that holds a value,
- * ANDed. A filter the panel is not wired to is left out — it does not reach
+ * ANDed, a second filter on one panel field nested as its own conjunct.
+ * A filter the panel is not wired to is left out — it does not reach
  * that panel, which is what the panel then says (「不受此筛选影响」). Among
  * conditions ANDed, leaving one out asks a wider question, never a wrong
  * one, which an arbitrary tree could not promise.
@@ -366,8 +368,9 @@ export function panelFilterTree(
   kinds: FieldKindRegistry,
 ): FilterTree | null {
   const byName = new Map(filtersOf(config).map(field => [field.name, field]));
-  const children: FilterLeaf[] = [];
+  const children: FilterNode[] = [];
   const bound = new Set<string>();
+  const asked = new Set<string>();
   for (const binding of bindings) {
     if (bound.has(binding.dashboardField)) continue;
     const field = byName.get(binding.dashboardField);
@@ -378,7 +381,18 @@ export function panelFilterTree(
       filters.values[binding.dashboardField],
       kinds,
     );
-    if (leaf) children.push({ ...leaf, field: binding.panelField });
+    if (!leaf) continue;
+    const condition: FilterLeaf = { ...leaf, field: binding.panelField };
+    // Two filters wired to one panel field narrow it together, each its own
+    // conjunct: side by side in one group they would read as one field
+    // named twice (`filter.field.duplicate-in-group`), and the panel would
+    // stop (#9924).
+    children.push(
+      asked.has(condition.field)
+        ? { op: 'and', children: [condition] }
+        : condition,
+    );
+    asked.add(condition.field);
   }
   return children.length > 0 ? { op: 'and', children } : null;
 }
