@@ -482,6 +482,7 @@ src/
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
     normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion
     nullCondition.ts          — `nullCondition`: eq/ne written with null read as is-null/is-not-null
+    ownedPanelFilters.ts      — The filters of a view a tool writes into a panel, read as `view_query` reads them or refused (`readOwnedPanel`)
     prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
     queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
     queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`
