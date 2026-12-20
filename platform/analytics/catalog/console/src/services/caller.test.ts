@@ -207,6 +207,25 @@ describe("the CoSec sign-in", () => {
     expect(listener).toHaveBeenCalledTimes(3);
   });
 
+  it("follows the token another tab signs in with, or out of", async () => {
+    const store = new CallerStore(localStorage, new TokenStorage());
+    const listener = vi.fn();
+    store.subscribe(listener);
+    // Another tab of this browser: its own token storage over the same key.
+    const otherTab = new TokenStorage();
+    otherTab.signIn({
+      accessToken: accessToken({ sub: "bob" }),
+      refreshToken: accessToken({ sub: "bob" }),
+    });
+    await vi.waitFor(() =>
+      expect(store.get()).toMatchObject({ user: "bob", via: "cosec" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(1);
+    otherTab.signOut();
+    await vi.waitFor(() => expect(store.get()).toBeNull());
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses a token that is not one, or has expired, and keeps the caller", () => {
     const store = new CallerStore(null, new TokenStorage());
     store.set(ALICE);

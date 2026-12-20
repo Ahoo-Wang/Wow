@@ -160,6 +160,13 @@ export class CallerStore {
   ) {
     this.headers = readCaller(this.read());
     this.caller = this.current();
+    // The token is shared with other tabs and CoSec front ends, and the
+    // requests read it from storage: who the console says is calling follows
+    // a sign-in or sign-out made there.
+    this.tokens?.addListener({
+      name: STORAGE_KEY,
+      handle: () => this.tokensChanged(),
+    });
   }
 
   get = (): CatalogCaller | null => this.caller;
@@ -177,7 +184,7 @@ export class CallerStore {
     const why: SignedOut =
       caller.via !== "cosec"
         ? "headers-refused"
-        : caller.expiresAt !== undefined && caller.expiresAt <= Date.now()
+        : expired(caller)
           ? "expired"
           : "refused";
     this.tokens?.signOut();
@@ -231,6 +238,16 @@ export class CallerStore {
 
   private current(): CatalogCaller | null {
     return tokenCaller(this.tokens) ?? this.headers;
+  }
+
+  private tokensChanged(): void {
+    const next = this.current();
+    if (sameCaller(next, this.caller)) return;
+    // A token let go once it ran out (the client drops one it cannot
+    // refresh) is said to have expired; another tab's sign-out says nothing.
+    if (next) this.why = null;
+    else if (this.caller && expired(this.caller)) this.why = "expired";
+    this.changed();
   }
 
   private changed(): void {
@@ -294,6 +311,23 @@ export function callerHeaders(
     if (!current || current.via === "cosec") return null;
     return { user: current.user, tenant: current.tenant, roles: current.roles };
   });
+}
+
+function expired(caller: CatalogCaller): boolean {
+  return (
+    caller.via === "cosec" &&
+    caller.expiresAt !== undefined &&
+    caller.expiresAt <= Date.now()
+  );
+}
+
+function sameCaller(a: CatalogCaller | null, b: CatalogCaller | null): boolean {
+  if (!a || !b) return a === b;
+  return (
+    callerKey(a) === callerKey(b) &&
+    a.via === b.via &&
+    a.expiresAt === b.expiresAt
+  );
 }
 
 /** What a caller is known by: another one reads other records. */
