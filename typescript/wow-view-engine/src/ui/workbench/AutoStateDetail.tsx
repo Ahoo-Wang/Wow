@@ -19,6 +19,7 @@ import type {
 import { isMaskedField } from '../../model/index.js';
 import type { RecordRow } from '../../record/index.js';
 import type { RecordDetailSection } from '../../react/index.js';
+import { isFieldUnsaid, WITHHELD_TARGET } from '../../runtime/actionNeeds.js';
 import { sourceReason } from '../../runtime/failure/sourceReason.js';
 import { Skeleton } from '../components/skeleton.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -59,26 +60,46 @@ export function buildAutoStateDetail(
         if (field && isMaskedField(field, definition.access)) continue;
         const id = readStringValue(context.row.data, target.field);
         if (!id) continue;
+        // A masked tenant is none: asked in it, the state is of nobody's.
+        const isUnsaid =
+          target.tenantField !== undefined &&
+          isFieldUnsaid(target.tenantField, definition);
         const tenantId = target.tenantField
           ? (readStringValue(context.row.data, target.tenantField) ?? undefined)
           : undefined;
         dynamic.push({
           id: `auto-state:${target.field}`,
           title: target.label ?? target.field,
-          render: () => (
-            <AutoStatePreview
-              client={client}
-              entryOrPath={target.entryOrPath}
-              field={target.field}
-              id={id}
-              tenantId={tenantId}
-            />
-          ),
+          render: () =>
+            isUnsaid ? (
+              <WithheldTarget />
+            ) : (
+              <AutoStatePreview
+                client={client}
+                entryOrPath={target.entryOrPath}
+                field={target.field}
+                id={id}
+                tenantId={tenantId}
+              />
+            ),
         });
       }
       return [...existing, ...dynamic];
     },
   };
+}
+
+function WithheldTarget() {
+  const messages = useViewMessages();
+  return (
+    <StatusStrip
+      tone="warning"
+      slot="auto-state-withheld"
+      title={messages.label('label.dataset.state-unavailable', {
+        reason: messages.say(WITHHELD_TARGET),
+      })}
+    />
+  );
 }
 
 function AutoStatePreview({

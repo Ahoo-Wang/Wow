@@ -17,6 +17,7 @@ import type {
 } from '@ahoo-wang/wow-client/dsl';
 import type { RecordKey, TextResolver, TextWords } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
+import { actionsOver } from '../runtime/actionNeeds.js';
 import {
   actionState,
   choiceOf,
@@ -133,6 +134,11 @@ function findProviderDescriptor(
     : undefined;
 }
 
+/** The declared actions, as they are taken over the records on screen. */
+function declaredOver(binding: RecordSurfaceBinding) {
+  return actionsOver(binding.declaredActions, binding.runtime);
+}
+
 function listAvailableActionsAtPlace(
   binding: RecordSurfaceBinding,
   place: WorkbenchActionPlace,
@@ -142,7 +148,7 @@ function listAvailableActionsAtPlace(
 ): readonly { readonly id: string; readonly title: string }[] {
   const seen = new Map<string, string>();
   if (place !== 'global') {
-    for (const item of offeredAt(binding.declaredActions, place)) {
+    for (const item of offeredAt(declaredOver(binding), place)) {
       seen.set(item.id, resolveText(item.label, resolver));
     }
   }
@@ -190,7 +196,7 @@ function evaluateDeclaredActionPlan(params: {
   } = params;
   const declaredAction =
     place !== 'global'
-      ? offeredAt(binding.declaredActions, place).find(i => i.id === actionId)
+      ? offeredAt(declaredOver(binding), place).find(i => i.id === actionId)
       : undefined;
   if (!declaredAction) {
     const atPlaceItems = listAvailableActionsAtPlace(
@@ -206,7 +212,7 @@ function evaluateDeclaredActionPlan(params: {
       p =>
         p !== place &&
         ((p !== 'global' &&
-          offeredAt(binding.declaredActions, p).some(i => i.id === actionId)) ||
+          offeredAt(declaredOver(binding), p).some(i => i.id === actionId)) ||
           findProviderDescriptor(
             binding,
             actionId,

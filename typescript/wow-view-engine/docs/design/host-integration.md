@@ -301,6 +301,7 @@ const executionActions = (commands: ExecutionCommands) =>
 - **到点重算**：面上取所有看得见的记录（页上的行与详情里那条）的最早 `changesAt`，只开一个定时器，到点把引擎的钟拨到现在；时钟落后只会让规则「早问」、拒绝并报出翻转时刻，于是立即更正。定时器至少等 1 秒：一个总说「再过一刻」的 `changesAt`（目标随 `now` 走）不会让面不停重算。
 - **播报**：命令开始与结局在面的播报区各说一次（`useSurfaceAnnouncer`／工作台的记录播报区），状态条本身是 `role=status`（全失败是 `alert`）。用 props 传措辞的宿主（`DataWorkbench messages`）上也说宿主的话：记录视图的部件在面的 Provider 之上，措辞由 `RecordParts` 传给 `useActionSurface`（A11Y-2）。命令之后的刷新不再单独念「共 N 条记录」盖掉结局：结局先说并留着，刷新期间不说「正在查询」，落地后合成一句「发货 · SO-1003 已完成；共 4 条记录」（`useQueryAnnouncement` 的 `lead`）。
 - **规则读了没取回的字段**（9.2.2）：一行只带显示的列、行键、卡片字段、排序与汇总读的字段和 `record.rowFields`（`recordProjection`）。规则是函数，引擎看不出它读了什么，所以在**开发构建**（`NODE_ENV` 为 `development`）里，引擎为每个记录视图的运行时登记一个观察（`src/runtime/actionReads.ts` 的 `watchActionReads`，由 `RuntimeFactory` 登记），操作面问规则时把页上的行换成只观察读取的代理（`watchedActions`）：读到定义声明了、行却没取回的路径，经 `onIssue` 报一条警告 `record.action.unfetched`（参数 `action`、`field`、`definition`、`view`），同一视图同一字段只报一次（没保存过的视图以定义 id 为键，重开不再报）；控制台缺省的报告附上「写进 `record.rowFields`」的提示。代理只拦读、照原样返回值，规则的结论与没有代理时一样；每行只做一个代理（嵌套对象也各一个），规则对同一行问几次拿到的都是同一个对象；对代理做 `structuredClone` 会抛错，`in`、`Object.keys` 不触发提示；详情里整条读来的记录与 `run` 拿到的行不经代理。生产构建不登记、不做代理，行为与之前逐字相同。
+- **操作要原样发出的字段**（#10154）：目标的标识与租户写进 `RecordAction.needs`。数据源遮盖了其中一个，或从不给出它，这条记录就没有说出目标是谁：操作不可用，并说明原因，不把遮盖后的文字当标识或租户发出。遮盖以视图此刻运行的定义为准。数据集的引用动作（`datasetReferenceActions`）已自带；引用字段的 `tenantField` 随它一起取回（`recordProjection`）。
 - **没做**：**runMany**（命令有批量版本时再加）、嵌入视图（`EmbeddedView`）上的声明式操作（它今天是只读的，行命令只有宿主自己的 `rowActions`）、从命令 schema 推出 `form`（等命令链路的方案）。
 
 ## 6. 测试与 skills

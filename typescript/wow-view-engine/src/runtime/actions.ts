@@ -180,6 +180,12 @@ export interface RecordAction {
    */
   available?(row: RecordRow, context: ActionContext): Availability;
   /**
+   * The fields of a record `run` sends as they are: its target's id, its
+   * tenant. Where the source masks one or never hands it out, the record does
+   * not say which target it names, and the action is refused with that reason.
+   */
+  readonly needs?: readonly string[];
+  /**
    * When `available` next changes on its own — a prepared execution becomes
    * preparable once it times out — as the moment it changes; nothing when
    * only a new state changes it. The engine asks again then, so the host

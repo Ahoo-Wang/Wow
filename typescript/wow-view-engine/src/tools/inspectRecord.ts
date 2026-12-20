@@ -27,6 +27,7 @@ import {
 import type { FieldDefinition, RecordViewConfig } from '../model/index.js';
 import { validateKanban } from '../record/kanban.js';
 import type { SummaryRow } from '../record/summaries.js';
+import { actionsOver } from '../runtime/actionNeeds.js';
 import type { RecordActions } from '../runtime/actions.js';
 import type { RecordViewRuntime, ViewEngine } from '../runtime/index.js';
 import type {
@@ -397,7 +398,7 @@ export function buildRecordInspect(options: {
   const actionsOut =
     include.has('actions') && (declaredActions || actionProvider)
       ? buildRecordActionsSummary({
-          declaredActions,
+          declaredActions: actionsOver(declaredActions, runtime),
           actionProvider,
           allRows: listed,
           selectedKeys: shownSelection,

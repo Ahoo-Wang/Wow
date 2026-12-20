@@ -16,6 +16,7 @@ import type { RecordKey } from '../../model/index.js';
 import type { RecordRow } from '../../record/index.js';
 import type { RecordViewRuntime } from '../../runtime/index.js';
 import { reportError, viewPlace } from '../../runtime/failure/failures.js';
+import { actionsOver } from '../../runtime/actionNeeds.js';
 import { watchedActions } from '../../runtime/actionReads.js';
 import {
   offeredAt,
@@ -146,7 +147,7 @@ export function useActionSurface({
   // tells `onIssue` of a field they did not fetch (`actionReads.ts`); in
   // production these are the host's actions as declared.
   const rules = useMemo(
-    () => watchedActions(actions, runtime, table.rows),
+    () => watchedActions(actionsOver(actions, runtime), runtime, table.rows),
     [actions, runtime, table.rows],
   );
   const controller = useKeyedRecordActions({
