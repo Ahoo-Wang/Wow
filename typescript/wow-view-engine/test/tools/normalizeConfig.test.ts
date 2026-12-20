@@ -286,15 +286,16 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
           operator: FilterOperator.BETWEEN,
           value: { type: 'absolute', from: '2026-09-17', to: '2026-09-17' },
         },
+        // Strict bounds keep their meaning by the adjacent day (#9913).
         {
           field: 'createdAt',
           operator: FilterOperator.GTE,
-          value: { type: 'absolute', from: '2026-09-01' },
+          value: { type: 'absolute', from: '2026-09-02' },
         },
         {
           field: 'createdAt',
           operator: FilterOperator.LTE,
-          value: { type: 'absolute', from: '2026-09-30' },
+          value: { type: 'absolute', from: '2026-09-29' },
         },
         { field: 'amount', operator: FilterOperator.BETWEEN, value: [10, 200] },
         { field: 'amount', operator: FilterOperator.GT, value: 5 },

@@ -527,3 +527,25 @@ export function toReferenceValue(raw: unknown): ReferenceFilterValue | null {
   }
   return { items };
 }
+
+const DAY_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * The value a strict date bound (`gt`, `lt`) keeps its meaning by as an
+ * inclusive one: a day moves to the next (`gt`) or the previous (`lt`)
+ * day, an instant is kept (inclusive differs at that instant alone), and a
+ * relative or preset value, which has no adjacent bound, is refused
+ * (`undefined`). An inclusive bound is kept as given.
+ */
+export function strictDateBound(op: string, value: unknown): unknown {
+  if (op !== FilterOperators.GT && op !== FilterOperators.LT) return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'string') return undefined;
+  const day = DAY_ONLY.exec(value.trim());
+  if (!day) return Number.isNaN(Date.parse(value)) ? undefined : value;
+  const date = new Date(
+    Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])),
+  );
+  date.setUTCDate(date.getUTCDate() + (op === FilterOperators.GT ? 1 : -1));
+  return date.toISOString().slice(0, 10);
+}

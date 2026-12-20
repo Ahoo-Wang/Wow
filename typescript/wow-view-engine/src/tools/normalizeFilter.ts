@@ -32,6 +32,7 @@ import {
   coerceDateBound,
   coerceDateTimeValue,
   isDateField,
+  strictDateBound,
   toReferenceValue,
 } from './normalizeDateValue.js';
 import { isRecordObject } from './text.js';
@@ -272,11 +273,15 @@ function convertFieldExpression(
         op === FilterOperators.GT || op === FilterOperators.GTE
           ? FilterOperators.GTE
           : FilterOperators.LTE;
+      // A date field compares by on-or-before and on-or-after only: a
+      // strict bound keeps its meaning by the adjacent one (#9913).
+      const value = strictDateBound(op, expr.value);
+      if (value === undefined) return null;
       return [
         makeLeaf(
           fieldName,
           mappedOp,
-          coerceDateTimeValue(expr.value, mappedOp, field),
+          coerceDateTimeValue(value, mappedOp, field),
         ),
       ];
     }
