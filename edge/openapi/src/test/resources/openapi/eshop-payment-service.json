@@ -5768,6 +5768,9 @@
       "eshop-payment.payment.PaymentRefunded" : {
         "type" : "object",
         "properties" : {
+          "disputeId" : {
+            "type" : [ "string", "null" ]
+          },
           "reason" : {
             "type" : "string"
           }
@@ -5802,6 +5805,9 @@
       "eshop-payment.payment.RefundPayment" : {
         "type" : "object",
         "properties" : {
+          "disputeId" : {
+            "type" : [ "string", "null" ]
+          },
           "reason" : {
             "type" : "string"
           }

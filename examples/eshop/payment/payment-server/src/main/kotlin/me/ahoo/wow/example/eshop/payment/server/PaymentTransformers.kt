@@ -32,7 +32,7 @@ class PaymentTransformers {
 
 /**
  * Adapts the gateway's chargeback callback, [ChargebackNotified], mounted under the payment: the refund of the payment
- * it names. The command's headers keep the dispute ([DISPUTE_ID]), and so does the payment's event stream.
+ * it names, by the dispute that took the money back. The command's headers keep the dispute ([DISPUTE_ID]), and so does the payment's event stream.
  */
 class Chargebacks : CommandTransformer {
     override val input: CommandType = CommandType.of(EshopPaymentContract.Payment.TYPE, ChargebackNotified::class.java)
@@ -42,7 +42,7 @@ class Chargebacks : CommandTransformer {
         return CommandTarget.of(
             type = CommandType.of(EshopPaymentContract.Payment.TYPE, RefundPayment::class.java),
             aggregateId = chargeback.merchantReference,
-            body = RefundPayment("Chargeback ${chargeback.disputeId}: ${chargeback.reason}"),
+            body = RefundPayment("Chargeback ${chargeback.disputeId}: ${chargeback.reason}", chargeback.disputeId),
             headers = input.headers + (DISPUTE_ID to chargeback.disputeId),
         )
     }

@@ -26,6 +26,7 @@ export interface PaymentFailed {
  * - key: `eshop-payment.payment.PaymentRefunded`
  */
 export interface PaymentRefunded {
+  disputeId?: string | null;
   reason: string;
 }
 
@@ -64,6 +65,7 @@ export interface PaymentSucceeded {
  * - key: `eshop-payment.payment.RefundPayment`
  */
 export interface RefundPayment {
+  disputeId?: string | null;
   reason: string;
 }
 

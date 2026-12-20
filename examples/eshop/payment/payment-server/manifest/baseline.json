@@ -257,6 +257,22 @@
       "derives" : [ "eshop-ordering.order.PayOrder" ],
       "start" : "end"
     }, {
+      "name" : "PaymentGatewaySaga.onPaymentRefunded",
+      "kind" : "saga",
+      "source" : {
+        "context" : "eshop-payment",
+        "aggregates" : [ "payment" ],
+        "events" : [ "PaymentRefunded" ]
+      },
+      "function" : {
+        "kind" : "saga",
+        "context" : "eshop-payment",
+        "processor" : "PaymentGatewaySaga",
+        "name" : "onPaymentRefunded"
+      },
+      "derives" : [ ],
+      "start" : "end"
+    }, {
       "name" : "PaymentGatewaySaga.onPaymentRequested",
       "kind" : "saga",
       "source" : {
@@ -598,6 +614,9 @@
     "eshop-payment.payment.PaymentRefunded" : {
       "type" : "object",
       "properties" : {
+        "disputeId" : {
+          "type" : [ "string", "null" ]
+        },
         "reason" : {
           "type" : "string"
         }
@@ -635,6 +654,9 @@
     "eshop-payment.payment.RefundPayment" : {
       "type" : "object",
       "properties" : {
+        "disputeId" : {
+          "type" : [ "string", "null" ]
+        },
         "reason" : {
           "type" : "string"
         }

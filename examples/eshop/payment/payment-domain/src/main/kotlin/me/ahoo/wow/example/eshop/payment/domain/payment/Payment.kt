@@ -71,7 +71,7 @@ class Payment(private val state: PaymentState) {
     }
 
     fun onCommand(command: RefundPayment): PaymentRefunded? = when (state.status) {
-        PaymentStatus.SUCCEEDED -> PaymentRefunded(command.reason)
+        PaymentStatus.SUCCEEDED -> PaymentRefunded(command.reason, command.disputeId)
         PaymentStatus.REFUNDED -> null
         else -> wrongStatus("be refunded")
     }

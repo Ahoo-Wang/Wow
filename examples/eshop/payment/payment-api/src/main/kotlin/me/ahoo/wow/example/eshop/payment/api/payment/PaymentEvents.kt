@@ -32,9 +32,11 @@ data class PaymentFailed(
     val reason: String,
 )
 
+/** The payment was refunded, for [reason]: by the gateway's dispute [disputeId], or, without one, by the shop. */
 @Summary("A payment was refunded")
 data class PaymentRefunded(
     val reason: String,
+    val disputeId: String? = null,
 )
 
 /** Where a payment is: requested, then succeeded or failed; a succeeded one may be refunded. */

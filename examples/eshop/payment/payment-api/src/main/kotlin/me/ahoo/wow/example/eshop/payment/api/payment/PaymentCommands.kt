@@ -57,9 +57,11 @@ data class FailPayment(
 
 /**
  * Refunds a confirmed payment, for [reason]. The order-payment saga sends it when the ordering context refuses the
- * payment: the order was cancelled meanwhile, when its grace period passed, say.
+ * payment: the order was cancelled meanwhile, when its grace period passed, say. The gateway saga then returns the
+ * money through the gateway, unless [disputeId] names the gateway's dispute that took it back already.
  */
 @Summary("Refund a payment")
 data class RefundPayment(
     val reason: String,
+    val disputeId: String? = null,
 )

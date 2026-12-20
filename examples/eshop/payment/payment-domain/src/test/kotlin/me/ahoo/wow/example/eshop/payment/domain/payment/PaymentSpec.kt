@@ -118,6 +118,13 @@ class PaymentSpec {
     }
 
     @Test
+    fun `a refund by a dispute should say so`() = paymentSpec {
+        given(PaymentRequested(ORDER, AMOUNT))
+        given(PaymentSucceeded(TRANSACTION))
+        whenCommand(RefundPayment(REFUSED, "dispute-7")) { expectEvents(PaymentRefunded(REFUSED, "dispute-7")) }
+    }
+
+    @Test
     fun `a requested payment should not be refunded`() {
         paymentSpec {
             given(PaymentRequested(ORDER, AMOUNT))
