@@ -99,7 +99,8 @@ class HostDatasetCatalogProtectionTest {
         val lkg = tempDir.resolve("lkg.json")
         val datasets = QueryDatasets()
         val readable = simpleDescriptor("orders")
-        val subscriber = following(datasets, readable, unreadable(), unreadable(), readable, unreadable(), lkg = lkg)
+        val subscriber =
+            following(datasets, readable, unreadable(), unreadable(), readable, readable, unreadable(), lkg = lkg)
         subscriber.sync()
         datasets[orders]!!.unavailable.assert().isNull()
         // The same unreadable publication at the next sync stays refused and unavailable.
@@ -108,9 +109,11 @@ class HostDatasetCatalogProtectionTest {
             datasets[orders]!!.unavailable.assert().isEqualTo("this node cannot read its protection")
             subscriber.refused.keys.assert().containsExactly(orders)
         }
-        subscriber.sync()
-        datasets[orders]!!.unavailable.assert().isNull()
-        subscriber.refused.assert().isEmpty()
+        repeat(2) {
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isNull()
+            subscriber.refused.assert().isEmpty()
+        }
         subscriber.sync()
 
         // A restart without the catalog: the snapshot holds the publication, refused again, and no version before it.
@@ -128,7 +131,7 @@ class HostDatasetCatalogProtectionTest {
     ): Unit = runBlocking {
         val datasets = QueryDatasets()
         val unnamed = simpleDescriptor("orders").copy(catalogVersion = 3, identity = "undeclared")
-        val feeds = ArrayDeque(listOf(unreadable(), unnamed, unreadable(), null))
+        val feeds = ArrayDeque(listOf(unreadable(), unnamed, unreadable(), UNMODIFIED, null))
         val parent = tempDir.resolve("lkg")
         java.nio.file.Files.writeString(parent, "a file where the directory goes")
         val lkg = parent.resolve("lkg.json")
@@ -141,6 +144,7 @@ class HostDatasetCatalogProtectionTest {
             ),
             client = CatalogFeedClient { since, _ ->
                 val next = feeds.removeFirst()
+                if (next === UNMODIFIED) return@CatalogFeedClient CatalogFeedResult.NotModified
                 val feed = CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOfNotNull(next))
                 CatalogFeedResult.Updated(feed, null)
             },
@@ -152,9 +156,10 @@ class HostDatasetCatalogProtectionTest {
         subscriber.refused.getValue(orders).assert().contains("undeclared")
         datasets[orders]!!.unavailable.assert().isNotNull()
         // No change, but the snapshot misses the publication: it is written once it can be.
-        java.nio.file.Files.delete(parent)
         subscriber.sync()
         subscriber.refused.getValue(orders).assert().isEqualTo(reason)
+        java.nio.file.Files.delete(parent)
+        subscriber.sync()
         java.nio.file.Files.readString(lkg).assert().contains("shop.orders")
         now += Duration.ofMinutes(6).toMillis()
         subscriber.sync()
@@ -220,5 +225,10 @@ class HostDatasetCatalogProtectionTest {
                 subscriber.refused.assert().isEmpty()
             }
         }
+    }
+
+    private companion object {
+        /** An answer 304, in the place of a publication. */
+        val UNMODIFIED = CatalogDatasetPublications.Descriptor("unmodified", "un", "modified")
     }
 }

@@ -129,17 +129,17 @@ class CatalogDatasetPublicationsRefusalTest {
     }
 
     @Test
-    fun `the unavailable dataset of a publication should hold its name, its title and its storage alone`() {
+    fun `the unavailable dataset of a publication should hold its name and its storage alone`() {
         val dataset = CatalogDatasetPublications.toUnavailableDataset(descriptor().copy(title = "Orders"), "why")
         dataset.name.toString().assert().isEqualTo("analytics.orders")
-        dataset.title.assert().isEqualTo("Orders")
+        // Every caller sees it, whoever its publication's scope would show it to.
+        dataset.title.assert().isNull()
         dataset.unavailable.assert().isEqualTo("why")
         dataset.backend.assert().isEqualTo("clickhouse")
         dataset.declaration.fields.keys.map { it.path }.assert().containsExactly("tenant_id", "owner_id", "space_id")
         // Whoever could see the dataset is told that it is unavailable, not that there is none.
         val scoped = Caller.of("acme", me.ahoo.wow.api.aggregate.Scope("alice", "sp-1"))
         DatasetVisibility.DEFAULT.visible(dataset, QueryCaller(scoped, QueryEntry.HTTP)).assert().isTrue()
-        CatalogDatasetPublications.toUnavailableDataset(descriptor(), "why").title.assert().isNull()
     }
 
     /** A level added within 10.x protects no more than masking, so it is read as the strongest this node enforces. */

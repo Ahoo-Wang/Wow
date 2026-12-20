@@ -316,12 +316,11 @@ object CatalogDatasetPublications {
 
     /**
      * A dataset of [descriptor]'s name that answers every query with [reason] ([QueryDataset.unavailable]), and holds
-     * nothing else of the publication but its title and its storage. It declares a tenant, an owner and a space of its
+     * nothing else of the publication but its storage. It declares a tenant, an owner and a space of its
      * own, so that whoever could see the dataset sees that it is unavailable ([DatasetVisibility.DEFAULT]).
      */
     fun toUnavailableDataset(descriptor: Descriptor, reason: String): QueryDataset =
         QueryDataset.of(descriptor.aggregateType) {
-            descriptor.title?.let(::title)
             storage(buildStorageNode(descriptor.storage))
             lineage(QueryDatasetLineage.DECLARED)
             listOf("tenant_id" to ::tenant, "owner_id" to ::owner, "space_id" to ::space).forEach { (name, declare) ->

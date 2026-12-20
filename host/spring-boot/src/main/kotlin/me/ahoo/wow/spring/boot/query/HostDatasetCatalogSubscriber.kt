@@ -282,6 +282,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             synced = true
             servingLkg = false
             degraded = null
+            if (unsaved) persistLkg(now)
             return@withLock 0
         }
         val updated = result as CatalogFeedResult.Updated
@@ -399,16 +400,19 @@ class HostDatasetCatalogSubscriber internal constructor(
         refuse(name, unreadable)
         val dataset = datasets[name]?.withUnavailable(UNREADABLE_PROTECTION)
             ?: CatalogDatasetPublications.toUnavailableDataset(descriptor, UNREADABLE_PROTECTION)
+        val changed = try {
+            datasets.put(dataset)
+            true
+        } catch (refused: IllegalArgumentException) {
+            drop(name, refused)
+        } catch (refused: IllegalStateException) {
+            drop(name, refused)
+        }
+        // Applied once it is withheld: a sync that failed before tries it again.
         applied[name] = descriptor
         withheld[name] = refusedByName.getValue(name)
-        try {
-            datasets.put(dataset)
-        } catch (refused: IllegalArgumentException) {
-            return drop(name, refused)
-        } catch (refused: IllegalStateException) {
-            return drop(name, refused)
-        }
-        return true
+        unsaved = true
+        return changed
     }
 
     /** Serves nothing under [name]: the node did not take the unavailable dataset either, for [refusal]. */
