@@ -86,6 +86,7 @@ public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider : me/ahoo/
 	public static final field TYPE Ljava/lang/String;
 	public fun <init> ()V
 	public fun available (Lme/ahoo/wow/spi/sink/SinkConfig;)Z
+	public fun getAggregateOptions ()Ljava/util/List;
 	public fun getOptions ()Ljava/util/List;
 	public fun getRequirement ()Ljava/lang/String;
 	public fun getType ()Ljava/lang/String;

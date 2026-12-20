@@ -80,7 +80,7 @@
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].sinks",
     "type" : "java.util.Map<java.lang.String,java.util.Map<java.lang.String,java.lang.String>>",
-    "description" : "Per-sink settings of the type, keyed by Sink provider type (for example `clickhouse`): `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, forwarded to that Sink provider as `aggregates.<context>.<aggregate>.<key>` (for example `sinks.clickhouse.history.enabled` and `sinks.clickhouse.history.ttl`).",
+    "description" : "Per-sink settings of the type, keyed by Sink provider type (for example `clickhouse`): `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, forwarded to that Sink provider as `aggregates.<context>.<aggregate>.<key>` (for example `sinks.clickhouse.history.enabled` and `sinks.clickhouse.history.ttl`). A type no Sink of the node has, or a key its Sink does not read, refuses the node's start.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties"
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].snapshot.generation",
