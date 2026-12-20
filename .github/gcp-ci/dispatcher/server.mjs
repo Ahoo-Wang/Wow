@@ -101,14 +101,16 @@ export const RUNNER_PROFILES = {
 };
 
 /**
- * Workflows permitted to read the VPC-internal Gradle Build Cache (#8472 / #8481:
- * release, deploy, and documentation-publish workflows NEVER receive cache URLs).
+ * Workflow files permitted to read the VPC-internal Gradle Build Cache (#8472 / #8481:
+ * release, deploy, and documentation-publish workflows NEVER receive cache URLs). Named by
+ * path, as the job guard checks them: a run's `name` follows its `run-name`, which a job's
+ * `GITHUB_WORKFLOW` does not.
  */
-export const CACHE_READ_WORKFLOWS = new Set([
-  'CI',
-  'Bench',
-  'GA end-to-end',
-  'GCP Cache Warm',
+export const CACHE_READ_WORKFLOW_PATHS = new Set([
+  '.github/workflows/ci.yml',
+  '.github/workflows/bench.yml',
+  '.github/workflows/ga-e2e.yml',
+  '.github/workflows/gcp-cache-warm.yml',
 ]);
 
 /** Only this workflow file on `main` (trusted non-PR events) receives the VPC cache-writer tag and write URL. */
@@ -214,7 +216,7 @@ export function cachePolicyForJob(
   if (noCache || !authorizeWorkflowRun(workflowRun, allowedRepository).allowed) {
     return { tags, internalCacheUrl: '', push: false };
   }
-  const workflowName = workflowRun?.name ?? '';
+  const workflowPath = workflowRun?.path ?? '';
   const isCacheWriter = isTrustedCacheWriterRun(workflowRun, allowedRepository);
   if (isCacheWriter) {
     tags.push('wow-ci-cache-writer');
@@ -224,7 +226,7 @@ export function cachePolicyForJob(
   if (isCacheWriter && cacheWriteUrl) {
     internalCacheUrl = cacheWriteUrl;
     push = true;
-  } else if (CACHE_READ_WORKFLOWS.has(workflowName) && cacheReadUrl) {
+  } else if (CACHE_READ_WORKFLOW_PATHS.has(workflowPath) && cacheReadUrl) {
     internalCacheUrl = cacheReadUrl;
   }
   return { tags, internalCacheUrl, push };
@@ -260,25 +262,25 @@ export const JOB_GUARD_HOOK_PATH = '/usr/local/libexec/wow-ci-job-guard.sh';
  */
 export function buildJobGuardScript({
   allowedRepository,
-  expectedWorkflow = '',
+  expectedWorkflowPath = '',
   cachePush,
   hasCacheRead,
 }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(allowedRepository || '')) {
     throw new Error(`Invalid allowedRepository: ${allowedRepository}`);
   }
-  const safeExpectedWorkflow = String(expectedWorkflow ?? '').replace(
-    /["\\$`\r\n]/g,
-    '',
-  );
-  const readWorkflowsPattern = [...CACHE_READ_WORKFLOWS]
-    .map(name => `"${name.replace(/["\\$`]/g, '')}"`)
+  // A workflow file's path: anything else binds the VM to no workflow, which the guard refuses.
+  const safeExpectedWorkflowPath = /^[A-Za-z0-9_./-]+$/.test(expectedWorkflowPath ?? '')
+    ? expectedWorkflowPath
+    : '';
+  const readWorkflowsPattern = [...CACHE_READ_WORKFLOW_PATHS]
+    .map(path => `"${path}"`)
     .join('|');
   return `#!/usr/bin/env bash
 set -euo pipefail
 
 ALLOWED_REPO="${allowedRepository}"
-EXPECTED_WORKFLOW="${safeExpectedWorkflow}"
+EXPECTED_WORKFLOW_PATH="${safeExpectedWorkflowPath}"
 CACHE_PUSH="${cachePush ? 'true' : 'false'}"
 HAS_CACHE_READ="${hasCacheRead ? 'true' : 'false'}"
 
@@ -328,17 +330,23 @@ if [ "$CACHE_PUSH" = "true" ]; then
     echo "wow-ci-job-guard: rejected cache-writer workflow_ref '\${GITHUB_WORKFLOW_REF:-}'" >&2
     exit 1
   fi
-elif [ "$HAS_CACHE_READ" = "true" ]; then
-  case "\${GITHUB_WORKFLOW:-}" in
-    ${readWorkflowsPattern}) ;;
-    *)
-      echo "wow-ci-job-guard: rejected workflow '\${GITHUB_WORKFLOW:-}' on cache-enabled VM" >&2
-      exit 1
-      ;;
-  esac
 else
-  if [ -z "$EXPECTED_WORKFLOW" ] || [ "\${GITHUB_WORKFLOW:-}" != "$EXPECTED_WORKFLOW" ]; then
-    echo "wow-ci-job-guard: cache-free VM bound to workflow '$EXPECTED_WORKFLOW', got '\${GITHUB_WORKFLOW:-}'" >&2
+  # The job's workflow file, from \`owner/repo/<path>@<ref>\`: a file of another repository is no path here.
+  WORKFLOW_REF="\${GITHUB_WORKFLOW_REF:-}"
+  WORKFLOW_PATH=""
+  case "$WORKFLOW_REF" in
+    "$ALLOWED_REPO/"*@*) WORKFLOW_PATH="\${WORKFLOW_REF#"$ALLOWED_REPO/"}"; WORKFLOW_PATH="\${WORKFLOW_PATH%%@*}" ;;
+  esac
+  if [ "$HAS_CACHE_READ" = "true" ]; then
+    case "$WORKFLOW_PATH" in
+      ${readWorkflowsPattern}) ;;
+      *)
+        echo "wow-ci-job-guard: rejected workflow_ref '$WORKFLOW_REF' on cache-enabled VM" >&2
+        exit 1
+        ;;
+    esac
+  elif [ -z "$EXPECTED_WORKFLOW_PATH" ] || [ "$WORKFLOW_PATH" != "$EXPECTED_WORKFLOW_PATH" ]; then
+    echo "wow-ci-job-guard: cache-free VM bound to workflow '$EXPECTED_WORKFLOW_PATH', got '$WORKFLOW_REF'" >&2
     exit 1
   fi
 fi
@@ -352,11 +360,11 @@ export function buildStartupScript({
   cachePush,
   profile,
   allowedRepository = 'Ahoo-Wang/Wow',
-  expectedWorkflow = '',
+  expectedWorkflowPath = '',
 }) {
   const guardScript = buildJobGuardScript({
     allowedRepository,
-    expectedWorkflow,
+    expectedWorkflowPath,
     cachePush: Boolean(cachePush),
     hasCacheRead: Boolean(internalCacheUrl),
   });
@@ -1084,7 +1092,7 @@ async function createRunnerVm(
     cachePush: push,
     profile: effectiveProfile,
     allowedRepository: config.allowedRepository,
-    expectedWorkflow: workflowRun?.name ?? '',
+    expectedWorkflowPath: workflowRun?.path ?? '',
   });
 
   const machineTypes = [
