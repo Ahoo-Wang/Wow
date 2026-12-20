@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A value an aggregation computes for each group, named by its alias.
@@ -25,6 +26,7 @@ sealed interface AggregationMetric {
 
     val filter: FilterExpression
 
+    @Poko
     class Count @InternalWowApi constructor(
         override val alias: String,
         override val filter: FilterExpression = MatchAllFilter,
@@ -40,15 +42,6 @@ sealed interface AggregationMetric {
             filter: FilterExpression = this.filter,
         ): Count = Count(alias, filter)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Count && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Count(alias=$alias, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(alias, filter)
-
         companion object {
             /** A [Count] of the given values. */
             @JvmStatic
@@ -57,6 +50,7 @@ sealed interface AggregationMetric {
         }
     }
 
+    @Poko
     class Numeric @InternalWowApi constructor(
         val function: AggregationFunction,
         val expression: AggregationExpression,
@@ -76,15 +70,6 @@ sealed interface AggregationMetric {
             filter: FilterExpression = this.filter,
         ): Numeric = Numeric(function, expression, alias, filter)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Numeric && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Numeric(function=$function, expression=$expression, alias=$alias, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(function, expression, alias, filter)
-
         companion object {
             /** A [Numeric] of the given values. */
             @JvmStatic
@@ -103,6 +88,7 @@ sealed interface AggregationMetric {
      * first), among the records that have a value; `null` when none has. A model without an identity answers the
      * store's own pick, and Elasticsearch inside an element scope the value most of the elements hold.
      */
+    @Poko
     class Any @InternalWowApi constructor(
         val field: QueryField<*>,
         override val alias: String,
@@ -120,15 +106,6 @@ sealed interface AggregationMetric {
             filter: FilterExpression = this.filter,
         ): Any = Any(field, alias, filter)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Any && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Any(field=$field, alias=$alias, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, filter)
-
         companion object {
             /** A [Any] of the given values. */
             @JvmStatic
@@ -141,6 +118,7 @@ sealed interface AggregationMetric {
         }
     }
 
+    @Poko
     class DistinctCount @InternalWowApi constructor(
         val expression: AggregationExpression,
         override val alias: String,
@@ -158,15 +136,6 @@ sealed interface AggregationMetric {
             filter: FilterExpression = this.filter,
         ): DistinctCount = DistinctCount(expression, alias, filter)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is DistinctCount && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "DistinctCount(expression=$expression, alias=$alias, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(expression, alias, filter)
-
         companion object {
             /** A [DistinctCount] of the given values. */
             @JvmStatic
@@ -179,6 +148,7 @@ sealed interface AggregationMetric {
         }
     }
 
+    @Poko
     class Percentile @InternalWowApi constructor(
         val expression: AggregationExpression,
         val percentile: Double,
@@ -201,15 +171,6 @@ sealed interface AggregationMetric {
             filter: FilterExpression = this.filter,
         ): Percentile = Percentile(expression, percentile, alias, filter)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Percentile && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Percentile(expression=$expression, percentile=$percentile, alias=$alias, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(expression, percentile, alias, filter)
-
         companion object {
             /** A [Percentile] of the given values. */
             @JvmStatic
@@ -223,6 +184,7 @@ sealed interface AggregationMetric {
         }
     }
 
+    @Poko
     class Derived @InternalWowApi constructor(
         override val alias: String,
         val expression: DerivedExpression,
@@ -232,15 +194,6 @@ sealed interface AggregationMetric {
         init {
             requireAggregationAlias(alias)
         }
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Derived && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Derived(alias=$alias, expression=$expression)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(alias, expression)
 
         companion object {
             /** A [Derived] of the given values. */
@@ -266,6 +219,7 @@ sealed interface AggregationMetric {
         val orderBy: QueryField<*>?
     }
 
+    @Poko
     class First @InternalWowApi constructor(
         override val field: QueryField<*>,
         override val alias: String,
@@ -285,15 +239,6 @@ sealed interface AggregationMetric {
             filter: FilterExpression = this.filter,
         ): First = First(field, alias, orderBy, filter)
 
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is First && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "First(field=$field, alias=$alias, orderBy=$orderBy, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, orderBy, filter)
-
         companion object {
             /** A [First] of the given values. */
             @JvmStatic
@@ -307,6 +252,7 @@ sealed interface AggregationMetric {
         }
     }
 
+    @Poko
     class Last @InternalWowApi constructor(
         override val field: QueryField<*>,
         override val alias: String,
@@ -325,15 +271,6 @@ sealed interface AggregationMetric {
             orderBy: QueryField<*>? = this.orderBy,
             filter: FilterExpression = this.filter,
         ): Last = Last(field, alias, orderBy, filter)
-
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is Last && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Last(field=$field, alias=$alias, orderBy=$orderBy, filter=$filter)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, orderBy, filter)
 
         companion object {
             /** A [Last] of the given values. */

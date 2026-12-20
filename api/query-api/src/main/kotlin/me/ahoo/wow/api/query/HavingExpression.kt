@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -228,16 +229,8 @@ sealed interface HavingExpression {
         }
     }
 
+    @Poko
     class IsNull @InternalWowApi constructor(val metric: String, val negated: Boolean = false) : HavingExpression {
-        override fun equals(other: kotlin.Any?): Boolean =
-            this === other || other is IsNull && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "IsNull(metric=$metric, negated=$negated)"
-
-        private fun valueFields(): List<kotlin.Any?> = listOf(metric, negated)
-
         companion object {
             /** A [IsNull] of the given values. */
             @JvmStatic

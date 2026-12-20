@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A logical field of a query model, by its [path] (`state.price`, `aggregateId`, `items.0.sku`), typed by the
@@ -317,6 +318,7 @@ class NorFilter @InternalWowApi constructor(operands: List<FilterExpression>) : 
 }
 
 /** Filters by deletion state; [deletionState] is written as `state` on the wire. */
+@Poko
 class DeletionFilter @InternalWowApi constructor(
     val deletionState: DeletionState,
 ) : FilterExpression {
@@ -328,15 +330,6 @@ class DeletionFilter @InternalWowApi constructor(
         deletionState: DeletionState = this.deletionState,
     ): DeletionFilter = DeletionFilter(deletionState)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is DeletionFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "DeletionFilter(deletionState=$deletionState)"
-
-    private fun valueFields(): List<Any?> = listOf(deletionState)
-
     companion object {
         /** A [DeletionFilter] of the given values. */
         @JvmStatic
@@ -344,6 +337,7 @@ class DeletionFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class ElementMatchFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val predicate: FilterExpression,
@@ -357,15 +351,6 @@ class ElementMatchFilter @InternalWowApi constructor(
             "ELEMENT_MATCH predicate cannot contain root filters."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ElementMatchFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ElementMatchFilter(field=$field, predicate=$predicate)"
-
-    private fun valueFields(): List<Any?> = listOf(field, predicate)
 
     companion object {
         /** A [ElementMatchFilter] of the given values. */
