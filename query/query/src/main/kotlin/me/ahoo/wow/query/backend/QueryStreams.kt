@@ -30,8 +30,8 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * One record of a resumable stream and its [position]: the cursor token of the record's place in the
- * stream's effective sort, the same kind of token a `cursor` query's `nextCursor` is (the native position, never a
- * value of the record, with the model and sort's fingerprint). A stream resumed after [position] continues strictly
+ * stream's effective sort, the same kind of token a `cursor` query's `nextCursor` is (the record's value of each field of
+ * that sort, readable by whoever holds it, with the model and sort's fingerprint). A stream resumed after [position] continues strictly
  * after this record.
  */
 @WowSpi
