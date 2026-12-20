@@ -81,7 +81,8 @@ import kotlin.coroutines.coroutineContext
  * - Enforces per-column [ColumnAction] (`DENY`, `REDACT`, `MASK`, `ALLOW`) on query validation, row masking, and
  *   `DESCRIBE` responses, mixing a deterministic column-policy fingerprint into [QueryModelDescriptor.version] so
  *   HTTP `ETag` / `If-None-Match` never bleeds across roles.
- * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] on `AGGREGATION` and `COUNT`.
+ * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] on `AGGREGATION` and `COUNT`, and refuses the window
+ *   metrics, whose values would hold those of the groups it hides.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
@@ -116,6 +117,7 @@ internal object DatasetPolicyEnforcement {
         suspend fun decide(caller: Caller, action: ReadAction) {
             val decided = evaluate(resolver, dataset, caller, action)
             query?.let { validateQuery(it, decided, dataset) }
+            if (query is AggregationQuery) refuseWindows(query, decided, dataset)
             if (positions && protectsPosition(decided, dataset)) throw positionDenied(dataset)
             rowFilter = compileRowFilter(decided, dataset)
             decision = decided
@@ -384,6 +386,7 @@ internal object DatasetPolicyEnforcement {
             record = record.copy(search = record.search?.let { searchable(it, modes) }),
             analysis = descriptor.analysis.copy(
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.among(hidden) },
+                windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
             ),
             fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) },
             elements = descriptor.elements.filterNot { it.path.among(hidden) }
@@ -395,7 +398,7 @@ internal object DatasetPolicyEnforcement {
             }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it.among(denied) }) },
             metrics = descriptor.metrics?.filterNot { metric ->
                 val refs = QueryReferences(dataset).also { collectMetric(metric.metric, it, null) }
-                refs.named(hidden) != null
+                refs.named(hidden) != null || decision.hidesGroups && metric.metric.windowed
             },
             access = descriptor.access?.let { access ->
                 access.copy(maskedColumns = access.maskedColumns?.filterNot { it.among(denied) })

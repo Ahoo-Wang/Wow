@@ -15,13 +15,38 @@ package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.query.aggregation.windows
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 
 private const val K_COUNT_PREFIX = "_k_count"
+
+/** Whether this decision hides the groups of an aggregation that hold few records; a minimum of 1 hides none. */
+internal val DatasetPolicyDecision.hidesGroups: Boolean
+    get() = minGroupCount != null && minGroupCount > 1
+
+/**
+ * Refuses [query] when it computes a window while [decision] hides small groups: a window is computed over every group
+ * before HAVING drops one ([DerivedExpression.Window]), so a row that is left would hold a hidden group's value.
+ */
+internal fun refuseWindows(query: AggregationQuery, decision: DatasetPolicyDecision, dataset: QueryDataset) {
+    if (!decision.hidesGroups || query.windows.isEmpty()) return
+    throw ReadDeniedException(
+        FrameworkCodes.AUTH_FORBIDDEN,
+        "Dataset [${dataset.name}] computes no window metric while dataset policy hides small groups: " +
+            "a window's value is computed from theirs too.",
+    )
+}
+
+/** Whether this metric computes a window over the groups, which [refuseWindows] refuses. */
+internal val AggregationMetric.windowed: Boolean
+    get() = this is AggregationMetric.Derived && expression.windows().isNotEmpty()
 
 /** Plan produced by [enforceKAnonymity] for an [AggregationQuery]. */
 internal data class KAnonymityPlan(
