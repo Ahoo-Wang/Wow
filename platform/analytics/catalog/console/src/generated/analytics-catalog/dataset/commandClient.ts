@@ -17,7 +17,7 @@ export class DatasetCommandClient {
   /**
    * Approve the requested publication of a dataset
    * `ApproveDatasetPublication`: `POST /analytics-catalog/dataset/{id}/approve-dataset-publication`.
-   * Produces `DatasetPublished`.
+   * Produces `DatasetDistributionConfigured`, `DatasetPublished`.
    */
   approveDatasetPublication(id: string, body: ApproveDatasetPublication = {}, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.dataset.ApproveDatasetPublication', body, aggregateId: id });
@@ -74,7 +74,7 @@ export class DatasetCommandClient {
   /**
    * Publish the dataset's definition as its next version
    * `PublishDataset`: `POST /analytics-catalog/dataset/{id}/publish-dataset`.
-   * Produces `DatasetPublicationRequested`, `DatasetPublished`.
+   * Produces `DatasetDistributionConfigured`, `DatasetPublicationRequested`, `DatasetPublished`.
    */
   publishDataset(id: string, body: PublishDataset = {}, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.dataset.PublishDataset', body, aggregateId: id });
@@ -130,7 +130,7 @@ export class DatasetCommandClient {
   /**
    * Switch a dataset back to an earlier version
    * `RollbackDataset`: `POST /analytics-catalog/dataset/{id}/rollback-dataset`.
-   * Produces `DatasetPublicationRequested`, `DatasetPublished`, `DatasetRolledBack`.
+   * Produces `DatasetDistributionConfigured`, `DatasetPublicationRequested`, `DatasetPublished`, `DatasetRolledBack`.
    */
   rollbackDataset(id: string, body: RollbackDataset, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.dataset.RollbackDataset', body, aggregateId: id });
