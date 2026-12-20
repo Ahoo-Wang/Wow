@@ -653,6 +653,51 @@ class ScheduleOpsRoutesTest {
                 .assert().containsExactlyInAnyOrder("t1", "t2")
         }
 
+    /** The timer of a job's instance runs the job: a caller confined to one tenant fires that of its own jobs alone. */
+    @Test
+    fun `fire-timer should refuse a confined caller the timer of a job that runs for every tenant, and no other`(): Unit =
+        runBlocking {
+            val (node, timers) = startNode()
+            createOrder(node, Caller.DEFAULT_TENANT, "o-1")
+            awaitUntil { timers.find(ScheduleJobModel.refOf("shop", "sweep"), ScheduleJobs.TICK_KEY) != null }
+            val web = client(node)
+            val path = "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}"
+            fun bodyOf(aggregate: String, id: String, key: String = ScheduleJobs.TICK_KEY, context: String = "shop") =
+                """{"context":"$context","aggregate":"$aggregate","tenantId":"(0)","id":"$id","key":"$key"}"""
+
+            val shard = ScheduleJobModel.shardRef("shop", "sharded-sweep", 0, 2).id
+            listOf(
+                bodyOf("schedule", "sweep") to "sweep",
+                bodyOf("schedule", shard) to shard,
+                bodyOf("schedule", "missing") to "missing",
+                bodyOf("schedule", "sweep", context = "unknown") to "sweep",
+            ).forEach { (body, id) ->
+                val refused = web.postOps(path, body, tenant = Caller.DEFAULT_TENANT)
+                refused.status.assert().describedAs(body).isEqualTo(403)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.body["detail"].asString().assert().isEqualTo(
+                    "Caller confined to tenant '(0)' may not fire the timer 'tick' of job '$id', which concerns every " +
+                        "tenant: it takes a caller that may act across scopes.",
+                )
+            }
+            actions.assert().isEmpty()
+
+            // As before: a business aggregate's timer, and a tenant's own job, by a caller of that tenant.
+            web.postOps(path, bodyOf("order", "o-1", "payment-grace-period"), tenant = Caller.DEFAULT_TENANT).let {
+                it.status.assert().isEqualTo(200)
+                it.body!!["status"].asString().assert().isEqualTo("executed")
+            }
+            web.postOps(path, bodyOf("schedule", "tenant-job"), tenant = Caller.DEFAULT_TENANT).let {
+                it.status.assert().isEqualTo(200)
+                it.body!!["status"].asString().assert().isEqualTo("not-found")
+            }
+            // A caller that may act across scopes fires the job's timer.
+            web.postOps(path, bodyOf("schedule", "sweep"), crossScope = true).let {
+                it.status.assert().isEqualTo(200)
+                it.body!!["status"].asString().assert().isEqualTo("executed")
+            }
+        }
+
     private fun WebTestClient.postRunJobOk(body: String, tenant: String, crossScope: Boolean = false) =
         postOps("${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}", body, tenant = tenant, crossScope = crossScope).let {
             it.status.assert().isEqualTo(200)

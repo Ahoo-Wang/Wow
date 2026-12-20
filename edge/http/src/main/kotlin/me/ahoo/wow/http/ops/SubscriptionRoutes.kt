@@ -104,14 +104,7 @@ private suspend fun authorize(
 ) {
     val caller = authenticator.authenticate(request)
     Negotiation.checkAcceptable(request, alsoEventStream = false)
-    TenantPolicy.confinedTo(caller)?.let { tenant ->
-        throw ProblemException(
-            statuses.problemOf(
-                FrameworkCodes.AUTH_FORBIDDEN,
-                "The node's subscriptions are the whole service's: a caller confined to tenant $tenant may not read them.",
-            ),
-        )
-    }
+    statuses.refuseConfined(caller, "read the node's subscriptions")
     val action = RouteAction(
         CommandRoutes.RESERVED_CONTEXT,
         ROUTE,

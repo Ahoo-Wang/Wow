@@ -51,15 +51,20 @@ import java.util.HexFormat
 /**
  * The [JobScope.SHARDED] jobs of a node's contexts and the partition counts of their logs, so [CommandGateway] can map
  * a public job command addressed by the job's name to every partition's internal shard instance
- * ([ScheduleJobModel.shardRef]) without exposing partitions on the public surface.
+ * ([ScheduleJobModel.shardRef]) without exposing partitions on the public surface; and the scope of every job of those
+ * contexts ([scopeOf]), so that a port tells a job of the whole service from a tenant's own.
  */
 @InternalWowApi
 class ShardedJobs private constructor(
     private val jobs: Map<Pair<String, String>, Entry>,
+    private val scopes: Map<Pair<String, String>, JobScope>,
 ) {
     internal class Entry(val job: ScheduleJob, val partitions: Int)
 
     internal fun find(context: String, job: String): Entry? = jobs[context to job]
+
+    /** Whom [job] of [context] runs for, or null for a name none of the context's jobs has. */
+    internal fun scopeOf(context: String, job: String?): JobScope? = scopes[context to job]
 
     @InternalWowApi
     companion object {
@@ -67,9 +72,9 @@ class ShardedJobs private constructor(
 
         /** No sharded jobs; every job command addresses a single instance. */
         @JvmField
-        val NONE: ShardedJobs = ShardedJobs(emptyMap())
+        val NONE: ShardedJobs = ShardedJobs(emptyMap(), emptyMap())
 
-        /** The sharded jobs of each context, with the partition count of its default log. */
+        /** The [jobs] of each context, the sharded ones with the partition count of its default log. */
         @JvmStatic
         fun of(jobs: Map<String, List<ScheduleJob>>, partitions: Map<String, Int>): ShardedJobs {
             val entries = buildMap {
@@ -81,7 +86,8 @@ class ShardedJobs private constructor(
                     }
                 }
             }
-            return if (entries.isEmpty()) NONE else ShardedJobs(entries)
+            val scopes = jobs.flatMap { (context, contextJobs) -> contextJobs.map { (context to it.name) to it.scope } }
+            return ShardedJobs(entries, scopes.toMap())
         }
 
         /**

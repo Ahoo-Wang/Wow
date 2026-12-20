@@ -43,6 +43,7 @@ import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.AnonymousCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.serviceRefused
+import me.ahoo.wow.http.ops.refuseConfinedJobCommand
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
@@ -425,6 +426,7 @@ class FastCommandHandler(
             parsedScope.crossTenant == null -> parsedScope.targetScope
             else -> requestHeaders.targetFromLines(scopeLines)
         }
+        statuses.refuseConfinedJobCommand(gateway, target, target.id ?: aggregateId, caller, targetScope)
         val requestId = requestHeaders.requestId(options.requestIdHeaders) { headers.get(it)?.trim() }
         val facts = requestHeaders.facts(options.requestFacts, request.remoteAddress()) { headers.get(it)?.trim() }
         val wait = requestHeaders.wait(

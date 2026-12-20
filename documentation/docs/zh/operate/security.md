@@ -73,7 +73,7 @@ CORS 策略只放行你自己页面的来源。Wow 的客户端（包括生成�
 - **按作用域。** 无论授权器怎么说，内核都会拒绝作用于调用方作用域之外的聚合的命令，如同聚合不存在（`404 wow.aggregate.not-found`），查询也只返回调用方可以看的东西（[授权读取](#authorize-reads)）。
 - **按访问策略。** 有自己访问策略（其状态的 `AccessPolicy` Bean）的聚合，只在策略的 `write` 允许调用方修改它时才接受命令，取代作用域。被拒绝的调用方，若策略的 `read` 也对它隐藏该聚合，内核答 `404 wow.aggregate.not-found`，若它能读，答 `403 wow.aggregate.forbidden`；创建，以及改变聚合访问属性的命令，会在它留下的聚合上再检查一次。服务派生的命令和以服务自身身份发送的命令受信任；进程内客户端的默认调用方是匿名的，会被拒绝（[策略在哪里生效](../guide/ownership#where-a-policy-applies)、[哪些是受信的](../guide/ownership#what-is-trusted)）。
 
-运维人员操作停放聚合的路由 `/wow/ops/parked`、删除不再计划的查询索引的 `/wow/ops/query-indexes/drop-unplanned`，以及按需立即触发定时任务与聚合定时器的 `/wow/ops/schedules/run-job` 与 `/wow/ops/schedules/fire-timer` 默认关闭（`wow.http.ops.enabled`）。打开后，它们的动作和读取按系统命令 `wow.ledger.*` 与系统动作 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob`、`wow.schedule.FireTimer`（Wow 的运维命令）授权。除非有授权器决定它们（见下文），它们全部被拒绝（403 `wow.auth.forbidden`），默认从不放行，宿主在启动时发出警告。一个类型的查询索引为所有租户共有，所以删除它们的请求若来自只限于一个租户的调用方，在询问授权器之前就被拒绝。
+运维人员操作停放聚合的路由 `/wow/ops/parked`、删除不再计划的查询索引的 `/wow/ops/query-indexes/drop-unplanned`，以及按需立即触发定时任务与聚合定时器的 `/wow/ops/schedules/run-job` 与 `/wow/ops/schedules/fire-timer` 默认关闭（`wow.http.ops.enabled`）。打开后，它们的动作和读取按系统命令 `wow.ledger.*` 与系统动作 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob`、`wow.schedule.FireTimer`（Wow 的运维命令）授权。除非有授权器决定它们（见下文），它们全部被拒绝（403 `wow.auth.forbidden`），默认从不放行，宿主在启动时发出警告。涉及所有租户的动作若来自只限于一个租户的调用方，无论授权器怎么说都会被拒绝（[见下文](#whole-service-actions)）。
 
 Wow 内置聚合的系统命令在公开端口上遵循同一规则：定时任务的命令（`POST /<context>/schedule/{id}/wow.schedule.enable-job`、`wow.schedule.reschedule-job` 和 `wow.schedule.disable-job`）以及聚合类型的快照重建（`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`）。除非服务的某个授权器决定它们，公开端口对所有调用方（包括匿名调用方）都拒绝它们（403 `wow.auth.forbidden`），宿主在启动时说明这一点。只管别的事、对不认识的命令不提异议的授权器不会放开它们：决定它们的授权器要说明这一点（`CommandAuthorizer.decidesOperational`）。CoSec 的授权器（`wow.cosec.authorizer.enabled`）决定它们，由策略把它们的动作（[见下文](#action-names)）授予运维人员。网关模式的服务没有 CoSec 授权器，用 `CommandAuthorizer.operational` 给出自己的授权器。公开端口拒绝它们，内部端口对经调用发出的调用方请求也同样拒绝：任务自己的命令、Saga 发出的命令，以及服务自己在内部端口上的调用（如 ops 的）照常发送。聚合的生命周期命令（`wow.lifecycle.*`）作用于聚合本身，与它的领域命令一样授权并检查作用域。
 
@@ -101,6 +101,22 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 测试用 `Caller.of(subject = "olivia", roles = listOf("operator"))` 构造带角色的调用方。
 
 客户端永远不该发送的命令，例如由 Saga 记录的支付网关答复，应标注 `@InternalCommand`，而不是只靠策略挡住：漏配一条规则就会失守。公开端口不挂它的路由：无论策略怎样，请求它的应答都与任何未知路径相同：已认证的调用方得到 `404`，没有凭据则是 `401`；CoSec 的路由映射也不含它（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。内部端口照常受理 `wow.callers.<service>.commands` 许可的服务发来的调用，节点的授权器与对任何命令一样裁决它。
+
+### 涉及所有租户的动作 {#whole-service-actions}
+
+运维人员的有些动作涉及整个服务，而不是某一个租户。来自只限于一个租户的调用方时，这些动作在询问授权器之前就被拒绝（403 `wow.auth.forbidden`），错误详情说明它需要可以跨作用域行事的调用方：
+
+| 动作 | 位置 |
+| --- | --- |
+| 运行 `SYSTEM` 或 `SHARDED` 任务而不指明 `tenantId` | `POST /wow/ops/schedules/run-job` |
+| `SYSTEM` 或 `SHARDED` 任务实例的定时器（`aggregate` 为 `schedule`，`key` 为 `tick`） | `POST /wow/ops/schedules/fire-timer` |
+| 发给 `SYSTEM` 或 `SHARDED` 任务的命令：`enable-job`、`reschedule-job`、`disable-job` | 公开端口上的 `POST /<context>/schedule/{id}/wow.schedule.<command>`，以及内部端口上经由调用转来的调用方请求 |
+| 删除不再计划的查询索引 | `POST /wow/ops/query-indexes/drop-unplanned` |
+| 读取节点的订阅 | `GET /wow/ops/subscriptions` |
+
+这些任务的实例位于默认租户 `(0)`，所以该租户的调用方与其他租户的调用方一样，只限于自己的租户。默认租户中若有节点不认识的任务的实例，也按这类任务处理。`TENANT` 任务以及其他所有聚合的定时器只涉及一个租户，该租户的调用方在授权器允许时可以操作它们。
+
+只有一个租户的部署同样需要这样的调用方。使用 CoSec 时，运维人员是 `(platform)` 中具有 `wow.cosec.cross-scope.roles` 里某个角色的主体（[平台角色](#platform-roles)），任务命令要指明任务所在的租户：`Wow-Scope: tenant="(0)"`；`fire-timer` 则从请求体的 `tenantId` 读取。不使用 CoSec 时，由应用的 `CallerResolver` 给运维人员设置 `crossScope = true`。宿主的开发调用方从不跨作用域行事：在开发环境运行这类任务时，在 `run-job` 中指明自己的租户，这样只保留发往该租户的命令。
 
 ### 动作名称 {#action-names}
 

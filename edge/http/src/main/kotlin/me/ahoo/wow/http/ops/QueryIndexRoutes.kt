@@ -132,15 +132,7 @@ private class QueryIndexHandler(
 
     /** Refuses the drop of [type] to a [caller] confined to a tenant, and unless [authorizer] allows it. */
     private suspend fun authorize(caller: Caller, type: AggregateType) {
-        TenantPolicy.confinedTo(caller)?.let { tenant ->
-            throw ProblemException(
-                statuses.problemOf(
-                    FrameworkCodes.AUTH_FORBIDDEN,
-                    "The query indexes of $type are every tenant's: a caller confined to tenant $tenant may not drop them.",
-                    type.context,
-                ),
-            )
-        }
+        statuses.refuseConfined(caller, "drop the query indexes of $type", type.context)
         val authorization = authorizer.authorize(caller, actionOf(caller, type))
         if (authorization is Authorization.Denied) {
             throw ProblemException(statuses.problemOf(authorization.code, authorization.message, type.context))

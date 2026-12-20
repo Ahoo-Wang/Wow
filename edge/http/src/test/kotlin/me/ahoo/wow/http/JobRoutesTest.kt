@@ -18,6 +18,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
@@ -31,6 +33,7 @@ import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
@@ -50,6 +53,9 @@ class JobRoutesTest {
     private val report = ScheduleJob("report", ScheduleRule.Cron("0 0 9 * * *"), JobScope.TENANT)
     private val node = HttpNode(jobs = listOf(report), authorizer = operatorsOnly)
     private val tenantLevel = mapOf("X-Tenant-Level" to "true")
+
+    /** An operator who may act across scopes, in the default tenant, where the jobs of the whole service are. */
+    private val defaultTenant = tenantLevel + mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Admin" to "true")
 
     /** The three job commands of `report`: each route's path and body. */
     private val commands = listOf(
@@ -175,6 +181,82 @@ class JobRoutesTest {
     }
 
     @Test
+    fun `a job that runs for every tenant takes no command from a caller confined to one`() {
+        val asked = CopyOnWriteArrayList<CommandAction>()
+        val allowing = CommandAuthorizer.operational { _, action ->
+            asked += action
+            Authorization.Allowed
+        }
+        val cron = ScheduleRule.Cron("0 0 9 * * *")
+        val jobs = JobScope.entries.map { ScheduleJob(it.name.lowercase(), cron, it) }
+        val edge = HttpNode(jobs = jobs, authorizer = allowing, partitions = 2)
+        val confined = tenantLevel + ("X-Tenant" to Caller.DEFAULT_TENANT)
+        val sent = listOf("enable" to "EnableJob", "reschedule" to "RescheduleJob", "disable" to "DisableJob")
+
+        // A job of the whole service, and one the node does not know, whose instance may be one's.
+        listOf("system", "sharded", "unknown").forEach { job ->
+            sent.forEach { (path, command) ->
+                val body = if (path == "enable") """{"job":"$job"}""" else "{}"
+                val refused = edge.post("/shop/schedule/$job/wow.schedule.$path-job", body, OPERATOR, confined)
+                refused.status.assert().withFailMessage { "$path $job: ${refused.body}" }.isEqualTo(403)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.body["detail"].asString().assert().isEqualTo(
+                    "Caller confined to tenant '(0)' may not send wow.schedule.$command to job '$job', which concerns " +
+                        "every tenant: it takes a caller that may act across scopes.",
+                )
+            }
+        }
+        asked.assert().isEmpty()
+
+        // The same commands: to a tenant's own job by its operator, the default tenant's included, and to any job by
+        // an operator who may act across scopes, in the tenant it is in or names.
+        val elsewhere = tenantLevel + mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"(0)\", owner=?0")
+        listOf(
+            "tenant" to confined,
+            "tenant" to tenantLevel,
+            "system" to defaultTenant,
+            "sharded" to defaultTenant,
+            "system" to elsewhere,
+        ).forEach { (job, headers) ->
+            sent.forEach { (path, _) ->
+                val body = if (path == "enable") """{"job":"$job"}""" else "{}"
+                val answer = edge.post("/shop/schedule/$job/wow.schedule.$path-job", body, OPERATOR, headers)
+                answer.status.assert().withFailMessage { "$path $job $headers: ${answer.body}" }.isEqualTo(200)
+            }
+        }
+        // A caller confined to another tenant has no instance of such a job: refused by the job itself, as before.
+        edge.post("/shop/schedule/system/wow.schedule.enable-job", """{"job":"system"}""", OPERATOR, tenantLevel)
+            .body!!["code"].asString().assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
+    }
+
+    @Test
+    fun `a caller's request made through a call commands no job that runs for every tenant, unless it reaches them`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 0 9 * * *"), JobScope.SYSTEM)
+        val edge = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly)
+        val internal = WebTestClient.bindToRouterFunction(
+            callRoutes(
+                edge.manifest,
+                edge.gateway,
+                DeclaredServices.resolver(Caller.DEFAULT_TENANT),
+                permits = CallPermits(mapOf("ops-service" to ScheduleJobs.COMMANDS.keys.toList())),
+            ),
+        ).build()
+        fun enabled(tenant: String, request: CallRequest): Int {
+            val operator = Operator(OPERATOR, tenant)
+            val call = CallContext("call-$tenant", tenant, Scope.NONE, null, operator, request = request)
+            return internal.post().uri("/shop/schedule/sweep/wow.schedule.enable-job")
+                .header(WowHeaders.SERVICE, "ops-service")
+                .header(WowHeaders.CALL, CallHeaders.format(call))
+                .header("Content-Type", "application/json")
+                .bodyValue("""{"job":"sweep"}""")
+                .answer().status
+        }
+        enabled(Caller.DEFAULT_TENANT, CallRequest()).assert().isEqualTo(403)
+        val named = TargetScope.of(Caller.DEFAULT_TENANT, Scope.NONE)
+        enabled(TENANT, CallRequest(crossScope = true, target = named)).assert().isEqualTo(200)
+    }
+
+    @Test
     fun `a sharded job is enabled, rescheduled and disabled across every partition by its name alone`() {
         val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
         val authorized = CopyOnWriteArrayList<CommandAction>()
@@ -183,7 +265,6 @@ class JobRoutesTest {
             if (caller.subject == OPERATOR) Authorization.Allowed else Authorization.Denied.of("Denied.")
         }
         val sharded = HttpNode(jobs = listOf(sweep), authorizer = authorizer, partitions = 4)
-        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
         val shards = (0 until 4).map { ScheduleJobModel.shardRef(CONTEXT, sweep.name, it, 4) }
         fun shardStates(): List<JsonNode> = runBlocking {
             shards.map { ref -> sharded.reads.latest(ref)!!.state }
@@ -250,7 +331,6 @@ class JobRoutesTest {
     fun `a sharded job error never leaks a partition-derived id in problem details`() {
         val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
         val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 4)
-        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
 
         val beforeEnable = sharded.post(
             "/shop/schedule/sweep/wow.schedule.disable-job",
@@ -282,7 +362,6 @@ class JobRoutesTest {
     fun `a sharded job refuses partition-derived ids, non-default tenants and If-Match`() {
         val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
         val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 4)
-        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
         val shardId = ScheduleJobModel.shardRef(CONTEXT, sweep.name, 0, 4).id
 
         listOf(
@@ -318,7 +397,6 @@ class JobRoutesTest {
     fun `a sharded job refuses mismatched names, bad rules and invalid waits without touching any shard`() {
         val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
         val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 4)
-        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
 
         listOf(
             Triple(
@@ -361,13 +439,13 @@ class JobRoutesTest {
     fun `a sharded job supports SSE streaming, accepted-only wait and internal-port calls by job name`() {
         val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
         val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 2)
-        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
 
         // SSE stream emits accepted, committed (ref.id = "sweep") and end.
         val sseBody = sharded.client.post().uri("/shop/schedule/sweep/wow.schedule.enable-job")
             .header("X-User", OPERATOR)
             .header("X-Tenant", Caller.DEFAULT_TENANT)
             .header("X-Tenant-Level", "true")
+            .header("X-Admin", "true")
             .header("Content-Type", "application/json")
             .accept(MediaType.TEXT_EVENT_STREAM)
             .bodyValue("""{"job":"sweep"}""")
@@ -422,6 +500,7 @@ class JobRoutesTest {
             .header("X-User", OPERATOR)
             .header("X-Tenant", Caller.DEFAULT_TENANT)
             .header("X-Tenant-Level", "true")
+            .header("X-Admin", "true")
             .header("Content-Type", "application/json")
             .accept(MediaType.TEXT_EVENT_STREAM)
             .bodyValue("""{"job":"sweep"}""")

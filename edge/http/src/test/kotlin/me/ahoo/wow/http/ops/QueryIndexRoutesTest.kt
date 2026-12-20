@@ -90,7 +90,7 @@ class QueryIndexRoutesTest {
         val confined = client().drop(admin = false)
         confined.status.assert().isEqualTo(403)
         confined.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        confined.body!!["detail"].asString().assert().contains("confined to tenant $TENANT")
+        confined.body!!["detail"].asString().assert().contains("confined to tenant '$TENANT'").contains("a caller that may act across scopes")
         actions.assert().isEmpty()
         asked.assert().isEmpty()
     }
