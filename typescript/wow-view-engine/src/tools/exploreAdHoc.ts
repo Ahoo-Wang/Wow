@@ -33,6 +33,12 @@ import {
 } from './resolveLabels.js';
 import { toolError, toToolJsonObject } from './text.js';
 import { mapFilterAcross } from '../analysis/mapAcross.js';
+import {
+  admittedOn,
+  carriedScopeRefusal,
+  refusedFor,
+  scopeNotCarried,
+} from './carriedScope.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -96,7 +102,7 @@ export async function handleOpenAdHoc(
 
   // The active view's scope travels with an ad-hoc question (#9914): as it
   // is within its dataset, carried whole onto another, or refused.
-  const scoped = scopeCarriedOnto(entry, def);
+  const scoped = scopeCarriedOnto(entry, def, config, engine);
   if ('error' in scoped) return scoped.error;
 
   const title =
@@ -188,14 +194,17 @@ export async function handleOpenAdHoc(
 }
 
 /**
- * The active surface's scope as an ad-hoc view of `def` takes it: as it is
- * within the same dataset, carried whole onto another, or an error where
- * any of it cannot be carried; none where no record or analysis surface
- * is active.
+ * The active surface's scope as an ad-hoc view of `def` running `config`
+ * takes it: as it is within the same dataset, carried whole onto another,
+ * and admitted with `config` as the runtime admits it (which runs
+ * un-narrowed where it refuses a scope), or an error where any of it cannot
+ * be; none where no record or analysis surface is active.
  */
 function scopeCarriedOnto(
   entry: SurfaceRegistrationEntry | null,
   def: DataViewDefinition,
+  config: DataViewConfig,
+  engine: ViewEngine,
 ): { readonly scope: FilterTree | null } | { readonly error: ToolJsonObject } {
   if (
     !entry ||
@@ -206,18 +215,28 @@ function scopeCarriedOnto(
   const source = entry.binding.runtime;
   const scope = source.scopeFilter;
   if (!scope) return { scope: null };
-  if (source.definition.id === def.id) return { scope };
-  const carried = mapFilterAcross(scope, source.definition.fields, def.fields);
+  const carried =
+    source.definition.id === def.id
+      ? { filter: scope, unmapped: [] }
+      : mapFilterAcross(
+          scope,
+          source.definition.fields,
+          def.fields,
+          admittedOn(def.fields, engine.kinds),
+        );
   if (carried.unmapped.length > 0) {
     return {
-      error: toolError(
-        'forbidden',
-        `The active view's scope cannot be carried onto "${def.id}": no field there for ${carried.unmapped.join(', ')}.`,
-        {
-          hint: 'Ask the user to open that dataset from the application, within its own scope.',
-        },
+      error: scopeNotCarried(
+        def.id,
+        carried.unmapped.map(
+          field => `${field} has no field there that admits it`,
+        ),
       ),
     };
   }
+  if (!carried.filter) return { scope: null };
+  const refused = carriedScopeRefusal(def, config, carried.filter, engine);
+  if (refused.length > 0)
+    return { error: scopeNotCarried(def.id, refusedFor(refused)) };
   return { scope: carried.filter };
 }

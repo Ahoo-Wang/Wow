@@ -15,6 +15,7 @@ import {
   FilterOperators,
   sameFilterType,
   type FieldDefinition,
+  type FilterLeaf,
   type FilterNode,
   type FilterTree,
 } from '../model/index.js';
@@ -55,40 +56,41 @@ export function targetFieldOf(
 
 /**
  * `filter` carried onto another dataset's fields. A part that cannot be
- * carried is left behind only where that widens the answer, never narrows
- * it: a condition of an `and` is dropped alone, and an `or` or a `nor` with
- * any part left behind is dropped whole. What is left behind is named.
+ * carried (no target field, or one `admits` refuses as written there) is
+ * left behind only where that widens the answer, never narrows it: a
+ * condition of an `and` is dropped alone, and an `or` or a `nor` with any
+ * part left behind is dropped whole. What is left behind is named.
  */
 export function mapFilterAcross(
   filter: FilterTree | null,
   sourceFields: readonly FieldDefinition[],
   targetFields: readonly FieldDefinition[],
+  admits: (leaf: FilterLeaf) => boolean = () => true,
 ): MappedFilter {
   if (!filter) return { filter: null, unmapped: [] };
   const bySource = new Map(sourceFields.map(field => [field.name, field]));
   const unmapped: string[] = [];
-  const mappable = (name: string): boolean => {
-    const source = bySource.get(name);
-    return (
-      source !== undefined && targetFieldOf(source, targetFields) !== undefined
-    );
+  const carryLeaf = (leaf: FilterLeaf): FilterLeaf | null => {
+    const source = bySource.get(leaf.field);
+    const target = source ? targetFieldOf(source, targetFields) : undefined;
+    if (!target) return null;
+    const carried = { ...leaf, field: target.name };
+    return admits(carried) ? carried : null;
   };
-  const whole = (node: FilterNode): boolean => leavesOf(node).every(mappable);
   const carry = (node: FilterNode): FilterNode | null => {
     if (isFilterLeaf(node)) {
-      const source = bySource.get(node.field);
-      const target = source ? targetFieldOf(source, targetFields) : undefined;
-      if (!target) {
-        unmapped.push(node.field);
-        return null;
-      }
-      return { ...node, field: target.name };
+      const carried = carryLeaf(node);
+      if (!carried) unmapped.push(node.field);
+      return carried;
     }
     // Under a `nor` a dropped part narrows the answer: it is carried
     // whole or not at all.
-    if (node.op === FilterOperators.NOR && !whole(node)) {
-      unmapped.push(...leavesOf(node).filter(field => !mappable(field)));
-      return null;
+    if (node.op === FilterOperators.NOR) {
+      const left = leavesOf(node).filter(leaf => carryLeaf(leaf) === null);
+      if (left.length > 0) {
+        unmapped.push(...left.map(leaf => leaf.field));
+        return null;
+      }
     }
     const children = node.children.map(carry);
     if (node.op !== FilterOperators.AND && children.some(c => c === null))
@@ -108,9 +110,9 @@ export function mapFilterAcross(
   return { filter: tree, unmapped: [...new Set(unmapped)] };
 }
 
-/** The fields of every condition under `node`. */
-function leavesOf(node: FilterNode): string[] {
+/** Every condition under `node`. */
+function leavesOf(node: FilterNode): FilterLeaf[] {
   return isFilterLeaf(node)
-    ? [node.field]
+    ? [node]
     : node.children.flatMap(child => leavesOf(child));
 }

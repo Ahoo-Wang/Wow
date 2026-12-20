@@ -25,6 +25,7 @@ import {
   ViewEngine,
   type AnalysisViewConfig,
   type FieldDefinition,
+  type FilterTree,
 } from '../../src/index.js';
 import { mapFilterAcross } from '../../src/analysis/mapAcross.js';
 import { createViewExploreTool } from '../../src/tools/exploreView.js';
@@ -172,13 +173,30 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     { id: '3', warehouse: 'US', status: 'PAID', amount: 300 },
   ];
 
-  async function drillSetup(targetFields?: readonly FieldDefinition[]) {
+  const PAID_SCOPE = {
+    op: FilterOperator.AND,
+    children: [{ field: 'status', operator: FilterOperator.EQ, value: 'PAID' }],
+  };
+
+  async function drillSetup(
+    targetFields?: readonly FieldDefinition[],
+    scope: FilterTree = PAID_SCOPE,
+    filter: AnalysisViewConfig['filter'] = byWh.filter,
+    maxFilterNodes?: number,
+  ) {
     const base = ordersDefinition();
     const engine = new ViewEngine({
+      ...(maxFilterNodes ? { limits: { maxFilterNodes } } : {}),
       resources: [
         {
           definition: ordersDefinition({
-            views: [{ id: 'byWh', title: 'By warehouse', config: byWh }],
+            views: [
+              {
+                id: 'byWh',
+                title: 'By warehouse',
+                config: { ...byWh, filter },
+              },
+            ],
           }),
           source: memorySource(ROWS),
         },
@@ -197,12 +215,7 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     });
     const analysis = await engine.open('system:orders:byWh');
     if (analysis.kind !== 'analysis') throw new Error('expected analysis');
-    analysis.setScopeFilter({
-      op: FilterOperator.AND,
-      children: [
-        { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
-      ],
-    });
+    expect(analysis.setScopeFilter(scope)).toEqual([]);
     await waitForRuntimeQuery(analysis, () => analysis.apply(), {
       signal: new AbortController().signal,
     });
@@ -263,6 +276,106 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     });
     expect(ok.ok).toBe(true);
     expect(JSON.stringify(ok.warnings)).toContain('left behind');
+  });
+
+  const statusAsEnum = (values: readonly string[]) =>
+    ordersDefinition().fields.map(field =>
+      field.name === 'status'
+        ? {
+            ...field,
+            kind: 'enum',
+            options: values.map(value => ({ value, label: value })),
+          }
+        : field,
+    );
+  const CONTAINS_SCOPE = {
+    op: FilterOperator.AND,
+    children: [
+      { field: 'status', operator: FilterOperator.CONTAINS, value: 'PAI' },
+    ],
+  };
+  const HEADLESS = {
+    action: 'open_ad_hoc',
+    targetDefinitionId: 'shipments',
+    adHoc: {
+      kind: 'record',
+      config: { kind: 'record' },
+      showInWorkbench: false,
+    },
+  };
+  const SHOWN = {
+    ...HEADLESS,
+    adHoc: { ...HEADLESS.adHoc, showInWorkbench: true },
+  };
+  const DRILL = {
+    action: 'cross_dataset_drill',
+    targetDefinitionId: 'shipments',
+    row: { wh: 'CN' },
+  };
+
+  it.each([
+    ['an operator the target refuses', CONTAINS_SCOPE, ['PAID'], DRILL],
+    ['a value the target refuses', PAID_SCOPE, ['NEW'], DRILL],
+    ['an operator the target refuses', CONTAINS_SCOPE, ['PAID'], HEADLESS],
+    ['a value the target refuses', PAID_SCOPE, ['NEW'], HEADLESS],
+    ['an operator the target refuses', CONTAINS_SCOPE, ['PAID'], SHOWN],
+  ])(
+    'refuses to carry a scope with %s (%#)',
+    async (_n, scope, options, args) => {
+      const { navigate, run } = await drillSetup(statusAsEnum(options), scope);
+      const out = await run(args as ToolJsonObject);
+      expect(out.code).toBe('forbidden');
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves behind a filter part the target refuses, and says so', async () => {
+    const { navigate, run } = await drillSetup(
+      statusAsEnum(['PAID']),
+      PAID_SCOPE,
+      {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'amount', operator: FilterOperator.GTE, value: 50 },
+          { field: 'status', operator: FilterOperator.CONTAINS, value: 'PA' },
+        ],
+      },
+    );
+    const out = await run(DRILL as ToolJsonObject);
+    expect(out.ok).toBe(true);
+    expect(JSON.stringify(out.warnings)).toContain('left behind');
+    const target = navigate.mock.calls[0][0];
+    expect(JSON.stringify(target.config.filter)).toContain('"amount"');
+    expect(JSON.stringify(target.config.filter)).not.toContain('"contains"');
+    expect(target.scopeFilter).toEqual(PAID_SCOPE);
+  });
+
+  it('refuses an ad-hoc question on the same dataset that its scope would not narrow', async () => {
+    const { run } = await drillSetup(undefined, PAID_SCOPE, byWh.filter, 4);
+    const leaf = (field: string, value: unknown) => ({
+      field,
+      operator: FilterOperator.EQ,
+      value,
+    });
+    const out = await run({
+      ...HEADLESS,
+      targetDefinitionId: 'orders',
+      adHoc: {
+        ...HEADLESS.adHoc,
+        config: {
+          kind: 'record',
+          filter: {
+            op: 'and',
+            children: [
+              leaf('status', 'NEW'),
+              leaf('warehouse', 'CN'),
+              leaf('id', '1'),
+            ],
+          },
+        },
+      },
+    } as ToolJsonObject);
+    expect(out.code).toBe('forbidden');
   });
 
   it('answers a headless ad-hoc question within the view’s scope', async () => {

@@ -16,7 +16,7 @@ import {
   FilterOperators,
   type AnalysisViewConfig,
   type DataViewConfig,
-  type FieldDefinition,
+  type DataViewDefinition,
   type FilterTree,
   type RecordData,
   type RecordViewConfig,
@@ -39,6 +39,12 @@ import {
 import { defaultRecordConfig } from '../record/index.js';
 import type { AnalysisViewRuntime, ViewRuntime } from '../runtime/index.js';
 import { mapFilterAcross } from '../analysis/mapAcross.js';
+import {
+  admittedOn,
+  carriedScopeRefusal,
+  refusedFor,
+  scopeNotCarried,
+} from './carriedScope.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from './budget.js';
 import {
@@ -125,11 +131,7 @@ function handleCrossDatasetDrill(
   // The question the bucket answered travels with it (#9914): the source
   // view's own filter, with a part that cannot be carried left behind and
   // named, and the host's scope, carried whole or the drill is refused.
-  const carried = carryFilterAndScope(
-    analysisRuntime,
-    targetDef.fields,
-    targetDef.id,
-  );
+  const carried = carryFilterAndScope(analysisRuntime, targetDef);
   if ('error' in carried) return carried.error;
   const baseRecord = defaultRecordConfig(targetDef);
   const drilledConfig: RecordViewConfig = {
@@ -142,6 +144,18 @@ function handleCrossDatasetDrill(
       ],
     },
   };
+  // Admitted on the target as the runtime will admit it, which runs
+  // un-narrowed where it refuses a scope.
+  const refused = carried.scope
+    ? carriedScopeRefusal(
+        targetDef,
+        drilledConfig,
+        carried.scope,
+        entry.binding.engine,
+      )
+    : [];
+  if (refused.length > 0)
+    return scopeNotCarried(targetDef.id, refusedFor(refused));
   const left = beforeLeave('Opening the drilled records');
   if (left) return left;
   entry.binding.explore.navigate({
@@ -177,15 +191,15 @@ function handleCrossDatasetDrill(
 }
 
 /**
- * A source view's filter and scope carried onto another dataset: the filter
- * with the parts that cannot be carried left behind (a warning names
- * them), the scope whole, or an error where any of it cannot be: a host's
- * scope is a boundary, and leaving part of it behind would widen it.
+ * A source view's filter and scope carried onto another dataset, each
+ * condition onto a target field that admits it as written: the filter with
+ * the parts that cannot be carried left behind (a warning names them), the
+ * scope whole, or an error where any of it cannot be: a host's scope is a
+ * boundary, and leaving part of it behind would widen it.
  */
 export function carryFilterAndScope(
   runtime: AnalysisViewRuntime | ViewRuntime<DataViewConfig>,
-  targetFields: readonly FieldDefinition[],
-  targetId: string,
+  target: DataViewDefinition,
 ):
   | {
       readonly filter: FilterTree | null;
@@ -194,26 +208,28 @@ export function carryFilterAndScope(
     }
   | { readonly error: ToolJsonObject } {
   const sourceFields = runtime.definition.fields;
+  const admits = admittedOn(target.fields, runtime.kinds);
   const scope = mapFilterAcross(
     runtime.scopeFilter,
     sourceFields,
-    targetFields,
+    target.fields,
+    admits,
   );
   if (scope.unmapped.length > 0) {
     return {
-      error: toolError(
-        'forbidden',
-        `The view's scope cannot be carried onto "${targetId}": no field there for ${formatBoundedList(scope.unmapped)}.`,
-        {
-          hint: 'Query the target dataset within its own scope, or ask the user to open it from the application.',
-        },
+      error: scopeNotCarried(
+        target.id,
+        scope.unmapped.map(
+          field => `${field} has no field there that admits it`,
+        ),
       ),
     };
   }
   const own = mapFilterAcross(
     runtime.getSnapshot().applied.filter,
     sourceFields,
-    targetFields,
+    target.fields,
+    admits,
   );
   return {
     filter: own.filter,
@@ -221,7 +237,7 @@ export function carryFilterAndScope(
     warnings:
       own.unmapped.length > 0
         ? [
-            `The view's filter on ${formatBoundedList(own.unmapped)} has no field in "${targetId}" and was left behind: the records are not narrowed by it.`,
+            `The view's filter on ${formatBoundedList(own.unmapped)} has no field in "${target.id}" that admits it and was left behind: the records are not narrowed by it.`,
           ]
         : [],
   };
