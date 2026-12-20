@@ -46,21 +46,23 @@ internal enum class PostgresDatasetNullability {
 
     /**
      * A column whose NULLs the catalog does not prove either way: every column of a view or a materialized view, which
-     * record no `NOT NULL`, and a foreign table's `NOT NULL` column, which PostgreSQL does not enforce. It may hold
-     * NULL, while a declaration that it holds none, or a key on it, is the dataset author's to make.
+     * record no `NOT NULL`, a foreign table's `NOT NULL` column, which PostgreSQL does not enforce, and a table's
+     * `NOT NULL` column that does not hold for every row a read returns (a foreign descendant, a descendant without
+     * it, an unvalidated not-null constraint, #9993). It may hold NULL, while a declaration that it holds none, or a
+     * key on it, is the dataset author's to make.
      */
     UNPROVEN,
     ;
 
     companion object {
         /**
-         * The nullability of a column of a relation of kind [relkind] whose `NOT NULL` the catalog states, [notNull]:
-         * `attnotnull` with no unvalidated or uninherited not-null constraint on it (#9993).
+         * The nullability of a column of a relation of kind [relkind] whose `attnotnull` is [notNull], [unenforced]
+         * when that `NOT NULL` does not hold for every row a read of the relation returns.
          */
-        fun of(relkind: Char, notNull: Boolean): PostgresDatasetNullability = when {
+        fun of(relkind: Char, notNull: Boolean, unenforced: Boolean = false): PostgresDatasetNullability = when {
             relkind == 'v' || relkind == 'm' -> UNPROVEN
             !notNull -> NULLABLE
-            relkind == 'f' -> UNPROVEN
+            relkind == 'f' || unenforced -> UNPROVEN
             else -> NOT_NULL
         }
     }

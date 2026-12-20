@@ -51,7 +51,8 @@ import java.util.UUID
 /**
  * A dataset over a relation whose NULLs `pg_catalog` does not prove (a view, a materialized view, a foreign table)
  * treats each column as one that may hold NULL: `isNull` is answered, NULLs sort first ascending and last descending,
- * and a cursor walks every row, a NULL position included. A table's `NOT NULL` column answers as before.
+ * and a cursor walks every row, a NULL position included; so does a table's `NOT NULL` column that an inheritance
+ * child dropped (#9993). A table's `NOT NULL` column answers as before.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresDatasetNullabilityIntegrationTest {
@@ -73,6 +74,13 @@ class PostgresDatasetNullabilityIntegrationTest {
                         "SELECT id, tenant_id, city FROM \"$schema\".orders",
                     "CREATE TABLE \"$schema\".$PROVEN (id text NOT NULL, tenant_id text NOT NULL, city text NOT NULL)",
                     "INSERT INTO \"$schema\".$PROVEN VALUES ('o1', 't1', 'A'), ('o3', 't1', 'B'), ('o5', 't1', 'C')",
+                    // Before PostgreSQL 18 an inheritance child may drop the NOT NULL its parent keeps (#9993).
+                    "CREATE TABLE \"$schema\".$INHERITED " +
+                        "(id text NOT NULL, tenant_id text NOT NULL, city text NOT NULL)",
+                    "CREATE TABLE \"$schema\".${INHERITED}_child () INHERITS (\"$schema\".$INHERITED)",
+                    "ALTER TABLE \"$schema\".${INHERITED}_child ALTER COLUMN city DROP NOT NULL",
+                    "INSERT INTO \"$schema\".$INHERITED VALUES ('o1', 't1', 'A'), ('o3', 't1', 'B')",
+                    "INSERT INTO \"$schema\".${INHERITED}_child VALUES ('o2', 't1', NULL), ('o4', 't1', NULL)",
                     // A foreign data wrapper without a handler: its tables have a catalog entry and no rows to read.
                     "CREATE FOREIGN DATA WRAPPER \"$fdw\"",
                     "CREATE SERVER \"${fdw}_server\" FOREIGN DATA WRAPPER \"$fdw\"",
@@ -175,7 +183,7 @@ class PostgresDatasetNullabilityIntegrationTest {
         walk(PROVEN, listOf(Sort(CITY, Sort.Direction.ASC)), 1).assert().containsExactly("o1", "o3", "o5")
     }
 
-    fun unproven() = listOf(VIEW, MATERIALIZED)
+    fun unproven() = listOf(VIEW, MATERIALIZED, INHERITED)
 
     fun pageSizes() = unproven().flatMap { relation -> (1..ROWS).map { arrayOf<Any>(relation, it) } }
 
@@ -185,6 +193,7 @@ class PostgresDatasetNullabilityIntegrationTest {
         const val MATERIALIZED = "orders_mv"
         const val FOREIGN = "orders_foreign"
         const val PROVEN = "orders_proven"
+        const val INHERITED = "orders_inherited"
         const val ROWS = 4
         val CITY = QueryField("city")
         val ID = QueryField("id")
