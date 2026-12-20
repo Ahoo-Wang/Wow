@@ -35,6 +35,7 @@ import {
   isDateField,
   toReferenceValue,
 } from './normalizeDateValue.js';
+import { nullCondition } from './nullCondition.js';
 import { strictDateBound } from './strictDateBound.js';
 import { lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject } from './text.js';
@@ -88,6 +89,12 @@ function normalizeLeaf(
       }),
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
 ): FilterLeaf | null {
+  const blank = nullCondition(
+    leaf.field,
+    leaf.operator,
+    leaf as unknown as Readonly<Record<string, unknown>>,
+  );
+  if (blank) return blank;
   const cleanLeaf: FilterLeaf = {
     field: leaf.field,
     operator: leaf.operator,
@@ -493,6 +500,8 @@ export function normalizeQueryCondition(
       ];
     }
     const rawValue = extractRawLeafValue(item, operator);
+    const blank = nullCondition(fieldName, operator, item);
+    if (blank) return [blank];
     const fieldDef = fieldsByName.get(fieldName);
     if (
       fieldDef?.kind === 'elementMatch' &&

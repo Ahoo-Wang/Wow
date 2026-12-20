@@ -39,7 +39,7 @@ import {
 import { normalizeFilterInput } from '../../src/tools/normalizeFilter.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
-async function setup() {
+async function setup(more: readonly Record<string, unknown>[] = []) {
   const engine = new ViewEngine({
     resources: [
       {
@@ -48,6 +48,7 @@ async function setup() {
           { id: 'o1', status: 'CANCELLED', amount: 1 },
           { id: 'o2', status: 'PAID', amount: 2 },
           { id: 'o3', status: 'NEW', amount: 3 },
+          ...more,
         ]),
       },
     ],
@@ -635,5 +636,71 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
         { operator: 'lte', value: { type: 'absolute', from: '2026-01-30' } },
       ],
     });
+    expect(read(byInstant, '2026-01-31T10:00:00Z')).toMatchObject({
+      children: [
+        {
+          operator: 'lte',
+          value: { type: 'absolute', from: '2026-01-31T10:00:00Z' },
+        },
+      ],
+    });
+  });
+
+  it('keeps a strict relative bound on a field compared by instant', () => {
+    const relative = {
+      type: 'relative',
+      amount: 7,
+      unit: 'day',
+      direction: 'past',
+    };
+    expect(
+      normalizeFilterInput({ op: 'gt', field: 'createdAt', value: relative }, [
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      ]),
+    ).toMatchObject({
+      children: [{ operator: 'gte', value: relative }],
+    });
+  });
+});
+
+describe('a condition written with no value keeps its meaning', () => {
+  it.each([
+    ['eq', 'o4'],
+    ['ne', 'o1,o2,o3'],
+  ])(
+    'reads a condition %s null as a test for no value',
+    async (operator, ids) => {
+      const { runtime, run } = await setup([
+        { id: 'o4', status: null, amount: 4 },
+      ]);
+      const out = await run({
+        conditions: [{ field: 'status', operator, value: null }],
+      });
+      expect(out.ok).toBe(true);
+      await vi.waitFor(() => {
+        const data = runtime.getSnapshot().result?.data;
+        const rows =
+          data?.kind === 'record' ? data.view.rows.map(row => row.key) : [];
+        expect(rows.join(',')).toBe(ids);
+      });
+    },
+  );
+
+  it.each([
+    ['an expression', { op: 'in', field: 'status', values: [] }],
+    [
+      'a condition',
+      { conditions: [{ field: 'status', operator: 'in', value: [] }] },
+    ],
+    [
+      'a nested leaf',
+      { op: 'and', children: [{ field: 'status', operator: 'in', value: [] }] },
+    ],
+  ])('refuses in with no values, written as %s', async (_n, filter) => {
+    const { runtime, run } = await setup();
+    const before = runtime.getSnapshot().draft.filter;
+    const out = await run(filter as ToolJsonObject);
+    expect(out.code).toBe('invalid_arguments');
+    expect(runtime.getSnapshot().draft.filter).toEqual(before);
   });
 });
