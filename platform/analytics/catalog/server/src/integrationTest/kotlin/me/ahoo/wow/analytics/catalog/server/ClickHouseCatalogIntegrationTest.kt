@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
@@ -98,6 +99,43 @@ class ClickHouseCatalogIntegrationTest {
                 "{'order_paid': 2}, '$fingerprint', '$hash', ['state.memberId', 'state.phone'])",
         )
     }
+
+    @Test
+    fun `a table's rows should be found by its uuid, and which tables have the same rows by their definitions`(): Unit =
+        runBlocking {
+            val db = "spread"
+            execute("CREATE DATABASE $db")
+            val spread = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
+            execute("CREATE TABLE $db.wow_catalog AS $DATABASE.wow_catalog")
+            execute("CREATE TABLE $db.part (id String) ENGINE = MergeTree ORDER BY id")
+            execute("CREATE TABLE $db.whole AS $db.part ENGINE = Distributed('default', '$db', 'part')")
+            execute("CREATE TABLE $db.second AS $db.part ENGINE = Distributed('default', '$db', 'part')")
+            execute("CREATE TABLE $db.over AS $db.part ENGINE = Distributed('default', '$db', 'second')")
+            execute("CREATE TABLE $db.alone (id String) ENGINE = MergeTree ORDER BY id")
+            suspend fun sameRows(table: String) = spread.sameRows(db, table).map { it.table }
+            spread.sameRows(db, "part").assert().contains(WarehouseTableName(db, "whole"))
+            sameRows("part").assert().containsExactlyInAnyOrder("whole", "second", "over")
+            sameRows("over").assert().containsExactlyInAnyOrder("second", "part", "whole")
+            sameRows("alone").assert().isEmpty()
+
+            suspend fun append(table: String, access: String) {
+                val uuid = checkNotNull(spread.table(db, table)).uuid
+                execute(
+                    "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, fingerprint, access) " +
+                        "VALUES (1, '$db', '$table', '$uuid', '$table', '$access')",
+                )
+            }
+            append("whole", "default")
+            val before = spread.catalogChanges(db)
+            before.keys.assert().containsExactlyInAnyOrder("whole", "part", "second", "over")
+            append("whole", "policy")
+            spread.catalogChanges(db).getValue("part").assert().isNotEqualTo(before.getValue("part"))
+
+            append("part", "policy")
+            execute("RENAME TABLE $db.part TO $db.renamed")
+            spread.catalogRows(db, "renamed").single().table.assert().isEqualTo("part")
+            spread.catalogRows(db, "whole").map { it.table }.assert().containsExactly("whole")
+        }
 
     @Test
     fun `the catalog should list the tables and views, read their columns and the Sink's rows`(): Unit = runBlocking {

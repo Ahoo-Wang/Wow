@@ -27,6 +27,8 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -170,6 +172,59 @@ class ClickHouseAccessWalkIntegrationTest {
         ).assert().isEqualTo(1)
         departmentOf("order-1").assert().isEqualTo("sales")
         departmentOf("order-2").assert().isEqualTo("finance")
+    }
+
+    /**
+     * #9825: what `_state` keeps of one commit's rows is the attributes of the newest version, whatever order the
+     * inserts arrive in: a stamp as of an earlier version, prepared before a later one and inserted after it, and the
+     * commit's own row, read before the stamp and inserted after it by the node that held it.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `rows of one commit that arrive late never replace newer access attributes`(history: Boolean): Unit = runTest {
+        val options = ClickHouseSinkOptions(
+            database = database,
+            aggregates = mapOf(ORDER to AggregateSinkOptions(history = history)),
+        )
+        val sink = sinks(options = options).sinkOf("shop", "order")
+        val ref = ORDER.ref("tenant-1", "order-1")
+        val sales = mapOf("owner" to "owner-1", "space" to null, "department" to "sales")
+        val us = mapOf("owner" to "owner-1", "space" to null, "department" to "us")
+        val eu = mapOf("owner" to "owner-1", "space" to null, "department" to "eu")
+        val record = recordOf(id = "order-1", version = 3, access = sales)
+        sink.write(listOf(record))
+        val table = "`$database`.`shop__order__state`"
+        val statements = ClientStatements(client)
+        val read = statements.stateRows(database, "shop__order__state", listOf(ref))
+        val slow = ClickHouseAccessStamps.prepareUpdates(ORDER, read, listOf(AccessStamp(ref, us, 7, 1, 8))).single()
+
+        sink.stamp(ref, eu, asOf = 9, from = 1, until = 10).assert().isEqualTo(1)
+        statements.insert(table, "slow-stamp") { it.write(slow.bytes) }
+        departmentOf("order-1").assert().isEqualTo("eu")
+
+        // The commit's own row lands again in another batch, so its insert's token is another one.
+        sink.write(listOf(record, recordOf(id = "order-2", version = 1, access = sales)))
+        departmentOf("order-1").assert().isEqualTo("eu")
+        execute("OPTIMIZE TABLE $database.shop__order__state FINAL")
+        departmentOf("order-1").assert().isEqualTo("eu")
+
+        // Stamped as of the commit's own version, as a walk stamps its newest commit, it still wins over the commit's.
+        val newest = recordOf(id = "order-3", version = 2, access = sales)
+        sink.write(listOf(newest))
+        sink.stamp(ORDER.ref("tenant-1", "order-3"), eu, asOf = 2, from = 1, until = 3).assert().isEqualTo(1)
+        sink.write(listOf(newest, recordOf(id = "order-4", version = 1, access = sales)))
+        departmentOf("order-3").assert().isEqualTo("eu")
+        // A newer commit's row always does.
+        sink.write(listOf(recordOf(id = "order-3", version = 3, access = us)))
+        departmentOf("order-3").assert().isEqualTo("us")
+        // And over a stamp as of a later version than its own, the highest one a commit can have included.
+        sink.stamp(ORDER.ref("tenant-1", "order-3"), eu, asOf = Int.MAX_VALUE, from = 1, until = Int.MAX_VALUE)
+            .assert().isEqualTo(1)
+        departmentOf("order-3").assert().isEqualTo("eu")
+        sink.write(listOf(recordOf(id = "order-3", version = 4, access = sales)))
+        departmentOf("order-3").assert().isEqualTo("sales")
+        sink.write(listOf(recordOf(id = "order-3", version = Int.MAX_VALUE, access = us)))
+        departmentOf("order-3").assert().isEqualTo("us")
     }
 
     @Test

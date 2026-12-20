@@ -632,6 +632,7 @@ export type IssuePath = (string | number)[];
 | `view.system.read-only` | 系统视图不能改（{action}）。 |
 | `view.title.empty` | 视图需要一个标题。 |
 | `view.title.too-long` | 视图标题最多 {max} 个字。 |
+| `view.write.caller-changed` | 发出之前登录的人变了，所以什么都没有写入。 |
 | `view.write.conflict` | 别人先保存了这个视图。 |
 | `view.write.conflict-pending` | 你上一次 {action} 之后，别人保存了这个视图。先处理它，再试一次。 |
 | `view.write.conflict-unreadable` | 别人先保存了，且最新版本无法读取。 |

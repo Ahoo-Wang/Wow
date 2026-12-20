@@ -248,6 +248,51 @@ describe('DatasetResources', () => {
     expect(engine.definitions.has('analytics.returns')).toBe(false);
   });
 
+  it('forgets one caller’s datasets and wording for the next, what is on its way included', async () => {
+    const engine = engineOf();
+    const { catalog } = catalogOf({
+      current: [entry('order_wide', 'sha256:1', 'Orders')],
+    });
+    let worded: () => Promise<Map<string, never>> = () =>
+      Promise.resolve(
+        new Map([
+          [
+            ID,
+            { wording: { title: 'Alice’s orders' }, revision: '9' } as never,
+          ],
+        ]),
+      );
+    const saved = deferred<string>();
+    const datasets = new DatasetResources(engine, {
+      catalogs: {
+        ...catalog,
+        wordings: { list: () => worded(), set: () => saved.promise },
+      },
+    });
+    await datasets.refresh();
+    expect(engine.definitions.get(ID)?.title).toBe('Alice’s orders');
+    const saving = engine
+      .wordingOf(ID)!
+      .save({ title: 'Alice again' }, { requestId: 'r' });
+    const told = expect(datasets.refresh()).rejects.toThrow(
+      'The caller changed.',
+    );
+
+    datasets.forgetCaller();
+    expect(engine.definitions.has(ID)).toBe(false);
+    expect(datasets.resources).toEqual([]);
+    await told;
+    saved.resolve('10');
+    await saving;
+    expect(engine.definitions.has(ID)).toBe(false);
+
+    // The next caller may not read the wording: none of the last one's stands.
+    worded = () => Promise.reject(new Error('403'));
+    await datasets.refresh();
+    expect(engine.definitions.get(ID)?.title).toBe('Orders');
+    expect(engine.wordingOf(ID)?.revision).toBe('0');
+  });
+
   describe('over several catalogs (D238 ⑨)', () => {
     const at = (context: string, dataset: string, version = 'sha256:1') => ({
       context,

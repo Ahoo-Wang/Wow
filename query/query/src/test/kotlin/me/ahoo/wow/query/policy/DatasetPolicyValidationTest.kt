@@ -295,7 +295,7 @@ class DatasetPolicyValidationTest {
                     ),
                 ),
             )
-            val applied = DatasetPolicyEnforcement.applyDescriptor(withSearch, decision)
+            val applied = DatasetPolicyEnforcement.applyDescriptor(withSearch, decision, ds)
             applied.record.search!!.fields.assert().containsExactly("region")
             applied.fields.single { it.path == "customer_ssn" }.sensitivity!!.level
                 .assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)

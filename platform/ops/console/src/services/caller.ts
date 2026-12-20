@@ -164,6 +164,7 @@ export class CallerStore {
   ) {
     this.headers = readCaller(this.read());
     this.caller = this.current();
+    if (this.caller?.via === "cosec") this.keep(null);
     // The token is shared with other tabs and CoSec front ends, and the
     // requests read it from storage: who the console says is calling follows
     // a sign-in or sign-out made there.
@@ -247,6 +248,8 @@ export class CallerStore {
   private tokensChanged(): void {
     const next = this.current();
     if (sameCaller(next, this.caller)) return;
+    // A token signed in with ends a caller of headers, here as where it was.
+    if (next?.via === "cosec") this.keep(null);
     // A token let go once it ran out (the client drops one it cannot
     // refresh) is said to have expired; another tab's sign-out says nothing.
     if (next) this.why = null;
@@ -271,6 +274,28 @@ export class CallerStore {
       return null;
     }
   }
+}
+
+/**
+ * Has `engine` forget what it read and wrote for a caller once another is in
+ * force, or none: the console keeps one engine, and nothing of one caller's
+ * is the next one's. A token renewed for the same caller changes nothing.
+ */
+export function forgetOnChange(
+  callers: Pick<CallerStore, "get" | "subscribe">,
+  engine: { forgetCaller(): void },
+): () => void {
+  const keyOf = () => {
+    const caller = callers.get();
+    return caller && callerKey(caller);
+  };
+  let last = keyOf();
+  return callers.subscribe(() => {
+    const now = keyOf();
+    if (now === last) return;
+    last = now;
+    engine.forgetCaller();
+  });
 }
 
 function safeStorage(): Storage | null {

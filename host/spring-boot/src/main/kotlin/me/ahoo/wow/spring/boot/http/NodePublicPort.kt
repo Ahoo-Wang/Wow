@@ -298,9 +298,10 @@ internal class NodePublicPort {
      * The context 404 fallback routes ([wowFallbackRoutes]), registered as a [HandlerMapping] ordered after Spring
      * WebFlux's `RequestMappingHandlerMapping` (`0`) and before static resource handling: custom `@RestController` and
      * functional routes under a context path match first, while genuinely unmatched context paths still receive Wow's
-     * 404 `application/problem+json` response and `PublicRequests` header checks. Active only in a reactive web
-     * application, and falls back to [ServerCodecConfigurer.create] when no [ServerCodecConfigurer] bean is present
-     * (for example in a sliced context without `WebFluxAutoConfiguration`, #9221).
+     * 404 `application/problem+json` response and `PublicRequests` header checks, once their caller is
+     * authenticated by the host's [CallerResolver], as on Wow's routes. Active only in a reactive web application, and
+     * falls back to [ServerCodecConfigurer.create] when no [ServerCodecConfigurer] bean is present (for example in a
+     * sliced context without `WebFluxAutoConfiguration`, #9221).
      */
     @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
@@ -308,9 +309,12 @@ internal class NodePublicPort {
     fun wowFallbackHandlerMapping(
         manifest: Manifest,
         options: WowHttpOptions,
+        callers: CallerResolver,
+        mappers: ObjectProvider<ProblemMapper>,
         codecConfigurer: ObjectProvider<ServerCodecConfigurer>,
     ): HandlerMapping {
-        val delegate = RouterFunctionMapping(wowFallbackRoutes(manifest, options)).apply {
+        val fallback = wowFallbackRoutes(manifest, callers, options, mappers.orderedStream().toList())
+        val delegate = RouterFunctionMapping(fallback).apply {
             setMessageReaders(codecConfigurer.getIfAvailable { ServerCodecConfigurer.create() }.readers)
         }
         return object : HandlerMapping, Ordered {

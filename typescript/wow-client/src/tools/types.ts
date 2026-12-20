@@ -352,7 +352,7 @@ export interface WowAggregateOutput {
   readonly target: WowModelTarget;
   /** Total rows returned by the backend before soft-budget slicing. */
   readonly rowCount: number;
-  /** Whether the backend reported truncated groups or rows were sliced for budget. */
+  /** Whether there may be more groups: as many rows came back as were asked for, or rows were sliced for budget. */
   readonly truncated: boolean;
   /** Aggregated result rows. */
   readonly rows: readonly ToolJsonObject[];

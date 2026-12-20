@@ -31,6 +31,7 @@ import {
   ItemGroup,
   ItemTitle,
 } from '../components/item.js';
+import { isSafeContentUrl } from '../../dashboard/index.js';
 import { RowItem } from '../kit/RowItem.js';
 import { cellValue } from './cells.js';
 import type { RecordCell } from './RecordTable.js';
@@ -215,17 +216,25 @@ function kindOf(value: unknown): string {
   }
 }
 
+/** A picture written into the value itself: nothing is asked of any host. */
+const INLINE_IMAGE = /^data:image\//i;
+
 /**
- * A row's image, when it holds one. The alt text is empty on purpose: the
- * card's title already names the record, and repeating it would make a
- * screen reader say it twice.
+ * A row's image, when it holds one. Its address is data, so it is held to
+ * the rule a board's pictures are (`isSafeContentUrl`), asked for only once
+ * it is near the screen, and told nothing of the page that asks. The alt
+ * text is empty on purpose: the card's title already names the record, and
+ * repeating it would make a screen reader say it twice.
  */
 function CardImage({ src }: { src: unknown }) {
-  if (typeof src !== 'string' || src.length === 0) return null;
+  if (typeof src !== 'string') return null;
+  if (!isSafeContentUrl(src) && !INLINE_IMAGE.test(src)) return null;
   return (
     <img
       src={src}
       alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
       className="fve:h-32 fve:w-full fve:rounded-md fve:object-cover"
     />
   );

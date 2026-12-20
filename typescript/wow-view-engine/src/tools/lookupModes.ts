@@ -11,10 +11,11 @@
  * limitations under the License.
  */
 
-import type {
-  DataViewConfig,
-  DataViewDefinition,
-  FieldDefinition,
+import {
+  isMaskedColumn,
+  type DataViewConfig,
+  type DataViewDefinition,
+  type FieldDefinition,
 } from '../model/index.js';
 import { valueCandidateField } from '../analysis/index.js';
 import type {
@@ -57,12 +58,7 @@ export function isMaskedFieldInDefinition(
   definition: DataViewDefinition,
   fieldName: string,
 ): boolean {
-  if (definition.access?.maskedColumns?.includes(fieldName)) return true;
-  return (
-    definition.access?.joinMasks?.some(mask =>
-      mask.columns.includes(fieldName),
-    ) === true
-  );
+  return isMaskedColumn(fieldName, definition.access);
 }
 
 /**
@@ -108,16 +104,71 @@ export function resolveFieldLookupModes(
   return modes;
 }
 
+/** Whether the tools answer none of a field's values. */
+function isWithheldIn(
+  definition: DataViewDefinition,
+  field: FieldDefinition,
+): boolean {
+  return (
+    isSensitiveFieldDefinition(field) ||
+    isMaskedFieldInDefinition(definition, field.name)
+  );
+}
+
+/**
+ * Whether the entities of `remote` are named by withheld fields alone: a
+ * filter takes the remote of a field it is wired to and keeps it once the
+ * wire is gone, so the remote is judged by the fields that name it.
+ */
+function isRemoteWithheld(remote: string, engine: ViewEngine): boolean {
+  const named = [...engine.definitions.values()].flatMap(definition =>
+    definition.kind === 'data'
+      ? definition.fields
+          .filter(field => field.remote === remote)
+          .map(field => isWithheldIn(definition, field))
+      : [],
+  );
+  return named.length > 0 && named.every(Boolean);
+}
+
+/**
+ * Why a dashboard filter's values are withheld from a lookup, or `null`. A
+ * filter lists the values of the panels' fields it is wired to, so one wired
+ * to a sensitive or access-masked field is withheld as that field is. A list
+ * of its own — its options, its remote — stands for the wired fields' values
+ * too, so it is withheld while a wire of it cannot be read.
+ */
+export function withheldFilterReason(
+  field: FieldDefinition,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): string | null {
+  if (isSensitiveFieldDefinition(field)) return 'is sensitive';
+  let unread = false;
+  for (const wire of runtime.wiredFields(field.name)) {
+    if (!wire.definition || !wire.field) unread = true;
+    else if (isSensitiveFieldDefinition(wire.field))
+      return 'is wired to a sensitive field';
+    else if (isWithheldIn(wire.definition, wire.field))
+      return 'is wired to a field masked by access policy';
+  }
+  if (field.remote !== undefined && isRemoteWithheld(field.remote, engine))
+    return 'lists the entities of sensitive fields';
+  return unread && (field.remote !== undefined || field.options !== undefined)
+    ? 'is wired to a panel field that cannot be read'
+    : null;
+}
+
 /**
  * Resolves the exact `field_lookup_values` modes actually supported by a dashboard filter.
- * Returns an empty array for plain/non-lookup, unwired remote, or sensitive filters.
+ * Returns an empty array for plain/non-lookup, unwired remote, or withheld filters.
  */
 export function resolveDashboardFilterLookupModes(
   field: FieldDefinition,
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): readonly FieldLookupMode[] {
-  if (isSensitiveFieldDefinition(field)) {
+  if (withheldFilterReason(field, runtime, engine) !== null) {
     return [];
   }
   const modes: FieldLookupMode[] = [];

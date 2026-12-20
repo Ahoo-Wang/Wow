@@ -386,7 +386,9 @@ export function projectAnalysis(
         numberFormat,
         ...(currencies.has(alias) ? { currency: currencies.get(alias) } : {}),
         ...(metric && field ? numericOf(metric, field) : {}),
-        ...(field && valued.has(alias) ? valueOf(field) : {}),
+        ...(field && valued.has(alias)
+          ? valueOf(field, definition.access)
+          : {}),
         ...bucketOf(groups.get(alias)),
         ...(groups.has(alias) ? ongoingOf(alias) : {}),
         // What its number is a quantity of: the unit its format declares,

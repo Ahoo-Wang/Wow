@@ -25,11 +25,15 @@ import java.security.MessageDigest
  * Re-stamps existing `_state` rows of a [ClickHouseSink] without touching `_state_events` or `_events` history.
  *
  * Each updated row keeps its committed `version` and every other stored column in [ClickHouseSinkSchema.STATE_COLUMNS]
- * verbatim, replacing only `access`. On ClickHouse's `ReplacingMergeTree(version)`, higher versions always win (so a
- * newer commit is never downgraded by an older walk stamp), while equal-version inserts resolve in insertion order so
- * a re-stamped row immediately wins on `FINAL` and after merges.
+ * verbatim, replacing only `access`, the version it is of (`access_as_of`) and that a stamp wrote it
+ * (`access_is_stamp`). What `_state` keeps of the rows of one commit is decided by these two, not by the order the
+ * inserts arrive in ([ReplacingOrder]): a stamp as of an earlier version that lands later, and a commit's row read
+ * before the stamp and inserted after it, both lose, on `FINAL` and after merges; a newer commit's row always wins.
  */
 internal object ClickHouseAccessStamps {
+    private const val AS_OF = "access_as_of"
+    private const val IS_STAMP = "access_is_stamp"
+
     internal class StampedRow(val id: String, val access: String, val bytes: ByteArray)
 
     /** Verifies every stamp in [stamps] belongs to [type]. */
@@ -41,7 +45,9 @@ internal object ClickHouseAccessStamps {
     /**
      * Selects the rows from [rows] that need their `access` updated according to [stamps], returning each updated row's
      * serialized `JSONEachRow` line (including trailing `\n`). Rows absent from [rows], newer than `asOf`, outside
-     * `[from, until)`, or already holding equivalent access attributes are skipped.
+     * `[from, until)`, whose attributes are of a later version than `asOf`, or already stamped as of it with
+     * equivalent attributes are skipped. A commit's own row that holds the stamp's attributes is still written as
+     * stamped, so that the same commit's row, read earlier and inserted later, does not replace it.
      */
     fun prepareUpdates(
         type: AggregateType,
@@ -64,13 +70,19 @@ internal object ClickHouseAccessStamps {
         val aggregateId = row.get("aggregate_id")?.stringValue() ?: return null
         val version = row.get("version")?.intValue() ?: return null
         val ref = type.ref(tenantId, aggregateId)
-        val winner = byRef[ref]?.let { winningStamp(it, version) } ?: return null
+        val stampedAsOf = row.get(AS_OF)?.intValue() ?: 0
+        val winner = byRef[ref]?.let { winningStamp(it, version) }?.takeIf { it.asOf >= stampedAsOf } ?: return null
         val currentAccess = row.get("access")?.stringValue().orEmpty()
         val newAccess = AccessValues.text(winner.access)
-        if (sameAccess(currentAccess, newAccess, winner.access)) {
+        val stamped = stampedAsOf == winner.asOf && row.get(IS_STAMP)?.booleanValue() == true
+        if (stamped && sameAccess(currentAccess, newAccess, winner.access)) {
             return null
         }
-        val updated = row.deepCopy().apply { put("access", newAccess) }
+        val updated = row.deepCopy().apply {
+            put("access", newAccess)
+            put(AS_OF, winner.asOf)
+            put(IS_STAMP, true)
+        }
         val json = WowJson.mapper.writeValueAsBytes(updated)
         val line = ByteArray(json.size + 1)
         json.copyInto(line)

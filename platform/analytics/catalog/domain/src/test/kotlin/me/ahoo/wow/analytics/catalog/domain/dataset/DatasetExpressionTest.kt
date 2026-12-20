@@ -87,7 +87,7 @@ class DatasetExpressionTest {
                 Binary("=", Call("today", emptyList()), Literal(Literal.Kind.BOOLEAN, "false")),
             ),
         )
-        parsed.refs().map { it.toString() }.assert().containsExactly("o.unit price", "m.state.customer.phone")
+        parsed.refs().map { it.toString() }.assert().containsExactly("o.`unit price`", "m.state.customer.phone")
         DatasetExpression.parse("o.a <= 1 or o.b < 2 or o.c != 3").refs().assert().hasSize(3)
         DatasetExpression.parse("not o.a in (o.b, 1) and -o.c is null").refs().map { it.column }.assert()
             .containsExactly("a", "b", "c")

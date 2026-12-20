@@ -274,7 +274,7 @@ const HINT_FRESH_RETRY =
 const HINT_ROUTE_SCHEMA =
   'Request inputs failed validation; inspect schema via catalog_discover(action: "routes").';
 const HINT_AGGREGATE_DELETED =
-  'Aggregate is deleted; only wow.lifecycle.RestoreAggregate applies, or query with deletion: "deleted"|"all".';
+  'Aggregate is deleted and takes no command until it is restored, which RestoreAggregate does where the host allows it; its record is read with deletion: "deleted"|"all".';
 const HINT_SINGLE_VALUE_METRIC =
   '"any"/"first"/"last" metrics require a single-valued field; expand arrays via elements[] or pick a scalar field.';
 

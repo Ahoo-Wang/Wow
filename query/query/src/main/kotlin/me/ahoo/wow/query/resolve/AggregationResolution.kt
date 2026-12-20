@@ -25,6 +25,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.api.query.inputExpression
 import me.ahoo.wow.query.aggregation.PreviousStep
+import me.ahoo.wow.query.aggregation.conditions
 import me.ahoo.wow.query.aggregation.requireSupported
 import me.ahoo.wow.query.resolve.QueryResolver.At
 import me.ahoo.wow.query.resolve.QueryResolver.Companion.ROOT
@@ -50,6 +51,7 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
         var scope = ROOT
         // What each element's expansion keeps besides its own filter: the events an inner element or a group reads.
         val guards = ArrayList<MutableList<FilterExpression>>()
+        val containers = ArrayList<QueryField<*>>()
         val elements = query.elements.mapIndexed { index, element ->
             val reference = resolver.reference(element.path, scope, QueryCapability.ELEMENT_SCOPE)
             requireValid(!reference.definition.purelyProtected) {
@@ -59,6 +61,7 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
             // An expansion below a body array expands only the events that declare it.
             resolver.declaredBodies(scope)?.guard(listOf(path))?.let { guards[index - 1] += it }
             scope = resolver.elementScope(reference, path)
+            containers += reference.logical
             guards += ArrayList<FilterExpression>()
             AggregationElement(
                 path,
@@ -89,12 +92,25 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
             groupBy = groupBy,
             metrics = query.metrics.map { metric(it, inner) },
         )
-        PreviousStep.of(aggregation).forEach { step ->
-            requireValid(step.shift(resolver.clientFilter, resolver.fields[step.field]?.temporal) != null) {
-                QueryViolation.PreviousUnshiftable(step.field)
+        requireShiftable(aggregation, containers)
+        return aggregation
+    }
+
+    /**
+     * Checks that each PREVIOUS step of [query] reads its earlier period: the steps move the root filter's range back
+     * and nothing else, so no filter of an element, whose array is of [containers], conditions the date group's field.
+     */
+    private fun requireShiftable(query: AggregationQuery, containers: List<QueryField<*>>) {
+        PreviousStep.of(query).forEach { step ->
+            val resolved = resolver.fields.getValue(step.field)
+            val field = resolved.logicalField
+            val inElement = query.elements.zip(containers).any { (element, container) ->
+                field.relativeTo(container)?.let(element.filter::conditions) == true
+            }
+            requireValid(!inElement && step.shift(resolver.clientFilter, resolved.temporal, field) != null) {
+                QueryViolation.PreviousUnshiftable(field)
             }
         }
-        return aggregation
     }
 
     private fun group(group: AggregationGroup, scope: Scope): AggregationGroup {

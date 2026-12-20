@@ -17,6 +17,7 @@ import { readPath } from './path.js';
 import {
   columnHidden,
   epochUnitOf,
+  isMaskedField,
   labelRemoteOf,
   readsAsNames,
   columnPinned,
@@ -103,6 +104,11 @@ export interface RecordColumnView {
    * so a cell reads `ViewRuntime.labels` rather than the id.
    */
   remote?: string;
+  /**
+   * True where the values come masked (`isMaskedField`): such a value is no
+   * id, so no name is read for it and no entity's chip is drawn over it.
+   */
+  masked?: true;
   /**
    * True on a sortable `reference` read as names: the server sorts it by
    * the stored id, not the name a cell shows, so the header says so.
@@ -192,6 +198,8 @@ export interface RecordCardField {
    * so a cell reads `ViewRuntime.labels` rather than the id.
    */
   remote?: string;
+  /** True where the values come masked; see {@link RecordColumnView.masked}. */
+  masked?: true;
   numberFormat?: NumberFormat;
   /**
    * For money whose currency each record holds: where the row holds it
@@ -277,19 +285,28 @@ export interface RecordProjection {
   lanes?: RecordLaneView[];
 }
 
+const maskedPart = (
+  field: FieldDefinition,
+  access: DataViewDefinition['access'],
+): { masked?: true } => (isMaskedField(field, access) ? { masked: true } : {});
+
 /**
  * A declared field as a value of it reads outside a table — on a card, and
  * in the detail of one record (`detailSections`), which is a card holding
  * every field.
  */
-export function cardField(field: FieldDefinition): RecordCardField {
+export function cardField(
+  field: FieldDefinition,
+  access?: DataViewDefinition['access'],
+): RecordCardField {
   return {
     field: field.name,
     label: field.label,
     kind: field.kind,
     cell: field.cell ?? field.kind,
     ...(field.options ? { options: field.options } : {}),
-    ...labelRemoteOf(field),
+    ...labelRemoteOf(field, access),
+    ...maskedPart(field, access),
     ...numberFormatPart(field),
     ...elementTitleOf(field),
     ...elementsOf(field),
@@ -301,7 +318,9 @@ function elementsOf(field: FieldDefinition): { elements?: RecordCardField[] } {
   const elements = (field.elements ?? []).filter(
     element => !isFieldlessKind(element.kind),
   );
-  return elements.length > 0 ? { elements: elements.map(cardField) } : {};
+  return elements.length > 0
+    ? { elements: elements.map(element => cardField(element)) }
+    : {};
 }
 
 /**
@@ -313,14 +332,15 @@ function elementsOf(field: FieldDefinition): { elements?: RecordCardField[] } {
 function cardView(
   spec: RecordCardSpec,
   byName: ReadonlyMap<string, FieldDefinition>,
+  access: DataViewDefinition['access'],
 ): RecordCardView {
   const titleField = byName.get(spec.title);
   return {
     title: spec.title,
-    ...(titleField ? { titleField: cardField(titleField) } : {}),
+    ...(titleField ? { titleField: cardField(titleField, access) } : {}),
     fields: spec.fields.flatMap(name => {
       const field = byName.get(name);
-      return field ? [cardField(field)] : [];
+      return field ? [cardField(field, access)] : [];
     }),
     ...(spec.image === undefined ? {} : { image: spec.image }),
     ...(spec.perRow === undefined ? {} : { perRow: cardPerRow(spec.perRow) }),
@@ -335,6 +355,7 @@ function columnView(
   field: FieldDefinition,
   column: RecordColumn,
   place: { pinned?: ColumnEdge; primary: boolean },
+  access: DataViewDefinition['access'],
 ): RecordColumnView {
   return {
     field: field.name,
@@ -354,7 +375,8 @@ function columnView(
       ? { numeric: field.numeric }
       : {}),
     ...(field.options ? { options: field.options } : {}),
-    ...labelRemoteOf(field),
+    ...labelRemoteOf(field, access),
+    ...maskedPart(field, access),
     ...elementTitleOf(field),
     ...timeUnitOf(field),
     // The default is the minute, and only a table cell is ever short, so
@@ -497,17 +519,26 @@ function drawnParts(
     // a host's action column when there is one (`ui/record/columns.ts`).
     // A table whose every column is pinned has no last unheld column and
     // needs none: nothing scrolls out from under a frame.
-    columnView(place.definition, place.column, {
-      ...(place.pinned
-        ? { pinned: 'left' as const }
-        : place === end
-          ? { pinned: 'right' as const }
-          : {}),
-      primary: place.field === rowKey,
-    }),
+    columnView(
+      place.definition,
+      place.column,
+      {
+        ...(place.pinned
+          ? { pinned: 'left' as const }
+          : place === end
+            ? { pinned: 'right' as const }
+            : {}),
+        primary: place.field === rowKey,
+      },
+      definition.access,
+    ),
   );
 
-  return { columns, card: cardView(config.card, byName), rowKey };
+  return {
+    columns,
+    card: cardView(config.card, byName, definition.access),
+    rowKey,
+  };
 }
 
 /**

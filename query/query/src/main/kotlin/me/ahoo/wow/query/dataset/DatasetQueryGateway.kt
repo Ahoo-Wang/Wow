@@ -49,7 +49,6 @@ import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
-import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyEnforcement
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.QueryEntryPolicy
@@ -100,7 +99,11 @@ class DefaultDatasetQueryGateway private constructor(
             dataset.name,
             backend,
             schemaProvider,
-            filters,
+            if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
+                filters
+            } else {
+                listOf(DatasetPolicyEnforcement.K_ANONYMITY_FILTER) + filters
+            },
             if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
                 policies
             } else {
@@ -109,7 +112,11 @@ class DefaultDatasetQueryGateway private constructor(
             observer,
             entryPolicy,
             model = QueryModel.DATASET,
-            authorizer = authorizer,
+            authorizer = if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
+                authorizer
+            } else {
+                DatasetPolicyEnforcement.after(authorizer)
+            },
         ),
         policyResolver = policyResolver,
     ) {
@@ -118,49 +125,49 @@ class DefaultDatasetQueryGateway private constructor(
         }
     }
 
-    private suspend fun <T> withPolicy(
-        operation: QueryType,
-        query: Any,
-        caller: QueryCaller,
-        block: suspend (DatasetPolicyDecision) -> T,
+    /**
+     * Runs [block] as [query]'s operation under Layer 3: admission asks the policy right after the authorizer
+     * ([DatasetPolicyEnforcement.after]), before anything of the query is judged.
+     */
+    private suspend fun <T> under(
+        query: Any?,
+        positions: Boolean = false,
+        block: suspend (DatasetPolicyEnforcement.Operation) -> T,
     ): T {
-        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return block(DatasetPolicyDecision.ALLOW)
-        val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, operation, caller)
-        DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
-        val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
-        return withContext(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter)) { block(decision) }
+        val operation = DatasetPolicyEnforcement.Operation(policyResolver, dataset, query, positions)
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return block(operation)
+        return withContext(operation) { block(operation) }
+    }
+
+    /** [under] for a flow: [block]'s admission runs when the flow is collected, and [read] on each thing it emits. */
+    private fun <T, R : Any> flowUnder(
+        query: Any,
+        positions: Boolean = false,
+        block: () -> Flow<T>,
+        read: DatasetPolicyEnforcement.Operation.(T) -> R?,
+    ): Flow<R> = flow {
+        val operation = DatasetPolicyEnforcement.Operation(policyResolver, dataset, query, positions)
+        emitAll(block().flowOn(operation).mapNotNull { operation.read(it) })
     }
 
     override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? =
-        withPolicy(QueryType.SINGLE, query, caller) { decision ->
-            delegate.single(query, caller)?.let { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) }
-        }
+        under(query) { operation -> delegate.single(query, caller)?.let(operation::applied) }
 
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> {
         if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.list(query, caller)
-        return flow {
-            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.LIST, caller)
-            DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
-            val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
-            emitAll(
-                delegate.list(query, caller)
-                    .flowOn(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter))
-                    .map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) },
-            )
-        }
+        return flowUnder(query, block = { delegate.list(query, caller) }) { applied(it) }
     }
 
-    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult =
-        withPolicy(QueryType.LIST, query, caller) { decision ->
-            val result = delegate.listResult(query, caller)
-            if (decision.columnActions.isEmpty()) {
-                result
-            } else {
-                result.copy(
-                    list = result.list.map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) },
-                )
-            }
-        }
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult = under(query) { operation ->
+        val result = delegate.listResult(query, caller)
+        result.copy(list = operation.applied(result.list))
+    }
+
+    /** Never while the policy protects a column of the unique key, whose value every position holds. */
+    override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = under(query) { operation ->
+        delegate.resumes(query, caller) &&
+            !DatasetPolicyEnforcement.protectsPosition(operation.decision, dataset)
+    }
 
     override fun stream(
         query: ListQuery,
@@ -169,93 +176,58 @@ class DefaultDatasetQueryGateway private constructor(
         chunkSize: Int,
     ): Flow<PositionedRecord> {
         if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.stream(query, caller, after, chunkSize)
-        return flow {
-            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.LIST, caller)
-            DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
-            val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
-            emitAll(
-                delegate.stream(query, caller, after, chunkSize)
-                    .flowOn(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter))
-                    .map { positioned ->
-                        PositionedRecord(
-                            DatasetPolicyEnforcement.applyColumnActions(positioned.record, decision, dataset),
-                            positioned.position,
-                        )
-                    },
-            )
+        return flowUnder(query, positions = true, block = { delegate.stream(query, caller, after, chunkSize) }) {
+            PositionedRecord(applied(it.record), it.position)
         }
     }
 
     override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
-        withPolicy(QueryType.PAGED, query, caller) { decision ->
+        under(query) { operation ->
             val page = delegate.paged(query, caller)
-            if (decision.columnActions.isEmpty()) {
-                page
-            } else {
-                page.copy(list = page.list.map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) })
-            }
+            page.copy(list = operation.applied(page.list))
         }
 
     override suspend fun cursor(query: CursorQuery, caller: QueryCaller): CursorPage<ObjectNode> =
-        withPolicy(QueryType.CURSOR, query, caller) { decision ->
+        under(query, positions = true) { operation ->
             val page = delegate.cursor(query, caller)
-            if (decision.columnActions.isEmpty()) {
-                page
-            } else {
-                page.copy(list = page.list.map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) })
-            }
+            page.copy(list = operation.applied(page.list))
         }
 
-    override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
-        withPolicy(QueryType.COUNT, query, caller) { decision ->
-            val result = delegate.count(query, caller)
-            val min = decision.minGroupCount
-            if (min != null && min > 1 && result.count in 1L until min.toLong()) {
-                CountResult(0L, exact = false)
-            } else {
-                result
-            }
+    override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = under(query) { operation ->
+        val result = delegate.count(query, caller)
+        val min = operation.decision.minGroupCount
+        if (min != null && min > 1 && result.count in 1L until min.toLong()) {
+            CountResult(0L, exact = false)
+        } else {
+            result
         }
+    }
 
     override fun aggregate(query: AggregationQuery, caller: QueryCaller): Flow<ObjectNode> {
         if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.aggregate(query, caller)
-        return flow {
-            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.AGGREGATION, caller)
-            DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
-            val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
-            val plan = DatasetPolicyEnforcement.enforceKAnonymity(query, decision.minGroupCount)
+        return flowUnder(query, block = { delegate.aggregate(query, caller) }) { row ->
+            val plan = kAnonymity
             val minK = decision.minGroupCount?.takeIf { it > 1 }?.toLong()
-            emitAll(
-                delegate.aggregate(plan.query, caller)
-                    .flowOn(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter))
-                    .mapNotNull { row ->
-                        val count = plan.countAlias?.let { row.get(it)?.asLong() }
-                        if (minK != null && count != null && count < minK) {
-                            null
-                        } else {
-                            if (plan.stripAlias != null) row.remove(plan.stripAlias)
-                            row
-                        }
-                    },
-            )
+            val count = plan?.countAlias?.let { row.get(it)?.asLong() }
+            if (minK != null && count != null && count < minK) {
+                null
+            } else {
+                plan?.stripAlias?.let(row::remove)
+                row
+            }
         }
     }
 
-    override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor {
-        val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
-        val base = delegate.describe(entry, caller, defaultListSize)
-        return DatasetPolicyEnforcement.applyDescriptor(base, decision)
-    }
-
-    override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
-        if (!delegate.allowsDescribe(caller)) return false
-        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return true
-        return try {
-            DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
-            true
-        } catch (_: ReadDeniedException) {
-            false
+    override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
+        under(null) { operation ->
+            val base = delegate.describe(entry, caller, defaultListSize)
+            DatasetPolicyEnforcement.applyDescriptor(base, operation.decision, dataset)
         }
+
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = try {
+        under(null) { delegate.allowsDescribe(caller) }
+    } catch (_: ReadDeniedException) {
+        false
     }
 }
 

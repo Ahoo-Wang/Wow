@@ -557,7 +557,7 @@ class SchemeDEndToEndWiringTest {
 
         // Verify CoSecAutoConfiguration registers AccessResolveCallerResolver & CoSec-Identity forwarding WebFilter
         // that merges with Wow's ForwardedHeadersFilter without clobbering Authorization.
-        ReactiveWebApplicationContextRunner()
+        ReactiveWebApplicationContextRunner().withPropertyValues("cosec.pipeline.mode=gateway")
             .withConfiguration(AutoConfigurations.of(CoSecAutoConfiguration::class.java))
             .run { ctx ->
                 ctx.getBeansOfType(AccessResolveCallerResolver::class.java).size.assert().isEqualTo(1)

@@ -35,8 +35,8 @@ import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
-import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
@@ -226,7 +226,7 @@ private class ScheduleOpsHandler(
         val node = try {
             HttpJson.failures.requestReader.readTree(bytes)
         } catch (malformed: JacksonException) {
-            throw badRequest("The body is not JSON: ${FailureReasons.DEFAULT.reasonOf(malformed)}")
+            throw badRequest(malformed.describe("The body", bytes))
         }
         if (!node.isObject) {
             throw badRequest("The body is a JSON object.")

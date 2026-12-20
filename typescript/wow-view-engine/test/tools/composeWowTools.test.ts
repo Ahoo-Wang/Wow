@@ -77,6 +77,65 @@ const SAMPLE_MANIFEST: Manifest = {
 };
 
 describe('composeWowTools', () => {
+  it('says a host’s own tool asks the user first where it writes or carries a risk', () => {
+    const tool = (name: string, over: Partial<WowTool>): WowTool => ({
+      ...makeCustomTool(name, name),
+      ...over,
+    });
+    const tools = composeWowTools({
+      extraTools: [
+        tool('write', { safety: 'write', confirm: undefined }),
+        tool('risky', {
+          safety: 'read',
+          confirm: undefined,
+          risk: 'destructive',
+        }),
+        tool('read', { safety: 'read', confirm: undefined }),
+        tool('declared', { safety: 'write', confirm: 'user' }),
+      ],
+    });
+    expect(
+      Object.fromEntries(tools.map(each => [each.name, each.confirm])),
+    ).toEqual({
+      write: 'user',
+      risky: 'user',
+      read: undefined,
+      declared: 'user',
+    });
+  });
+
+  it('keeps the methods of a host’s tool written as a class', async () => {
+    class Ping {
+      readonly name = 'ping';
+      readonly title = 'Ping';
+      readonly description = 'Pings';
+      readonly parameters = { type: 'object', properties: {} } as const;
+      readonly safety = 'write';
+      private readonly answer = 'pong';
+      precheck() {
+        return this.answer === 'pong';
+      }
+      confirmation() {
+        return Promise.resolve({ title: this.answer, summary: '' });
+      }
+      discardConfirmation() {
+        void this.answer;
+      }
+      execute() {
+        return Promise.resolve({ ok: true, answer: this.answer });
+      }
+    }
+    const [tool] = composeWowTools({
+      extraTools: [new Ping() as unknown as WowTool],
+    });
+    const ctx = { signal: new AbortController().signal };
+    expect(tool.confirm).toBe('user');
+    expect(tool.precheck!({}, ctx)).toBe(true);
+    expect(await tool.confirmation!({}, ctx)).toMatchObject({ title: 'pong' });
+    expect(() => tool.discardConfirmation!({}, ctx)).not.toThrow();
+    expect(await tool.execute({}, ctx)).toEqual({ ok: true, answer: 'pong' });
+  });
+
   it('shares a WowCatalogProvider automatically, disables duplicate catalog_discover, and deduplicates by viewEngine > wowClient > extraTools', async () => {
     const registry = createViewToolRegistry();
     const collidingViewTool = makeCustomTool('view_inspect', 'extra-view');

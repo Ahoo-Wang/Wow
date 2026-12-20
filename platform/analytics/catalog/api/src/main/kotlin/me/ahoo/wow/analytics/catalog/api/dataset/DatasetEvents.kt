@@ -55,8 +55,9 @@ data class DatasetViewsDropped(val views: List<String>)
 /**
  * The dataset's published definition needs revision, for [problems]: it no longer compiles against the catalog, or it
  * compiles into other columns than its published version has, or it now takes an approver. While the published
- * version's view still gives the columns it was published with, it goes on [serving]; otherwise its queries are
- * answered `wow.query.dataset-unavailable` until a revision is published or its sources come back.
+ * version's view still gives the columns it was published with, and protects no less than its definition would today,
+ * it goes on [serving]; otherwise its queries are answered `wow.query.dataset-unavailable` until a revision is
+ * published or its sources come back.
  */
 @Summary("A dataset needs revision")
 data class DatasetNeedsRevision(val problems: List<String>, val serving: Boolean = false)

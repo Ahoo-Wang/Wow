@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -187,7 +188,7 @@ internal class ClickHouseExecutor(
         .setFormat(ClickHouseFormat.JSONEachRow)
         .setQueryId(queryId)
         .apply {
-            val all = OUTPUT_SETTINGS + settings + OVERFLOW_SETTINGS + DATE_SETTINGS + timeoutSettings(timeout)
+            val all = OUTPUT_SETTINGS + settings + FinalReads.SETTINGS + DATE_SETTINGS + timeoutSettings(timeout)
             all.forEach { (name, value) -> serverSetting(name, value) }
             networkTimeoutMillis(timeout)?.let { setNetworkTimeout(it, ChronoUnit.MILLIS) }
         }
@@ -237,13 +238,6 @@ internal class ClickHouseExecutor(
             // A failure while rows stream is written as its text, not as a JSON object a row could be taken for.
             "http_write_exception_in_output_format" to "0",
         )
-
-        /**
-         * What a statement over a limit does: it fails, whether the limit is of the configured settings or of the
-         * ClickHouse user's profile, whose own mode would answer part of the result as if it were all of it.
-         */
-        private val OVERFLOW_SETTINGS: Map<String, String> =
-            ClickHouseDatasetOptions.OVERFLOW_MODES.associateWith { ClickHouseDatasetOptions.THROW }
 
         /** `max_execution_time` of [timeout] in whole seconds, rounded up and at least 1, since `0` means unlimited. */
         fun timeoutSettings(timeout: Duration?): Map<String, String> {

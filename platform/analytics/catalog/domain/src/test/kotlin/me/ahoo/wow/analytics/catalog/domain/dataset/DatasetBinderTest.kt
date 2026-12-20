@@ -352,13 +352,13 @@ class DatasetBinderTest {
     @Test
     fun `a Wow source whose aggregate an access policy governs should be read by no dataset of the catalog`() {
         val governed = SOURCES + (MEMBERS_ID to DatasetFixtures.members(access = "policy"))
-        fun forbidden(sources: Map<String, SourceState?>) =
-            (DatasetBinder.bind(DEFINITION, sources) as DatasetBinder.Result.Invalid).forbidden
+        fun absent(sources: Map<String, SourceState?>) =
+            (DatasetBinder.bind(DEFINITION, sources) as DatasetBinder.Result.Invalid).absent
 
         // Joined: the policy of the members decides their rows, which the catalog cannot evaluate.
-        forbidden(governed).assert().isTrue()
+        absent(governed).assert().isFalse()
         // Invalid for another reason, a source missing: no version is forbidden to serve for it.
-        forbidden(SOURCES - ORDERS_ID).assert().isFalse()
+        absent(SOURCES - ORDERS_ID).assert().isTrue()
         problems(DEFINITION, governed).single().assert()
             .contains("The source $MEMBERS_ID cannot be read by the catalog's datasets")
             .contains("the access policy of shop.member decides its rows")
@@ -441,7 +441,7 @@ class DatasetBinderTest {
         )
         val missingMetadataResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to missingMetadata))
             as DatasetBinder.Result.Invalid
-        missingMetadataResult.forbidden.assert().isTrue()
+        missingMetadataResult.absent.assert().isFalse()
         missingMetadataResult.problems.single().assert()
             .contains("wow_catalog")
             .contains("access_attributes")
@@ -457,7 +457,7 @@ class DatasetBinderTest {
         )
         val missingAttrResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to missingAttrColumn))
             as DatasetBinder.Result.Invalid
-        missingAttrResult.forbidden.assert().isTrue()
+        missingAttrResult.absent.assert().isFalse()
         missingAttrResult.problems.single().assert()
             .contains("access_region")
             .contains("ClickHouse")
@@ -471,7 +471,7 @@ class DatasetBinderTest {
         )
         val missingRawAccessResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to missingRawAccessColumn))
             as DatasetBinder.Result.Invalid
-        missingRawAccessResult.forbidden.assert().isTrue()
+        missingRawAccessResult.absent.assert().isFalse()
         missingRawAccessResult.problems.single().assert()
             .contains("access")
             .contains("ClickHouse")
@@ -483,7 +483,7 @@ class DatasetBinderTest {
         )
         val attrOnlyResult = DatasetBinder.bind(definition, SOURCES + (MEMBERS_ID to attrOnlyMissingMetadata))
             as DatasetBinder.Result.Invalid
-        attrOnlyResult.forbidden.assert().isTrue()
+        attrOnlyResult.absent.assert().isFalse()
         attrOnlyResult.problems.single().assert()
             .contains("wow_catalog")
             .contains("access_attributes")

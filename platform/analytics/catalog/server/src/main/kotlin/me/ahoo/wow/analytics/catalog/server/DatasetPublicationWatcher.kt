@@ -148,7 +148,7 @@ class DatasetPublicationWatcher(
                 false
             }
         }
-        // Needing revision, a dataset whose published version no longer holds is served unavailable.
+        // Needing revision, a dataset that serves its published version no more is served unavailable.
         val revision = state.status == DatasetStatus.NEEDS_REVISION && state.serving() == null
         val serving = state.serving()
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }
@@ -284,7 +284,10 @@ class DatasetPublicationWatcher(
         /** Why a dataset that needs revision is unavailable, as its queries are answered: fixed words. */
         const val NEEDS_REVISION: String = "needs revision"
 
-        /** How far before the newest change seen a read starts: the clocks of the committing nodes may differ. */
+        /**
+         * How far before the newest change seen a read starts, the watcher's and the publication feed's: the clocks of
+         * the committing nodes may differ, and an earlier change may become readable later.
+         */
         @JvmField
         val CLOCK_MARGIN: Duration = Duration.ofSeconds(30)
 

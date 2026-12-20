@@ -206,7 +206,7 @@ export class RecordDataViewRuntime
    * record shows at once with its ids; the read's signal calls them off.
    */
   private askRecordLabels(record: RecordData, signal?: AbortSignal): void {
-    const holders = fieldHolders(this.context.definition.fields);
+    const holders = fieldHolders(this.context.definition);
     for (const [remote, ids] of idsOf([record], holders))
       this.labels.want(remote, ids, { signal }).catch(() => undefined);
   }

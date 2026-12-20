@@ -632,6 +632,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.system.read-only` | A built-in view cannot be changed ({action}). |
 | `view.title.empty` | A view needs a title. |
 | `view.title.too-long` | A view’s title can be at most {max} characters. |
+| `view.write.caller-changed` | Who is signed in changed before this was sent, so nothing was written. |
 | `view.write.conflict` | Someone else saved this view first. |
 | `view.write.conflict-pending` | Someone else saved this view after your last {action}. Answer that first, then try again. |
 | `view.write.conflict-unreadable` | Someone else saved first, and their version could not be read. |

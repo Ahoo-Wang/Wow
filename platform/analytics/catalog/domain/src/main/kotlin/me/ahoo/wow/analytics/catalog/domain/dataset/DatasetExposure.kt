@@ -31,13 +31,46 @@ internal object DatasetExposure {
         is DatasetCompilation.Compiled -> of(published, compiled.artifact)
     }
 
-    /** What [artifact]'s view reads: its DDL without its name, which holds the version. */
-    private fun readOf(artifact: DatasetArtifact): String = artifact.ddl.substringAfter(" AS\n")
+    /**
+     * Whether [published] may no longer be served, for what [compiled] says of its definition today: it protects less
+     * ([of]), or the definition does not compile for another reason than what is not there for now, a source gone or
+     * under review ([DatasetCompilation.Invalid.absent]), which says nothing of its protection.
+     */
+    fun exposed(published: DatasetArtifact, compiled: DatasetCompilation): Boolean = when (compiled) {
+        is DatasetCompilation.Invalid -> !compiled.absent
+        is DatasetCompilation.Compiled -> of(published, compiled.artifact).isNotEmpty()
+    }
+
+    /**
+     * What [artifact]'s view reads its rows from and scopes them by: its DDL without its name, which holds the version,
+     * and without its fields' own lines. A field of one definition reads another way only as its source's type or its
+     * protection changes, and the fields' protections are compared as such.
+     */
+    private fun readOf(artifact: DatasetArtifact): List<String> {
+        val fields = artifact.fields.map { " AS ${DatasetCompiler.quote(it.name)}" }
+        val lines = artifact.ddl.substringAfter(" AS\n").lines()
+        val from = lines.indexOfFirst { it.startsWith("FROM ") }
+        return lines.filterIndexed { index, line ->
+            index >= from || fields.none { line.removeSuffix(",").endsWith(it) }
+        }
+    }
+
+    /**
+     * The reasons [today] takes an approver for that [published] did not ([DatasetReason.covers]): one that names fewer
+     * values, or at a lower level, was approved.
+     */
+    private fun unapproved(published: DatasetArtifact, today: DatasetArtifact): List<String> {
+        val approved = published.approvals.map(DatasetReason::of)
+        return today.approvals.filterNot { text ->
+            val reason = DatasetReason.of(text)
+            approved.any { it.covers(reason) }
+        }
+    }
 
     private fun of(published: DatasetArtifact, today: DatasetArtifact): List<String> {
         val was = published.fields.associateBy { it.name }
         return buildList {
-            addAll(today.approvals - published.approvals.toSet())
+            addAll(unapproved(published, today))
             if (readOf(today) != readOf(published)) add("Its view reads its sources otherwise now.")
             if (today.scope != published.scope) add("Its rows are scoped otherwise now.")
             if (today.accessSources != published.accessSources) {

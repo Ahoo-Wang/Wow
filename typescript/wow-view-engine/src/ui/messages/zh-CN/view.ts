@@ -245,6 +245,7 @@ export const viewZhCN = {
   'view.write.conflict-unreadable': '别人先保存了，且最新版本无法读取。',
   'view.write.not-a-conflict': '那次写入是 {kind}，不是冲突。',
   'view.write.not-pending': '那次写入已经结清了。',
+  'view.write.caller-changed': '发出之前登录的人变了，所以什么都没有写入。',
   'view.write.in-flight': '这个视图正在保存，等它结束。',
   'view.write.unknown-pending':
     '上一次 {action} 还没有确认。先重试或搁置它，再写下一次。',

@@ -22,14 +22,14 @@ import me.ahoo.wow.api.aggregate.AggregateType
  *
  * Nothing is refused and nothing is changed: the old tables keep answering their names, frozen at the upgrade, and the
  * new ones are filled by the Sink's generation, 2 by default ([ClickHouseSinkProvider.DEFAULT_GENERATION]), from the
- * beginning of the log. The warning names the two ways out, neither of which loses a row: drop the old tables once the
- * new ones are filled again; or, for the tables a Sink created on one node, rename them with every node stopped and
- * resume the generation that wrote them.
+ * beginning of the log. The warning names the way out, which loses no row: drop the old tables once the new ones are
+ * filled again. They are never renamed: an old `_state` replaces its rows by the version alone, another engine than the
+ * Sink's ([ReplacingOrder]).
  *
  * When a former name is shared by several aggregates of the Manifest (prefix pairs such as `a-b.c` and `a.b-c`, or
  * suffix pairs such as `order` and `order_state`), ownership is checked against `wow_catalog` first
- * ([ClickHouseStatements.catalogOwner]): tables recorded for another aggregate or role are ignored, and shared names
- * without catalog confirmation are never offered for `RENAME TABLE` (#8990).
+ * ([ClickHouseStatements.catalogOwner]): tables recorded for another aggregate or role are ignored, and the
+ * warning names the other aggregates of a shared name without catalog confirmation, whose rows it may hold (#8990).
  */
 internal object FormerTables {
     /**
@@ -67,7 +67,7 @@ internal object FormerTables {
         val unconfirmed = present.filterKeys { ownership[it] == Ownership.AMBIGUOUS }
         val database = schema.database
         val views = setOf(schema.stateView, schema.eventsView, schema.stateFlat)
-        val (leftViews, leftTables) = owned.entries.partition { it.value in views }
+        val leftTables = owned.values.filterNot(views::contains)
         val names = "The ClickHouse tables of ${schema.type} in $database are left under the names a release " +
             "candidate's Sink gave them: ${owned.keys.joinToString(", ")}. This Sink writes " +
             "${owned.values.joinToString(", ")} instead, and no longer writes the old ones"
@@ -86,20 +86,10 @@ internal object FormerTables {
                 .distinct()
                 .filter { it != schema.type }
                 .joinToString(", ")
-            return "$preamble Because $shared is also a former name of $others and wow_catalog does not confirm its " +
-                "owner, do not rename the old tables by hand: leave them $replay."
+            return "$preamble Leave the old ones $replay. $shared is also a former name of $others, and wow_catalog does " +
+                "not confirm its owner: drop it only once the new tables of each are filled."
         }
-        val drops = leftViews.joinToString(", ") { schema.qualified(it.key) }
-        val renames = leftTables.joinToString(", ") { (former, name) ->
-            "${schema.qualified(former)} TO ${schema.qualified(name)}"
-        }
-        return "$preamble Either leave the old ones $replay; or, for tables a Sink created on one node, not a " +
-            "cluster's, stop every node, " +
-            (if (drops.isEmpty()) "" else "drop the views $drops, ") +
-            "drop the new views and then the new tables if a node created them, RENAME TABLE $renames, set the " +
-            "generation to the one that wrote them (1 unless it was raised) and start: the Sink creates the views " +
-            "again and resumes into the renamed tables. A later rebuild then raises the generation above every one " +
-            "that ran, ${ClickHouseSinkProvider.DEFAULT_GENERATION + 1} if this version ran with its default."
+        return "$preamble Leave the old ones $replay."
     }
 
     private enum class Ownership { OWN, FOREIGN, AMBIGUOUS }

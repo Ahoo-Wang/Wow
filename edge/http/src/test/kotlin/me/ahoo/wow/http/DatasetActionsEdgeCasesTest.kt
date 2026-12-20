@@ -147,6 +147,11 @@ class DatasetActionsEdgeCasesTest {
             answer.status.assert().isEqualTo(400)
             answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
         }
+        // All but the last two: this body may hold a long number, and a property given twice.
+        NOT_JSON.entries.take(NOT_JSON.size - 2).forEach { (payload, detail) ->
+            node.post(url, payload).body!!["detail"].asString().assert().describedAs(payload)
+                .isEqualTo("Dataset row action body $detail")
+        }
         // Blank optional headers are normalized to null and missing manifest answers 400 wow.command.unhandled.
         val missingManifest = node.post(
             url,

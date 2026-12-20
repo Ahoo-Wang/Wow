@@ -39,6 +39,7 @@ import {
 } from './resolveLabels.js';
 import { toolError, toToolJsonObject } from './text.js';
 import { mapFilterAcross } from '../analysis/mapAcross.js';
+import { boardScopeOnto } from './boardScope.js';
 import {
   admittedOn,
   carriedScopeRefusal,
@@ -244,7 +245,7 @@ export async function handleOpenAdHoc(
  * takes it: as it is within the same dataset, carried whole onto another,
  * and admitted with `config` as the runtime admits it (which runs
  * un-narrowed where it refuses a scope), or an error where any of it cannot
- * be; none where no record or analysis surface is active.
+ * be; none where no surface is active.
  */
 function scopeCarriedOnto(
   entry: SurfaceRegistrationEntry | null,
@@ -252,37 +253,39 @@ function scopeCarriedOnto(
   config: DataViewConfig,
   engine: ViewEngine,
 ): { readonly scope: FilterTree | null } | { readonly error: ToolJsonObject } {
-  if (
-    !entry ||
-    (entry.binding.kind !== 'record' && entry.binding.kind !== 'analysis')
-  ) {
-    return { scope: null };
-  }
-  const source = entry.binding.runtime;
-  const scope = source.scopeFilter;
-  if (!scope) return { scope: null };
-  const carried =
-    source.definition.id === def.id
-      ? { filter: scope, unmapped: [] }
-      : mapFilterAcross(
-          scope,
-          source.definition.fields,
-          def.fields,
-          admittedOn(def.fields, engine.kinds),
-        );
-  if (carried.unmapped.length > 0) {
-    return {
-      error: scopeNotCarried(
-        def.id,
-        carried.unmapped.map(
-          field => `${field} has no field there that admits it`,
+  if (!entry) return { scope: null };
+  const { binding } = entry;
+  let scope: FilterTree | null;
+  if (binding.kind === 'dashboard') {
+    const held = boardScopeOnto(binding.runtime, def);
+    if ('error' in held) return held;
+    scope = held.scope;
+  } else {
+    const source = binding.runtime;
+    const carried =
+      source.definition.id === def.id || !source.scopeFilter
+        ? { filter: source.scopeFilter, unmapped: [] }
+        : mapFilterAcross(
+            source.scopeFilter,
+            source.definition.fields,
+            def.fields,
+            admittedOn(def.fields, engine.kinds),
+          );
+    if (carried.unmapped.length > 0) {
+      return {
+        error: scopeNotCarried(
+          def.id,
+          carried.unmapped.map(
+            field => `${field} has no field there that admits it`,
+          ),
         ),
-      ),
-    };
+      };
+    }
+    scope = carried.filter;
   }
-  if (!carried.filter) return { scope: null };
-  const refused = carriedScopeRefusal(def, config, carried.filter, engine);
+  if (!scope) return { scope: null };
+  const refused = carriedScopeRefusal(def, config, scope, engine);
   if (refused.length > 0)
     return { error: scopeNotCarried(def.id, refusedFor(refused)) };
-  return { scope: carried.filter };
+  return { scope };
 }

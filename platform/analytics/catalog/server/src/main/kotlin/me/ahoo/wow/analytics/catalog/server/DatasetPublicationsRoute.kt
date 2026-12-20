@@ -45,6 +45,10 @@ import org.springframework.web.reactive.function.server.coRouter
  * - Filters by OR-matched `app`, `contexts`, and `tags`, resolves per-dataset version via `appOverrides` >
  *   `channels[channel]` > `channels[stable]` > `current` (when `channels` is empty), and supports incremental `since`
  *   cursor filtering (returning `RETIRED` tombstones when `since` is set, active datasets only on full fetch).
+ * - An incremental answer starts [DatasetPublicationWatcher.CLOCK_MARGIN] before `since`, as the node's own watcher
+ *   reads: a change's time is its event's, and one of an earlier time may become readable after the cursor moved on. So
+ *   the last changes are answered again; the same answer has the same `ETag`, and a subscriber applies a descriptor it
+ *   has already as no change.
  * - Responds with `ETag` and `Cache-Control: private, no-cache`, answering `304 Not Modified` when `If-None-Match`
  *   matches (weak comparison per RFC 9110 §13.1.2).
  */
@@ -119,10 +123,12 @@ class DatasetPublicationsRoute(
             .bodyValueAndAwait(bytes)
     }
 
-    private suspend fun loadFeed(query: FeedQuery): PublishedDatasetFeed {
+    internal suspend fun loadFeed(query: FeedQuery): PublishedDatasetFeed {
         val rows = queries().trusted().unbounded().snapshots<DatasetState>().list(
             listQuery {
-                query.since?.let { filter { "lastEventTime" gt it } }
+                query.since?.let { since ->
+                    filter { "lastEventTime" gte since - DatasetPublicationWatcher.CLOCK_MARGIN.toMillis() }
+                }
                 sort { "lastEventTime".asc() }
             },
         ).toList()
@@ -236,7 +242,7 @@ class DatasetPublicationsRoute(
             .bodyValueAndAwait(WowJson.mapper.writeValueAsBytes(body))
     }
 
-    private data class FeedQuery(
+    internal data class FeedQuery(
         val app: String?,
         val contexts: Set<String>,
         val tags: Set<String>,

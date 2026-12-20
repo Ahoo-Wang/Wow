@@ -150,7 +150,7 @@ internal class SinkTables(private val manifest: Manifest, private val options: C
         val schema = manifest.defs[Manifest.schemaKey(aggregate.state.schema)] as? Map<String, Any?>
         val access = AccessColumns.of(aggregate.access)
         // A flat column takes no name `_state` has already: a stored column's or an access column's.
-        val reserved = STORED_NAMES + access.map { it.name }
+        val reserved = STORED_NAMES + ReplacingOrder.NAME + access.map { it.name }
         return ClickHouseSinkSchema(
             type = type,
             database = options.database,

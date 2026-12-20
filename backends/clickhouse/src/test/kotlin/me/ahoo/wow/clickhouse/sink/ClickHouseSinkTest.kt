@@ -203,7 +203,7 @@ class ClickHouseSinkTest {
             statements.executed.indexOf(alters.last()).assert()
                 .isLessThan(statements.executed.indexOfFirst { it.startsWith("CREATE OR REPLACE VIEW") })
             // The recording server added nothing, so the check after it still finds them missing.
-            val lacking = "shop__order__state lacks access_owner, access_space, status, note, quantity"
+            val lacking = "shop__order__state lacks replacing_order, access_owner, access_space, status, note, quantity"
             error!!.message.assert().contains(lacking)
         }
 

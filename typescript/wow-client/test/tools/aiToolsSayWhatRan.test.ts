@@ -22,11 +22,8 @@ import {
   type ToolJsonObject,
 } from '../../src/dsl.js';
 import { createWowClientTools } from '../../src/tools/index.js';
-import {
-  isSensitiveKey,
-  REDACTED_VALUE,
-  redactToolValue,
-} from '../../src/tools/redact.js';
+import { isSensitiveKey } from '../../src/tools/sensitiveKey.js';
+import { REDACTED_VALUE, redactToolValue } from '../../src/tools/redact.js';
 import { runWowToolWithApproval } from '../../src/tools.js';
 import type { WowTool } from '../../src/dsl/toolContract.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
@@ -53,6 +50,32 @@ describe('#9879 a key is sensitive by its whole words', () => {
     ['secretaryName', false],
     ['confidentialityLevel', false],
     ['customerName', false],
+    ['credential', true],
+    ['credentials', true],
+    ['userCredentials', true],
+    ['db_credential', true],
+    ['authorization', true],
+    ['Authorization', true],
+    ['proxyAuthorization', true],
+    ['proxy-authorization', true],
+    ['privateKey', true],
+    ['private_key', true],
+    ['PRIVATE_KEY', true],
+    ['privatekeys', true],
+    ['sshPrivateKey', true],
+    ['passphrase', true],
+    ['keyPassphrases', true],
+    ['pwd', true],
+    ['userPwd', true],
+    ['user_pwd', true],
+    ['dbpwd', true],
+    ['passcode', true],
+    ['doorPasscodes', true],
+    ['authorizedAt', false],
+    ['author', false],
+    ['privateNote', false],
+    ['passage', false],
+    ['publicKey', false],
     ['passwords', true],
     ['secrets', true],
     ['clientSecrets', true],

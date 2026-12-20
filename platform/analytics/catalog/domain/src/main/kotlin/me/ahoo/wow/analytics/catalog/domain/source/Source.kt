@@ -66,7 +66,7 @@ import me.ahoo.wow.api.decide.reject
  *   it ([ReviewSourceSensitivity]); a table that has a trusted row is not an analyst's to draft, and an analyst's
  *   source of a table that gets one becomes a Wow source. Nor is a table an analyst's whose row, trusted or not, says
  *   an access policy decides its rows ([CatalogTrust.governedBy]): it is not drafted, and an analyst's source of a table
- *   that gets such a row is read by no dataset until a trusted row describes the table, or none says so. Refusals, adoptions and losses are events: the audit.
+ *   that gets such a row, for itself or for a table with the same rows, is read by no dataset until a trusted row describes the table, or none says so. Refusals, adoptions and losses are events: the audit.
  *
  * Every source is in the platform's tenant ([AnalyticsCatalogContext.TENANT_ID], the type's fixed tenant), a
  * resource of that tenant ([Ownership.TENANT]); who may send what is the service's authorizer's to say.
@@ -100,8 +100,9 @@ class Source(private val state: SourceState) {
                 "${table.database}.${table.name} is described by its trusted wow_catalog row: it is a Wow source.",
             )
         }
+        rejectRowsOfWow(table, catalog, writers)
         val refused = (verdict as? CatalogTrust.Verdict.Refused)?.reasons.orEmpty()
-        rejectGoverned(CatalogTrust.governedBy(table.database, table.name, table.uuid, rows), refused)
+        rejectGoverned(claims(catalog, table.database, table.name, table.uuid, rows).governedBy, refused)
         return SourceDrafted(
             catalog.connection,
             catalog.engine,
@@ -225,13 +226,62 @@ class Source(private val state: SourceState) {
         return if (released == null) Decision.events(SourceReviewed) else Decision.events(released, SourceReviewed)
     }
 
-    /** What the rows of the source's table say of an access policy now ([CatalogTrust.governedBy]). */
-    private suspend fun governedNow(catalog: WarehouseCatalog): List<String> = CatalogTrust.governedBy(
-        state.database,
-        state.table,
-        state.tableUuid,
-        catalog.catalogRows(state.database, state.table),
-    )
+    /** What the rows of the source's table, as it is now, say of an access policy ([claims]). */
+    private suspend fun governedNow(catalog: WarehouseCatalog): List<String> {
+        val uuid = catalog.table(state.database, state.table)?.uuid ?: state.tableUuid
+        val rows = catalog.catalogRows(state.database, state.table)
+        return claims(catalog, state.database, state.table, uuid, rows).governedBy
+    }
+
+    /**
+     * What is said of an access policy over a table's rows: by the rows of the table ([own], null when it has none) and
+     * by those of the tables that have the same rows ([others], null when they have none).
+     */
+    private class Claims(val own: List<String>?, val others: List<String>?) {
+        val governedBy: List<String> get() = own.orEmpty() + others.orEmpty()
+
+        /** [refusals] as these claims leave them: no row at all says nothing, so what one said before holds. */
+        fun after(refusals: List<String>): List<String> {
+            val (byOthers, byOwn) = refusals.partition { it.endsWith(SAME_ROWS) }
+            return (own ?: byOwn) + (others ?: byOthers)
+        }
+    }
+
+    /**
+     * What the [rows] of [database]'s [table], whose uuid is [uuid], and those of each table that has the same rows
+     * ([WarehouseCatalog.sameRows]) say of an access policy ([CatalogTrust.governedBy]).
+     */
+    private suspend fun claims(
+        catalog: WarehouseCatalog,
+        database: String,
+        table: String,
+        uuid: String,
+        rows: List<CatalogRow>,
+    ): Claims {
+        val own = rows.takeIf { it.isNotEmpty() }?.let { CatalogTrust.governedBy(database, table, uuid, it) }
+        val others = catalog.sameRows(database, table).mapNotNull { other ->
+            val said = catalog.catalogRows(other.database, other.table).ifEmpty { return@mapNotNull null }
+            val otherUuid = catalog.table(other.database, other.table)?.uuid.orEmpty()
+            CatalogTrust.governedBy(other.database, other.table, otherUuid, said)
+                .map { "$it $database.$table $SAME_ROWS" }
+        }
+        return Claims(own, others.takeIf { it.isNotEmpty() }?.flatten())
+    }
+
+    /** Rejects drafting [table] when a trusted row describes another one that has its rows: that is the Wow source. */
+    private suspend fun rejectRowsOfWow(table: WarehouseTable, catalog: WarehouseCatalog, writers: TrustedWriters) {
+        catalog.sameRows(table.database, table.name).forEach { name ->
+            val other = catalog.table(name.database, name.table) ?: return@forEach
+            val verdict = CatalogTrust.evaluate(other, catalog.catalogRows(name.database, name.table), writers)
+            if (verdict is CatalogTrust.Verdict.Trusted) {
+                reject(
+                    SourceRejections.WOW_SOURCE,
+                    "The trusted wow_catalog row of ${other.database}.${other.name} describes it, and " +
+                        "${table.database}.${table.name} $SAME_ROWS That one is the Wow source to read.",
+                )
+            }
+        }
+    }
 
     // Decision: a sync adopts, refuses or loses the row and follows the table, several kinds of event at once.
     @OnCommand(
@@ -265,10 +315,10 @@ class Source(private val state: SourceState) {
             return Decision.NoOp
         }
         // No row at all says nothing: what one said before holds until a row, or an approver's review, says otherwise.
-        val governedBy = if (rows.isEmpty()) {
-            state.refusals
+        val governedBy = if (state.kind == SourceKind.ANALYST) {
+            claims(catalog, table.database, table.name, table.uuid, rows).after(state.refusals)
         } else {
-            CatalogTrust.governedBy(table.database, table.name, table.uuid, rows)
+            emptyList()
         }
         val events = followed(table, verdict, governedBy)
         return if (events.isEmpty()) Decision.NoOp else Decision.events(*events.toTypedArray())
@@ -427,6 +477,9 @@ class Source(private val state: SourceState) {
         reject(SourceRejections.TABLE_NOT_FOUND, "The warehouse has no table $database.$table to draft.")
 
     internal companion object {
+        /** How a reason that another table's row gives ends ([claims]). */
+        private const val SAME_ROWS = "has the same rows."
+
         private val STRING_TYPES = Regex("String|JSON|Object\\(|Dynamic|Variant")
 
         /**

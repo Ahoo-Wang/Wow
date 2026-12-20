@@ -71,6 +71,9 @@ class ClickHouseWarehouseCatalogCacheTest {
             """"written_at":"$writtenAt","writer":"sink","access":"$access","declared_paths":[]$extras}"""
     }
 
+    /** Whether [sql] asks what the `wow_catalog` is, which is cached; the tables it speaks of are asked each time. */
+    private fun isProbe(sql: String): Boolean = "system." in sql && "'wow_catalog'" in sql
+
     private fun catalogColumnsBody(migrated: Boolean): String = buildString {
         appendLine("""{"name":"writer","default_kind":"MATERIALIZED","default_expression":"currentUser()"}""")
         appendLine("""{"name":"declared_paths","default_kind":"","default_expression":""}""")
@@ -116,7 +119,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         catalog.catalogChanges("db1").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
 
         val db1MetaBeforeExpiry = queries.count { (sql, db) ->
-            db == "db1" && ("system.tables" in sql || "system.columns" in sql)
+            db == "db1" && isProbe(sql)
         }
         // 1 from catalogChanges (name) + 2 from first catalogRows (engine + writer) = 3 total across 5 calls.
         db1MetaBeforeExpiry.assert().isEqualTo(3)
@@ -124,14 +127,14 @@ class ClickHouseWarehouseCatalogCacheTest {
         // Another database is cached independently.
         catalog.catalogRows("db2", "t1").single().table.assert().isEqualTo("t1")
         catalog.catalogRows("db2", "t2").single().table.assert().isEqualTo("t2")
-        queries.count { (sql, db) -> db == "db2" && ("system.tables" in sql || "system.columns" in sql) }
+        queries.count { (sql, db) -> db == "db2" && isProbe(sql) }
             .assert().isEqualTo(2)
 
         // Advance time to TTL expiry -> db1 re-checks engine + writer once.
         nowNanos += Duration.ofSeconds(60).toNanos()
         catalog.catalogRows("db1", "t1").single().table.assert().isEqualTo("t1")
         catalog.catalogRows("db1", "t2").single().table.assert().isEqualTo("t2")
-        queries.count { (sql, db) -> db == "db1" && ("system.tables" in sql || "system.columns" in sql) }
+        queries.count { (sql, db) -> db == "db1" && isProbe(sql) }
             .assert().isEqualTo(5)
     }
 
@@ -227,7 +230,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         var failMetaQuery = false
         val client = clientOf { sql, params ->
             when {
-                "system.tables" in sql || "system.columns" in sql -> {
+                isProbe(sql) -> {
                     if (failMetaQuery) {
                         CompletableFuture<QueryResponse>().apply {
                             completeExceptionally(IllegalStateException("meta failed"))
@@ -265,7 +268,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("db", "t1") } }
         failDataQuery = false
         catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
-        queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(2)
+        queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(2)
         queries.clear()
 
         // Failure while reading catalogChanges also invalidates cache.
@@ -273,7 +276,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         assertThrows<IllegalStateException> { runBlocking { catalog.catalogChanges("db") } }
         failDataQuery = false
         catalog.catalogChanges("db").assert().containsKey("t1")
-        queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
+        queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(1)
         queries.clear()
 
         // Failure during metadata probe does not cache anything.
@@ -332,7 +335,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         val uncached = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), metadataTtl = Duration.ZERO)
         uncached.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
         uncached.catalogRows("db", "t2").single().table.assert().isEqualTo("t2")
-        queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(4)
+        queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(4)
     }
 
     @Test
@@ -357,11 +360,11 @@ class ClickHouseWarehouseCatalogCacheTest {
         catalog.catalogChanges("db").assert().containsKey("t1")
         nowNanos += Duration.ofMinutes(4).plusSeconds(59).toNanos()
         catalog.catalogChanges("db").assert().containsKey("t1")
-        queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
+        queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(1)
 
         nowNanos += Duration.ofSeconds(1).toNanos()
         catalog.catalogChanges("db").assert().containsKey("t1")
-        queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(2)
+        queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(2)
     }
 
     @Test
@@ -407,7 +410,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             // 2. Unchanged steady-state poll within TTL triggers zero metadata probes.
             nowNanos += Duration.ofSeconds(30).toNanos()
             catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
-            queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
 
             // 3. Business service upgrades, adds access_* columns and writes a newer written_at within TTL.
             migrated = true
@@ -427,7 +430,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:02:00.000")
             catalog.catalogRows("db", "t1").single().accessAttributes.map { it.name }
                 .assert().containsExactly("owner", "salesOwnerId")
-            queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
         }
 
     @Test
@@ -466,7 +469,7 @@ class ClickHouseWarehouseCatalogCacheTest {
 
             // Same written_at on another unmigrated policy table does not re-probe.
             catalog.catalogRows("db", "t2").single().accessAttributes.assert().isEmpty()
-            queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
 
             // Migration + newer written_at within TTL immediately refreshes columns and re-reads with accessAttributes.
             migrated = true
@@ -512,13 +515,15 @@ class ClickHouseWarehouseCatalogCacheTest {
 
             // First policy row on an unmigrated DB triggers one metadata refresh, sees still legacy, and avoids re-reading.
             catalog.catalogRows("db", "t2").single().accessAttributes.assert().isEmpty()
-            queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(2)
-            queries.count { (sql, _) -> "FROM `db`.wow_catalog FINAL" in sql }.assert().isEqualTo(1)
+            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(2)
+            queries.count { (sql, _) -> "FROM `db`.wow_catalog AS c FINAL" in sql && "table_uuid" in sql }.assert().isEqualTo(
+                1
+            )
             queries.clear()
 
             // Second policy row on the same unmigrated DB with same written_at triggers zero extra probes.
             catalog.catalogRows("db", "t3").single().accessAttributes.assert().isEmpty()
-            queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
 
             // Fresh instance: warm default-access legacy cache, migrate without changing written_at, then read policy row.
             val catalog2 = ClickHouseWarehouseCatalog(

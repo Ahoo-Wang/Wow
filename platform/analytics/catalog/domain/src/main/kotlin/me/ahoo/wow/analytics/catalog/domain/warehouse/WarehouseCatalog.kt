@@ -48,12 +48,23 @@ interface WarehouseCatalog {
     /** [database]'s [table] with its columns, or null when the warehouse has none of that name. */
     suspend fun table(database: String, table: String): WarehouseTable?
 
-    /** Every `wow_catalog` row of [database]'s [table], whoever wrote it; none without `wow_catalog`. */
+    /**
+     * Every `wow_catalog` row of [database]'s [table], whoever wrote it: those that name it, and those that name another
+     * table by this one's uuid, as a table renamed since has them; none without `wow_catalog`.
+     */
     suspend fun catalogRows(database: String, table: String): List<CatalogRow>
 
     /**
+     * The other tables of [databases] that hold or read the rows of [database]'s [table]: those a `Distributed`
+     * definition of ClickHouse links to it, over it or under it, directly or through another. What is said of their rows
+     * is said of this table's.
+     */
+    suspend fun sameRows(database: String, table: String): List<WarehouseTableName>
+
+    /**
      * What tells a change of the `wow_catalog` rows of each table of [database], by its name: opaque text, another one
-     * once any row of any writer is written, replaced or deleted.
+     * once any row of any writer that names it, or a table of the database that has the same rows ([sameRows]), is
+     * written, replaced or deleted.
      */
     suspend fun catalogChanges(database: String): Map<String, String>
 
@@ -67,6 +78,7 @@ interface WarehouseCatalog {
             override suspend fun tables(database: String): List<WarehouseTableInfo> = emptyList()
             override suspend fun table(database: String, table: String): WarehouseTable? = null
             override suspend fun catalogRows(database: String, table: String): List<CatalogRow> = emptyList()
+            override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> = emptyList()
             override suspend fun catalogChanges(database: String): Map<String, String> = emptyMap()
         }
     }
@@ -85,6 +97,9 @@ data class WarehouseTableInfo(
     val modifiedAt: String,
     val columns: String = "",
 )
+
+/** The [database] and the name of a [table] of the warehouse. */
+data class WarehouseTableName(val database: String, val table: String)
 
 /** [database]'s table [name] as the warehouse has it now: its [uuid], its [tableEngine] and its [columns], in order. */
 data class WarehouseTable(

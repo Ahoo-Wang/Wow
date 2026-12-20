@@ -14,6 +14,12 @@
 import type { ToolJsonObject, ToolJsonValue } from '../dsl/toolContract.js';
 import type { QueryModelDescriptor } from '../dsl/descriptor.js';
 import { SensitivityLevel } from '../dsl/fieldDescriptor.js';
+import {
+  credentialPairs,
+  holdsCredentialJson,
+  holdsNamedCredential,
+  isSensitiveKey,
+} from './sensitiveKey.js';
 import { setOwnKey } from './ownKeys.js';
 
 /** Replacement marker written in place of redacted sensitive values. */
@@ -29,77 +35,6 @@ export const FORBIDDEN_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
   'targetScope',
   'space',
 ]);
-
-/** What a credential's key holds somewhere, in any case. */
-const CREDENTIAL_TEXT = /confidential|password|passwd|secret|token/;
-
-/** English words that hold one of those and name no credential. */
-const ORDINARY_WORDS =
-  /secretar(?:y|ies|ial)|confidentialit(?:y|ies)|tokeni[sz](?:e|ed|er|ers|ation)/g;
-
-/** Words after `token` that make a key a count of tokens, not one. */
-const COUNTING_AFTER: ReadonlySet<string> = new Set([
-  'budget',
-  'count',
-  'counts',
-  'limit',
-  'limits',
-  'remaining',
-  'size',
-  'total',
-  'usage',
-  'used',
-]);
-
-/** Words before `tokens` that make a key a count of tokens, not a list. */
-const COUNTING_BEFORE: ReadonlySet<string> = new Set([
-  'cached',
-  'completion',
-  'input',
-  'max',
-  'min',
-  'output',
-  'prompt',
-  'reasoning',
-  'remaining',
-  'total',
-  'used',
-]);
-
-/** A key's words: split on camel case, digits, `_`, `-`, `.` and spaces. */
-function wordsOf(key: string): string[] {
-  return key
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .split(/[^A-Za-z]+/)
-    .filter(word => word !== '')
-    .map(word => word.toLowerCase());
-}
-
-/**
- * Whether a property name names a credential. A key holding confidential,
- * password, passwd, secret, token or api key anywhere does (`accesstoken`,
- * `clientSecrets`, `dbpassword`, `apiKeys`), save where that text is only
- * part of an ordinary word (`secretary`, `confidentiality`, `tokenizer`) or
- * a count of tokens: `token` before a counting word (`tokenCount`), or
- * `tokens` after or before one (`inputTokens`, `max_tokens`). A credential
- * is never returned by its name being taken for an ordinary word (#9879).
- */
-export function isSensitiveKey(key: string): boolean {
-  if (/api[-_]?key/i.test(key)) return true;
-  const words = wordsOf(key);
-  return words.some((word, at) => {
-    const rest = word.replace(ORDINARY_WORDS, ' ');
-    if (!CREDENTIAL_TEXT.test(rest)) return false;
-    const before = words[at - 1] ?? '';
-    const after = words[at + 1] ?? '';
-    if (rest === 'token' && COUNTING_AFTER.has(after)) return false;
-    return !(
-      rest === 'tokens' &&
-      (COUNTING_BEFORE.has(before) || COUNTING_AFTER.has(after))
-    );
-  });
-}
 
 /**
  * Scans `args` for forbidden LLM override keys (`headers`, `targetTenant`,
@@ -141,19 +76,26 @@ export function confidentialPathsOf(
 
 /**
  * Recursively redacts sensitive keys and descriptor-declared confidential field
- * paths from `value`.
+ * paths from `value`: an object's members, the `value` of an entry whose
+ * `name`, `key` or `field` is sensitive, the pairs of a map written as a list,
+ * and a string holding JSON with any of them.
  */
 export function redactToolValue(
   value: ToolJsonValue,
   confidentialPaths?: ReadonlySet<string>,
   currentPath = '',
 ): ToolJsonValue {
+  if (typeof value === 'string')
+    return holdsCredentialJson(value) ? REDACTED_VALUE : value;
   if (value === null || typeof value !== 'object') {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(item =>
-      redactToolValue(item, confidentialPaths, currentPath),
+    const withheld = credentialPairs(value);
+    return value.map((item: ToolJsonValue, at: number) =>
+      withheld.has(at)
+        ? [(item as readonly ToolJsonValue[])[0], REDACTED_VALUE]
+        : redactToolValue(item, confidentialPaths, currentPath),
     );
   }
   const obj = value as ToolJsonObject;
@@ -162,7 +104,9 @@ export function redactToolValue(
     const childPath = currentPath === '' ? key : `${currentPath}.${key}`;
     if (
       entry !== null &&
-      (isSensitiveKey(key) || confidentialPaths?.has(childPath) === true)
+      (isSensitiveKey(key) ||
+        holdsNamedCredential(obj, key) ||
+        confidentialPaths?.has(childPath) === true)
     ) {
       setOwnKey(result, key, REDACTED_VALUE);
     } else {

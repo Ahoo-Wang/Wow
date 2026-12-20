@@ -440,6 +440,7 @@ src/
   tools/                      — Headless AI tool registry and framework-neutral view/form tools (`/tools`); free of React and DOM
     actionInput.ts            — What `view_run_action`'s arguments name: the row keys and place; what a declared action runs with (`pressInput`: a move by its lane alone, an option of its field or of its own form where the field declares none; a choice by one of its declared options, `chooseOption`; an argument the action does not run with refused), what a host's action takes (`hostPressInput`: no choice, a move's lane held to its field); `rowKeysProblem`: every row key a record loaded on screen, each once; `askedBy`: the question the declared action asks, which the confirmation shows
     actionPlan.ts             — Policy validation, target row resolution, and availability checks preparing execution plans for `view_run_action`
+    boardScope.ts             — What a board holds that is not its reader's (a held filter, its fixed scope) and how it narrows an ad hoc question (`boardHolds`, `boardScopeOnto`)
     budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
@@ -482,6 +483,7 @@ src/
     normalizeDateValue.ts     — Date/datetime filter value coercion, calendar presets, reference conversion, and self-correcting validation hints
     normalizeFilter.ts        — Wow DSL FilterExpression/FilterTree normalization and `view_query` filter condition coercion
     nullCondition.ts          — `nullCondition`: eq/ne written with null read as is-null/is-not-null
+    ownedPanelFilters.ts      — The filters of a view a tool writes into a panel, read as `view_query` reads them or refused (`readOwnedPanel`)
     prefillForm.ts            — `form_prefill` draft tool respecting dirty fields and rejecting read-only, disabled, hidden, or sensitive inputs without submitting
     queryAnalysis.ts          — Analysis view query patching, chart slot fitting, and validation helper delegated by `view_query`
     queryRecord.ts            — Record view filter, search, sort, paging, column, summary, kanban, selection, and detail helper delegated by `view_query`
@@ -516,6 +518,7 @@ src/
     index.ts                  — Entry — `createViewToolRegistry`, `ToolRegistryContext`, `ToolSurfaceScope`, `useScopedToolRegistry`, `useToolRegistry`, `useRegisterForm`, detail/capability bridge hooks, security/fingerprint primitives, and pure registry type contracts
     registry.ts               — Zero-dependency `createViewToolRegistry` managing role-prioritized surface resolution, focus timestamps, and LIFO form stacks shared by `/tool-registry` and `/tools`
     security.ts               — Zero-dependency sensitive-field detection (`isSensitiveFieldName`), recursive redaction (`redactSensitiveValues`), and deterministic FNV-1a fingerprinting (`computeStableFingerprint`) shared by `/tool-registry` and `/tools`
+    sensitiveKey.ts           — The rule a credential is named by (`isSensitiveKey`): a copy of wow-client's `tools/sensitiveKey.ts`, held to it by `test/tools/toolRegistryEntry.test.tsx`, since this entry loads no wow-client code
   react/                      — Headless hooks and controllers; never imports ui
     actions.ts                — The three slots a host fills beside its declared actions — global, bulk, row — the escape hatch; a row's and a selection's context carry the surface's `run` and `busy`
     actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after; and, for the engine alone (`KeyedActionRunner.isFor`), whether its command is for a record

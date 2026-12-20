@@ -177,6 +177,25 @@ class DatasetPinnedVersionSpec {
     }
 
     @Test
+    fun `a pin to a version whose definition is refused for what is protected now should move`() = spec {
+        firstVersionPinned()
+        givenCommands(ReviseDataset(fewer(members = false).copy(identity = null)), PublishDataset)
+        // The first version's identity column is sensitive now: its definition is refused, the second one's is not.
+        catalog[ORDERS_ID] = DatasetFixtures.analyst(
+            "orders",
+            DatasetFixtures.ORDERS.columns,
+            tenant = "tenant",
+            owner = "owner",
+            sensitivity = DatasetFixtures.ORDERS.sensitivity.map {
+                if (it.path == "member_id") it.copy(level = SensitivityLevel.DISPLAY) else it
+            },
+        )
+        whenCommand(RecompileDataset) {
+            expectState { distribution.channels.getValue("stable").assert().isNotEqualTo(1) }
+        }
+    }
+
+    @Test
     fun `a source under review, or gone for a while, should move no pin until it protects more`() = spec {
         firstVersionPinned()
         givenCommands(ReviseDataset(fewer()), PublishDataset)

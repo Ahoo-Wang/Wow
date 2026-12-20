@@ -185,10 +185,17 @@ internal class RecordingStatements : ClickHouseStatements {
             val node = WowJson.mapper.readTree(line) as ObjectNode
             val key = node.get("tenant_id").stringValue() to node.get("aggregate_id").stringValue()
             val existing = rows[key]
-            if (existing == null || node.get("version").intValue() >= existing.get("version").intValue()) {
+            if (existing == null || orderOf(node) >= orderOf(existing)) {
                 rows[key] = node
             }
         }
+    }
+
+    /** What `_state` replaces a row by ([ReplacingOrder]). */
+    private fun orderOf(row: ObjectNode): Long {
+        val asOf = row.get("access_as_of")?.longValue() ?: 0
+        val stamp = if (row.get("access_is_stamp")?.booleanValue() == true) 1L else 0L
+        return (row.get("version").longValue() shl 32) or (asOf shl 1) or stamp
     }
 
     /** The uuids [uuid] answers instead of [uuidOf]'s, by `<database>.<name>`. */

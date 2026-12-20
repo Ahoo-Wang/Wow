@@ -750,7 +750,7 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
 
     const sourceOnlyDef = makeOrdersLabelDef({
       id: 'alias_view_id',
-      source: 'order',
+      source: 'shop.order',
     });
     const engineBySource = new ViewEngine({
       resources: [{ definition: sourceOnlyDef, source: memorySource([]) }],
@@ -827,6 +827,74 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
     engineBySource.dispose();
     engineNoMatch.dispose();
   });
+
+  it.each<{ by: 'id' | 'source'; name: string; found: boolean }>([
+    { by: 'source', name: 'shop.order', found: true },
+    { by: 'source', name: 'snapshot:shop.order', found: true },
+    { by: 'id', name: 'shop.order', found: true },
+    { by: 'id', name: 'snapshot:shop.order', found: true },
+    // Another context may have an aggregate of the same name.
+    { by: 'source', name: 'order', found: false },
+    { by: 'source', name: 'snapshot:order', found: false },
+    { by: 'source', name: 'crm.order', found: false },
+    { by: 'id', name: 'order', found: false },
+    { by: 'id', name: 'snapshot:order', found: false },
+  ])(
+    'finds the definition of shop.order by the $by $name: $found',
+    async ({ by, name, found }) => {
+      mockAggregateFetch(() => [{ st: 'PAID', cnt: 3 }]);
+      const engine = new ViewEngine({
+        resources: [
+          {
+            definition: makeOrdersLabelDef({
+              id: 'a_view',
+              source: 'a_source',
+              [by]: name,
+            }),
+            source: memorySource([]),
+          },
+        ],
+        store: new MemoryViewStore(),
+      });
+      const registry = createViewToolRegistry();
+      registry.setHostContext({ engine });
+      const aggregate = composeWowTools({
+        viewEngine: { registry, profile: 'readonly' },
+        wowClient: {
+          services: {
+            shop: {
+              fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+              manifest: AGGREGATE_MANIFEST,
+              allowManifestFetch: false,
+            },
+          },
+          defaultService: 'shop',
+        },
+      }).find(tool => tool.name === 'wow_aggregate')!;
+      const out = (await aggregate.execute(
+        {
+          target: { kind: 'snapshot', context: 'shop', name: 'order' },
+          groupBy: [
+            { type: AggregationGroupType.TERMS, field: 'status', alias: 'st' },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+          resolveLabels: true,
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      // The rows come back either way: only their names are missing.
+      expect(out).toMatchObject({ ok: true, rows: [{ st: 'PAID', cnt: 3 }] });
+      expect(out.resolvedLabels).toEqual(
+        found ? { st: { PAID: 'Paid' } } : undefined,
+      );
+      expect(JSON.stringify(out.warnings ?? [])).toEqual(
+        found
+          ? expect.not.stringContaining('no matching DataViewDefinition')
+          : expect.stringContaining('no matching DataViewDefinition'),
+      );
+      engine.dispose();
+    },
+  );
 
   it('bounds resolvedLabels within maxOutputBytes and preserves truncation flags', async () => {
     const manyRows: ToolJsonObject[] = Array.from({ length: 30 }, (_, i) => ({

@@ -23,7 +23,10 @@ import type { QueryStatus } from '../runtime/index.js';
 
 /** The datasets a `DatasetResources` serves, as `useDatasets` reads them. */
 export interface DatasetsState {
-  /** The datasets served, in the directories' order, as read last. */
+  /**
+   * The datasets served, in the directories' order, as read last under the
+   * `key` in force; none until that key's first read lands.
+   */
   datasets: readonly DatasetResource[];
   /** The datasets the last read left out because an earlier catalog serves their id. */
   duplicates: readonly DatasetDuplicate[];
@@ -35,7 +38,7 @@ export interface DatasetsState {
   status: QueryStatus;
   /**
    * Why the last read failed (`dataset.read.failed`: no catalog could be
-   * listed, in its own words); what was read before stays.
+   * listed, in its own words); what was read before under the same key stays.
    */
   error: Issue | null;
   /** Reads the directories again. */
@@ -46,16 +49,34 @@ export interface DatasetsState {
 export interface UseDatasetsOptions {
   /**
    * What the datasets served depend on, such as the caller in force, since
-   * another caller sees other datasets: a change of it reads them again.
+   * another caller sees other datasets: a change of it reads them again,
+   * and what another key read is shown no longer.
    * Left out, they are read once, as the hook mounts.
    */
   key?: string;
   /**
    * Reads nothing while set — no caller yet, say — and keeps what was read
-   * last; clearing it reads at once.
+   * last under the same `key`; clearing it reads at once.
    */
   paused?: boolean;
 }
+
+/** A read of the directories that landed, and the key it was read under. */
+interface DatasetsRead {
+  key: string | null;
+  for: string | null;
+  datasets: readonly DatasetResource[];
+  duplicates: readonly DatasetDuplicate[];
+  error: Issue | null;
+}
+
+const UNREAD: DatasetsRead = {
+  key: null,
+  for: null,
+  datasets: [],
+  duplicates: [],
+  error: null,
+};
 
 /**
  * Keeps a host in step with the datasets `resources` serves: it reads
@@ -75,30 +96,35 @@ export function useDatasets(
   if (resumed.paused !== paused)
     setResumed({ paused, count: resumed.count + (paused ? 0 : 1) });
   const asked = paused ? null : `${key}#${round}#${resumed.count}`;
-  const [read, setRead] = useState<{
-    for: string | null;
-    datasets: readonly DatasetResource[];
-    duplicates: readonly DatasetDuplicate[];
-    error: Issue | null;
-  }>({ for: null, datasets: [], duplicates: [], error: null });
+  const [landed, setLanded] = useState<DatasetsRead>(UNREAD);
+  // What another key read is another caller's: shown under this one neither
+  // while its own read is under way, nor when it fails, nor while paused.
+  const read = landed.key === key ? landed : UNREAD;
   useEffect(() => {
     if (asked === null) return;
     let live = true;
     const reading = new AbortController();
     resources.refresh({ signal: reading.signal }).then(
       ({ datasets, duplicates }) => {
-        if (live) setRead({ for: asked, datasets, duplicates, error: null });
+        if (live)
+          setLanded({ key, for: asked, datasets, duplicates, error: null });
       },
       async (caught: unknown) => {
         const error = await sourceIssue(caught, 'dataset.read.failed');
-        if (live) setRead(current => ({ ...current, for: asked, error }));
+        if (live)
+          setLanded(current => ({
+            ...(current.key === key ? current : UNREAD),
+            key,
+            for: asked,
+            error,
+          }));
       },
     );
     return () => {
       live = false;
       reading.abort();
     };
-  }, [resources, asked]);
+  }, [resources, key, asked]);
   const refresh = useCallback(() => setRound(value => value + 1), []);
   return useMemo(
     () => ({

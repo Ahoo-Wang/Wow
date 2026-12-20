@@ -28,7 +28,7 @@ import {
   type WritePayload,
   type WriteState,
 } from '../../runtime/index.js';
-import { blockingCreateOf } from '../../runtime/ledgerFeed.js';
+import { blockingCreateOf, sameCaller } from '../../runtime/ledgerFeed.js';
 import { usePendingWrites } from '../pendingWrites.js';
 import type { ViewListState } from '../useViewList.js';
 import { holdsHandle, mayReplace, settle, strandedHandle } from '../writes.js';
@@ -431,6 +431,11 @@ export function useCommandRunner(
       // A recovery addresses the outcome that is in the way; every other
       // command waits for it to be settled, as `holdsHandle` explains.
       const blocked = () => !recovery && holdsHandle(held(key));
+      const stillAsked = sameCaller(engine);
+      const asked = async () => {
+        stillAsked();
+        return command();
+      };
       if (blocked()) return Promise.resolve(false);
       // Asked again at the front of the queue: the command ahead may be the
       // one that turns this key `unknown`, or that settles the very handle a
@@ -438,7 +443,7 @@ export function useCommandRunner(
       const start = () =>
         blocked() || (guard !== undefined && !guard())
           ? Promise.resolve(false)
-          : execute(key, intent, code, command, again, recovery);
+          : execute(key, intent, code, asked, again, recovery);
       // Created on the first command rather than per render, and never read
       // during one: it is a mutable holder, not state anything renders from.
       const commands = (queue.current ??= createCommandQueue(sameTag));
