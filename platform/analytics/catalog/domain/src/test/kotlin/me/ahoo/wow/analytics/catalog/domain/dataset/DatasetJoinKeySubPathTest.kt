@@ -351,8 +351,12 @@ class DatasetJoinKeySubPathTest {
             )
             return (DatasetBinder.bind(definition, sources) as DatasetBinder.Result.Bound).dataset.approvals
         }
-        fun join(kind: DatasetJoinKind, mode: JoinAccessMode?, key: DatasetJoinKey) =
-            DatasetJoin("sup", on = listOf(DatasetJoinKey("po.tenant_id", "sup.tenant_id"), key), kind, accessMode = mode)
+        fun join(kind: DatasetJoinKind, mode: JoinAccessMode?, key: DatasetJoinKey) = DatasetJoin(
+            alias = "sup",
+            on = listOf(DatasetJoinKey("po.tenant_id", "sup.tenant_id"), key),
+            kind = kind,
+            accessMode = mode,
+        )
 
         listOf(
             join(DatasetJoinKind.INNER, JoinAccessMode.REFERENCE_ONLY, phone) to listOf(exempt, keyed),
