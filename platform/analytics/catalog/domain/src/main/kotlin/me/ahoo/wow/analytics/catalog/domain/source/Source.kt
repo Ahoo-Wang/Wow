@@ -100,8 +100,9 @@ class Source(private val state: SourceState) {
                 "${table.database}.${table.name} is described by its trusted wow_catalog row: it is a Wow source.",
             )
         }
+        rejectPartOfWow(table, catalog, writers)
         val refused = (verdict as? CatalogTrust.Verdict.Refused)?.reasons.orEmpty()
-        rejectGoverned(CatalogTrust.governedBy(table.database, table.name, table.uuid, rows), refused)
+        rejectGoverned(claims(catalog, table.database, table.name, table.uuid, rows).governedBy, refused)
         return SourceDrafted(
             catalog.connection,
             catalog.engine,
@@ -225,13 +226,55 @@ class Source(private val state: SourceState) {
         return if (released == null) Decision.events(SourceReviewed) else Decision.events(released, SourceReviewed)
     }
 
-    /** What the rows of the source's table say of an access policy now ([CatalogTrust.governedBy]). */
-    private suspend fun governedNow(catalog: WarehouseCatalog): List<String> = CatalogTrust.governedBy(
+    /** What the rows of the source's table say of an access policy now ([claims]). */
+    private suspend fun governedNow(catalog: WarehouseCatalog): List<String> = claims(
+        catalog,
         state.database,
         state.table,
         state.tableUuid,
         catalog.catalogRows(state.database, state.table),
-    )
+    ).governedBy
+
+    /** What is said of an access policy over a table's rows ([governedBy]), and whether [any] row speaks of them. */
+    private class Claims(val governedBy: List<String>, val any: Boolean)
+
+    /**
+     * What the [rows] of [database]'s [table], whose uuid is [uuid], and those of each table that spreads it
+     * ([WarehouseCatalog.spreadBy]) say of an access policy ([CatalogTrust.governedBy]).
+     */
+    private suspend fun claims(
+        catalog: WarehouseCatalog,
+        database: String,
+        table: String,
+        uuid: String,
+        rows: List<CatalogRow>,
+    ): Claims {
+        val own = CatalogTrust.governedBy(database, table, uuid, rows)
+        var any = rows.isNotEmpty()
+        val spread = catalog.spreadBy(database, table).flatMap { whole ->
+            val wholeRows = catalog.catalogRows(whole.database, whole.table)
+            any = any || wholeRows.isNotEmpty()
+            val wholeUuid = catalog.table(whole.database, whole.table)?.uuid.orEmpty()
+            CatalogTrust.governedBy(whole.database, whole.table, wholeUuid, wholeRows)
+                .map { "$it $database.$table is one node's part of it." }
+        }
+        return Claims(own + spread, any)
+    }
+
+    /** Rejects drafting [table] when it is one node's part of a table a trusted row describes: that is the Wow source. */
+    private suspend fun rejectPartOfWow(table: WarehouseTable, catalog: WarehouseCatalog, writers: TrustedWriters) {
+        catalog.spreadBy(table.database, table.name).forEach { name ->
+            val whole = catalog.table(name.database, name.table) ?: return@forEach
+            val verdict = CatalogTrust.evaluate(whole, catalog.catalogRows(name.database, name.table), writers)
+            if (verdict is CatalogTrust.Verdict.Trusted) {
+                reject(
+                    SourceRejections.WOW_SOURCE,
+                    "${table.database}.${table.name} is one node's part of ${whole.database}.${whole.name}, which its " +
+                        "trusted wow_catalog row describes: that is the Wow source to read.",
+                )
+            }
+        }
+    }
 
     // Decision: a sync adopts, refuses or loses the row and follows the table, several kinds of event at once.
     @OnCommand(
@@ -265,11 +308,8 @@ class Source(private val state: SourceState) {
             return Decision.NoOp
         }
         // No row at all says nothing: what one said before holds until a row, or an approver's review, says otherwise.
-        val governedBy = if (rows.isEmpty()) {
-            state.refusals
-        } else {
-            CatalogTrust.governedBy(table.database, table.name, table.uuid, rows)
-        }
+        val claims = claims(catalog, table.database, table.name, table.uuid, rows)
+        val governedBy = if (claims.any) claims.governedBy else state.refusals
         val events = followed(table, verdict, governedBy)
         return if (events.isEmpty()) Decision.NoOp else Decision.events(*events.toTypedArray())
     }

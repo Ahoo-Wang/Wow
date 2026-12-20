@@ -87,13 +87,14 @@ object CatalogTrust {
     /**
      * What the [rows] of [database]'s [table], whose uuid is [uuid], say of an access policy, whoever wrote them: why an
      * analyst may not describe the table, empty when none says so. A claim that protects more is honoured without the
-     * trust that adopting a row takes. Each writer's last row is read: of the table as it is now, and, while the writer
+     * trust that adopting a row takes. A row is the table's by its name or by its uuid, which a rename keeps. Each writer's
+     * last row is read: of the table as it is now, and, while the writer
      * has none of it (the sink writes one after it creates a table), of the one before, so a table created again ends no
      * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
      * one that says: a node without a query engine knows less, not otherwise.
      */
     fun governedBy(database: String, table: String, uuid: String, rows: List<CatalogRow>): List<String> =
-        rows.filter { it.database == database && it.table == table }
+        rows.filter { it.database == database && it.table == table || it.tableUuid == uuid && isTableUuid(uuid) }
             .groupBy { it.writer }.values.map { written ->
                 val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
                 current.filter { it.access.isNotEmpty() }.ifEmpty { current }
@@ -114,6 +115,9 @@ object CatalogTrust {
         MessageDigest.getInstance("SHA-256")
             .digest(columns.joinToString("\n") { "${it.name} ${it.type}" }.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+
+    /** Whether [uuid] is one table's: a database that gives its tables none has the same zeros for each. */
+    private fun isTableUuid(uuid: String): Boolean = uuid.any { it != '0' && it != '-' }
 
     private const val FINGERPRINT_PREFIX = 12
 

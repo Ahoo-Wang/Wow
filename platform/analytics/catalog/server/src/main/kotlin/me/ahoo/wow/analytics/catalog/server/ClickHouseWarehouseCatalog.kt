@@ -29,6 +29,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import tools.jackson.databind.JsonNode
@@ -163,6 +164,21 @@ class ClickHouseWarehouseCatalog(
         }
     }
 
+    override suspend fun spreadBy(database: String, table: String): List<WarehouseTableName> =
+        spreads().filter { it.local == WarehouseTableName(database, table) }.map { it.whole }
+
+    /** A `Distributed` table of [databases], and the table of this server it reads. */
+    private data class Spread(val whole: WarehouseTableName, val local: WarehouseTableName)
+
+    private suspend fun spreads(): List<Spread> = rows(
+        "SELECT database, name, engine_full FROM system.tables " +
+            "WHERE engine = 'Distributed' AND database IN {databases:Array(String)} ORDER BY database, name",
+        mapOf("databases" to databases),
+    ).mapNotNull { row ->
+        val whole = WarehouseTableName(row.text("database"), row.text("name"))
+        DistributedTable.localOf(whole.database, row.text("engine_full"))?.let { Spread(whole, it) }
+    }
+
     private suspend fun queryCatalogRows(
         database: String,
         table: String,
@@ -178,8 +194,11 @@ class ClickHouseWarehouseCatalog(
                     "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
                     "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access, " +
                     "$DECLARED_PATHS$accessSelect " +
-                    "FROM ${identifier(database)}.$CATALOG FINAL " +
-                    "WHERE format = $FORMAT AND `database` = {database:String} AND `table` = {table:String}",
+                    "FROM ${identifier(database)}.$CATALOG AS c FINAL " +
+                    // A table renamed since has its row under its old name, by the uuid it kept.
+                    "WHERE format = $FORMAT AND `database` = {database:String} AND (`table` = {table:String} OR " +
+                    "c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid IN (SELECT uuid FROM system.tables " +
+                    "WHERE database = {database:String} AND name = {table:String}))",
                 mapOf("database" to database, "table" to table),
             ).map(::catalogRowOf)
         } catch (cancelled: CancellationException) {
@@ -214,9 +233,14 @@ class ClickHouseWarehouseCatalog(
             if (advanced) {
                 invalidateIfMissingOptionalColumns(database)
             }
-            read.associate { row ->
+            val listing = read.associate { row ->
                 row.text("table") to listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
             }
+            // What changes of a Distributed table's rows changes what is said of its local table.
+            val spread = spreads().filter { it.whole.database == database && it.local.database == database }
+                .filter { it.whole.table in listing }
+                .groupBy({ it.local.table }, { "${it.whole.table}=${listing.getValue(it.whole.table)}" })
+            listing + spread.mapValues { (local, wholes) -> (listOfNotNull(listing[local]) + wholes).joinToString("|") }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -372,6 +396,9 @@ class ClickHouseWarehouseCatalog(
         const val ENGINE: String = "clickhouse"
         const val CATALOG: String = "wow_catalog"
         const val FORMAT: Int = 1
+
+        /** The uuid of every table of a database that gives its tables none. */
+        private const val NO_UUID = "00000000-0000-0000-0000-000000000000"
 
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
         val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)

@@ -20,6 +20,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
@@ -52,6 +53,8 @@ class MemoryWarehouse(override val connection: String = "warehouse") : Warehouse
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
         rows.filter { it.database == database && it.table == table }
+
+    override suspend fun spreadBy(database: String, table: String): List<WarehouseTableName> = emptyList()
 
     override suspend fun catalogChanges(database: String): Map<String, String> =
         rows.filter { it.database == database }.groupBy { it.table }.mapValues { (_, it) -> it.maxOf { row -> row.writtenAt } }
