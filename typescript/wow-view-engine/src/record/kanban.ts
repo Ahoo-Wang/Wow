@@ -22,6 +22,7 @@ import {
   DEFAULT_RUNTIME_LIMITS,
   MAX_KANBAN_LANES,
   isFieldlessKind,
+  isWithheldField,
   FilterOperators,
   type DataViewDefinition,
   type FieldDefinition,
@@ -75,13 +76,17 @@ export function laneId(value: string | number): string {
 
 /**
  * Whether a field can be a kanban's lane field: an `enum` that declares
- * options, whose order, labels and tones the lanes take.
+ * options, whose order, labels and tones the lanes take, and whose values
+ * are not withheld from the assistant (`isWithheldField`). A board's lanes
+ * show each record's value, and their order and counts would tell it
+ * where the value itself is masked.
  */
 export function isLaneField(field: FieldDefinition): boolean {
   return (
     field.kind === 'enum' &&
     !isFieldlessKind(field.kind) &&
-    (field.options?.length ?? 0) > 0
+    (field.options?.length ?? 0) > 0 &&
+    !isWithheldField(field)
   );
 }
 
@@ -435,6 +440,12 @@ export function validateKanban(
   if (!field)
     return [
       issue('record.field.unknown', ['kanban', 'lane'], { field: spec.lane }),
+    ];
+  if (isWithheldField(field))
+    return [
+      issue('record.kanban.lane-sensitive', ['kanban', 'lane'], {
+        field: field.name,
+      }),
     ];
   if (!isLaneField(field))
     return [

@@ -4104,6 +4104,7 @@ const enCatalogue: {
     'record.layout.unsupported': string;
     'record.kanban.invalid': string;
     'record.kanban.missing': string;
+    'record.kanban.lane-sensitive': string;
     'record.kanban.lane-not-enum': string;
     'record.kanban.too-many-lanes': string;
     'record.filter.required': string;

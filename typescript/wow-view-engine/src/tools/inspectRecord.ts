@@ -24,10 +24,11 @@ import {
   rootSearch,
   searchFieldOf,
 } from '../filter/index.js';
-import type { FieldDefinition } from '../model/index.js';
+import type { FieldDefinition, RecordViewConfig } from '../model/index.js';
+import { validateKanban } from '../record/kanban.js';
 import type { SummaryRow } from '../record/summaries.js';
 import type { RecordActions } from '../runtime/actions.js';
-import type { RecordViewRuntime } from '../runtime/index.js';
+import type { RecordViewRuntime, ViewEngine } from '../runtime/index.js';
 import type {
   RecordSurfaceBinding,
   SurfaceRegistrationEntry,
@@ -50,6 +51,7 @@ import {
 import {
   containsMarkerValue,
   resolveJsonText,
+  toolError,
   toToolJson,
   toToolJsonObject,
 } from './text.js';
@@ -184,6 +186,37 @@ export function isClosedKanbanEntry(
   return isSensitiveKanban(
     runtime.getSnapshot().applied,
     qualifiedFields(runtime.definition.fields),
+  );
+}
+
+/**
+ * Refuses an owned panel laid out as a kanban over a field the engine
+ * admits as no lane (`validateKanban`): a sensitive field, among others.
+ */
+export function ownedLaneRefusal(
+  engine: ViewEngine,
+  panel: unknown,
+): ToolJsonObject | undefined {
+  const owned = (
+    panel as { owned?: { definitionId?: unknown; config?: unknown } }
+  ).owned;
+  if (!owned || typeof owned.definitionId !== 'string') return undefined;
+  const found = engine.definitions.get(owned.definitionId);
+  const definition = found && found.kind !== 'dashboard' ? found : undefined;
+  const config = owned.config as RecordViewConfig | undefined;
+  if (!definition || config?.kind !== 'record') return undefined;
+  const issues = validateKanban(definition, config);
+  if (issues.length === 0) return undefined;
+  return toolError(
+    'invalid_arguments',
+    `The owned panel's kanban is refused: ${issues.map(found => found.code).join(', ')}.`,
+    {
+      issues: issues.map(found => ({
+        code: found.code,
+        path: found.path.join('.'),
+      })),
+      hint: 'Lay the panel out by a lane field that is not sensitive and has options, or as a table.',
+    },
   );
 }
 

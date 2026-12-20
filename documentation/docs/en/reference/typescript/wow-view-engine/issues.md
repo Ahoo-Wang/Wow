@@ -491,6 +491,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `record.field.unknown` | The column {field} no longer exists. |
 | `record.filter.required` | This data source lists records only under a condition: add one first. |
 | `record.kanban.invalid` | The kanban settings could not be read. |
+| `record.kanban.lane-sensitive` | {field} is sensitive: its values are withheld from the assistant, and a board's lanes would show them. |
 | `record.kanban.lane-not-enum` | {field} has no options to lay lanes out by. |
 | `record.kanban.missing` | The kanban has no lane field yet. |
 | `record.kanban.too-many-lanes` | The kanban shows {count} lanes; it shows at most {max}. Fold some away. |

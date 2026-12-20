@@ -361,12 +361,12 @@ describe('a kanban over a sensitive lane field shows no lane', () => {
   });
 });
 
-describe('the tools lay out no kanban by a sensitive field', () => {
+describe('the tools lay out no kanban by a field sensitive by its name', () => {
   async function surface(
     layout: 'table' | 'kanban',
     rows: readonly Record<string, unknown>[] = [
-      { id: 'o1', status: 'NEW', amount: 1 },
-      { id: 'o2', status: 'PAID', amount: 2 },
+      { id: 'o1', secretTier: 'NEW', amount: 1 },
+      { id: 'o2', secretTier: 'PAID', amount: 2 },
     ],
   ) {
     const base = ordersDefinition();
@@ -380,26 +380,27 @@ describe('the tools lay out no kanban by a sensitive field', () => {
               paging: 'paged',
               layouts: ['table', 'kanban'],
             },
-            fields: base.fields.map(field =>
-              field.name === 'status'
-                ? {
-                    ...field,
-                    kind: 'enum' as const,
-                    sensitivity: { level: 'pii', comparable: true },
-                    options: [
-                      { value: 'NEW', label: 'NEW' },
-                      { value: 'PAID', label: 'PAID' },
-                    ],
-                  }
-                : field,
-            ),
+            // Sensitive by its name only: admitted as a lane field, so
+            // the tools' own wall is what holds.
+            fields: [
+              ...base.fields,
+              {
+                name: 'secretTier',
+                label: 'Tier',
+                kind: 'enum' as const,
+                options: [
+                  { value: 'NEW', label: 'NEW' },
+                  { value: 'PAID', label: 'PAID' },
+                ],
+              },
+            ],
             views: [
               {
                 id: 'all',
                 title: 'All',
                 config: recordConfig({
                   layout,
-                  kanban: { lane: 'status' },
+                  kanban: { lane: 'secretTier' },
                 }),
               },
             ],
@@ -441,7 +442,7 @@ describe('the tools lay out no kanban by a sensitive field', () => {
   }
 
   it.each([
-    [{ kanban: { laneField: 'status' } }],
+    [{ kanban: { laneField: 'secretTier' } }],
     [{ kanban: { loadMoreLaneId: '"NEW"' } }],
   ])('view_query refuses %j', async record => {
     const { run } = await surface('kanban');
@@ -451,8 +452,8 @@ describe('the tools lay out no kanban by a sensitive field', () => {
 
   it('view_inspect shows no row of a sensitive kanban, and leaves a table of the same field alone', async () => {
     const data = [
-      { id: 'a', status: 'PAID', amount: 1 },
-      { id: 'b', status: 'NEW', amount: 2 },
+      { id: 'a', secretTier: 'PAID', amount: 1 },
+      { id: 'b', secretTier: 'NEW', amount: 2 },
     ];
     const kanban = await surface('kanban', data);
     const shown = await kanban.run('view_inspect', {

@@ -491,6 +491,7 @@ export type IssuePath = (string | number)[];
 | `record.field.unknown` | 列「{field}」已不存在。 |
 | `record.filter.required` | 这个数据源只在有条件时列出记录：先添加一个条件。 |
 | `record.kanban.invalid` | 看板视图的设置读不出来。 |
+| `record.kanban.lane-sensitive` | 「{field}」是敏感字段：它的值不给助手看，而看板的分栏会显示它。 |
 | `record.kanban.lane-not-enum` | 「{field}」没有选项，不能用来分栏。 |
 | `record.kanban.missing` | 看板视图还没有分栏字段。 |
 | `record.kanban.too-many-lanes` | 看板视图显示了 {count} 栏，最多 {max} 栏，请收起几栏。 |

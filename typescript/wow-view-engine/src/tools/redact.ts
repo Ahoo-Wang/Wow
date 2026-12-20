@@ -12,7 +12,7 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
-import type { FieldDefinition } from '../model/index.js';
+import { isWithheldField, type FieldDefinition } from '../model/index.js';
 import {
   MAX_REDACT_DEPTH,
   REDACTED_VALUE,
@@ -37,13 +37,6 @@ export {
   type RedactSensitiveValuesOptions,
 } from '../tool-registry/security.js';
 
-const CONFIDENTIAL_LEVELS = new Set([
-  'confidential',
-  'secret',
-  'restricted',
-  'pii',
-]);
-
 /** Result of recursively redacting a form field value for `form_inspect`. */
 export interface RedactFormValueResult {
   readonly value: ToolJsonValue;
@@ -64,10 +57,7 @@ export function isSensitiveFieldDefinition(
   field: Pick<FieldDefinition, 'name' | 'sensitivity'> | undefined,
   fallbackName?: string,
 ): boolean {
-  const level = field?.sensitivity?.level?.toLowerCase();
-  if (level !== undefined && CONFIDENTIAL_LEVELS.has(level)) return true;
-  if (field?.sensitivity?.mask !== undefined && field.sensitivity.mask !== '')
-    return true;
+  if (isWithheldField(field)) return true;
   const name = field?.name ?? fallbackName ?? '';
   return name !== '' && isSensitiveKeyName(name);
 }
