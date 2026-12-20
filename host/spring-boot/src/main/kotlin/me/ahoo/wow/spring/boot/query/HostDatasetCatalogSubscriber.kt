@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.json.WowJson
@@ -192,9 +193,12 @@ class HostDatasetCatalogSubscriber internal constructor(
     private val eventStream: CatalogEventStream? = if (options.sseEnabled) HttpCatalogEventStream(options) else null,
 ) : SmartLifecycle {
     private val lkg: DatasetCatalogLkgStore? = options.lkgPath?.let(::DatasetCatalogLkgStore)
-    private val fileDatasets: Set<AggregateType> = datasets.all.map { it.name }.toSet()
+
+    // The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805).
+    private val fileDatasets: Map<AggregateType, QueryDataset> = datasets.all.associateBy { it.name }
     private val applied = linkedMapOf<AggregateType, CatalogDatasetPublications.Descriptor>()
     private val refusedByName = linkedMapOf<AggregateType, String>()
+    private val skipped = HashSet<AggregateType>()
     private val syncMutex = Mutex()
     private val wakeup = Channel<Unit>(Channel.CONFLATED)
     private var cursor: Long = 0L
@@ -236,10 +240,6 @@ class HostDatasetCatalogSubscriber internal constructor(
             sync()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (conflict: DatasetConflictException) {
-            logger.warn(conflict) {
-                "Analytics catalog startup sync rejected conflicting datasets; continuing with non-conflicting datasets."
-            }
         } catch (failure: Exception) {
             handleColdStartOutage(failure)
         }
@@ -303,7 +303,6 @@ class HostDatasetCatalogSubscriber internal constructor(
     private fun applyFeed(feed: CatalogDatasetPublications.Feed, full: Boolean): Int {
         var changes = 0
         val seen = HashSet<AggregateType>()
-        var conflict: IllegalStateException? = null
         for (descriptor in feed.datasets) {
             val name = descriptor.aggregateType
             if (descriptor.status == CatalogDatasetPublications.STATUS_RETIRED) {
@@ -311,18 +310,13 @@ class HostDatasetCatalogSubscriber internal constructor(
                 continue
             }
             seen += name
-            try {
-                if (applyDescriptor(descriptor)) changes++
-            } catch (rejected: DatasetConflictException) {
-                conflict = rejected
-            }
+            if (applyDescriptor(descriptor)) changes++
         }
         if (full) {
             val vanished = applied.keys.filter { it !in seen }
             vanished.forEach { name -> if (removeCatalogDataset(name)) changes++ }
             if (refusedByName.keys.retainAll(seen + applied.keys)) publishRefused()
         }
-        conflict?.let { throw it }
         return changes
     }
 
@@ -331,17 +325,25 @@ class HostDatasetCatalogSubscriber internal constructor(
         if (name in fileDatasets) {
             when (options.precedence) {
                 DatasetPrecedence.FILE_FIRST -> {
-                    logger.warn {
-                        "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog publication."
+                    // Said once while it stands, not at every poll.
+                    if (skipped.add(name)) {
+                        logger.warn {
+                            "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog " +
+                                "publication."
+                        }
                     }
                     return false
                 }
                 DatasetPrecedence.REJECT_CONFLICT -> {
+                    // A refusal is an outcome of the sync, listed among the refused: the rest of the feed and the
+                    // sync's bookkeeping go on (#9804).
                     val message = "Dataset [$name] is declared both in dataset files and in the analytics catalog " +
                         "(wow.query.dataset.precedence=reject-conflict)."
-                    refusedByName[name] = message
-                    publishRefused()
-                    throw DatasetConflictException(message)
+                    if (refusedByName.put(name, message) != message) {
+                        publishRefused()
+                        logger.warn { "$message The catalog's publication is refused; the file's dataset is served." }
+                    }
+                    return false
                 }
                 DatasetPrecedence.CATALOG_FIRST -> Unit
             }
@@ -351,11 +353,30 @@ class HostDatasetCatalogSubscriber internal constructor(
             if (refusedByName.remove(name) != null) publishRefused()
             return false
         }
-        val queryDataset = CatalogDatasetPublications.toQueryDataset(descriptor)
-        datasets.put(queryDataset)
+        try {
+            datasets.put(CatalogDatasetPublications.toQueryDataset(descriptor))
+        } catch (refused: IllegalArgumentException) {
+            return refuse(name, refused)
+        } catch (refused: IllegalStateException) {
+            return refuse(name, refused)
+        }
         applied[name] = descriptor
         if (refusedByName.remove(name) != null) publishRefused()
         return true
+    }
+
+    /**
+     * Lists [name]'s publication among the refused, by [refusal] (its conversion's, or a dataset listener's, such as a
+     * dataset of an aggregate this node does not host): one publication does not stop the rest of the feed or the
+     * sync's bookkeeping (#9804). What the node served under that name stays.
+     */
+    private fun refuse(name: AggregateType, refusal: RuntimeException): Boolean {
+        val message = "Dataset [$name] of the analytics catalog is refused: ${refusal.message}"
+        if (refusedByName.put(name, message) != message) {
+            publishRefused()
+            logger.warn(refusal) { message }
+        }
+        return false
     }
 
     private fun removeCatalogDataset(name: AggregateType): Boolean {
@@ -364,7 +385,10 @@ class HostDatasetCatalogSubscriber internal constructor(
             return false
         }
         if (refusedByName.remove(name) != null) publishRefused()
-        return datasets.remove(name)
+        // The file's dataset of the same name, which the catalog's replaced (catalog-first), is served again (#9805).
+        val file = fileDatasets[name] ?: return datasets.remove(name)
+        datasets.put(file)
+        return true
     }
 
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
@@ -394,10 +418,6 @@ class HostDatasetCatalogSubscriber internal constructor(
             sync()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (conflict: DatasetConflictException) {
-            logger.warn(conflict) {
-                "Analytics catalog publication sync rejected conflicting datasets; retrying in ${options.pollInterval}."
-            }
         } catch (failure: Exception) {
             degraded = DEGRADED_CATALOG_UNREACHABLE
             logger.warn(failure) {
@@ -458,8 +478,6 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     override fun isRunning(): Boolean = job?.isActive == true
-
-    private class DatasetConflictException(message: String) : IllegalStateException(message)
 
     @InternalWowApi
     companion object {
