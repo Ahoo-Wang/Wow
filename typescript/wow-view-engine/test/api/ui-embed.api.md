@@ -47,6 +47,7 @@ interface ActionConfirm {
     // (undocumented)
     title: string;
     tone?: ActionTone;
+    values?: Readonly<Record<string, string>>;
 }
 
 // @public
@@ -5032,7 +5033,7 @@ interface ReadOptions {
 interface RecordAction {
     available?(row: RecordRow, context: ActionContext): Availability;
     changesAt?(row: RecordRow, context: ActionContext): Date | null | undefined;
-    readonly confirm?: ActionConfirm | ((input: ActionInput) => ActionConfirm);
+    readonly confirm?: ActionConfirm | ((input: ActionInput, rows?: readonly RecordRow[]) => ActionConfirm);
     readonly done?: string;
     readonly form?: ActionForm;
     hidden?(row: RecordRow, context: ActionContext): boolean;

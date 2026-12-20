@@ -41,6 +41,7 @@ interface ActionConfirm {
     // (undocumented)
     title: string;
     tone?: ActionTone;
+    values?: Readonly<Record<string, string>>;
 }
 
 // @public
@@ -75,7 +76,7 @@ interface ActionFormOptionsContext extends ActionContext {
 
 // @public
 export interface ActionHarness {
-    asks(id: string, place: ActionPlace, input?: ActionInput): {
+    asks(id: string, place: ActionPlace, input?: ActionInput, keys?: readonly RecordKey[]): {
         asks: boolean;
         confirm: ActionConfirm | null;
     };
@@ -1554,7 +1555,7 @@ interface RadarSpec {
 interface RecordAction {
     available?(row: RecordRow, context: ActionContext): Availability;
     changesAt?(row: RecordRow, context: ActionContext): Date | null | undefined;
-    readonly confirm?: ActionConfirm | ((input: ActionInput) => ActionConfirm);
+    readonly confirm?: ActionConfirm | ((input: ActionInput, rows?: readonly RecordRow[]) => ActionConfirm);
     readonly done?: string;
     readonly form?: ActionForm;
     hidden?(row: RecordRow, context: ActionContext): boolean;

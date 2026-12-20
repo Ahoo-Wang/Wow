@@ -299,6 +299,23 @@ Choose by what a mistake costs. Something lost, such as cancelling or refunding:
 
 A `confirm`'s words may hold `{count}`, `{value}` and `{record}`: one record's name where the definition gives rows one (`record.rowName`), else its key. A form's fields are `text`, `number` or `boolean`, or options, required unless `required: false`. A field's `check(value)` says what the service would refuse, such as a negative count, under the field before anything is sent; hold it to the service's own rule.
 
+Where a count and a key do not say what is about to happen, name it from the records. `confirm` as a function receives the input and the `rows` the question counts: the record pressed, or the ones of a selection that take the command (all of them while none does). What they say goes into `values`, said wherever the words hold its `{name}`:
+
+```ts
+import { text, type ActionConfirm, type ActionInput, type RecordRow } from '@ahoo-wang/wow-view-engine';
+
+// orders.refundTitle: 'Refund {count} orders of {customers}?'
+export const refundConfirm = (_input: ActionInput, rows: readonly RecordRow[] = []): ActionConfirm => ({
+  title: text('orders.refundTitle'),
+  tone: 'danger',
+  values: {
+    customers: [...new Set(rows.map(row => String(row.data.customer)))].join(', '),
+  },
+});
+```
+
+Declare every field the question reads in `record.rowFields`, so it is there whichever columns the view shows. A development build tells of one left out. The assistant's approval prompt says the same question, in the plural forms of the tools' language.
+
 **A command runs on the records its dialog was opened over.** The view may read itself again while the dialog is open; `run` still receives the record as the reader saw it, so a version it sends is the one the reader answered for, and the service refuses it when the record has moved on. A record whose newest read no longer takes the action is not sent.
 
 When the service refuses what was typed anyway, `run` throws [`ActionInputError`](../../reference/typescript/wow-view-engine/host#api-ActionInputError) with the reason and the fields it names. The form comes back with what was typed, each named field marked and the keyboard on the first, so the reader corrects it instead of typing it all again.
@@ -368,6 +385,8 @@ expect(orders.bulk('ship').able).toEqual(['O-1']);
 // What a press asks: `{ asks, confirm }`.
 expect(orders.asks('ship', 'row').asks).toBe(true);
 expect(orders.asks('warehouse', 'row', { warehouse: 'GZ' }).asks).toBe(false);
+// Over which records, for a question that reads them.
+expect(orders.asks('ship', 'bulk', {}, ['O-1', 'O-2']).asks).toBe(true);
 // A choice's options, a form's blank required fields.
 expect(orders.state('warehouse', 'O-1', { warehouse: 'SH' }).reason).toBe(
   text('orders.sameWarehouse'),

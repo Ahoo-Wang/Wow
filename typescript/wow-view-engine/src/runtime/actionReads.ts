@@ -41,6 +41,7 @@ import type {
   ActionContext,
   ActionFormField,
   ActionFormOptionsContext,
+  ActionInput,
   RecordAction,
   RecordActions,
 } from './actions.js';
@@ -142,8 +143,8 @@ function declaredPaths(fields: readonly FieldDefinition[]): Set<string> {
 /**
  * `list` as the surface over `runtime` asks it, about `rows`: unchanged
  * unless the runtime is watched (`watchActionReads`, development only), and
- * then each action's rules — `hidden`, `available`, `changesAt` — read
- * those rows through a proxy that tells of a field they did not fetch. A
+ * then each action's rules — `hidden`, `available`, `changesAt`,
+ * `confirm` — read those rows through a proxy that tells of a field they did not fetch. A
  * row not among them (the record detail's, read whole) is handed as it is,
  * and so is every row `run` is handed.
  */
@@ -192,6 +193,10 @@ export function watchedActions(
     if (action.changesAt)
       rules.changesAt = (row: RecordRow, context: ActionContext) =>
         asking(action, () => action.changesAt?.(seen(row), context));
+    const { confirm } = action;
+    if (typeof confirm === 'function')
+      rules.confirm = (input: ActionInput, over?: readonly RecordRow[]) =>
+        asking(action, () => confirm.call(action, input, over?.map(seen)));
     if (
       action.form &&
       Object.values(action.form).some(field => field.optionsFor !== undefined)

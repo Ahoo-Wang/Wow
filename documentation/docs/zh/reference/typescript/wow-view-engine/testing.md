@@ -86,7 +86,7 @@ export interface ActionHarnessOptions {
 }
 
 export interface ActionHarness {
-  asks(id: string, place: ActionPlace, input?: ActionInput): { asks: boolean; confirm: ActionConfirm | null };
+  asks(id: string, place: ActionPlace, input?: ActionInput, keys?: readonly RecordKey[]): { asks: boolean; confirm: ActionConfirm | null };
   at(place: ActionPlace): string[];
   bulk(id: string, keys?: readonly RecordKey[], input?: ActionInput): HarnessBulk;
   changesAt(key?: RecordKey): Date | null;
