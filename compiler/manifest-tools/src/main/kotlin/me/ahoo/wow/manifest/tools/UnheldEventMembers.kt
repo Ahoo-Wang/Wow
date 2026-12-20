@@ -67,7 +67,7 @@ internal object UnheldEventMembers {
         fragment: Manifest,
         types: Map<String, Class<*>>,
         models: WrittenModels,
-        warn: (String) -> Unit = {},
+        warn: (String) -> Unit,
     ): List<Found> = fragment.contexts.flatMap { context ->
         context.aggregates.flatMap { aggregate ->
             aggregate.events.flatMap { event ->

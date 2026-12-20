@@ -123,6 +123,11 @@ class UsRestoredByCreator(@JsonProperty(access = READ_ONLY) val total: Long = 0)
 /** A total beside a paired any-setter, in an event the probe cannot build. */
 class UsUnbuiltTotal(val code: UpCode, @JsonProperty(access = READ_ONLY) val total: Long = 0) : UsOpen()
 
+abstract class UsTotalled(@JsonProperty(access = READ_ONLY) val total: Long) : UsOpen()
+
+/** A total its superclass's constructor is given, beside a paired any-setter. */
+class UsInherited(val sku: String = "", total: Long = 0) : UsTotalled(total)
+
 /** A line whose mark a holder's ignorals or inclusions leave out. */
 data class UsLine(val sku: String = "") {
     var mark: String = ""
@@ -227,6 +232,15 @@ class UnreadEventMemberSitesTest {
         logOf(UsUnbuiltTotal(UpCode("ABC"), 5)).total.assert().isEqualTo(0)
 
         problemsOf(UsUnbuiltTotal::class.java).assert().isEmpty()
+    }
+
+    @Test
+    fun `a member that may be read back, which another class's constructor is given or a Java field holds, is a known miss`() {
+        logOf(UsInherited("a", 5)).total.assert().isEqualTo(0)
+        logOf(JavaOpenTotal("a", 5L)).total.assert().isNull()
+
+        problemsOf(UsInherited::class.java).assert().isEmpty()
+        problemsOf(JavaOpenTotal::class.java).assert().isEmpty()
     }
 
     @Test
