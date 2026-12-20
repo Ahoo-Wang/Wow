@@ -48,7 +48,7 @@ outline: deep
 
 上下文自己的服务路由（它的代码声明的处理函数）按 Manifest 列出的样子提供。`wow.http.ops.enabled: true`（默认关闭）还提供运维人员的路由：`/wow/ops/parked` 下的停放条目、读取节点订阅的 `GET /wow/ops/subscriptions`、删除未计划查询索引的 `POST /wow/ops/query-indexes/drop-unplanned`，以及 `/wow/ops/schedules` 下的定时任务与定时器立即触发（`run-job` 与 `fire-timer`；[定时命令](../guide/scheduling#run-on-demand)、[运维控制台](../operate/ops-console)）。
 
-某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`。
+某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`；在存在的路由上，无法解析的 `Wow-Scope` 和该路由不接受的查询参数也在认证调用方之后才被拒绝。
 
 ## 请求头 {#request-headers}
 

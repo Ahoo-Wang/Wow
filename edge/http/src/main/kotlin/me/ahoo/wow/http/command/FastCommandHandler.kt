@@ -208,23 +208,12 @@ class FastCommandHandler(
         }
 
         val headers = request.requestHeaders()
-        // PublicRequests validates Wow-Scope syntax before authentication.
         val scopeLines = joinedHeader(headers, WOW_SCOPE_ASCII)
-        val parsedScope = if (scopeLines == null) {
-            null
-        } else {
-            try {
-                ScopeHeader.parseQuery(scopeLines)
-            } catch (invalid: IllegalArgumentException) {
-                return sendProblem(response, statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!))
-            }
-        }
-
         val syncCaller = effectiveDirectCaller
         return if (syncCaller != null) {
-            handleDirectCaller(request, response, target, aggregateId, headers, scopeLines, parsedScope, syncCaller)
+            handleDirectCaller(request, response, target, aggregateId, headers, scopeLines, syncCaller)
         } else {
-            handleCustomCaller(request, response, target, aggregateId, headers, scopeLines, parsedScope)
+            handleCustomCaller(request, response, target, aggregateId, headers, scopeLines)
         }
     }
 
@@ -236,14 +225,15 @@ class FastCommandHandler(
         aggregateId: String?,
         headers: NettyHttpHeaders,
         scopeLines: String?,
-        parsedScope: ScopeHeader.QueryTarget?,
         syncCaller: (NettyHttpHeaders) -> Caller?,
     ): Mono<Void> {
         val verifiedCaller: Caller
+        val parsedScope: ScopeHeader.QueryTarget?
         val expectedVersion: Int?
         val hasIfMatch: Boolean
         try {
             verifiedCaller = verifyCaller(headers, syncCaller(headers))
+            parsedScope = parseScope(scopeLines)
             val ifMatchLines = joinedHeader(headers, IF_MATCH_ASCII)
             hasIfMatch = ifMatchLines != null
             expectedVersion = requestHeaders.expectedVersion(ifMatchLines, target.context, target.creates)
@@ -355,7 +345,6 @@ class FastCommandHandler(
         aggregateId: String?,
         headers: NettyHttpHeaders,
         scopeLines: String?,
-        parsedScope: ScopeHeader.QueryTarget?,
     ): Mono<Void> = Mono.create<ExecutionOutcome> { sink ->
         val cancelled = AtomicBoolean(false)
         val extraContext = contextContributor(headers)
@@ -370,6 +359,7 @@ class FastCommandHandler(
                     return@launch
                 }
                 val verifiedCaller = verifyCaller(headers, caller)
+                val parsedScope = parseScope(scopeLines)
                 val ifMatchLines = joinedHeader(headers, IF_MATCH_ASCII)
                 val expectedVersion = requestHeaders.expectedVersion(ifMatchLines, target.context, target.creates)
                 checkContentLength(headers)
@@ -469,6 +459,16 @@ class FastCommandHandler(
             throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, forbidden))
         }
         return caller
+    }
+
+    /**
+     * What the request's `Wow-Scope` [lines] name; one that does not parse is refused as the public port's filter
+     * refuses it, and as there once the caller is known, so that without credentials no path is told from another.
+     */
+    private fun parseScope(lines: String?): ScopeHeader.QueryTarget? = try {
+        lines?.let(ScopeHeader::parseQuery)
+    } catch (invalid: IllegalArgumentException) {
+        throw ProblemException(statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!))
     }
 
     private fun spaceRefusal(headers: NettyHttpHeaders, caller: Caller): String? {

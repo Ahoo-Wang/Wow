@@ -203,6 +203,40 @@ class PublicRouteParametersTest {
     }
 
     /**
+     * Which paths have a route is told to an authenticated caller alone: without credentials, whatever a request
+     * carries is answered as on a path of the context no route takes, or as on every path for the operator's routes.
+     */
+    @Test
+    fun `without credentials every public route should answer as a path that has none does`() {
+        val unknown = HttpMethod.GET to "/$CONTEXT/no-such-route"
+        val rows = listOf(
+            "" to emptyMap(),
+            "" to mapOf(WowHeaders.SCOPE to "owner"),
+            "" to mapOf(WowHeaders.SCOPE to "tenant=(\"a\" \"b\")"),
+            "?unknown=1" to emptyMap(),
+            "?unknown=1" to mapOf(WowHeaders.SCOPE to "owner"),
+            "" to mapOf("Content-Type" to "text/plain"),
+            "" to mapOf("Accept" to "application/xml"),
+            "" to mapOf("Wow-Wait" to "nowhere", "If-Match" to "nothing"),
+            "" to mapOf("Wow-Wiat" to "committed"),
+        )
+        val told = rows.flatMap { (query, headers) ->
+            val none = send(routers.first(), unknown, query, headers, user = null)
+            routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+                .filterNot { (_, route) -> route.second.endsWith("/**") }
+                .mapNotNull { (routes, route) ->
+                    val answer = send(routes, route, query, headers, user = null)
+                    "$query $headers on ${route.first} ${route.second}: ${answer.status} ${answer.body}"
+                        .takeUnless { answer.status == none.status && answer.body == none.body }
+                }
+        }
+        told.assert().isEmpty()
+        send(routers.first(), unknown, "?unknown=1", user = null).status.assert().isEqualTo(401)
+        // Once the caller is known, such a path is the 404 it was.
+        send(routers.first(), unknown, "?unknown=1", mapOf(WowHeaders.SCOPE to "owner")).status.assert().isEqualTo(404)
+    }
+
+    /**
      * The code a route refuses a query parameter it does not read with, by its family, as the reference's table goes:
      * the read side's (a query, a descriptor, a dataset, a state read or trace) `wow.query.invalid`, a service route's
      * `wow.route.malformed`, every other (a command, a document, an operator's route) `wow.request.malformed`.
@@ -221,6 +255,7 @@ class PublicRouteParametersTest {
         query: String,
         headers: Map<String, String> = emptyMap(),
         matrix: String = "",
+        user: String? = "alice",
     ): Answer {
         val (method, pattern) = route
         val path = pattern
@@ -231,10 +266,12 @@ class PublicRouteParametersTest {
         val body = if (path.endsWith("/query")) """{"kind":"list","filter":{"op":"match-all"}}""" else "{}"
         val client = WebTestClient.bindToRouterFunction(routes).build()
         return client.method(method).uri(URI.create(path + matrix + query)).headers { http ->
-            http.set("X-User", "alice")
-            http.set(MatrixCallers.HEADER, "alice")
-            headers.forEach { (name, value) -> http.set(name, value) }
+            if (user != null) {
+                http.set("X-User", user)
+                http.set(MatrixCallers.HEADER, user)
+            }
             if (method != HttpMethod.GET) http.set("Content-Type", "application/json")
+            headers.forEach { (name, value) -> http.set(name, value) }
         }.let { spec -> if (method == HttpMethod.GET) spec else spec.bodyValue(body) }.answer()
     }
 

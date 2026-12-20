@@ -48,7 +48,7 @@ An internal command (`@InternalCommand`, `"internal": true` in the Manifest) has
 
 A context's own service routes, the handlers its code declares, are served as its Manifest lists them. `wow.http.ops.enabled: true` (off by default) also serves the operator's routes: the parked entries under `/wow/ops/parked`, the read of the node's subscriptions (`GET /wow/ops/subscriptions`), the drop of unplanned query indexes (`POST /wow/ops/query-indexes/drop-unplanned`), and immediate schedule triggers under `/wow/ops/schedules` (`run-job` and `fire-timer`; [Scheduled Commands](../guide/scheduling#run-on-demand), [Ops Console](../operate/ops-console)).
 
-Any other request under a context's path is a `404` problem, once its caller is authenticated: without credentials it is `401`, as on a route that exists.
+Any other request under a context's path is a `404` problem, once its caller is authenticated: without credentials it is `401`, as on a route that exists, where a `Wow-Scope` that does not parse and a query parameter the route does not take are refused once the caller is authenticated too.
 
 ## Request headers
 

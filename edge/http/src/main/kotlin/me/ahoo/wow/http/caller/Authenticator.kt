@@ -17,6 +17,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
@@ -42,6 +43,9 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * `system:`, in any letter case) is refused with 403 `wow.auth.forbidden` too, naming the rule
  * ([Caller.reservedSubjectRefusal], #7364): a resolver's caller never passes for a service or a component of the
  * framework's.
+ *
+ * What the public port's filter refuses of a request by its route ([PublicRequests.heldFor]) is refused here, once the
+ * caller is known, so that a request without credentials is answered 401 on every path.
  */
 internal class Authenticator(
     private val resolver: CallerResolver,
@@ -60,6 +64,7 @@ internal class Authenticator(
         forbidden(request, caller)?.let { detail ->
             throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail))
         }
+        PublicRequests.heldFor(request)?.let { held -> throw ProblemException(held) }
         return caller
     }
 

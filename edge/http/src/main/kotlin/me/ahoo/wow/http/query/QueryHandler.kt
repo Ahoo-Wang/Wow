@@ -201,8 +201,8 @@ internal class QueryHandler(
      * optionally filtered by `?tag=<tag>`, with content `ETag` / `If-None-Match` (304) and `Cache-Control: private, no-cache`.
      */
     suspend fun listDatasets(request: ServerRequest): ServerResponse = answering(null) {
-        val tagFilter = datasetTagParameter(request)
         val caller = authenticator.authenticate(request)
+        val tagFilter = datasetTagParameter(request)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
         Negotiation.checkAcceptable(request, alsoEventStream = false)

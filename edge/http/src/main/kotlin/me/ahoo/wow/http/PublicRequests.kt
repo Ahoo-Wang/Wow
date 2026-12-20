@@ -44,7 +44,8 @@ import java.util.TreeSet
  * - **Matrix parameters** in the path (`/shop/cart/c-1;x=1/add-item`, 400 `wow.request.malformed`), as the internal
  *   port's call routes refuse them too ([MatrixParameters]).
  * - **A `Wow-Scope` that does not parse** (400 `wow.request.malformed`), on every route, whether it reads the header or
- *   not ([RouteQuery.scopeRefusal]).
+ *   not ([RouteQuery.scopeRefusal]). This one and the next depend on the route, so they are answered once the caller is
+ *   authenticated: without credentials they would tell which paths have a route.
  * - **A query parameter the route does not read** (#7528), named in a violation: a route of the read side
  *   ([RouteParameters.read]) refuses it as `wow.query.invalid`, any other as `wow.request.malformed`; a route that reads
  *   some checks them itself ([RouteParameters.own]). A route the [parameters] table does not name reads none.
@@ -68,12 +69,19 @@ internal class PublicRequests(
     private val query = RouteQuery(statuses)
 
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
-        val response = refusal(request)?.let { Mono.just(it.toResponse()) } ?: next.handle(request)
+        val refusal = refusal(request)
+        if (refusal == null) {
+            outsideTheBody(request)?.let { request.attributes()[HELD] = it }
+        }
+        val response = refusal?.let { Mono.just(it.toResponse()) } ?: next.handle(request)
         val read = SecurityHeaders.isRead(request.method())
         return response.map(if (read) SecurityHeaders::wrapRead else SecurityHeaders::wrap)
     }
 
-    /** The problem [request] is refused with, or null when it goes on to its route. */
+    /**
+     * The problem [request] is refused with on any path, or null when it goes on to its route. It is the same whether
+     * the path has a route or not, so it may be answered before the caller is known.
+     */
     fun refusal(request: ServerRequest): Problem? {
         val headers = request.headers().asHttpHeaders()
         for (name in headers.headerNames()) {
@@ -82,10 +90,15 @@ internal class PublicRequests(
                 header(name, lines)?.let { return it }
             }
         }
-        return matrix.refusal(request) ?: outsideTheBody(request)
+        return matrix.refusal(request)
     }
 
-    /** The problem of what [request] carries outside its body that its route does not read, or null. */
+    /**
+     * The problem of what [request] carries outside its body that its route does not read, or null. It depends on
+     * the route, so it is held ([HELD]) for the route's [Authenticator][me.ahoo.wow.http.caller.Authenticator], which
+     * answers it once the caller is known: without credentials a path that has a route and one that has none are
+     * both answered 401.
+     */
     private fun outsideTheBody(request: ServerRequest): Problem? {
         val rule = parameters.ruleOf(request)
         if (rule == RouteParameters.Rule.NO_ROUTE) return null
@@ -116,6 +129,12 @@ internal class PublicRequests(
     private fun malformed(detail: String): Problem = statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, detail)
 
     companion object {
+        /** The request attribute that holds the problem [outsideTheBody] found, until the caller is known. */
+        private val HELD: String = "${PublicRequests::class.java.name}.held"
+
+        /** The problem held for [request], which its route answers an authenticated caller with; null without one. */
+        fun heldFor(request: ServerRequest): Problem? = request.attributes()[HELD] as? Problem
+
         /**
          * The filter of a router on the public port as the host's [options] configure it: the request facts and request
          * id headers it lists are known, and [parameters] says which query parameters each route reads (none, without
