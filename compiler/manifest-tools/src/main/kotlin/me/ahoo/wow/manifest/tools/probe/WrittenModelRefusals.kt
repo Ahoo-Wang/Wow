@@ -32,7 +32,7 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * - **Round-trip mismatches (#7959, #7840, on states, events, and commands; regardless of `schemaOverrides`, exempting
  *   write-only service route responses and custom deserializers):**
  *   1. a bean written as an object whose reader uses a delegating/scalar creator (`DELEGATING`), an inner class among
- *      them, which Jackson has no creator of at all (#10018);
+ *      them, which Jackson builds only inside an instance of its outer class (#10018);
  *   2. an enum written as a JSON object (`@JsonFormat(shape = OBJECT)`), which `StrictReads` cannot read back;
  *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer);
  *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
@@ -359,8 +359,8 @@ internal object WrittenModelRefusals {
                 return
             }
             if (owner.readerKind == Node.ReaderKind.DELEGATING && raw.isInner) {
-                found += "$path (${raw.name}): is an inner class, which Jackson cannot build: it has no instance of " +
-                    "${raw.enclosingClass.name} to build it in"
+                found += "$path (${raw.name}): is an inner class, which Jackson builds only inside an instance of " +
+                    "${raw.enclosingClass.name} it is reading, and which the Manifest's checks do not take"
             } else if (owner.readerKind == Node.ReaderKind.DELEGATING) {
                 found += "$path (${raw.name}): written as a JSON object but read by a " +
                     "delegating or scalar creator that cannot read an object back"

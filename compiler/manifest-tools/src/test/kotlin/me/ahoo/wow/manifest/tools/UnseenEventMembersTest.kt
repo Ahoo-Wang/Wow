@@ -106,6 +106,17 @@ class UeOpen(val sku: String = "") {
     }
 }
 
+/** #9295's shape: a supertype's private var, which Jackson does not see, set on the event before it is published. */
+open class UeTiered(val level: Int = 0) {
+    private var tier: String = "base"
+
+    fun tiered(value: String): UeTiered = apply { tier = value }
+
+    fun tier(): String = tier
+}
+
+class UeTieredSub(level: Int = 0) : UeTiered(level)
+
 /**
  * An event's member set after construction that Wow's JSON does not write and read back is refused under the state
  * check's rule and its exemptions (#10001): the event is written to the log without it, so a replay sources another
@@ -166,6 +177,7 @@ class UnseenEventMembersTest {
             Row(UeHolder(UeCounted("a").counted(2)), "count", "UNSEEN") { (it as UeHolder).counted.count() },
             Row(UeUnbuilt(UpCode("ABC")).counted(2), "count", "UNPROBED") { (it as UeUnbuilt).count() },
             Row(UeExcluded("a").apply { note = "kept" }, "note", "EXCLUDED") { (it as UeExcluded).note },
+            Row(UeTieredSub(1).tiered("gold"), "tier", "UNSEEN") { (it as UeTieredSub).tier() },
             Row(UeTraced("a").apply { trace = UeTrace(3) }, "trace", "IGNORED_TYPE") { (it as UeTraced).trace?.at },
         )
     }

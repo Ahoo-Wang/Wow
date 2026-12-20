@@ -67,8 +67,8 @@ data class InNested(val lines: List<InLines.Nested>, val line: JavaInnerLines.Ne
 data class InOwn(val line: InLines.Own)
 
 /**
- * A command, an event and a state hold no inner class at any depth (#10018): Jackson writes one and has no instance of
- * the class around it to build it in, so what holds it cannot be read back. The refusal names the path and the cause;
+ * A command, an event and a state hold no inner class at any depth (#10018): Jackson writes one and builds one only inside
+ * an instance of the class around it that it is reading, which the checks do not take. The refusal names the path and the cause;
  * before, it named a creator no inner class can have.
  */
 class InnerValueClassesTest {
@@ -88,8 +88,8 @@ class InnerValueClassesTest {
             val failure =
                 assertThrows<IllegalStateException> { SchemaIntrospector(javaClass.classLoader).complete(fragment) }
             failure.message.assert().contains(
-                "${type.name}${row.path} (${row.inner.name}): is an inner class, which Jackson cannot build: it has no " +
-                    "instance of ${row.inner.enclosingClass.name} to build it in",
+                "${type.name}${row.path} (${row.inner.name}): is an inner class, which Jackson builds only inside an " +
+                    "instance of ${row.inner.enclosingClass.name} it is reading, and which the Manifest's checks do not take",
                 "make an inner class a nested one: Kotlin's without inner, Java's static",
             )
         }

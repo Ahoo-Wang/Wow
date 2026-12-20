@@ -125,9 +125,9 @@ internal object UnheldEventMembers {
         private val accessMarks = accessMarksOf(reading, reads, writes)
         private val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
 
-        /** Whether a bridge or an any-setter may read any member back. */
+        /** Whether a bridge, an any-setter or a builder may read any member back. */
         private val readsAny = owner.open?.anyGetter != null && owner.anySetter != null ||
-            isBridging(writes, reads, written, read, members)
+            isBridging(writes, reads, written, read, members) || isReadByBuilder(reading, reads)
 
         fun unheld(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
             val ownDefinitions = definitions.filter { definition ->
@@ -181,8 +181,7 @@ internal object UnheldEventMembers {
             )
             return when {
                 isWritten -> Why.UNREAD.takeIf {
-                    isReadOnlyMarked(reading, writes, reads, names, member.accessors) ||
-                        explicitlyIgnored && !isReadByBuilder(reading, reads)
+                    isReadOnlyMarked(reading, writes, reads, names, member.accessors) || explicitlyIgnored
                 }
                 explicitlyIgnored -> Why.IGNORED
                 member.transientField -> Why.TRANSIENT

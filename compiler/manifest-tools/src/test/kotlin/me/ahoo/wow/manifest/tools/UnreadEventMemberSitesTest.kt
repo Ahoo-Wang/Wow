@@ -183,6 +183,23 @@ class UsUnbuiltNoted(val code: UpCode) {
     var note: String = ""
 }
 
+/** A note given at construction that the class's ignorals write, in a class read through a builder that never reads it. */
+@JsonIgnoreProperties(value = ["note"], allowGetters = true)
+@JsonDeserialize(builder = UsBuiltNoted.Builder::class)
+class UsBuiltNoted(val sku: String = "", val note: String = "") {
+    @JsonPOJOBuilder
+    class Builder {
+        private var sku = ""
+
+        fun withSku(value: String): Builder = apply { sku = value }
+
+        fun build(): UsBuiltNoted = UsBuiltNoted(sku)
+    }
+}
+
+/** A holder whose inclusions leave out a size the held class's constructor computes and a getter writes. */
+class UsSizedHolder(@JsonIncludeProperties("sku") val held: JavaSizedLine)
+
 /**
  * An event's member Wow's JSON writes and never reads back is refused wherever the mark that says so stands: the
  * holder's `@JsonIgnoreProperties(allowGetters = true)` and the class's own (#10025), and its own read-only mark beside
@@ -220,6 +237,13 @@ class UnreadEventMemberSitesTest {
         logOf(UsSizeHolder(JavaComputedSize("abc"))).held.size().assert().isEqualTo(3)
 
         problemsOf(UsSizeHolder::class.java).assert().isEmpty()
+    }
+
+    @Test
+    fun `a final field a holder leaves out is refused, though its constructor computes it`() {
+        logOf(UsSizedHolder(JavaSizedLine("abc"))).held.size.assert().isEqualTo(3)
+
+        problemsOf(UsSizedHolder::class.java).assert().containsExactly("size" to "EXCLUDED")
     }
 
     @Test
@@ -279,6 +303,7 @@ class UnreadEventMemberSitesTest {
             Row(UsIgnoringHolder(marked()), "mark", "IGNORED") { (it as UsIgnoringHolder).line.mark },
             Row(UsIncludingHolder(marked()), "mark", "EXCLUDED") { (it as UsIncludingHolder).line.mark },
             Row(UsNoted("a", "kept"), "note", "UNREAD") { (it as UsNoted).note },
+            Row(UsBuiltNoted("a", "kept"), "note", "UNREAD") { (it as UsBuiltNoted).note },
             Row(UsUnbuiltNoted(UpCode("ABC")).apply { note = "kept" }, "note", "UNREAD") {
                 (it as UsUnbuiltNoted).note
             },
