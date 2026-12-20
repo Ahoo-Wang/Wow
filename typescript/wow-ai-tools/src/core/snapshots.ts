@@ -107,9 +107,8 @@ export class ConfirmationSnapshotStore<T> {
     this.pruneExpired();
     const entry = this.entries.get(key);
     if (!entry) return undefined;
-    entry.cleanup();
-    this.entries.delete(key);
-    return entry.value;
+    this.delete(key);
+    return entry.expiresAt >= this.now() ? entry.value : undefined;
   }
 
   /** Removes the snapshot stored under `key`, if any. */

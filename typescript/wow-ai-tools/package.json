@@ -94,6 +94,7 @@
     "@eslint/js": "catalog:",
     "@microsoft/api-extractor": "catalog:",
     "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
