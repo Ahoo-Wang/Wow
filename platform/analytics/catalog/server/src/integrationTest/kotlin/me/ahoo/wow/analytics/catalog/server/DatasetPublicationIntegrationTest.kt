@@ -158,7 +158,9 @@ class DatasetPublicationIntegrationTest {
             eventually("the dataset served") { node.post(path, query("list"), tenant).status == OK }
             val rows = node.post(path, query("list"), tenant).assertOk().json["list"].values().toList()
             rows.map { it["visit_id"].asString() }.assert().containsExactly("v1", "v2")
-            rows.forEach { row ->
+            val page = node.post(path, query("paged"), tenant).assertOk().json["list"].values().toList()
+            page.assert().hasSize(2)
+            (rows + page).forEach { row ->
                 row["tenant_id"].asString().assert().startsWith("t-").isNotEqualTo("t-one")
                 row["owner_id"].asString().assert().doesNotContain("139").doesNotContain("150")
             }
@@ -168,10 +170,12 @@ class DatasetPublicationIntegrationTest {
             listOf(
                 """{"op":"eq","field":"owner_id","value":"139"}""",
                 """{"op":"owner-id","value":"139"}""",
+                """{"op":"eq","field":"tenant_id","value":"t-one"}""",
             ).forEach { node.post(path, query("list", it), tenant).status.assert().isEqualTo(BAD_REQUEST) }
             // A position holds the tenant: read by page.
             node.post(path, query("cursor"), tenant).status.assert().isEqualTo(BAD_REQUEST)
-            node.post(path, query("paged"), tenant).assertOk()
+            node.post(path, query("list").replace("\"visit_id\"", "\"tenant_id\""), tenant).status.assert()
+                .isEqualTo(BAD_REQUEST)
             val record = node.get(path, tenant).assertOk().json["record"]
             record["paging"].values().map { it.asString() }.toList().assert().doesNotContain("cursor")
             record["stream"]["resumable"].asBoolean().assert().isFalse()

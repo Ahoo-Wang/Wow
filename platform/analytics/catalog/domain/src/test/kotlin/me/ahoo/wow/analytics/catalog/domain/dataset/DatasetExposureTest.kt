@@ -77,6 +77,14 @@ class DatasetExposureTest {
     private val confidential = DatasetSensitivity(CONFIDENTIAL)
 
     private val rows = listOf(
+        Row(
+            "a space and a tenant marked since",
+            published,
+            published.copy(
+                fields = published.fields + listOf("space_id", "tenant_id").map { DatasetField(it, sensitivity = display) }
+            ),
+            true,
+        ),
         Row("an owner marked since", owner(null), owner(display), true),
         Row("an owner marked since, shown by its text", owner(null), owner(display, text), true),
         Row("an owner marked higher", owner(display), owner(confidential), true),

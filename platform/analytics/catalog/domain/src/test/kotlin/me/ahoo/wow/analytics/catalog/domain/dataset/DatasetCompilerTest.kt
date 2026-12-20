@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
@@ -353,6 +354,29 @@ class DatasetCompilerTest {
         val unmarked = compiled(FieldSensitivity("tenant"), FieldSensitivity("owner"))
         unmarked.fields.map { it.name }.assert().containsExactly("order_id")
         unmarked.ddl.assert().contains("`o`.`owner` AS `owner_id`")
+    }
+
+    @Test
+    fun `a Wow subject's scope columns should be protected as its reviewed marks say`() {
+        val members = DatasetFixtures.members().apply {
+            val marks = listOf(
+                FieldSensitivity("space_id", SensitivityLevel.DISPLAY, keepSuffix = 2),
+                FieldSensitivity("owner_id", SensitivityLevel.CONFIDENTIAL, keepPrefix = 3, strategy = "custom"),
+            )
+            onSourcing(SourceSensitivityReviewed(marks))
+        }
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("m", MEMBERS_ID)),
+            subject = "m",
+            columns = listOf(DatasetColumn("member_id", from = "m.id")),
+        )
+        val artifact = DatasetCompiler.compile(bound(definition, mapOf(MEMBERS_ID to members)), "shop", "members", 1)
+        artifact.fields.map { it.name to it.sensitivity }.assert().containsExactly(
+            // A custom strategy is the source's own: here the whole value is masked.
+            "owner_id" to DatasetSensitivity(SensitivityLevel.CONFIDENTIAL),
+            "space_id" to DatasetSensitivity(SensitivityLevel.DISPLAY, keepSuffix = 2),
+            "member_id" to null,
+        )
     }
 
     @Test
