@@ -824,6 +824,36 @@ describe('useViewManager', () => {
     });
   });
 
+  it('puts a conflicted move again over the order another writer stored', async () => {
+    const { engine, store } = engineWith();
+    const { result } = await managed(engine);
+    const ids = result.current.list.items.map(item => item.id);
+    // The other writer turned the group around; the reader moves one row.
+    const theirs = [ids[0], ids[2], ids[1]];
+    await store.setPreferences(
+      'orders',
+      { order: theirs, defaultInstanceId: null, revision: '0' },
+      { requestId: 'other' },
+    );
+    await act(async () => {
+      await result.current.manager.moveTo(ids[2], 0);
+    });
+    await act(async () => {
+      await result.current.manager.resolveConflict(PREFERENCES_KEY, 'reload');
+    });
+    const setPreferences = vi.spyOn(store, 'setPreferences');
+    await act(async () => {
+      await expect(
+        result.current.manager.resubmit(PREFERENCES_KEY),
+      ).resolves.toBe(true);
+    });
+    // The row is already where the reader wanted it: nothing is written over.
+    expect(setPreferences).not.toHaveBeenCalled();
+    await expect(store.getPreferences('orders')).resolves.toMatchObject({
+      order: theirs,
+    });
+  });
+
   it('has nothing to put again where no intent was kept', async () => {
     const { engine, store } = engineWith();
     const { result } = await managed(engine);

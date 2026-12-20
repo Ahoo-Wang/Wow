@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   audienceOf,
   type ViewAudience,
@@ -303,6 +303,14 @@ export function useViewManager(
     [audiences, current],
   );
 
+  const latestPlan = useRef<(id: string, index: number) => string[] | null>(
+    () => null,
+  );
+  useEffect(() => {
+    latestPlan.current = (id, index) =>
+      planMoveTo(rendered, full, audiences, id, index)?.order ?? null;
+  }, [audiences, full, rendered]);
+
   const moveTo = useCallback(
     (id: string, index: number) => {
       const { visible, order: from } = current();
@@ -318,12 +326,18 @@ export function useViewManager(
       // The whole order goes, not the one pair that moved: the server holds
       // a list, not a diff.
       const put = () => engine.reorder(definitionId, planned.order);
+      // Put again after a conflict, the move is planned over the order read
+      // since: the one planned here would take the other writer's back.
+      const again = async () => {
+        const order = latestPlan.current(id, index);
+        if (order) await engine.reorder(definitionId, order);
+      };
       const landed = run(
         PREFERENCES_KEY,
         preferencesIntent({ order: planned.order }),
         'view.preferences.failed',
         put,
-        { again: put },
+        { again },
       );
       void landed.then(ok => {
         // A move that never landed leaves the list where it was, so the
