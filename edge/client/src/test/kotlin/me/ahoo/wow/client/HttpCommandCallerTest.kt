@@ -149,7 +149,7 @@ class HttpCommandCallerTest {
 
     @Test
     fun `an id a proxy resolves away should reject the call as its target does, and send nothing`(): Unit = runBlocking {
-        listOf(".", "..").forEach { id ->
+        listOf(".", "..", "a/../b", "..;x").forEach { id ->
             val call = call(id)
             val result = caller().call(call)
             result.status.assert().describedAs(id).isEqualTo(CommandResult.Status.REJECTED)
@@ -158,6 +158,9 @@ class HttpCommandCallerTest {
             result.function.assert().isEqualTo(FunctionInfo(FunctionKind.COMMAND, "mail", "box", "DeliverItems"))
             listOf(result.commandId, result.requestId).assert().containsExactly("c-1", "r-1")
             result.ref.assert().isEqualTo(call.command.ref)
+            // As the target's own refusal: the command's chain, and no version.
+            result.correlationId.assert().isEqualTo("c-1")
+            result.version.assert().isNull()
         }
         taken.assert().isEmpty()
     }

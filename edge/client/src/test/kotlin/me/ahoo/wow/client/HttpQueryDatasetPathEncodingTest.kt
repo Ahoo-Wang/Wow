@@ -53,7 +53,7 @@ class HttpQueryDatasetPathEncodingTest {
         val cases = listOf(
             PathCase("normal segments", "shop", "sales_v1", "/wow/dataset/shop/sales_v1/query"),
             PathCase("spaces in both segments", "my shop", "q1 sales", "/wow/dataset/my%20shop/q1%20sales/query"),
-            PathCase("path traversal slash", "shop", "../admin", "/wow/dataset/shop/..%2Fadmin/query"),
+            PathCase("a slash", "shop", "x/admin", "/wow/dataset/shop/x%2Fadmin/query"),
             PathCase("slash in context", "shop/eu", "sales", "/wow/dataset/shop%2Feu/sales/query"),
             PathCase(
                 "query and fragment delimiters",
@@ -74,18 +74,18 @@ class HttpQueryDatasetPathEncodingTest {
 
     @Test
     fun `a name or an id a proxy resolves away is refused, and nothing is sent`() {
-        listOf("shop" to "..", "." to "sales", "shop" to "").forEach { (context, dataset) ->
+        listOf("shop" to "..", "." to "sales", "shop" to "", "shop" to "../admin").forEach { (context, dataset) ->
             assertThrows<WowProblemException>("$context/$dataset") { HttpQueryApi.datasetPath(context, dataset) }
-                .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                .code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
         }
         val box = AggregateType("shop", "box")
         val boxes = WowClient.service(
             "reader-service",
             EndpointResolver.of(mapOf("shop" to peer.base), mapOf("shop" to peer.base)),
         ).queries.of(Caller.of(tenantId = "t1")).snapshots(box)
-        listOf(".", "..").forEach { id ->
+        listOf(".", "..", "a/../b", "..;x", "\\..\\b").forEach { id ->
             assertThrows<WowProblemException>(id) { runBlocking { boxes.state(id) } }
-                .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                .code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
         }
         peer.taken.assert().isEmpty()
     }

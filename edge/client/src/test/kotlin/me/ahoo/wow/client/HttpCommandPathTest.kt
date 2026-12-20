@@ -17,9 +17,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
-import me.ahoo.wow.api.problem.RetryAdvice
-import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import org.junit.jupiter.api.AfterEach
@@ -43,21 +42,24 @@ class HttpCommandPathTest {
         contracts = contractOf(BOX, DeliverItems::class.java),
     ).commands
 
-    /** No encoding marks such an id, so a proxy that normalizes the path would send the command to another route. */
+    /**
+     * No encoding keeps a proxy from resolving such an id away and sending the command to another route or aggregate. It
+     * is refused as the service refuses it: `send` and `wait` throw the rejection, `stream` emits it.
+     */
     @Test
-    fun `an id a proxy resolves away is refused as the service refuses it, and nothing is sent`() {
-        listOf(".", "..").forEach { id ->
+    fun `an id a proxy resolves away is rejected as by the service, and nothing is sent`() {
+        listOf(".", "..", "a/../b", "..;x", "a\\.", "\uD800").forEach { id ->
             listOf(ClientMode.Service(SERVICE), ClientMode.User(UserCredential.NONE)).forEach { mode ->
                 val commands = client(mode).of(CALLER)
-                listOf<suspend () -> Any>(
-                    { commands.wait(CommandRequest.to(BOX.ref("t1", id), DeliverItems(emptyList()))) },
-                    { commands.send(CommandRequest.to(BOX.ref("t1", id), DeliverItems(emptyList()))) },
-                    { commands.stream(CommandRequest.to(BOX.ref("t1", id), DeliverItems(emptyList()))).toList() },
-                ).forEach { send ->
-                    val refused = assertThrows<WowProblemException> { runBlocking { send() } }
-                    refused.code.assert().describedAs("$mode $id").isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-                    refused.status.assert().isEqualTo(400)
-                    refused.retry.assert().isEqualTo(RetryAdvice.NONE)
+                val request = CommandRequest.to(BOX.ref("t1", id), DeliverItems(emptyList()))
+                listOf(
+                    assertThrows<CommandRejectedException> { runBlocking { commands.wait(request) } }.result,
+                    assertThrows<CommandRejectedException> { runBlocking { commands.send(request) } }.result,
+                    runBlocking { commands.stream(request).toList() }.single(),
+                ).forEach { result ->
+                    result.status.assert().describedAs("$mode $id").isEqualTo(CommandResult.Status.REJECTED)
+                    result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                    result.ref.assert().isEqualTo(BOX.ref("t1", id))
                 }
             }
         }
