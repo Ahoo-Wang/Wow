@@ -289,10 +289,56 @@ describe('OutputStore', () => {
 
       expect(writes).toEqual([
         '/output/models/types.ts',
-        `/output/${GENERATION_MANIFEST}`,
+        `/output/${GENERATION_MANIFEST}.partial`,
       ]);
       expect(fs.readFileSync(`/output/${GENERATION_MANIFEST}`)).toBe(manifest);
     });
+
+    it.each([
+      ['the record of what it is about to write', 'export type B = 2;'],
+      ['the manifest of the finished run', 'export type A = 1;'],
+    ])(
+      'leaves the manifest whole when writing %s fails part way, and the next run works',
+      async (_, text) => {
+        const target = project();
+        await commitOnce(target, 'export type A = 1;');
+        const fs = target.getFileSystem();
+        const manifest = fs.readFileSync(`/output/${GENERATION_MANIFEST}`);
+        const writeFile = fs.writeFile.bind(fs);
+        // A full disk: the manifest's bytes are cut short, then the write fails.
+        fs.writeFile = async (path, content) => {
+          if (path.includes(GENERATION_MANIFEST)) {
+            fs.writeFileSync(path, content.slice(0, 40));
+            throw new Error('ENOSPC: no space left on device');
+          }
+          await writeFile(path, content);
+        };
+        const store = OutputStore.open(target, '/output');
+        store.claim('models/types.ts').addStatements(text);
+        store.forgetStale();
+
+        await expect(store.commit()).rejects.toThrow(
+          `Cannot write /output/${GENERATION_MANIFEST}: ENOSPC`,
+        );
+
+        fs.writeFile = writeFile;
+        expect(fs.readFileSync(`/output/${GENERATION_MANIFEST}`)).toBe(
+          manifest,
+        );
+        expect(
+          fs.fileExistsSync(`/output/${GENERATION_MANIFEST}.partial`),
+        ).toBe(false);
+        const next = OutputStore.open(target, '/output');
+        next.claim('other/types.ts').addStatements('export type C = 3;');
+        next.forgetStale();
+        await next.commit();
+        expect(
+          Object.keys(
+            JSON.parse(fs.readFileSync(`/output/${GENERATION_MANIFEST}`)).files,
+          ),
+        ).toEqual(['other/types.ts']);
+      },
+    );
 
     it('writes nothing when interrupted before it starts', async () => {
       const target = project();

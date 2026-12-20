@@ -203,10 +203,7 @@ export class OutputStore {
     const manifestPath = join(this.outputDir, GENERATION_MANIFEST);
     const intent = this.intentText();
     if (intent !== undefined) {
-      await attempt('write', manifestPath, async () => {
-        fs.mkdirSync(this.outputDir);
-        await fs.writeFile(manifestPath, intent);
-      });
+      await this.writeManifest(manifestPath, intent);
     }
     // A stale file whose path differs from a written one only in case is the
     // same file where the file system ignores case (macOS, Windows): writing
@@ -248,10 +245,7 @@ export class OutputStore {
         fs.readFileSync(file.getFilePath()),
       ]),
     );
-    await attempt('write', manifestPath, async () => {
-      fs.mkdirSync(this.outputDir);
-      await fs.writeFile(manifestPath, manifest);
-    });
+    await this.writeManifest(manifestPath, manifest);
   }
 
   /**
@@ -354,6 +348,28 @@ export class OutputStore {
         2,
       ) + '\n'
     );
+  }
+
+  /**
+   * Writes the manifest whole or not at all: to a sibling file first, then
+   * moved over it, so a write that fails part way (a full disk) leaves the
+   * manifest as it was, not cut short, and the next run can read it. The
+   * sibling is removed when the write fails.
+   */
+  private async writeManifest(manifestPath: string, text: string) {
+    const fs = this.project.getFileSystem();
+    const partial = `${manifestPath}.partial`;
+    await attempt('write', manifestPath, async () => {
+      fs.mkdirSync(this.outputDir);
+      try {
+        await fs.writeFile(partial, text);
+        await fs.move(partial, manifestPath);
+      } catch (error) {
+        if (fs.fileExistsSync(partial))
+          await fs.delete(partial).catch(() => {});
+        throw error;
+      }
+    });
   }
 
   /** [path], absolute, relative to the output directory and written with `/`. */
