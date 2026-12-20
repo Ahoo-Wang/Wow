@@ -19,8 +19,8 @@
 #   quiet.sh <command> [<argument>...]                                  (any session, in front of heavy work)
 #
 # The lock is a directory (mkdir is atomic; macOS has no flock), $WOW_BENCH_LOCK or /tmp/wow-e2e-bench.lock, holding
-# its owner's name, pid and start. While another live owner holds it, run, saturate, measure, up, down and abba refuse,
-# saying who holds it, since when and how to wait. The owner's own commands pass: those whose WOW_BENCH_OWNER is its
+# its owner's name, pid and start. While another live owner holds it, run, saturate, component, measure, up, idle,
+# inspect without --reuse, down and abba refuse, saying who holds it, since when and how to wait. The owner's own commands pass: those whose WOW_BENCH_OWNER is its
 # name (a batch script exports it before its rounds), or whose process descends from its pid (abba's sweeps). A lock
 # whose pid is gone is a crashed batch's: it is taken over. --wait queues behind the holder, printing who holds it,
 # and takes the lock the moment it is released (or fails after <seconds>; without a number it waits as long as it

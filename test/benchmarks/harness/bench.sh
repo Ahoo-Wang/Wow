@@ -586,6 +586,8 @@ postgres_stats() {
 # events it stored), into $OUT/inspect.json.
 inspect() {
   parse "$@"
+  # Without --reuse it starts a session of its own, which takes the harness down first.
+  if [ "$(opt reuse false)" != true ]; then lock_guard; fi
   setup
   local rss="" pid
   for pid in ${SERVER_PIDS[@]+"${SERVER_PIDS[@]}"}; do rss="$rss$(ps -o rss= -p "$pid" | tr -d ' '),"; done
@@ -696,7 +698,7 @@ case "$command" in
   build) build ;;
   run) lock_guard; run "$@" ;;
   saturate) lock_guard; saturate "$@" ;;
-  component) component "$@" ;;
+  component) lock_guard; component "$@" ;;
   measure) lock_guard; measure "$@" ;;
   abba) abba "$@" ;;
   up) lock_guard; up "$@" ;;
