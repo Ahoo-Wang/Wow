@@ -180,13 +180,15 @@ export function isForbiddenFailure(failure: SourceFailure): boolean {
 }
 
 /**
- * Whether a dataset is temporarily unavailable (HTTP 409, or Wow's
- * `DATASET_UNAVAILABLE` / `provisional` cold-start state): neutral retryable
- * state rather than an unexpected failure.
+ * Whether a dataset is temporarily unavailable (Wow's `DATASET_UNAVAILABLE`
+ * / `provisional` cold-start state): neutral retryable state rather than an
+ * unexpected failure. Read by the code first: Wow answers 409 for other codes
+ * too (`wow.query.indexes-unsettled`, an operator's problem), which keep the
+ * service's own reason (#9901). Only a 409 with no code is taken for one.
  */
 export function isDatasetUnavailableFailure(failure: SourceFailure): boolean {
-  if (failure.status === 409) return true;
   const code = (failure.code ?? '').toLowerCase();
+  if (code === '') return failure.status === 409;
   return (
     code.includes('dataset-unavailable') ||
     code.includes('dataset_unavailable') ||

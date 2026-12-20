@@ -253,6 +253,33 @@ describe('queryFailureIssue', () => {
     );
   });
 
+  it("keeps the service's reason for a 409 whose code is not a dataset updating (#9901)", async () => {
+    const unsettled = (code: string | undefined) =>
+      new WowProblemError({
+        type: `urn:wow:error:${code ?? 'conflict'}`,
+        title: 'Conflict',
+        status: 409,
+        ...(code ? { code } : {}),
+        detail: 'Planned index [orders_by_status] does not stand.',
+      });
+    const issueOf = async (code: string | undefined) =>
+      queryFailureIssue(
+        await sourceFailure(unsettled(code)),
+        withItems(),
+        FILTER,
+      );
+
+    expect(await issueOf('wow.query.indexes-unsettled')).toMatchObject({
+      code: 'runtime.query.failed',
+      params: { reason: 'Planned index [orders_by_status] does not stand.' },
+    });
+    expect((await issueOf('wow.query.dataset-unavailable')).code).toBe(
+      'runtime.dataset.unavailable',
+    );
+    // A 409 with no code of Wow's is still taken for a dataset updating.
+    expect((await issueOf(undefined)).code).toBe('runtime.dataset.unavailable');
+  });
+
   it('points an element field at the element-match on its array', async () => {
     const found = await issueFor(
       QueryErrorCodes.ELEMENT_SCOPE_REQUIRED,
