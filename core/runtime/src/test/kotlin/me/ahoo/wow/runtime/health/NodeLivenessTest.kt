@@ -20,6 +20,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -50,6 +51,12 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+
+/**
+ * How long a row waits for every lost partition's acquisition to be asked: a bound, so a renewal that loses the
+ * partitions over more than one round fails the row instead of hanging the build.
+ */
+private val ASKED_WITHIN = 30.seconds
 
 /**
  * The node's liveness: a kernel stuck while the stores answer, a dispatcher or drivers that do not tick, and a reconcile
@@ -229,7 +236,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                 gating.set(true)
                 leases.losing = true
                 // Wait for every lost partition to finish drop() (and its progressed() step) before advancing time.
-                asked.awaitAll()
+                withTimeout(ASKED_WITHIN) { asked.awaitAll() }
                 leases.losing = false
                 health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                 time += 300.milliseconds
@@ -312,7 +319,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                 leases.losing = true
                 // Wait for every lost partition to finish drop() (and its progressed() step) before advancing time,
                 // so no concurrent drop() resets stalledFor after the clock moves.
-                asked.awaitAll()
+                withTimeout(ASKED_WITHIN) { asked.awaitAll() }
                 leases.losing = false
                 ownership.owned.assert().isEmpty()
                 repeat(PARTITIONS - 1) { index ->
