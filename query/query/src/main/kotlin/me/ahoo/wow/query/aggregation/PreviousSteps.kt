@@ -131,7 +131,7 @@ internal data class PreviousStep(
         val shifted = operands.map { operand ->
             when {
                 operand is FieldPredicate && operand.field == field -> shift(operand, temporal) ?: return null
-                // An AND within the AND is the same one: the events model holds each body condition of a metric in its own.
+                // An AND within the AND is the same one: the events model holds each body condition in its own.
                 operand is AndFilter -> shift(operand, temporal, field) ?: return null
                 operand.conditions(field) -> return null
                 else -> operand
@@ -197,7 +197,8 @@ internal data class PreviousStep(
      * An ISO-8601 instant, offset date-time, local date-time or date moved back as the instant every reader reads it
      * as ([parseInstant]: one without an offset at UTC), so its spellings of one instant move alike (#6390). It keeps
      * the form it came in: an offset date-time its offset, one without an offset its UTC wall clock, and a date stays
-     * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time.
+     * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time. In a form that only
+     * admission reads ([DateOperands]), it becomes the instant's text at UTC.
      */
     private fun shiftText(text: String): String? {
         // A metric's operands come as they were sent, in the forms admission reads beside those a backend does.

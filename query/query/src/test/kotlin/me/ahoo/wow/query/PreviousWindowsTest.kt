@@ -217,6 +217,25 @@ class PreviousWindowsTest {
         }
         reads(twice).map { (it.metrics[0].filter as GreaterThanOrEqualFilter).value.integralLong() }.assert()
             .containsExactly(FEB_2026, JAN_2026, FEB_2025)
+        // And only the metric it reads: the other step's stays as it is.
+        val apart = twice.copy(
+            metrics = listOf(
+                AggregationMetric.Count("n", since),
+                AggregationMetric.Count("m", since),
+                AggregationMetric.Derived("mom", DerivedExpression.Previous("n", "month")),
+                AggregationMetric.Derived(
+                    "yoy",
+                    DerivedExpression.Previous("m", "month", period = AggregationDateUnit.YEAR)
+                ),
+            ),
+        )
+        reads(apart).map { read ->
+            read.metrics.take(2).map { (it.filter as GreaterThanOrEqualFilter).value.integralLong() }
+        }.assert().containsExactly(
+            listOf(FEB_2026, FEB_2026),
+            listOf(JAN_2026, FEB_2026),
+            listOf(FEB_2026, FEB_2025),
+        )
     }
 
     @Test
