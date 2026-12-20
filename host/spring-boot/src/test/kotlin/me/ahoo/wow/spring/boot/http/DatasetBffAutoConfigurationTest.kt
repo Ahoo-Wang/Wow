@@ -74,6 +74,8 @@ class DatasetBffAutoConfigurationTest {
                 "cosec.pipeline.mode=enforce" to "none",
                 "cosec.enabled=true" to "none",
                 "cosec.enabled=false" to "none",
+                // The operator's own statement, as a host without CoSec makes it.
+                "wow.peer.forwarded-headers=Authorization, cosec-identity" to "id-1",
             ).forEach { (mode, expected) ->
                 identities.clear()
                 runner.withPropertyValues(

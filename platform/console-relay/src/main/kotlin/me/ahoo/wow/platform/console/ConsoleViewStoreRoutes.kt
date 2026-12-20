@@ -14,6 +14,7 @@
 package me.ahoo.wow.platform.console
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.problem.Problem
@@ -104,16 +105,16 @@ object ConsoleViewStoreRoutes {
     }
 
     private fun believesIdentity(environment: Environment): Boolean {
-        fun holds(key: String, value: String) =
-            environment.getProperty(key)?.trim()?.replace('_', '-').equals(value, ignoreCase = true)
-        return environment.getProperty("cosec.enabled", Boolean::class.java, true) &&
+        fun letters(value: String?) = value.orEmpty().filter(Char::isLetterOrDigit).lowercase()
+        fun holds(key: String, value: String) = letters(environment.getProperty(key)) == letters(value)
+        return environment.getProperty("cosec.enabled", "true").equals("true", ignoreCase = true) &&
             (holds("cosec.pipeline.mode", "gateway") || holds("cosec.pipeline.caller", "forwarded-identity"))
     }
 }
 
 /**
  * Relays `/view-store/...` requests to an internal view store service while forwarding the caller headers and the `Wow-`
- * headers a client may send, refusing any other `Wow-` header with 403, stripping hop-by-hop headers, streaming upstream responses without buffering them in memory, bounding upstream
+ * headers a client may send, refusing any other `Wow-` header as a service's public port does, stripping hop-by-hop headers, streaming upstream responses without buffering them in memory, bounding upstream
  * calls in time, and answering unreachable or timed-out upstreams with `502 Bad Gateway` `application/problem+json`.
  */
 internal class ViewStoreRelay(
@@ -133,7 +134,17 @@ internal class ViewStoreRelay(
             ?: return problemResponse(HttpStatus.BAD_REQUEST, "Invalid view store path.")
         val source = request.headers().asHttpHeaders()
         refusedHeader(source)?.let { name ->
-            return problemResponse(HttpStatus.FORBIDDEN, "$name is not a header the view store relay takes.")
+            // As the public port of a service answers it: the internal port's are forbidden, any other is a mistake.
+            return if (name.lowercase() in INTERNAL_WOW_HEADERS) {
+                refusal(
+                    HttpStatus.FORBIDDEN,
+                    FrameworkCodes.AUTH_FORBIDDEN,
+                    "$name is taken on the internal port alone."
+                )
+            } else {
+                val detail = "$name is not a header of Wow's that a client sends."
+                refusal(HttpStatus.BAD_REQUEST, FrameworkCodes.REQUEST_MALFORMED, detail)
+            }
         }
         val method = request.method()
         val spec = webClient
@@ -249,6 +260,13 @@ internal class ViewStoreRelay(
             .bodyValue(problem.body())
     }
 
+    private fun refusal(status: HttpStatus, code: String, detail: String): Mono<ServerResponse> {
+        val problem = Problem.of(status.value(), status.reasonPhrase, detail, code)
+        return ServerResponse.status(problem.status)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .bodyValue(problem.body())
+    }
+
     companion object {
         private val logger = KotlinLogging.logger {}
         private val EMPTY_BODY = ByteArray(0)
@@ -268,6 +286,10 @@ internal class ViewStoreRelay(
             DevelopmentHeaders.TENANT,
             DevelopmentHeaders.APP,
         ).mapTo(HashSet()) { it.lowercase() }
+
+        /** The headers a service takes on its internal port alone. */
+        private val INTERNAL_WOW_HEADERS: Set<String> =
+            listOf(WowHeaders.CALL, WowHeaders.REVEAL, WowHeaders.SERVICE).mapTo(HashSet()) { it.lowercase() }
 
         private val FORWARDED_REQUEST_HEADERS: Set<String> = FORWARDED_WOW_HEADERS + setOf(
             "authorization",

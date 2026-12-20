@@ -277,11 +277,17 @@ class ConsoleViewStoreRoutesTest {
                 "wow.console.view-store.upstream-url" to "http://127.0.0.1:$upstreamPort/",
             ).use { server ->
                 val client = HttpClient.newHttpClient()
-                listOf("Wow-Service", "wow-call", "Wow-Reveal", "Wow-Newer").forEach { header ->
+                mapOf(
+                    "Wow-Service" to (FORBIDDEN to "wow.auth.forbidden"),
+                    "wow-call" to (FORBIDDEN to "wow.auth.forbidden"),
+                    "Wow-Reveal" to (FORBIDDEN to "wow.auth.forbidden"),
+                    "Wow-Wiat" to (BAD_REQUEST to "wow.request.malformed"),
+                ).forEach { (header, answer) ->
                     val request = HttpRequest.newBuilder(URI.create("${server.http.base}/view-store/view/v-2"))
                         .GET().header(header, "x").build()
                     val refused = client.send(request, HttpResponse.BodyHandlers.ofString())
-                    refused.statusCode().assert().describedAs(header).isEqualTo(FORBIDDEN)
+                    refused.statusCode().assert().describedAs(header).isEqualTo(answer.first)
+                    refused.body().assert().contains(answer.second)
                     refused.body().lowercase().assert().contains(header.lowercase())
                     captured.get().assert().describedAs(header).isNull()
                 }
@@ -292,11 +298,16 @@ class ConsoleViewStoreRoutesTest {
     /** A CoSec-Identity the server does not take its callers from is the client's own. */
     @Test
     fun `relay should leave out an identity header the server does not believe`() {
-        listOf(
-            mapOf("cosec.pipeline.mode" to "enforce"),
-            mapOf("cosec.pipeline.mode" to null),
-            mapOf("cosec.pipeline.mode" to "gateway", "cosec.enabled" to "false"),
-        ).forEach { cosec ->
+        mapOf(
+            mapOf("cosec.pipeline.mode" to "enforce") to false,
+            mapOf("cosec.pipeline.mode" to null) to false,
+            mapOf("cosec.pipeline.mode" to "gateway", "cosec.enabled" to "false") to false,
+            mapOf("cosec.pipeline.caller" to "credential") to false,
+            mapOf("cosec.pipeline.caller" to "forwarded-identity") to true,
+            mapOf("cosec.pipeline.caller" to "FORWARDED_IDENTITY", "cosec.pipeline.mode" to "enforce") to true,
+            mapOf("cosec.pipeline.mode" to " Gateway ") to true,
+            mapOf("wow.cosec.mode" to "gateway") to true,
+        ).forEach { (cosec, forwarded) ->
             val captured = AtomicReference<Captured>()
             withUpstream(captured) { upstreamPort ->
                 startConsoleRelay(
@@ -308,7 +319,8 @@ class ConsoleViewStoreRoutesTest {
                         .send(postQueryRequest(server.http.base), HttpResponse.BodyHandlers.ofString())
                         .statusCode().assert().isEqualTo(OK)
                     captured.get().headers.keys.assert().describedAs("$cosec")
-                        .contains("authorization", "wow-user").doesNotContain("cosec-identity")
+                        .contains("authorization", "wow-user")
+                    ("cosec-identity" in captured.get().headers).assert().describedAs("$cosec").isEqualTo(forwarded)
                 }
             }
         }

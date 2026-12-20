@@ -159,6 +159,7 @@ class CoSecAutoConfigurationTest {
             arrayOf("cosec.pipeline.mode= GATEWAY "),
             arrayOf("wow.cosec.mode=gateway"),
             arrayOf("cosec.pipeline.caller=forwarded-identity"),
+            arrayOf("cosec.pipeline.caller=forwardedIdentity"),
             arrayOf("cosec.pipeline.mode=enforce", "cosec.pipeline.caller=FORWARDED_IDENTITY"),
         ).forEach { forwards(*it).assert().describedAs(it.joinToString()).isTrue() }
         listOf(
@@ -168,6 +169,9 @@ class CoSecAutoConfigurationTest {
             arrayOf("wow.cosec.mode=disabled"),
             arrayOf("wow.cosec.mode=gateway", "cosec.pipeline.mode=enforce"),
             arrayOf("cosec.enabled=false", "cosec.pipeline.mode=gateway"),
+            // As every other bean of CoSec's reads the switch.
+            arrayOf("cosec.enabled=on", "cosec.pipeline.mode=gateway"),
+            arrayOf("cosec.enabled=", "cosec.pipeline.mode=gateway"),
         ).forEach { forwards(*it).assert().describedAs(it.joinToString()).isFalse() }
     }
 
