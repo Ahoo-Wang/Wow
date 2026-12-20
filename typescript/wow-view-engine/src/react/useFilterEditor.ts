@@ -542,13 +542,22 @@ export function useFilterEditor(
           onChange: next => (inForce = next),
           searchField,
         });
+        // The paths address the tree the badges were described from — the
+        // one the rows on screen ran under. Between Apply and its answer,
+        // and after the answer failed, that is not what is in force: each
+        // condition is then read there and found in force by what it says,
+        // as in the draft (#9916).
+        const described = askedFilter(runtime.getSnapshot());
+        const stale =
+          described !== undefined && !sameFilterTree(described, inForce);
         // The last first: the root search is taken out, not blanked.
         lastFirst(paths).forEach(path => {
-          const named = nodeAt(applied.tree, path);
+          const named = nodeAt(stale ? described : applied.tree, path);
           const draft = ownFilter(runtime.getSnapshot().draft);
           const mine = draft && draftPathOf(draft, named, path);
           if (mine) base.clearValue(mine);
-          applied.clearValue(path);
+          const held = stale ? draftPathOf(inForce!, named, path) : path;
+          if (held) applied.clearValue(held);
         });
         runtime.apply({ filter: inForce });
       },

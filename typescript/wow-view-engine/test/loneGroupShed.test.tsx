@@ -359,6 +359,10 @@ async function searched() {
   const editor = renderHook(() => useFilterEditor(view.runtime)).result;
   act(() => box.current!.set('late'));
   act(() => box.current!.submit());
+  // The applied bar describes what ran: the answer lands before its ✕.
+  await act(async () => {
+    await nextTask();
+  });
   expect(view.runtime.getSnapshot().applied.filter).toEqual(
     group('and', EITHER, search('late')),
   );
@@ -705,6 +709,10 @@ describe('a config saved by main with a blank root search beside an or', () => {
     const editor = renderHook(() => useFilterEditor(runtime)).result;
     act(() => box.current!.set('late'));
     act(() => box.current!.submit());
+    // The applied bar describes what ran: the answer lands before its ✕.
+    await act(async () => {
+      await nextTask();
+    });
     act(() => editor.current.unset([[1]]));
     expectOne(runtime, group('and', EITHER), false);
 
@@ -720,6 +728,10 @@ describe('removing a condition in two steps (#8081)', () => {
     const { runtime } = await opened(EITHER);
     act(() => runtime.edit({ filter: group('and', EITHER, PAID) }));
     act(() => runtime.apply());
+    // The applied bar describes what ran: the answer lands before its ✕.
+    await act(async () => {
+      await nextTask();
+    });
     const editor = renderHook(() => useFilterEditor(runtime)).result;
     // Step 1: the applied bar's ✕ blanks the leaf and keeps its row in force.
     act(() => editor.current.unset([[1]]));
