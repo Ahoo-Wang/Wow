@@ -520,3 +520,44 @@ describe('a running share past 100%', () => {
     expect(outside(drawn, right, 1)).toEqual([]);
   });
 });
+
+describe('a log axis under a stack, a band or a derived line (#9936)', () => {
+  const stacked: CartesianData = {
+    type: 'cartesian',
+    chart: 'bar',
+    points: [{ x: 'CN', values: { a: 600, b: 600 } }],
+    series: [
+      { key: 'a', label: 'a', metric: 'a' },
+      { key: 'b', label: 'b', metric: 'b' },
+    ],
+  };
+  const spec = (overrides: Partial<CartesianSpec> = {}): CartesianSpec => ({
+    x: 'country',
+    series: [
+      { metric: 'a', stack: 'all' },
+      { metric: 'b', stack: 'all' },
+    ],
+    yAxis: { left: { scale: 'log' } },
+    ...overrides,
+  });
+
+  it('reaches the top of the stack', () => {
+    const axis = option(stacked, context(spec())).yAxis[0];
+    expect(axis.type).toBe('log');
+    expect(axis.max).toBeGreaterThanOrEqual(1200);
+  });
+
+  it('reaches a band over the marks', () => {
+    const axis = option(
+      stacked,
+      context(
+        spec({
+          series: [{ metric: 'a' }, { metric: 'b' }],
+          referenceBands: [{ axis: 'left', from: 1000, to: 5000 }],
+        }),
+      ),
+    ).yAxis[0];
+    expect(axis.type).toBe('log');
+    expect(axis.max).toBeGreaterThanOrEqual(5000);
+  });
+});
