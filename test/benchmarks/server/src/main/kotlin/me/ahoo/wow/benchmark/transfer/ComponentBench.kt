@@ -55,7 +55,8 @@ import kotlin.system.exitProcess
  * ones. It counts what each operation costs (the store's round trips by command, the bytes allocated) and times it
  * (throughput and latency of a closed loop, short and indicative: an end-to-end run gives the conclusions), and
  * writes `component.json` to `--out`. Counts do not depend on the machine's load, so they can run anywhere (the
- * tiered measurement of); a core-path change attaches at least these counts.
+ * tiered measurement of); a core-path change attaches at least these counts. A run with a failed command exits 1
+ * ([exitStatus]), its counts written all the same: they are over the failed operations too, so they are no result.
  *
  * Run it on the install's class path (every jar of its `lib`) with main class `ComponentBenchKt`; bench.sh's
  * `component` command does.
@@ -93,7 +94,15 @@ fun main(args: Array<String>) {
     val json = toJson(result + ("backend" to backend))
     File(out, "component.json").writeText(json + "\n")
     println(json)
-    exitProcess(0)
+    exitProcess(exitStatus(result))
+}
+
+/** The exit status of a component run's [result]: 1 when any measured command failed, saying which way and how many. */
+internal fun exitStatus(result: Map<String, Any?>): Int {
+    val failed = (result["failed"] as Map<*, *>?).orEmpty()
+    if (failed.isEmpty()) return 0
+    System.err.println("[component] commands failed, so the counts are no result: $failed")
+    return 1
 }
 
 private const val DEFAULT_ACCOUNTS = 1_000

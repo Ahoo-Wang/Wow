@@ -2213,6 +2213,45 @@ fs.writeFileSync(opt('out') + '/component.json', JSON.stringify({ scenario: opt(
   assert.doesNotMatch(report, /NaN/);
 });
 
+test('a component run whose commands failed is a failed run with its failures named, never a cheaper head (#9871)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  const benchPath = join(dir, 'bench.sh');
+  // The head's commands fail before the store, so each costs less; its E3 run exits 1 with them, its E1 run 0, as a
+  // ComponentBench from before the exit status does.
+  writeFileSync(
+    benchPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const opt = name => args.find(a => a.startsWith('--' + name + '='))?.split('=').slice(1).join('=');
+const base = opt('install');
+fs.mkdirSync(opt('out'), { recursive: true });
+fs.writeFileSync(opt('out') + '/component.json', JSON.stringify({ scenario: opt('scenario'), throughput: 1000, failed: base ? {} : { REJECTED: 20000 }, storeRoundTripsPerOp: base ? 4.5 : 0, allocatedBytesPerOp: 1000 }));
+process.exit(!base && opt('scenario') === 'E3' ? 1 : 0);
+`,
+  );
+  chmodSync(benchPath, 0o755);
+  const suite = runSuite('component-pg', {
+    benchPath,
+    out: join(dir, 'out'),
+    warmUp: 1,
+    measure: 5,
+    repeats: 1,
+    fraction: 0.8,
+    dataset: '1k',
+    installs: { base: '/b' },
+  });
+  assert.equal(suite.failures, 3);
+  for (const run of suite.runs)
+    assert.equal(run.status, run.arm === 'base' ? 'ok' : 'failed', run.name);
+  const report = renderReport([suite]);
+  assert.match(report, /\| component-pg@1k \| E1 \| head \| \*\*failed\*\* \|/);
+  assert.match(
+    report,
+    /e1-head \| counts \| \*\*commands failed\*\* \| REJECTED 20000 of 20000: its counts are no result/,
+  );
+});
+
 test('a cold suite runs at a million accounts whatever the job says', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   const benchPath = fakeBench(dir);

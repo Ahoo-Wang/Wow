@@ -1410,6 +1410,17 @@ function suiteAnomalies(suite, noise) {
   if (suite.kind === 'measure') return measureAnomalies(suite);
   if (suite.curve) return curveAnomalies(suite);
   if (suite.kind === 'component') {
+    for (const run of suite.runs.filter(it => it.failedCommands)) {
+      rows.push({
+        suite: labelOf(suite),
+        run: run.name,
+        context: 'counts',
+        kind: 'commands failed',
+        detail: `${Object.entries(run.failedCommands)
+          .map(([kind, count]) => `${kind} ${count}`)
+          .join(', ')} of ${COMPONENT.ops}: its counts are no result`,
+      });
+    }
     // More store round trips or allocations per operation than the baseline: a regression of the core path's cost.
     for (const head of suite.runs.filter(
       run => run.arm === 'head' && run.status === 'ok',
@@ -4080,9 +4091,16 @@ export function runSuite(name, options) {
         );
         const file = join(dir, 'component.json');
         const run = { name: runName, arm: arm.id, scenario, status: 'failed' };
-        if (status === 0 && existsSync(file)) {
+        const component = existsSync(file) ? readJson(file) : undefined;
+        // Commands that failed: the counts are over them too, and one that fails early costs less, so the run is no
+        // result. Read from the file as well, since a baseline's ComponentBench may exit 0 with them.
+        const failed = Object.entries(component?.failed ?? {});
+        if (failed.length > 0) {
+          run.failedCommands = Object.fromEntries(failed);
+          suite.failures++;
+        } else if (status === 0 && component) {
           run.status = 'ok';
-          run.component = readJson(file);
+          run.component = component;
         } else if (status === 3) {
           // A build older than ComponentBench: nothing to compare, not a failure.
           run.status = 'unavailable';
