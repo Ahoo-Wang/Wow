@@ -72,4 +72,23 @@ describe("a record's forms' version (#9971)", () => {
     rerender({ id: "b", version: 1 });
     expect(result.current).toMatchObject({ seed: 1, base: 1 });
   });
+
+  it("says a save once the record is read at the version it left", async () => {
+    const { result, rerender } = renderHook(
+      ({ version }: { version: number }) => {
+        const edition = useEdition("a", version, () => {});
+        return { edition, saving: useSaving(() => {}, edition) };
+      },
+      { initialProps: { version: 3 } },
+    );
+    await act(async () =>
+      result.current.saving.save(async () => ({ version: 4 })),
+    );
+    // What the detail shows is still the record before the save.
+    expect(result.current.edition.behind).toBe(true);
+    expect(result.current.saving).toMatchObject({ busy: false, saved: false });
+    rerender({ version: 4 });
+    expect(result.current.edition.behind).toBe(false);
+    expect(result.current.saving.saved).toBe(true);
+  });
 });

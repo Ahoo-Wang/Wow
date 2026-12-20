@@ -16,6 +16,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  catalogEngine,
   DATASET_ROWS,
   EDITOR,
   FIRST_RENDER,
@@ -187,10 +188,15 @@ describe("a source's detail", () => {
   });
 
   it("sends a form's edit from the version another form's save left (#9971)", async () => {
+    const rows = structuredClone(SOURCE_ROWS);
     const { commands } = renderConsole(EDITOR, {
       path: open("sources", SOURCE_ROWS[0].aggregateId),
+      engine: catalogEngine([], DATASET_ROWS, rows),
     });
-    commands.reviseSource.mockResolvedValue({ version: 4 });
+    commands.reviseSource.mockImplementation(async () => {
+      rows[0].version = 4;
+      return { version: 4 };
+    });
     const scope = await screen.findByRole(
       "form",
       { name: "Scope" },
@@ -327,6 +333,7 @@ describe("a dataset's detail", () => {
       expect(commands.rollback).toHaveBeenCalledWith(
         DATASET_ROWS[2].aggregateId,
         1,
+        DATASET_ROWS[2].version,
       ),
     );
   });

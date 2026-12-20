@@ -71,6 +71,7 @@ export const SOURCE_ROWS = [
   },
   {
     aggregateId: "default:wow:orders_state",
+    version: 4,
     state: {
       connection: "default",
       database: "wow",
@@ -155,6 +156,7 @@ export const DATASET_ROWS = [
   },
   {
     aggregateId: "shop.draft_wide",
+    version: 2,
     state: {
       context: "shop",
       name: "draft_wide",
@@ -172,6 +174,7 @@ export const DATASET_ROWS = [
   },
   {
     aggregateId: "shop.customer_contacts",
+    version: 9,
     state: {
       context: "shop",
       name: "customer_contacts",
@@ -306,15 +309,16 @@ export const APPROVER: CatalogCaller = {
 
 /**
  * The console's engine over memory sources, with the orders dataset when one
- * is `served`; its datasets are `datasets`, which a test may change between
- * queries.
+ * is `served`; its datasets and sources are `datasets` and `sources`, which a
+ * test may change between queries.
  */
 export function catalogEngine(
   served: readonly DatasetResource[] = [],
   datasets: readonly (typeof DATASET_ROWS)[number][] = DATASET_ROWS,
+  sources: readonly (typeof SOURCE_ROWS)[number][] = SOURCE_ROWS,
 ) {
   const engine = createCatalogEngine({
-    sources: memorySource(SOURCE_ROWS),
+    sources: memorySource(sources),
     datasets: memorySource(datasets),
     store: new MemoryViewStore(),
   });

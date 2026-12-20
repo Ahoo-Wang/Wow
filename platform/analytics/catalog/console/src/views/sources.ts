@@ -33,6 +33,7 @@ export const SOURCE_WORDS = {
     title: "Sources",
     recordNoun: "source",
     id: "Source ID",
+    recordVersion: "Record version",
     connection: "Connection",
     database: "Database",
     table: "Table",
@@ -66,6 +67,7 @@ export const SOURCE_WORDS = {
     title: "数据源",
     recordNoun: "数据源",
     id: "数据源 ID",
+    recordVersion: "记录版本",
     connection: "连接",
     database: "库",
     table: "表",
@@ -293,13 +295,21 @@ export const sources: DataViewDefinition = {
     string("state.enrichment.context", t.context),
     string("state.enrichment.aggregate", t.aggregate),
     string("state.enrichment.writer", t.writer),
+    {
+      name: "version",
+      label: t.recordVersion,
+      kind: "number",
+      sortable: true,
+    },
   ],
   record: {
     rowKey: "aggregateId",
     paging: "paged",
     layouts: ["table", "card"],
-    // What the actions read to decide what a source takes.
+    // What the actions read to decide what a source takes, and the version
+    // each of them is decided over.
     rowFields: [
+      "version",
       "state.kind",
       "state.status",
       "state.missing",

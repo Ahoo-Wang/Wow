@@ -115,16 +115,20 @@ function DefinitionForm({
  */
 function RollBack({
   version,
+  seen,
   busy,
   onRollBack,
 }: {
   version: number;
+  /** The dataset's version as it reads now. */
+  seen: number;
   busy: boolean;
-  onRollBack: (version: number) => void;
+  /** Sent as decided over `seen` as it was when the question was asked. */
+  onRollBack: (version: number, seen: number) => void;
 }) {
   const { t } = useI18n();
-  const [asking, setAsking] = useState(false);
-  if (!asking)
+  const [asked, setAsked] = useState<number | null>(null);
+  if (asked === null)
     return (
       <Button
         type="button"
@@ -132,7 +136,7 @@ function RollBack({
         variant="outline"
         className="self-start"
         disabled={busy}
-        onClick={() => setAsking(true)}
+        onClick={() => setAsked(seen)}
       >
         {t("rollBackTo", { version })}
       </Button>
@@ -143,8 +147,8 @@ function RollBack({
       aria-label={t("rollBackTo", { version })}
       onSubmit={(event) => {
         event.preventDefault();
-        setAsking(false);
-        onRollBack(version);
+        setAsked(null);
+        onRollBack(version, asked);
       }}
     >
       <p className="text-sm">{t("rollBackAsk", { version })}</p>
@@ -156,7 +160,7 @@ function RollBack({
           type="button"
           size="sm"
           variant="ghost"
-          onClick={() => setAsking(false)}
+          onClick={() => setAsked(null)}
         >
           {t("cancel")}
         </Button>
@@ -186,7 +190,7 @@ function RolledBack({
   if (saving.error)
     return (
       <p role="alert" className="text-sm text-destructive">
-        {saving.error}
+        {saving.conflict ? t("decidedOverOlder") : saving.error}
       </p>
     );
   const said = saving.busy
@@ -284,7 +288,9 @@ export function DatasetReading({
   const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
-  const edition = useEdition(id, versionOf(row.data), refresh);
+  // The page's row holds a version too, which may be older than the record's.
+  const seen = complete ? versionOf(row.data) : undefined;
+  const edition = useEdition(id, seen, refresh);
   const versions = versionsInOrder(state);
   const { commands } = useServices();
   const rolling = useSaving(refresh);
@@ -294,9 +300,9 @@ export function DatasetReading({
     version: number;
     from: number | undefined;
   } | null>(null);
-  const rollBack = (version: number) => {
+  const rollBack = (version: number, over: number) => {
     setRolled({ id, version, from: state.current });
-    rolling.save(() => commands.rollback(id, version));
+    rolling.save(() => commands.rollback(id, version, over));
   };
   // Where the catalog's roles decide, only an editor rolls back; a dataset
   // never published or retired has none to go back to here.
@@ -369,11 +375,12 @@ export function DatasetReading({
                 artifact={artifact}
                 serving={serving}
                 rollBack={
-                  rollsBack && !serving ? (
+                  rollsBack && !serving && seen !== undefined ? (
                     <RollBack
                       key={`${id}-${artifact.version}-${state.current}`}
                       version={artifact.version}
-                      busy={rolling.busy}
+                      seen={seen}
+                      busy={rolling.busy || edition.behind}
                       onRollBack={rollBack}
                     />
                   ) : undefined

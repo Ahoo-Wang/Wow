@@ -17,6 +17,7 @@ import {
   type ViewMessages,
 } from "@ahoo-wang/wow-view-engine/ui";
 import { BOARD_WORDS } from "./boards.ts";
+import { DECISION_WORDS } from "./actionSupport.ts";
 import { DATASET_ACTION_WORDS } from "./datasetActions.ts";
 import { DATASET_WORDS } from "./datasets.ts";
 import { SOURCE_ACTION_WORDS } from "./sourceActions.ts";
@@ -30,6 +31,7 @@ const WORDS: Readonly<Record<string, Words>> = {
   sourceActions: SOURCE_ACTION_WORDS,
   datasets: DATASET_WORDS,
   datasetActions: DATASET_ACTION_WORDS,
+  decisions: DECISION_WORDS,
 };
 
 /** The definitions' words in `locale`, by key. */
