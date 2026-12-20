@@ -513,8 +513,8 @@ const FIELD_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /**
  * Refuses, before anything is sent, a header `fetch` would refuse to send
- * (#9883): a name that is no token, or a value holding a code point above
- * U+00FF, a CR, an LF or a NUL. `fetch` throws on these before the request
+ * (#9883): a name that is no token, or a value holding a control
+ * character other than a tab, or a code point above U+00FF. `fetch` throws on these before the request
  * leaves, which a sender would otherwise take for a transport failure after
  * sending, an outcome unknown and worth retrying, when every retry fails
  * alike. Scope ids outside ASCII are sent spelt (`formatScope`); a space,
@@ -528,12 +528,27 @@ function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
         `The header name ${JSON.stringify(name)} is not a token a request can carry: nothing was sent.`,
       );
     }
-    // eslint-disable-next-line no-control-regex
-    if (/[\u0000\n\r]|[^\u0000-\u00ff]/u.test(value)) {
+    // RFC 9110's field-value: HTAB, visible ASCII, SP and obs-text.
+    if (/[^\t\x20-\x7e\x80-\xff]/u.test(value)) {
       throw new TypeError(
-        `The header ${name} holds a line break, a NUL or a character beyond Latin-1, which a request cannot carry: nothing was sent.`,
+        `The header ${name} holds a control character or a character beyond Latin-1, which a request cannot carry: nothing was sent.`,
       );
     }
+  }
+}
+
+/**
+ * Refuses, before anything is sent, a body JSON cannot write (a `bigint`
+ * no text number marks, a cycle): the fetcher would throw on it after the
+ * call left the client's hands, which reads as an unknown outcome.
+ */
+function checkBodyWrites(body: unknown): void {
+  try {
+    JSON.stringify(body);
+  } catch {
+    throw new TypeError(
+      'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.',
+    );
   }
 }
 
@@ -625,6 +640,7 @@ export function prepareCall(
   if (call.body !== undefined || call.method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
+  if (call.body !== undefined && !exact) checkBodyWrites(call.body);
   const url = targetOf(resolved.basePath, call.path, call.query);
   const body =
     call.body === undefined

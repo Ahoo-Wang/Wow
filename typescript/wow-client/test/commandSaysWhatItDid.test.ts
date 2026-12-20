@@ -84,6 +84,56 @@ describe('#9882 a failed command rejects as the flag says, on the shape the serv
     expect(error.problem?.status).toBe(500);
   });
 
+  it.each([
+    ['a wait that timed out', 504, 'wow.wait.timeout'],
+    ['a busy node', 429, 'wow.command.busy'],
+  ])(
+    'keeps %s a WowProblemError with its retry advice, the flag set',
+    async (_n, status, code) => {
+      stubFetch(() =>
+        problemResponse(
+          status,
+          code,
+          { result: { ...FAILED, error: { code, message: 'm' } } },
+          { 'Retry-After': '2' },
+        ),
+      );
+      const error = await new CommandClient(
+        { fetcher: testFetcher() },
+        { manifest: MANIFEST },
+      )
+        .wait({
+          command: 'shop.order.CreateOrder',
+          body: {},
+          throwOnFailed: true,
+        })
+        .catch((e: unknown) => e);
+      expect(isCommandFailedError(error)).toBe(false);
+      expect(isWowProblemError(error)).toBe(true);
+      if (!isWowProblemError(error)) return;
+      expect(error.retry).toBe('same-request');
+    },
+  );
+
+  it('keeps the problem error for a failed result that names no aggregate', async () => {
+    stubFetch(() =>
+      problemResponse(500, 'wow.command.failed', {
+        result: { status: CommandResultStatus.FAILED },
+      }),
+    );
+    const error = await new CommandClient(
+      { fetcher: testFetcher() },
+      { manifest: MANIFEST },
+    )
+      .wait({
+        command: 'shop.order.CreateOrder',
+        body: {},
+        throwOnFailed: true,
+      })
+      .catch((e: unknown) => e);
+    expect(isWowProblemError(error)).toBe(true);
+  });
+
   it('rejects with a WowProblemError carrying the result otherwise', async () => {
     const error = await commands()
       .wait({ command: 'shop.order.CreateOrder', body: {} })
@@ -101,6 +151,10 @@ describe('#9883 a header a request cannot carry is refused before anything is se
     ['a request id with a line break', { requestId: 'id\n1' }],
     ['a header with a NUL', { headers: { 'X-Trace': 'a\u0000b' } }],
     ['a header named with a space', { headers: { 'X Trace': 'a' } }],
+    ['a request id with a control character', { requestId: 'a\u0001b' }],
+    ['a space with a DEL', { space: 'a\u007fb' }],
+    ['a header with an escape', { headers: { 'X-Trace': 'a\u001bb' } }],
+    ['a body JSON cannot write', { body: { n: 10n } }],
   ])('refuses %s, and sends nothing', async (_n, extra) => {
     const fetch = vi.fn(async () => new Response(null, { status: 500 }));
     stubFetch(fetch);

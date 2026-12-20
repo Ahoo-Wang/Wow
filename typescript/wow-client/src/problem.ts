@@ -264,7 +264,9 @@ export class WowProblemError extends Error {
  *   parse), a technical failure (a busy or closing node, a store or a broker
  *   that is down, a wait that timed out) or a failed result: a
  *   {@link WowProblemError}, with its result when the service sent one, and
- *   what a retry may do ({@link WowProblemError.retry}).
+ *   what a retry may do ({@link WowProblemError.retry}); save that, with
+ *   {@link CommandRequest.throwOnFailed}, a failed result no retry can help
+ *   (`retry: 'none'`) is a {@link CommandFailedError}.
  *
  * `stream` emits every result, whatever its status.
  */

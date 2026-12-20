@@ -121,7 +121,9 @@ function toRequestOptions(
 
 /**
  * Iterates all records matching `query` page by page, narrowing each yielded
- * record to `query.projection.include` ({@link Projected}).
+ * record to `query.projection.include` ({@link Projected}). The pages are
+ * offset pages read one after another: not a consistent read of a set that
+ * is being written (see the overload below, and `cursor()`).
  */
 export function iterateAll<
   R,
@@ -149,7 +151,8 @@ export function iterateAll<
  * missed or returned twice, and the result is not a consistent read of a set
  * that is being written. The tie-breaker makes the order deterministic, not
  * the set still. Read such a set with the query client's forward-only
- * `cursor()` (#9884).
+ * `cursor()`, which additions and removals do not shift; sorted by a key
+ * that does not change, it misses nothing (#9884).
  */
 export function iterateAll<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,
@@ -214,7 +217,9 @@ export async function* iterateAll<R, FIELDS extends string = string>(
 
 /**
  * Collects all records matching `query` across pages into an array, narrowing
- * each record to `query.projection.include` ({@link Projected}).
+ * each record to `query.projection.include` ({@link Projected}). The pages are
+ * offset pages read one after another: not a consistent read of a set that
+ * is being written (see the overload below, and `cursor()`).
  */
 export function readAllPages<
   R,
@@ -237,7 +242,8 @@ export function readAllPages<
  * missed or returned twice, and the result is not a consistent read of a set
  * that is being written. The tie-breaker makes the order deterministic, not
  * the set still. Read such a set with the query client's forward-only
- * `cursor()` (#9884).
+ * `cursor()`, which additions and removals do not shift; sorted by a key
+ * that does not change, it misses nothing (#9884).
  */
 export function readAllPages<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,
