@@ -31,7 +31,7 @@ export class SourceCommandClient {
   /**
    * Approve a source for the datasets
    * `ApproveSource`: `POST /analytics-catalog/source/{id}/approve-source`.
-   * Produces `SourceApproved`.
+   * Produces `SourceApproved`, `WowEnrichmentRefused`.
    */
   approveSource(id: string, body: ApproveSource = {}, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.source.ApproveSource', body, aggregateId: id });
