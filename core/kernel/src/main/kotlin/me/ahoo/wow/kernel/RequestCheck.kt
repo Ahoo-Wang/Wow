@@ -211,7 +211,7 @@ internal class RequestCheck(
             }
         }
         if (!reach.retries(existing, before, codec)) return notFound(command)
-        val replayed = if (moved && reach.governed) stateBefore(existing, suppress) else null
+        val replayed = if (moved && reach.governed) stateBefore(existing) else null
         return duplicate(existing, before, command, commandType, reach, codec, replayed)
     }
 
@@ -219,10 +219,11 @@ internal class RequestCheck(
      * The state [existing]'s aggregate had before it, replayed from the log, at most [maxReplay] streams. A later stamp
      * of the stream before rewrites the attributes it records, so they are no account of that state; the replay is.
      * Null, with a warning, when it cannot be replayed: further than [maxReplay], a history the log does not hold
-     * whole, an event it cannot read. The check of the stream itself then decides alone, as before this one was added:
-     * the retry is answered as it was, never left unknown for good. A store that is unavailable is thrown.
+     * whole, an event it cannot read or evolve, a read that does not end within the log's timeout. The check of the
+     * stream itself, which has just read the stream before it, then decides alone, as before this one was added: the
+     * retry is answered as it was, never left unknown or unavailable for good. Only a fatal error is thrown.
      */
-    private suspend fun stateBefore(existing: EventStreamRecord, suppress: Throwable?): CachedState? {
+    private suspend fun stateBefore(existing: EventStreamRecord): CachedState? {
         @Suppress("UNCHECKED_CAST") // The model of [existing]'s aggregate type, whatever its state class.
         val typed = model as AggregateModel<Any>
         val version = existing.version - 1
@@ -230,13 +231,11 @@ internal class RequestCheck(
             history.stateAt(typed, existing.ref, version, snapshot = null, maxReplay)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (unavailable: StorageUnavailableException) {
-            suppress?.let(unavailable::addSuppressed)
-            throw unavailable
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever stops the replay, the stream's own check still holds.
-            failure: Exception,
+            failure: Throwable,
         ) {
+            if (isFatal(failure)) throw failure
             logger.warn(failure) { "${existing.ref}@$version was not replayed; the retry is checked on its stream." }
             return null
         }

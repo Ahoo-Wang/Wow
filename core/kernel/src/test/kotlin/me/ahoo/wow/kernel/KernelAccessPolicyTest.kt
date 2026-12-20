@@ -277,7 +277,7 @@ class KernelAccessPolicyTest {
         )
         short.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).assert()
             .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
-        // A caller the stream's own check refuses is refused before any replay: told nothing, not that it is unknown.
+        // A caller the stream's own check refuses is told nothing, not that the request is unknown.
         short.execute(model, command(Relocate("b", "hr"), caller("dave", "legal"), requestId = "move")).rejected()
             .rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
     }
