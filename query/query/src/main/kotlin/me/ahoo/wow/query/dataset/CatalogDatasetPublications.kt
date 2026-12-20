@@ -264,14 +264,25 @@ object CatalogDatasetPublications {
         val datasets: List<Descriptor> = emptyList(),
     )
 
+    /** A publication this node refuses because it cannot read what protects the rows or the values ([toQueryDataset]). */
+    @InternalWowApi
+    class UnreadableProtectionException(cause: IllegalArgumentException) :
+        IllegalArgumentException(cause.message, cause)
+
     /**
      * Converts a storage-neutral catalog publication [descriptor] into a runtime [QueryDataset]. A publication whose
-     * protection this node cannot read is refused ([IllegalArgumentException]), never served with less of it: an access
-     * source without its alias, context or aggregate, or with a policy rule it cannot apply; a scope whose tenant
-     * column and `tenantless` disagree. A field of a sensitivity level this node does not know is read as
+     * protection this node cannot read is refused ([UnreadableProtectionException]), never served with less of it: an
+     * access source without its alias, context or aggregate, or with a policy rule it cannot apply; a scope whose tenant
+     * column and `tenantless` disagree, or that names a column the publication does not declare; a sensitive identity or
+     * event time; a mask it cannot apply. Any other publication it cannot read is an [IllegalArgumentException]. A field of a sensitivity level this node does not know is read as
      * [SensitivityLevel.CONFIDENTIAL], as every reader of `wow_catalog` reads it: masked and never compared.
      */
     fun toQueryDataset(descriptor: Descriptor): QueryDataset {
+        try {
+            requireProtectionRead(descriptor)
+        } catch (unreadable: IllegalArgumentException) {
+            throw UnreadableProtectionException(unreadable)
+        }
         val dataset = QueryDataset.of(descriptor.aggregateType) {
             applyScope(this, descriptor.scope)
             descriptor.identity?.takeIf(String::isNotBlank)?.let(::identity)
@@ -302,13 +313,45 @@ object CatalogDatasetPublications {
         return descriptor.unavailable?.takeIf(String::isNotBlank)?.let(dataset::withUnavailable) ?: dataset
     }
 
-    private fun applyScope(builder: QueryDatasetBuilder, scope: Scope) {
+    /**
+     * A dataset of [descriptor]'s name that answers every query with [reason] ([QueryDataset.unavailable]), and holds
+     * nothing else of the publication but its title and its storage.
+     */
+    fun toUnavailableDataset(descriptor: Descriptor, reason: String): QueryDataset =
+        QueryDataset.of(descriptor.aggregateType) {
+            tenantless()
+            descriptor.title?.let(::title)
+            storage(buildStorageNode(descriptor.storage))
+            lineage(QueryDatasetLineage.DECLARED)
+            field("unavailable") {}
+        }.withUnavailable(reason)
+
+    /** Reads all that protects [descriptor]'s rows and values, before the rest of it: what fails here is its protection. */
+    private fun requireProtectionRead(descriptor: Descriptor) {
+        val fields = descriptor.schema.fields
+        requireScope(descriptor.scope)
+        listOfNotNull(descriptor.scope.tenant, descriptor.scope.owner, descriptor.scope.space)
+            .firstOrNull { it.isNotBlank() && it !in fields }
+            ?.let { throw IllegalArgumentException("The publication's scope names the undeclared field [$it].") }
+        QueryDatasetScope.of(tenantless = true, accessSources = descriptor.accessSources.map(::toQueryAccessSource))
+        val sensitive = fields.filterValues { maskOf(it) != null }.keys
+        listOfNotNull(descriptor.identity, descriptor.eventTime).forEach { key ->
+            require(sensitive.none { it == key || key.startsWith("$it.") || it.startsWith("$key.") }) {
+                "The publication's identity or event time [$key] is sensitive, and is compared raw."
+            }
+        }
+    }
+
+    private fun requireScope(scope: Scope) {
         val tenant = scope.tenant?.takeIf(String::isNotBlank)
         require((tenant == null) == scope.tenantless) {
             "The publication's scope names a tenant column only when it is not tenantless: " +
                 "this one names ${if (tenant == null) "none and is not" else "one and is"} tenantless."
         }
-        tenant?.let(builder::tenant) ?: builder.tenantless()
+    }
+
+    private fun applyScope(builder: QueryDatasetBuilder, scope: Scope) {
+        scope.tenant?.takeIf(String::isNotBlank)?.let(builder::tenant) ?: builder.tenantless()
         scope.owner?.takeIf(String::isNotBlank)?.let(builder::owner)
         scope.space?.takeIf(String::isNotBlank)?.let(builder::space)
     }
@@ -326,12 +369,17 @@ object CatalogDatasetPublications {
             builder.field(fieldName) { declareField(this, declared) }
             declared.group?.takeIf(String::isNotBlank)?.let { builder.fieldGroup(fieldName, it) }
             declared.exactNumber?.let { builder.exactNumber(fieldName, it) }
-            val sensitive = declared.sensitive ?: return@forEach
-            val raw = sensitive.level?.takeIf(String::isNotBlank) ?: return@forEach
-            // A level added within 10.x protects no more than masking: read as the strongest this node enforces.
-            val level = parseSensitivityLevel(raw) ?: SensitivityLevel.CONFIDENTIAL
-            builder.sensitive(fieldName, level, QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix))
+            maskOf(declared)?.let { (level, mask) -> builder.sensitive(fieldName, level, mask) }
         }
+    }
+
+    /** How [declared] is protected; null when it is not. */
+    private fun maskOf(declared: Field): Pair<SensitivityLevel, QueryMask>? {
+        val sensitive = declared.sensitive ?: return null
+        val raw = sensitive.level?.takeIf(String::isNotBlank) ?: return null
+        // A level added within 10.x protects no more than masking: read as the strongest this node enforces.
+        val level = parseSensitivityLevel(raw) ?: SensitivityLevel.CONFIDENTIAL
+        return level to QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix)
     }
 
     private fun declareField(builder: QueryFieldDeclarationBuilder, declared: Field) {
