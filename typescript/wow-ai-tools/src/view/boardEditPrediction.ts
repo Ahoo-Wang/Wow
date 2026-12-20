@@ -28,6 +28,7 @@ import type {
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  DASHBOARD_FILTER_TYPES,
   filterTypeOf,
   filtersOf,
   isViewPanel,
@@ -78,6 +79,7 @@ const TAB_OPS: ReadonlySet<string> = new Set([
   'move',
   'remove',
 ]);
+const FILTER_TYPES: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
 const FILTER_OPS: ReadonlySet<string> = new Set([
   'add',
   'rename',
@@ -94,14 +96,32 @@ const FILTER_OPS: ReadonlySet<string> = new Set([
  * a filter op without a name. Such an edit moves no wire.
  */
 function rejectedByHandler(action: string, args: ToolJsonObject): boolean {
+  const filled = (value: unknown): boolean =>
+    typeof value === 'string' && value.trim() !== '';
+  if (action === 'remove_panel') {
+    return typeof args.panelId !== 'string' || args.panelId === '';
+  }
   if (action !== 'manage_tab' && action !== 'manage_filter') return false;
   const spec = action === 'manage_tab' ? args.tabSpec : args.filterSpec;
   if (!isRecordObject(spec) || typeof spec.op !== 'string') return true;
-  if (action === 'manage_tab') return !TAB_OPS.has(spec.op);
-  return (
-    !FILTER_OPS.has(spec.op) ||
-    (spec.op !== 'add' && (typeof spec.name !== 'string' || spec.name === ''))
-  );
+  if (action === 'manage_tab') {
+    return (
+      !TAB_OPS.has(spec.op) ||
+      (spec.op !== 'add' &&
+        (typeof spec.tabId !== 'string' || spec.tabId === ''))
+    );
+  }
+  const typed = (type: unknown): boolean =>
+    typeof type === 'string' && FILTER_TYPES.has(type);
+  if (!FILTER_OPS.has(spec.op)) return true;
+  if (spec.op === 'add') return spec.type !== undefined && !typed(spec.type);
+  if (typeof spec.name !== 'string' || spec.name === '') return true;
+  if (spec.op === 'retype') return !typed(spec.type);
+  if (spec.op === 'bind') {
+    return !filled(spec.panelId) || !filled(spec.panelField);
+  }
+  if (spec.op === 'unbind') return !filled(spec.panelId);
+  return false;
 }
 
 function editKey(action: string, args: ToolJsonObject): string {

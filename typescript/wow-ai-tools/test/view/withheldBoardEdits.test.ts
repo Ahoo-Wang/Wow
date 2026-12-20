@@ -328,6 +328,17 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     ['no filter spec', { action: 'manage_filter' }],
     ['no tab spec', { action: 'manage_tab' }],
     ['an unknown tab op', { action: 'manage_tab', tabSpec: { op: 'frob' } }],
+    ['a retype with no type', filter('retype')],
+    ['a retype to a type there is not', filter('retype', { type: 'colour' })],
+    ['an add of a type there is not', filter('add', { type: 'colour' })],
+    ['a bind with no panel', filter('bind', { panelField: 'warehouse' })],
+    ['a bind with no field', filter('bind', { panelId: 'p1' })],
+    ['an unbind with no panel', filter('unbind', { panelId: ' ' })],
+    ['a panel removed with no id', { action: 'remove_panel' }],
+    [
+      'a tab removed with no id',
+      { action: 'manage_tab', tabSpec: { op: 'remove' } },
+    ],
   ])('is told what is wrong with an edit of %s', async (_, args) => {
     const { call } = await openBoard(board([panel('p1', { contact: 'who' })]));
     expect(await call('dashboard_control', args)).toMatchObject({
