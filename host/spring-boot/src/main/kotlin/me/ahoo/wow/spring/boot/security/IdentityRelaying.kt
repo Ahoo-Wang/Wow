@@ -29,13 +29,18 @@ import org.springframework.core.type.AnnotatedTypeMetadata
  */
 internal object IdentityRelaying {
     private const val HEADER = "CoSec-Identity"
+
+    /** `gateway` and `forwarded-identity`, by their [letters]. */
     private const val GATEWAY = "gateway"
-    private const val FORWARDED_IDENTITY = "forwarded-identity"
+    private const val FORWARDED_IDENTITY = "forwardedidentity"
 
     /** Whether the host of [environment] takes its callers from the `CoSec-Identity` of their requests. */
     fun believesIdentity(environment: Environment): Boolean =
         environment.getProperty(COSEC_ENABLED, "true").equals("true", ignoreCase = true) &&
-            (environment.holds(COSEC_PIPELINE_MODE, GATEWAY) || environment.holds(COSEC_PIPELINE_CALLER, FORWARDED_IDENTITY))
+            (
+                letters(environment.getProperty(COSEC_PIPELINE_MODE)) == GATEWAY ||
+                    letters(environment.getProperty(COSEC_PIPELINE_CALLER)) == FORWARDED_IDENTITY
+                )
 
     /**
      * The headers a relaying route of the host of [environment] (the dataset BFF's) withholds: the identity header,
@@ -49,9 +54,7 @@ internal object IdentityRelaying {
         return if (named || believesIdentity(environment)) emptySet() else setOf(HEADER)
     }
 
-    /** Whether [key] is [value], an enum constant of CoSec's: its letters and digits alone, as Spring Boot binds one. */
-    private fun Environment.holds(key: String, value: String): Boolean = letters(getProperty(key)) == letters(value)
-
+    /** An enum constant of CoSec's as [value] spells it: its letters and digits alone, as Spring Boot binds one. */
     private fun letters(value: String?): String = value.orEmpty().filter(Char::isLetterOrDigit).lowercase()
 
     /** [believesIdentity], as a condition of a bean. */
