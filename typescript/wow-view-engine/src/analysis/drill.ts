@@ -95,8 +95,8 @@ export function drillConditions(
 
 /**
  * Why a group of this result, which can be named, cannot be followed to the
- * records behind it (D38): its counting unit is an element of an element,
- * and a condition over root documents reaches one level of an array only.
+ * records behind it: its counting unit is an element of an element, and a
+ * condition over root documents reaches one level of an array only.
  */
 export type DrillGap = 'nested-elements';
 

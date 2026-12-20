@@ -533,6 +533,7 @@ const LEDGER_SITES = [
   'react/useSaveCommands.ts: useOwnSaveCommands > abandon',
   'react/workbench/ownOutcomes.ts: useLettingGo > request',
   'react/writes.ts: letGo',
+  'spi.ts: (module)',
   'ui/workbench/HeldWrite.tsx: HeldWrite > drawn',
   'ui/workbench/HeldWrite.tsx: HeldWrite > retry',
 ];

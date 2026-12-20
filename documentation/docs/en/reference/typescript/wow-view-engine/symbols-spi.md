@@ -30,7 +30,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 100 — with its kind an
 | `DASHBOARD_GRID_COLUMNS` | const | Columns of the dashboard grid. | — |
 | `DateInstant` | interface | The instant a value of this kind names, and what kind of value said it. | — |
 | `DateTimeFilterValue` | type | — | — |
-| `DrillGap` | type | Why a group of this result, which can be named, cannot be followed to the records behind it (D38): its counting unit is an element of an element, and a condition over root documents reaches one level of an array only. | — |
+| `DrillGap` | type | Why a group of this result, which can be named, cannot be followed to the records behind it: its counting unit is an element of an element, and a condition over root documents reaches one level of an array only. | — |
 | `DrilledGroup` | interface | One dimension of a pressed row, and the conditions that select it. | — |
 | `KernelContext` | interface | Everything an execution needs besides the config itself. | — |
 | `LedgerFeed` | class | What the UI follows of one ledger's writes (#8104): who is told they changed, and a snapshot nothing changes. | — |
