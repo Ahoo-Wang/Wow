@@ -22,7 +22,7 @@ import me.ahoo.wow.api.annotation.Summary
  * Drafts the analyst's source of [database]'s [table] ((b)): the catalog reads the table's columns
  * from the warehouse (`system.columns`); the source's id is [me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext.sourceIdOf]
  * of the warehouse's connection, [database] and [table]. A table that the Wow Sink describes by a trusted `wow_catalog`
- * row is not an analyst's to draft.
+ * row is not an analyst's to draft, nor is one any `wow_catalog` row says an access policy decides the rows of.
  */
 @CreateAggregate
 @Summary("Draft an analyst's source from a warehouse table")
