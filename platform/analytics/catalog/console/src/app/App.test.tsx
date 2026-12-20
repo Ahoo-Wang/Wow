@@ -12,6 +12,7 @@
  */
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import { WowProblemError } from "@ahoo-wang/wow-client";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
@@ -173,8 +174,43 @@ describe("the console", () => {
     await waitFor(() =>
       expect(commands.markReviewed).toHaveBeenCalledWith(
         SOURCE_ROWS[0].aggregateId,
+        SOURCE_ROWS[0].version,
       ),
     );
+  });
+
+  it("approves from the sources' list the values the row shows pending, and says when it changed", async () => {
+    const { commands } = renderConsole(APPROVER, { path: "/sources" });
+    commands.approveSensitivityChange.mockRejectedValue(
+      new WowProblemError({
+        type: "about:blank",
+        title: "Precondition Failed",
+        status: 412,
+        code: "wow.aggregate.version-mismatch",
+      }),
+    );
+    const { aggregateId, version, state } = SOURCE_ROWS[1];
+    await userEvent.click(
+      await screen.findByRole("button", { name: `Actions for ${aggregateId}` }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Approve lower protection" }),
+    );
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Approve lower protection",
+      }),
+    );
+    await waitFor(() =>
+      expect(commands.approveSensitivityChange).toHaveBeenCalledWith(
+        aggregateId,
+        state.pending,
+        version,
+      ),
+    );
+    expect(
+      (await screen.findAllByText(/The record changed since it was read/))[0],
+    ).toBeVisible();
   });
 
   it("publishes a dataset through the engine's action", async () => {
@@ -191,6 +227,7 @@ describe("the console", () => {
     await waitFor(() =>
       expect(commands.publish).toHaveBeenCalledWith(
         DATASET_ROWS[0].aggregateId,
+        DATASET_ROWS[0].version,
       ),
     );
     // A publication may only await an approver: the outcome says so.
@@ -208,6 +245,34 @@ describe("the console", () => {
     });
     expect(await within(table).findByText("Customer contacts")).toBeVisible();
     expect(within(table).queryByText("Orders")).toBeNull();
+  });
+
+  it("approves from a list over the version the list read, whichever columns it shows", async () => {
+    const { commands } = renderConsole(APPROVER, {
+      path: `/datasets?view=${encodeURIComponent(`system:${DATASETS}:awaiting-approval`)}`,
+    });
+    const { aggregateId, version } = DATASET_ROWS[2];
+    const table = await screen.findByRole("table", {
+      name: "Awaiting approval",
+    });
+    await userEvent.click(
+      await within(table).findByRole("button", {
+        name: `Actions for ${aggregateId}`,
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Approve publication" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Approve publication" }),
+    );
+    await waitFor(() =>
+      expect(commands.approvePublication).toHaveBeenCalledWith(
+        aggregateId,
+        version,
+      ),
+    );
   });
 
   it("offers the sources awaiting an approver only where a source takes one", async () => {

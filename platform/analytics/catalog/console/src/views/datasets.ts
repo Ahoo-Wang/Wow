@@ -43,6 +43,7 @@ export const DATASET_WORDS = {
     title: "Datasets",
     recordNoun: "dataset",
     id: "Dataset",
+    recordVersion: "Record version",
     context: "Context",
     name: "Name",
     datasetTitle: "Title",
@@ -67,6 +68,7 @@ export const DATASET_WORDS = {
     title: "数据集",
     recordNoun: "数据集",
     id: "数据集",
+    recordVersion: "记录版本",
     context: "上下文",
     name: "名称",
     datasetTitle: "标题",
@@ -259,13 +261,25 @@ export const datasets: DataViewDefinition = {
       kind: "boolean",
       sortable: true,
     },
+    {
+      name: "version",
+      label: t.recordVersion,
+      kind: "number",
+      sortable: true,
+    },
   ],
   record: {
     rowKey: "aggregateId",
     paging: "paged",
     layouts: ["table", "card"],
-    // What the actions read to decide what a dataset takes.
-    rowFields: ["state.status", "state.current", "state.requestReasons"],
+    // What the actions read to decide what a dataset takes, and the version
+    // each of them is decided over.
+    rowFields: [
+      "version",
+      "state.status",
+      "state.current",
+      "state.requestReasons",
+    ],
   },
   analysis: {
     count: true,

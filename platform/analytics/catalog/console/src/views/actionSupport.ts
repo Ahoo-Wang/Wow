@@ -16,7 +16,23 @@ import type {
   Availability,
   RecordRow,
 } from "@ahoo-wang/wow-view-engine";
-import { problemText } from "./catalogCommands.ts";
+import { isVersionConflict, problemText } from "./catalogCommands.ts";
+import { textKeys, type Words } from "./words.ts";
+
+/** The words of a decision that was not carried out, per language. */
+export const DECISION_WORDS = {
+  en: {
+    moved:
+      "The record changed since it was read, so nothing was done. Look at it again and decide anew.",
+    unread: "The row holds no version to decide over.",
+  },
+  "zh-CN": {
+    moved: "此记录读取后已被修改，未执行任何操作。请重新查看后再决定。",
+    unread: "此行没有记录的版本，无法据以决定。",
+  },
+} satisfies Words;
+
+const t = textKeys("decisions", DECISION_WORDS.en);
 
 /**
  * The roles of the caller in force where the catalog's roles decide who
@@ -62,6 +78,27 @@ export function idOf(row: RecordRow): string {
 /** The record's state, as its row fields read it. */
 export function stateOf(row: RecordRow): Record<string, unknown> {
   return (row.data.state ?? {}) as Record<string, unknown>;
+}
+
+/**
+ * Sends `command` for `row` with the version the row showed, which the
+ * catalog refuses once the record moved on. A row that holds none is not
+ * sent: without it the command would act on whatever the record holds when
+ * it lands.
+ */
+export async function decided<T>(
+  row: RecordRow,
+  command: (id: string, seen: number) => Promise<T>,
+): Promise<T> {
+  const seen = row.data.version;
+  if (typeof seen !== "number") throw new Error(t.unread);
+  try {
+    return await command(idOf(row), seen);
+  } catch (error) {
+    throw new Error(isVersionConflict(error) ? t.moved : problemText(error), {
+      cause: error,
+    });
+  }
 }
 
 /** A typed text, or nothing when it was left blank. */

@@ -25,6 +25,7 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 | [契约类型的形状](2026-12-04-contract-shapes-design.md) | D504 的设计：受支持的形状表、裁判 `WrittenModel`、KSP 保守近似、`manifest.schema.json` 封闭方言与 PR 顺序 | 已实施 |
 | [数据集、统一权限与数据洞察](2026-12-15-dataset-insights-design.md) | D623 的设计：分析目录宽表定义与多应用分发、跨聚合服务统一数据权限（方案 D 与视图内联隐藏列）、数据洞察（`Wow Insights`）三层版图与视图引擎 L0～L3 全功能低成本集成、Storybook 终端场景验收基线、API 定级止血与分轨毕业标准 | 已采纳 |
 | [面向 LLM 工具调用的 Wow 全栈能力与视图引擎开放设计](2026-12-15-view-engine-ai-tools-design.md) | 面向嵌入式 AI 助手与无头 MCP/CLI 的全栈工具开放架构：`wow-client/dsl` 协议中立契约、`wow-client/tools` 与 `wow-view-engine/tools` 无环分层、4 域 15 工具全景、数据洞察（L1/L2）原生整合、四档 Profile 与 P2 写操作安全门禁（Anti-TOCTOU） | 实施中 |
+| [类型化消费者读发布事件的旧 revision](2026-12-20-published-event-upgrades-design.md) | D635 的设计：升级函数随事件类进入 api，消费者的编译器绑定、`PeerEvents` 执行；消费者先升级与从头读主题的逐步过程，门禁的拒绝与报告，三个 PR 的次序 | 已采纳 |
 
 阅读顺序：00 → 决策台账；接手推进先看 GitHub 的里程碑与仓库根的 `AGENTS.md`（Working Method）；实现某一部分时再读对应的 01～08。
 
