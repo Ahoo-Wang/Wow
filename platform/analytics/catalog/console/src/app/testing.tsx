@@ -92,7 +92,7 @@ export const SOURCE_ROWS = [
         { event: "OrderCreated", path: "address", level: "confidential" },
       ],
       claimed: [],
-      pending: ["OrderCreated/phone"],
+      pending: ["phone@OrderCreated#1"],
       refusals: [],
       governedBy: [
         "The wow_catalog row of moved_sink says the access policy of shop.order decides the rows.",
