@@ -93,9 +93,9 @@ object CatalogTrust {
      * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
      * one that says: a node without a query engine knows less, not otherwise.
      *
-     * With [since], when the row the catalog adopted was written, only a row written no earlier counts: the adopted one
-     * says the default rule, and was the later word. While that row still describes the table ([adopted]), one that does
-     * not say is no word against it.
+     * With [since], when the row the catalog adopted was written, only a writer that wrote no earlier counts: the adopted
+     * row says the default rule, and was the later word. While that row still describes the table ([adopted]), a row that
+     * does not say is no word against it; once it does not, such a row keeps what its writer said before in force.
      */
     fun governedBy(
         database: String,
@@ -109,10 +109,12 @@ object CatalogTrust {
             .groupBy { it.writer }.values.mapNotNull { written ->
                 val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
                 val says = current.filter { it.access.isNotEmpty() }
+                val heard = if (adopted) says else current
                 (if (adopted) says else says.ifEmpty { current })
                     .maxWithOrNull(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
+                    ?.takeIf { since == null || heard.maxOf(CatalogRow::writtenAt) >= since }
             }
-            .filter { it.access != DEFAULT_ACCESS && (since == null || it.writtenAt >= since) }
+            .filter { it.access != DEFAULT_ACCESS }
             .map { row ->
                 val says = if (row.access.isEmpty()) "does not say whether" else "says"
                 val renamed = if (row.table == table) "" else ", which is $database.$table now"

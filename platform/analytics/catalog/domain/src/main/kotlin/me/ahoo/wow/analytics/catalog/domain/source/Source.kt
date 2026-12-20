@@ -68,8 +68,8 @@ import me.ahoo.wow.api.decide.reject
  *   an access policy decides its rows ([CatalogTrust.governedBy]): it is not drafted, and an analyst's source of a table
  *   that gets such a row, for itself or for a table with the same rows, is read by no dataset until a trusted row
  *   describes the table, or none says so. No dataset reads a Wow source either whose own row says the default rule reads
- *   its rows, while a row written no earlier says a policy decides them. Refusals, adoptions and losses are events: the
- *   audit.
+ *   its rows, while a row written no earlier says a policy decides them; once no trusted row describes it, one that does
+ *   not say counts too. Refusals, adoptions and losses are events: the audit.
  *
  * Every source is in the platform's tenant ([AnalyticsCatalogContext.TENANT_ID], the type's fixed tenant), a
  * resource of that tenant ([Ownership.TENANT]); who may send what is the service's authorizer's to say.
@@ -233,7 +233,8 @@ class Source(private val state: SourceState) {
     private suspend fun governedNow(catalog: WarehouseCatalog): List<String> {
         val uuid = catalog.table(state.database, state.table)?.uuid ?: state.tableUuid
         val rows = catalog.catalogRows(state.database, state.table)
-        return claims(catalog, state.database, state.table, uuid, rows, state.enrichment?.writtenAt).governedBy
+        val adopted = state.kind == SourceKind.WOW && !state.enrichmentLost
+        return claims(catalog, state.database, state.table, uuid, rows, state.enrichment?.writtenAt, adopted).governedBy
     }
 
     /**

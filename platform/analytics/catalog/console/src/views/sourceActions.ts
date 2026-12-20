@@ -40,7 +40,7 @@ export const SOURCE_ACTION_WORDS = {
     approveConfirm: "Approve {count} sources for the datasets?",
     "approveConfirm-one": "Approve {count} source for the datasets?",
     approveBody:
-      "Where the catalog takes an approver for new sources, datasets read only approved ones.",
+      "Where the catalog takes an approver for new sources, datasets read only approved ones. It also ends what a wow_catalog row said of a policy once no row says so.",
     approveLower: "Approve lower protection",
     approveLowerConfirm: "Approve the lower protection of {count} sources?",
     "approveLowerConfirm-one":
@@ -68,7 +68,7 @@ export const SOURCE_ACTION_WORDS = {
     approve: "审批供数据集使用",
     approveConfirm: "审批 {count} 个数据源供数据集使用？",
     "approveConfirm-one": "审批 {count} 个数据源供数据集使用？",
-    approveBody: "目录要求审批新数据源时，数据集只读取已审批的数据源。",
+    approveBody: "目录要求审批新数据源时，数据集只读取已审批的数据源。若已没有 wow_catalog 行说明由策略决定，审批还会解除此前的这一记录。",
     approveLower: "审批降低的保护",
     approveLowerConfirm: "审批 {count} 个数据源降低的保护？",
     "approveLowerConfirm-one": "审批 {count} 个数据源降低的保护？",

@@ -21,8 +21,8 @@ plane's: they need no catalog role, only the node's query policies (each caller 
 space's rows), and run under the dataset bulkhead (`wow.query.dataset.max-concurrent`, 8). No dataset reads a Wow table
 whose aggregate has an access policy, or whose `wow_catalog` row does not say it has none: only the service that owns
 the aggregate can evaluate its policy, so such a definition is refused and a published one stops serving. So does one
-whose adopted row says it has none, while a row written no earlier says a policy decides the rows, whoever wrote it. A
-column whose source
+whose adopted row says it has none, while a row written no earlier says a policy decides the rows, whoever wrote it, or,
+once no trusted row describes the table, does not say. A column whose source
 declares it a reference (or a Wow table's `aggregate_id`) is declared `REFERENCE` to that aggregate, so a row's action
 goes to the service that owns it. A retired dataset's views are
 dropped 7 days later. A change of a source recompiles the datasets that read it (`DatasetRecompilation`): what compiles

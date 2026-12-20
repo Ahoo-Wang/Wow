@@ -382,7 +382,20 @@ class SourceGovernedRowSpec {
     }
 
     @Test
-    fun `an analyst's source refused for a later row should stay held when it becomes a Wow source`() = spec(
+    fun `a writer's later row that does not say should keep its policy in force once the adopted row is lost`() =
+        spec(STATE_ID) {
+            catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = EARLIER)
+            catalog.rows += stateRow(writer = "moved", access = "", writtenAt = LATER)
+            adoptedState()
+            whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+            catalog.rows.removeLast()
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectState { governedBy.single().assert().contains("row of moved says the access policy") }
+            }
+        }
+
+    @Test
+    fun `an analyst's source refused for a row should stay held when it becomes a Wow source`() = spec(
         ORDERS_ID
     ) {
         refusedOrders()
