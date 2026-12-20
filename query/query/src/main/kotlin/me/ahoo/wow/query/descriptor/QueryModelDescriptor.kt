@@ -15,6 +15,7 @@ package me.ahoo.wow.query.descriptor
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationMetric
@@ -72,6 +73,7 @@ data class QueryModelDescriptor(
  * [QueryModelDescriptor.metrics] so it stays distinct from `analysis.metrics`.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@Poko
 class SemanticMetricDescriptor @InternalWowApi constructor(
     val name: String,
     val metric: AggregationMetric,
@@ -84,17 +86,6 @@ class SemanticMetricDescriptor @InternalWowApi constructor(
         require(name.isNotBlank()) { "Semantic metric name must not be blank." }
         require(group == null || group.isNotBlank()) { "Semantic metric group must not be blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SemanticMetricDescriptor && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SemanticMetricDescriptor(name=$name, metric=$metric, title=$title, description=$description, " +
-            "semantic=$semantic, group=$group)"
-
-    private fun valueFields(): List<Any?> = listOf(name, metric, title, description, semantic, group)
 
     companion object {
         /** A [SemanticMetricDescriptor] of the given values. */

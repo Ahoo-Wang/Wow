@@ -14,6 +14,7 @@
 package me.ahoo.wow.kafka
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.config.shownAddress
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.consumer.ConsumerConfig
@@ -55,6 +56,7 @@ import kotlin.time.Duration.Companion.seconds
  * configuration, and an application configures `wow.kafka.*` instead.
  */
 @InternalWowApi
+@Poko
 class KafkaOptions(
     val bootstrapServers: String,
     val properties: Map<String, String> = emptyMap(),
@@ -112,16 +114,9 @@ class KafkaOptions(
         }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is KafkaOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "KafkaOptions(bootstrapServers=${shownAddress(bootstrapServers) ?: "(not shown)"}, " +
             "properties=${properties.keys}, pollTimeout=$pollTimeout, metadataMaxAge=$metadataMaxAge)"
-
-    private fun valueFields(): List<Any?> = listOf(bootstrapServers, properties, pollTimeout, metadataMaxAge)
 
     @InternalWowApi
     companion object {

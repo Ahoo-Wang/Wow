@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * An aggregate of a context. Its [commands] are those it decides, those [mounted][CommandManifest.mounted] under its
@@ -54,6 +55,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class AggregateManifest @InternalWowApi constructor(
     val name: String,
     val description: String? = null,
@@ -69,38 +71,12 @@ class AggregateManifest @InternalWowApi constructor(
     val access: List<AccessAttributeManifest> = emptyList(),
     val requires: List<String> = emptyList(),
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AggregateManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "AggregateManifest(name=$name, description=$description, state=$state, snapshot=$snapshot, " +
-            "commands=$commands, events=$events, queries=$queries, schedules=$schedules, " +
-            "ownership=$ownership, retired=$retired, idSource=$idSource, access=$access, requires=$requires)"
-
     /** The commands of the domain: those the aggregate decides or mounts, its system commands left out. */
     val domainCommands: List<CommandManifest> get() = commands.filterNot { it.system }
 
     /** The full names of the lifecycle commands the aggregate's model handles, among its system commands. */
     val lifecycle: List<String>
         get() = commands.filter { it.system && it.name.startsWith(SystemCommands.LIFECYCLE_PREFIX) }.map { it.name }
-
-    private fun valueFields(): List<Any?> = listOf(
-        name,
-        description,
-        state,
-        snapshot,
-        commands,
-        events,
-        queries,
-        schedules,
-        ownership,
-        retired,
-        idSource,
-        access,
-        requires,
-    )
 }
 
 /**
@@ -110,20 +86,12 @@ class AggregateManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class AccessAttributeManifest @InternalWowApi constructor(
     val name: String,
     val type: Type,
     val multiple: Boolean = false,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AccessAttributeManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "AccessAttributeManifest(name=$name, type=$type, multiple=$multiple)"
-
-    private fun valueFields(): List<Any?> = listOf(name, type, multiple)
-
     /**
      * The type of an access attribute's values.
      *
@@ -163,19 +131,11 @@ fun accessAttributeTypeOf(valueType: Class<*>): AccessAttributeManifest.Type = w
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class StateManifest @InternalWowApi constructor(
     val schema: String,
     val fingerprint: String? = null,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is StateManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "StateManifest(schema=$schema, fingerprint=$fingerprint)"
-
-    private fun valueFields(): List<Any?> = listOf(schema, fingerprint)
-}
+)
 
 /**
  * Whether the aggregate keeps snapshots ([enabled]), and the revision of its state's structure
@@ -185,19 +145,11 @@ class StateManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class SnapshotManifest @InternalWowApi constructor(val enabled: Boolean = true, val stateRevision: Int = 1) {
     init {
         require(stateRevision >= 1) { "A state revision starts at 1." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "SnapshotManifest(enabled=$enabled, stateRevision=$stateRevision)"
-
-    private fun valueFields(): List<Any?> = listOf(enabled, stateRevision)
 }
 
 /**
@@ -209,16 +161,8 @@ class SnapshotManifest @InternalWowApi constructor(val enabled: Boolean = true, 
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
-class QueryManifest @InternalWowApi constructor(val model: String, val routes: List<RouteManifest> = emptyList()) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "QueryManifest(model=$model, routes=$routes)"
-
-    private fun valueFields(): List<Any?> = listOf(model, routes)
-}
+@Poko
+class QueryManifest @InternalWowApi constructor(val model: String, val routes: List<RouteManifest> = emptyList())
 
 /**
  * A command the aggregate decides, or one [mounted] under its routes.
@@ -258,6 +202,7 @@ class QueryManifest @InternalWowApi constructor(val model: String, val routes: L
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class CommandManifest @InternalWowApi constructor(
     val name: String,
     val aliases: List<String> = emptyList(),
@@ -272,33 +217,7 @@ class CommandManifest @InternalWowApi constructor(
     val idProperty: String? = null,
     val internal: Boolean = false,
     val occurredAtProperty: String? = null,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "CommandManifest(name=$name, aliases=$aliases, schema=$schema, creation=$creation, produces=$produces, " +
-            "routes=$routes, mounted=$mounted, transformsTo=$transformsTo, description=$description, system=$system, " +
-            "idProperty=$idProperty, internal=$internal, occurredAtProperty=$occurredAtProperty)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        name,
-        aliases,
-        schema,
-        creation,
-        produces,
-        routes,
-        mounted,
-        transformsTo,
-        description,
-        system,
-        idProperty,
-        internal,
-        occurredAtProperty,
-    )
-}
+)
 
 /**
  * An HTTP route: its [method] and its [path], a template whose variables are written literally in braces
@@ -306,16 +225,8 @@ class CommandManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
-class RouteManifest @InternalWowApi constructor(val method: String, val path: String) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RouteManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "RouteManifest(method=$method, path=$path)"
-
-    private fun valueFields(): List<Any?> = listOf(method, path)
-}
+@Poko
+class RouteManifest @InternalWowApi constructor(val method: String, val path: String)
 
 /**
  * An event of the aggregate: its name in the log, its [revision] and former names, and its
@@ -323,6 +234,7 @@ class RouteManifest @InternalWowApi constructor(val method: String, val path: St
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class EventManifest @InternalWowApi constructor(
     val name: String,
     val aliases: List<String> = emptyList(),
@@ -330,11 +242,6 @@ class EventManifest @InternalWowApi constructor(
     val schema: String,
     val description: String? = null,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EventManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     /**
      * The full names a record of this event, of the aggregate [aggregate] of [context], carries on that aggregate's
      * stream, as a node names it in its log and answers it: its [name] and each former name ([aliases]),
@@ -345,9 +252,4 @@ class EventManifest @InternalWowApi constructor(
     @InternalWowApi
     fun namesIn(context: String, aggregate: String): List<String> =
         (listOf(name) + aliases).map { if ('.' in it) it else "$context.$aggregate.$it" }.distinct()
-
-    override fun toString(): String =
-        "EventManifest(name=$name, aliases=$aliases, revision=$revision, schema=$schema, description=$description)"
-
-    private fun valueFields(): List<Any?> = listOf(name, aliases, revision, schema, description)
 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.api.result
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The kind of function that produced a result.
@@ -56,6 +57,7 @@ enum class FunctionKind {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class FunctionInfo @InternalWowApi constructor(
     val kind: FunctionKind,
     val context: String,
@@ -77,15 +79,6 @@ class FunctionInfo @InternalWowApi constructor(
         name: String = this.name,
     ): FunctionInfo = FunctionInfo(kind, context, processor, name)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is FunctionInfo && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "FunctionInfo(kind=$kind, context=$context, processor=$processor, name=$name)"
-
-    private fun valueFields(): List<Any?> = listOf(kind, context, processor, name)
-
     companion object {
         /** A FunctionInfo of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -99,16 +92,8 @@ class FunctionInfo @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class Violation @InternalWowApi constructor(val path: String, val code: String, val message: String) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Violation && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "Violation(path=$path, code=$code, message=$message)"
-
-    private fun valueFields(): List<Any?> = listOf(path, code, message)
-
     companion object {
         /** A Violation of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -122,6 +107,7 @@ class Violation @InternalWowApi constructor(val path: String, val code: String, 
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ErrorInfo @InternalWowApi constructor(
     val code: String,
     val message: String,
@@ -131,16 +117,6 @@ class ErrorInfo @InternalWowApi constructor(
     init {
         require(code.isNotBlank()) { "An error needs a code." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ErrorInfo && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ErrorInfo(code=$code, message=$message, violations=$violations, extensions=$extensions)"
-
-    private fun valueFields(): List<Any?> = listOf(code, message, violations, extensions)
 
     companion object {
         /** The error [code] with [message], the field-level [violations] and the structured [extensions]. */
@@ -177,6 +153,7 @@ class ErrorInfo @InternalWowApi constructor(
  * Wow. A test answers a peer's command by name instead, the identity taken from the call: `answeringCommandClient`'s
  * call of `wow-test` or `fakePeer`'s `PeerAnswer` of `wow-test-spring-boot`, a success with its values among them.
  */
+@Poko
 class CommandResult @InternalWowApi constructor(
     val format: Int = FORMAT,
     val commandId: String,
@@ -267,22 +244,12 @@ class CommandResult @InternalWowApi constructor(
         pending,
     )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandResult && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The results by their keys alone: their values are the domain's data a decide function chose to answer.
     override fun toString(): String =
         "CommandResult(format=$format, commandId=$commandId, requestId=$requestId, " +
             "correlationId=$correlationId, ref=$ref, hop=$hop, function=$function, status=$status, " +
             "version=$version, duplicate=$duplicate, error=$error, results=${results.keys}, derived=$derived, " +
             "signalTime=$signalTime, transformedFrom=$transformedFrom, chainEnded=$chainEnded, pending=$pending)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        format, commandId, requestId, correlationId, ref, hop, function, status, version, duplicate, error, results,
-        derived, signalTime, transformedFrom, chainEnded, pending
-    )
 
     companion object {
         /** The format version of this structure. */
@@ -407,6 +374,7 @@ class TransformedFrom @InternalWowApi constructor(val command: String, val aggre
  * Internal to Wow: only Wow's own modules build, send and read a signal (the cluster channel's wire).
  */
 @InternalWowApi
+@Poko
 class WaitSignal(
     val format: Int = FORMAT,
     val waitId: String,
@@ -415,15 +383,6 @@ class WaitSignal(
     init {
         require(waitId.isNotBlank()) { "A wait signal names its wait." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is WaitSignal && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "WaitSignal(format=$format, waitId=$waitId, result=$result)"
-
-    private fun valueFields(): List<Any?> = listOf(format, waitId, result)
 
     @InternalWowApi
     companion object {

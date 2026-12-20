@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.DecideScope
@@ -43,6 +44,7 @@ import me.ahoo.wow.spi.log.Partitioner
  * A job of an [me.ahoo.wow.api.annotation.OnSchedule] handler: its [name], its default [rule] (the
  * annotation's, overridden by the host's `wow.schedules.<name>.*`) and its [scope].
  */
+@Poko
 class ScheduleJob @InternalWowApi constructor(
     val name: String,
     val rule: ScheduleRule.Cron,
@@ -52,15 +54,6 @@ class ScheduleJob @InternalWowApi constructor(
         require(ScheduleJobs.isJobName(name)) { "Job \"$name\" is named with letters, digits, '_' and '-' only." }
         ScheduleSlots.validate(rule)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ScheduleJob && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ScheduleJob(name=$name, rule=$rule, scope=$scope)"
-
-    private fun valueFields(): List<Any?> = listOf(name, rule, scope)
 
     /** This ScheduleJob with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

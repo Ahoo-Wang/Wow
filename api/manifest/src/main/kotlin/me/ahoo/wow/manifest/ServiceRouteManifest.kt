@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A service route of a context (`@ServiceRoute`): a route whose handler is the service's own code. Its
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class ServiceRouteManifest @InternalWowApi constructor(
     val name: String,
     val route: RouteManifest,
@@ -39,20 +41,7 @@ class ServiceRouteManifest @InternalWowApi constructor(
     val errors: List<String> = emptyList(),
     val description: String? = null,
     val deprecated: Boolean = false,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ServiceRouteManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ServiceRouteManifest(name=$name, route=$route, parameters=$parameters, request=$request, " +
-            "response=$response, responseOptional=$responseOptional, errors=$errors, description=$description, " +
-            "deprecated=$deprecated)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(name, route, parameters, request, response, responseOptional, errors, description, deprecated)
-}
+)
 
 /**
  * A parameter of a [ServiceRouteManifest]: a variable of its path or a query parameter ([location]), its [schema] an
@@ -61,6 +50,7 @@ class ServiceRouteManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class RouteParameterManifest @InternalWowApi constructor(
     val name: String,
     val location: Location,
@@ -77,14 +67,4 @@ class RouteParameterManifest @InternalWowApi constructor(
      * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
      */
     enum class Location { PATH, QUERY }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RouteParameterManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "RouteParameterManifest(name=$name, location=$location, schema=$schema, required=$required)"
-
-    private fun valueFields(): List<Any?> = listOf(name, location, schema, required)
 }

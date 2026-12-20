@@ -15,6 +15,7 @@ package me.ahoo.wow.query.index
 
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.aggregate
@@ -27,6 +28,7 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
  * log.
  */
 @WowSpi
+@Poko
 class QueryIndexDeclaration @InternalWowApi constructor(
     val name: String,
     val keys: List<String>,
@@ -111,18 +113,11 @@ class QueryIndexDeclaration @InternalWowApi constructor(
         }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryIndexDeclaration && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = if (descending.isEmpty()) {
         "QueryIndexDeclaration(name=$name, keys=$keys)"
     } else {
         "QueryIndexDeclaration(name=$name, keys=$keys, descending=$descending)"
     }
-
-    private fun valueFields(): List<Any?> = listOf(name, keys, descending)
 }
 
 /** Valid characters for an index declaration name: ASCII letters, digits, and underscores. */

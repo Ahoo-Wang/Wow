@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.wire.WireNames
 
@@ -31,6 +32,7 @@ private fun requireQuerySchemaIdentifier(key: String, value: String) {
  * A read model a query runs against: [SNAPSHOT], a [DATASET] ([QueryDataset][me.ahoo.wow.query.dataset.QueryDataset]), or a custom model. The `events` model of an
  * aggregate's log is not a record set a backend filters freely, so it is not one of these.
  */
+@Poko
 class QueryModel @InternalWowApi constructor(
     val value: String,
 ) {
@@ -57,13 +59,6 @@ class QueryModel @InternalWowApi constructor(
         @JvmStatic
         fun of(value: String): QueryModel = QueryModel(value)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryModel && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    private fun valueFields(): List<Any?> = listOf(value)
 }
 
 /**
@@ -89,6 +84,7 @@ enum class QueryCapability {
     AGGREGATE_TEMPORAL,
 }
 
+@Poko
 class QueryValueType @InternalWowApi constructor(
     val value: String,
 ) {
@@ -108,13 +104,6 @@ class QueryValueType @InternalWowApi constructor(
         @JvmStatic
         fun from(value: String): QueryValueType = QueryValueType(value)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryValueType && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    private fun valueFields(): List<Any?> = listOf(value)
 }
 
 /**

@@ -15,6 +15,7 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.schema.QueryMask
@@ -77,6 +78,7 @@ fun interface QueryDatasetSources {
  * declares access attributes, [declaresAccess]) and where each row's tenant is ([tenant]), which the engine holds the
  * dataset's scope to.
  */
+@Poko
 class QueryDatasetSource @InternalWowApi constructor(
     /** What the table holds, such as `the state of shop.order, in shop__order__state_flat`. */
     val description: String,
@@ -111,6 +113,7 @@ class QueryDatasetSource @InternalWowApi constructor(
      * A column holding the one value at [path] of its source (`state.phone`), which the source masks at [level] by
      * [mask] (a custom strategy is resolved by the engine's strategies, as for a snapshot read).
      */
+    @Poko
     class Masked @InternalWowApi constructor(
         val path: String,
         val level: SensitivityLevel,
@@ -121,15 +124,8 @@ class QueryDatasetSource @InternalWowApi constructor(
          */
         internal val writeOnly: Boolean = false,
     ) : Column {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Masked && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         override fun toString(): String =
             "Masked(path=$path, level=$level, mask=$mask" + (if (writeOnly) ", writeOnly=true)" else ")")
-
-        private fun valueFields(): List<Any?> = listOf(path, level, mask, writeOnly)
 
         companion object {
             /** A [Masked] of the given values. */
@@ -144,16 +140,11 @@ class QueryDatasetSource @InternalWowApi constructor(
      * A column holding a whole document ([paths] are the protected values in it, such as `state.phone`): a dataset
      * field masks a column whole, never one path in it, so a dataset cannot read such a column.
      */
+    @Poko
     class Opaque @InternalWowApi constructor(val paths: List<String>) : Column {
         init {
             require(paths.isNotEmpty()) { "An opaque column holds at least one protected path." }
         }
-
-        override fun equals(other: Any?): Boolean = this === other || other is Opaque && paths == other.paths
-
-        override fun hashCode(): Int = paths.hashCode()
-
-        override fun toString(): String = "Opaque(paths=$paths)"
 
         companion object {
             /** An [Opaque] of the given paths. */
@@ -161,17 +152,6 @@ class QueryDatasetSource @InternalWowApi constructor(
             fun of(paths: List<String>): Opaque = Opaque(paths)
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryDatasetSource && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "QueryDatasetSource(description=$description, columns=$columns, aggregate=$aggregate, id=$id, " +
-            "declaresAccess=$declaresAccess, tenant=$tenant)"
-
-    private fun valueFields(): List<Any?> = listOf(description, columns, aggregate, id, declaresAccess, tenant)
 
     companion object {
         /** A [QueryDatasetSource] of the given values. */

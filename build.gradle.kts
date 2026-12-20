@@ -726,7 +726,24 @@ configure(integrationTestProjects) {
 // Plain old Kotlin objects whose equals/hashCode/toString are generated at compile time without data-class copy or
 // componentN (decisions D216, D227, D228, D643). Uses Wow's own SOURCE-retention @Poko annotation in :annotations so
 // Poko adds no poko-annotations dependency to any published POM or module metadata.
-val pokoProjects = includedProjects(":query-api", ":query")
+val pokoProjects = includedProjects(
+    ":api",
+    ":manifest",
+    ":query-api",
+    ":spi",
+    ":kernel",
+    ":query",
+    ":query-tck",
+    ":postgres",
+    ":mongo",
+    ":kafka",
+    ":clickhouse",
+    ":openapi",
+    ":client",
+    ":cosec",
+    ":models",
+    ":test-query",
+)
 configure(pokoProjects) {
     apply<PokoGradlePlugin>()
     configure<PokoPluginExtension> {

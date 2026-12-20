@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.query.dataset.QueryDataset
 import java.time.Duration
 
@@ -62,6 +63,7 @@ internal data class PostgresDatasetStorage(
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
+@Poko
 class PostgresDatasetOptions @InternalWowApi constructor(
     /** The default PostgreSQL schema of a dataset whose `table` names none: `public` by default. */
     val schema: String = DEFAULT_SCHEMA,
@@ -81,17 +83,6 @@ class PostgresDatasetOptions @InternalWowApi constructor(
         require(maxOffsetWindow == null || maxOffsetWindow >= 1) { "maxOffsetWindow must be greater than 0." }
         require(fetchSize >= 1) { "fetchSize must be at least 1." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PostgresDatasetOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "PostgresDatasetOptions(schema=$schema, metadataTtl=$metadataTtl, " +
-            "maxOffsetWindow=$maxOffsetWindow, fetchSize=$fetchSize)"
-
-    private fun valueFields(): List<Any?> = listOf(schema, metadataTtl, maxOffsetWindow, fetchSize)
 
     companion object {
         /** The default PostgreSQL schema for unqualified dataset tables and views. */
