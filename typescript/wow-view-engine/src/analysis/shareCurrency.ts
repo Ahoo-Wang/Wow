@@ -112,6 +112,28 @@ export function shareRefusals(
 type WholeFamily =
   'pie' | 'treemap' | 'sunburst' | 'tree' | 'sankey' | 'waterfall';
 
+/**
+ * Whether the result is drawn as a whole made of its rows, the families
+ * `shareRefusals` judges: a slice a share of all of them, a parent the sum
+ * of its parts, a step on the running total, a stack the sum of its
+ * segments. Rows cut short leave such a whole short too, whatever the sort
+ * (#9894): the runtime's cut-short warning reads this, the one table.
+ */
+export function drawsWholeOfRows(
+  config: Pick<AnalysisViewConfig, 'chart' | 'layout'>,
+): boolean {
+  if (config.layout !== 'chart') return false;
+  const { chart } = config;
+  if (chart.type in WHOLE_CODES || chart.type === 'themeRiver') return true;
+  return (
+    (chart.type === 'bar' || chart.type === 'area' || chart.type === 'combo') &&
+    (chart.cartesian?.series.some(
+      series => series.stack !== undefined && stacks(chart.type, series),
+    ) ??
+      false)
+  );
+}
+
 const WHOLE_CODES: Record<WholeFamily, string> = {
   pie: 'chart.pie.not-additive',
   treemap: 'chart.treemap.not-additive',
