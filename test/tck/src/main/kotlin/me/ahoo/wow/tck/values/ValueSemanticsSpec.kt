@@ -92,7 +92,7 @@ internal object ValueSemantics {
     private val unsafe: Any = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe")
         .apply { isAccessible = true }.get(null)
     private val allocate = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
-    private const val MAX_DEPTH = 6
+    private const val MAX_DEPTH = 16
 
     /** Whether the exclusion [key] names [field] (`binary.Class#field`): exactly, or by `package.*#field`. */
     fun matches(key: String, field: String): Boolean {
