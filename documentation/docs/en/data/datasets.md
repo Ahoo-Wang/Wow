@@ -22,7 +22,7 @@ A service's own datasets inherit the same protection, from the service's own Man
 
 ## Define a dataset
 
-A definition names the sources under aliases, the joins that bring them in, the columns, the filters and the subject, the source whose tenant, owner and space each row takes. Orders with their customers' names:
+A definition names the sources under aliases, the joins that bring them in, the columns, the filters and the subject, the source whose tenant, owner and space each row takes. The subject is one of the definition's `sources`; a rollup is joined to it and is refused as the subject. Orders with their customers' names:
 
 <!-- sample: fragment -->
 
