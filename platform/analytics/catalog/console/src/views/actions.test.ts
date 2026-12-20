@@ -151,7 +151,7 @@ describe("the actions on a source", () => {
   });
 
   it("name the values whose lower protection is approved, the ones sent (#9966)", () => {
-    const harness = actionHarness(sourceActions(commandsStub()), [
+    const harness = actionHarness(sourceActions(commandsStub(), ALL), [
       ...SOURCES,
       row("wow-2", {
         kind: "WOW",
@@ -371,7 +371,7 @@ describe("the actions on a dataset", () => {
   });
 
   it("say what a requested publication takes an approver for, before it is decided (#9966)", () => {
-    const harness = actionHarness(datasetActions(commandsStub()), [
+    const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), [
       ...DATASETS,
       row("requested-2", {
         status: "DRAFT",
