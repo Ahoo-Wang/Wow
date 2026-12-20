@@ -125,7 +125,7 @@ private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
 internal fun enforceKAnonymity(
     query: AggregationQuery,
     minGroupCount: Int?,
-    mayBeEmpty: (QueryField<*>) -> Boolean = { true },
+    mayBeEmpty: (QueryField<*>) -> Boolean,
 ): KAnonymityPlan {
     if (minGroupCount == null || minGroupCount <= 1) return KAnonymityPlan(query)
     // With elements a metric's inputs are an element's: their counts would be of elements, as the group's is.

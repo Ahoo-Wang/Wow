@@ -238,7 +238,7 @@ class DatasetMinimumGroupTest {
             rows.map { it["n"].asInt() }.assert().containsExactly(2)
             rows.single().propertyNames().toList().assert().containsExactlyInAnyOrder("day", "n", "sum")
             // The declared count is the filter's: added are only the group's count and that of the sum's inputs.
-            val plan = enforceKAnonymity(query(EqualFilter(QueryField("amount"), 10)), 2)
+            val plan = enforceKAnonymity(query(EqualFilter(QueryField("amount"), 10)), 2) { true }
             plan.filteredCountAliases.assert().contains("n")
             plan.stripAliases.assert().hasSize(2)
         }
