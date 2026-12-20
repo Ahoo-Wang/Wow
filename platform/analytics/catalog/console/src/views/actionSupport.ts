@@ -101,6 +101,23 @@ export async function decided<T>(
   }
 }
 
+/**
+ * What the rows a question is asked over say, for its words: one row's own
+ * lines, or each row's under its id.
+ */
+export function saidBy(
+  rows: readonly RecordRow[] = [],
+  linesOf: (row: RecordRow) => readonly string[],
+  separator: string,
+): string {
+  return rows
+    .map((row) => {
+      const lines = linesOf(row).join(separator);
+      return rows.length > 1 ? `${idOf(row)}: ${lines}` : lines;
+    })
+    .join(rows.length > 1 ? "; " : "");
+}
+
 /** A typed text, or nothing when it was left blank. */
 export function textOf(input: ActionInput, name: string): string | undefined {
   const value = input[name];
