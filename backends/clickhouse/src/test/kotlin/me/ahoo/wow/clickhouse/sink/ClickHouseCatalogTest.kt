@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -31,9 +35,11 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 class ClickHouseCatalogTest {
@@ -449,79 +455,104 @@ class ClickHouseCatalogTest {
     @Test
     fun `a wow_catalog whose key lacks the writer is warned of once a node, with what to do about it`(): Unit = runTest {
         val key = "database, table, fingerprint"
-        fun engine(sortingKey: String) =
-            ClickHouseEngine("ReplacingMergeTree", "written_at", sortingKey, partitionKey = "", ttl = null)
-        ClickHouseCatalog.keyWarningOf("analytics", engine("$key, writer")).assert().isNull()
-        val quoted = engine("`database`, `table`, fingerprint, `writer`")
+        ClickHouseCatalog.keyWarningOf("analytics", engineOf("$key, writer")).assert().isNull()
+        val quoted = engineOf("`database`, `table`, fingerprint, `writer`")
         ClickHouseCatalog.keyWarningOf("analytics", quoted).assert().isNull()
-        ClickHouseCatalog.keyWarningOf("analytics", engine(key)).assert()
-            .contains("analytics.wow_catalog is ordered by ($key)").contains("drop the table and restart")
+        ClickHouseCatalog.keyWarningOf("analytics", engineOf(key).copy(engine = "View")).assert().isNull()
+        ClickHouseCatalog.keyWarningOf("analytics", engineOf(key)).assert()
+            .contains("analytics.wow_catalog is ordered by ($key)").contains("copy the table into a new one")
 
-        val guard = Guard(engine(key), constrained = true)
-        // A look that fails never fails the Sink, and is taken again.
-        guard.failure = IllegalStateException("system.tables is not readable")
+        val guard = Guard(ClickHouseCatalog.ddl("default"), key)
         val sinks = ClickHouseSinks(guard, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())
-        val member = CatalogFixtures.MEMBER
-        statements.create(sinks.schemaOf(member))
-        val sink = ClickHouseSink(sinks.schemaOf(member), guard, recheckEvery = 1.milliseconds, clock = ticking())
-        sink.prepare()
-        guard.failure = null
-        repeat(3) { sink.prepare() }
-        guard.looked.assert().isEqualTo(2)
-        statements.executed.filter { "CONSTRAINT IF NOT EXISTS" in it }.assert().isEmpty()
+        listOf(CatalogFixtures.MEMBER, CatalogFixtures.STORE).forEach { statements.create(sinks.schemaOf(it)) }
+        // A look that fails never fails the Sink, and is taken again by the next one.
+        guard.failure = IllegalStateException("system.tables is not readable")
+        val warnings = warningsOf {
+            sinks.sinkOf("crm", "member").prepare()
+            guard.failure = null
+            sinks.sinkOf("crm", "store").prepare()
+            ClickHouseSink(sinks.schemaOf(CatalogFixtures.MEMBER), guard).prepare()
+        }
+        // One of the node's two sinks says it, and the sink of another node.
+        warnings.count { "is ordered by ($key)" in it }.assert().isEqualTo(2)
+        guard.altered.assert().isEqualTo(0)
     }
 
     @Test
     fun `auto adds the constraint on a row's writer once a node, validate only says to`(): Unit = runTest {
         val statement = "ALTER TABLE `default`.`wow_catalog` ADD CONSTRAINT IF NOT EXISTS writer_is_the_account " +
             "CHECK writer = currentUser()"
-        val engine = ClickHouseEngine("ReplacingMergeTree", "written_at", "writer", partitionKey = "", ttl = null)
+        val engine = engineOf("writer")
         ClickHouseCatalog.addWriterConstraint("default", engine).assert().isEqualTo(statement)
         ClickHouseCatalog.addWriterConstraint("default", engine.copy(table = "`l`.`catalog`", cluster = "c")).assert()
             .startsWith("ALTER TABLE `l`.`catalog` ON CLUSTER c ADD CONSTRAINT IF NOT EXISTS writer_is_the_account ")
 
         val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
         statements.create(schema)
-        fun added() = statements.executed.count { it == statement }
-        fun sink(guard: Guard, ddl: Ddl) =
-            ClickHouseSink(schema, guard, ddl, recheckEvery = 1.milliseconds, clock = ticking())
-
-        sink(Guard(engine, constrained = false), Ddl.AUTO).apply { repeat(2) { prepare() } }
-        added().assert().isEqualTo(1)
-        // A table that has it, or that the account does not see, is left alone.
-        sink(Guard(engine, constrained = true), Ddl.AUTO).prepare()
-        sink(Guard(engine, constrained = null), Ddl.AUTO).prepare()
-        sink(Guard(engine, constrained = false), Ddl.VALIDATE).prepare()
-        added().assert().isEqualTo(1)
-        // An account that may not add it: the Sink goes on.
-        val refused = Guard(engine, constrained = false, failAlter = IllegalStateException("Not enough privileges"))
-        sink(refused, Ddl.AUTO).apply { repeat(2) { prepare() } }
-        refused.altered.assert().isEqualTo(1)
+        suspend fun prepared(guard: Guard, ddl: Ddl, times: Int = 1): Pair<Int, List<String>> {
+            val sink = ClickHouseSink(schema, guard, ddl, recheckEvery = 1.milliseconds, clock = ticking())
+            val warnings = warningsOf { repeat(times) { sink.prepare() } }
+            return guard.altered to warnings.filter { "Run: $statement" in it }
+        }
+        val full = ClickHouseCatalog.ddl("default")
+        val bare = full.replace(Regex(",\n +CONSTRAINT .*"), "")
+        prepared(Guard(bare), Ddl.AUTO, times = 2).assert().isEqualTo(1 to emptyList<String>())
+        prepared(Guard(full), Ddl.AUTO).assert().isEqualTo(0 to emptyList<String>())
+        // Not the Sink's: an operator's table of that name, or one whose writer is a plain column, is left alone.
+        prepared(Guard("CREATE TABLE default.wow_catalog (`id` String, `writer` String)"), Ddl.AUTO).assert()
+            .isEqualTo(0 to emptyList<String>())
+        prepared(Guard(bare.replace(" MATERIALIZED currentUser()", "")), Ddl.AUTO).assert()
+            .isEqualTo(0 to emptyList<String>())
+        prepared(Guard(bare), Ddl.VALIDATE, times = 2).let { (altered, said) ->
+            altered.assert().isEqualTo(0)
+            said.assert().hasSize(1)
+        }
+        // An account that may not add it goes on, told once; a store that is away for a moment is asked again.
+        prepared(Guard(bare, failAlter = IllegalStateException("Not enough privileges")), Ddl.AUTO, times = 2)
+            .let { (altered, said) ->
+                altered.assert().isEqualTo(1)
+                said.assert().hasSize(1)
+            }
+        prepared(Guard(bare, failAlter = StorageUnavailableException("away")), Ddl.AUTO, times = 2).assert()
+            .isEqualTo(2 to emptyList<String>())
     }
+
+    private fun engineOf(sortingKey: String) =
+        ClickHouseEngine("ReplacingMergeTree", "written_at", sortingKey, partitionKey = "", ttl = null)
 
     private fun ticking(): () -> Long {
         var now = 0L
         return { now.also { now += 10 } }
     }
 
-    /** A database whose `wow_catalog` keeps its rows as [engine] says, and has the constraint or not. */
+    private suspend fun warningsOf(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.clickhouse.sink") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
+
+    /** A database whose `wow_catalog` stands as [definition] says, ordered by [key]. */
     private inner class Guard(
-        private val engine: ClickHouseEngine,
-        private val constrained: Boolean?,
+        private val definition: String,
+        private val key: String = "database, `table`, fingerprint, writer",
         private val failAlter: Exception? = null,
     ) : ClickHouseStatements by statements {
-        var looked = 0
         var altered = 0
         var failure: Exception? = null
 
-        override suspend fun engine(database: String, name: String): ClickHouseEngine? {
-            if (name != ClickHouseCatalog.TABLE) return statements.engine(database, name)
-            looked++
-            failure?.let { throw it }
-            return engine
-        }
+        override suspend fun engine(database: String, name: String): ClickHouseEngine? =
+            if (name == ClickHouseCatalog.TABLE) engineOf(key) else statements.engine(database, name)
 
-        override suspend fun constrained(database: String, name: String, constraint: String): Boolean? = constrained
+        override suspend fun definition(database: String, name: String): String {
+            failure?.let { throw it }
+            return definition
+        }
 
         override suspend fun execute(sql: String) {
             if ("CONSTRAINT IF NOT EXISTS" in sql) {

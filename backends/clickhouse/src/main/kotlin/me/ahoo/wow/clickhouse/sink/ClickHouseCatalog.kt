@@ -54,7 +54,7 @@ data class CatalogAccessAttribute(val name: String, val type: String, val multip
  *   policies decides; empty when the Sink was told neither, which a reader takes as a policy's.
  * - [declaredPaths]: every sub-path the aggregate's state or event schema declares inside the table's JSON document
  *   columns (`state.customer.phone`, `state.wallets.{key}.label`, `body.sku`), sorted and deduplicated (#7829).
- * - [fingerprint]: a digest of all of the above, the key a row replaces an older one of the same content by.
+ * - [fingerprint]: a digest of all of the above: a row replaces its writer's older one of the same content.
  */
 @InternalWowApi
 data class CatalogEntry(
@@ -108,8 +108,10 @@ data class CatalogEntry(
  * table's columns.
  *
  * `writer` is `MATERIALIZED currentUser()`: the account that inserted the row, and which the catalog trusts or not
- * (`wow.analytics.catalog.trusted-writers`). [WRITER_CONSTRAINT] refuses a row that says another, whatever settings its
- * insert runs under; the Sink adds it to an existing table ([addWriterConstraint]). It is in the key, so no account's row takes the
+ * (`wow.analytics.catalog.trusted-writers`). [WRITER_CONSTRAINT] refuses an insert that states
+ * another; the Sink adds it to an existing table ([addWriterConstraint]). The table does not guarantee the writer: the
+ * INSERT privilege on it is the boundary, the Sinks' accounts' alone, and an account that holds it is as trusted as
+ * every writer the catalog trusts. The writer is in the key, so no account's row takes the
  * place of another's. ClickHouse does not add an existing column to a table's key: one created before keeps the key
  * without it and is written as before, and the Sink says once how to create it again ([keyWarningOf]).
  *
@@ -160,6 +162,8 @@ object ClickHouseCatalog {
     /** The constraint that a row's [WRITER] is the account that inserts it. */
     const val WRITER_CONSTRAINT: String = "writer_is_the_account"
 
+    private const val WRITER_COLUMN = "String MATERIALIZED currentUser()"
+
     private const val WRITER_CHECK = "CONSTRAINT $WRITER_CONSTRAINT CHECK $WRITER = currentUser()"
 
     /** Additive columns introduced within format 1 that [ddl] creates and upgrades add with `ADD COLUMN IF NOT EXISTS`. */
@@ -196,7 +200,7 @@ object ClickHouseCatalog {
         ClickHouseColumn("access", "LowCardinality(String)"),
     ) + ADDITIVE_COLUMNS + listOf(
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
-        ClickHouseColumn(WRITER, "String MATERIALIZED currentUser()"),
+        ClickHouseColumn(WRITER, WRITER_COLUMN),
     )
 
     /** The statement that creates [database]'s `wow_catalog` when it is missing. */
@@ -206,15 +210,25 @@ object ClickHouseCatalog {
             ",\n    $WRITER_CHECK\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, $WRITER)"
 
     /**
+     * Whether a table defined by [definition] is a Sink's `wow_catalog`, the one the Sink looks after: an operator's own
+     * table of that name, or one whose `writer` is a plain column, is left as it is.
+     */
+    fun isCatalog(definition: String): Boolean =
+        listOf("`format` UInt32", "`fingerprint` String", "`$WRITER` $WRITER_COLUMN").all { it in definition }
+
+    /** Whether a table defined by [definition] checks that a row's writer is the account that inserts it. */
+    fun checksWriter(definition: String): Boolean = WRITER_CHECK in definition
+
+    /**
      * What to do about [database]'s `wow_catalog` when [engine] orders it without its `writer`, as a Sink before
      * 10.0.0 created it; null when its key has it.
      */
     fun keyWarningOf(database: String, engine: ClickHouseEngine): String? {
+        if (engine.engine != "ReplacingMergeTree") return null
         if (engine.sortingKey.split(',').any { it.trim().removeSurrounding("`") == WRITER }) return null
         return "$database.$TABLE is ordered by (${engine.sortingKey}), where this Sink orders a new one by its $WRITER " +
             "too: until it is, a row another account inserts may replace a service's. ClickHouse does not change the " +
-            "key in place. Once every node of every service runs this version, drop the table and restart the " +
-            "services whose Sink writes to $database: each creates what is missing and appends its rows again."
+            "key in place: copy the table into a new one, as the ClickHouse page of the documentation shows."
     }
 
     /**

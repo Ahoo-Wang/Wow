@@ -69,10 +69,10 @@ internal interface ClickHouseStatements {
     suspend fun engine(database: String, name: String): ClickHouseEngine?
 
     /**
-     * Whether [database]'s table [name], or the local one a `Distributed` table names, has the constraint
-     * [constraint]; null when there is no such table the account sees.
+     * The statement [database]'s table [name] was created by and stands as now (`system.tables.create_table_query`), or
+     * the local one's of a `Distributed` table; null when there is no such table the account sees.
      */
-    suspend fun constrained(database: String, name: String, constraint: String): Boolean? = null
+    suspend fun definition(database: String, name: String): String? = null
 
     /** How [database]'s materialized view [name] is defined, as `system.tables` reads it; null when absent. */
     suspend fun view(database: String, name: String): ClickHouseMaterializedView?
@@ -205,8 +205,8 @@ internal class ClientStatements(
         localOf(database, name)?.let { it.row.engine().copy(table = it.table, cluster = it.cluster) }
     }
 
-    override suspend fun constrained(database: String, name: String, constraint: String): Boolean? =
-        dispatcher.clickhouse { localOf(database, name)?.row?.definition?.contains("CONSTRAINT $constraint ") }
+    override suspend fun definition(database: String, name: String): String? =
+        dispatcher.clickhouse { localOf(database, name)?.row?.definition }
 
     /** A table as it keeps its rows: the local [table] on [cluster] of a `Distributed` one, else the table itself. */
     private class LocalTable(val row: TableRow, val table: String? = null, val cluster: String? = null)

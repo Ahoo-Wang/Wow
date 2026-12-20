@@ -65,7 +65,8 @@ class ClickHouseCatalogClusterTest {
                 client.queryAll("SELECT DISTINCT writer FROM default.catalog_local").map { it.getString("writer") }
                     .assert().describedAs("$cluster, round $round").containsExactly(me)
                 execute(ClickHouseCatalog.addWriterConstraint("default", engine.copy(cluster = null)))
-                statements.constrained("default", ClickHouseCatalog.TABLE, constraint).assert().isTrue()
+                val definition = statements.definition("default", ClickHouseCatalog.TABLE).orEmpty()
+                ClickHouseCatalog.checksWriter(definition).assert().isTrue()
             }
             client.queryAll("SELECT count() AS n FROM default.catalog_local").single().getLong("n").assert()
                 .isEqualTo(2)
