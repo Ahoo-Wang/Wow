@@ -37,6 +37,7 @@ import {
   createViewToolRegistry,
 } from '../../src/tools/index.js';
 import { normalizeFilterInput } from '../../src/tools/normalizeFilter.js';
+import { filterShapeRefusal } from '../../src/tools/filterInputShape.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 async function setup(more: readonly Record<string, unknown>[] = []) {
@@ -393,6 +394,34 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     children: [{ op: 'nor', children: [CANCELLED], operands: [PAID_OP] }],
   };
 
+  it('refuses a drill whose scope the target would not admit with the drilled config', async () => {
+    const { navigate, run } = await drillSetup(
+      undefined,
+      PAID_SCOPE,
+      byWh.filter,
+      4,
+    );
+    const out = await run(DRILL as ToolJsonObject);
+    expect(out.code).toBe('forbidden');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('refuses an analysis filter it cannot read, and changes nothing', async () => {
+    const { query } = await drillSetup();
+    const out = await query({ filter: { op: 'xor', children: [CANCELLED] } });
+    expect(out.code).toBe('invalid_arguments');
+  });
+
+  it('refuses an element-match predicate given two ways', () => {
+    expect(
+      filterShapeRefusal({
+        op: 'element-match',
+        field: 'items',
+        predicate: TWO_WAYS,
+      }),
+    ).toContain('one way');
+  });
+
   it('refuses an ad-hoc filter given two ways at any depth', async () => {
     const { run } = await drillSetup();
     const out = await run({
@@ -459,6 +488,22 @@ describe('a filter carried onto another dataset only ever widens', () => {
     );
     expect(out.filter).toEqual(expected);
     expect(out.unmapped).toEqual(['b']);
+  });
+
+  it('carries a reference field onto the target field of the same aggregate', () => {
+    const reference = { contextName: 'sales', aggregateName: 'customer' };
+    const out = mapFilterAcross(
+      { op: 'and', children: [leaf('buyer')] },
+      [{ name: 'buyer', label: 'Buyer', kind: 'string', reference }],
+      [
+        { name: 'buyer', label: 'Buyer', kind: 'number' },
+        { name: 'customer', label: 'Customer', kind: 'string', reference },
+      ],
+    );
+    expect(out.filter).toEqual({
+      op: 'and',
+      children: [{ ...leaf('buyer'), field: 'customer' }],
+    });
   });
 
   it('drops a nor whose nested and would lose a part', () => {
@@ -535,6 +580,7 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
       { op: 'nor', field: 'status', operator: 'eq', value: 'CANCELLED' },
     ],
     ['a condition left undefined', { conditions: [undefined] }],
+    ['a condition JSON cannot spell', { conditions: [10n] }],
     [
       'a nested group given two ways',
       {
@@ -587,17 +633,19 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
     expect(runtime.getSnapshot().draft.filter).toEqual(before);
   });
 
-  it.each([[{ op: 'or' }], [{ op: 'AND' }], [{ op: 'nor', mode: 'merge' }]])(
-    'reads a group with no conditions %j as no condition',
-    async filter => {
-      const { runtime, run } = await setup();
-      const out = await run(filter as ToolJsonObject);
-      expect(out.ok).toBe(true);
-      expect(JSON.stringify(runtime.getSnapshot().draft.filter)).not.toContain(
-        'CANCELLED',
-      );
-    },
-  );
+  it.each([
+    [{ op: 'or' }],
+    [{ op: 'AND' }],
+    [{ op: 'nor', mode: 'merge' }],
+    [{ mode: 'merge' }],
+  ])('reads a group with no conditions %j as no condition', async filter => {
+    const { runtime, run } = await setup();
+    const out = await run(filter as ToolJsonObject);
+    expect(out.ok).toBe(true);
+    expect(JSON.stringify(runtime.getSnapshot().draft.filter)).not.toContain(
+      'CANCELLED',
+    );
+  });
 
   it('reads an in written with value as its list', () => {
     expect(
@@ -665,17 +713,22 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
 
 describe('a condition written with no value keeps its meaning', () => {
   it.each([
-    ['eq', 'o4'],
-    ['ne', 'o1,o2,o3'],
+    ['eq', 'conditions', 'o4'],
+    ['ne', 'conditions', 'o1,o2,o3'],
+    ['eq', 'a tree', 'o4'],
+    ['ne', 'a tree', 'o1,o2,o3'],
   ])(
-    'reads a condition %s null as a test for no value',
-    async (operator, ids) => {
+    'reads a condition %s null, written in %s, as a test for no value',
+    async (operator, written, ids) => {
       const { runtime, run } = await setup([
         { id: 'o4', status: null, amount: 4 },
       ]);
-      const out = await run({
-        conditions: [{ field: 'status', operator, value: null }],
-      });
+      const leaf = { field: 'status', operator, value: null };
+      const out = await run(
+        written === 'conditions'
+          ? { conditions: [leaf] }
+          : { op: 'and', children: [leaf] },
+      );
       expect(out.ok).toBe(true);
       await vi.waitFor(() => {
         const data = runtime.getSnapshot().result?.data;

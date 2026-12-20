@@ -93,10 +93,6 @@ export function filterShapeRefusal(input: unknown): string | undefined {
   const pending: unknown[] = [input];
   while (pending.length > 0) {
     const next = pending.pop();
-    if (Array.isArray(next)) {
-      pending.push(...(next as unknown[]));
-      continue;
-    }
     if (!isRecordObject(next)) continue;
     const given = NESTS.filter(key => next[key] !== undefined);
     if (given.length > 1)
