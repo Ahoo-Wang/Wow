@@ -67,8 +67,9 @@ import kotlin.time.Duration.Companion.seconds
  * so an entry that refuses expensive operators refuses it too. A sort is judged by the leading field the caller
  * wrote; the default order and the tie-breakers admission appends never count, and a storage that does not say
  * (`null`: Elasticsearch, the in-memory reference) is never refused. PostgreSQL and MongoDB say, from the indexes the
- * model declares and their own. It is checked once the schema is known, after the query is resolved. Off by default:
- * a storage grants a sort it can run correctly, indexed or not.
+ * model declares and their own. It is checked once the schema is known, after the query is resolved. An aggregation's
+ * sort names its groups' and metrics' aliases, no field of the record, so it is not judged by indexes: a metric's sort
+ * is an expensive operator of its own. Off by default: a storage grants a sort it can run correctly, indexed or not.
  */
 @WowSpi
 class QueryBudget @InternalWowApi constructor(

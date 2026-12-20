@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
@@ -180,6 +183,40 @@ class IndexedSortTest {
             strict.list(list(QueryField("state.currency")), http).toList().assert().isEmpty()
             // A query that sorts nothing is not judged at all.
             strict.count(CountQuery(AggregateIdFilter("o-1")), http).count.assert().isZero()
+        }
+    }
+
+    @Test
+    fun `an aggregation sorted by a group is not judged by the record's sort indexes`() {
+        runTest {
+            val strict = DefaultQueryGateway(
+                ManifestFixtures.ORDER,
+                InMemoryQueryStorage().binding(ManifestFixtures.ORDER).backend,
+                FixedQueryModelSchemaProvider(schema()),
+                entryPolicy = QueryEntryPolicy(
+                    http = QueryBudget("HTTP", allowExpensiveOperators = false, unindexedSortExpensive = true),
+                ),
+            )
+            val http = QueryCaller(entry = QueryEntry.HTTP)
+            // Grouped by the unindexed buyer and sorted by that group: its alias names no record field (#9810).
+            val byBuyer = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(BUYER, "buyer")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("buyer"), Sort.Direction.ASC)),
+                limit = 10,
+            )
+            strict.aggregate(byBuyer, http).toList().assert().isEmpty()
+            // A metric's sort is refused, by the budget's own rule for aggregations.
+            val byCount = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(BUYER, "buyer")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("count"), Sort.Direction.DESC)),
+                limit = 10,
+            )
+            val error = runCatching { strict.aggregate(byCount, http).toList() }
+                .exceptionOrNull() as QueryRequestException
+            error.code.assert().isEqualTo(QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
+            error.message.assert().contains("aggregation metric sorting")
         }
     }
 
