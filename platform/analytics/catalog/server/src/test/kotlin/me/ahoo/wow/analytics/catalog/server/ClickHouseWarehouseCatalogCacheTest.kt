@@ -516,7 +516,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             // First policy row on an unmigrated DB triggers one metadata refresh, sees still legacy, and avoids re-reading.
             catalog.catalogRows("db", "t2").single().accessAttributes.assert().isEmpty()
             queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(2)
-            queries.count { (sql, _) -> "FROM `db`.wow_catalog AS c FINAL" in sql && "table_uuid" in sql }.assert().isEqualTo(
+            queries.count { (sql, _) -> "FROM `db`.wow_catalog WHERE" in sql && "table_uuid" in sql }.assert().isEqualTo(
                 1
             )
             queries.clear()
