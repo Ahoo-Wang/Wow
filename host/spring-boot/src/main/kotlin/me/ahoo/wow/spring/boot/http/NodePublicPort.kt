@@ -412,7 +412,14 @@ internal class NodePublicPort {
         mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
-        return scheduleOpsRoutes(node.schedules, manifest, authorizer, callers, options, mappers.orderedStream().toList())
+        return scheduleOpsRoutes(
+            node.schedules,
+            manifest,
+            authorizer,
+            callers,
+            options,
+            mappers.orderedStream().toList()
+        )
     }
 
     /**

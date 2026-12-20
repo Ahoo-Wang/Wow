@@ -196,7 +196,8 @@ class ProblemMapperRoutesTest {
             val client = WebTestClient.bindToRouterFunction(operator).build()
             listOf("upstream", "problem").forEach { says ->
                 val known = node(*mappers.toTypedArray()).get("/$CONTEXT/cart/c-1/state", headers = mapOf(IDP to says))
-                val reads = client.get().uri(OpsPaths.SUBSCRIPTIONS).header("X-User", "alice").header(IDP, says).answer()
+                val reads = client.get().uri(OpsPaths.SUBSCRIPTIONS)
+                    .header("X-User", "alice").header(IDP, says).answer()
                 val acts = listOf(
                     "${OpsPaths.PARKED}/${OpsPaths.LIST}",
                     "${OpsPaths.PARKED}/${OpsPaths.RETRY}",

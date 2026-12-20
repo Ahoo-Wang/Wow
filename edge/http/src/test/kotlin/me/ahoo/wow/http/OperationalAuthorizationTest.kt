@@ -63,7 +63,9 @@ class OperationalAuthorizationTest {
     @Test
     fun `an authorizer of another concern does not open the operator's routes`() {
         fun list(authorizer: CommandAuthorizer) = WebTestClient
-            .bindToRouterFunction(parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), authorizer, headerCallers) { _, _ -> null })
+            .bindToRouterFunction(
+                parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+            )
             .build()
             .post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
             .header("X-User", OPERATOR)

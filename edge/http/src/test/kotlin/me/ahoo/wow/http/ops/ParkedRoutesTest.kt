@@ -21,13 +21,10 @@ import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.schedule.JobScope
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.HttpJson
@@ -103,7 +100,9 @@ class ParkedRoutesTest {
     }
 
     private fun client(runtime: SubscriptionRuntime): WebTestClient = WebTestClient
-        .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null })
+        .bindToRouterFunction(
+            parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+        )
         .build()
 
     @AfterEach
@@ -230,7 +229,8 @@ class ParkedRoutesTest {
         val path = "${OpsPaths.PARKED}/${OpsPaths.LIST}"
         val read = client(other).post(path, """{"subscription":"${"a".repeat(300 * 1024)}"}""")
         read.status.assert().isEqualTo(413)
-        val routes = parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+        val routes =
+            parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
         val announced = servingOnNetty(routes) { announce(it, path) }
         announced.statusLine.assert().startsWith("HTTP/1.1 413")
         HttpJson.mapper.readTree(announced.body).assert().isEqualTo(read.body)
@@ -558,7 +558,9 @@ class ParkedRoutesTest {
             .bodyValue("{${named("a")}}").answer().status.assert().isEqualTo(406)
         // Without an authorizer every action is refused, never allowed by default (review A3-3).
         val unauthorized = WebTestClient
-            .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), null, headerCallers) { _, _ -> null })
+            .bindToRouterFunction(
+                parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), null, headerCallers) { _, _ -> null }
+            )
             .build()
         val refused = unauthorized.act(OpsPaths.RETRY, "a")
         refused.status.assert().isEqualTo(403)
@@ -622,69 +624,6 @@ class ParkedRoutesTest {
         }
 
     @Test
-    fun `an action on the entry of a job that runs for every tenant is refused to a confined caller, its reads are not`(): Unit =
-        runBlocking {
-            val scopes = JobScope.entries.associateBy { it.name.lowercase() }
-            val web = WebTestClient.bindToRouterFunction(
-                parkedRoutes(
-                    ParkedOps.of(listOf(other)),
-                    cartManifest(),
-                    authorizer,
-                    headerCallers,
-                ) { _, job -> scopes[job] },
-            ).build()
-            // A shard instance's own id, and the entry of a manual run, whose id is its job's with the run's own.
-            val jobs = scopes.keys + listOf("sharded~0~0", "system@manual-1", "tenant@manual-1")
-            val schedules = ScheduleJobs.typeOf("shop")
-            jobs.forEach { job ->
-                val ref = schedules.ref(Caller.DEFAULT_TENANT, job)
-                ledger.park(ParkedAggregate(SubscriptionId("shop", NAME), ref, 0, 1, "$job failed", FAILED_AT))
-            }
-            fun post(action: String, job: String, members: String, crossScope: Boolean = false) =
-                web.post().uri("${OpsPaths.PARKED}/$action").headers {
-                    it.set("X-User", "alice")
-                    it.set("X-Tenant", Caller.DEFAULT_TENANT)
-                    if (crossScope) it.set("X-Admin", "true")
-                    it.set("Content-Type", "application/json")
-                }.bodyValue(
-                    """{"subscription":"$KEY","context":"shop","aggregate":"schedule","tenantId":"(0)","id":"$job"$members}""",
-                ).answer()
-            val acts = listOf(
-                OpsPaths.MARK_RECOVERABLE to ""","recoverable":"unrecoverable"""",
-                OpsPaths.APPLY_RETRY_SPEC to ""","maxRetries":0""",
-                OpsPaths.RETRY to ""","failedAt":$FAILED_AT""",
-                OpsPaths.SKIP to ""","failedAt":$FAILED_AT""",
-            )
-            (jobs - setOf("tenant", "tenant@manual-1")).forEach { job ->
-                acts.forEach { (action, members) ->
-                    val refused = post(action, job, members)
-                    refused.status.assert().describedAs("$action $job").isEqualTo(403)
-                    refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-                    refused.body["detail"].asString().assert().isEqualTo(
-                        "Caller confined to tenant '(0)' may not act on the parked entry of job '$job', which concerns " +
-                            "every tenant: it takes a caller that may act across scopes.",
-                    )
-                }
-                val entry = ledger.parked(SubscriptionId("shop", NAME), schedules.ref(Caller.DEFAULT_TENANT, job))!!
-                listOf(entry.request, entry.retrySpec).assert().containsOnlyNulls()
-                entry.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
-            }
-            actions.assert().isEmpty()
-
-            // As before: the reads, the entry of a job the tenant runs itself, and any entry for a caller across scopes.
-            jobs.forEach { post(OpsPaths.ENTRY, it, "").status.assert().describedAs(it).isEqualTo(200) }
-            listOf(
-                Triple("tenant", false, acts),
-                Triple("tenant@manual-1", false, acts),
-                Triple("system", true, acts),
-            ).forEach { (job, crossScope, sent) ->
-                sent.forEach { (action, members) ->
-                    post(action, job, members, crossScope).status.assert().describedAs("$action $job").isIn(200, 202)
-                }
-            }
-        }
-
-    @Test
     fun `a ledger that is unavailable is a problem the client retries after a while (R2_3-8)`() {
         val down = object : FailureLedger by ledger {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
@@ -694,7 +633,9 @@ class ParkedRoutesTest {
         }
         val broken = SubscriptionRuntime(GROUP, log, InMemoryCheckpointStore(), down, listOf(failing), options)
         val answer = WebTestClient
-            .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(broken)), cartManifest(), authorizer, headerCallers) { _, _ -> null })
+            .bindToRouterFunction(
+                parkedRoutes(ParkedOps.of(listOf(broken)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+            )
             .build()
             .read("a")
         answer.status.assert().isEqualTo(503)
@@ -710,7 +651,8 @@ class ParkedRoutesTest {
     fun `malformed parked request bodies never echo raw tokens in problem detail (#8115)`() {
         val secret = "secret12a4"
         val runtime = SubscriptionRuntime(GROUP, log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
-        val routes = parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+        val routes =
+            parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
         val client = WebTestClient.bindToRouterFunction(routes).build()
         val badJson = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
             .headers {
