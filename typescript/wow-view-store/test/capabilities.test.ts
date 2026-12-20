@@ -531,5 +531,9 @@ describe('toViewPermissions and WowViewStore.permissionsFrom', () => {
       delete: false,
       changeAudience: false,
     });
+    // The audiences it remembers answer a role resolver too (#9887).
+    expect(member.scopeOf(personal.id)).toBe('personal');
+    expect(member.scopeOf(shared.id)).toBe('shared');
+    expect(member.scopeOf('never-seen')).toBeUndefined();
   });
 });
