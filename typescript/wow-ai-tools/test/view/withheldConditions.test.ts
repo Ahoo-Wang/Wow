@@ -367,7 +367,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
       {
         definitionId: ordersDef.id,
         title: 'Mixed',
-        audience: 'personal',
+        scope: 'personal',
         config: {
           ...base,
           groups: [
@@ -386,7 +386,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
           },
         },
       },
-      {},
+      { requestId: 'req-mixed' },
     );
     const mixedRt = (await engine.open(savedMixed.id)) as AnalysisViewRuntime;
     const crossNavigate = vi.fn();
