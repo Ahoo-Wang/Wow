@@ -22,6 +22,7 @@ import { createFormInspectTool } from './inspectForm.js';
 import { createViewInspectTool } from './inspectView.js';
 import { createFieldLookupValuesTool } from './lookupValues.js';
 import { createViewManageTool } from './manageView.js';
+import { createViewExportTool } from './exportView.js';
 import { createFormPrefillTool } from './prefillForm.js';
 import { createViewQueryTool } from './queryView.js';
 import { createViewRunActionTool } from './runAction.js';
@@ -56,6 +57,10 @@ const RETURNS_DATA: ReadonlySet<string> = new Set([
  *   `view_query`, and read-only `dashboard_control`.
  * - `'analyst'`: `readonly` + `view_explore` + draft-enabled `dashboard_control`
  *   (+ `view_manage` when `viewManagePolicy.enabled === true`).
+ * - Every profile but `'readonly'` adds `view_export` when `onExportCsv` is
+ *   set: a confirming tool that hands a view's rows to it only after the
+ *   user approved what is exported. `view_explore`'s `export_csv` is a
+ *   preview and never calls `onExportCsv`.
  * - `'operator'` (default): `readonly` + `view_explore` + `form_inspect` +
  *   `form_prefill` (+ `view_manage` / `form_submit` / `view_run_action` when
  *   their respective policies explicitly set `enabled: true`).
@@ -114,6 +119,16 @@ export function createViewEngineTools(
         onExportCsv: options.onExportCsv,
       }),
     );
+    if (options.onExportCsv) {
+      tools.push(
+        createViewExportTool({
+          registry: options.registry,
+          onExportCsv: options.onExportCsv,
+          locale,
+          textWords: options.textWords,
+        }),
+      );
+    }
   }
 
   tools.push(

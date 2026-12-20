@@ -34,18 +34,19 @@ import type {
   RecordViewRuntime,
   ViewRuntime,
 } from '../runtime/index.js';
-import type {
-  ExportCsvColumn,
-  ExportCsvHandler,
-  ExportCsvPayload,
-  SurfaceRegistrationEntry,
-} from './types.js';
+import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from './budget.js';
 import {
   isSensitiveFieldDefinition,
   REDACTED_VALUE,
   redactObjectFields,
 } from './redact.js';
+import {
+  exportFilename,
+  filterLines,
+  titleOf,
+  type BuiltExport,
+} from './exportFile.js';
 import { collectDefinitionFields } from './resolveLabels.js';
 import {
   formatBoundedList,
@@ -190,11 +191,11 @@ export function buildAnalysisExportFieldMaps(
   return { redactionMap, displayMap };
 }
 
-const PREVIEW_ONLY_NO_HANDLER_NOTE =
-  'Preview only: no file download was triggered in the user browser because no onExportCsv handler is configured. Do not tell the user that a CSV file was downloaded or saved.';
+const PREVIEW_ONLY_NOTE =
+  'Preview only: view_explore never hands a file to the user. Do not tell the user that a CSV file was downloaded or saved.';
 
-const PREVIEW_ONLY_DECLINED_NOTE =
-  'Preview only: the host onExportCsv handler declined delivery (returned false), so no file download was triggered. Do not tell the user that a CSV file was downloaded or saved.';
+const PREVIEW_EXPORT_TOOL_NOTE =
+  ' To give the user the file, call view_export, which shows the user what it exports and asks first.';
 
 function shrinkExportPreview(
   current: ToolJsonObject,
@@ -250,103 +251,43 @@ function extractCsvPreview(
     .slice(0, previewLines + 1);
 }
 
-function resolveExportFilename(
-  exportArg: Record<string, unknown> | null,
-  definitionId: string,
-): string {
-  if (typeof exportArg?.filename === 'string') {
-    const trimmed = exportArg.filename.trim();
-    if (trimmed !== '') return trimmed;
-  }
-  return `${definitionId}.csv`;
-}
-
-async function deliverAndBuildExportResult(input: {
-  readonly kind: 'record' | 'analysis';
-  readonly scope?: 'all' | 'selected';
-  readonly maxExportRows?: number;
-  readonly filename: string;
-  readonly columns: readonly ExportCsvColumn[];
-  readonly rows: readonly Record<string, unknown>[];
-  readonly csv: string;
-  readonly truncated: boolean;
-  readonly previewLines: number;
-  readonly baseWarnings: readonly string[];
-  readonly onExportCsv?: ExportCsvHandler;
-}): Promise<ToolJsonObject> {
-  let downloaded = false;
-  let note: string | undefined;
-
-  if (input.onExportCsv) {
-    const payload: ExportCsvPayload = {
-      filename: input.filename,
-      columns: input.columns,
-      rows: input.rows,
-      csv: input.csv,
-      rowCount: input.rows.length,
-      truncated: input.truncated,
-    };
-    try {
-      const outcome = await input.onExportCsv(payload);
-      if (outcome === false) {
-        note = PREVIEW_ONLY_DECLINED_NOTE;
-      } else {
-        downloaded = true;
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return toolError(
-        'failed',
-        `CSV export delivery failed for "${input.filename}": ${message}. No file was downloaded.`,
-        {
-          downloaded: false,
-          filename: input.filename,
-          hint: 'The host onExportCsv handler threw an error and no file was downloaded. Tell the user the CSV export failed and do not claim a file was downloaded or saved.',
-        },
-      );
-    }
-  } else {
-    note = PREVIEW_ONLY_NO_HANDLER_NOTE;
-  }
-
-  const warnings = note ? [note, ...input.baseWarnings] : input.baseWarnings;
-
+/** What `view_explore`'s `export_csv` answers: a preview, never a file. */
+export function exportPreviewResult(
+  built: BuiltExport,
+  previewLines: number,
+  exportTool: boolean,
+): ToolJsonObject {
+  const note = PREVIEW_ONLY_NOTE + (exportTool ? PREVIEW_EXPORT_TOOL_NOTE : '');
   return toToolJsonObject({
     ok: true,
     action: 'export_csv',
-    kind: input.kind,
-    ...(input.scope !== undefined ? { scope: input.scope } : {}),
-    downloaded,
-    rowCount: input.rows.length,
-    ...(input.maxExportRows !== undefined
-      ? { maxExportRows: input.maxExportRows }
+    kind: built.kind,
+    ...(built.scope !== undefined ? { scope: built.scope } : {}),
+    downloaded: false,
+    rowCount: built.rows.length,
+    ...(built.maxExportRows !== undefined
+      ? { maxExportRows: built.maxExportRows }
       : {}),
-    truncated: input.truncated,
-    filename: input.filename,
-    preview: extractCsvPreview(input.csv, input.previewLines),
-    ...(note ? { note } : {}),
-    ...(warnings.length > 0 ? { warnings } : {}),
+    truncated: built.truncated,
+    filename: built.filename,
+    preview: extractCsvPreview(built.csv, previewLines),
+    note,
+    warnings: [note, ...built.warnings],
   });
 }
 
-/** Exports record or analysis rows to formula-neutralized CSV with optional host delivery, preview lines, and row limits. */
-export async function handleExportCsv(
+/**
+ * Builds a formula-neutralized, redacted CSV of a record or analysis
+ * surface (or a dashboard's data panel) within its row limits; an error
+ * object where there is nothing to export.
+ */
+export async function buildCsvExport(
   entry: SurfaceRegistrationEntry,
   panelId: string | undefined,
   exportArg: Record<string, unknown> | null,
   resolver: TextResolver,
   signal: AbortSignal,
-  onExportCsv?: ExportCsvHandler,
-): Promise<ToolJsonObject> {
-  const previewLines = Math.min(
-    20,
-    Math.max(
-      0,
-      typeof exportArg?.previewLines === 'number'
-        ? Math.floor(exportArg.previewLines)
-        : 5,
-    ),
-  );
+): Promise<BuiltExport | ToolJsonObject> {
   const rawScope = exportArg?.scope;
   if (rawScope !== undefined && rawScope !== 'all' && rawScope !== 'selected') {
     return toolError(
@@ -443,19 +384,22 @@ export async function handleExportCsv(
           ]
         : []),
     ];
-    return deliverAndBuildExportResult({
+    return {
       kind: 'record',
       scope,
       maxExportRows: recordRuntime.limits.maxExportRows,
-      filename: resolveExportFilename(exportArg, recordRuntime.definition.id),
+      title: titleOf(entry, recordRuntime, panelId, resolver),
+      ...filterLines(recordRuntime, resolver),
+      filename: exportFilename(
+        exportArg?.filename,
+        recordRuntime.definition.id,
+      ),
       columns,
       rows: redactedRows,
       csv,
       truncated,
-      previewLines,
-      baseWarnings,
-      onExportCsv,
-    });
+      warnings: baseWarnings,
+    };
   }
 
   const analysisRuntime = dataRuntime as AnalysisViewRuntime;
@@ -497,15 +441,55 @@ export async function handleExportCsv(
         'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
       ]
     : [];
-  return deliverAndBuildExportResult({
+  return {
     kind: 'analysis',
-    filename: resolveExportFilename(exportArg, analysisRuntime.definition.id),
+    title: titleOf(entry, analysisRuntime, panelId, resolver),
+    ...filterLines(analysisRuntime, resolver),
+    filename: exportFilename(
+      exportArg?.filename,
+      analysisRuntime.definition.id,
+    ),
     columns,
     rows: redactedRows,
     csv,
     truncated: view.truncated,
-    previewLines,
-    baseWarnings,
-    onExportCsv,
-  });
+    warnings: baseWarnings,
+  };
+}
+
+/** `view_explore`'s `export_csv`: the export's preview, never a file. */
+export async function handleExportCsv(
+  entry: SurfaceRegistrationEntry,
+  panelId: string | undefined,
+  exportArg: Record<string, unknown> | null,
+  resolver: TextResolver,
+  signal: AbortSignal,
+  exportTool: boolean,
+): Promise<ToolJsonObject> {
+  const previewLines = Math.min(
+    20,
+    Math.max(
+      0,
+      typeof exportArg?.previewLines === 'number'
+        ? Math.floor(exportArg.previewLines)
+        : 5,
+    ),
+  );
+  const built = await buildCsvExport(
+    entry,
+    panelId,
+    exportArg,
+    resolver,
+    signal,
+  );
+  return isBuiltExport(built)
+    ? exportPreviewResult(built, previewLines, exportTool)
+    : built;
+}
+
+/** Whether `value` is a built export rather than an error. */
+export function isBuiltExport(
+  value: BuiltExport | ToolJsonObject,
+): value is BuiltExport {
+  return typeof (value as BuiltExport).csv === 'string';
 }

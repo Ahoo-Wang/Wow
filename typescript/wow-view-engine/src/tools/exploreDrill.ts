@@ -56,6 +56,7 @@ function handleCrossDatasetDrill(
   },
   resolver: TextResolver,
   maxBytes: number,
+  beforeLeave: (what: string) => ToolJsonObject | undefined,
 ): ToolJsonObject {
   const dataDefIds = [...entry.binding.engine.definitions.values()]
     .filter(def => def.kind === 'data')
@@ -121,6 +122,8 @@ function handleCrossDatasetDrill(
     ...baseRecord,
     filter: { op: baseRecord.filter.op, children: mapped.conditions },
   };
+  const left = beforeLeave('Opening the drilled records');
+  if (left) return left;
   entry.binding.explore.navigate({
     kind: 'unsaved',
     definitionId: targetDef.id,
@@ -248,6 +251,7 @@ export async function handleAnalysisDrillAction(
   args: ToolJsonObject,
   resolver: TextResolver,
   maxBytes: number,
+  beforeLeave: (what: string) => ToolJsonObject | undefined,
 ): Promise<ToolJsonObject> {
   const row = isRecordObject(args.row) ? (args.row as RecordData) : null;
   const snap = analysisRuntime.getSnapshot();
@@ -283,6 +287,7 @@ export async function handleAnalysisDrillAction(
       drillContext,
       resolver,
       maxBytes,
+      beforeLeave,
     );
   }
 

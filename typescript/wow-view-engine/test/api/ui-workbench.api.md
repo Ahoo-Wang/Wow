@@ -4494,7 +4494,6 @@ interface FormOptionSearchResult {
 
 // @public
 interface FormPrefillOptions {
-    // (undocumented)
     readonly overwriteDirty?: boolean;
     // (undocumented)
     readonly signal?: AbortSignal;
@@ -4854,6 +4853,7 @@ export interface LeaveDialogProps {
 // @public
 interface LeaveGuard {
     asking: boolean;
+    blocking?: boolean;
     cancel(): void;
     confirm(): void;
     request(next: () => void): void;
@@ -6265,6 +6265,7 @@ interface SurfaceBindingBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
+    readonly unsavedWork?: () => boolean;
 }
 
 // @public

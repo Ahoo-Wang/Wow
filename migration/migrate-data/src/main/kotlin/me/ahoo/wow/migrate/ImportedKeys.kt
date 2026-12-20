@@ -66,6 +66,35 @@ internal data class ImportedKey(
     }
 }
 
+/**
+ * The last keys seen, at most [capacity], to tell a key recorded again from a new one without holding every recorded
+ * key (#9851): the record repeats a key only where a run walked a page again after it stopped, the last page or two it
+ * recorded, so a window of a few pages finds every repeat a run makes, and memory follows the page, not the estate.
+ */
+internal class RecentKeys(private val capacity: Int) {
+    // In access order: a key added again is the newest.
+    private val keys = object : LinkedHashMap<ImportedKey, Unit>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImportedKey, Unit>?): Boolean = size > capacity
+    }
+
+    /** How many keys the window holds: never more than its capacity. */
+    val size: Int get() = keys.size
+
+    /** Whether [key] is not in the window; it is the newest in it from now on, the oldest dropped past [capacity]. */
+    fun add(key: ImportedKey): Boolean = keys.put(key, Unit) == null
+
+    companion object {
+        private const val INITIAL_CAPACITY = 16
+        private const val LOAD_FACTOR = 0.75f
+
+        /** The pages a run may walk again after it stopped, and some to spare. */
+        private const val PAGES = 3
+
+        /** A window of [PAGES] pages of [pageSize] keys. */
+        fun ofPages(pageSize: Int): RecentKeys = RecentKeys(pageSize * PAGES)
+    }
+}
+
 /** The keys the reservation import confirmed in V10 ([ImportedKey]), kept beside the checkpoints. */
 internal interface ImportedKeys {
     /** Records [keys], before they are confirmed, so a key the import confirms is never unrecorded. */

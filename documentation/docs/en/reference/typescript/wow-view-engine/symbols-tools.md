@@ -23,7 +23,7 @@ Every name `@ahoo-wang/wow-view-engine/tools` exports — 64 — with its kind a
 | `DashboardInspectOutput` | interface | Dashboard surface output returned by `view_inspect`. | — |
 | `DashboardSurfaceBinding` | interface | Registration binding for a dashboard view surface. | — |
 | `ExportCsvColumn` | interface | Column descriptor included in an `ExportCsvPayload`. | — |
-| `ExportCsvHandler` | type | Host callback invoked by `view_explore(action: "export_csv")` to deliver a generated CSV file. | — |
+| `ExportCsvHandler` | type | Host callback `view_export` hands a generated CSV file to, once the user approved the prompt showing what it exports. | — |
 | `ExportCsvPayload` | interface | Redacted, formula-neutralized CSV export payload delivered to `CreateViewEngineToolsOptions.onExportCsv`. | — |
 | `FormFieldConstraints` | interface | Validation and display constraints declared for a form field. | — |
 | `FormFieldDescriptor` | interface | Structural descriptor of one field inside a registered form. | — |

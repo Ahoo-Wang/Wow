@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.spi.json.WowJson
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -142,7 +143,8 @@ internal data class CoverageCheckpoint(val checkedTo: Long)
  * Where the reservation import of one 9.x `PrepareKey` stands ([ReservationImporter]): [after] is the last key
  * imported or skipped, in key order, [completed] is set once every key is, and the counts are those of every run
  * since it started; [released] counts the imported keys released before the walk started, 9.x no longer confirming
- * them to their owner.
+ * them to their owner. [pageSize] is the largest page size a run of the walk took, null in a checkpoint an earlier
+ * version wrote: a resume with another finds the keys the interrupted page recorded by the larger of the two (#9851).
  */
 internal data class ReservationCheckpoint(
     val after: String? = null,
@@ -153,6 +155,9 @@ internal data class ReservationCheckpoint(
     val expired: Long = 0,
     val unresolved: Long = 0,
     val released: Long = 0,
+    // Left out while unknown, so a checkpoint an earlier version wrote keeps its shape until a walk starts or resumes.
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val pageSize: Int? = null,
 )
 
 /**

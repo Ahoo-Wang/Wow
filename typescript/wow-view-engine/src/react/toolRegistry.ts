@@ -102,7 +102,7 @@ export interface PendingActionFormOptions {
 /**
  * Auto-registers an active `RecordActionsController.pending` action dialog form
  * into the {@link ViewToolRegistry}. Bridges dynamic `optionsFor` (`PendingAction.fieldOptions`),
- * `setInput` prefill, sync `void` `controller.confirm()`, `controller.stop()` on abort,
+ * `fillInput` prefill (never over a field the reader edited), sync `void` `controller.confirm()`, `controller.stop()` on abort,
  * and `ActionInputError` (`pending.returned`) / `controller.outcome` results.
  */
 export function useRegisterPendingActionForm(
@@ -134,7 +134,6 @@ export function useRegisterPendingActionForm(
   const sessionId = `action-session-${sessionState.seq}`;
 
   const controllerRef = useRef(controller);
-  const dirtyRef = useRef<Set<string>>(new Set());
   const waiterRef = useRef<PendingSubmitWaiter | null>(null);
   const sessionIdRef = useRef(sessionId);
 
@@ -144,7 +143,6 @@ export function useRegisterPendingActionForm(
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
-    dirtyRef.current = new Set();
   }, [sessionId]);
 
   const running = controller?.running ?? null;
@@ -248,7 +246,6 @@ export function useRegisterPendingActionForm(
     if (!activeRegistry || !resolvedFormId || !hasOpenForm) return;
     const handle = createPendingActionHandle(resolvedFormId, {
       controllerRef,
-      dirtyRef,
       waiterRef,
       sessionIdRef,
     });

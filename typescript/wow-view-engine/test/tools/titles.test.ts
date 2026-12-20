@@ -63,6 +63,7 @@ function createAllViewEngineTools(
       allowedActions: ['approve', 'move_stage', 'cancel_order', 'global_sync'],
       allowDanger: true,
     },
+    onExportCsv: () => true,
     ...extra,
   });
 }
@@ -77,7 +78,8 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     field_lookup_values: 'Lookup Field Options & Values',
     view_inspect: 'Inspect Active View',
     view_query: 'Query & Configure Active View',
-    view_explore: 'Explore, Drill & Export Views',
+    view_explore: 'Explore & Drill Views',
+    view_export: 'Export View Data',
     dashboard_control: 'Control Dashboard',
     form_inspect: 'Inspect Active Form',
     form_prefill: 'Prefill Active Form Draft',
@@ -96,7 +98,7 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     );
   });
 
-  it('returns consistent zh-CN titles for all 11 view-engine tools when locale is zh-CN', () => {
+  it('returns consistent zh-CN titles for all 12 view-engine tools when locale is zh-CN', () => {
     const tools = createAllViewEngineTools({ locale: 'zh-CN' });
     expect(titleMap(tools)).toEqual(ZH_CN_VIEW_ENGINE_TOOL_TITLES);
     expect(titleMap(tools)).toEqual({
@@ -104,7 +106,8 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       field_lookup_values: '查询字段候选项',
       view_inspect: '查看当前视图',
       view_query: '查询并配置视图',
-      view_explore: '探索与导出视图',
+      view_explore: '探索视图',
+      view_export: '导出视图数据',
       dashboard_control: '控制仪表盘',
       form_inspect: '查看当前表单',
       form_prefill: '预填表单草稿',
@@ -583,6 +586,7 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       view_inspect: 'safe',
       view_query: 'safe',
       view_explore: 'safe',
+      view_export: 'destructive',
       dashboard_control: 'safe',
       form_inspect: 'safe',
       form_prefill: 'safe',

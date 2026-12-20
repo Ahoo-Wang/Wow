@@ -303,9 +303,7 @@ describe('view_query edge cases (record, analysis, dashboard panelId, presets)',
         )) as ToolJsonObject
       ).ok,
     ).toBe(true);
-    expect(switchOk).toHaveBeenCalledWith('system:orders:all', {
-      forceDiscardDirty: false,
-    });
+    expect(switchOk).toHaveBeenCalledWith('system:orders:all');
     expect(
       (
         (await query.execute(
@@ -1155,7 +1153,7 @@ describe('view_explore and dashboard_control edge cases', () => {
       ).ok,
     ).toBe(true);
 
-    // Undo, redo, revert
+    // Undo, redo; a revert over unsaved changes is refused
     expect(
       ((await control.execute({ action: 'undo' }, callCtx())) as ToolJsonObject)
         .ok,
@@ -1170,8 +1168,8 @@ describe('view_explore and dashboard_control edge cases', () => {
           { action: 'revert' },
           callCtx(),
         )) as ToolJsonObject
-      ).ok,
-    ).toBe(true);
+      ).code,
+    ).toBe('blocked_dirty');
 
     engine.dispose();
   });

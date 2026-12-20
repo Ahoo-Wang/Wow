@@ -25,13 +25,14 @@ export type ToolLocale = 'zh-CN' | 'en';
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
 
-/** Built-in Simplified Chinese titles for all 11 `@ahoo-wang/wow-view-engine/tools` tools. */
+/** Built-in Simplified Chinese titles for all 12 `@ahoo-wang/wow-view-engine/tools` tools. */
 export const ZH_CN_VIEW_ENGINE_TOOL_TITLES: Readonly<Record<string, string>> = {
   catalog_discover: '发现目录与结构',
   field_lookup_values: '查询字段候选项',
   view_inspect: '查看当前视图',
   view_query: '查询并配置视图',
-  view_explore: '探索与导出视图',
+  view_explore: '探索视图',
+  view_export: '导出视图数据',
   dashboard_control: '控制仪表盘',
   form_inspect: '查看当前表单',
   form_prefill: '预填表单草稿',
