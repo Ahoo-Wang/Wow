@@ -140,12 +140,24 @@ class Dataset(private val state: DatasetState) {
         }
         val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
         if (reasons.isNotEmpty()) {
-            if (state.requested == definition) return Decision.NoOp
-            return Decision.events(DatasetPublicationRequested(definition, reasons))
+            return requested(definition, reasons)
         }
         return Decision.events(published(artifact, definition, warehouse, scope))
     }
 
+    /** The publication of [definition] requested for [reasons]; nothing when it awaits an approver for them already. */
+    private fun requested(definition: DatasetDefinition, reasons: List<String>): Decision =
+        if (state.requested == definition && state.requestReasons == reasons) {
+            Decision.NoOp
+        } else {
+            Decision.events(DatasetPublicationRequested(definition, reasons))
+        }
+
+    /**
+     * Publishes the requested definition as it compiles against the sources now, for the reasons the request gave: one
+     * it did not give (a value it reads marked sensitive since, or at a higher level) is refused, as its approver was
+     * not shown it. Publishing again, or switching back again, requests it with the reasons it has by then.
+     */
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand(schedules = [DropDatasetViews::class])
     suspend fun onApprovePublication(
@@ -163,7 +175,17 @@ class Dataset(private val state: DatasetState) {
             is DatasetCompilation.Invalid ->
                 reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
 
-            is DatasetCompilation.Compiled -> published(compiled.artifact, requested, warehouse, scope)
+            is DatasetCompilation.Compiled -> {
+                val unseen = compiled.artifact.approvals - state.requestReasons.toSet()
+                if (unseen.isNotEmpty()) {
+                    reject(
+                        DatasetRejections.NOT_REQUESTED,
+                        "The publication of ${state.context}.${state.name} was requested without a reason it takes an " +
+                            "approver for now: ${unseen.joinToString(" ")} Publish it, or switch back to it, again to request it for that.",
+                    )
+                }
+                published(compiled.artifact, requested, warehouse, scope)
+            }
         }
     }
 
@@ -404,8 +426,7 @@ class Dataset(private val state: DatasetState) {
         }
         val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
         if (reasons.isNotEmpty()) {
-            if (state.requested == version.definition) return Decision.NoOp
-            return Decision.events(DatasetPublicationRequested(version.definition, reasons))
+            return requested(version.definition, reasons)
         }
         if (!same(version.artifact, artifact)) {
             return Decision.events(published(artifact, version.definition, warehouse, scope))

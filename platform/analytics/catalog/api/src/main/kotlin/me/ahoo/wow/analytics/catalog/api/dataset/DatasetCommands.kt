@@ -75,7 +75,10 @@ data object DropDatasetViews
 @Summary("Compile a published dataset again after a source changed")
 data object RecompileDataset
 
-/** Approves, as an approver, the publication of the dataset's definition that was requested: it is published. */
+/**
+ * Approves, as an approver, the publication of the dataset's definition that was requested: it is published, unless it
+ * takes an approver by now for a reason the request did not give; then it is refused, and requested again by publishing.
+ */
 @Summary("Approve the requested publication of a dataset")
 data object ApproveDatasetPublication
 
