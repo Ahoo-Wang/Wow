@@ -379,6 +379,6 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         ParkedAggregate(runner.parkedSubscription, timer.target, timer.partition, 1, "${timer.id}: $reason", now)
 
     private companion object {
-        val logger = KotlinLogging.logger {}
+        val logger = KotlinLogging.logger(TimerRunner::class.java.name)
     }
 }

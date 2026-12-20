@@ -206,7 +206,7 @@ internal class CommittedWaitFastPath(
     }
 
     private companion object {
-        val logger = KotlinLogging.logger {}
+        val logger = KotlinLogging.logger(WaitCoordinator::class.java.name)
         const val COMMITTED_WAIT_ID = "committed"
     }
 }

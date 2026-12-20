@@ -337,6 +337,6 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
     }
 
     private companion object {
-        val logger = KotlinLogging.logger {}
+        val logger = KotlinLogging.logger(SubscriptionWorker::class.java.name)
     }
 }
