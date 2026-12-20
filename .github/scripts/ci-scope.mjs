@@ -4,7 +4,15 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -13,8 +21,13 @@ import {
   workflowShards,
 } from './integration-shards.mjs';
 
-const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 import { PUBLISHED } from './publish-npm.mjs';
+
+// The tree whose modules, shards and packages a change is in: this file's own,
+// or, when the base commit's copy of it scopes a pull request, the pull
+// request's (HEAD_ROOT, below).
+const REPO_ROOT =
+  process.env.HEAD_ROOT || fileURLToPath(new URL('../../', import.meta.url));
 
 // ci.yml: the static checks (format, lint, types, versions).
 const TYPESCRIPT = 'typescript';
@@ -371,8 +384,8 @@ const RULES = [
     /^(?:api|bom|compiler|core|query|backends|edge|host|extensions|migration|platform|examples|gradle)\//,
     [],
   ],
-  // The repository's own Node scripts and their tests: the Quality job runs
-  // them with the CI scripts' (test:ci-scripts).
+  // The repository's own Node scripts: the static checks. Their tests run with
+  // the CI scripts' on every pull request, whatever its scope (ci-scripts).
   [/^scripts\/[^/]+\.mjs$/, [TYPESCRIPT]],
   // Other Gradle modules and prose.
   [/^(?:test|config|deploy|docs|skills|scripts|\.claude\/skills)\//, []],
@@ -767,12 +780,71 @@ export function jvmShards(paths, { fullShards = false } = {}) {
   };
 }
 
+/**
+ * Every output of the scope step for `paths`: the scopes, each `true` or
+ * `false`, then the packages and shards that narrow the matrices.
+ */
+export function outputs(paths, { fullShards = false } = {}) {
+  return {
+    ...scopes(paths),
+    unitPackages: unitPackages(paths),
+    ...jvmShards(paths, { fullShards }),
+  };
+}
+
+/**
+ * What either of two sets of outputs turns on: a scope one of them has on, and
+ * the packages and shards of both, in the order of `own`.
+ */
+export function union(own, other) {
+  const result = { ...own };
+  for (const [key, value] of Object.entries(other))
+    result[key] = Array.isArray(value)
+      ? [...new Set([...(own[key] ?? []), ...value])]
+      : own[key] === true || value === true;
+  return result;
+}
+
+/**
+ * The outputs of the copy of this script under `root`, the pull request's own.
+ * It runs as a process of its own, whose outputs go to a file of its own.
+ */
+function outputsOf(root) {
+  const directory = mkdtempSync(join(tmpdir(), 'ci-scope-head-'));
+  try {
+    const file = join(directory, 'outputs');
+    const { HEAD_ROOT: _, ...env } = process.env;
+    execFileSync(
+      process.execPath,
+      [join(root, '.github/scripts/ci-scope.mjs')],
+      { env: { ...env, GITHUB_OUTPUT: file }, stdio: 'inherit' },
+    );
+    return Object.fromEntries(
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => {
+          const at = line.indexOf('=');
+          return [line.slice(0, at), JSON.parse(line.slice(at + 1))];
+        }),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
 ) {
-  const { BASE_SHA, HEAD_SHA, GITHUB_OUTPUT, EVENT_NAME, FORCE_FULL_SHARDS } =
-    process.env;
+  const {
+    BASE_SHA,
+    HEAD_SHA,
+    GITHUB_OUTPUT,
+    EVENT_NAME,
+    FORCE_FULL_SHARDS,
+    HEAD_ROOT,
+  } = process.env;
   // No base (manual dispatch, a new branch's first push) runs everything.
   const paths =
     BASE_SHA && HEAD_SHA && !/^0+$/.test(BASE_SHA)
@@ -791,19 +863,16 @@ if (
           .split('\0')
           .filter(Boolean)
       : ['*'];
-  for (const [key, value] of Object.entries(scopes(paths)))
-    appendFileSync(GITHUB_OUTPUT, `${key}=${value}\n`);
-  appendFileSync(
-    GITHUB_OUTPUT,
-    `unitPackages=${JSON.stringify(unitPackages(paths))}\n`,
-  );
   const fullShards =
     FORCE_FULL_SHARDS === 'true' ||
     Boolean(EVENT_NAME && EVENT_NAME !== 'pull_request');
-  const { checkShards, integrationShards } = jvmShards(paths, { fullShards });
-  appendFileSync(GITHUB_OUTPUT, `checkShards=${JSON.stringify(checkShards)}\n`);
-  appendFileSync(
-    GITHUB_OUTPUT,
-    `integrationShards=${JSON.stringify(integrationShards)}\n`,
-  );
+  const own = outputs(paths, { fullShards });
+  // With HEAD_ROOT this is the base commit's copy, scoping a pull request: what
+  // the pull request's own rules turn on is added, and nothing they turn off is.
+  const result = HEAD_ROOT ? union(own, outputsOf(HEAD_ROOT)) : own;
+  for (const [key, value] of Object.entries(result))
+    appendFileSync(
+      GITHUB_OUTPUT,
+      `${key}=${Array.isArray(value) ? JSON.stringify(value) : value}\n`,
+    );
 }

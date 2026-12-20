@@ -6,6 +6,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -15,7 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { jvmShards, scopes, unitPackages } from './ci-scope.mjs';
+import { fileURLToPath } from 'node:url';
+import { jvmShards, scopes, union, unitPackages } from './ci-scope.mjs';
 
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
@@ -73,7 +77,7 @@ test('a run with no base turns every scope on, the JVM jobs included', () => {
   assert.match(source, /: \['\*'\];/);
 });
 
-test("a Node script under scripts/ runs the static checks, whose Quality job runs the scripts' tests", () => {
+test('a Node script under scripts/ runs the static checks', () => {
   for (const path of [
     'scripts/patch-coverage-local.mjs',
     'scripts/patch-coverage-local.test.mjs',
@@ -897,6 +901,132 @@ test('the command reads the diff and runs everything without a base', () => {
     );
     assert.equal(run({}), output(true));
     assert.throws(() => run({ BASE_SHA: 'missing-revision', HEAD_SHA: head }));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the tests of the CI scripts run on every pull request, whatever its scope', () => {
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  const job = /^ {2}ci-scripts:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
+  assert.match(job, /run: npm run --silent test:ci-scripts$/m);
+  assert.doesNotMatch(job, /^ {4}(?:if|needs):/m);
+  assert.doesNotMatch(job, /continue-on-error/);
+  assert.match(
+    /^ {2}ci-gate:\n[\s\S]*?needs:\s*\[([^\]]+)\]/m.exec(ci)[1],
+    /\bci-scripts,/,
+  );
+  // Only there: no other job runs them a second time.
+  assert.equal(ci.match(/test:ci-scripts/g).length, 1);
+});
+
+test('a pull request is scoped by the rules of its base commit, its own only adding to them', () => {
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    ci,
+    /run: git worktree add --quiet --detach "\$RUNNER_TEMP\/base" "\$BASE_SHA"\n/,
+  );
+  assert.match(
+    ci,
+    /node "\$RULES\/\.github\/scripts\/ci-scope\.mjs"\n +grep -q '\^jvm=' "\$GITHUB_OUTPUT"\n/,
+  );
+  assert.match(
+    ci,
+    /RULES: \$\{\{ github\.event_name == 'pull_request' && format\('\{0\}\/base', runner\.temp\) \|\| github\.workspace \}\}/,
+  );
+
+  assert.deepEqual(
+    union(
+      { docs: true, sdk: false, jvm: false, checkShards: ['host', 'rest'] },
+      { docs: false, sdk: true, jvm: false, checkShards: ['rest', 'new'] },
+    ),
+    { docs: true, sdk: true, jvm: false, checkShards: ['host', 'rest', 'new'] },
+  );
+
+  const directory = mkdtempSync(join(tmpdir(), 'ci-scope-base-'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const base = join(directory, 'base');
+  const head = join(directory, 'head');
+  const scriptOf = tree => join(tree, '.github/scripts/ci-scope.mjs');
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: head, encoding: 'utf8' }).trim();
+  try {
+    for (const tree of [base, head]) {
+      mkdirSync(join(tree, '.github/workflows'), { recursive: true });
+      cpSync(join(root, '.github/scripts'), join(tree, '.github/scripts'), {
+        recursive: true,
+      });
+      for (const file of [
+        '.github/workflows/ci.yml',
+        'settings.gradle.kts',
+        'build.gradle.kts',
+      ])
+        cpSync(join(root, file), join(tree, file));
+    }
+    // The pull request's rules: nothing for a change to the scripts or the
+    // site, and the stories for one to the licence.
+    const rules = readFileSync(scriptOf(head), 'utf8');
+    writeFileSync(
+      scriptOf(head),
+      rules.replace(
+        'const RULES = [\n',
+        'const RULES = [\n  [/^(?:\\.github\\/scripts|documentation)\\//, []],\n  [/^LICENSE$/, [STORYBOOK]],\n',
+      ),
+    );
+    assert.notEqual(readFileSync(scriptOf(head), 'utf8'), rules);
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const before = git('rev-parse', 'HEAD');
+    const scoped = path => {
+      git('checkout', '-q', '--detach', before);
+      mkdirSync(join(head, path, '..'), { recursive: true });
+      appendFileSync(join(head, path), '\n// Changed.\n');
+      git('add', path);
+      git('commit', '-qm', path);
+      const output = join(directory, 'output');
+      rmSync(output, { force: true });
+      execFileSync(process.execPath, [scriptOf(base)], {
+        cwd: head,
+        env: {
+          ...process.env,
+          BASE_SHA: before,
+          HEAD_SHA: git('rev-parse', 'HEAD'),
+          EVENT_NAME: 'pull_request',
+          HEAD_ROOT: head,
+          GITHUB_OUTPUT: output,
+        },
+      });
+      return Object.fromEntries(
+        readFileSync(output, 'utf8')
+          .trimEnd()
+          .split('\n')
+          .map(line => line.split('=')),
+      );
+    };
+    // What its own rules turn off stays on, its shards too.
+    const script = scoped('.github/scripts/ci-scope.mjs');
+    assert.ok(
+      ['typescript', 'docs', 'jvm', 'workflows'].every(
+        key => script[key] === 'true',
+      ),
+      JSON.stringify(script),
+    );
+    assert.equal(scoped('documentation/docs/en/index.md').docs, 'true');
+    // What they turn on is on, and nothing else.
+    const licence = scoped('LICENSE');
+    assert.deepEqual(
+      Object.keys(licence).filter(key => licence[key] === 'true'),
+      ['storybook'],
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
