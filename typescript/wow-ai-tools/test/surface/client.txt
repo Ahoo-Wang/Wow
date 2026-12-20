@@ -1,0 +1,35 @@
+# @ahoo-wang/wow-ai-tools/client — 32 names, from src/client.ts.
+# Written by test/publicSurface.test.ts; a change here is a change to
+# the public surface.
+type  CreateWowClientToolsOptions
+type  FormatWowToolErrorOptions
+type  ToolApprovalPolicy
+type  ToolApprovalRequest
+type  ToolApprovalRunResult
+type  WowAggregateOutput
+type  WowCatalogAccessSubject
+type  WowCatalogDegradedItem
+type  WowCatalogProviderOptions
+type  WowCommandExecuteOutput
+type  WowCommandExecutionContext
+type  WowCommandPolicy
+type  WowModelTarget
+type  WowQueryLimits
+type  WowQueryMode
+type  WowQueryOutput
+type  WowRoutePolicy
+type  WowServiceEndpoint
+type  WowServiceRouteOutput
+type  WowToolErrorOutput
+type  WowToolObservation
+type  WowToolObserver
+type  WowToolResultInspection
+type  WowVisualSuggestion
+value asksForApproval
+value createWowCatalogProvider
+value createWowClientTools
+value formatWowToolError
+value inspectWowToolResult
+value resolveToolRisk
+value runWowToolWithApproval
+value toToolJsonValue

@@ -250,6 +250,7 @@ export function drillGroups(
  * spans time: without a date dimension the two are two groups, not a
  * stretch, and a menu over them would ask a question nobody pressed.
  */
+/** Resolves the time span covered by a drilled analysis bucket. */
 export function drillSpan(
   config: AnalysisViewConfig,
   fields: readonly FieldDefinition[],
@@ -481,6 +482,7 @@ export function focusOn(
   };
 }
 
+/** Splits an analysis query by `field` for breakdown exploration. */
 export function splitBy(
   config: AnalysisViewConfig,
   conditions: readonly FilterNode[],
@@ -659,6 +661,7 @@ function matchTargetField(
   return byName ? { field: byName, by: 'name' } : null;
 }
 
+/** Builds a default analysis group specification for `field`. */
 export function groupFor(
   field: FieldDefinition,
   offered: {

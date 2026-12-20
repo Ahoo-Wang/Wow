@@ -196,7 +196,7 @@ const RULES = [
   // A library's own tests, goldens and build scripts can't change what another
   // package sees: they rerun that package, not everything built on it.
   [
-    /^typescript\/wow-(?:client|react|generator|view-store)\/(?:test|expected|scripts)\//,
+    /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/(?:test|expected|scripts)\//,
     [TYPESCRIPT, SDK],
   ],
   [/^typescript\/wow-view-engine\/test\//, [TYPESCRIPT, VIEW_ENGINE]],
@@ -218,10 +218,11 @@ const RULES = [
   ],
   [
     /^typescript\/wow-view-engine\//,
-    [TYPESCRIPT, VIEW_ENGINE, STORYBOOK, DOCS],
+    [TYPESCRIPT, SDK, VIEW_ENGINE, STORYBOOK, DOCS],
   ],
   // The site lists the package, and the stories render it.
   [/^typescript\/wow-view-store\//, [TYPESCRIPT, SDK, DOCS, STORYBOOK]],
+  [/^typescript\/wow-ai-tools\//, [TYPESCRIPT, SDK, DOCS]],
   // The example host themes: view-engine's own tests measure them beside
   // the built-in presets (`test/fixtures/themeTokens.ts`).
   [
@@ -395,19 +396,25 @@ const UNIT_PACKAGES = [
   'wow-react',
   'wow-generator',
   'wow-view-store',
+  'wow-ai-tools',
 ];
 const UNIT_RULES = [
   [
-    /^typescript\/(wow-(?:client|react|generator|view-store))\/(?:test|expected|scripts)\//,
+    /^typescript\/(wow-(?:client|react|generator|view-store|ai-tools))\/(?:test|expected|scripts)\//,
     match => [match[1]],
   ],
   [/^typescript\/wow-client\//, () => UNIT_PACKAGES],
+  // wow-ai-tools/view peers on wow-view-engine, so non-test changes rerun wow-ai-tools.
+  [/^typescript\/wow-view-engine\/(?!test\/)/, () => ['wow-ai-tools']],
   // wow-view-store's generated client is held to what the generator writes.
   [
     /^typescript\/wow-generator\/(?!test\/|expected\/|scripts\/)/,
     () => ['wow-generator', 'wow-view-store'],
   ],
-  [/^typescript\/(wow-(?:react|generator|view-store))\//, match => [match[1]]],
+  [
+    /^typescript\/(wow-(?:react|generator|view-store|ai-tools))\//,
+    match => [match[1]],
+  ],
   [
     /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt)$/,
     () => ['wow-client'],

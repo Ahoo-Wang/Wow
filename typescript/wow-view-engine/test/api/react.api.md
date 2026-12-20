@@ -538,14 +538,6 @@ interface AnalysisSpec {
 }
 
 // @public
-interface AnalysisSurfaceBinding extends SurfaceBindingBase {
-    // (undocumented)
-    readonly kind: 'analysis';
-    // (undocumented)
-    readonly runtime: AnalysisViewRuntime;
-}
-
-// @public
 interface AnalysisTableSpec {
     columns: AnalysisColumn[];
     totals?: boolean;
@@ -1297,16 +1289,6 @@ interface DashboardRuntimeState extends ViewRuntimeState<DashboardViewConfig> {
     readerRefresh: RefreshConfig | null;
     resolving: boolean;
     tab: string | null;
-}
-
-// @public
-interface DashboardSurfaceBinding extends SurfaceBindingBase {
-    readonly editable?: boolean;
-    // (undocumented)
-    readonly kind: 'dashboard';
-    readonly openPanelInWorkbench?: (panelId: string) => Promise<boolean> | boolean;
-    // (undocumented)
-    readonly runtime: DashboardRuntime;
 }
 
 // @public
@@ -2302,255 +2284,6 @@ export interface FollowUpGroup {
 export type FollowUpHost = Pick<WorkbenchController, 'state' | 'canDrill' | 'drill' | 'follow'>;
 
 // @public
-interface FormFieldConstraints {
-    // (undocumented)
-    readonly exclusiveMaximum?: number;
-    // (undocumented)
-    readonly exclusiveMinimum?: number;
-    // (undocumented)
-    readonly format?: string;
-    // (undocumented)
-    readonly max?: number;
-    // (undocumented)
-    readonly maxItems?: number;
-    // (undocumented)
-    readonly maxLength?: number;
-    // (undocumented)
-    readonly min?: number;
-    // (undocumented)
-    readonly minItems?: number;
-    // (undocumented)
-    readonly minLength?: number;
-    // (undocumented)
-    readonly pattern?: string;
-    // (undocumented)
-    readonly scale?: number;
-    // (undocumented)
-    readonly unit?: string;
-}
-
-// @public
-interface FormFieldDescriptor {
-    // (undocumented)
-    readonly constraints?: FormFieldConstraints;
-    // (undocumented)
-    readonly description?: string;
-    // (undocumented)
-    readonly disabled: boolean;
-    // (undocumented)
-    readonly label: string;
-    // (undocumented)
-    readonly options?: readonly FormFieldOption[];
-    // (undocumented)
-    readonly path: string;
-    // (undocumented)
-    readonly placeholder?: string;
-    // (undocumented)
-    readonly readOnly: boolean;
-    // (undocumented)
-    readonly required: boolean;
-    // (undocumented)
-    readonly searchable?: boolean;
-    // (undocumented)
-    readonly sensitive?: boolean;
-    readonly sensitivePaths?: readonly string[];
-    // (undocumented)
-    readonly type: FormFieldType;
-    // (undocumented)
-    readonly visible: boolean;
-    // (undocumented)
-    readonly widget?: string;
-}
-
-// @public
-interface FormFieldOption {
-    // (undocumented)
-    readonly description?: string;
-    // (undocumented)
-    readonly disabled?: boolean;
-    // (undocumented)
-    readonly group?: string;
-    // (undocumented)
-    readonly label: string;
-    // (undocumented)
-    readonly value: string | number | boolean;
-}
-
-// @public
-type FormFieldType = 'string' | 'text' | 'number' | 'integer' | 'boolean' | 'enum' | 'multi_enum' | 'reference' | 'multi_reference' | 'date' | 'datetime' | 'tags' | 'object' | 'array' | 'secret';
-
-// @public
-type FormMode = 'create' | 'edit' | 'action';
-
-// @public
-interface FormOptionCandidate {
-    // (undocumented)
-    readonly description?: string;
-    // (undocumented)
-    readonly disabled?: boolean;
-    // (undocumented)
-    readonly label: string;
-    // (undocumented)
-    readonly value: string | number;
-}
-
-// @public
-interface FormOptionSearchResult {
-    // (undocumented)
-    readonly items: readonly FormOptionCandidate[];
-    // (undocumented)
-    readonly nextCursor: string | null;
-}
-
-// @public
-interface FormPrefillOptions {
-    readonly overwriteDirty?: boolean;
-    // (undocumented)
-    readonly signal?: AbortSignal;
-    // (undocumented)
-    readonly validate?: boolean;
-}
-
-// @public
-interface FormPrefillPatch {
-    // (undocumented)
-    readonly labels?: Readonly<Record<string, string | readonly string[]>>;
-    // (undocumented)
-    readonly values: Readonly<Record<string, ToolJsonValue>>;
-}
-
-// @public
-interface FormPrefillResult {
-    // (undocumented)
-    readonly applied: readonly {
-        readonly path: string;
-        readonly value: ToolJsonValue;
-        readonly displayValue?: string;
-    }[];
-    // (undocumented)
-    readonly dirtyFields: readonly string[];
-    // (undocumented)
-    readonly fieldErrors: Readonly<Record<string, string>>;
-    // (undocumented)
-    readonly formErrors: readonly string[];
-    // (undocumented)
-    readonly rejected: readonly {
-        readonly path: string;
-        readonly reason: 'unknown_path' | 'read_only' | 'disabled' | 'hidden' | 'sensitive' | 'type_mismatch' | 'invalid_option';
-        readonly message: string;
-    }[];
-    // (undocumented)
-    readonly skipped: readonly {
-        readonly path: string;
-        readonly reason: 'user_dirty' | 'unchanged';
-    }[];
-    // (undocumented)
-    readonly valid: boolean;
-}
-
-// @public
-interface FormRegistrationEntry {
-    // (undocumented)
-    readonly activatedAt: number;
-    // (undocumented)
-    readonly formId: string;
-    // (undocumented)
-    readonly handle: FormToolHandle;
-    // (undocumented)
-    readonly registeredAt: number;
-}
-
-// @public
-type FormRiskLevel = 'safe' | 'confirm' | 'destructive';
-
-// @public
-interface FormSnapshot {
-    // (undocumented)
-    readonly aggregateId?: string;
-    // (undocumented)
-    readonly commandName?: string;
-    // (undocumented)
-    readonly dirty: boolean;
-    // (undocumented)
-    readonly dirtyFields: readonly string[];
-    // (undocumented)
-    readonly displayValues?: Readonly<Record<string, string>>;
-    // (undocumented)
-    readonly fieldErrors: Readonly<Record<string, string>>;
-    // (undocumented)
-    readonly fields: readonly FormFieldDescriptor[];
-    // (undocumented)
-    readonly fingerprint?: string;
-    // (undocumented)
-    readonly formErrors: readonly string[];
-    // (undocumented)
-    readonly formId: string;
-    // (undocumented)
-    readonly mode: FormMode;
-    // (undocumented)
-    readonly readOnly: boolean;
-    // (undocumented)
-    readonly requiresManualHandling?: boolean;
-    // (undocumented)
-    readonly risk: FormRiskLevel;
-    readonly sensitivePaths?: readonly string[];
-    readonly sessionId: string;
-    // (undocumented)
-    readonly submitBlockedReason: string | null;
-    // (undocumented)
-    readonly submitting: boolean;
-    readonly targetIds?: readonly string[];
-    // (undocumented)
-    readonly title: string;
-    // (undocumented)
-    readonly valid: boolean;
-    // (undocumented)
-    readonly values: Readonly<Record<string, unknown>>;
-}
-
-// @public
-type FormSubmitResult = {
-    readonly ok: true;
-    readonly commandId?: string;
-    readonly aggregateId?: string;
-    readonly message?: string;
-    readonly data?: ToolJsonValue;
-} | {
-    readonly ok: false;
-    readonly code: 'validation_failed' | 'conflict' | 'forbidden' | 'not_found' | 'rejected' | 'aborted' | 'failed';
-    readonly message: string;
-    readonly fieldErrors?: Readonly<Record<string, string>>;
-    readonly formErrors?: readonly string[];
-};
-
-// @public
-interface FormToolHandle {
-    // (undocumented)
-    readonly formId: string;
-    // (undocumented)
-    isOpen(): boolean;
-    // (undocumented)
-    prefill(patch: FormPrefillPatch, options?: FormPrefillOptions): Promise<FormPrefillResult> | FormPrefillResult;
-    // (undocumented)
-    searchOptions?(path: string, query: string, options?: {
-        readonly cursor?: string;
-        readonly limit?: number;
-        readonly signal?: AbortSignal;
-    }): Promise<FormOptionSearchResult>;
-    // (undocumented)
-    snapshot(): FormSnapshot;
-    // (undocumented)
-    submit?(options: {
-        readonly signal: AbortSignal;
-    }): Promise<FormSubmitResult>;
-    // (undocumented)
-    validate(): Promise<readonly {
-        readonly path: string | null;
-        readonly message: string;
-    }[]>;
-}
-
-// @public
 interface FunnelData {
     cumulative?: true;
     largestDrop?: number;
@@ -2711,18 +2444,6 @@ interface HierarchyNode {
 interface HierarchySpec {
     levels: string[];
     value: string;
-}
-
-// @public
-interface HostDatasetSummary {
-    // (undocumented)
-    readonly description?: string;
-    // (undocumented)
-    readonly id: string;
-    // (undocumented)
-    readonly tags?: readonly string[];
-    // (undocumented)
-    readonly title: string;
 }
 
 // @public (undocumented)
@@ -3198,12 +2919,6 @@ export interface PendingAction {
 }
 
 // @public
-export interface PendingActionFormOptions {
-    readonly formId?: string;
-    readonly registry?: ViewToolRegistry | null;
-}
-
-// @public
 export type PendingFieldOptions = {
     readonly status: 'loading';
 } | {
@@ -3547,24 +3262,6 @@ interface RecordColumnView {
 type RecordData = Record<string, unknown>;
 
 // @public
-interface RecordDetailBridge {
-    close(): void;
-    open(rowKey: RecordKey): Promise<{
-        readonly ok: boolean;
-        readonly message?: string;
-    }> | void;
-    readonly openKey: RecordKey | null;
-    readonly record: RecordData | null;
-    readonly status: 'idle' | 'loading' | 'success' | 'error';
-}
-
-// @public
-export interface RecordDetailBridgeHandle {
-    readonly bridge: RecordDetailBridge;
-    readonly report: ReportRecordDetail;
-}
-
-// @public
 export interface RecordDetailControl {
     onOpenChange?(key: RecordKey | null): void;
     open?: RecordKey | null;
@@ -3574,14 +3271,6 @@ export interface RecordDetailControl {
 export type RecordDetailPlacement = 'start' | 'end' | {
     after: string;
 };
-
-// @public
-export interface RecordDetailReport {
-    readonly close?: () => void;
-    readonly openKey: RecordKey | null;
-    readonly record: RecordData | null;
-    readonly status: RecordDetailStatus;
-}
 
 // @public
 export interface RecordDetailSection {
@@ -3601,9 +3290,6 @@ export interface RecordDetailSectionContext {
     // (undocumented)
     runtime: RecordViewRuntime;
 }
-
-// @public
-export type RecordDetailStatus = 'idle' | 'loading' | 'success' | 'error';
 
 // @public
 export interface RecordExportController {
@@ -3753,20 +3439,6 @@ interface RecordSummary {
     // (undocumented)
     field: string;
     function: SummaryFunction;
-}
-
-// @public
-interface RecordSurfaceBinding extends SurfaceBindingBase {
-    // (undocumented)
-    readonly actionProvider?: WorkbenchActionProvider;
-    // (undocumented)
-    readonly declaredActions?: RecordActions;
-    // (undocumented)
-    readonly detail?: RecordDetailBridge;
-    // (undocumented)
-    readonly kind: 'record';
-    // (undocumented)
-    readonly runtime: RecordViewRuntime;
 }
 
 // @public
@@ -3957,28 +3629,10 @@ interface RefusalGroup {
 }
 
 // @public
-type RegistryResolveResult<T> = {
-    readonly status: 'ok';
-    readonly entry: T;
-} | {
-    readonly status: 'empty';
-} | {
-    readonly status: 'not_found';
-    readonly requestedId: string;
-    readonly available: readonly T[];
-} | {
-    readonly status: 'ambiguous';
-    readonly candidates: readonly T[];
-};
-
-// @public
 type RelativeDateDirection = 'past' | 'future';
 
 // @public
 type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
-
-// @public
-export type ReportRecordDetail = (snapshot: RecordDetailReport) => void;
 
 // @public
 interface RiverStream {
@@ -4269,62 +3923,6 @@ interface SummaryRow {
 }
 
 // @public
-interface SurfaceBindingBase {
-    readonly engine: ViewEngine;
-    readonly explore?: WorkbenchExploreBridge;
-    readonly listViews?: () => readonly ViewInstanceSummary[];
-    readonly pageContext?: () => {
-        readonly path?: string;
-        readonly label?: string;
-    };
-    readonly surfaceRole: SurfaceRole;
-    readonly switchView?: (instanceId: string, options?: {
-        readonly forceDiscardDirty?: boolean;
-    }) => Promise<WorkbenchSwitchResult>;
-    readonly targetId: string;
-    readonly textWords?: Readonly<Record<string, string | undefined>>;
-    readonly title?: string;
-    readonly unsavedWork?: () => boolean;
-}
-
-// @public
-export interface SurfaceCapabilitiesOverlay {
-    readonly actionProvider?: WorkbenchActionProvider;
-    readonly detail?: RecordDetailBridge;
-}
-
-// @public
-type SurfaceKind = 'record' | 'analysis' | 'dashboard';
-
-// @public
-interface SurfaceRegistrationEntry {
-    // (undocumented)
-    readonly activatedAt: number;
-    // (undocumented)
-    readonly binding: SurfaceToolBinding;
-    // (undocumented)
-    readonly explicitlyFocused: boolean;
-    // (undocumented)
-    readonly registeredAt: number;
-    // (undocumented)
-    readonly targetId: string;
-}
-
-// @public
-type SurfaceResolveResult = RegistryResolveResult<SurfaceRegistrationEntry> | {
-    readonly status: 'kind_mismatch';
-    readonly entry: SurfaceRegistrationEntry;
-    readonly actualKind: SurfaceKind;
-    readonly expectedKinds: readonly SurfaceKind[];
-};
-
-// @public
-type SurfaceRole = 'workbench' | 'embed' | 'modal';
-
-// @public
-type SurfaceToolBinding = RecordSurfaceBinding | AnalysisSurfaceBinding | DashboardSurfaceBinding;
-
-// @public
 interface SystemView {
     // (undocumented)
     config: ViewConfig;
@@ -4369,32 +3967,6 @@ export interface ToggleSelectionOptions {
 // @public
 export interface ToggleSortOptions {
     exclusive?: boolean;
-}
-
-// @public
-interface ToolHostContext {
-    // (undocumented)
-    readonly commandFormOpener?: CommandFormOpener;
-    // (undocumented)
-    readonly engine?: ViewEngine;
-    // (undocumented)
-    readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
-    // (undocumented)
-    readonly router?: ViewRouter;
-    // (undocumented)
-    readonly textWords?: Readonly<Record<string, string | undefined>>;
-}
-
-// @public
-export const ToolRegistryContext: Context<ViewToolRegistry | null>;
-
-// @public
-export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement;
-
-// @public
-export interface ToolSurfaceScopeProps {
-    readonly active: boolean;
-    readonly children?: ReactNode;
 }
 
 // @public
@@ -4447,9 +4019,6 @@ export function useAnalysisEditor(runtime: AnalysisViewRuntime | null): Analysis
 export function useAnalysisResult(runtime: ViewRuntime<AnalysisViewConfig> | null, input: AnalysisResultOptions): AnalysisResultController;
 
 // @public
-export function useAttachSurfaceCapabilities(targetId: string | null | undefined, capabilities: SurfaceCapabilitiesOverlay | null | undefined, registry?: ViewToolRegistry | null): void;
-
-// @public
 export function useCreateViewEngine(options: ViewEngineOptions): ViewEngine;
 
 // @public
@@ -4480,9 +4049,6 @@ export function useOpenView(engine: ViewEngine, instanceId: string | null, input
 export function useRecordActions(input: RecordActionsOptions): RecordActionsController;
 
 // @public
-export function useRecordDetailBridge(openDetail: RecordDetailBridge['open'], onClose?: () => void): RecordDetailBridgeHandle;
-
-// @public
 export function useRecordExport(runtime: RecordViewRuntime | null, input: RecordExportOptions): RecordExportController;
 
 // @public
@@ -4492,31 +4058,7 @@ export function useRecordKanban(runtime: RecordViewRuntime | null): RecordKanban
 export function useRecordTable(runtime: RecordViewRuntime | null): RecordTableController;
 
 // @public
-export function useRegisterDashboard(binding: DashboardSurfaceBinding | null, registry?: ViewToolRegistry | null): void;
-
-// @public
-export function useRegisterForm(handle: FormToolHandle | null, registry?: ViewToolRegistry | null): void;
-
-// @public
-export function useRegisterPendingActionForm(controller: RecordActionsController | null, options?: PendingActionFormOptions): void;
-
-// @public
-export function useRegisterSurface(binding: SurfaceToolBinding | null, registry?: ViewToolRegistry | null): void;
-
-// @public
-export function useRegisterWorkbench(binding: RecordSurfaceBinding | AnalysisSurfaceBinding | null, registry?: ViewToolRegistry | null): void;
-
-// @public
-export function useReportRecordDetail(snapshot: RecordDetailReport | null, report?: ReportRecordDetail | null): void;
-
-// @public
 export function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime | null): SaveCommands;
-
-// @public
-export function useScopedToolRegistry(active: boolean): ViewToolRegistry | null;
-
-// @public
-export function useToolRegistry(own?: ViewToolRegistry | null): ViewToolRegistry | null;
 
 // @public
 export function useViewList(engine: ViewEngine, definitionId: string, options?: UseViewListOptions): ViewListState;
@@ -5046,26 +4588,6 @@ interface ViewStore {
 }
 
 // @public
-interface ViewToolRegistry {
-    dispose(): void;
-    focusForm(formId: string): void;
-    focusSurface(targetId: string): void;
-    getHostContext(): ToolHostContext;
-    getSnapshot(): {
-        readonly surfaces: readonly SurfaceRegistrationEntry[];
-        readonly forms: readonly FormRegistrationEntry[];
-    };
-    registerForm(handle: FormToolHandle): () => void;
-    registerSurface(binding: SurfaceToolBinding): () => void;
-    resolveForm(formId?: string): RegistryResolveResult<FormRegistrationEntry>;
-    resolveSurface(targetId?: string, kinds?: readonly SurfaceKind[]): SurfaceResolveResult;
-    setHostContext(ctx: ToolHostContext): void;
-    subscribe(listener: () => void): () => void;
-    updateForm(handle: FormToolHandle): void;
-    updateSurface(binding: SurfaceToolBinding): void;
-}
-
-// @public
 interface VisibilitySource {
     // (undocumented)
     isVisible(): boolean;
@@ -5103,84 +4625,6 @@ interface WaterfallStep {
 
 // @public
 type WindowFunctionName = WindowFunction;
-
-// @public
-interface WorkbenchActionDescriptor {
-    readonly asksFirst: boolean;
-    readonly available: boolean;
-    readonly bulkSummary?: WorkbenchBulkActionSummary;
-    readonly choice?: {
-        readonly field: string;
-        readonly options: readonly {
-            readonly value: string | number;
-            readonly label: string;
-        }[];
-    };
-    readonly disabledReason: string | null;
-    readonly hasForm: boolean;
-    readonly id: string;
-    readonly label: string;
-    readonly movesField?: string;
-    readonly place: WorkbenchActionPlace;
-    readonly primary?: boolean;
-    readonly tone: WorkbenchActionTone;
-}
-
-// @public
-type WorkbenchActionPlace = 'global' | 'bulk' | 'row' | 'detail';
-
-// @public
-interface WorkbenchActionProvider {
-    listBulkActions?(selectedKeys: readonly RecordKey[]): readonly WorkbenchActionDescriptor[];
-    listGlobalActions?(): readonly WorkbenchActionDescriptor[];
-    listRowActions?(row: RecordData, rowKey: RecordKey): readonly WorkbenchActionDescriptor[];
-    runAction?(input: WorkbenchActionRunInput): Promise<WorkbenchActionRunResult>;
-}
-
-// @public
-interface WorkbenchActionRunInput {
-    readonly actionId: string;
-    readonly moveToLane?: string;
-    readonly place: WorkbenchActionPlace;
-    readonly rowKeys?: readonly RecordKey[];
-    readonly signal: AbortSignal;
-}
-
-// @public
-type WorkbenchActionRunResult = {
-    readonly ok: true;
-    readonly kind: 'completed';
-    readonly message?: string;
-    readonly succeededKeys?: readonly RecordKey[];
-    readonly failed?: readonly {
-        readonly key: RecordKey;
-        readonly reason: string;
-    }[];
-} | {
-    readonly ok: true;
-    readonly kind: 'opened_form';
-    readonly formId: string;
-    readonly title: string;
-    readonly message?: string;
-} | {
-    readonly ok: false;
-    readonly code: 'not_found' | 'disabled' | 'refused' | 'failed';
-    readonly message: string;
-};
-
-// @public
-type WorkbenchActionTone = 'default' | 'danger';
-
-// @public
-interface WorkbenchBulkActionSummary {
-    readonly ableCount: number;
-    readonly refusedCount: number;
-    readonly selectedCount: number;
-    readonly topRefusalReasons: readonly {
-        readonly reason: string;
-        readonly count: number;
-    }[];
-}
 
 // @public
 export interface WorkbenchController {
@@ -5221,17 +4665,6 @@ export interface WorkbenchController {
     viewKinds: readonly ViewKind[];
 }
 
-// @public
-interface WorkbenchExploreBridge {
-    back?(): void;
-    readonly canBack: boolean;
-    readonly canReturnToDashboard: boolean;
-    drill?(conditions: readonly FilterNode[], title: string, subject?: string): Promise<void> | void;
-    follow?(config: AnalysisViewConfig | RecordViewConfig, title: string, conditions?: readonly FilterNode[], subject?: string): Promise<void> | void;
-    navigate?(target: ViewNavigation): void;
-    toDashboard?(): void;
-}
-
 // @public (undocumented)
 export interface WorkbenchOptions {
     guardUnload?: boolean;
@@ -5244,17 +4677,6 @@ export interface WorkbenchOptions {
     opening?(instanceId: string): DashboardOpening | undefined;
     viewKinds: readonly ViewKind[];
 }
-
-// @public
-type WorkbenchSwitchResult = {
-    readonly ok: true;
-    readonly instanceId: string;
-    readonly title: string;
-} | {
-    readonly ok: false;
-    readonly blockedBy: 'dirty' | 'unknown_write' | 'not_found' | 'unsupported';
-    readonly message: string;
-};
 
 // @public
 type WriteAction = WritePayload['action'];

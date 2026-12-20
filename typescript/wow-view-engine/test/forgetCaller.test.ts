@@ -17,7 +17,6 @@
  * on its way included.
  */
 
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
@@ -32,11 +31,6 @@ import {
   type ViewStore,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
-import {
-  createViewEngineTools,
-  createViewToolRegistry,
-} from '../src/tools/index.js';
-import { executeManageAction } from '../src/tools/manageViewExec.js';
 import {
   dashboardConfig,
   deferred,
@@ -489,103 +483,6 @@ describe('a command that has sent nothing when the caller changes', () => {
     await told;
     expect(create).not.toHaveBeenCalled();
   });
-
-  it('copies no view the assistant opened for the last caller', async () => {
-    const store = new MemoryViewStore({
-      instances: [shared('view')],
-      permissions: ADMIN,
-    });
-    const engine = new ViewEngine({
-      resources: [{ definition: ordersDefinition(), source: testSource() }],
-      store,
-    });
-    const go = deferred<void>();
-    const get = store.get.bind(store);
-    const read = vi.spyOn(store, 'get').mockImplementation(async (...args) => {
-      await go.promise;
-      return get(...args);
-    });
-    const create = vi.spyOn(store, 'create');
-    const told = expect(
-      executeManageAction(
-        'duplicate',
-        { action: 'duplicate', instanceId: 'view' },
-        undefined,
-        engine,
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ issue: { code: 'view.write.caller-changed' } });
-    await vi.waitFor(() => expect(read).toHaveBeenCalled());
-    engine.forgetCaller();
-    go.resolve();
-    await told;
-    expect(create).not.toHaveBeenCalled();
-    expect(engine.openRuntimes()).toEqual([]);
-  });
-});
-
-describe('a view_manage call the last caller confirmed', () => {
-  const CALLS: ToolJsonObject[] = [
-    { action: 'rename', instanceId: 'view', title: 'Alice’s' },
-    { action: 'delete', instanceId: 'view' },
-    { action: 'set_default', definitionId: 'orders', instanceId: 'view' },
-    { action: 'publish_as_system', instanceId: 'view' },
-    { action: 'change_audience', instanceId: 'view', audience: 'personal' },
-    { action: 'duplicate', instanceId: 'view', audience: 'personal' },
-  ];
-
-  it.each(
-    CALLS.flatMap(args =>
-      [false, true].map(reading => ({ args, reading, action: args.action })),
-    ),
-  )(
-    'is not run for the next: $action, changed while it reads: $reading',
-    async ({ args, reading }) => {
-      const store = new MemoryViewStore({
-        instances: [shared('view')],
-        permissions: ADMIN,
-      });
-      const engine = new ViewEngine({
-        resources: [{ definition: ordersDefinition(), source: testSource() }],
-        store,
-      });
-      const registry = createViewToolRegistry();
-      registry.setHostContext({ engine });
-      const manage = createViewEngineTools({
-        registry,
-        profile: 'full',
-        viewManagePolicy: {
-          enabled: true,
-          allowSavePersonal: true,
-          allowSaveShared: true,
-          allowPublishSystem: true,
-          allowDelete: true,
-        },
-      }).find(tool => tool.name === 'view_manage')!;
-      const ctx = { signal: new AbortController().signal, callId: 'c' };
-      await manage.confirmation!(args, ctx);
-
-      const go = deferred<void>();
-      const get = store.get.bind(store);
-      const read = vi.spyOn(store, 'get').mockImplementation(async (...of) => {
-        if (reading) await go.promise;
-        return get(...of);
-      });
-      const writes = WRITES.map(member => vi.spyOn(store, member));
-      if (!reading) engine.forgetCaller();
-      const running = manage.execute(args, { ...ctx, confirmedAt: Date.now() });
-      if (reading) {
-        await vi.waitFor(() => expect(read).toHaveBeenCalled());
-        engine.forgetCaller();
-        go.resolve();
-      }
-      expect(await running).toMatchObject({
-        ok: false,
-        code: 'stale_confirmation',
-      });
-      for (const write of writes) expect(write).not.toHaveBeenCalled();
-    },
-  );
 });
 
 describe('what the last caller leaves on its way', () => {

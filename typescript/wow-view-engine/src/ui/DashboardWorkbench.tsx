@@ -31,16 +31,14 @@ import type {
   ViewNavigation,
 } from '../runtime/index.js';
 import {
+  type MountedDashboardSurface,
+  type SurfaceSwitchResult,
   useDashboard,
-  useRegisterDashboard,
-  useToolRegistry,
+  useRegisterMountedSurface,
+  useSurfaceHost,
   useWorkbench,
   type WorkbenchController,
 } from '../react/index.js';
-import type {
-  DashboardSurfaceBinding,
-  WorkbenchSwitchResult,
-} from '../tools/types.js';
 import { SurfaceAnnouncer, useAnnouncer } from './kit/Announcer.js';
 import { DashboardBoard } from './dashboard/Board.js';
 import { RefreshControl } from './workbench/RefreshControl.js';
@@ -511,14 +509,14 @@ function useDashboardWorkbenchToolRegistration({
   wording: ViewMessages | undefined;
   onNavigate: ((to: ViewNavigation) => void) | undefined;
 }): void {
-  const toolRegistry = useToolRegistry();
+  const surfaceHost = useSurfaceHost();
   const uid = useId();
-  const binding = useMemo<DashboardSurfaceBinding | null>(() => {
-    if (!toolRegistry || !board) return null;
+  const binding = useMemo<MountedDashboardSurface | null>(() => {
+    if (!surfaceHost || !board) return null;
     const switchView = (
       targetInstanceId: string,
       options?: { readonly forceDiscardDirty?: boolean },
-    ): Promise<WorkbenchSwitchResult> => {
+    ): Promise<SurfaceSwitchResult> => {
       const target = workbench.list.items.find(
         item => item.id === targetInstanceId,
       );
@@ -586,7 +584,7 @@ function useDashboardWorkbenchToolRegistration({
       ...(openPanelInWorkbench ? { openPanelInWorkbench } : {}),
     };
   }, [
-    toolRegistry,
+    surfaceHost,
     board,
     definitionId,
     uid,
@@ -596,5 +594,5 @@ function useDashboardWorkbenchToolRegistration({
     workbench,
     onNavigate,
   ]);
-  useRegisterDashboard(binding, toolRegistry);
+  useRegisterMountedSurface(binding, surfaceHost);
 }

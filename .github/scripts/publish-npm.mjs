@@ -67,6 +67,7 @@ export const PUBLISHED = [
   'typescript/wow-generator',
   'typescript/wow-view-engine',
   'typescript/wow-view-store',
+  'typescript/wow-ai-tools',
 ];
 /**
  * Public packages kept off npm for now. Empty since 9.2.0, which ships the

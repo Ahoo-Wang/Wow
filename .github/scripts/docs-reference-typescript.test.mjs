@@ -358,8 +358,8 @@ test('the compatibility page lists the packages’ experimental declarations by 
     assert.ok(!experimentalNamed.has(graduated), graduated);
   }
   for (const expectedExperimental of [
-    '@ahoo-wang/wow-client/tools createWowCatalogProvider',
-    '@ahoo-wang/wow-client/tools createWowClientTools',
+    '@ahoo-wang/wow-ai-tools/client createWowCatalogProvider',
+    '@ahoo-wang/wow-ai-tools/client createWowClientTools',
   ])
     assert.ok(
       experimentalNamed.has(expectedExperimental),
@@ -389,7 +389,7 @@ test('the compatibility page lists the packages’ experimental declarations by 
   );
   assert.match(
     samplePage,
-    /\| `createWowClientTools` \| function \| `@ahoo-wang\/wow-client\/tools` \|/,
+    /\| `createWowClientTools` \| function \| `@ahoo-wang\/wow-ai-tools\/client` \|/,
   );
   assert.doesNotMatch(samplePage, /stale/);
   assert.match(samplePage, /After\.\n$/);

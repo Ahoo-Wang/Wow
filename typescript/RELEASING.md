@@ -11,7 +11,7 @@ Maven 和 npm 用同一个版本号、同一个 `v*` tag 一起发布：版本�
 
 下一个版本按「发版准入」第 3 条定：上一个 tag 以来没有破坏性改动就是下一个补丁版本；有就只能是下一个次版本（`x.Y.0`），准入拒绝补丁版本。最新发布是 `v9.9.0`（2026-10-12，[release](https://github.com/Ahoo-Wang/Wow/releases/tag/v9.9.0)）。草稿开始写时放在 `release-notes/v<版本>.md`。
 
-「发布包」在本文里一律指 `.github/scripts/publish-npm.mjs` 的 `PUBLISHED`，9.2.0 起是五个：wow-client、wow-react、wow-generator、wow-view-engine、wow-view-store。下面的循环都从 `node .github/scripts/publish-npm.mjs --list` 取包名，不在文中手写名单。
+「发布包」在本文里一律指 `.github/scripts/publish-npm.mjs` 的 `PUBLISHED`，10.0 起是六个：wow-client、wow-react、wow-generator、wow-view-engine、wow-view-store、wow-ai-tools。下面的循环都从 `node .github/scripts/publish-npm.mjs --list` 取包名，不在文中手写名单。
 
 ## 发布流水线
 
@@ -160,7 +160,7 @@ GitHub release 的正文就是变更记录，不另外维护 `CHANGELOG.md`。�
 
 ### 回退步骤
 
-所有发布包**一起**回退：它们同版本发布，wow-react、wow-generator、wow-view-engine、wow-view-store 以 `~<版本>` 依赖 wow-client，wow-view-store 还以 `~<版本>` 依赖 wow-view-engine。只回退 wow-client 时，`latest` 上的其他包仍然要求坏版本或者更新的 wow-client，用户同时安装两个包就会遇到 peer 冲突。名单从 `PUBLISHED` 取，不手写。
+所有发布包**一起**回退：它们同版本发布，wow-react、wow-generator、wow-view-engine、wow-view-store、wow-ai-tools 以 `~<版本>` 依赖 wow-client，wow-view-store 与 wow-ai-tools 还以 `~<版本>` 依赖 wow-view-engine。只回退 wow-client 时，`latest` 上的其他包仍然要求坏版本或者更新的 wow-client，用户同时安装两个包就会遇到 peer 冲突。名单从 `PUBLISHED` 取，不手写。
 
 维护者本机操作：npm 账号开了 2FA，Publishing access 禁止了 token，每条命令 npm 都会要 OTP（可信发布只管 `npm publish`）。
 

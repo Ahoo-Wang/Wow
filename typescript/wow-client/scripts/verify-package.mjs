@@ -59,7 +59,6 @@ const SURFACE_LISTS = {
   './errors': 'test/surface/errors.txt',
   './testing': 'test/surface/testing.txt',
   './routes': 'test/surface/routes.txt',
-  './tools': 'test/surface/tools.txt',
 };
 
 /** The code entries: every `exports` key but `./package.json`. */
@@ -243,18 +242,14 @@ const sizes = checkSizes({
   packageName: name,
   budgetFile: fileURLToPath(new URL('scripts/size-budget.json', packageRoot)),
   measured: Object.fromEntries(
-    ['.', './dsl', './errors', './testing', './routes', './tools'].map(
-      subpath => [
-        subpath,
-        gzippedSize(
-          staticClosure(
-            fileURLToPath(
-              new URL(manifest.exports[subpath].import, packageRoot),
-            ),
-          ),
+    ['.', './dsl', './errors', './testing', './routes'].map(subpath => [
+      subpath,
+      gzippedSize(
+        staticClosure(
+          fileURLToPath(new URL(manifest.exports[subpath].import, packageRoot)),
         ),
-      ],
-    ),
+      ),
+    ]),
   ),
 });
 
