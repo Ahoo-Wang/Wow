@@ -192,6 +192,28 @@ describe('shapeChart: a split past the palette', () => {
     expect(data.crowded).toBeUndefined();
   });
 
+  it('keeps the cents of a rest of eleven digits and more, as a number and as exact text (#9906)', () => {
+    // Nine series, so seven are kept: s2 … s8 add up to 1,000,000.00.
+    const amounts = [
+      1, 2, 100000, 150000, 150000, 150000, 150000, 150000, 150000,
+    ];
+    const parts = amounts.map((amount, index) => ({
+      warehouse: 'CN',
+      status: `s${index}`,
+      amount,
+    }));
+    const other = (amount: number | string) =>
+      (
+        shapeChart(split(), parts, undefined, {
+          splitWhole: [{ warehouse: 'CN', amount }],
+        }) as CartesianData
+      ).points[0].values[OTHER_SERIES_KEY];
+
+    expect(other(98765432109.87)).toBe(98764432109.87);
+    expect(other('98765432109.87')).toBe(98764432109.87);
+    expect(other('9876543210987.65')).toBe(9876542210987.65);
+  });
+
   it('draws no 「其他」 where the parts make up the whole, float residue and all', () => {
     // Seven parts that add up to the whole, and two more that are nothing:
     // summed in another order, the whole less the seven left 9.3e-12, and

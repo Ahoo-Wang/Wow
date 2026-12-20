@@ -26,6 +26,11 @@ import {
   OTHER_SERIES_KEY,
   seriesKey,
 } from './chartRows.js';
+import {
+  exactDecimalDiff,
+  exactDecimalSum,
+  isExactNumberText,
+} from '../model/values.js';
 import { limitBounds } from './limitBounds.js';
 import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
@@ -204,8 +209,17 @@ export function foldOther(
   const series = data.series.filter((_, index) => kept.has(index));
   const keys = new Set(series.map(entry => entry.key));
   const read = metricReader(config, numericMetrics);
+  // A whole the row holds as an exact number text is kept as that text, so
+  // the rest is the decimal it stands for (#9906).
   const totals = new Map(
-    whole.map(row => [seriesKey(row[x]), orNull(read(row, metric))] as const),
+    whole.map(row => {
+      const measured = orNull(read(row, metric));
+      const raw = row[metric];
+      return [
+        seriesKey(row[x]),
+        measured !== null && isExactNumberText(raw) ? raw : measured,
+      ] as const;
+    }),
   );
   const points = data.points.map(point => {
     const values: Record<string, number | null> = {};
@@ -221,7 +235,7 @@ export function foldOther(
     const parts = series.map(entry => point.values[entry.key]);
     values[OTHER_SERIES_KEY] = empty
       ? 0
-      : typeof total === 'number' &&
+      : (typeof total === 'number' || isExactNumberText(total)) &&
           parts.every(part => typeof part === 'number')
         ? remainder(total, parts)
         : null;
@@ -245,15 +259,31 @@ export function foldOther(
 
 /**
  * What the whole leaves once the parts are taken from it, as the decimal it
- * stands for. A float's residue is relative to the numbers it came from, not
- * to the difference: three parts that make up a whole of ¥1,234,567.89 left
- * -3.49e-11, which twelve significant digits keep, and the recommended bar
- * chart drew 「-¥0.0000000000349」 with its axis pushed below zero (the
- * second review, R2-19). A rest within a billionth of the largest number in
- * the sum is nothing.
+ * stands for: the difference in exact decimals over the numbers as written
+ * — the whole's exact text where the row holds one — and never cut to a
+ * number of digits, so an amount of eleven digits keeps its cents (#9906).
+ * A whole that is itself a double's sum still carries that sum's residue,
+ * relative to the numbers it came from: three parts that make up
+ * ¥1,234,567.89 left -3.49e-11, and the recommended bar chart drew
+ * 「-¥0.0000000000349」 with its axis pushed below zero (the second review,
+ * R2-19). A rest within a billionth of the largest number in the sum is
+ * nothing.
  */
-function remainder(total: number, parts: readonly number[]): number {
-  const rest = parts.reduce((left, part) => left - part, total);
-  const scale = Math.max(Math.abs(total), ...parts.map(Math.abs));
-  return Math.abs(rest) <= scale * 1e-9 ? 0 : Number(rest.toPrecision(12));
+function remainder(
+  total: number | `${number}`,
+  parts: readonly number[],
+): number {
+  // In exact decimals over the numbers as written — the row's exact text
+  // where it has one — so an amount of eleven digits keeps its cents and
+  // nothing is left of a double's residue to clamp (#9906).
+  const whole = Number(total);
+  const taken = exactDecimalSum(parts);
+  const exact = taken === null ? null : exactDecimalDiff(total, taken);
+  const rest =
+    exact === null
+      ? parts.reduce((left, part) => left - part, whole)
+      : Number(exact);
+  // A whole a double sum gave carries that sum's residue all the same.
+  const scale = Math.max(Math.abs(whole), ...parts.map(Math.abs));
+  return Math.abs(rest) <= scale * 1e-9 ? 0 : rest;
 }
