@@ -101,7 +101,7 @@ data class WowEnrichmentAdopted(
 /**
  * The table's `wow_catalog` rows were not adopted, for [reasons]: an untrusted writer, another
  * table's uuid, other columns than the table has. Recorded for the audit when the reasons change. Of an analyst's
- * source, [reasons] are the rows that say an access policy decides the table's rows, empty once none does.
+ * source, [reasons] are the rows that say an access policy decides the table's rows, empty once none does: the refusal ended.
  */
 @Summary("A table's wow_catalog rows were refused")
 data class WowEnrichmentRefused(val reasons: List<String>)

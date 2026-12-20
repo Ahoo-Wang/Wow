@@ -66,7 +66,7 @@ import me.ahoo.wow.api.decide.reject
  *   it ([ReviewSourceSensitivity]); a table that has a trusted row is not an analyst's to draft, and an analyst's
  *   source of a table that gets one becomes a Wow source. Nor is a table an analyst's whose row, trusted or not, says
  *   an access policy decides its rows ([CatalogTrust.governedBy]): it is not drafted, and an analyst's source of a table
- *   that gets such a row is read by no dataset until the row is trusted, or no longer says so. Refusals, adoptions and losses are events: the audit.
+ *   that gets such a row is read by no dataset until a trusted row describes the table, or none says so. Refusals, adoptions and losses are events: the audit.
  *
  * Every source is in the platform's tenant ([AnalyticsCatalogContext.TENANT_ID], the type's fixed tenant), a
  * resource of that tenant ([Ownership.TENANT]); who may send what is the service's authorizer's to say.
@@ -93,13 +93,15 @@ class Source(private val state: SourceState) {
         }
         val table = catalog.table(body.database, body.table) ?: notFound(body.database, body.table)
         val rows = catalog.catalogRows(body.database, body.table)
-        if (CatalogTrust.evaluate(table, rows, writers) is CatalogTrust.Verdict.Trusted) {
+        val verdict = CatalogTrust.evaluate(table, rows, writers)
+        if (verdict is CatalogTrust.Verdict.Trusted) {
             reject(
                 SourceRejections.WOW_SOURCE,
                 "${table.database}.${table.name} is described by its trusted wow_catalog row: it is a Wow source.",
             )
         }
-        rejectGoverned(CatalogTrust.governedBy(table, rows))
+        val refused = (verdict as? CatalogTrust.Verdict.Refused)?.reasons.orEmpty()
+        rejectGoverned(CatalogTrust.governedBy(table.database, table.name, table.uuid, rows), refused)
         return SourceDrafted(
             catalog.connection,
             catalog.engine,
@@ -198,21 +200,38 @@ class Source(private val state: SourceState) {
     private fun reviewChanged(field: FieldSensitivity): Boolean =
         field != state.sensitivityOf(field.keyOf()) || (field.level != null && state.isSyntheticRollup(field))
 
-    @OnCommand
-    fun onMarkReviewed(@Suppress("UNUSED_PARAMETER") command: MarkSourceReviewed): SourceReviewed? {
+    /**
+     * Marks the analyst's source reviewed. The table's `wow_catalog` rows are read again: while one says an access policy
+     * decides the rows it is refused, and once none does, the review ends what a sync recorded of one before.
+     */
+    // Decision: the review, and the end of a refusal, two kinds of event.
+    @OnCommand(produces = [SourceReviewed::class, WowEnrichmentRefused::class])
+    suspend fun onMarkReviewed(
+        @Suppress("UNUSED_PARAMETER") command: MarkSourceReviewed,
+        catalog: WarehouseCatalog,
+    ): Decision {
         analystOnly()
         if (state.missing) {
             reject(SourceRejections.TABLE_MISSING, "${state.database}.${state.table} is gone.")
         }
-        rejectGoverned(state.refusals)
+        rejectGoverned(governedNow(catalog))
+        val released = WowEnrichmentRefused(emptyList()).takeIf { state.refusals.isNotEmpty() }
         if (state.status == SourceStatus.REVIEWED) {
-            return null
+            return if (released == null) Decision.NoOp else Decision.events(released)
         }
         incomplete(state.columns)?.let {
             reject(SourceRejections.INCOMPLETE, it)
         }
-        return SourceReviewed
+        return if (released == null) Decision.events(SourceReviewed) else Decision.events(released, SourceReviewed)
     }
+
+    /** What the rows of the source's table say of an access policy now ([CatalogTrust.governedBy]). */
+    private suspend fun governedNow(catalog: WarehouseCatalog): List<String> = CatalogTrust.governedBy(
+        state.database,
+        state.table,
+        state.tableUuid,
+        catalog.catalogRows(state.database, state.table),
+    )
 
     // Decision: a sync adopts, refuses or loses the row and follows the table, several kinds of event at once.
     @OnCommand(
@@ -245,7 +264,13 @@ class Source(private val state: SourceState) {
         if (!state.exists) {
             return Decision.NoOp
         }
-        val events = followed(table, verdict, CatalogTrust.governedBy(table, rows))
+        // No row at all says nothing: what one said before holds until a row, or an approver's review, says otherwise.
+        val governedBy = if (rows.isEmpty()) {
+            state.refusals
+        } else {
+            CatalogTrust.governedBy(table.database, table.name, table.uuid, rows)
+        }
+        val events = followed(table, verdict, governedBy)
         return if (events.isEmpty()) Decision.NoOp else Decision.events(*events.toTypedArray())
     }
 
@@ -269,14 +294,14 @@ class Source(private val state: SourceState) {
 
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand
-    fun onApproveSource(command: ApproveSource): SourceApproved? {
+    suspend fun onApproveSource(command: ApproveSource, catalog: WarehouseCatalog): SourceApproved? {
         if (state.status == SourceStatus.DRAFT) {
             reject(
                 SourceRejections.INCOMPLETE,
                 "${state.database}.${state.table} is a draft: it is reviewed before it is approved.",
             )
         }
-        rejectGoverned(state.refusals)
+        if (state.kind == SourceKind.ANALYST) rejectGoverned(governedNow(catalog).ifEmpty { state.refusals })
         return if (state.approved) null else SourceApproved
     }
 
@@ -371,13 +396,18 @@ class Source(private val state: SourceState) {
         return unreviewed.takeIf { it.isNotEmpty() }?.let { "The string columns $it are not reviewed." }
     }
 
-    /** Rejects describing a table, as an analyst, that [governedBy] says an access policy decides the rows of. */
-    private fun rejectGoverned(governedBy: List<String>) {
-        if (governedBy.isNotEmpty() && state.kind == SourceKind.ANALYST) {
+    /**
+     * Rejects describing a table, as an analyst, that [governedBy] says an access policy decides the rows of; [refused]
+     * says why the catalog did not adopt its rows.
+     */
+    private fun rejectGoverned(governedBy: List<String>, refused: List<String> = emptyList()) {
+        if (governedBy.isNotEmpty()) {
+            val why = refused.takeIf { it.isNotEmpty() }
+                ?.joinToString("; ", " The catalog does not adopt its rows: ", ".").orEmpty()
             reject(
                 SourceRejections.WOW_SOURCE,
-                "${governedBy.joinToString(" ")} It is no analyst's source: trust the writer " +
-                    "(wow.analytics.catalog.trusted-writers), and the catalog adopts the table as its Wow source.",
+                "${governedBy.joinToString(" ")} So no analyst describes it: its service serves it, or the catalog " +
+                    "adopts it from a trusted writer's row.$why",
             )
         }
     }

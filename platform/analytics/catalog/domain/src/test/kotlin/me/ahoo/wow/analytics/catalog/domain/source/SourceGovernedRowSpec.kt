@@ -25,7 +25,9 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
+import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures
@@ -68,6 +70,9 @@ class SourceGovernedRowSpec {
             "other columns" to listOf(stateRow(access = "policy").copy(columnsHash = "other")),
             "one of two writers" to
                 listOf(stateRow(writer = "a", access = "default"), stateRow(writer = "b", access = "policy")),
+            "the table before, with none since" to
+                listOf(stateRow(writer = "intruder", access = "policy", tableUuid = "uuid-old")),
+            "two rows at once" to listOf(stateRow(writer = "a"), stateRow(writer = "a", access = "policy")),
         )
         claims.forEach { (name, rows) ->
             catalog.rows.clear()
@@ -82,10 +87,17 @@ class SourceGovernedRowSpec {
         }
         val free = mapOf(
             "default" to listOf(stateRow(writer = "intruder")),
-            "a table dropped since" to listOf(stateRow(writer = "intruder", access = "policy", tableUuid = "uuid-old")),
+            "a policy of the table before" to listOf(
+                stateRow(writer = "intruder"),
+                stateRow(writer = "intruder", access = "policy", tableUuid = "uuid-old", writtenAt = LATER),
+            ),
+            "a node that says nothing beside one that does" to listOf(
+                stateRow(writer = "intruder"),
+                stateRow(writer = "intruder", access = "", writtenAt = LATER),
+            ),
             "a policy no more" to listOf(
                 stateRow(writer = "intruder", access = "policy"),
-                stateRow(writer = "intruder", writtenAt = "2026-10-20 10:00:00.000"),
+                stateRow(writer = "intruder", writtenAt = LATER),
             ),
         )
         free.values.forEach { rows ->
@@ -117,11 +129,66 @@ class SourceGovernedRowSpec {
             whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.WOW_SOURCE) }
             // The row's writer says the default rule now: an analyst's table again.
             catalog.rows +=
-                stateRow(writer = "intruder", table = ORDERS_TABLE, writtenAt = "2026-10-20 10:00:00.000")
+                stateRow(writer = "intruder", table = ORDERS_TABLE, writtenAt = LATER)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
                 expectEvents(WowEnrichmentRefused(emptyList()))
             }
             whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
             whenCommand(ApproveSource) { expectEvents(SourceApproved) }
         }
+
+    private fun AggregateSpec<SourceState>.refusedOrders() {
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        givenCommands(MarkSourceReviewed)
+        catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        givenCommands(SyncSource(FakeCatalog.DATABASE, ORDERS))
+    }
+
+    @Test
+    fun `a refusal should outlast a table created again and a catalog without rows`() = spec(ORDERS_ID) {
+        refusedOrders()
+        catalog.put(ORDERS_TABLE.copy(uuid = "uuid-new"))
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectEventTypes(SourceTableChanged::class)
+            expectState { governedUntrusted().assert().isTrue() }
+        }
+        catalog.rows.clear()
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
+        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        // An approver looks at the table as it is now, with no row that says so: the refusal ends.
+        whenCommand(MarkSourceReviewed) { expectEvents(WowEnrichmentRefused(emptyList())) }
+        whenCommand(MarkSourceReviewed) { expectUnchanged() }
+        whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+    }
+
+    @Test
+    fun `a review and an approval should read the rows themselves, synced or not`() = spec(ORDERS_ID) {
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        val claim = stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        catalog.rows += claim
+        whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.WOW_SOURCE) }
+        catalog.rows.clear()
+        givenCommands(MarkSourceReviewed)
+        catalog.rows += claim
+        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+    }
+
+    @Test
+    fun `a trusted row should end a refusal by making the table a Wow source`() = spec(ORDERS_ID) {
+        refusedOrders()
+        catalog.rows += stateRow(access = "policy", table = ORDERS_TABLE, writtenAt = LATER)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectEventTypes(WowEnrichmentAdopted::class)
+            expectState {
+                kind.assert().isEqualTo(SourceKind.WOW)
+                refusals.assert().isEmpty()
+            }
+        }
+    }
+
+    private companion object {
+        const val LATER = "2026-10-20 10:00:00.000"
+    }
 }

@@ -85,19 +85,25 @@ object CatalogTrust {
     }
 
     /**
-     * What [table]'s rows say of an access policy, whoever wrote them: why an analyst may not describe the table, empty
-     * when no row says so. A claim that protects more is honoured without the trust that adopting a row takes. Each
-     * writer's last row of the table as it is now is read (an earlier one, or one of a table dropped since, describes
-     * what is no more); one that does not say whether a policy decides the rows is read as a policy's.
+     * What the [rows] of [database]'s [table], whose uuid is [uuid], say of an access policy, whoever wrote them: why an
+     * analyst may not describe the table, empty when none says so. A claim that protects more is honoured without the
+     * trust that adopting a row takes. Each writer's last row is read: of the table as it is now, and, while the writer
+     * has none of it (the sink writes one after it creates a table), of the one before, so a table created again ends no
+     * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
+     * one that says: a node without a query engine knows less, not otherwise.
      */
-    fun governedBy(table: WarehouseTable, rows: List<CatalogRow>): List<String> =
-        rows.filter { it.database == table.database && it.table == table.name && it.tableUuid == table.uuid }
-            .groupBy { it.writer }.values.map { written -> written.maxBy { it.writtenAt } }
+    fun governedBy(database: String, table: String, uuid: String, rows: List<CatalogRow>): List<String> =
+        rows.filter { it.database == database && it.table == table }
+            .groupBy { it.writer }.values.map { written ->
+                val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
+                current.filter { it.access.isNotEmpty() }.ifEmpty { current }
+                    .maxWith(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
+            }
             .filter { it.access != DEFAULT_ACCESS }
             .map { row ->
                 val says = if (row.access.isEmpty()) "does not say whether" else "says"
                 "The wow_catalog row of ${row.writer} $says the access policy of ${row.context}.${row.aggregate} " +
-                    "decides the rows of ${table.database}.${table.name}."
+                    "decides the rows of $database.$table."
             }.sorted()
 
     /**

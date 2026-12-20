@@ -300,7 +300,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/analytics-catalog.source.MarkSourceReviewed",
         "creation" : "none",
-        "produces" : [ "SourceReviewed" ],
+        "produces" : [ "SourceReviewed", "WowEnrichmentRefused" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/source/{id}/mark-source-reviewed"
@@ -620,7 +620,7 @@
     }, {
       "code" : "analytics.catalog.wow-source",
       "status" : 409,
-      "description" : "The table is a Wow table, described by its trusted wow_catalog row: not an analyst's to draft or revise."
+      "description" : "The table is a Wow table, described by its wow_catalog row: not an analyst's to draft, revise, review or have approved."
     }, {
       "code" : "analytics-catalog.dataset.not-a-reference",
       "status" : 404,
