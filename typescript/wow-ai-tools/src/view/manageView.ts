@@ -390,7 +390,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       if (refused) {
         return buildManageViewUnavailablePrompt(locale, refused.reason);
       }
-      snapshots.set(
+      snapshots.put(
         snapshotKey(ctx, resolved.fingerprint),
         {
           fingerprint: resolved.fingerprint,

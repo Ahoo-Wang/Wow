@@ -9,4 +9,69 @@ description: 'Every name @ahoo-wang/wow-ai-tools exports, generated from its TSD
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools` exports, generated from the built declarations. Read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools` exports — 58 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/root.api.md). This index is English only.
+
+::: v-pre
+
+| Symbol | Kind | Summary | Covered in |
+|---|---|---|---|
+| `CommandFormOpenInput` | interface | Input parameters for `CommandFormOpener.open`. | — |
+| `CommandFormOpenResult` | type | Result returned by `CommandFormOpener.open`. | — |
+| `CommandFormOpener` | interface | Optional host-registered opener allowing command execution tools to open and prefill an interactive command form instead of issuing a raw HTTP command. | — |
+| `ConfirmationSnapshotStore` | class | Bounded LRU + TTL store for anti-TOCTOU confirmation snapshots. | — |
+| `ConfirmationSnapshotStoreOptions` | interface | Options configuring `ConfirmationSnapshotStore`. | — |
+| `DEFAULT_MAX_CONFIRMATION_BODY_BYTES` | const | The default bound, in UTF-8 bytes, of a body a write tool's confirmation shows (16 KiB): a body is shown whole or not sent. | — |
+| `DEFAULT_MAX_OUTPUT_BYTES` | const | Default soft UTF-8 byte budget for read tool outputs (24 KiB). | — |
+| `DEFAULT_MAX_SNAPSHOTS` | const | Default maximum number of pending confirmation snapshots retained per store. | — |
+| `DEFAULT_SNAPSHOT_TTL_MS` | const | Default lifetime of a confirmation snapshot in milliseconds (10 minutes). | — |
+| `FormatWowToolErrorOptions` | interface | Options controlling bounded formatting in `formatWowToolError`. | — |
+| `REDACTED_VALUE` | const | Replacement marker written in place of redacted sensitive values. | — |
+| `RedactSensitiveValuesOptions` | interface | Options for `redactSensitiveValues`. | — |
+| `ToolApprovalDecision` | type | Decision returned by a host confirmation handler when user approval is required. | — |
+| `ToolApprovalMode` | type | Three-tier execution approval mode governing how confirming write tools are authorized before execution. | — |
+| `ToolApprovalOutcome` | type | Recorded outcome of the confirmation step for a confirming tool invocation. | — |
+| `ToolApprovalPolicy` | interface | Policy options governing `runWowToolWithApproval`. | — |
+| `ToolApprovalRequest` | interface | Context passed to `ToolApprovalPolicy.requestApproval` when user confirmation is required. | — |
+| `ToolApprovalRunResult` | type | Discriminated outcome returned by `runWowToolWithApproval`. | — |
+| `ToolCallContext` | interface | Runtime context passed to a tool's confirmation builder and executor. | — |
+| `ToolConfirmDecision` | type | Decision returned by a host-side `WowTool.precheck` gate. | — |
+| `ToolConfirmationLine` | interface | Single summary line rendered on a user confirmation prompt. | — |
+| `ToolConfirmationPrompt` | interface | Structured confirmation prompt presented to the user before running a write tool. | — |
+| `ToolJsonArray` | type | Readonly JSON array accepted and returned by protocol-neutral tools. | — |
+| `ToolJsonObject` | type | Readonly JSON object accepted and returned by protocol-neutral tools. | — |
+| `ToolJsonValue` | type | Recursive readonly JSON value compatible with standard JSON Schema and downstream read-only tool protocols. | — |
+| `ToolPrecheckContext` | interface | Context passed to a tool's optional host-side `WowTool.precheck` gate. | — |
+| `ToolProfile` | type | Preset capability profile controlling which tools are enabled by default. | — |
+| `ToolRisk` | type | Semantic risk classification of a Wow tool or a specific invocation. | — |
+| `ToolSafety` | type | Side-effect safety classification of a Wow tool: - `'read'`: read-only inspection, querying, aggregation, or exploration with zero persistence writes. | — |
+| `ToolSchemaObject` | type | JSON Schema 2020-12 object describing a tool's top-level input parameters. | — |
+| `WowCatalogDescribeCommandInput` | interface | Input parameters for `WowCatalogProvider.describeCommand`. | — |
+| `WowCatalogDescribeModelInput` | interface | Input parameters for `WowCatalogProvider.describeModel`. | — |
+| `WowCatalogListInput` | interface | Input parameters for `WowCatalogProvider.listCatalog`. | — |
+| `WowCatalogListRoutesInput` | interface | Input parameters for `WowCatalogProvider.listRoutes`. | — |
+| `WowCatalogModelKind` | type | Query model kind accepted by `WowCatalogProvider.describeModel`. | — |
+| `WowCatalogProvider` | interface | Protocol-side catalog discovery port implemented by `@ahoo-wang/wow-ai-tools/client` and optionally injected into `@ahoo-wang/wow-ai-tools/view`. | — |
+| `WowCatalogScope` | type | Catalog listing scope accepted by `WowCatalogProvider.listCatalog`. | — |
+| `WowTool` | interface | Protocol-neutral tool contract shared by `@ahoo-wang/wow-ai-tools/client` and `@ahoo-wang/wow-ai-tools/view` with zero third-party AI SDK dependencies. | — |
+| `WowToolDomain` | type | Capability domain a Wow tool belongs to. | — |
+| `WowToolErrorCode` | type | Standard machine-readable error codes returned by Wow tools. | — |
+| `WowToolObservation` | interface | Structured telemetry event emitted by `runWowToolWithApproval` on every execution, refusal, cancellation, or thrown error exit path. | — |
+| `WowToolObserver` | type | Callback invoked by `runWowToolWithApproval` once per tool invocation with a structured `WowToolObservation`. | — |
+| `WowToolResultInspection` | type | Structured inspection outcome returned by `inspectWowToolResult`. | — |
+| `asksForApproval` | function | Whether a call waits for approval: a tool that declares `confirm: 'user'`, and any that writes or carries a risk, whatever it declares, so a write that forgot to say so is not run unasked. | — |
+| `computeStableFingerprint` | function | Computes a compact, deterministic FNV-1a fingerprint from the canonical key-order-independent JSON representation of `value`. | — |
+| `confirmationBodyBound` | function | The bound a policy sets, or `DEFAULT_MAX_CONFIRMATION_BODY_BYTES`. | — |
+| `formatWowToolError` | function | Formats a structured Wow tool failure payload into a bounded single-line summary (`[code] summary \| rejected: ... \| issues: ... \| scopeFilterIssues: ... \| hints: ... \| details: ...`) using weighted water-filling truncation so short diagnostic sections are preserved alongside verbose ones. | — |
+| `inspectWowToolResult` | function | Inspects a Wow tool return payload to detect logical and soft failures (`{ ok: false }`, non-inspect `{ queryStatus: 'error' }`, or `form_prefill` rejecting every field with empty `applied`) and returns a bounded summary when failed. | — |
+| `isSensitiveFieldName` | function | Returns `true` when a field name or path matches sensitive secret or credential naming heuristics. | — |
+| `jsonByteLength` | function | Computes the UTF-8 byte length of `value` serialized as JSON. | — |
+| `redactSensitiveValues` | function | Recursively converts a value into `ToolJsonValue` while redacting keys matching sensitive naming heuristics or optional `sensitivePaths`. | — |
+| `resolveToolRisk` | function | Resolves the effective `ToolRisk` for a tool invocation from its confirmation prompt and static declaration. | — |
+| `runWowToolWithApproval` | function | Executes a `WowTool` under a three-tier `ToolApprovalMode` while enforcing the canonical safety pipeline. | — |
+| `snapshotKeyOf` | function | Builds the composite anti-TOCTOU confirmation snapshot key `${ctx.turnId ?? ''}#${ctx.callId}` from a tool call context so two turns reusing the same `callId` never collide. | — |
+| `stableFingerprint` | function | Produces a deterministic, key-order-independent canonical JSON string for anti-TOCTOU payload comparison. | — |
+| `toToolJsonValue` | function | Normalizes an arbitrary runtime value into a strict `ToolJsonValue`, stripping `undefined`, function, and symbol object properties, formatting valid `Date` values as ISO strings, stringifying `bigint`, mapping non-finite numbers and invalid dates to `null`, and guarding circular references with `'[Circular]'`. | — |
+| `utf8ByteLength` | function | Computes the exact UTF-8 byte length of `text` without DOM or Buffer dependencies. | — |
+| `visibleText` | function | `text` as a confirmation prompt shows it: each character it would draw as nothing or out of its order spelled as its `\uXXXX` escape (`\u{XXXXX}` past the first plane), so what the user reads is every character that is sent. | — |
+
+:::

@@ -391,7 +391,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
     },
     confirmation: (args, ctx): ToolConfirmationPrompt =>
       confirmSubmit(deps, locale, args, ctx, (key, shown) =>
-        snapshots.set(key, { ...shown, shownAt: now() }, ctx.signal),
+        snapshots.put(key, { ...shown, shownAt: now() }, ctx.signal),
       ),
     discardConfirmation: (args, ctx) => {
       const callKey = snapshotKeyOf(ctx);

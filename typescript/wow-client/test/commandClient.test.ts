@@ -22,6 +22,7 @@ import {
   CommandClient,
   LifecycleCommands,
   newRequestId,
+  previewCommandRequest,
   type RouteManifest,
   requestIdOf,
   WaitPlan,
@@ -719,5 +720,59 @@ describe('CommandClient', () => {
       { manifest: TEST_MANIFEST },
     ).wait({ command: 'c.a.X' });
     expect(requests[0].url).toBe(`${BASE_URL}/api/c/a/x`);
+  });
+
+  it('previews POST, idProperty, and DELETE command requests without sending', () => {
+    const base = { fetcher: testFetcher(), basePath: '/api' };
+    expect(
+      previewCommandRequest(
+        base,
+        {
+          name: 'Update',
+          schema: '#/$defs/Update',
+          creation: 'none',
+          routes: [{ method: 'POST', path: '/c/a/{id}/update' }],
+        },
+        { command: 'c.a.Update', aggregateId: 'a 1', body: { title: 'hi' } },
+      ),
+    ).toEqual({
+      method: 'POST',
+      target: '/api/c/a/a%201/update',
+      body: { title: 'hi' },
+    });
+
+    expect(
+      previewCommandRequest(
+        base,
+        {
+          name: 'Create',
+          schema: '#/$defs/Create',
+          creation: 'explicit',
+          idProperty: 'orderId',
+          routes: [{ method: 'POST', path: '/c/a' }],
+        },
+        { command: 'c.a.Create', aggregateId: 'o-1', body: { total: 5 } },
+      ),
+    ).toEqual({
+      method: 'POST',
+      target: '/api/c/a',
+      body: { total: 5, orderId: 'o-1' },
+    });
+
+    expect(
+      previewCommandRequest(
+        client(),
+        {
+          name: 'Remove',
+          schema: '#/$defs/Remove',
+          creation: 'none',
+          routes: [{ method: 'DELETE', path: '/c/a/{id}' }],
+        },
+        { command: 'c.a.Remove', aggregateId: 'a-1' },
+      ),
+    ).toEqual({
+      method: 'DELETE',
+      target: '/c/a/a-1',
+    });
   });
 });

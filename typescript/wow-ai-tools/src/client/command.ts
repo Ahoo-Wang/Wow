@@ -877,7 +877,7 @@ export function createWowCommandTool(
           checked.aggregateId,
           bodyFingerprint,
         );
-        const snapshot = snapshots.consume(key);
+        const snapshot = snapshots.take(key);
 
         if (policy.canExecute) {
           let decision: { readonly allowed: boolean; readonly reason?: string };

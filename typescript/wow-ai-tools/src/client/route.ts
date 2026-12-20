@@ -601,7 +601,7 @@ export function createWowServiceRouteTool(
           checked.resolved.route.name,
           checked.payloadFingerprint,
         );
-        const snapshot = snapshots.consume(key);
+        const snapshot = snapshots.take(key);
         if (!snapshot) {
           return toToolJsonValue(
             toolError(

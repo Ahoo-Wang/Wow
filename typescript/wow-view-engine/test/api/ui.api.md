@@ -13,7 +13,6 @@ import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
 import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
-import { CommandFormOpener } from '@ahoo-wang/wow-client/dsl';
 import { Context } from 'react';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
@@ -39,7 +38,6 @@ import { SemanticMetricDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { SortDirection } from '@ahoo-wang/wow-client/dsl';
 import { StringComparison } from '@ahoo-wang/wow-client/dsl';
 import { TimeUnit } from '@ahoo-wang/wow-client/dsl';
-import { ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
 import { WindowFunction } from '@ahoo-wang/wow-client/dsl';
 import { WowClientOptions } from '@ahoo-wang/wow-client';
 
@@ -90,6 +88,18 @@ type ActionInput = Readonly<Record<string, unknown>>;
 
 // @public
 type ActionPlace = 'row' | 'bulk' | 'detail';
+
+// @public
+interface ActionRunner {
+    // (undocumented)
+    dismiss(): void;
+    // (undocumented)
+    outcome: BulkOutcome | null;
+    // (undocumented)
+    run(selection: BulkSelection, command: BulkRun): void;
+    running: BulkRunning | null;
+    stop(): void;
+}
 
 // @public
 type ActionTone = 'default' | 'danger';
@@ -550,6 +560,50 @@ type BuiltinFieldKindId = 'string' | 'number' | 'boolean' | 'date' | 'datetime' 
 export type BuiltinPreset = (typeof BUILTIN_PRESETS)[number];
 
 // @public
+interface BulkActionView {
+    able: number;
+    // (undocumented)
+    action: RecordAction;
+    choices: readonly FieldOption[] | null;
+    count: number;
+    reason: string | null;
+}
+
+// @public
+interface BulkFailure {
+    // (undocumented)
+    key: RecordKey;
+    // (undocumented)
+    reason: string;
+}
+
+// @public
+interface BulkOutcome {
+    done?: string;
+    failed: readonly BulkFailure[];
+    kept: readonly RecordKey[];
+    names?: ReadonlyMap<RecordKey, string>;
+    refused: readonly BulkFailure[];
+    skipped: readonly RecordKey[];
+    // (undocumented)
+    succeeded: readonly RecordKey[];
+    // (undocumented)
+    title: string;
+    unknown: readonly BulkFailure[];
+    // (undocumented)
+    values?: Readonly<Record<string, string>>;
+}
+
+// @public
+interface BulkProgress {
+    done: number;
+    // (undocumented)
+    failed: number;
+    // (undocumented)
+    total: number;
+}
+
+// @public
 interface BulkRun {
     done?: string;
     each(key: RecordKey, options: {
@@ -560,6 +614,26 @@ interface BulkRun {
     timeout?: number;
     title: string;
     values?: Readonly<Record<string, string>>;
+}
+
+// @public
+interface BulkRunning {
+    // (undocumented)
+    progress: BulkProgress;
+    stopping: boolean;
+    // (undocumented)
+    title: string;
+    // (undocumented)
+    values?: Readonly<Record<string, string>>;
+}
+
+// @public
+interface BulkSelection {
+    // (undocumented)
+    keys: readonly RecordKey[];
+    // (undocumented)
+    refresh(): void;
+    select?(keys: readonly RecordKey[]): void;
 }
 
 // @public
@@ -5262,6 +5336,46 @@ interface MetricTrend {
 }
 
 // @public
+interface MountedAnalysisSurface extends MountedSurfaceBase {
+    readonly explore?: SurfaceExploreBridge;
+    readonly kind: 'analysis';
+    readonly runtime: AnalysisViewRuntime;
+}
+
+// @public
+interface MountedDashboardSurface extends MountedSurfaceBase {
+    readonly editable?: boolean;
+    readonly kind: 'dashboard';
+    readonly openPanelInWorkbench?: (panelId: string) => Promise<boolean> | boolean;
+    readonly runtime: DashboardRuntime;
+}
+
+// @public
+interface MountedRecordSurface extends MountedSurfaceBase {
+    readonly declaredActions?: RecordActions;
+    readonly detail?: SurfaceDetailBridge;
+    readonly explore?: SurfaceExploreBridge;
+    readonly kind: 'record';
+    readonly runtime: RecordViewRuntime;
+}
+
+// @public
+interface MountedSurfaceBase {
+    readonly engine: ViewEngine;
+    readonly listViews?: () => readonly ViewInstanceSummary[];
+    readonly surfaceRole: SurfaceHostRole;
+    readonly switchView?: (targetInstanceId: string, options?: {
+        readonly forceDiscardDirty?: boolean;
+    }) => Promise<SurfaceSwitchResult>;
+    readonly targetId: string;
+    readonly textWords?: Readonly<Record<string, string | undefined>>;
+    readonly unsavedWork?: () => boolean;
+}
+
+// @public
+type MountedViewSurface = MountedRecordSurface | MountedAnalysisSurface | MountedDashboardSurface;
+
+// @public
 interface NestedTree {
     // (undocumented)
     fields: readonly FieldDefinition[];
@@ -5480,6 +5594,43 @@ interface ParallelSpec {
 }
 
 // @public
+interface PendingAction {
+    able: readonly RecordKey[];
+    // (undocumented)
+    action: RecordAction;
+    confirm: ActionConfirm | null;
+    edited?: readonly string[];
+    fieldOptions?: Readonly<Record<string, PendingFieldOptions>>;
+    form: boolean;
+    // (undocumented)
+    input: ActionInput;
+    invalid: Readonly<Record<string, string>>;
+    keys: readonly RecordKey[];
+    missing: readonly string[];
+    names?: ReadonlyMap<RecordKey, string>;
+    // (undocumented)
+    place: ActionPlace;
+    refused: readonly RefusalGroup[];
+    returned?: {
+        reason: string | null;
+    };
+    value: string | null;
+}
+
+// @public
+type PendingFieldOptions = {
+    readonly status: 'loading';
+} | {
+    readonly status: 'ready';
+    readonly options: readonly FieldOption[];
+} | {
+    readonly status: 'fallback';
+} | {
+    readonly status: 'error';
+    readonly reason: string | null;
+};
+
+// @public
 export type PickAnchor = Element | {
     getBoundingClientRect(): DOMRect;
 };
@@ -5645,6 +5796,25 @@ interface RecordAction {
 
 // @public
 type RecordActions = readonly RecordAction[];
+
+// @public
+interface RecordActionsController extends Pick<ActionRunner, 'running' | 'outcome' | 'stop' | 'dismiss'> {
+    busy: boolean;
+    // (undocumented)
+    cancel(): void;
+    confirm(): void;
+    fillInput?(name: string, value: unknown): void;
+    forRow(row: RecordRow, place: 'row' | 'detail'): readonly RowActionView[];
+    forSelection(): readonly BulkActionView[];
+    now: Date;
+    onlyAble(): void;
+    // (undocumented)
+    pending: PendingAction | null;
+    retryOptions?(name: string): void;
+    runCommand(selection: BulkSelection, command: BulkRun): void;
+    setInput(name: string, value: unknown): void;
+    start(id: string, place: ActionPlace, row?: RecordRow, input?: ActionInput): void;
+}
 
 // @public
 interface RecordActionSlots {
@@ -6211,6 +6381,14 @@ interface RefreshConfig {
 }
 
 // @public
+interface RefusalGroup {
+    // (undocumented)
+    keys: RecordKey[];
+    // (undocumented)
+    reason: string;
+}
+
+// @public
 export function registerChartMap(source: ChartMapSource): () => void;
 
 // @public
@@ -6284,6 +6462,19 @@ export function RowActions(input: RowActionsProps): React_2.JSX.Element;
 export interface RowActionsProps {
     // (undocumented)
     children?: React_2.ReactNode;
+}
+
+// @public
+interface RowActionView {
+    // (undocumented)
+    action: RecordAction;
+    // (undocumented)
+    available: boolean;
+    choices: readonly {
+        option: FieldOption;
+        available: boolean;
+    }[] | null;
+    reason: string | null;
 }
 
 // @public
@@ -6565,6 +6756,59 @@ interface SummaryRow {
     cells: SummaryCell[];
     over: 'page' | 'total';
 }
+
+// @public
+interface SurfaceDetailBridge {
+    close(): void;
+    open(rowKey: RecordKey): Promise<{
+        readonly ok: boolean;
+        readonly message?: string;
+    }> | void;
+    readonly openKey: RecordKey | null;
+    readonly record: RecordData | null;
+    readonly status: 'idle' | 'loading' | 'success' | 'error';
+}
+
+// @public
+interface SurfaceExploreBridge {
+    back?(): void;
+    readonly canBack: boolean;
+    readonly canReturnToDashboard: boolean;
+    drill?(conditions: readonly FilterNode[], title: string, subject?: string): Promise<void> | void;
+    follow?(config: AnalysisViewConfig | RecordViewConfig, title: string, conditions?: readonly FilterNode[], subject?: string): Promise<void> | void;
+    navigate?(to: ViewNavigation): void;
+    toDashboard?(): void;
+}
+
+// @public
+interface SurfaceHostContextData {
+    readonly engine?: ViewEngine;
+    readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+    readonly router?: ViewRouter;
+    readonly textWords?: Readonly<Record<string, string | undefined>>;
+}
+
+// @public
+interface SurfaceHostDatasetSummary {
+    readonly description?: string;
+    readonly id: string;
+    readonly tags?: readonly string[];
+    readonly title: string;
+}
+
+// @public
+type SurfaceHostRole = 'workbench' | 'embed' | 'modal';
+
+// @public
+type SurfaceSwitchResult = {
+    readonly ok: true;
+    readonly instanceId: string;
+    readonly title: string;
+} | {
+    readonly ok: false;
+    readonly blockedBy: 'dirty' | 'unknown_write' | 'not_found' | 'unsupported';
+    readonly message: string;
+};
 
 // @public
 interface SystemView {
@@ -8350,8 +8594,8 @@ export interface ViewHostProps {
     rememberColorMode?: string;
     rolePreset?: ViewRolePreset;
     router?: ViewRouter;
-    tokenSource?: ViewTokenSource;
     surfaceHost?: ViewSurfaceHost;
+    tokenSource?: ViewTokenSource;
     viewsInAddress?: boolean;
 }
 
@@ -8768,6 +9012,14 @@ interface ViewStoreCapabilitiesSnapshot {
 
 // @public
 export function ViewSurface(input: ViewSurfaceProps): React_2.JSX.Element;
+
+// @public
+interface ViewSurfaceHost {
+    registerSurface(binding: MountedViewSurface): () => void;
+    setHostContext(context: SurfaceHostContextData): void;
+    syncActionController?(id: string, controller: RecordActionsController | null): void;
+    updateSurface(binding: MountedViewSurface): void;
+}
 
 // @public
 export interface ViewSurfaceProps extends React_2.ComponentProps<'div'> {

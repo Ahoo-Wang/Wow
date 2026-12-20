@@ -13,7 +13,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { requestIdOf, WowHeaders, WowProblemError } from '../src/index.js';
-import { ServiceRoutes } from '../src/routes.js';
+import { previewRouteRequest, ServiceRoutes } from '../src/routes.js';
 import {
   BASE_URL,
   jsonResponse,
@@ -332,5 +332,33 @@ describe('ServiceRoutes', () => {
     expect(errA).not.toBe(errB);
     expect([requestIdOf(errA), requestIdOf(errB)]).toEqual(['r-a', 'r-b']);
     expect([errA.requestId, errB.requestId]).toEqual(['r-a', 'r-b']);
+  });
+
+  it('previews service route targets with path variables, query params, and basePath', () => {
+    const summaryRoute = MANIFEST.contexts[0].routes[0];
+    expect(
+      previewRouteRequest(
+        { fetcher: testFetcher(), basePath: '/api' },
+        'shop',
+        'summary',
+        summaryRoute,
+        {
+          path: { day: 'mon day' },
+          query: { limit: 3, open: true, skip: undefined },
+        },
+      ),
+    ).toEqual({
+      target: '/api/shop/summaries/mon%20day?limit=3&open=true',
+    });
+
+    const closeRoute = MANIFEST.contexts[0].routes[2];
+    expect(previewRouteRequest(client(), 'shop', 'close', closeRoute)).toEqual({
+      target: '/shop/close',
+    });
+    expect(() =>
+      previewRouteRequest(client(), 'shop', 'summary', summaryRoute, {
+        path: { day: '..' },
+      }),
+    ).toThrow(TypeError);
   });
 });

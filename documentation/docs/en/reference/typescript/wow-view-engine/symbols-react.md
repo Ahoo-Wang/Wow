@@ -22,7 +22,6 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `AnalysisResultController` | interface | What `useAnalysisResult` answers: the result on screen, its chart and the follow-ups a group offers. | — |
 | `AnalysisResultInput` | type | What of the analysis editor the result reads and drives: the draft's shape and look, and the commands a chart pick and a repair call. | — |
 | `AnalysisResultOptions` | interface | Options of `useAnalysisResult`: the draft it reads the result through, and where a follow-up opens. | — |
-| `browserRuntimeEnvironment` | function | The host a browser provides: ambient clock and timers, real visibility. | — |
 | `BulkActionView` | interface | One action as the selection's bar draws it. | — |
 | `BulkFailure` | interface | One record the command did not take, and the reason why: the source's words, or the action's own refusal as written (a key stays a key). | — |
 | `BulkOutcome` | interface | What one command came to, once every record it started has settled. | — |
@@ -36,7 +35,6 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `DashboardOpening` | type | What a dashboard opens with, as a host's address has it: the tab on screen and what the filters hold (F), and what an embedding page holds of them (`held`). | — |
 | `DashboardPanelView` | interface | One panel, ready to place: geometry, what runs inside, what is wrong. | — |
 | `DatasetsState` | interface | The datasets a `DatasetResources` serves, as `useDatasets` reads them. | — |
-| `documentVisibility` | function | Page visibility as the browser reports it, so a hidden tab stops auto-refreshing. | — |
 | `DrillTarget` | interface | What a drill would open, as offered to a host that takes drilling over. | — |
 | `DropCause` | type | The edit a drop is said after: a step of the chain, or any other. | — |
 | `DropNotice` | interface | What the last edit took out of the question besides what it was asked to — the dimensions and metrics a step of the chain left behind, the derived metrics that read one removed — and the step it followed. | — |
@@ -47,7 +45,6 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `FollowUpGroup` | interface | One dimension of the group pressed, for the menu to name it by. | — |
 | `FollowUpHost` | type | The part of a workbench the follow-up menu drives (`useAnalysisResult`): what a dashboard panel hands it in place of one. | — |
 | `HeldView` | interface | A view the workbench holds rather than opens by id: made from nothing, or drilled out of another. | — |
-| `isPreferencesUnread` | function | Whether `error` is a `PreferencesUnread` rejection: the write failed and the follow-up read failed too, so what the store holds is unknown. | — |
 | `LeaveGuard` | interface | Leave protection with no dialog in it: the question, and the two answers. | — |
 | `LeaveGuardOptions` | interface | Options of `useLeaveGuard`. | — |
 | `LeaveGuardState` | interface | What the guard reads off the open view. | — |
@@ -66,10 +63,10 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `PendingFieldOptions` | type | Resolution state of an action form field whose options come from `ActionFormField.optionsFor`. | — |
 | `PreferencesUnread` | class | A preferences write that failed, and the read after it that failed too: what the store holds is not known. | — |
 | `QuestionEditing` | interface | The edits to the question: the dimensions, the metrics, and what keeps a group. | — |
-| `RecordActionsController` | interface | The declared actions of one record surface (host-integration.md 5): what each record and the selection are offered, the press that asks first or runs, the question or form waiting on the reader, and the one runner every command on the surface goes through — a few at a time, its progress, its stop, its outcome, the refresh after. | — |
 | `RecordActionSlots` | interface | Where a host hangs markup of its own on a record surface — the escape hatch beside the declared actions (`actions()`, host-integration.md 5), drawn after them: a link out, a control the declarations cannot say. | [React Hooks](./react#api-useRecordActions) |
-| `RecordActionsOptions` | interface | — | [React Hooks](./react#api-useRecordActions) |
 | `RecordActionTable` | interface | What of a record table the actions read and act on. | — |
+| `RecordActionsController` | interface | The declared actions of one record surface (host-integration.md 5): what each record and the selection are offered, the press that asks first or runs, the question or form waiting on the reader, and the one runner every command on the surface goes through — a few at a time, its progress, its stop, its outcome, the refresh after. | — |
+| `RecordActionsOptions` | interface | — | [React Hooks](./react#api-useRecordActions) |
 | `RecordBulkActionContext` | interface | What a bulk action receives: the selected rows and the runtime. | — |
 | `RecordDetailControl` | interface | Who says which record the detail has open, as `value` and `onChange` say it on an input. | — |
 | `RecordDetailPlacement` | type | Where a host's section goes in the record detail: first, last, or after another section. | — |
@@ -90,13 +87,13 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `RefreshController` | interface | How often this view renews its own answer, and the way to run one now. | — |
 | `RowActionView` | interface | One action as a record's row, menu or detail draws it. | — |
 | `SaveAbilities` | interface | Which save commands the reader may use on the open view. | — |
-| `SaveCommands` | interface | The commands `useSaveCommands` offers: save, save as, rename and the rest. | — |
 | `SaveCommandState` | interface | Where the save commands stand: whether a write is in flight, its error, and whether the draft is dirty. | — |
+| `SaveCommands` | interface | The commands `useSaveCommands` offers: save, save as, rename and the rest. | — |
 | `SettledWrite` | interface | What a command ended as, and the address of the write behind it. | — |
 | `SnapshotOf` | type | The snapshot a runtime hands out. | — |
 | `SplitOption` | interface | A dimension a group can be split by: a field the result is not grouped on. | — |
-| `SurfaceDetailBridge` | interface | Bridge to a record surface’s slide-over detail drawer. | — |
-| `SurfaceExploreBridge` | interface | Bridge to a workbench’s drill, follow-up, and navigation stack. | — |
+| `SurfaceDetailBridge` | interface | Bridge to a record surface's slide-over detail drawer. | — |
+| `SurfaceExploreBridge` | interface | Bridge to a workbench's drill, follow-up, and navigation stack. | — |
 | `SurfaceHostContextData` | interface | Host-level context attached to a `ViewSurfaceHost`. | — |
 | `SurfaceHostDatasetSummary` | interface | Summary of a host-served dataset exposed through `SurfaceHostContextData`. | — |
 | `SurfaceHostRole` | type | Placement role of a mounted view surface. | — |
@@ -105,12 +102,28 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `SurfaceSwitchResult` | type | Result of switching the active view inside a workbench. | — |
 | `ToggleSelectionOptions` | interface | How `RecordTableController.toggle` treats the rows around one. | — |
 | `ToggleSortOptions` | interface | How `RecordTableController.toggleSort` treats the other columns. | — |
+| `UseDatasetsOptions` | interface | When `useDatasets` reads the directories. | — |
+| `UseViewListOptions` | interface | What `useViewList` reads of the list beside the definition. | — |
+| `ViewListPreferences` | interface | The reader's preferences for the definition, read beside the list. | [React Hooks](./react#api-useViewList) |
+| `ViewListRefreshOptions` | interface | What a caller already knows about the list it is asking to be read again. | — |
+| `ViewListState` | interface | — | [React Hooks](./react#api-useViewList) |
+| `ViewManagerAbilities` | interface | Which view manager commands the reader may use. | — |
+| `ViewManagerController` | interface | What `useViewManager` answers: the commands that rename, move, share, publish and delete saved views. | — |
+| `ViewManagerOptions` | interface | What `useViewManager` manages: the list it reads and reloads. | [React Hooks](./react#api-useViewList) |
+| `ViewOrigin` | interface | Where a held view came from: the view it was drilled out of, and the conditions the drill added. | — |
+| `ViewRuntimeStore` | interface | What `useViewRuntime` needs: any runtime satisfies it. | — |
+| `ViewSurfaceHost` | interface | AI-agnostic UI surface lifecycle observer port. | — |
+| `ViewSurfaceHostContext` | const | Context cascading an optional `ViewSurfaceHost` from `ViewHost` or a host shell to nested surfaces. | — |
+| `WorkbenchController` | interface | Everything a workbench needs that is not its own markup: which views there are, which one is open, what it says, and what happens when the user moves to another. | — |
+| `WorkbenchOptions` | interface | — | [React Hooks](./react#api-useWorkbench) |
+| `browserRuntimeEnvironment` | function | The host a browser provides: ambient clock and timers, real visibility. | — |
+| `documentVisibility` | function | Page visibility as the browser reports it, so a hidden tab stops auto-refreshing. | — |
+| `isPreferencesUnread` | function | Whether `error` is a `PreferencesUnread` rejection: the write failed and the follow-up read failed too, so what the store holds is unknown. | — |
 | `useAnalysisEditor` | function | — | [React Hooks](./react#api-useRecordTable) |
 | `useAnalysisResult` | function | The analysis result as a host draws it (phase-2 review, developer #9): which rows, which chart over them, what the picker offers, and what a press on one group can do next. | [React Hooks](./react#api-useRecordTable) |
 | `useCreateViewEngine` | function | Creates one engine for the lifetime of the component and disposes it on unmount. | [React Hooks](./react#api-useOpenView) |
 | `useDashboard` | function | A dashboard as a grid of panels. | [React Hooks](./react#api-useRecordTable) |
 | `useDatasets` | function | Keeps a host in step with the datasets `resources` serves: it reads them when it mounts, whenever `reading.key` changes and on `refresh`, and not at all while `reading.paused` is set. | — |
-| `UseDatasetsOptions` | interface | When `useDatasets` reads the directories. | — |
 | `useEngine` | function | The engine a surface draws: its own, else the one the `ViewHost` above holds. | [React Hooks](./react#api-useOpenView) |
 | `useFilterEditor` | function | Editing of the draft filter tree, addressed by path. | [React Hooks](./react#api-useRecordTable) |
 | `useLeaveGuard` | function | The confirmation that stands between an open view and the next one. | [React Hooks](./react#api-useWorkbench) |
@@ -124,21 +137,8 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `useSaveCommands` | function | The write commands of one open view, with the permissions that decide which buttons are live. | [React Hooks](./react#api-useSaveCommands) |
 | `useSurfaceHost` | function | Returns an explicit `own` host if provided, otherwise the nearest `ViewSurfaceHostContext`; returns `null` inside an inactive `SurfaceScope`. | — |
 | `useViewList` | function | The list, the preferences and the permissions of one definition. | [React Hooks](./react#api-useViewList) |
-| `UseViewListOptions` | interface | What `useViewList` reads of the list beside the definition. | — |
 | `useViewManager` | function | Managing the views a list shows, rather than the one that is open: rename, move to the other audience, delete, reorder and choose a default, with the recovery actions for writes that no runtime owns. | [React Hooks](./react#api-useViewList) |
 | `useViewRuntime` | function | Subscribes to a runtime. | [React Hooks](./react#api-useOpenView) |
 | `useWorkbench` | function | The shell of one workbench, without any of its look. | [React Hooks](./react#api-useWorkbench) |
-| `ViewListPreferences` | interface | The reader's preferences for the definition, read beside the list. | [React Hooks](./react#api-useViewList) |
-| `ViewListRefreshOptions` | interface | What a caller already knows about the list it is asking to be read again. | — |
-| `ViewListState` | interface | — | [React Hooks](./react#api-useViewList) |
-| `ViewManagerAbilities` | interface | Which view manager commands the reader may use. | — |
-| `ViewManagerController` | interface | What `useViewManager` answers: the commands that rename, move, share, publish and delete saved views. | — |
-| `ViewManagerOptions` | interface | What `useViewManager` manages: the list it reads and reloads. | [React Hooks](./react#api-useViewList) |
-| `ViewOrigin` | interface | Where a held view came from: the view it was drilled out of, and the conditions the drill added. | — |
-| `ViewRuntimeStore` | interface | What `useViewRuntime` needs: any runtime satisfies it. | — |
-| `ViewSurfaceHost` | interface | AI-agnostic UI surface lifecycle observer port. | — |
-| `ViewSurfaceHostContext` | const | Context cascading an optional `ViewSurfaceHost` from `ViewHost` or a host shell to nested surfaces. | — |
-| `WorkbenchController` | interface | Everything a workbench needs that is not its own markup: which views there are, which one is open, what it says, and what happens when the user moves to another. | — |
-| `WorkbenchOptions` | interface | — | [React Hooks](./react#api-useWorkbench) |
 
 :::

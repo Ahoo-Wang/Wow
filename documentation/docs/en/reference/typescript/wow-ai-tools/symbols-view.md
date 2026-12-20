@@ -9,4 +9,75 @@ description: 'Every name @ahoo-wang/wow-ai-tools/view exports, generated from it
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools/view` exports, generated from the built declarations. Read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/view.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools/view` exports — 64 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/view.api.md). This index is English only.
+
+::: v-pre
+
+| Symbol | Kind | Summary | Covered in |
+|---|---|---|---|
+| `AnalysisInspectOutput` | interface | Analysis surface output returned by `view_inspect`. | — |
+| `AnalysisSurfaceBinding` | interface | Registration binding for an analysis view surface. | — |
+| `ComposeWowToolsOptions` | interface | Options configuring `composeWowTools`. | — |
+| `CreateViewEngineToolsOptions` | interface | Options configuring `createViewEngineTools`. | — |
+| `CreateViewToolRegistryOptions` | interface | Options configuring `createViewToolRegistry`. | — |
+| `DashboardInspectOutput` | interface | Dashboard surface output returned by `view_inspect`. | — |
+| `DashboardSurfaceBinding` | interface | Registration binding for a dashboard view surface. | — |
+| `ExportCsvColumn` | interface | Column descriptor included in an `ExportCsvPayload`. | — |
+| `ExportCsvHandler` | type | Host callback `view_export` hands a generated CSV file to, once the user approved the prompt showing what it exports. | — |
+| `ExportCsvPayload` | interface | Redacted, formula-neutralized CSV export payload delivered to `CreateViewEngineToolsOptions.onExportCsv`. | — |
+| `FormFieldConstraints` | interface | Validation and display constraints declared for a form field. | — |
+| `FormFieldDescriptor` | interface | Structural descriptor of one field inside a registered form. | — |
+| `FormFieldOption` | interface | Static or preloaded selectable option of a form field. | — |
+| `FormFieldType` | type | Semantic input type of a form field. | — |
+| `FormMode` | type | Operating mode of a registered command or action form. | — |
+| `FormOptionCandidate` | interface | Single candidate item returned by `FormToolHandle.searchOptions`. | — |
+| `FormOptionSearchResult` | interface | Paginated result returned by `FormToolHandle.searchOptions`. | — |
+| `FormPrefillOptions` | interface | Options controlling `form_prefill` behavior. | — |
+| `FormPrefillPatch` | interface | Structured draft patch applied by `form_prefill`. | — |
+| `FormPrefillResult` | interface | Structured outcome returned by `FormToolHandle.prefill`. | — |
+| `FormRegistrationEntry` | interface | Registered form entry with registration and activation timestamps. | — |
+| `FormRiskLevel` | type | Risk level of submitting a registered form. | — |
+| `FormSnapshot` | interface | Live snapshot of a mounted form used for inspection, prefill, and anti-TOCTOU checks. | — |
+| `FormSubmitPolicy` | interface | Policy gating `form_submit` mutations (fail-closed by default). | — |
+| `FormSubmitResult` | type | Structured outcome returned by `FormToolHandle.submit`. | — |
+| `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
+| `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
+| `RecordDetailBridge` | interface | Bridge to a record surface's slide-over detail drawer. | — |
+| `RecordInspectOutput` | interface | Record surface output returned by `view_inspect`. | — |
+| `RecordInspectPaging` | type | Paging metadata returned in `view_inspect` for record views. | — |
+| `RecordSurfaceBinding` | interface | Registration binding for a record view surface. | — |
+| `RedactSensitiveValuesOptions` | interface | Options for `redactSensitiveValues`. | — |
+| `RegistryResolveResult` | type | Resolution outcome for looking up a registered surface or form. | — |
+| `SurfaceBindingBase` | interface | Shared registration properties for all view surfaces. | — |
+| `SurfaceKind` | type | Polymorphic view surface kind tracked by `ViewToolRegistry`. | — |
+| `SurfaceRegistrationEntry` | interface | Registered view surface entry with registration and focus timestamps. | — |
+| `SurfaceResolveResult` | type | Resolution outcome for looking up a view surface with optional kind filtering. | — |
+| `SurfaceRole` | type | Role priority of a mounted surface: `modal > workbench > embed`. | — |
+| `SurfaceToolBinding` | type | Union of all view surface bindings registered in `ViewToolRegistry`. | — |
+| `ToolHostContext` | interface | Host-level context attached to `ViewToolRegistry` for blank-page discovery and routing. | — |
+| `ViewActionPolicy` | interface | Policy gating `view_run_action` mutations (fail-closed by default). | — |
+| `ViewInspectBase` | interface | Shared base fields of polymorphic `view_inspect` outputs. | — |
+| `ViewInspectOutput` | type | Union of polymorphic `view_inspect` success outputs. | — |
+| `ViewInspectTargetSummary` | interface | Target summary item included in `view_inspect` responses. | — |
+| `ViewInspectViewEntry` | interface | Saved or system view summary entry included in `view_inspect` responses. | — |
+| `ViewManagePolicy` | interface | Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). | — |
+| `ViewToolRegistry` | interface | Registry tracking active view surfaces and open command/action forms. | — |
+| `WorkbenchActionDescriptor` | interface | Normalized descriptor of a record surface action, including its disabled reason. | — |
+| `WorkbenchActionPlace` | type | Location where a workbench action is offered. | — |
+| `WorkbenchActionProvider` | interface | Host-provided action adapter exposing custom and declared actions on a record surface. | — |
+| `WorkbenchActionRunInput` | interface | Input passed to `WorkbenchActionProvider.runAction`. | — |
+| `WorkbenchActionRunResult` | type | Outcome returned by `WorkbenchActionProvider.runAction`. | — |
+| `WorkbenchActionTone` | type | Visual severity tone of a workbench action. | — |
+| `WorkbenchBulkActionSummary` | interface | Bulk selection eligibility summary attached to a bulk action descriptor. | — |
+| `WorkbenchExploreBridge` | interface | Bridge to a workbench's drill, follow-up, and navigation stack. | — |
+| `WorkbenchSwitchResult` | type | Result of switching the active view inside a workbench. | — |
+| `WowToolObservation` | type | Structured telemetry event emitted per tool invocation (re-exported from `@ahoo-wang/wow-ai-tools/client`). | — |
+| `WowToolObserver` | type | Telemetry callback invoked safely per tool invocation (re-exported from `@ahoo-wang/wow-ai-tools/client`). | — |
+| `composeWowTools` | function | Composes view-engine tools, Wow protocol client tools, and optional extra tools with automatic shared `WowCatalogProvider` wiring, unified `locale` propagation, optional `observer` telemetry, `wow_aggregate` `resolveLabels` enrichment when both toolsets are present, and deterministic priority deduplication (`viewEngine > wowClient > extraTools`). | — |
+| `computeStableFingerprint` | function | Computes a compact, deterministic FNV-1a fingerprint from the canonical key-order-independent JSON representation of `value`. | — |
+| `createViewEngineTools` | function | Builds the headless, framework-neutral `wow-view-engine` toolset for the active `ViewToolRegistry`. | — |
+| `createViewToolRegistry` | function | Creates a headless `ViewToolRegistry` that tracks mounted view surfaces (`record`, `analysis`, `dashboard`) and open forms with React StrictMode-safe token-guarded unregistration. | — |
+| `isSensitiveFieldName` | function | Returns `true` when a field name or path matches sensitive secret or credential naming heuristics. | — |
+| `redactSensitiveValues` | function | Recursively converts a value into `ToolJsonValue` while redacting keys matching sensitive naming heuristics or optional `sensitivePaths`. | — |
+
+:::

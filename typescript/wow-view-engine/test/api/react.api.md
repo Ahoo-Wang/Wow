@@ -13,7 +13,6 @@ import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
 import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
-import { CommandFormOpener } from '@ahoo-wang/wow-client/dsl';
 import { Context } from 'react';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
@@ -35,7 +34,6 @@ import { SemanticMetricDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { SortDirection } from '@ahoo-wang/wow-client/dsl';
 import { StringComparison } from '@ahoo-wang/wow-client/dsl';
 import { TimeUnit } from '@ahoo-wang/wow-client/dsl';
-import { ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
 import { WindowFunction } from '@ahoo-wang/wow-client/dsl';
 
 // @public
@@ -2668,6 +2666,46 @@ interface MetricTrend {
 }
 
 // @public
+export interface MountedAnalysisSurface extends MountedSurfaceBase {
+    readonly explore?: SurfaceExploreBridge;
+    readonly kind: 'analysis';
+    readonly runtime: AnalysisViewRuntime;
+}
+
+// @public
+export interface MountedDashboardSurface extends MountedSurfaceBase {
+    readonly editable?: boolean;
+    readonly kind: 'dashboard';
+    readonly openPanelInWorkbench?: (panelId: string) => Promise<boolean> | boolean;
+    readonly runtime: DashboardRuntime;
+}
+
+// @public
+export interface MountedRecordSurface extends MountedSurfaceBase {
+    readonly declaredActions?: RecordActions;
+    readonly detail?: SurfaceDetailBridge;
+    readonly explore?: SurfaceExploreBridge;
+    readonly kind: 'record';
+    readonly runtime: RecordViewRuntime;
+}
+
+// @public
+export interface MountedSurfaceBase {
+    readonly engine: ViewEngine;
+    readonly listViews?: () => readonly ViewInstanceSummary[];
+    readonly surfaceRole: SurfaceHostRole;
+    readonly switchView?: (targetInstanceId: string, options?: {
+        readonly forceDiscardDirty?: boolean;
+    }) => Promise<SurfaceSwitchResult>;
+    readonly targetId: string;
+    readonly textWords?: Readonly<Record<string, string | undefined>>;
+    readonly unsavedWork?: () => boolean;
+}
+
+// @public
+export type MountedViewSurface = MountedRecordSurface | MountedAnalysisSurface | MountedDashboardSurface;
+
+// @public
 interface NestedTree {
     // (undocumented)
     fields: readonly FieldDefinition[];
@@ -3923,6 +3961,68 @@ interface SummaryRow {
 }
 
 // @public
+export interface SurfaceDetailBridge {
+    close(): void;
+    open(rowKey: RecordKey): Promise<{
+        readonly ok: boolean;
+        readonly message?: string;
+    }> | void;
+    readonly openKey: RecordKey | null;
+    readonly record: RecordData | null;
+    readonly status: 'idle' | 'loading' | 'success' | 'error';
+}
+
+// @public
+export interface SurfaceExploreBridge {
+    back?(): void;
+    readonly canBack: boolean;
+    readonly canReturnToDashboard: boolean;
+    drill?(conditions: readonly FilterNode[], title: string, subject?: string): Promise<void> | void;
+    follow?(config: AnalysisViewConfig | RecordViewConfig, title: string, conditions?: readonly FilterNode[], subject?: string): Promise<void> | void;
+    navigate?(to: ViewNavigation): void;
+    toDashboard?(): void;
+}
+
+// @public
+export interface SurfaceHostContextData {
+    readonly engine?: ViewEngine;
+    readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+    readonly router?: ViewRouter;
+    readonly textWords?: Readonly<Record<string, string | undefined>>;
+}
+
+// @public
+export interface SurfaceHostDatasetSummary {
+    readonly description?: string;
+    readonly id: string;
+    readonly tags?: readonly string[];
+    readonly title: string;
+}
+
+// @public
+export type SurfaceHostRole = 'workbench' | 'embed' | 'modal';
+
+// @public
+export function SurfaceScope(props: SurfaceScopeProps): ReactElement;
+
+// @public
+export interface SurfaceScopeProps {
+    readonly active: boolean;
+    readonly children?: ReactNode;
+}
+
+// @public
+export type SurfaceSwitchResult = {
+    readonly ok: true;
+    readonly instanceId: string;
+    readonly title: string;
+} | {
+    readonly ok: false;
+    readonly blockedBy: 'dirty' | 'unknown_write' | 'not_found' | 'unsupported';
+    readonly message: string;
+};
+
+// @public
 interface SystemView {
     // (undocumented)
     config: ViewConfig;
@@ -4058,7 +4158,16 @@ export function useRecordKanban(runtime: RecordViewRuntime | null): RecordKanban
 export function useRecordTable(runtime: RecordViewRuntime | null): RecordTableController;
 
 // @public
+export function useRegisterMountedActionController(controller: RecordActionsController | null, host?: ViewSurfaceHost | null): void;
+
+// @public
+export function useRegisterMountedSurface(binding: MountedViewSurface | null, host?: ViewSurfaceHost | null): void;
+
+// @public
 export function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime | null): SaveCommands;
+
+// @public
+export function useSurfaceHost(own?: ViewSurfaceHost | null): ViewSurfaceHost | null;
 
 // @public
 export function useViewList(engine: ViewEngine, definitionId: string, options?: UseViewListOptions): ViewListState;
@@ -4586,6 +4695,17 @@ interface ViewStore {
     // (undocumented)
     setPreferences(definitionId: string, preferences: ViewPreferences, options: WriteOptions): Promise<ViewPreferences>;
 }
+
+// @public
+export interface ViewSurfaceHost {
+    registerSurface(binding: MountedViewSurface): () => void;
+    setHostContext(context: SurfaceHostContextData): void;
+    syncActionController?(id: string, controller: RecordActionsController | null): void;
+    updateSurface(binding: MountedViewSurface): void;
+}
+
+// @public
+export const ViewSurfaceHostContext: Context<ViewSurfaceHost | null>;
 
 // @public
 interface VisibilitySource {

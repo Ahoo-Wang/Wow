@@ -260,7 +260,7 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
           deps.locale,
         );
       }
-      shown.set(keyOf(args, ctx), { payload: exportPayloadOf(built) });
+      shown.put(keyOf(args, ctx), { payload: exportPayloadOf(built) });
       return promptOf(built, deps.locale);
     },
     discardConfirmation: (args, ctx) => {

@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import {
   checkSizes,
   gzippedSize,
@@ -157,9 +158,9 @@ function externalPackagesOf(subpath) {
   );
   const pkgs = new Set();
   for (const file of files) {
-    for (const [, spec] of readFileSync(file, 'utf8').matchAll(
-      /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g,
-    )) {
+    const code = readFileSync(file, 'utf8');
+    for (const { fileName: spec } of ts.preProcessFile(code, true, true)
+      .importedFiles) {
       if (spec.startsWith('.') || spec.startsWith('/')) continue;
       pkgs.add(spec);
     }

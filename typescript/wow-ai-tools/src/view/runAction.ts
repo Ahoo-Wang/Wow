@@ -354,7 +354,7 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
           shownByArgs.delete(shownByArgs.keys().next().value!);
         }
       }
-      snapshots.set(
+      snapshots.put(
         key,
         {
           targetId: plan.targetId,

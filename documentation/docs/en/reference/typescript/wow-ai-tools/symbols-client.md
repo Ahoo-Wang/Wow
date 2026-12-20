@@ -9,4 +9,43 @@ description: 'Every name @ahoo-wang/wow-ai-tools/client exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools/client` exports, generated from the built declarations. Read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/client.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools/client` exports — 32 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/client.api.md). This index is English only.
+
+::: v-pre
+
+| Symbol | Kind | Summary | Covered in |
+|---|---|---|---|
+| `CreateWowClientToolsOptions` | interface | Configuration options for `createWowClientTools`. | — |
+| `FormatWowToolErrorOptions` | interface | Options controlling bounded formatting in `formatWowToolError`. | — |
+| `ToolApprovalPolicy` | interface | Policy options governing `runWowToolWithApproval`. | — |
+| `ToolApprovalRequest` | interface | Context passed to `ToolApprovalPolicy.requestApproval` when user confirmation is required. | — |
+| `ToolApprovalRunResult` | type | Discriminated outcome returned by `runWowToolWithApproval`. | — |
+| `WowAggregateOutput` | interface | Successful output payload returned by the `wow_aggregate` tool. | — |
+| `WowCatalogAccessSubject` | interface | Identifies a catalog or protocol resource evaluated by `WowCatalogProviderOptions.canAccess` so host applications (for example CoSec / `@linyi/saas-ui` `useCan()`) can filter out unauthorized aggregates, commands, datasets, and routes before exposing them to an LLM. | — |
+| `WowCatalogDegradedItem` | interface | Describes a catalog discovery endpoint that degraded gracefully (for example after a CoSec gateway `403 Forbidden`, `404 Not Found`, or disabled runtime Manifest fetch) without collapsing the rest of the catalog response. | — |
+| `WowCatalogProviderOptions` | interface | Configuration options for `createWowCatalogProvider`. | — |
+| `WowCommandExecuteOutput` | type | Successful output payload returned by the `wow_command_execute` tool. | — |
+| `WowCommandExecutionContext` | interface | Context passed to `WowCommandPolicy.canExecute` for host-side command checks. | — |
+| `WowCommandPolicy` | interface | Fail-closed execution policy governing the `wow_command_execute` tool. | — |
+| `WowModelTarget` | interface | Identifies a snapshot, event stream, or dataset query model. | — |
+| `WowQueryLimits` | interface | Row and commit limits enforced by `wow_query`. | — |
+| `WowQueryMode` | type | Execution mode accepted by the `wow_query` tool. | — |
+| `WowQueryOutput` | interface | Successful output payload returned by the `wow_query` tool. | — |
+| `WowRoutePolicy` | interface | Fail-closed policy governing the `wow_service_route` tool. | — |
+| `WowServiceEndpoint` | interface | Configuration for a single Wow service endpoint accessed by protocol tools. | — |
+| `WowServiceRouteOutput` | interface | Successful output payload returned by the `wow_service_route` tool. | — |
+| `WowToolErrorOutput` | interface | Structured error payload returned by any `@ahoo-wang/wow-ai-tools/client` tool on failure. | — |
+| `WowToolObservation` | interface | Structured telemetry event emitted by `runWowToolWithApproval` on every execution, refusal, cancellation, or thrown error exit path. | — |
+| `WowToolObserver` | type | Callback invoked by `runWowToolWithApproval` once per tool invocation with a structured `WowToolObservation`. | — |
+| `WowToolResultInspection` | type | Structured inspection outcome returned by `inspectWowToolResult`. | — |
+| `WowVisualSuggestion` | interface | Visual chart suggestion attached to `WowAggregateOutput` for one-step interactive exploration. | — |
+| `asksForApproval` | function | Whether a call waits for approval: a tool that declares `confirm: 'user'`, and any that writes or carries a risk, whatever it declares, so a write that forgot to say so is not run unasked. | — |
+| `createWowCatalogProvider` | function | Creates a protocol-side `WowCatalogProvider` over full Manifests, `DatasetClient`, and `QueryModelClient.describe()` with ETag caching. | — |
+| `createWowClientTools` | function | Creates protocol-neutral Wow client tools (`wow_query`, `wow_aggregate`, optional `catalog_discover`, and fail-closed P2 `wow_command_execute` / `wow_service_route`) runnable in browsers, Node, MCP servers, and CLIs with zero React or DOM dependencies. | — |
+| `formatWowToolError` | function | Formats a structured Wow tool failure payload into a bounded single-line summary (`[code] summary \| rejected: ... \| issues: ... \| scopeFilterIssues: ... \| hints: ... \| details: ...`) using weighted water-filling truncation so short diagnostic sections are preserved alongside verbose ones. | — |
+| `inspectWowToolResult` | function | Inspects a Wow tool return payload to detect logical and soft failures (`{ ok: false }`, non-inspect `{ queryStatus: 'error' }`, or `form_prefill` rejecting every field with empty `applied`) and returns a bounded summary when failed. | — |
+| `resolveToolRisk` | function | Resolves the effective `ToolRisk` for a tool invocation from its confirmation prompt and static declaration. | — |
+| `runWowToolWithApproval` | function | Executes a `WowTool` under a three-tier `ToolApprovalMode` while enforcing the canonical safety pipeline. | — |
+| `toToolJsonValue` | function | Normalizes an arbitrary runtime value into a strict `ToolJsonValue`, stripping `undefined`, function, and symbol object properties, formatting valid `Date` values as ISO strings, stringifying `bigint`, mapping non-finite numbers and invalid dates to `null`, and guarding circular references with `'[Circular]'`. | — |
+
+:::
