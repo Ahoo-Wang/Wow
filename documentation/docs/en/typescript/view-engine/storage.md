@@ -183,6 +183,8 @@ A definition's view list merges system views from three places:
 
 Publishing a view as a system view makes a copy; the source view stays as it was. A system view never changes audience.
 
+A tenant overrides a system view with a saved view of its id. `GET /view-store/views/{id}` answers a saved view before a system view of the same id. `CreateView` refuses only an id that starts with `system:`, kept for the views declared in code, so a configured or stored system view's id can be taken. A shared view of that id, which a shared writer of the tenant and app creates, answers in the system view's place for every user of that tenant and app. A personal view of that id answers in its place for its owner only. Delete the saved view, and the system view answers again. The view store's contract suite holds this rule: `ViewStoreContract`'s `a view by id should be read personal, then shared, then system, in the caller's application`.
+
 ### Long lists
 
 The engine reads a definition's saved views page by page, up to `RuntimeLimits.maxListedViews` (1000 by default). A definition with more lists the first 1000, and the view list and Manage views say "Only the first 1000 views are listed; a link to another still opens it": a view past the cap still opens from its address or a board. A host whose definitions hold more raises the limit (`new ViewEngine({ limits: { maxListedViews: 5000 } })`).

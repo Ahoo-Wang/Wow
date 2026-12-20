@@ -120,6 +120,8 @@ export type WowViewStoreErrorCode = (typeof WowViewStoreErrorCodes)[keyof typeof
 
 **系统视图。** 服务的系统视图有配置的，只读；也有存储的（`source: 'stored'`），`WowViewStore` 在列出和读取时给摘要和实例带上 `stored: true`。`create({ scope: 'system', … })` 发布一个（副本：源视图保留），`save`、`rename` 与 `delete` 编辑和取消发布它；对系统视图的 `changeAudience`，以及对配置的系统视图的任何写入，在命令发送之前就是 `FORBIDDEN`；宿主在代码中声明的视图（`system:` 中的 id）是 `NOT_FOUND`，什么也不发送，因为服务从不提供这样的视图。系统视图的 `revision` 是它内容的哈希，这是引擎做脏基线需要的，而写入期望的是聚合版本：store 记住每次读取在 revision 旁边给出的版本，发送那个版本；持有一个没有对应版本的 revision 时，先重新读取视图。revision 不是视图当前的，就是带着视图当前样子的 `CONFLICT`，什么也不发送。
 
+**被覆盖的系统视图。** id 与系统视图相同的已保存视图代替系统视图回答 `get`：租户就是这样覆盖系统视图的。这个 id 的共享视图为该租户与应用的每个用户覆盖它，个人视图只为它的所有者覆盖它；删除这个已保存的视图，系统视图就重新回答（[系统视图](../../../typescript/view-engine/storage.md#system-views)）。
+
 ## 错误码映射 {#errors}
 
 每个拒绝都是引擎的 `ViewStoreError`，按 problem 的错误码读取，只有回答里没有 store 认识的错误码时才看 HTTP 状态：

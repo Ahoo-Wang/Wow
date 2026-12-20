@@ -183,6 +183,8 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 把一个视图发布为系统视图会复制一份；源视图保持原样。系统视图从不改变受众。
 
+租户用一个与系统视图同 id 的已保存视图覆盖它。`GET /view-store/views/{id}` 先回答已保存的视图，再回答同 id 的系统视图。`CreateView` 只拒绝以 `system:` 开头的 id（它留给代码中声明的视图），所以配置的或存储的系统视图的 id 可以被占用。这个 id 的共享视图由该租户与应用的共享写入者创建，它代替系统视图回答该租户与应用的每个用户。这个 id 的个人视图只为它的所有者代替系统视图。删除这个已保存的视图，系统视图就重新回答。视图存储的契约测试守着这条规则：`ViewStoreContract`'s `a view by id should be read personal, then shared, then system, in the caller's application`。
+
 ### 很长的列表 {#long-lists}
 
 引擎一页一页地读一个定义的已保存视图，至多读 `RuntimeLimits.maxListedViews` 个（缺省 1000）。超过的定义列出前 1000 个，视图列表与「管理视图」写明「只列出前 1000 个视图；其余的凭链接仍能打开」：上限之外的视图仍能从它的地址或仪表盘打开。定义的视图更多的宿主调高这个上限（`new ViewEngine({ limits: { maxListedViews: 5000 } })`）。

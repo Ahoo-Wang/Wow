@@ -120,6 +120,8 @@ The answer of a view write is read back with `GET /view-store/view/{id}/state?ve
 
 **System views.** The service's system views are configured ones, read-only, and stored ones (`source: 'stored'`), which `WowViewStore` lists and reads with `stored: true` on the summary and the instance. `create({ scope: 'system', … })` publishes one (a copy: the source view stays), and `save`, `rename` and `delete` edit and unpublish it; `changeAudience` of a system view, and any write to a configured one, are `FORBIDDEN` before the command is sent; a view the host declares in code (an id in `system:`) is `NOT_FOUND`, and nothing is sent, since the service never serves one. A system view's `revision` is a hash of its content, as the engine needs for its dirty baseline, while a write expects the aggregate version: the store remembers the version each read gave beside the revision, sends that version, and reads the view again first when it holds a revision it has no version for. A revision other than the view's is `CONFLICT` with the view as it is, and nothing is sent.
 
+**A system view overridden.** A saved view whose id is a system view's answers `get` in the system view's place: that is how a tenant overrides a system view. A shared view of that id overrides it for every user of the tenant and app, a personal one for its owner only; delete the saved view, and the system view answers again ([System views](../../../typescript/view-engine/storage.md#system-views)).
+
 ## Error mapping {#errors}
 
 Every rejection is the engine's `ViewStoreError`, read by the problem's code, and by the HTTP status only when an answer carries no code the store knows:
