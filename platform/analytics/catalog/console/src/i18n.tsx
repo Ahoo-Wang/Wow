@@ -100,6 +100,8 @@ const SHELL = {
     refusals: "Refused catalog rows",
     governedBy: "Rows that say an access policy decides the table",
     enrichment: "From its wow_catalog row",
+    editorsOnly:
+      "Takes the role analytics.catalog.editor or analytics.catalog.admin.",
     readOnlySource: "A Wow table: its wow_catalog row declares its scope.",
     newSource: "Draft a source",
     newSourceHint:
@@ -243,6 +245,8 @@ const SHELL = {
     refusals: "被拒绝的目录行",
     governedBy: "说明此表由访问策略决定的行",
     enrichment: "来自其 wow_catalog 行",
+    editorsOnly:
+      "需要 analytics.catalog.editor 或 analytics.catalog.admin 角色。",
     readOnlySource: "Wow 表：由其 wow_catalog 行声明作用域。",
     newSource: "起草数据源",
     newSourceHint:

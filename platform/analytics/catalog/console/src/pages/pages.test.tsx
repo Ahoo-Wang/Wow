@@ -20,6 +20,7 @@ import {
   type DataViewDefinition,
 } from "@ahoo-wang/wow-view-engine";
 import {
+  APPROVER,
   catalogEngine,
   EDITOR,
   renderConsole,
@@ -42,6 +43,18 @@ const SERVED = [
 
 describe("the draft page", () => {
   afterEach(() => localStorage.clear());
+
+  it("is held off for a caller who is no editor, saying the role (#9972)", async () => {
+    renderConsole(APPROVER, { path: "/draft" });
+    for (const name of ["Draft a source", "Draft a dataset"]) {
+      const form = await screen.findByRole("form", { name });
+      for (const field of within(form).getAllByRole("textbox"))
+        expect(field).toBeDisabled();
+      const draft = within(form).getByRole("button", { name: "Draft" });
+      expect(draft).toBeDisabled();
+      expect(draft).toHaveAccessibleDescription(/analytics\.catalog\.editor/);
+    }
+  });
 
   it("drafts an analyst's table under the catalog's connection", async () => {
     const { commands } = renderConsole(EDITOR, { path: "/draft" });

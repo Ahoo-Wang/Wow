@@ -39,7 +39,7 @@ The data owner signs in to the console by pasting a CoSec access token, which th
 - **Reading the catalog** needs one of the four roles. A caller with none reads nothing: its queries of the sources and datasets are refused with 403 `wow.auth.forbidden`, and the console says so. This guards the control plane, the definitions, columns, protections and lineage, not the datasets' rows.
 - **The catalog's own commands are internal** ([Keep a command internal](../guide/aggregates#keep-a-command-internal)): syncing a source (`SyncSource`), recompiling a dataset (`RecompileDataset`) and dropping a retired dataset's views (`DropDatasetViews`). The catalog's watcher, its recompilation after a source changes and a retirement's schedule send them, and the public port answers their routes `404`, to an admin too. The watcher syncs every table whose listing changed at every `wow.analytics.catalog.refresh-interval` (30 seconds), and every table when a node starts, including each table the catalog holds a source of that the warehouse no longer lists (a table dropped while the catalog was down is marked missing then), so restarting a node is how to sync the whole catalog by hand.
 - **An approval is the approver's alone.** An admin cannot approve a lower protection, a source or a publication: these are the privileged reviews, kept apart from whoever manages the catalog.
-- **Where CoSec decides** (`wow.cosec.authorizer.enabled: true`), its policies decide every command, and the catalog's roles decide nothing. The console cannot read a policy ahead, so it then offers every action, and a refusal comes back as the service's answer, `wow.auth.forbidden`.
+- **Where CoSec decides** (`wow.cosec.authorizer.enabled: true`), its policies decide every command, and the catalog's roles decide nothing. The console cannot read a policy ahead, so it offers by the roles of the table above all the same: an action whose role the caller's token does not name is offered disabled, saying the role. Give whoever a policy permits the documented role too, or have them send the command through the API. What a policy refuses comes back as the service's answer, `wow.auth.forbidden`.
 
 ## Approvals
 
@@ -75,7 +75,7 @@ A publication that waits is in _Awaiting approval_, where an approver approves i
 
 - `connection` is the warehouse connection a source's id starts with (`<connection>:<database>:<table>`), `wow.analytics.catalog.connection`. The console drafts a source on it until another is typed.
 - `requireSourceApproval` and `requirePublicationApproval` are the two switches above. The console shows _Awaiting approval_ for sources only when the first is on, and says before a publication when every one waits.
-- `rolesDecide` is whether the catalog's roles decide the commands: true without CoSec's authorizer. Then an action the caller's roles rule out is offered disabled, naming the role it takes, and so is one the record rules out, saying why. False, CoSec's policies decide, and the console offers the actions as the record allows.
+- `rolesDecide` is whether the catalog's roles decide the commands: true without CoSec's authorizer, false where CoSec's policies decide. Either way, an action or an edit form whose role the caller's token does not name is offered disabled, naming the role it takes, and so is an action the record rules out, saying why; shared and system views are written with the view store's roles.
 
 The console reads them once a caller is in force.
 

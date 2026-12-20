@@ -161,7 +161,7 @@ function rollsBackTo(row: RecordRow, version: unknown): true | string {
 
 /** Who and what decides what a data owner's actions offer. */
 export interface DatasetActionOptions {
-  /** The caller's roles where they decide; the service alone says otherwise. */
+  /** The roles the caller holds; without them no action is offered. */
   roles?: CallerRoles;
   /** The catalog's settings once read: whether every publication takes an approver. */
   settings?: CatalogSettings | null;

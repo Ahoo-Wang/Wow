@@ -16,16 +16,64 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  APPROVER,
   catalogEngine,
   DATASET_ROWS,
   EDITOR,
   FIRST_RENDER,
   renderConsole,
+  SETTINGS,
   SOURCE_ROWS,
 } from "@/app/testing.tsx";
 
 const open = (page: string, id: string) =>
   `/${page}?id=${encodeURIComponent(id)}`;
+
+describe("a detail read by a caller who edits nothing", () => {
+  afterEach(() => localStorage.clear());
+
+  it("holds a source's forms off, saying the role they take (#9972)", async () => {
+    renderConsole(APPROVER, {
+      path: open("sources", SOURCE_ROWS[0].aggregateId),
+    });
+    const scope = await screen.findByRole(
+      "form",
+      { name: "Scope" },
+      FIRST_RENDER,
+    );
+    const sensitivity = screen.getByRole("form", { name: "Sensitivity" });
+    for (const form of [scope, sensitivity]) {
+      for (const field of [
+        ...within(form).queryAllByRole("combobox"),
+        ...within(form).queryAllByRole("checkbox"),
+      ])
+        expect(field).toBeDisabled();
+      const save = within(form).getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      expect(save).toHaveAccessibleDescription(
+        "Takes the role analytics.catalog.editor or analytics.catalog.admin.",
+      );
+    }
+  });
+
+  it("shows a dataset's definition to read, not to revise, and no way back to a version (#9972)", async () => {
+    renderConsole(APPROVER, {
+      path: open("datasets", DATASET_ROWS[0].aggregateId),
+      settings: { ...SETTINGS, rolesDecide: false },
+    });
+    const form = await screen.findByRole(
+      "form",
+      { name: "Definition" },
+      FIRST_RENDER,
+    );
+    const definition = within(form).getByRole("textbox", {
+      name: "Definition",
+    });
+    expect(definition).toHaveAttribute("readonly");
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Roll back to/ })).toBeNull();
+  });
+});
 
 describe("a source's detail", () => {
   afterEach(() => localStorage.clear());

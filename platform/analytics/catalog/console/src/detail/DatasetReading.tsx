@@ -20,7 +20,7 @@ import type { DatasetArtifact, DatasetState } from "@/generated/index.ts";
 import { type Locale, useI18n } from "@/i18n.tsx";
 import { isEditor } from "@/services/caller.ts";
 import { DATASET_WORDS } from "@/views/datasets.ts";
-import { useCaller, useServices, useSettings } from "@/app/services.tsx";
+import { useCaller, useServices } from "@/app/services.tsx";
 import {
   CONTROL,
   DefinitionProblem,
@@ -57,6 +57,8 @@ function DefinitionForm({
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
+  // Read, and copied from, by every caller; revised by an editor.
+  const readOnly = !isEditor(useCaller());
   const saving = useSaving(refresh, edition);
   const [title, setTitle] = useState(state.title ?? "");
   const [text, setText] = useState(
@@ -84,12 +86,14 @@ function DefinitionForm({
           <span className="text-muted-foreground">{t("title")}</span>
           <Input
             value={title}
+            readOnly={readOnly}
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
         <textarea
           aria-label={t("definition")}
           spellCheck={false}
+          readOnly={readOnly}
           className={`${CONTROL} h-72 py-1 font-mono text-xs`}
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -285,7 +289,6 @@ export function DatasetReading({
   const { t, locale } = useI18n();
   const yesNo = useYesNo();
   const caller = useCaller();
-  const settings = useSettings();
   const state = datasetOf(row.data);
   const id = String(row.key);
   // The page's row holds a version too, which may be older than the record's.
@@ -304,10 +307,10 @@ export function DatasetReading({
     setRolled({ id, version, from: state.current });
     rolling.save(() => commands.rollback(id, version, over));
   };
-  // Where the catalog's roles decide, only an editor rolls back; a dataset
-  // never published or retired has none to go back to here.
+  // Only an editor rolls back; a dataset never published or retired has
+  // nothing to go back to here.
   const rollsBack =
-    (settings?.rolesDecide !== true || isEditor(caller)) &&
+    isEditor(caller) &&
     (state.status === "PUBLISHED" || state.status === "NEEDS_REVISION");
   return (
     <div className="flex flex-col gap-5">

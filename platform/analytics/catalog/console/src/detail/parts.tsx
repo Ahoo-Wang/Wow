@@ -13,9 +13,11 @@
 
 /* eslint-disable react-refresh/only-export-components -- The parts and the hook they save with live together. */
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useId, useState, type ReactNode } from "react";
+import { useCaller } from "@/app/services.tsx";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n.tsx";
+import { isEditor } from "@/services/caller.ts";
 import type { CommandResult } from "@ahoo-wang/wow-client";
 import { isVersionConflict, problemText } from "@/views/catalogCommands.ts";
 import type { DefinitionError } from "./datasetRecord.ts";
@@ -217,9 +219,23 @@ export function versionOf(data: Record<string, unknown>): number | undefined {
 }
 
 /**
- * A form's save button, and what came of the last save: the service's
- * refusal, or `done` — what was saved and where to find it — in place of
- * 「已保存」, so a save is said once.
+ * The fields of an editor's form, held off for a caller who is none
+ * (`SaveBar` says why beside the button).
+ */
+export function EditorFields({ children }: { children: ReactNode }) {
+  return (
+    <fieldset disabled={!isEditor(useCaller())} className="contents">
+      {children}
+    </fieldset>
+  );
+}
+
+/**
+ * An editor's form's save button, and what came of the last save: the
+ * service's refusal, or `done` — what was saved and where to find it — in
+ * place of 「已保存」, so a save is said once. Every edit and draft takes an
+ * editor (`AnalyticsCatalogAuthorizer`): for anybody else the button is held
+ * off and says the role.
  */
 export function SaveBar({
   saving,
@@ -236,11 +252,23 @@ export function SaveBar({
   reload?: () => void;
 }) {
   const { t } = useI18n();
+  const reasonId = useId();
+  const editor = isEditor(useCaller());
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button type="submit" size="sm" disabled={disabled || saving.busy}>
+      <Button
+        type="submit"
+        size="sm"
+        disabled={!editor || disabled || saving.busy}
+        aria-describedby={editor ? undefined : reasonId}
+      >
         {saving.busy ? t("sending") : (label ?? t("send"))}
       </Button>
+      {editor ? null : (
+        <p id={reasonId} className="text-sm text-muted-foreground">
+          {t("editorsOnly")}
+        </p>
+      )}
       {saving.conflict && reload ? (
         <>
           <p role="alert" className="text-sm text-destructive">

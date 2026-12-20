@@ -21,6 +21,7 @@ import { SOURCE_WORDS } from "@/views/sources.ts";
 import { useServices } from "@/app/services.tsx";
 import {
   CONTROL,
+  EditorFields,
   Facts,
   Lines,
   SaveBar,
@@ -90,53 +91,55 @@ function ScopeForm({
       aria-label={t("scope")}
       className="flex flex-col gap-3"
     >
-      <Section title={t("scope")} hint={t("scopeHint")}>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={tenantless}
-            onChange={(event) => setTenantless(event.target.checked)}
+      <EditorFields>
+        <Section title={t("scope")} hint={t("scopeHint")}>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={tenantless}
+              onChange={(event) => setTenantless(event.target.checked)}
+            />
+            {t("tenantless")}
+          </label>
+          <div className="grid grid-cols-[minmax(8rem,auto)_1fr] items-center gap-2 text-sm">
+            {(
+              [
+                ["tenantColumn", tenant, setTenant],
+                ["ownerColumn", owner, setOwner],
+                ["spaceColumn", space, setSpace],
+              ] as const
+            ).map(([key, value, set]) => (
+              <label key={key} className="contents">
+                <span className="text-muted-foreground">{t(key)}</span>
+                <Input
+                  value={tenantless ? "" : value}
+                  disabled={tenantless}
+                  list="source-columns"
+                  onChange={(event) => set(event.target.value)}
+                />
+              </label>
+            ))}
+          </div>
+          <datalist id="source-columns">
+            {(state.columns ?? []).map((item) => (
+              <option key={item.name} value={item.name} />
+            ))}
+          </datalist>
+        </Section>
+        <Section title={t("references")} hint={t("referencesHint")}>
+          <textarea
+            aria-label={t("references")}
+            className={`${CONTROL} h-20 py-1 font-mono`}
+            value={references}
+            onChange={(event) => setReferences(event.target.value)}
           />
-          {t("tenantless")}
-        </label>
-        <div className="grid grid-cols-[minmax(8rem,auto)_1fr] items-center gap-2 text-sm">
-          {(
-            [
-              ["tenantColumn", tenant, setTenant],
-              ["ownerColumn", owner, setOwner],
-              ["spaceColumn", space, setSpace],
-            ] as const
-          ).map(([key, value, set]) => (
-            <label key={key} className="contents">
-              <span className="text-muted-foreground">{t(key)}</span>
-              <Input
-                value={tenantless ? "" : value}
-                disabled={tenantless}
-                list="source-columns"
-                onChange={(event) => set(event.target.value)}
-              />
-            </label>
-          ))}
-        </div>
-        <datalist id="source-columns">
-          {(state.columns ?? []).map((item) => (
-            <option key={item.name} value={item.name} />
-          ))}
-        </datalist>
-      </Section>
-      <Section title={t("references")} hint={t("referencesHint")}>
-        <textarea
-          aria-label={t("references")}
-          className={`${CONTROL} h-20 py-1 font-mono`}
-          value={references}
-          onChange={(event) => setReferences(event.target.value)}
-        />
-        {"line" in parsed ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t("referencesInvalid", { line: parsed.line })}
-          </p>
-        ) : null}
-      </Section>
+          {"line" in parsed ? (
+            <p role="alert" className="text-sm text-destructive">
+              {t("referencesInvalid", { line: parsed.line })}
+            </p>
+          ) : null}
+        </Section>
+      </EditorFields>
       <SaveBar saving={saving} disabled={"line" in parsed} reload={edition.reload} />
     </form>
   );
@@ -193,75 +196,77 @@ function SensitivityForm({
   return (
     <form onSubmit={submit} aria-label={t("sensitivity")}>
       <Section title={t("sensitivity")} hint={t("sensitivityHint")}>
-        <table className="w-full text-sm">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <th className="font-normal">{t("column")}</th>
-              <th className="font-normal">{t("level")}</th>
-              <th className="font-normal">{t("keepPrefix")}</th>
-              <th className="font-normal">{t("keepSuffix")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const field = edited[row.key] ?? row.field;
-              return (
-                <tr key={row.key}>
-                  <td className="py-0.5 pr-2 font-mono">
-                    {row.key}
-                    {row.type ? (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {row.type}
-                      </span>
-                    ) : null}
-                    {row.reviewed ? null : (
-                      <Badge variant="outline" className="ml-2">
-                        {t("notReviewed")}
-                      </Badge>
-                    )}
-                  </td>
-                  <td className="pr-2">
-                    <select
-                      aria-label={`${t("level")} ${row.key}`}
-                      className={CONTROL}
-                      value={field.level ?? ""}
-                      onChange={(event) =>
-                        edit(row, {
-                          level:
-                            event.target.value === ""
-                              ? null
-                              : (event.target.value as
-                                  "display" | "confidential"),
-                        })
-                      }
-                    >
-                      {LEVELS.map((level) => (
-                        <option key={level} value={level}>
-                          {t(LEVEL_WORDS[level])}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  {(["keepPrefix", "keepSuffix"] as const).map((key) => (
-                    <td key={key} className="pr-2">
-                      <input
-                        type="number"
-                        min={0}
-                        aria-label={`${t(key)} ${row.key}`}
-                        className={`${CONTROL} w-16`}
-                        disabled={field.level !== "display"}
-                        value={field[key] ?? 0}
-                        onChange={(event) =>
-                          edit(row, { [key]: count(event.target.value) })
-                        }
-                      />
+        <EditorFields>
+          <table className="w-full text-sm">
+            <thead className="text-left text-muted-foreground">
+              <tr>
+                <th className="font-normal">{t("column")}</th>
+                <th className="font-normal">{t("level")}</th>
+                <th className="font-normal">{t("keepPrefix")}</th>
+                <th className="font-normal">{t("keepSuffix")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const field = edited[row.key] ?? row.field;
+                return (
+                  <tr key={row.key}>
+                    <td className="py-0.5 pr-2 font-mono">
+                      {row.key}
+                      {row.type ? (
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {row.type}
+                        </span>
+                      ) : null}
+                      {row.reviewed ? null : (
+                        <Badge variant="outline" className="ml-2">
+                          {t("notReviewed")}
+                        </Badge>
+                      )}
                     </td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    <td className="pr-2">
+                      <select
+                        aria-label={`${t("level")} ${row.key}`}
+                        className={CONTROL}
+                        value={field.level ?? ""}
+                        onChange={(event) =>
+                          edit(row, {
+                            level:
+                              event.target.value === ""
+                                ? null
+                                : (event.target.value as
+                                    "display" | "confidential"),
+                          })
+                        }
+                      >
+                        {LEVELS.map((level) => (
+                          <option key={level} value={level}>
+                            {t(LEVEL_WORDS[level])}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    {(["keepPrefix", "keepSuffix"] as const).map((key) => (
+                      <td key={key} className="pr-2">
+                        <input
+                          type="number"
+                          min={0}
+                          aria-label={`${t(key)} ${row.key}`}
+                          className={`${CONTROL} w-16`}
+                          disabled={field.level !== "display"}
+                          value={field[key] ?? 0}
+                          onChange={(event) =>
+                            edit(row, { [key]: count(event.target.value) })
+                          }
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </EditorFields>
         <SaveBar
           saving={saving}
           disabled={changed.length === 0}

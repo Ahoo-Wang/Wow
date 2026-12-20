@@ -35,19 +35,20 @@ export const DECISION_WORDS = {
 const t = textKeys("decisions", DECISION_WORDS.en);
 
 /**
- * The roles of the caller in force where the catalog's roles decide who
- * sends what (`CatalogSettings.rolesDecide`), else `null`: CoSec's policies
- * decide, or the settings are not read, and the service alone says who may.
+ * The roles the caller in force holds, as its token says; none when it says
+ * none. Whoever decides a command, the catalog's roles or CoSec's policies
+ * (`CatalogSettings.rolesDecide`), the role documented for it is what the
+ * console offers it by: a policy cannot be read ahead.
  */
-export type CallerRoles = () => readonly string[] | null;
+export type CallerRoles = () => readonly string[];
 
-/** Nobody's roles: the service alone says who may. */
-export const UNKNOWN_ROLES: CallerRoles = () => null;
+/** A caller nothing is known of: it is offered no action a role is documented for. */
+export const UNKNOWN_ROLES: CallerRoles = () => [];
 
 /**
- * `true` where the caller holds one of `any`, or the console cannot tell;
- * else `reason`, so the action is offered disabled with why rather than
- * refused once confirmed (`wow.auth.forbidden`).
+ * `true` where the caller holds one of `any`; else `reason`, so the action
+ * is offered disabled with why rather than refused once confirmed
+ * (`wow.auth.forbidden`).
  */
 export function holds(
   roles: CallerRoles,
@@ -55,7 +56,6 @@ export function holds(
   reason: string,
 ): Availability {
   const held = roles();
-  if (held === null) return true;
   return any.some((role) => held.includes(role)) ? true : reason;
 }
 
