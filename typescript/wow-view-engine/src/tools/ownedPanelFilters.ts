@@ -14,6 +14,8 @@
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import type { NewPanel } from '../dashboard/index.js';
 import type { OwnedView } from '../model/index.js';
+import { analysisScope } from '../analysis/index.js';
+import { validateDataConfig } from '../runtime/execute.js';
 import type { ViewEngine } from '../runtime/index.js';
 import {
   entryFiltersShapeRefusal,
@@ -22,13 +24,14 @@ import {
 import { blankConditionRefusal } from './filterShape.js';
 import { ownedLaneRefusal } from './inspectRecord.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
+import { buildAdHocValidationError } from './normalizeDateValue.js';
 import { isRecordObject, toolError } from './text.js';
 
 /**
  * A panel whose owned view the model wrote, its filters read as `view_query`
  * and `open_ad_hoc` read theirs: the view's own, its elements' and its
- * metrics'. One that cannot be read as one meaning, or a condition with no
- * value, which would match every record, is refused. Any other member of the
+ * metrics'. One that cannot be read as one meaning, that admission refuses,
+ * or that holds a condition with no value is refused. Any other member of the
  * view is left as it was written, for admission to judge.
  */
 function readOwnedFilters(
@@ -44,21 +47,51 @@ function readOwnedFilters(
     filterShapeRefusal(raw.filter) ??
     entryFiltersShapeRefusal(raw.elements, raw.metrics);
   if (shape) return { error: toolError('invalid_arguments', shape) };
+  // A panel's own view is an analysis unless it says otherwise.
   const read = normalizeAdHocConfig(
     definition,
     engine.limits,
-    undefined,
+    raw.kind ?? 'analysis',
     raw,
-  ) as unknown as Record<string, unknown>;
+  );
+  // What admission takes for no condition is refused, as elsewhere.
+  const scope =
+    read.kind === 'analysis' && definition.analysis
+      ? analysisScope(definition, definition.analysis, read)
+      : null;
+  const blank = [
+    blankConditionRefusal(read.filter, definition.fields, engine.kinds),
+    ...filtersOf(read, 'metrics').map(filter =>
+      blankConditionRefusal(
+        filter,
+        scope ? [...scope.fields.values()] : definition.fields,
+        engine.kinds,
+      ),
+    ),
+    ...filtersOf(read, 'elements').map((filter, at) =>
+      blankConditionRefusal(
+        filter,
+        [...(scope?.elements[at]?.fields.values() ?? [])],
+        engine.kinds,
+      ),
+    ),
+  ].find(found => found !== undefined);
+  if (blank) return { error: toolError('invalid_arguments', blank) };
+  const refused = validateDataConfig(
+    { definition, kinds: engine.kinds, limits: engine.limits },
+    read,
+  ).filter(
+    found =>
+      found.severity === 'error' &&
+      // The view's own filter is judged at its own paths, by these codes.
+      (found.code.startsWith('filter.') || found.path.includes('filter')),
+  );
+  if (refused.length > 0)
+    return { error: buildAdHocValidationError(definition, refused) };
+  const members = read as unknown as Record<string, unknown>;
   const config: Record<string, unknown> = { ...raw };
   for (const member of ['filter', 'elements', 'metrics'])
-    if (raw[member] !== undefined) config[member] = read[member];
-  const blank = [config.filter, ...metricFilters(config.metrics)]
-    .map(filter =>
-      blankConditionRefusal(filter, definition.fields, engine.kinds),
-    )
-    .find(found => found !== undefined);
-  if (blank) return { error: toolError('invalid_arguments', blank) };
+    if (raw[member] !== undefined) config[member] = members[member];
   return {
     panel: {
       ...panel,
@@ -78,10 +111,12 @@ export function readOwnedPanel(
   return lane ? { error: lane } : read;
 }
 
-function metricFilters(metrics: unknown): unknown[] {
-  return Array.isArray(metrics)
-    ? metrics.map((metric: unknown) =>
-        isRecordObject(metric) ? metric.filter : undefined,
+/** Each entry's filter, of the elements or the metrics `view` has; by place. */
+function filtersOf(view: unknown, member: 'elements' | 'metrics'): unknown[] {
+  const entries = isRecordObject(view) ? view[member] : undefined;
+  return Array.isArray(entries)
+    ? entries.map((entry: unknown) =>
+        isRecordObject(entry) ? entry.filter : undefined,
       )
     : [];
 }
