@@ -234,10 +234,9 @@ export class PanelChildren {
       };
     }
     // A scope a panel's definition refuses is no longer among that child's
-    // issues — it drops what it cannot carry and runs un-narrowed, which is
-    // right for a view a host embedded and wrong for a panel of a board: the
-    // dashboard's condition is the question the panel was put there to answer,
-    // so a panel that cannot carry it shows nothing and says why.
+    // issues: the child is held, asking nothing. A board draws the reason in
+    // the panel's place and keeps no child for it: the dashboard's condition
+    // is the question the panel was put there to answer.
     const refused = [
       ...runtime.refusedScopeFilter,
       ...runtime.getSnapshot().issues,

@@ -373,7 +373,9 @@ src/
     recordRuntime.ts          — `RecordDataViewRuntime`: the page, the selection, the export and the record read whole — a Record view's alone; `dataViewRuntime` builds the one a config's kind runs on, `isRecordRuntime` tells them apart
     restyle.ts                — `restyledOnly`: whether an apply asks the source anything the rows on screen do not answer — only drawn (a width, an order, a pin), only the summaries, or a new question
     runtimeFactory.ts         — How one runtime is assembled, `open` and `create` alike
+    resultRollover.ts         — `resultRollover`: when an analysis result stops being true of its own accord
     runtimeStore.ts           — The store both runtimes are made of: the state, its listeners, the refresh timer's bookkeeping and the rollover's (`expiresAt`), dirty-against-saved; `hasError`
+    scopeHold.ts              — `ScopeHold`: the scope a view was opened on and cannot take, its query state (`runtime.scope.refused`) while nothing is asked
     savedConditions.ts        — `conditionsDrifted`: whether the conditions in force are other than the ones the view was saved with
     scope.ts                  — What an injected scope does to admission: the merge, and what it alone is refused for
     storedConfig.ts           — `storedShapeIssues`: whether a stored config has its kind's skeleton (the kernels' `validateShape`), the gate the runtime's readers of a stored data config stop at (`readConfig`, `readState`, `regrouped`, `shapedOr`) — one that fails is handed on unread, for admission to refuse (#9068); `readState`, a held draft, applied config and baseline renamed by a new narrowing, each only where its skeleton holds; `readConfig` / `readSaved`: a stored data config as a runtime reads it — under the paths aliases rename (#3519), each condition as its field's kind reads it — on opening, for a board's panel view, and on a reload (`adoptSaved`)

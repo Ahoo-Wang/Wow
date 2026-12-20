@@ -38,7 +38,7 @@ useOpenView(engine, instanceId, { scopeFilter?, opening? }?): { runtime | null; 
 
 - 拥有所开 runtime：换 id 或卸载即释放；
 - runtime 在其下被释放（如实例被删除）时不再交出，按同一 id 重新打开，得到新 runtime 或 not-found；
-- 注入的 scopeFilter 被拒时，由 `scopeFilterIssues` 交出被拒的那几条，宿主据此提示；**第一次打开就被拒与后来被拒是同一回事**（D17-5）：被拒的收窄根本不生效，视图照自己的配置跑，屏幕上是**没收窄的那份结果**加一条告警。它读的是 `runtime.refusedScopeFilter`（runtime 自己的状态，改变时会通知）而不是某一次注入的返回值——一开就带上的那个条件是在构造里进去的，那里没有谁接得住返回值；
+- 注入的 scopeFilter 被拒时，由 `scopeFilterIssues` 交出被拒的那几条，宿主据此提示；被拒的收窄根本不生效（D17-5）。**第一次打开就被拒时视图不发查询**（#9902）：查询状态是 `runtime.scope.refused`，告警站在结果的位置上；后来被拒时前一个生效的范围留着，结果之上加一条告警。它读的是 `runtime.refusedScopeFilter`（runtime 自己的状态，改变时会通知）而不是某一次注入的返回值——一开就带上的那个条件是在构造里进去的，那里没有谁接得住返回值；
 - warning 不算拒绝，条件照常生效，warning 留在 runtime 的 `issues` 里由 UI 按 warning 呈现——否则旧的、更宽的条件仍在运行却无人知晓。（见 test/engineHooks.test.tsx「useOpenView」与 test/embeddedView.test.tsx）
 
 ## useViewList

@@ -144,8 +144,8 @@ function handleCrossDatasetDrill(
       ],
     },
   };
-  // Admitted on the target as the runtime will admit it, which runs
-  // un-narrowed where it refuses a scope.
+  // Admitted on the target as the runtime will admit it, which asks
+  // nothing where it refuses a scope.
   const refused = carried.scope
     ? carriedScopeRefusal(
         targetDef,

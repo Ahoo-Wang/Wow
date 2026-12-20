@@ -573,6 +573,7 @@ export type IssuePath = (string | number)[];
 | `runtime.query.too-many-nodes` | 这些条件组成的查询有 {count} 个节点，数据源最多收 {max} 个。请删掉一些条件。 |
 | `runtime.query.too-many-values` | 有一个条件列了 {count} 个值，数据源一个条件最多收 {max} 个。 |
 | `runtime.query.unreachable` | 没能加载数据：无法连接服务端。 |
+| `runtime.scope.refused` | 没有加载数据：页面按 {fields} 收窄这个视图，而视图不接受这个条件。 |
 | `runtime.source.unresolved` | {source} 没有注册数据源。 |
 | `runtime.summary.page-only` | 合计查询失败，表尾只汇总了本页的行。 |
 

@@ -1,4 +1,4 @@
-# Message keys — 2320.
+# Message keys — 2322.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1375,6 +1375,7 @@ label.editor.pending
 label.embed.any
 label.embed.locked
 label.embed.locked-name
+label.embed.scope-waiting
 label.embed.unavailable-removed
 label.export.all
 label.export.all-unknown
@@ -2250,6 +2251,7 @@ runtime.query.queue-full
 runtime.query.too-many-nodes
 runtime.query.too-many-values
 runtime.query.unreachable
+runtime.scope.refused
 runtime.source.unresolved
 runtime.summary.page-only
 view.abandon.failed

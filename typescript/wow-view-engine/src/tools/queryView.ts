@@ -23,6 +23,7 @@ import type {
   RecordSurfaceBinding,
   ViewToolRegistry,
 } from './types.js';
+import { isScopeRefusedQuery } from '../runtime/failure/queryFailure.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
 import {
@@ -364,7 +365,9 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         if (refusedScope.length > 0) {
           const codes = refusedScope.map(item => item.code).join(', ');
           warnings.push(
-            `Host scopeFilter was refused (${codes}); results are not narrowed by the refused host scope.`,
+            isScopeRefusedQuery(binding.runtime.getSnapshot().query.error)
+              ? `Host scopeFilter was refused (${codes}); the view queries nothing until the page that set it changes it. Do not retry; tell the user.`
+              : `Host scopeFilter was refused (${codes}); results are not narrowed by the refused host scope.`,
           );
         }
         if (warnings.length > 0) {
