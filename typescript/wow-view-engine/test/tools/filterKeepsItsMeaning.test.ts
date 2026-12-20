@@ -750,6 +750,17 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
     });
   });
 
+  it('keeps a strict absolute bound on a field compared by instant', () => {
+    const absolute = { type: 'absolute', from: '2026-01-31T10:00:00Z' };
+    expect(
+      normalizeFilterInput({ op: 'lt', field: 'createdAt', value: absolute }, [
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      ]),
+    ).toMatchObject({
+      children: [{ operator: 'lte', value: absolute }],
+    });
+  });
+
   it('keeps a strict relative bound on a field compared by instant', () => {
     const relative = {
       type: 'relative',
