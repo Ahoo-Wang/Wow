@@ -376,6 +376,7 @@ export interface CommandClientOptions {
 // @public
 export class CommandFailedError extends Error {
     constructor(result: RefusedResult, options?: {
+        problem?: Problem;
         cause?: unknown;
     });
     readonly cause?: unknown;
@@ -383,6 +384,7 @@ export class CommandFailedError extends Error {
     readonly error?: ErrorInfo;
     // (undocumented)
     readonly name = "CommandFailedError";
+    readonly problem?: Problem;
     get requestId(): string;
     readonly result: RefusedResult;
     readonly violations: readonly Violation[];

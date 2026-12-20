@@ -139,9 +139,15 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
   /** The version the aggregate must be at (`If-Match`). */
   readonly expectedVersion?: number;
   /**
-   * When `true`, a command result with status `failed`
-   * ({@link CommandResultStatus.FAILED}) rejects with {@link CommandFailedError}
-   * instead of resolving normally. Defaults to `false`.
+   * How `send` and `wait` reject a failed command
+   * ({@link CommandResultStatus.FAILED}). The service answers a failed
+   * result as a problem carrying the result, never as a success: when `true`
+   * a failure no retry can help (`retry: 'none'`) rejects with
+   * {@link CommandFailedError}, and one a retry may help (a wait that timed
+   * out, a busy node) with its {@link WowProblemError} and the retry it
+   * advises; when `false` (the default) every one with its
+   * {@link WowProblemError}, whose `result` is the failed one. Not read by
+   * `stream`, which emits every result.
    */
   readonly throwOnFailed?: boolean;
 }
@@ -475,6 +481,22 @@ export class CommandClient {
             cause: error,
           });
         }
+        // The service answers a failed result as a problem, never a 2xx
+        // (#9882): that is where the flag is read. A failure a retry may
+        // help (a wait that timed out, a busy node) keeps its problem error
+        // and the retry it advises; a result with no ref is no command's.
+        if (
+          request.throwOnFailed === true &&
+          error instanceof WowProblemError &&
+          error.retry === 'none' &&
+          error.result?.status === CommandResultStatus.FAILED &&
+          namesItsAggregate(error.result)
+        ) {
+          throw new CommandFailedError(error.result, {
+            problem: error.problem,
+            cause: error,
+          });
+        }
         throw error;
       }
       const { answer, bound } = sent;
@@ -672,6 +694,12 @@ function settled<R>(
     });
   }
   return result;
+}
+
+/** Whether a result from a problem names the aggregate it is about. */
+function namesItsAggregate(result: RefusedResult): boolean {
+  const ref = (result as { readonly ref?: { readonly type?: unknown } }).ref;
+  return typeof ref?.type === 'object' && ref.type !== null;
 }
 
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(

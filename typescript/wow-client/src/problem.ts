@@ -264,7 +264,9 @@ export class WowProblemError extends Error {
  *   parse), a technical failure (a busy or closing node, a store or a broker
  *   that is down, a wait that timed out) or a failed result: a
  *   {@link WowProblemError}, with its result when the service sent one, and
- *   what a retry may do ({@link WowProblemError.retry}).
+ *   what a retry may do ({@link WowProblemError.retry}); save that, with
+ *   {@link CommandRequest.throwOnFailed}, a failed result no retry can help
+ *   (`retry: 'none'`) is a {@link CommandFailedError}.
  *
  * `stream` emits every result, whatever its status.
  */
@@ -335,14 +337,19 @@ export class CommandFailedError extends Error {
   readonly error?: ErrorInfo;
   /** The fields the command broke, when present on the result's error. */
   readonly violations: readonly Violation[];
+  /** The problem the failed result came in, when the service sent one. */
+  readonly problem?: Problem;
   /** The error this one explains. */
   readonly cause?: unknown;
 
   /**
    * @param result - The failed result (must have status `failed`)
-   * @param options - The error this one explains
+   * @param options - The problem it came in, and the error this one explains
    */
-  constructor(result: RefusedResult, options: { cause?: unknown } = {}) {
+  constructor(
+    result: RefusedResult,
+    options: { problem?: Problem; cause?: unknown } = {},
+  ) {
     if (result.status !== CommandResultStatus.FAILED) {
       throw new TypeError(
         `A command failure has a failed result, not ${result.status}.`,
@@ -358,6 +365,7 @@ export class CommandFailedError extends Error {
     this.result = result;
     if (result.error != null) this.error = result.error;
     this.violations = result.error?.violations ?? [];
+    if (options.problem !== undefined) this.problem = options.problem;
     if (options.cause !== undefined) this.cause = sanitizeCause(options.cause);
   }
 
