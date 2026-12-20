@@ -125,7 +125,7 @@ describe('DataWorkbench interaction', () => {
   it('selects rows and reports the count', async () => {
     await open();
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
 
     await waitFor(() => expect(screen.getByText('2 selected')).toBeDefined());
 
@@ -797,7 +797,7 @@ describe('the record workbench layout', () => {
     // own export is a different control and is there all along.
     expect(screen.queryByRole('button', { name: /\d+ selected/ })).toBeNull();
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
 
     expect(
       await screen.findByRole('button', { name: 'Export 2 selected' }),

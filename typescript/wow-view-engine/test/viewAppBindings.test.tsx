@@ -1,0 +1,96 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { act, cleanup, render, screen } from '@testing-library/react';
+import type { Fetcher } from '@ahoo-wang/fetcher';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ViewHost, createWowViewApp } from '../src/ui/index.js';
+import { useBindings } from '../src/ui/workbench/ViewEngineProvider.js';
+import { QueryModels } from '@ahoo-wang/wow-client/dsl';
+import { ordersDescriptor } from './fixtures/descriptor.js';
+
+afterEach(cleanup);
+
+const descriptor = { ...ordersDescriptor(), model: QueryModels.DATASET };
+
+/** A dataset service listing one dataset, `retail.sales`. */
+function service() {
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith('/view-store/capabilities'))
+      return new Response('{}', { status: 404 });
+    if (url.endsWith('/wow/dataset'))
+      return Response.json({
+        datasets: [
+          {
+            name: 'retail.sales',
+            context: 'retail',
+            dataset: 'sales',
+            title: 'Sales',
+            path: '/retail/sales/query',
+            version: descriptor.version,
+          },
+        ],
+      });
+    return Response.json(descriptor, {
+      headers: { ETag: `"${descriptor.version}"` },
+    });
+  });
+  return { fetch } as unknown as Fetcher;
+}
+
+function Route() {
+  const binding = useBindings()('retail.sales');
+  return <p>{binding?.route ? 'routed' : 'not routed'}</p>;
+}
+
+describe("a WowViewApp's bindings under a ViewHost drawn before they exist", () => {
+  it('reach the host once a refresh derives them (#9948)', async () => {
+    const app = createWowViewApp({
+      fetcher: service(),
+      datasets: { route: (_dataset, id) => `/sales/${id}` },
+    });
+    render(
+      <ViewHost app={app}>
+        <Route />
+      </ViewHost>,
+    );
+    expect(screen.getByText('not routed')).toBeTruthy();
+
+    await act(async () => {
+      await app.ready();
+    });
+
+    expect(app.bindings.map(binding => binding.definitionId)).toEqual([
+      'retail.sales',
+    ]);
+    expect(screen.getByText('routed')).toBeTruthy();
+    app.dispose();
+  });
+
+  it('follow a refresh of the datasets that did not go through the app, as the switcher makes', async () => {
+    const app = createWowViewApp({
+      fetcher: service(),
+      datasets: { route: (_dataset, id) => `/sales/${id}` },
+    });
+    const told = vi.fn();
+    app.subscribeBindings?.(told);
+
+    await app.datasets!.refresh();
+
+    expect(app.bindings.map(binding => binding.definitionId)).toEqual([
+      'retail.sales',
+    ]);
+    expect(told).toHaveBeenCalledTimes(1);
+    app.dispose();
+  });
+});

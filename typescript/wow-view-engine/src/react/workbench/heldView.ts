@@ -29,6 +29,7 @@ import type {
   ViewKind,
 } from '../../model/index.js';
 import { drillFilter, narrowsTo } from '../../analysis/index.js';
+import { ranFilter } from '../ranFilter.js';
 import { defaultRecordConfig } from '../../record/index.js';
 import type {
   AnyViewRuntime,
@@ -288,13 +289,14 @@ export function useHeldCommands({
         definition.kind !== 'data'
       )
         return;
-      // Under what ran, not what is being typed: the row came from the
-      // applied conditions.
+      // Under what the row ran under, not what is being typed nor what
+      // Apply promoted since: the rows on screen stay while the next answer
+      // is on its way, and after it failed (#9918).
       // Advanced where the row's range could not flatten beside the
       // analysis's own on the same field (`drillFilter`).
       const config: RecordViewConfig = withFilterMode({
         ...defaultRecordConfig(definition, engine.limits),
-        filter: drillFilter(state.applied.filter, conditions),
+        filter: drillFilter(ranFilter(state, state.applied.filter), conditions),
       });
       if (onDrilldown) {
         onDrilldown({

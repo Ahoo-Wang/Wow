@@ -61,6 +61,7 @@ export const recordZhCN = {
   // 量词：记录数一律「条」（已选、共 N 条记录、导出 N 条），配置项、条件与
   // 检查发现一律「项」（N 项未应用、N 项待修正、还有 N 项）。
   'label.toolbar.selected': '已选 {count} 条',
+  'label.toolbar.selected-on-page': '本页已选 {count} 条',
   'label.toolbar.clear-selection': '清除选择',
   'label.toolbar.actions': '操作',
   'label.toolbar.page': '第 {index} 页',
@@ -87,7 +88,7 @@ export const recordZhCN = {
   'label.record.filter-required': '先添加一个条件',
   'label.record.filter-required-hint':
     '这个数据源不一次列出全部记录，先加一个条件缩小范围。',
-  'label.record.select-all': '选择全部行',
+  'label.record.select-all': '选择本页的行',
   'label.record.select': '选择 {key}',
   'label.record.select.hint':
     '按住 Shift 勾选，从上一次勾选的那条到这一条之间的记录一并选中或取消。',

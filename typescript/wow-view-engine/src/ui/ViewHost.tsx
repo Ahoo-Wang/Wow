@@ -11,7 +11,14 @@
  * limitations under the License.
  */
 
-import { useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewDestination, ViewRouter } from '../runtime/routes.js';
 import type { ViewRolePreset } from '../runtime/viewStoreCapabilities.js';
@@ -128,6 +135,11 @@ export interface ViewHostProps {
   children: ReactNode;
 }
 
+/** No bindings from an app, one array so the host's memo stays still. */
+const NO_BINDINGS: readonly ViewBinding[] = [];
+
+function noop() {}
+
 /**
  * The host's one entry (host-integration.md 4.2): accepts
  * either a one-stop `app` from `createWowViewApp()` or individual ports
@@ -161,12 +173,21 @@ export function ViewHost({
   const activeToolRegistry = useToolRegistry(toolRegistry);
   const detail = useAddressedDetail(own);
   const engine = ownEngine ?? app?.engine;
+  // Read again whenever the app's change: a dataset found after the host
+  // first drew gets its route and its detail too (#9948).
+  const appBindings = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => app?.subscribeBindings?.(listener) ?? noop,
+      [app],
+    ),
+    () => app?.bindings ?? NO_BINDINGS,
+    () => app?.bindings ?? NO_BINDINGS,
+  );
   const bindings = useMemo(() => {
-    const appBindings = app?.bindings ?? [];
     if (appBindings.length === 0) return ownBindings;
     if (!ownBindings?.length) return appBindings;
     return [...appBindings, ...ownBindings];
-  }, [app, ownBindings]);
+  }, [appBindings, ownBindings]);
   const entities = useMemo(() => {
     const appEntities = app?.entities ?? [];
     if (appEntities.length === 0) return ownEntities;

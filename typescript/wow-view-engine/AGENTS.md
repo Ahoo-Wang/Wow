@@ -548,6 +548,7 @@ src/
     useDatasets.ts            — `useDatasets` (D93): the datasets a `DatasetResources` serves, read again when the host's `key` (the caller) changes and on `refresh`, nothing read while `paused`, with the duplicates left out, `loading` and `error`
     useDashboard.ts           — Dashboard panels, geometry and state; the board's edit commands, its tabs, `preload` for a view about to be added, and a press on a panel's group (`crossFilter`, `pressed`, `destination`, `destinationDashboard`)
     usePanelFollowUps.ts      — The follow-up menu on a dashboard panel (D22 H): `useAnalysisResult`'s workbench half routed to the host (`ViewNavigation` of kind `unsaved`, the board's filters folded into the view's own), and `ownedNavigation` for a board's own analysis
+    ranFilter.ts              — `ranFilter`: the conditions the rows on screen ran under (`ViewResult.own`), which a press on a row drills under (#9918)
     useFilterEditor.ts        — One view's filter editor: the tree bound to its runtime's draft, with the mode, what is in force, and when to run
     filterTree.ts             — `FilterTreeController` and `treeController`: editing a filter tree and nothing about the view around it, the one stateless implementation a view's draft, a condition's predicate and a metric's condition each bind
     useRecordExport.ts        — The export run: scope, progress, the ceiling, delivery

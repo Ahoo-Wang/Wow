@@ -252,7 +252,7 @@ export const Loading: Story = {
     // And nothing around the skeleton that counts rows there are not any of
     // yet. The columns come from a result there has not been one of, so the
     // header used to be the dead table's — one cell with a tab-reachable
-    // "Select all rows" in it — and the bar below it said "0 on this page"
+    // "Select the rows on this page" in it — and the bar below it said "0 on this page"
     // beside a live Next page.
     await expect(table.querySelector('thead')).toBeNull();
     await expect(

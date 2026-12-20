@@ -234,6 +234,28 @@ describe('the ✕ on a condition in force', () => {
     expect(saying(state.draft.filter)).toEqual([]);
   });
 
+  it('reads its path in the tree the rows ran under, while a newer apply is unanswered (#9916)', async () => {
+    const { runtime, source } = await opened({
+      op: 'and',
+      children: [PAID, OVER_TEN],
+    });
+    const { result } = renderHook(() => useFilterEditor(runtime));
+    // The first condition taken out and applied; the answer never lands,
+    // so the badges still describe both, `status` at [0].
+    vi.mocked(source.paged).mockReturnValueOnce(new Promise(() => {}));
+    act(() => {
+      runtime.edit({ filter: { op: 'and', children: [OVER_TEN] } });
+      runtime.apply();
+    });
+
+    act(() => result.current.unset([[0]]));
+
+    // `amount`, at [0] of what is in force, is not what the badge named.
+    const state = runtime.getSnapshot();
+    expect(saying(state.applied.filter)).toEqual(['amount']);
+    expect(saying(state.draft.filter)).toEqual(['amount']);
+  });
+
   it('leaves the draft alone where the reader has rewritten that condition', async () => {
     const { runtime } = await opened({ op: 'and', children: [PAID, OVER_TEN] });
     const { result } = renderHook(() => useFilterEditor(runtime));

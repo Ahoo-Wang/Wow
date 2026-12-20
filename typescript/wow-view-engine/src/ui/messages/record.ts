@@ -72,6 +72,7 @@ export const recordMessages = {
   'label.toolbar.arrange': 'Table settings',
   'label.toolbar.freshness': 'Freshness',
   'label.toolbar.selected': '{count} selected',
+  'label.toolbar.selected-on-page': '{count} selected on this page',
   'label.toolbar.clear-selection': 'Clear selection',
   'label.toolbar.actions': 'Actions',
 
@@ -125,7 +126,7 @@ export const recordMessages = {
   'label.record.filter-required': 'Add a condition first',
   'label.record.filter-required-hint':
     'This data source does not list every record at once. Add a condition to narrow what it lists.',
-  'label.record.select-all': 'Select all rows',
+  'label.record.select-all': 'Select the rows on this page',
   'label.record.select': 'Select {key}',
   // Said as every row checkbox's description, once per surface: the range
   // a Shift+press makes is otherwise invisible until it has been made.

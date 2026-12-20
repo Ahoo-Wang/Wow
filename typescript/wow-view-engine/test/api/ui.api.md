@@ -1483,6 +1483,7 @@ interface DatasetResourcesOptions {
     onCatalogError?(catalog: number, error: unknown): void;
     onDuplicate?(duplicate: DatasetDuplicate): void;
     onError?(entry: DatasetDirectoryEntry, error: unknown): void;
+    onRefreshed?(refresh: DatasetRefresh): void;
     onWordingError?(error: unknown): void;
 }
 
@@ -3960,6 +3961,7 @@ const enCatalogue: {
     'label.toolbar.arrange': string;
     'label.toolbar.freshness': string;
     'label.toolbar.selected': string;
+    'label.toolbar.selected-on-page': string;
     'label.toolbar.clear-selection': string;
     'label.toolbar.actions': string;
     'label.toolbar.page': string;
@@ -9362,6 +9364,7 @@ export interface WowViewApp {
     readonly entities: readonly EntityBinding[];
     ready(options?: ReadOptions): Promise<WowViewAppReady>;
     refreshDatasets(options?: ReadOptions): Promise<DatasetRefresh>;
+    subscribeBindings?(listener: () => void): () => void;
 }
 
 // @public

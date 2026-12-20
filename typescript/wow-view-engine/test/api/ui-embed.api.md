@@ -3513,6 +3513,7 @@ const enCatalogue: {
     'label.toolbar.arrange': string;
     'label.toolbar.freshness': string;
     'label.toolbar.selected': string;
+    'label.toolbar.selected-on-page': string;
     'label.toolbar.clear-selection': string;
     'label.toolbar.actions': string;
     'label.toolbar.page': string;

@@ -86,7 +86,8 @@ describe('Shift ranges in the record table', () => {
     fireEvent.click(box('o-2'));
     shiftPress('o-4');
     expect(ticked()).toEqual(['o-2', 'o-3', 'o-4']);
-    expect(screen.getByText('3 selected')).toBeDefined();
+    // Fifty match and five are on screen: the count is the page's (#9969).
+    expect(screen.getByText('3 selected on this page')).toBeDefined();
   });
 
   it('selects upwards just as it does downwards', async () => {
@@ -109,7 +110,7 @@ describe('Shift ranges in the record table', () => {
 
   it('clears the range when the pressed row is being cleared', async () => {
     await open();
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select the rows on this page'));
     fireEvent.click(box('o-2'));
     expect(ticked()).toEqual(['o-1', 'o-3', 'o-4', 'o-5']);
     // o-2 is the anchor and clear; o-4 is selected, so the range goes the
@@ -200,7 +201,9 @@ describe('Shift ranges in the record table', () => {
     );
     // The header's checkbox selects the page; there is no range to it.
     expect(
-      screen.getByLabelText('Select all rows').getAttribute('aria-describedby'),
+      screen
+        .getByLabelText('Select the rows on this page')
+        .getAttribute('aria-describedby'),
     ).toBeNull();
   });
 });

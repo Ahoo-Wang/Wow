@@ -20,6 +20,7 @@ import type {
   ViewConfig,
 } from '../model/index.js';
 import { drillFilter } from '../analysis/index.js';
+import { ranFilter } from './ranFilter.js';
 import { defaultRecordConfig } from '../record/index.js';
 import type {
   DashboardOrigin,
@@ -105,7 +106,8 @@ export function usePanelFollowUps(
         const away = handed();
         const config: RecordViewConfig = {
           ...defaultRecordConfig(definition, runtime.limits),
-          filter: drillFilter(state.applied.filter, [
+          // Under what the row ran under (#9918).
+          filter: drillFilter(ranFilter(state, state.applied.filter), [
             ...handedConditions(away.filter),
             ...conditions,
           ]),
