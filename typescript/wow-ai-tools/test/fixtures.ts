@@ -31,10 +31,6 @@ import type {
   ViewResource,
   ViewSource,
 } from '@ahoo-wang/wow-view-engine';
-type PanelReference = {
-  readonly definitionId: string;
-  readonly instanceId: string;
-};
 
 export const NOW = new Date('2026-09-16T10:30:00.000Z');
 
@@ -264,19 +260,6 @@ export function savedInstance(
     config: recordConfig(),
     ...overrides,
   };
-}
-
-/** What `validateDashboard` is given for one referenced instance. */
-export function panelReference(
-  instance: Partial<ViewInstance> = {},
-  definition: Partial<DataViewDefinition> = {},
-): PanelReference {
-  const found = savedInstance(instance);
-  const owner = ordersDefinition(definition);
-  // What `RuntimeFactory.resolvePanel` computes: the definition's own
-  // fields, whatever the view does below them — a panel's filter is the
-  // query root, and an expansion adds nothing a binding could point at.
-  return { instance: found, definition: owner, fields: owner.fields };
 }
 
 /** Narrows an open view's config to the record kind, or fails the test. */
