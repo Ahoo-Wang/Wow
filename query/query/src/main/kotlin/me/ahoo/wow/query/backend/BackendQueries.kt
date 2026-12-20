@@ -186,8 +186,9 @@ internal suspend fun QueryBackend.paged(
 
 /**
  * One cursor page of [query]: `page(Keyset)` for one row more than the page, the look-ahead that decides whether a
- * next page exists. The next token encodes the native position of the page's last row, never a value from the
- * rows, so no value of a row can leak into it. A token that does not decode for this model and effective sort is
+ * next page exists. The next token encodes the native position of the page's last row: its value of each field of
+ * the effective sort, the unique key's among them, readable by whoever holds the token. The caller keeps a position from
+ * one who may not read those fields. A token that does not decode for this model and effective sort is
  * rejected as `Invalid cursor.` before any I/O.
  */
 @WowSpi

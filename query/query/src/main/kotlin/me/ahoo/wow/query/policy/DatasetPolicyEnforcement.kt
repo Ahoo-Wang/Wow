@@ -16,8 +16,10 @@ package me.ahoo.wow.query.policy
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -27,31 +29,45 @@ import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PagingMode
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SortCapable
+import me.ahoo.wow.api.query.SpaceIdFilter
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.FieldFilterDescriptor
 import me.ahoo.wow.query.descriptor.FieldSortDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
+import me.ahoo.wow.query.descriptor.RecordDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
+import me.ahoo.wow.query.descriptor.StreamDescriptor
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.filter.QueryContext
+import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.versionOf
+import me.ahoo.wow.spi.auth.Authorization
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -73,9 +89,71 @@ internal object DatasetPolicyEnforcement {
     private const val MASKED_LITERAL = "***"
     private const val K_COUNT_PREFIX = "_k_count"
 
-    /** Coroutine-scoped trusted row filter emitted by the active Layer 3 decision for the current dataset operation. */
-    internal class ActiveRowFilter(val filter: FilterExpression) : AbstractCoroutineContextElement(Key) {
-        companion object Key : CoroutineContext.Key<ActiveRowFilter>
+    /**
+     * One operation on [dataset] as Layer 3 restricts it: what [resolver] decides of its caller, asked once the caller
+     * may read the model at all ([after]), and what the steps after it read of that decision. The query is what the
+     * caller submitted, `null` where the operation submits none; its answer may carry positions: a cursor's token, a
+     * streamed record's.
+     */
+    internal class Operation(
+        private val resolver: DatasetPolicyResolver,
+        private val dataset: QueryDataset,
+        private val query: Any? = null,
+        private val positions: Boolean = false,
+    ) : AbstractCoroutineContextElement(Key) {
+        /** What [resolver] decided; nothing restricted before it is asked, or when there is no caller to ask about. */
+        @Volatile
+        var decision: DatasetPolicyDecision = DatasetPolicyDecision.ALLOW
+            private set
+
+        @Volatile
+        var rowFilter: FilterExpression = MatchAllFilter
+            private set
+
+        /** How the aggregation was rewritten for [DatasetPolicyDecision.minGroupCount]. */
+        @Volatile
+        var kAnonymity: KAnonymityPlan? = null
+
+        suspend fun decide(caller: Caller, action: ReadAction) {
+            val decided = evaluate(resolver, dataset, caller, action)
+            query?.let { validateQuery(it, decided, dataset) }
+            if (positions) {
+                protectedPosition(decided, dataset)?.let { throw positionDenied(it, dataset) }
+            }
+            rowFilter = compileRowFilter(decided, dataset)
+            decision = decided
+        }
+
+        fun applied(record: ObjectNode): ObjectNode = applyColumnActions(record, decision, dataset)
+
+        fun applied(records: List<ObjectNode>): List<ObjectNode> =
+            if (decision.columnActions.isEmpty()) records else records.map { applied(it) }
+
+        companion object Key : CoroutineContext.Key<Operation>
+    }
+
+    /**
+     * [authorizer], then the Layer 3 policy of the [Operation] under way: a caller [authorizer] refuses is told that
+     * refusal and nothing of the policy, whose decision point is not asked.
+     */
+    internal fun after(authorizer: ReadAuthorizer): ReadAuthorizer = ReadAuthorizer { caller, read ->
+        val verdict = authorizer.authorize(caller, read)
+        if (verdict !is Authorization.Denied) coroutineContext[Operation]?.decide(caller, read)
+        verdict
+    }
+
+    /** Filter registered on a dataset gateway to rewrite an aggregation for the [Operation]'s `minGroupCount`. */
+    internal val K_ANONYMITY_FILTER: QueryFilter = object : QueryFilter {
+        override val order: Int = Int.MIN_VALUE
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
+            val query = context.query as? AggregationQuery ?: return context.query
+            val operation = coroutineContext[Operation] ?: return context.query
+            val plan = enforceKAnonymity(query, operation.decision.minGroupCount)
+            operation.kAnonymity = plan
+            return plan.query as Q
+        }
     }
 
     /** Policy registered on a dataset gateway to inject the active Layer 3 row filter as a trusted AND conjunct. */
@@ -83,7 +161,7 @@ internal object DatasetPolicyEnforcement {
         override val order: Int = ScopeQueryPolicy.ORDER + 2
 
         override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression =
-            coroutineContext[ActiveRowFilter]?.filter ?: MatchAllFilter
+            coroutineContext[Operation]?.rowFilter ?: MatchAllFilter
     }
 
     /** Evaluates [resolver] for [caller] on [dataset], enforces the static confidential floor, and fails on denial. */
@@ -95,20 +173,75 @@ internal object DatasetPolicyEnforcement {
     ): DatasetPolicyDecision {
         if (resolver === DatasetPolicyResolver.ALLOW_ALL) return DatasetPolicyDecision.ALLOW
         val acting = caller.caller ?: return DatasetPolicyDecision.ALLOW
-        if (acting.service) return DatasetPolicyDecision.ALLOW
         val action = ReadAction(dataset.name, QueryModel.DATASET, operation, caller.entry, caller.vouched)
+        return evaluate(resolver, dataset, acting, action)
+    }
+
+    private suspend fun evaluate(
+        resolver: DatasetPolicyResolver,
+        dataset: QueryDataset,
+        caller: Caller,
+        action: ReadAction,
+    ): DatasetPolicyDecision {
+        if (caller.service) return DatasetPolicyDecision.ALLOW
         val enforced = DatasetPolicyDecisions.enforceConfidentialFloor(
-            resolver.resolve(acting, dataset, action),
+            canonical(resolver.resolve(caller, dataset, action), dataset),
             dataset
         )
         if (!enforced.authorized) {
             throw ReadDeniedException(
                 enforced.denyCode ?: FrameworkCodes.AUTH_FORBIDDEN,
-                "Dataset policy denied $operation on [${dataset.name}].",
+                "Dataset policy denied ${action.operation} on [${dataset.name}].",
             )
         }
         return enforced
     }
+
+    /** [decision] with each column under its own name, the strictest action of those it was given under its aliases. */
+    private fun canonical(decision: DatasetPolicyDecision, dataset: QueryDataset): DatasetPolicyDecision {
+        val aliases = aliasMapOf(dataset)
+        if (aliases.isEmpty() || decision.columnActions.keys.all { canonicalize(it, aliases) == it }) return decision
+        val actions = LinkedHashMap<String, ColumnAction>()
+        decision.columnActions.forEach { (column, action) ->
+            actions.merge(canonicalize(column, aliases), action, ColumnAction::stricterOf)
+        }
+        return DatasetPolicyDecision(
+            authorized = decision.authorized,
+            denyCode = decision.denyCode,
+            rowFilter = decision.rowFilter,
+            columnActions = actions,
+            minGroupCount = decision.minGroupCount,
+        )
+    }
+
+    /**
+     * The column of [dataset]'s unique key [decision] protects, or `null`: a cursor's token and a streamed record's
+     * position hold the last row's tenant and identity as they are stored, readable by whoever holds them.
+     */
+    fun protectedPosition(decision: DatasetPolicyDecision, dataset: QueryDataset): String? {
+        val protected = nonComparable(decision, dataset)
+        return listOfNotNull(dataset.scope.tenant, dataset.identity)
+            .firstNotNullOfOrNull { matchesProtected(it.path, protected) }
+    }
+
+    private fun positionDenied(column: String, dataset: QueryDataset) = ReadDeniedException(
+        FrameworkCodes.AUTH_FORBIDDEN,
+        "Dataset [${dataset.name}] cannot be read by cursor while column [$column] is protected by dataset policy: " +
+            "a position holds its value. Read it by page.",
+    )
+
+    /** The columns a query may not compare, sort, search or aggregate under [decision]. */
+    private fun nonComparable(decision: DatasetPolicyDecision, dataset: QueryDataset): Set<String> =
+        decision.columnActions.filter { (column, action) ->
+            when (action) {
+                ColumnAction.DENY, ColumnAction.REDACT -> true
+                ColumnAction.MASK -> !dataset.masksStatically(column)
+                ColumnAction.ALLOW -> false
+            }
+        }.keys
+
+    private fun QueryDataset.masksStatically(column: String): Boolean =
+        declaration.fields[QueryField(column)]?.maskRule is DeclarationValue.Set
 
     /** Compiles [decision]'s `rowFilter` onto declared dataset logical fields (fail-closed on unknown attributes). */
     fun compileRowFilter(decision: DatasetPolicyDecision, dataset: QueryDataset): FilterExpression {
@@ -129,9 +262,26 @@ internal object DatasetPolicyEnforcement {
         val stripAlias: String? = null,
     )
 
-    private class QueryReferences {
+    /**
+     * The columns a query names, each by its whole path: a field inside an expanded or matched element is written
+     * relative to it.
+     */
+    private class QueryReferences(val dataset: QueryDataset) {
         val columns: MutableSet<String> = LinkedHashSet()
+
+        /** Those of [columns] whose value is read whole, the columns below them with it. */
+        val values: MutableSet<String> = LinkedHashSet()
         var unqualifiedSearch: Boolean = false
+        private val aliases: Map<String, String> = aliasMapOf(dataset)
+
+        fun add(field: QueryField<*>, scope: String?): String = add(field.path, scope)
+
+        fun add(path: String, scope: String?): String =
+            canonicalize(if (scope == null) path else "$scope.$path", aliases).also(columns::add)
+
+        fun addValue(field: QueryField<*>, scope: String?) {
+            values += add(field, scope)
+        }
     }
 
     /**
@@ -143,13 +293,8 @@ internal object DatasetPolicyEnforcement {
     fun validateQuery(query: Any, decision: DatasetPolicyDecision, dataset: QueryDataset) {
         if (decision.columnActions.isEmpty()) return
         val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
-        val nonComparable = decision.columnActions.filterValues { action ->
-            action == ColumnAction.DENY || action == ColumnAction.REDACT
-        }.keys + decision.columnActions.filter { (col, action) ->
-            action == ColumnAction.MASK && dataset.declaration.fields[QueryField(col)]?.maskRule !is DeclarationValue.Set
-        }.keys
-
-        if (denied.isEmpty() && nonComparable.isEmpty()) return
+        val nonComparable = nonComparable(decision, dataset)
+        if (nonComparable.isEmpty()) return
         val aliases = aliasMapOf(dataset)
 
         if (query is Queryable<*>) {
@@ -163,15 +308,17 @@ internal object DatasetPolicyEnforcement {
                     )
                 }
         }
-        val refs = referencedColumns(query)
-        val canonicalRefs = refs.columns.map { canonicalize(it, aliases) }
-        canonicalRefs.firstNotNullOfOrNull { matchesProtected(it, denied) }?.let { col ->
+        val refs = referencedColumns(query, dataset)
+        fun referenced(protected: Set<String>): String? =
+            refs.columns.firstNotNullOfOrNull { matchesProtected(it, protected) }
+                ?: refs.values.firstNotNullOfOrNull { value -> protected.firstOrNull { it.startsWith("$value.") } }
+        referenced(denied)?.let { col ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
                 "Column [$col] of dataset [${dataset.name}] is denied by dataset policy.",
             )
         }
-        canonicalRefs.firstNotNullOfOrNull { matchesProtected(it, nonComparable) }?.let { col ->
+        referenced(nonComparable)?.let { col ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
                 "Column [$col] of dataset [${dataset.name}] is protected by dataset policy and cannot be filtered, sorted, searched, or aggregated.",
@@ -190,14 +337,10 @@ internal object DatasetPolicyEnforcement {
         if (decision.columnActions.isEmpty()) return record
         decision.columnActions.forEach { (column, action) ->
             when (action) {
-                ColumnAction.DENY -> record.remove(column)
-                ColumnAction.REDACT -> if (record.has(column)) record.putNull(column)
-                ColumnAction.MASK -> {
-                    val staticallySensitive =
-                        dataset.declaration.fields[QueryField(column)]?.maskRule is DeclarationValue.Set
-                    if (!staticallySensitive && record.has(column) && !record[column].isNull) {
-                        record.put(column, MASKED_LITERAL)
-                    }
+                ColumnAction.DENY -> record.at(column) { holder, name -> holder.remove(name) }
+                ColumnAction.REDACT -> record.at(column) { holder, name -> holder.putNull(name) }
+                ColumnAction.MASK -> if (!dataset.masksStatically(column)) {
+                    record.at(column) { holder, name -> if (!holder[name].isNull) holder.put(name, MASKED_LITERAL) }
                 }
                 ColumnAction.ALLOW -> Unit
             }
@@ -206,38 +349,42 @@ internal object DatasetPolicyEnforcement {
     }
 
     /**
+     * Runs [action] on each object of this value that holds the last property of [path], with that property's name:
+     * below an array in each of its elements. A property whose own name has dots is found under it too.
+     */
+    private fun JsonNode.at(path: String, action: (ObjectNode, String) -> Unit) {
+        when (this) {
+            is ArrayNode -> forEach { it.at(path, action) }
+            is ObjectNode -> {
+                var dot = path.indexOf('.')
+                while (dot > 0) {
+                    get(path.substring(0, dot))?.at(path.substring(dot + 1), action)
+                    dot = path.indexOf('.', dot + 1)
+                }
+                if (has(path)) action(this, path)
+            }
+            else -> Unit
+        }
+    }
+
+    /**
      * Applies [decision]'s `columnActions` and `minGroupCount` to [descriptor] and recomputes
      * [QueryModelDescriptor.version] mixing the caller's canonical column-policy fingerprint so HTTP `ETag`s
      * never collide across roles.
      */
-    fun applyDescriptor(descriptor: QueryModelDescriptor, decision: DatasetPolicyDecision): QueryModelDescriptor {
+    fun applyDescriptor(
+        descriptor: QueryModelDescriptor,
+        decision: DatasetPolicyDecision,
+        dataset: QueryDataset,
+    ): QueryModelDescriptor {
         if (decision.columnActions.isEmpty() && decision.minGroupCount == null) return descriptor
-        val actions = decision.columnActions
-        val denied = actions.filterValues { it == ColumnAction.DENY }.keys
-        val fields = descriptor.fields.mapNotNull { field ->
-            when (actions[field.path]) {
-                ColumnAction.DENY -> null
-                ColumnAction.REDACT -> field.copy(
-                    enum = null,
-                    sensitivity = SensitivityDescriptor(SensitivityLevel.CONFIDENTIAL, comparable = false),
-                    filter = FieldFilterDescriptor(emptyList()),
-                    sort = FieldSortDescriptor(paged = false, cursor = false),
-                    aggregate = null,
-                )
-                ColumnAction.MASK -> if (field.sensitivity == null) {
-                    field.copy(
-                        enum = null,
-                        sensitivity = SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = false),
-                        filter = FieldFilterDescriptor(emptyList()),
-                        sort = FieldSortDescriptor(paged = false, cursor = false),
-                        aggregate = null,
-                    )
-                } else {
-                    field
-                }
-                ColumnAction.ALLOW, null -> field
-            }
-        }
+        val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
+        // A column's action is that of every column below it, the strictest where several hold.
+        val actions = descriptor.fields.mapNotNull { field ->
+            decision.columnActions.filterKeys { field.path == it || field.path.startsWith("$it.") }.values
+                .reduceOrNull(ColumnAction::stricterOf)?.let { field.path to it }
+        }.toMap()
+        val fields = descriptor.fields.mapNotNull { fieldUnder(actions[it.path], it) }
         val unsearchable = LinkedHashSet<String>(denied)
         descriptor.fields.forEach { field ->
             val action = actions[field.path]
@@ -245,18 +392,51 @@ internal object DatasetPolicyEnforcement {
                 unsearchable += field.path
             }
         }
-        val search = descriptor.record.search?.let { existing ->
-            val kept = existing.fields.filterNot { it in unsearchable }
-            if (kept.isEmpty()) null else SearchDescriptor(existing.modes, kept)
+        fun searchable(existing: SearchDescriptor): SearchDescriptor? {
+            val kept = existing.fields.filterNot { matchesProtected(it, unsearchable) != null }
+            return if (kept.isEmpty()) null else SearchDescriptor(existing.modes, kept)
         }
-        val elements = descriptor.elements.filterNot { it.path in denied }
+        val search = descriptor.record.search?.let(::searchable)
+        val elements = descriptor.elements.filterNot { matchesProtected(it.path, denied) != null }
+            .map { it.copy(search = it.search?.let(::searchable)) }
+        // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
+        val hidden = nonComparable(decision, dataset)
         val updated = descriptor.copy(
             version = "",
-            record = descriptor.record.copy(search = search),
+            record = recordUnder(decision, dataset, descriptor.record).copy(search = search),
             fields = fields,
             elements = elements,
+            dynamic = descriptor.dynamic.filterNot { matchesProtected(it.pattern, hidden) != null },
         )
         return updated.copy(version = versionOf(updated, policyFingerprint(decision)))
+    }
+
+    /** [field] as a caller under [action] sees it, or `null` when the caller does not. */
+    private fun fieldUnder(action: ColumnAction?, field: FieldDescriptor): FieldDescriptor? {
+        val level = when (action) {
+            ColumnAction.DENY -> return null
+            ColumnAction.REDACT -> SensitivityLevel.CONFIDENTIAL
+            ColumnAction.MASK -> if (field.sensitivity == null) SensitivityLevel.DISPLAY else return field
+            ColumnAction.ALLOW, null -> return field
+        }
+        return field.copy(
+            enum = null,
+            sensitivity = SensitivityDescriptor(level, comparable = false),
+            filter = FieldFilterDescriptor(emptyList()),
+            sort = FieldSortDescriptor(paged = false, cursor = false),
+            aggregate = null,
+        )
+    }
+
+    /** [record] without a cursor and a resumable stream where a position would hold a protected column's value. */
+    private fun recordUnder(
+        decision: DatasetPolicyDecision,
+        dataset: QueryDataset,
+        record: RecordDescriptor,
+    ): RecordDescriptor = if (protectedPosition(decision, dataset) == null) {
+        record
+    } else {
+        record.copy(paging = record.paging - PagingMode.CURSOR, stream = StreamDescriptor(resumable = false))
     }
 
     /**
@@ -327,7 +507,16 @@ internal object DatasetPolicyEnforcement {
         }
     }
 
-    private fun canonicalize(path: String, aliases: Map<String, String>): String = aliases[path] ?: path
+    /** [path] with the alias it is, or starts with, replaced by the column it names: `addr.city` → `address.city`. */
+    private fun canonicalize(path: String, aliases: Map<String, String>): String {
+        if (aliases.isEmpty()) return path
+        var end = path.length
+        while (end > 0) {
+            aliases[path.substring(0, end)]?.let { return it + path.substring(end) }
+            end = path.lastIndexOf('.', end - 1)
+        }
+        return path
+    }
 
     private fun matchesProtected(path: String, protected: Set<String>): String? =
         protected.firstOrNull { col -> path == col || path.startsWith("$col.") }
@@ -335,90 +524,80 @@ internal object DatasetPolicyEnforcement {
     private fun projectionPaths(projection: Projection): Set<String> =
         projection.include.mapTo(LinkedHashSet()) { it.path }
 
-    @Suppress("CyclomaticComplexMethod")
-    private fun referencedColumns(query: Any): QueryReferences {
-        val refs = QueryReferences()
-        if (query is FilterCapable<*>) collectFilter(query.filter, refs)
+    private fun referencedColumns(query: Any, dataset: QueryDataset): QueryReferences {
+        val refs = QueryReferences(dataset)
+        if (query is FilterCapable<*>) collectFilter(query.filter, refs, null)
         // AggregationQuery.sort names output aliases (groupBy/metric aliases), never raw dataset columns.
-        if (query is SortCapable && query !is AggregationQuery) query.sort.forEach { refs.columns += it.field.path }
-        if (query is AggregationQuery) {
-            collectAggregation(query, refs)
-        }
+        if (query is SortCapable && query !is AggregationQuery) query.sort.forEach { refs.add(it.field, null) }
+        if (query is AggregationQuery) collectAggregation(query, refs)
         return refs
     }
 
-    @Suppress("CyclomaticComplexMethod")
     private fun collectAggregation(query: AggregationQuery, refs: QueryReferences) {
-        query.elements.forEach { element ->
-            refs.columns += element.path.path
-            collectFilter(element.filter, refs, prefix = element.path.path)
+        val scope = query.elements.fold(null as String?) { outer, element ->
+            refs.add(element.path, outer).also { collectFilter(element.filter, refs, it) }
         }
         query.groupBy.forEach { group ->
+            // A ROOT group reads its field on the record the elements belong to.
+            val read = if (group.scope == AggregationGroupScope.ROOT) null else scope
+            group.field?.let { refs.addValue(it, read) }
             when (group) {
-                is AggregationGroup.Terms -> {
-                    group.field?.let { refs.columns += it.path }
-                    group.expression?.let { collectExpression(it, refs.columns) }
-                }
-                is AggregationGroup.Histogram -> {
-                    group.field?.let { refs.columns += it.path }
-                    group.expression?.let { collectExpression(it, refs.columns) }
-                }
-                is AggregationGroup.DateHistogram -> refs.columns += group.field.path
-                is AggregationGroup.DatePart -> refs.columns += group.field.path
+                is AggregationGroup.Terms -> group.expression?.let { collectExpression(it, refs, read) }
+                is AggregationGroup.Histogram -> group.expression?.let { collectExpression(it, refs, read) }
+                is AggregationGroup.DateHistogram, is AggregationGroup.DatePart -> Unit
             }
         }
-        query.metrics.forEach { metric ->
-            collectFilter(metric.filter, refs)
-            when (metric) {
-                is AggregationMetric.Numeric -> collectExpression(metric.expression, refs.columns)
-                is AggregationMetric.DistinctCount -> collectExpression(metric.expression, refs.columns)
-                is AggregationMetric.Percentile -> collectExpression(metric.expression, refs.columns)
-                is AggregationMetric.Any -> refs.columns += metric.field.path
-                is AggregationMetric.Edge -> {
-                    refs.columns += metric.field.path
-                    metric.orderBy?.let { refs.columns += it.path }
-                }
-                is AggregationMetric.Count, is AggregationMetric.Derived -> Unit
+        query.metrics.forEach { collectMetric(it, refs, scope) }
+    }
+
+    private fun collectMetric(metric: AggregationMetric, refs: QueryReferences, scope: String?) {
+        collectFilter(metric.filter, refs, scope)
+        when (metric) {
+            is AggregationMetric.Numeric -> collectExpression(metric.expression, refs, scope)
+            is AggregationMetric.DistinctCount -> collectExpression(metric.expression, refs, scope)
+            is AggregationMetric.Percentile -> collectExpression(metric.expression, refs, scope)
+            is AggregationMetric.Any -> refs.addValue(metric.field, scope)
+            is AggregationMetric.Edge -> {
+                refs.addValue(metric.field, scope)
+                metric.orderBy?.let { refs.addValue(it, scope) }
             }
+            is AggregationMetric.Count, is AggregationMetric.Derived -> Unit
         }
     }
 
-    private fun collectFilter(filter: FilterExpression, refs: QueryReferences, prefix: String? = null) {
+    @Suppress("CyclomaticComplexMethod")
+    private fun collectFilter(filter: FilterExpression, refs: QueryReferences, scope: String?) {
+        val dataset = refs.dataset
         when (filter) {
-            is AndFilter -> filter.operands.forEach { collectFilter(it, refs, prefix) }
-            is OrFilter -> filter.operands.forEach { collectFilter(it, refs, prefix) }
-            is NorFilter -> filter.operands.forEach { collectFilter(it, refs, prefix) }
-            is ElementMatchFilter -> {
-                val elemPath = qualify(prefix, filter.field.path)
-                refs.columns += elemPath
-                collectFilter(filter.predicate, refs, elemPath)
-            }
+            is AndFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
+            is OrFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
+            is NorFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
+            is ElementMatchFilter -> collectFilter(filter.predicate, refs, refs.add(filter.field, scope))
             is SearchFilter -> {
-                if (filter.fields.isEmpty()) {
-                    refs.unqualifiedSearch = true
-                } else {
-                    filter.fields.forEach { refs.columns += qualify(prefix, it.path) }
-                }
+                if (filter.fields.isEmpty()) refs.unqualifiedSearch = true
+                filter.fields.forEach { refs.add(it, scope) }
             }
-            is ExpressionFilter -> collectExpression(filter.expression, refs.columns)
-            is FieldPredicate -> refs.columns += qualify(prefix, filter.field.path)
+            is ExpressionFilter -> collectExpression(filter.expression, refs, scope)
+            is FieldPredicate -> refs.add(filter.field, scope)
+            // A system field's filter names no column: it compares the one the dataset keeps that field in.
+            is IdFilter, is IdsFilter -> dataset.identity?.let { refs.add(it, null) }
+            is TenantIdFilter -> dataset.scope.tenant?.let { refs.add(it, null) }
+            is OwnerIdFilter -> dataset.scope.owner?.let { refs.add(it, null) }
+            is SpaceIdFilter -> dataset.scope.space?.let { refs.add(it, null) }
             else -> Unit
         }
     }
 
-    private fun qualify(prefix: String?, path: String): String =
-        if (prefix == null || path == prefix || path.startsWith("$prefix.")) path else "$prefix.$path"
-
-    private fun collectExpression(expr: AggregationExpression, out: MutableSet<String>) {
-        when (expr) {
-            is AggregationExpression.Field -> out += expr.field.path
+    private fun collectExpression(expression: AggregationExpression, refs: QueryReferences, scope: String?) {
+        when (expression) {
+            is AggregationExpression.Field -> refs.addValue(expression.field, scope)
             is AggregationExpression.Binary -> {
-                collectExpression(expr.left, out)
-                collectExpression(expr.right, out)
+                collectExpression(expression.left, refs, scope)
+                collectExpression(expression.right, refs, scope)
             }
             is AggregationExpression.DateDiff -> {
-                out += expr.from.path
-                out += expr.to.path
+                refs.addValue(expression.from, scope)
+                refs.addValue(expression.to, scope)
             }
             is AggregationExpression.Constant -> Unit
         }
