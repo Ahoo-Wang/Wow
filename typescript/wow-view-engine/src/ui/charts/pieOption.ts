@@ -47,6 +47,11 @@ export interface PieContext {
   total: string;
   /** Whether the measured column adds up, so a donut may write its whole. */
   adds: boolean;
+  /**
+   * The rows are the first groups of more (`FamilyProps.cutShort`): their
+   * sum is not the total, and a donut writes none (#9932).
+   */
+  cutShort?: boolean;
   animate: boolean;
   pickable: boolean;
 }
@@ -261,14 +266,17 @@ export function pieFit(
  * hole — when the measure adds up, since the total of some averages is not
  * a number anyone asked for, and when no group was left out for want of a
  * number (`omitted`): the slices then add up to less than a whole nobody
- * measured (#7900). The tooltip is the slice's value, whole, and its share.
+ * measured (#7900). Nor over rows cut short, whose sum is of the groups
+ * shown, or with a slice below zero, where the slices drawn and the rows
+ * add up to two different numbers (#9932). The tooltip is the slice's value, whole, and its share.
  */
 export function pieOption(
   data: PieData,
   context: PieContext,
   theme: ChartTheme,
 ): EChartsCoreOption {
-  const { spec, label, locale, total, adds, animate, pickable } = context;
+  const { spec, label, locale, total, adds, cutShort, animate, pickable } =
+    context;
   const slices = drawnSlices(data, context);
   const captions = pieCaptions(data, context);
   const measure = spec?.pie?.value;
@@ -353,7 +361,12 @@ export function pieOption(
         }),
       },
     ],
-    ...(donut && adds && whole > 0 && !data.omitted
+    ...(donut &&
+    adds &&
+    whole > 0 &&
+    !data.omitted &&
+    cutShort !== true &&
+    data.slices.every(slice => slice.value >= 0)
       ? {
           graphic: [
             {
