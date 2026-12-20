@@ -25,7 +25,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -180,11 +182,15 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 requireCheckpointsWithinHead()
             }
             // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
-            // subscriptions registered. The gateway admits from now unless on standby (#7310): a command of a partition
-            // the node does not own yet goes where any node's goes, so its own handlers are not refused while it joins.
-            gateway.gate.started = true
+            // subscriptions registered. A member of its access walks first, so a node of another schema reads it
+            // among them before it appends (#9779); then the gateway admits, unless on standby (#7310): a command of a
+            // partition the node does not own yet goes where any node's goes, so its own handlers are not refused while
+            // it joins.
             if (!standby) {
                 enterWalks()
+            }
+            gateway.gate.started = true
+            if (!standby) {
                 join()
             }
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
@@ -232,11 +238,12 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
         try {
             requireCheckpointsWithinHead()
-            // Ready to join, as a start is: the gateway admits from now (#7413), a command of a partition the node does
-            // not own yet going where any node's goes, so its own handlers are not refused as their partitions start.
+            // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),
+            // a command of a partition the node does not own yet going where any node's goes, so its own handlers are
+            // not refused as their partitions start.
             joining = true
-            gateway.standby = false
             enterWalks()
+            gateway.standby = false
             join()
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             // As a start's: the gateway refuses again at once, `wow.node.standby`, and `wow.node.closing` once the undo
@@ -352,8 +359,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     }
 
     /**
-     * Makes the node a member of each context's access walks before it joins the lease groups and so accepts commands:
-     * a node of another schema reads it among them before it appends. And of each context's snapshot state revisions.
+     * Makes the node a member of each context's access walks before its gateway admits commands and before it joins
+     * the lease groups: a node of another schema reads it among them before it appends. And of each context's snapshot state revisions.
      * Both are kept in [background] from now until it stops, the join included (a node on standby is not, until then).
      */
     private suspend fun enterWalks() = contexts.values.forEach {
@@ -460,12 +467,21 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
     }
 
+    /**
+     * Runs [action], a step of the step-out: one that fails leaves the next ones to run, one that ends with a
+     * cancellation of its own (a timeout that escaped it, say) too; the step-out's own cancellation, its bound's
+     * included, ends it (#9778).
+     */
     @Suppress("TooGenericExceptionCaught") // A step of the step-out that fails leaves the next ones to run.
     private suspend fun quietly(action: String, block: suspend () -> Unit) {
         try {
             block()
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            currentCoroutineContext().ensureActive()
+            logger.warn(cancelled) {
+                "Node $node of $service failed to $action after its fatal error, with a cancellation of its own; " +
+                    "stepping out on."
+            }
         } catch (failure: Exception) {
             logger.warn(failure) { "Node $node of $service failed to $action after its fatal error; stepping out on." }
         }
@@ -572,7 +588,10 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
 
     /**
      * The steps of one stop, run in turn: each logged once done and told to the listener, done or not; the first that
-     * failed is kept for the stop to throw once every step ran.
+     * failed is kept for the stop to throw once every step ran. A step that ends with a cancellation of its own (a
+     * timeout that escaped it, say) failed as any other, and is kept as an [IllegalStateException] caused by it: thrown
+     * as it is, a caller not cancelled would read it as its own cancellation. The stop's own cancellation ends the stop
+     * (#9778).
      */
     private inner class Steps {
         var failure: Exception? = null
@@ -584,12 +603,17 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 reached += step
                 logger.info { "Node $node of $service: $step." }
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                failed(step, IllegalStateException("$step ended with a cancellation of its own: $cancelled", cancelled))
             } catch (@Suppress("TooGenericExceptionCaught") failed: Exception) {
-                logger.warn(failed) { "Node $node of $service failed to reach $step; stopping on." }
-                failure = failure ?: failed
+                failed(step, failed)
             }
             listener(step)
+        }
+
+        private fun failed(step: ServiceNode.Step, failed: Exception) {
+            logger.warn(failed) { "Node $node of $service failed to reach $step; stopping on." }
+            failure = failure ?: failed
         }
     }
 

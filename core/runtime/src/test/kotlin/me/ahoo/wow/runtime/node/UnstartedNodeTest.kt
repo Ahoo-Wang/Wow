@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -222,6 +223,68 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
             node.gateway.execute(deposit(id = "a-2")).error?.code.assert().isEqualTo(FrameworkCodes.NODE_CLOSING)
             node.standby.assert().isTrue()
         }
+
+    @Test
+    fun `a starting node admits no command before it is a member of its access walks`(): Unit = runBlocking {
+        // #9779: a node of another schema claims a walk once no node of this one is left among its members, so a node
+        // appends only once its membership is written.
+        val entering = CompletableDeferred<Unit>()
+        val enter = CompletableDeferred<Unit>()
+        val node = node("node-1", backends = placing(leases = walksHeld(entering, enter)))
+        val starting = launch(Dispatchers.Default) { node.start() }
+        try {
+            entering.await()
+            withTimeout(10.seconds) { node.gateway.execute(deposit(id = "a-1")) }.error?.code.assert()
+                .isEqualTo(FrameworkCodes.NODE_STARTING)
+        } finally {
+            enter.complete(Unit)
+        }
+        starting.join()
+        node.gateway.execute(deposit(id = "a-1")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
+    @Test
+    fun `an activating node admits no command before it is a member of its access walks`(): Unit = runBlocking {
+        val entering = CompletableDeferred<Unit>()
+        val enter = CompletableDeferred<Unit>()
+        val node = node("node-1", backends = placing(leases = walksHeld(entering, enter)))
+        node.start(standby = true)
+        val activating = launch(Dispatchers.Default) { node.activate("operator", "cut-over") }
+        try {
+            entering.await()
+            withTimeout(10.seconds) { node.gateway.execute(deposit(id = "a-1")) }.error?.code.assert()
+                .isEqualTo(FrameworkCodes.NODE_STANDBY)
+        } finally {
+            enter.complete(Unit)
+        }
+        activating.join()
+        node.gateway.execute(deposit(id = "a-1")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
+    /**
+     * Leases whose first heartbeat of a context's access walk membership waits for [enter], [entering] completed first.
+     */
+    private fun walksHeld(
+        entering: CompletableDeferred<Unit>,
+        enter: CompletableDeferred<Unit>,
+    ): (LeaseStore) -> LeaseStore = { leases ->
+        object : LeaseStore by leases {
+            override suspend fun heartbeat(
+                service: String,
+                node: String,
+                address: String,
+                ttl: Duration,
+                groups: Set<String>,
+                membership: String,
+            ): Member {
+                if (membership.endsWith("#access")) {
+                    entering.complete(Unit)
+                    enter.await()
+                }
+                return leases.heartbeat(service, node, address, ttl, groups, membership)
+            }
+        }
+    }
 
     /** Leases whose every acquisition says it has begun on [acquiring] and waits for [acquire]. */
     private fun held(

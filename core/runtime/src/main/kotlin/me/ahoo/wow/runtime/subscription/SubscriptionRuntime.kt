@@ -21,7 +21,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -412,7 +414,8 @@ class SubscriptionRuntime internal constructor(
      * Stops reading [parts], abandons at once the work not started (the entries queued in the lanes, and what a
      * subscription's handlers wait for that has not started, [SubscriptionStops]), waits within the stop timeout for
      * the handlings running, abandons what is left and saves the checkpoints of what is done, in one call of the store a
-     * partition, each tried whatever the others' came to; the first failure is thrown. A wait that times out is told,
+     * partition, each tried whatever the others' came to, a save that ends with a cancellation of its own included;
+     * the first failure is thrown, and the caller's own cancellation at once (#9778). A wait that times out is told,
      * one line a subscription and partition with handlings left.
      */
     @Suppress("TooGenericExceptionCaught") // Kept, and thrown once every partition's save was tried.
@@ -432,7 +435,8 @@ class SubscriptionRuntime internal constructor(
             try {
                 flush.save(part.workers)
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                failure = failure ?: cancelled
             } catch (failed: Exception) {
                 failure = failure ?: failed
             }

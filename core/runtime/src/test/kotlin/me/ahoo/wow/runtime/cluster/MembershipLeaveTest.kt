@@ -82,6 +82,25 @@ class MembershipLeaveTest {
     }
 
     @Test
+    fun `an ownership's stop whose leave ends with a cancellation of its own hands every partition off`() = runTest {
+        // #9778: the leave rethrew the store's own cancellation, and the stop skipped the hand-off: no lease released.
+        val store = InMemoryLeaseStore()
+        val leaving = object : LeaseStore by store {
+            override suspend fun leave(service: String, node: String, membership: String) {
+                throw CancellationException("The lease store timed out leaving.")
+            }
+        }
+        val ownership = ownership(leaving, membership(leaving, UnconfinedTestDispatcher(testScheduler)))
+        ownership.start()
+        store.owners(GROUP).assert().isNotEmpty()
+
+        ownership.stop()
+
+        store.owners(GROUP).assert().describedAs("the leases after the stop").isEmpty()
+        ownership.isRunning.assert().isFalse()
+    }
+
+    @Test
     fun `an ownership's step-out leaves the record of its membership, which ends no other way`() = runTest {
         val store = InMemoryLeaseStore()
         val membership = membership(store, UnconfinedTestDispatcher(testScheduler))
