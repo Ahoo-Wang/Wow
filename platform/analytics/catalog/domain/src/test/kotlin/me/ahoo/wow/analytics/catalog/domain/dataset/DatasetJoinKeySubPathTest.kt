@@ -336,6 +336,40 @@ class DatasetJoinKeySubPathTest {
     }
 
     @Test
+    fun `should name the sensitive values a join keys on whatever its access mode`() {
+        val sources = mapOf(poId to poSource(), supId to supplierSource(), invId to invoiceSource())
+        val phone = DatasetJoinKey("po.state.contact.phone", "sup.aggregate_id")
+        val exempt = "The join of sup exempts row-level access policy (REFERENCE_ONLY) on erp.supplier."
+        val keyed = "The join of sup keys on the sensitive values [po.state.contact.phone (DISPLAY)]."
+        fun approvals(join: DatasetJoin, unnests: List<DatasetUnnest> = emptyList()): List<String> {
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("po", poId), DatasetSource("sup", supId)),
+                subject = "po",
+                unnests = unnests,
+                joins = listOf(join),
+                columns = listOf(DatasetColumn("sup_id", from = "sup.aggregate_id")),
+            )
+            return (DatasetBinder.bind(definition, sources) as DatasetBinder.Result.Bound).dataset.approvals
+        }
+        fun join(kind: DatasetJoinKind, mode: JoinAccessMode?, key: DatasetJoinKey) =
+            DatasetJoin("sup", on = listOf(DatasetJoinKey("po.tenant_id", "sup.tenant_id"), key), kind, accessMode = mode)
+
+        listOf(
+            join(DatasetJoinKind.INNER, JoinAccessMode.REFERENCE_ONLY, phone) to listOf(exempt, keyed),
+            join(DatasetJoinKind.LEFT, JoinAccessMode.REFERENCE_ONLY, phone) to listOf(exempt, keyed),
+            join(DatasetJoinKind.INNER, JoinAccessMode.RESTRICT, phone) to listOf(keyed),
+            join(DatasetJoinKind.LEFT, JoinAccessMode.MASK_COLUMNS, phone) to listOf(keyed),
+            join(DatasetJoinKind.INNER, null, phone) to listOf(keyed),
+            // No sensitive key: the exemption alone.
+            join(
+                DatasetJoinKind.INNER,
+                JoinAccessMode.REFERENCE_ONLY,
+                DatasetJoinKey("po.state.supplierBusinessPartner.id", "sup.aggregate_id"),
+            ) to listOf(exempt),
+        ).forEach { (join, expected) -> approvals(join).assert().describedAs("$join").isEqualTo(expected) }
+    }
+
+    @Test
     fun `should reject undeclared Wow sub-paths and non-JSON sub-paths in join keys`() {
         val sources = mapOf(poId to poSource(), supId to supplierSource())
         val undeclaredLeft = DatasetDefinition(
