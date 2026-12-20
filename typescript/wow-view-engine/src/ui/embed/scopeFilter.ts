@@ -24,7 +24,8 @@ import {
  * Locked outer scope accepted by L1 direct-embed components (`<QuickAnalysis />`,
  * `<QuickTable />`):
  * - a full {@link FilterTree} (`{ op: 'and', children: [...] }`),
- * - a single {@link FilterLeaf} (`{ field, operator, value }`), or
+ * - a single {@link FilterLeaf} (`{ field, operator, value }`, `value` left
+ *   out for an operator that takes none), or
  * - a plain field-to-value equality map (`{ customer_id: 'C-1' }`).
  *
  * A value that is `undefined` is not known yet (a customer the page is still
@@ -54,19 +55,27 @@ function isFilterTree(input: QuickScopeFilter): input is FilterTree {
   );
 }
 
+/** The operators a leaf may name: every one but a group's. */
+const LEAF_OPERATORS: ReadonlySet<string> = new Set(
+  Object.values(FilterOperators).filter(
+    operator => !isFilterGroupOperator(operator),
+  ),
+);
+
+/**
+ * A leaf, read strictly: `field` and a known `operator` as strings, and no
+ * key beside them but `value`, which an operator that takes none may leave
+ * out. Anything else is a map of fields.
+ */
 function isFilterLeaf(input: QuickScopeFilter): input is FilterLeaf {
   const candidate = input as Record<string, unknown>;
-  if (
-    typeof candidate.field !== 'string' ||
-    typeof candidate.operator !== 'string' ||
-    !('value' in candidate)
-  ) {
-    return false;
-  }
-  const keys = Object.keys(candidate);
   return (
-    keys.length === 3 &&
-    keys.every(key => key === 'field' || key === 'operator' || key === 'value')
+    typeof candidate.field === 'string' &&
+    typeof candidate.operator === 'string' &&
+    LEAF_OPERATORS.has(candidate.operator) &&
+    Object.keys(candidate).every(
+      key => key === 'field' || key === 'operator' || key === 'value',
+    )
   );
 }
 

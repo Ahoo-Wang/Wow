@@ -338,6 +338,74 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
     );
   });
 
+  it.each([
+    [
+      'a leaf with no value key',
+      { field: 'channel', operator: 'is-null' },
+      [{ field: 'channel', operator: 'is-null' }],
+    ],
+    [
+      'a leaf whose value is not known, of an operator that takes none',
+      { field: 'channel', operator: 'is-null', value: undefined },
+      [{ field: 'channel', operator: 'is-null', value: undefined }],
+    ],
+    [
+      'an operator there is not, as fields of a map',
+      { field: 'channel', operator: 'bob' },
+      [
+        { field: 'field', operator: 'eq', value: 'channel' },
+        { field: 'operator', operator: 'eq', value: 'bob' },
+      ],
+    ],
+    [
+      'a key beside the leaf, as fields of a map',
+      { field: 'channel', operator: 'eq', value: 'x', amount: 1 },
+      [
+        { field: 'field', operator: 'eq', value: 'channel' },
+        { field: 'operator', operator: 'eq', value: 'eq' },
+        { field: 'value', operator: 'eq', value: 'x' },
+        { field: 'amount', operator: 'eq', value: 1 },
+      ],
+    ],
+  ])('reads %s', (_what, scope, children) => {
+    expect(normalizeScopeFilter(scope as unknown as QuickScopeFilter)).toEqual({
+      op: 'and',
+      children,
+    });
+    if (children[0]!.field === 'channel')
+      expect(unknownScopeFields(scope as unknown as QuickScopeFilter)).toEqual(
+        [],
+      );
+  });
+
+  it.each([
+    ['QuickAnalysis', QuickAnalysis],
+    ['QuickTable', QuickTable],
+  ] as const)(
+    '%s asks under a leaf of an operator that takes no value, given or not',
+    async (_name, Embed) => {
+      for (const scope of [
+        { field: 'channel', operator: 'is-null' },
+        { field: 'channel', operator: 'is-null', value: undefined },
+      ]) {
+        const queries: unknown[] = [];
+        const fetcher = createDatasetFetcher((_path, body) =>
+          queries.push(body),
+        );
+        const { unmount } = render(
+          <Embed
+            fetcher={fetcher}
+            dataset="retail.sales"
+            scopeFilter={scope as unknown as QuickScopeFilter}
+          />,
+        );
+        await waitFor(() => expect(queries.length).toBeGreaterThan(0));
+        expect(JSON.stringify(queries[0])).toContain('"channel"');
+        unmount();
+      }
+    },
+  );
+
   it('QuickTable normalizes a FilterLeaf scopeFilter before querying', async () => {
     const queries: Array<{ path: string; body: unknown }> = [];
     const fetcher = createDatasetFetcher((path, body) =>
