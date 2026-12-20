@@ -217,4 +217,35 @@ describe('applyTypeOnlyImports', () => {
     expect(file.getFullText()).toBe(`export const x = 1;\n`);
     project.removeSourceFile(file);
   });
+
+  it('prunes unused imports in place when pruneUnused is set without sorting', () => {
+    const file = project.createSourceFile(
+      `/src-${++directories}/in-place.ts`,
+      `import { UnusedOnly } from './dead';\nimport { Unused, UsedType, usedVal } from './z';\nimport { Keep } from './a';\n\nexport const x: UsedType = usedVal;\nexport let y: Keep;\n`,
+    );
+    applyTypeOnlyImports([file], { pruneUnused: true });
+    expect(
+      file.getImportDeclarations().map(declaration => declaration.getText()),
+    ).toEqual([
+      "import { type UsedType, usedVal } from './z';",
+      "import type { Keep } from './a';",
+    ]);
+    project.removeSourceFile(file);
+  });
+
+  it('breaks case-only module specifier and same-name alias ties deterministically when sorting', () => {
+    const file = project.createSourceFile(
+      `/src-${++directories}/ties.ts`,
+      `import { Foo as b, Foo as A } from './mod.js';\nimport { Bar } from './Mod.js';\nimport { Baz } from './mod.js';\n\nexport type T = A | b | Bar | Baz;\n`,
+    );
+    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    expect(
+      file.getImportDeclarations().map(declaration => declaration.getText()),
+    ).toEqual([
+      "import type { Bar } from './Mod.js';",
+      "import type { Foo as A, Foo as b } from './mod.js';",
+      "import type { Baz } from './mod.js';",
+    ]);
+    project.removeSourceFile(file);
+  });
 });
