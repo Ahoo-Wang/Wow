@@ -228,10 +228,11 @@ class PreviousWindowsTest {
             ElementMatchFilter(QueryField("createdAt"), ExistsFilter(QueryField("x"))),
             ExpressionFilter(AggregationExpression.Field(createdAt), ComparisonOperator.GT, 1.0),
             SearchFilter("2026", setOf(createdAt)),
-            AndFilter(listOf(ExistsFilter(QueryField("amount")), OrFilter(listOf(ExistsFilter(createdAt))))),
+            AndFilter(listOf(ExistsFilter(QueryField("amount")), OrFilter(listOf(EqualFilter(createdAt, JAN_2026))))),
         ).forEach { step.shift(it, null).assert().isNull() }
-        val other = ExistsFilter(QueryField("amount"))
-        step.shift(other, null).assert().isEqualTo(other)
+        // Its presence holds in every period alike, wherever it is asked.
+        listOf(ExistsFilter(QueryField("amount")), OrFilter(listOf(ExistsFilter(createdAt), IsNullFilter(createdAt))))
+            .forEach { step.shift(it, null).assert().isEqualTo(it) }
     }
 
     @Test

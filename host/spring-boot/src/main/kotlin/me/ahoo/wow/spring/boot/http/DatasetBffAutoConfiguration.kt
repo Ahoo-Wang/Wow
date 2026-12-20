@@ -27,6 +27,7 @@ import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.http.bff.federatedDatasetBffRoutes
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
+import me.ahoo.wow.spring.boot.security.IdentityRelaying
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome
@@ -80,9 +81,11 @@ class DatasetBffAutoConfiguration {
     internal fun wowDatasetBffRoutes(
         options: FederatedDatasetBffOptions,
         @Qualifier(BFF_CLIENT_BEAN) wowDatasetBffClient: WowClient,
+        environment: Environment,
     ): RouterFunction<ServerResponse> {
+        val withheld = IdentityRelaying.withheldHeaders(environment)
         val fetcher = DatasetDirectoryFetcher { upstream, _, request, tag ->
-            val headers = forwardedHeadersOf(request)
+            val headers = forwardedHeadersOf(request, withheld)
             withContext(ForwardedHeaders(headers)) {
                 wowDatasetBffClient.datasetsOf(upstream, Caller.ANONYMOUS).list(tag).map { entry ->
                     BffDatasetEntry(
@@ -99,13 +102,14 @@ class DatasetBffAutoConfiguration {
                 }
             }
         }
-        return federatedDatasetBffRoutes(options, fetcher)
+        return federatedDatasetBffRoutes(options, fetcher, withheldHeaders = withheld)
     }
 
-    private fun forwardedHeadersOf(request: ServerRequest): Map<String, String> {
+    private fun forwardedHeadersOf(request: ServerRequest, withheld: Set<String>): Map<String, String> {
         val headers = LinkedHashMap<String, String>()
         request.headers().asHttpHeaders().forEach { name, values ->
-            if (name.lowercase() !in EXCLUDED_DIRECTORY_HEADERS && values.isNotEmpty()) {
+            val excluded = name.lowercase() in EXCLUDED_DIRECTORY_HEADERS || withheld.any { it.equals(name, true) }
+            if (!excluded && values.isNotEmpty()) {
                 headers[name] = values.joinToString(", ")
             }
         }

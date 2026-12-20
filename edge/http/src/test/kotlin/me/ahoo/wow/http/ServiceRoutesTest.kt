@@ -349,8 +349,18 @@ class ServiceRoutesTest {
         answer.body["d"].asDouble().assert().isEqualTo(1.5)
         answer.body["b"].asBoolean().assert().isTrue()
         answer.body["level"].asString().assert().isEqualTo("HIGH")
-        node.get("/$CONTEXT/kinds/42?level=MIDDLE").body!!["violations"][0]["path"].asString().assert()
-            .isEqualTo("level")
+        // What a parameter may be, in the words of its schema: no class of the server's is named.
+        mapOf(
+            "42?level=MIDDLE" to ("level" to "one of LOW, HIGH"),
+            "x" to ("n" to "a whole number of its range"),
+            "42?d=x" to ("d" to "a number"),
+            "42?b=x" to ("b" to "true or false"),
+        ).forEach { (request, expected) ->
+            val (parameter, what) = expected
+            val violation = node.get("/$CONTEXT/kinds/$request").body!!["violations"][0]
+            violation["path"].asString().assert().isEqualTo(parameter)
+            violation["message"].asString().assert().endsWith(", which is not $what.")
+        }
     }
 
     @Test

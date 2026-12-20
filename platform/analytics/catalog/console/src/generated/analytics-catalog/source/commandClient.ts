@@ -60,7 +60,7 @@ export class SourceCommandClient {
   /**
    * Mark an analyst's source reviewed
    * `MarkSourceReviewed`: `POST /analytics-catalog/source/{id}/mark-source-reviewed`.
-   * Produces `SourceReviewed`.
+   * Produces `SourceReviewed`, `WowEnrichmentRefused`.
    */
   markSourceReviewed(id: string, body: MarkSourceReviewed = {}, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.source.MarkSourceReviewed', body, aggregateId: id });

@@ -42,8 +42,9 @@ import java.util.concurrent.ConcurrentHashMap
  * **Revision-stable body fields.** A pushed-down condition reads the body as the log stores it, at the revision it was
  * committed at, while a record shows it upgraded to the current revision. A body path is stable when
  * every event that declares it is at revision 1: no upgrader ever ran, so the stored body is the body read. A body path
- * an event past revision 1 declares keeps only `PRESENCE` ([adapter]): filters, sorts and aggregations on it are
- * rejected (`UNSUPPORTED_CAPABILITY`), as are those on the undescribed bodies.
+ * an event past revision 1 declares keeps no capability ([adapter]): filters, presence included (an upgrade adds and
+ * drops fields), sorts and aggregations on it are rejected (`UNSUPPORTED_CAPABILITY`). The body itself, which every
+ * stored event has at any revision, keeps `PRESENCE` alone, undescribed bodies included.
  *
  * Custom mask strategies (`x-wow-mask.strategy`) are resolved through [strategies].
  */
@@ -77,7 +78,7 @@ class EventsQuerySchemas(
 
     /**
      * [storage] of [type]'s events with the revision rule (see the class): a body path an upgraded event declares
-     * keeps only `PRESENCE`.
+     * keeps no capability.
      */
     fun adapter(type: AggregateType, storage: QueryStorageAdapter): QueryStorageAdapter =
         RevisionStableAdapter(storage, profile(type))
@@ -138,7 +139,7 @@ class EventsQuerySchemas(
     private fun Manifest.aggregate(type: AggregateType): AggregateManifest? =
         contexts.firstOrNull { it.name == type.context }?.aggregates?.firstOrNull { it.name == type.name }
 
-    /** Strips every capability but `PRESENCE` from the body paths of the upgraded events (see the class). */
+    /** Strips the capabilities of the body paths of the upgraded events (see the class); a record still shows them. */
     private class RevisionStableAdapter(
         private val storage: QueryStorageAdapter,
         private val profile: EventsQueryModelProfile,
@@ -153,8 +154,10 @@ class EventsQuerySchemas(
                     if (!path.isBodyPath() || path.bodyNames() !in unstable) {
                         bindings
                     } else {
+                        // The body itself, not a key of one that is a map.
+                        val itself = path.segments.size == BODY_DEPTH
                         QueryValueBindings(
-                            bindings.bindings.filterKeys { it == QueryCapability.PRESENCE },
+                            bindings.bindings.filterKeys { itself && it == QueryCapability.PRESENCE },
                             bindings.projectionPath,
                             bindings.responsePath,
                         )

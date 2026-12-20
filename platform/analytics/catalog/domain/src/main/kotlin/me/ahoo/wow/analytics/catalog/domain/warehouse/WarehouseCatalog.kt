@@ -51,7 +51,10 @@ interface WarehouseCatalog {
     /** Every `wow_catalog` row of [database]'s [table], whoever wrote it; none without `wow_catalog`. */
     suspend fun catalogRows(database: String, table: String): List<CatalogRow>
 
-    /** When each table of [database] last got a `wow_catalog` row, by its name. */
+    /**
+     * What tells a change of the `wow_catalog` rows of each table of [database], by its name: opaque text, another one
+     * once any row of any writer is written, replaced or deleted.
+     */
     suspend fun catalogChanges(database: String): Map<String, String>
 
     companion object {
@@ -117,7 +120,7 @@ data class CatalogRow(
     val writtenAt: String,
     val writer: String,
     /**
-     * `POLICY` or `DEFAULT` ([me.ahoo.wow.analytics.catalog.api.source.WowEnrichment.access]); empty in a row of a
+     * `policy` or `default` ([me.ahoo.wow.analytics.catalog.api.source.WowEnrichment.access]); empty in a row of a
      * Sink whose node has no query engine.
      */
     val access: String = "",

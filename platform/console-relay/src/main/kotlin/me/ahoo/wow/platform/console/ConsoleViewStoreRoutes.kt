@@ -14,8 +14,12 @@
 package me.ahoo.wow.platform.console
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.DevelopmentHeaders
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.spi.json.WowJson
+import org.springframework.core.env.Environment
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.CacheControl
@@ -59,7 +63,18 @@ object ConsoleViewStoreRoutes {
     const val CONFIG_PATH: String = "/console-config.json"
     const val VIEW_STORE_PATH: String = "/view-store"
 
-    fun router(properties: ConsoleProperties, webClient: WebClient): RouterFunction<ServerResponse> {
+    /**
+     * The routes of a console server of [environment]. The relay is a route of its public port: it forwards the
+     * headers it names and no other, refuses a `Wow-` header it does not name, such as the internal port's, and
+     * leaves out the `CoSec-Identity` of a request unless the server believes it itself, behind a CoSec gateway
+     * (`cosec.pipeline.mode=gateway`) or as a host whose callers come from it (`cosec.pipeline.caller=forwarded-identity`):
+     * anywhere else it is the client's own.
+     */
+    fun router(
+        properties: ConsoleProperties,
+        webClient: WebClient,
+        environment: Environment,
+    ): RouterFunction<ServerResponse> {
         val viewStore = properties.viewStore
         viewStore.validate()
         val basePath = viewStore.normalizedBasePath()
@@ -81,24 +96,33 @@ object ConsoleViewStoreRoutes {
         if (!viewStore.enabled || upstreamUrl == null) {
             return configRoute
         }
-        val relay = ViewStoreRelay(upstreamUrl, webClient, viewStore.timeout)
+        val relay = ViewStoreRelay(upstreamUrl, webClient, viewStore.timeout, believesIdentity(environment))
         val relayRoute = RouterFunctions.route(
             RequestPredicates.path(VIEW_STORE_PATH).or(RequestPredicates.path("$VIEW_STORE_PATH/**")),
             relay::forward,
         )
         return configRoute.and(relayRoute)
     }
+
+    private fun believesIdentity(environment: Environment): Boolean {
+        fun letters(value: String?) = value.orEmpty().filter(Char::isLetterOrDigit).lowercase()
+        fun holds(key: String, value: String) = letters(environment.getProperty(key)) == letters(value)
+        return environment.getProperty("cosec.enabled", "true").equals("true", ignoreCase = true) &&
+            (holds("cosec.pipeline.mode", "gateway") || holds("cosec.pipeline.caller", "forwarded-identity"))
+    }
 }
 
 /**
- * Relays `/view-store/...` requests to an internal view store service while forwarding caller and Wow headers,
- * stripping hop-by-hop headers, streaming upstream responses without buffering them in memory, bounding upstream
+ * Relays `/view-store/...` requests to an internal view store service while forwarding the caller headers and the `Wow-`
+ * headers a client may send, refusing any other `Wow-` header as a service's public port does, stripping hop-by-hop headers, streaming upstream responses without buffering them in memory, bounding upstream
  * calls in time, and answering unreachable or timed-out upstreams with `502 Bad Gateway` `application/problem+json`.
  */
 internal class ViewStoreRelay(
     private val upstreamUrl: String,
     private val webClient: WebClient,
     private val timeout: Duration = ConsoleProperties.ViewStore.DEFAULT_TIMEOUT,
+    /** Whether the `CoSec-Identity` of a request is forwarded: the server takes its callers from it. */
+    private val forwardsIdentity: Boolean = false,
 ) {
     private val upstreamBaseUri: URI = URI.create(upstreamUrl)
     private val expectedPathPrefix: String =
@@ -108,11 +132,25 @@ internal class ViewStoreRelay(
         val rawPath = request.uri().rawPath
         val targetUri = resolveTargetUri(rawPath, request.uri().rawQuery)
             ?: return problemResponse(HttpStatus.BAD_REQUEST, "Invalid view store path.")
+        val source = request.headers().asHttpHeaders()
+        refusedHeader(source)?.let { name ->
+            // As the public port of a service answers it: the internal port's are forbidden, any other is a mistake.
+            return if (name.lowercase() in INTERNAL_WOW_HEADERS) {
+                refusal(
+                    HttpStatus.FORBIDDEN,
+                    FrameworkCodes.AUTH_FORBIDDEN,
+                    "$name is taken on the internal port alone."
+                )
+            } else {
+                val detail = "$name is not a header of Wow's that a client sends."
+                refusal(HttpStatus.BAD_REQUEST, FrameworkCodes.REQUEST_MALFORMED, detail)
+            }
+        }
         val method = request.method()
         val spec = webClient
             .method(method)
             .uri(targetUri)
-            .headers { copyRequestHeaders(request.headers().asHttpHeaders(), it) }
+            .headers { copyRequestHeaders(source, it) }
         if (method == HttpMethod.GET || method == HttpMethod.HEAD || method == HttpMethod.OPTIONS) {
             return sendUpstream(spec, method, rawPath)
         }
@@ -190,6 +228,26 @@ internal class ViewStoreRelay(
         return builder.body(BodyInserters.fromDataBuffers(bounded))
     }
 
+    private fun copyRequestHeaders(source: HttpHeaders, target: HttpHeaders) {
+        val connectionTokens = connectionHeaderTokens(source)
+        source.forEach { name, values ->
+            val lower = name.lowercase()
+            val forwarded = lower in FORWARDED_REQUEST_HEADERS || forwardsIdentity && lower == IDENTITY_HEADER
+            if (forwarded && !isHopByHop(lower, connectionTokens)) {
+                target.addAll(name, values)
+            }
+        }
+    }
+
+    /** The first `Wow-` header of [source] that is not forwarded, hop-by-hop ones aside; null when there is none. */
+    private fun refusedHeader(source: HttpHeaders): String? {
+        val connectionTokens = connectionHeaderTokens(source)
+        return source.headerNames().firstOrNull { name ->
+            val lower = name.lowercase()
+            lower.startsWith(WOW_HEADER_PREFIX) && lower !in FORWARDED_WOW_HEADERS && !isHopByHop(lower, connectionTokens)
+        }
+    }
+
     private fun hasNoResponseBody(method: HttpMethod, status: HttpStatusCode): Boolean =
         method == HttpMethod.HEAD ||
             status.isSameCodeAs(HttpStatus.NO_CONTENT) ||
@@ -202,14 +260,39 @@ internal class ViewStoreRelay(
             .bodyValue(problem.body())
     }
 
+    private fun refusal(status: HttpStatus, code: String, detail: String): Mono<ServerResponse> {
+        val problem = Problem.of(status.value(), status.reasonPhrase, detail, code)
+        return ServerResponse.status(problem.status)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .bodyValue(problem.body())
+    }
+
     companion object {
         private val logger = KotlinLogging.logger {}
         private val EMPTY_BODY = ByteArray(0)
         private const val WOW_HEADER_PREFIX = "wow-"
+        private const val IDENTITY_HEADER = "cosec-identity"
 
-        private val FORWARDED_REQUEST_HEADERS: Set<String> = setOf(
+        /** The `Wow-` headers the public port of a service takes from a client: no other is forwarded. */
+        private val FORWARDED_WOW_HEADERS: Set<String> = listOf(
+            WowHeaders.REQUEST_ID,
+            WowHeaders.WAIT,
+            WowHeaders.WAIT_TIMEOUT,
+            WowHeaders.SCOPE,
+            WowHeaders.SPACE,
+            DevelopmentHeaders.USER,
+            DevelopmentHeaders.OWNER,
+            DevelopmentHeaders.ROLES,
+            DevelopmentHeaders.TENANT,
+            DevelopmentHeaders.APP,
+        ).mapTo(HashSet()) { it.lowercase() }
+
+        /** The headers a service takes on its internal port alone. */
+        private val INTERNAL_WOW_HEADERS: Set<String> =
+            listOf(WowHeaders.CALL, WowHeaders.REVEAL, WowHeaders.SERVICE).mapTo(HashSet()) { it.lowercase() }
+
+        private val FORWARDED_REQUEST_HEADERS: Set<String> = FORWARDED_WOW_HEADERS + setOf(
             "authorization",
-            "cosec-identity",
             "cosec-device-id",
             "cosec-space-id",
             "content-type",
@@ -244,17 +327,6 @@ internal class ViewStoreRelay(
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
                 .toSet()
-
-        private fun copyRequestHeaders(source: HttpHeaders, target: HttpHeaders) {
-            val connectionTokens = connectionHeaderTokens(source)
-            source.forEach { name, values ->
-                val lower = name.lowercase()
-                if (isHopByHop(lower, connectionTokens)) return@forEach
-                if (lower in FORWARDED_REQUEST_HEADERS || lower.startsWith(WOW_HEADER_PREFIX)) {
-                    target.addAll(name, values)
-                }
-            }
-        }
 
         private fun copyResponseHeaders(source: HttpHeaders, target: HttpHeaders) {
             val connectionTokens = connectionHeaderTokens(source)

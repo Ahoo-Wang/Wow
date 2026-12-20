@@ -26,6 +26,7 @@ import me.ahoo.wow.http.entityTag
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.http.revealedFor
 import me.ahoo.wow.http.vouchedFor
 import me.ahoo.wow.query.QueryCaller
@@ -161,7 +162,7 @@ internal class DatasetActionsHandler(
             try {
                 QueryJson.mapper.readTree(raw)
             } catch (error: JacksonException) {
-                failMalformed("Dataset row action body is not valid JSON: ${error.originalMessage}", context)
+                failMalformed(error.describe("Dataset row action body", raw), context)
             }
         }
         if (node !is ObjectNode) {

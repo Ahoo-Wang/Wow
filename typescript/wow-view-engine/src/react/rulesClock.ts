@@ -62,7 +62,8 @@ export function useAskedAt(
 }
 
 /**
- * The next moment any record on screen changes on its own, and a timer
+ * The next moment any record on screen, or under an open dialog as it was
+ * pressed (`also`), changes on its own, and a timer
  * that moves the clock there. A clock left behind while rows came in is
  * only ever early: a rule asked too early refuses, and says when it will
  * change, which is at once.

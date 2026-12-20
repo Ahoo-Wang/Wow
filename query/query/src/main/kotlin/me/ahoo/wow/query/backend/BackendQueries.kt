@@ -312,7 +312,8 @@ private suspend fun QueryBackend.earlierGroups(
     current: List<ObjectNode>,
     budget: QueryBudget?,
 ): Map<PreviousStep, List<ObjectNode>> = steps.associateWith { step ->
-    val shifted = checkNotNull(step.shift(query.clientFilter, query.field(step.field).temporal))
+    val along = query.field(step.field)
+    val shifted = checkNotNull(step.shift(query.clientFilter, along.temporal, along.logicalField))
     if (shifted == query.clientFilter) {
         current
     } else {

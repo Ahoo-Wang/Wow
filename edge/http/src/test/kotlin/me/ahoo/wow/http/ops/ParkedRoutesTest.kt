@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.announce
 import me.ahoo.wow.http.answer
@@ -661,6 +662,16 @@ class ParkedRoutesTest {
                 it.set("Content-Type", "application/json")
             }.bodyValue("""{"subscription":{"secret":"$secret"}}""").answer()
         nonString.assertMalformed()
+        NOT_JSON.forEach { (body, detail) ->
+            val refused = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
+                .headers {
+                    it.set("X-User", "alice")
+                    it.set("X-Tenant", TENANT)
+                    it.set("Content-Type", "application/json")
+                }.bodyValue(body).answer()
+            refused.assertMalformed()
+            refused.body!!["detail"].asString().assert().describedAs(body).isEqualTo("The body $detail")
+        }
         nonString.body!!["detail"].asString().assert().isEqualTo("subscription must be a string.")
             .doesNotContain(secret)
     }

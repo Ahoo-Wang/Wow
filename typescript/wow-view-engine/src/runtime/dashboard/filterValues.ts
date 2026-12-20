@@ -20,6 +20,7 @@ import {
   type FieldOption,
   type FilterValue,
   type Issue,
+  type DataViewDefinition,
 } from '../../model/index.js';
 import {
   admitFilters,
@@ -46,7 +47,7 @@ import { RefreshTimer } from '../refreshTimer.js';
 import { storedShapeIssues } from '../storedConfig.js';
 import type { ValueCandidateSource } from '../valueCandidates.js';
 import type { PanelView } from './children.js';
-import type { HeldFilters } from './contract.js';
+import type { DashboardRuntime, HeldFilters } from './contract.js';
 import {
   FilterCandidates,
   type CandidateSourceFactory,
@@ -399,6 +400,31 @@ export class FilterValues {
       name,
       panel => this.host.viewOf(panel)?.definition.fields ?? null,
     );
+  }
+
+  /** See `DashboardRuntime.panelDefinition`. */
+  definitionOf(panelId: string): DataViewDefinition | null {
+    const panel = panelsOf(this.host.applied())
+      .filter(isViewPanel)
+      .find(each => each.id === panelId);
+    return (panel && this.host.viewOf(panel)?.definition) ?? null;
+  }
+
+  /** See `DashboardRuntime.wiredFields`. */
+  fieldsWiredTo(name: string): ReturnType<DashboardRuntime['wiredFields']> {
+    return panelsOf(this.host.applied()).flatMap(panel => {
+      if (!isViewPanel(panel)) return [];
+      const definition = this.host.viewOf(panel)?.definition ?? null;
+      return bindingsOf(panel)
+        .filter(entry => entry.dashboardField === name)
+        .map(entry => ({
+          panelId: panel.id,
+          definition,
+          field:
+            definition?.fields.find(each => each.name === entry.panelField) ??
+            null,
+        }));
+    });
   }
 
   /** What the filters the host holds hold now. */

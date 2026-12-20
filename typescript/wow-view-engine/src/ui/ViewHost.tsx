@@ -240,7 +240,7 @@ export function ViewHost({
   );
   if (toolRegistry === undefined) return content;
   return (
-    <ToolRegistryContext.Provider value={toolRegistry}>
+    <ToolRegistryContext.Provider value={toolRegistry && activeToolRegistry}>
       {content}
     </ToolRegistryContext.Provider>
   );

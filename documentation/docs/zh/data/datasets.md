@@ -16,13 +16,17 @@ description: 在分析目录中基于数仓的表定义数据集，审核它的�
 - **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。它只从 `writer` 列为 `MATERIALIZED currentUser()`、引擎为 `ReplacingMergeTree` 的 `wow_catalog` 读取这些行，与 Sink 建表时一样，这样一行才说明是哪个账户插入的；若某个库的 `wow_catalog` 是别的形态，同步该库的源会失败，并指出这张表。
 - **分析人员的表**从它的列起草（`DraftSource`）并接受审核：声明它的租户、所有者和空间列，以及它对已知聚合的引用（`ReviseSource`），或者把它声明为共享维度（`tenantless`），即没有租户列、任何租户的数据集都可以关联的表，例如地区；记录每个字符串列的保护级别（`ReviewSourceSensitivity`）；最后由审批人把它标记为已审核（`MarkSourceReviewed`）。
 
+对分析人员的源来说，一行若说明表中的行由访问策略决定，则无论由谁写入都会被遵守，因为它只要求更多的保护。分析人员不能起草这样的表；分析人员的源若其表后来有了这样的一行，就既不能标记为已审核，也不能批准，任何数据集都不读取它：原本读取它的数据集转为需要修订，其查询以 409 `wow.query.dataset-unavailable` 回答。每个写入者以最后一行为准；没有说明是否由策略决定的行按有策略处理，除非同一写入者另有说明了的行。重新创建的表，或没有任何行的 `wow_catalog`，都不会终止拒绝。
+
+用 `SELECT database, table, writer, access FROM <database>.wow_catalog FINAL WHERE access != 'default'` 找出涉及的表。然后，或者由拥有该聚合的服务提供这个数据集（[从服务发布数据集](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），或者让分析目录依据受信任写入者的、与表相符的行把这张表采纳为 Wow 源，再修订数据集。如果这一行已经过时，例如来自不再使用的账户，或这张表已不再是 Wow 表，就删除它，并由审批人再次把源标记为已审核。源在分析目录的监视器下一次查看时被拒绝；设置 `wow.analytics.catalog.watch.enabled: false` 时，已有的源只在审核或批准时被拒绝。建在这种表上的视图没有自己的行，需要审核者自己留意。
+
 Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降低了它时，要由审批人接受这个改变（`ApproveSensitivityChange`），数据集才会看到它。
 
 服务自己的数据集继承同样的保护，取自服务自己的 Manifest 而不是 `wow_catalog`，但它们没有审批人：声明只能收紧保护；不是本服务状态的表，需要作者声明 `"lineage": "none"`（[保护跟随来源](../guide/datasets#protection)）。需要降低保护、或读取别的服务的表的数据集，在这里定义。
 
 ## 定义数据集 {#define-a-dataset}
 
-定义以别名指明各个源、引入它们的关联、列、过滤和主体，主体是每一行从中取得租户、所有者和空间的那个源。带客户姓名的订单：
+定义以别名指明各个源、引入它们的关联、列、过滤和主体，主体是每一行从中取得租户、所有者和空间的那个源。主体必须是定义的 `sources` 之一；汇总（rollup）关联到主体上，以汇总为主体会被拒绝。带客户姓名的订单：
 
 <!-- sample: fragment -->
 
@@ -78,6 +82,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 | `PublishDataset` | 把定义发布为下一个版本 |
 | `ApproveDatasetPublication`、`RefuseDatasetPublication` | 决定需要审批人的发布 |
 | `RollbackDataset` | 较早版本的定义今天编译出的结果与发布时相同时，重新提供该版本，如果它的视图已被删除就重新创建；否则把这个定义作为下一个版本发布，或像发布一样请审批者批准。不再能编译的定义会被拒绝 |
+| `ConfigureDatasetDistribution`、`PromoteDatasetChannel` | 把一个已发布的版本固定到某个通道（`stable`、`canary`）或某个应用。固定当前版本以外的版本时，要求它的定义今天能够编译、读取源的方式与当时相同，并且不会比该版本更严格地保护任何值 |
 | `RetireDataset` | 停止查询；视图在保留期（默认 7 天）之后删除，在此之前再次发布会让数据集恢复 |
 
 当发布由敏感值计算、在过滤条件或关联键中读取敏感值，或降低了保护级别时，需要审批人；设置 `wow.analytics.catalog.require-publication-approval` 后，每次发布都需要审批人；`require-source-approval` 让每个源都要等到 `ApproveSource` 之后，数据集才能读取它。两个开关默认都关闭。
@@ -87,6 +92,8 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 对源的改变会重新编译每个读取它的已发布数据集。编译出相同列（相同的名字和类型）的数据集，会自动发布为它的下一个版本：例如更严格的遮蔽、另一种呈现。其他任何情况都会把它标记为 `NEEDS_REVISION`：某个列会改变、定义不再能编译，或者发布现在需要审批人。
 
 需要修订的数据集，只要它已发布版本的视图仍给出发布时的那些列，就继续提供那个版本。一旦不再如此，它的查询就以 409 `wow.query.dataset-unavailable` 回答，直到修订版本发布或源恢复；问题记录在数据集的状态中。
+
+通道和应用所固定的版本同样随源而定：它们中任何一个读取的源改变时，以及每次发布时，都会重新检查。如果同一个定义现在会更严格地保护某个值、会以别的方式读取或划定行，或者读取了分析目录不能读取的源，固定就移到数据集正在提供的版本；数据集的历史中记为 `DatasetDistributionConfigured`。定义暂时不能编译（例如源正在审核）期间，以及数据集不提供任何版本期间，固定保持不变。要再次固定较早的定义，先把数据集切回它（`RollbackDataset`），分析目录会按现在的保护发布它，再固定由此得到的版本。10.0.0 之前设置的固定在同样的时刻检查，下一次 `PublishDataset` 时也会检查。
 
 ## 查询数据集 {#query-a-dataset}
 

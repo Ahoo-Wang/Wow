@@ -31,6 +31,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.http.Answer
+import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.SecurityHeaders
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
@@ -490,6 +491,11 @@ class ScheduleOpsRoutesTest {
             val answer = web.postOps(runPath, invalid, crossScope = true)
             answer.status.assert().describedAs("run-job body: $invalid").isEqualTo(400)
             answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+
+        NOT_JSON.forEach { (body, detail) ->
+            web.postOps(runPath, body, crossScope = true).body!!["detail"].asString().assert().describedAs(body)
+                .isEqualTo("The body $detail")
         }
 
         web.postOps(

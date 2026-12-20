@@ -34,6 +34,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.server.MissingRequestValueException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebInputException
+import org.springframework.web.server.UnsupportedMediaTypeStatusException
 import reactor.netty.channel.AbortedException
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.JsonNode
@@ -118,7 +119,7 @@ class FailureProblems(
         is ServerWebInputException -> tooLargeProblem(failure) ?: malformed(failure, context)
         is ResponseStatusException -> {
             val status = HttpStatus.resolve(failure.statusCode.value()) ?: HttpStatus.INTERNAL_SERVER_ERROR
-            Problem.ofStatus(status, failure.reason.takeIf { status.is4xxClientError })
+            Problem.ofStatus(status, reasonOf(failure).takeIf { status.is4xxClientError })
         }
         is AbortedException -> closed(failure)
         else -> null
@@ -293,6 +294,14 @@ class FailureProblems(
             logger.error(failure) { "A request failed with an unexpected error." }
             return Problem.ofStatus(HttpStatus.INTERNAL_SERVER_ERROR, "The request failed with an unexpected error.")
         }
+
+        /**
+         * The reason [failure] gives its client; a media type's names the type of the request alone, where Spring's
+         * adds the class the body is read as.
+         */
+        private fun reasonOf(failure: ResponseStatusException): String? =
+            (failure as? UnsupportedMediaTypeStatusException)?.contentType
+                ?.let { "Content type '$it' not supported" } ?: failure.reason
 
         /** Why [mapped] is not a problem a mapper may give, or null when it is one. */
         private fun refusalOf(mapped: WowProblemException): String? = when {

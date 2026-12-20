@@ -110,7 +110,8 @@ function isActionWhitelisted(
   );
 }
 
-function collectLoadedRows(
+/** The records the surface holds now, by key: the page, its lanes, the detail. */
+export function collectLoadedRows(
   binding: RecordSurfaceBinding,
 ): Map<RecordKey, RecordRow> {
   const map = new Map<RecordKey, RecordRow>();
