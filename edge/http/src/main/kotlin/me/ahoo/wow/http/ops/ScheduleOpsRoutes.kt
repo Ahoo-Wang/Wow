@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
@@ -33,8 +34,10 @@ import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
@@ -76,8 +79,9 @@ import java.time.format.DateTimeParseException
  *   single-call `now` (ISO-8601 instant).
  *
  * Like the parked entries' routes ([parkedRoutes]) and query index routes ([queryIndexRoutes]), every route
- * authenticates the caller with [callerResolver] (401 otherwise), enforces [TenantPolicy.reaches] (and refuses
- * unscoped cross-tenant job runs for tenant-confined callers via [TenantPolicy.confinedTo]), and authorizes the
+ * authenticates the caller with [callerResolver] (401 otherwise), enforces [TenantPolicy.reaches], refuses a caller
+ * confined to one tenant what concerns every tenant ([refuseConfined]: an unscoped run of a `SYSTEM` or `SHARDED` job,
+ * and the timer of such a job's instance, which is in the default tenant), and authorizes the
  * operational action ([ScheduleJobs.RUN_JOB] on `schedule/<job>`, [Schedules.FIRE_TIMER] on `<aggregate>/<id>`) through
  * [authorizer]; without an authorizer that decides operational commands ([CommandAuthorizer.decidesOperational]),
  * every request is refused with 403 `wow.auth.forbidden`. No route reads query parameters or `Wow-Scope`.
@@ -90,8 +94,10 @@ fun scheduleOpsRoutes(
     authorizer: CommandAuthorizer? = null,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
+    mappers: List<ProblemMapper> = emptyList(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ScheduleOpsHandler(
         ops,
         Authenticator.public(callerResolver, statuses, options),
@@ -100,10 +106,10 @@ fun scheduleOpsRoutes(
     )
     return coRouter {
         POST("${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}") { request ->
-            statuses.answering { handler.runJob(request) }
+            problems.answering { handler.runJob(request) }
         }
         POST("${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}") { request ->
-            statuses.answering { handler.fireTimer(request) }
+            problems.answering { handler.fireTimer(request) }
         }
     }.filter(PublicRequests.of(statuses, options))
 }
@@ -150,6 +156,9 @@ private class ScheduleOpsHandler(
         if (!TenantPolicy.reaches(caller, owner.tenantId)) {
             throw notFound("No schedule '$key' exists for $owner.")
         }
+        if (runsForEveryTenant(owner, ops::jobScopeOf)) {
+            statuses.refuseConfined(caller, "fire the timer '$key' of job '$id'", context)
+        }
         authorize(caller, FIRE_TIMER_TYPE, owner)
         val result = executeFireTimer(FireTimerRequest(owner, key, now))
         return ok(timerResultOf(result))
@@ -171,12 +180,7 @@ private class ScheduleOpsHandler(
 
         scope == JobScope.TENANT -> caller.tenantId
         else -> {
-            TenantPolicy.confinedTo(caller)?.let { tenant ->
-                throw forbidden(
-                    context,
-                    "Caller confined to tenant '$tenant' may not run job '$job' across all tenants.",
-                )
-            }
+            statuses.refuseConfined(caller, "run job '$job'", context)
             Caller.DEFAULT_TENANT
         }
     }

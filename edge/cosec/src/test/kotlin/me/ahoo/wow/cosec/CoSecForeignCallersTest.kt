@@ -98,7 +98,12 @@ class CoSecForeignCallersTest {
     fun `an operator's read of a parked entry, operational too, of a mapped caller is refused`() {
         fun read(callers: CallerResolver) = WebTestClient
             .bindToRouterFunction(
-                parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), CoSecCommandAuthorizer(cosec.checker), callers),
+                parkedRoutes(
+                    ParkedOps.of(emptyList()),
+                    cartManifest(),
+                    CoSecCommandAuthorizer(cosec.checker),
+                    callers
+                ) { _, _ -> null },
             )
             .webFilter<WebTestClient.RouterFunctionSpec>(CoSecTestBindings.filter(cosec.pipeline))
             .build()

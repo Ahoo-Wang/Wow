@@ -538,6 +538,34 @@ class FastCommandHandlerTest {
     }
 
     @Test
+    fun `a job that runs for every tenant is refused to a confined caller as on the WebFlux path`() {
+        val cron = ScheduleRule.Cron("0 0 9 * * *")
+        val jobs = listOf(ScheduleJob("sweep", cron, JobScope.SYSTEM), ScheduleJob("report", cron, JobScope.TENANT))
+        fun node() = HttpNode(
+            authorizer = CommandAuthorizer.operational { _, _ -> Authorization.Allowed },
+            jobs = jobs,
+        )
+        val webFlux = node()
+        val confined = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
+        startFastHarness(node = node()).use { harness ->
+            listOf(
+                Triple("sweep", confined, 403),
+                Triple("report", confined, 200),
+                Triple("sweep", confined + ("X-Admin" to "true"), 200),
+                Triple("sweep", mapOf("X-Tenant-Level" to "true", WowHeaders.SCOPE to "tenant=\"(0)\""), 403),
+            ).forEach { (job, headers, status) ->
+                val path = "/shop/schedule/$job/wow.schedule.enable-job"
+                val fast = harness.post(path, """{"job":"$job"}""", headers = headers)
+                fast.status.assert().withFailMessage { "$job $headers: ${fast.body}" }.isEqualTo(status)
+                val reference = webFluxPost(webFlux, path, """{"job":"$job"}""", headers)
+                if (status == 403) assertProblemParity(fast, reference) else reference.status.assert().isEqualTo(status)
+            }
+            harness.fastHits.get().assert().isEqualTo(4)
+            harness.webFluxHits.get().assert().isEqualTo(0)
+        }
+    }
+
+    @Test
     fun `CallerResolver ANONYMOUS runs directly without adapter allocation`() {
         startFastHarness(node = HttpNode(callers = CallerResolver.ANONYMOUS), callerResolver = CallerResolver.ANONYMOUS)
             .use { harness ->

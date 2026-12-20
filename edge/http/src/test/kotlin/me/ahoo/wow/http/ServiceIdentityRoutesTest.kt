@@ -67,7 +67,12 @@ class ServiceIdentityRoutesTest {
     fun `the operator's routes and the subscription routes refuse a service identity`() {
         WebTestClient
             .bindToRouterFunction(
-                parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), CommandAuthorizer.ALLOW_ALL, asService),
+                parkedRoutes(
+                    ParkedOps.of(emptyList()),
+                    cartManifest(),
+                    CommandAuthorizer.ALLOW_ALL,
+                    asService
+                ) { _, _ -> null },
             )
             .build()
             .post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")

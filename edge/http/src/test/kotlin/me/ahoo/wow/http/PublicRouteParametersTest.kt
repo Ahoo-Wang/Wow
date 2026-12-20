@@ -126,7 +126,7 @@ class PublicRouteParametersTest {
             },
             ClusterChannel { _, _ -> error("A single node forwards nothing.") },
         )
-        parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), null, headerCallers)
+        parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), null, headerCallers) { _, _ -> null }
             .and(subscriptionRoutes(NodeSampler(node), cartManifest(), callerResolver = headerCallers))
             .and(queryIndexRoutes(QueryIndexDrops { null }, cartManifest(), callerResolver = headerCallers))
     }

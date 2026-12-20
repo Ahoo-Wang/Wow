@@ -100,7 +100,9 @@ class ParkedRoutesTest {
     }
 
     private fun client(runtime: SubscriptionRuntime): WebTestClient = WebTestClient
-        .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers))
+        .bindToRouterFunction(
+            parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+        )
         .build()
 
     @AfterEach
@@ -227,7 +229,8 @@ class ParkedRoutesTest {
         val path = "${OpsPaths.PARKED}/${OpsPaths.LIST}"
         val read = client(other).post(path, """{"subscription":"${"a".repeat(300 * 1024)}"}""")
         read.status.assert().isEqualTo(413)
-        val routes = parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), authorizer, headerCallers)
+        val routes =
+            parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
         val announced = servingOnNetty(routes) { announce(it, path) }
         announced.statusLine.assert().startsWith("HTTP/1.1 413")
         HttpJson.mapper.readTree(announced.body).assert().isEqualTo(read.body)
@@ -401,7 +404,7 @@ class ParkedRoutesTest {
                     cartManifest(),
                     authorizer,
                     headerCallers,
-                ),
+                ) { _, _ -> null },
             )
             .build()
         try {
@@ -555,7 +558,9 @@ class ParkedRoutesTest {
             .bodyValue("{${named("a")}}").answer().status.assert().isEqualTo(406)
         // Without an authorizer every action is refused, never allowed by default (review A3-3).
         val unauthorized = WebTestClient
-            .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), null, headerCallers))
+            .bindToRouterFunction(
+                parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), null, headerCallers) { _, _ -> null }
+            )
             .build()
         val refused = unauthorized.act(OpsPaths.RETRY, "a")
         refused.status.assert().isEqualTo(403)
@@ -628,7 +633,9 @@ class ParkedRoutesTest {
         }
         val broken = SubscriptionRuntime(GROUP, log, InMemoryCheckpointStore(), down, listOf(failing), options)
         val answer = WebTestClient
-            .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(broken)), cartManifest(), authorizer, headerCallers))
+            .bindToRouterFunction(
+                parkedRoutes(ParkedOps.of(listOf(broken)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
+            )
             .build()
             .read("a")
         answer.status.assert().isEqualTo(503)
@@ -644,7 +651,8 @@ class ParkedRoutesTest {
     fun `malformed parked request bodies never echo raw tokens in problem detail (#8115)`() {
         val secret = "secret12a4"
         val runtime = SubscriptionRuntime(GROUP, log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
-        val routes = parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers)
+        val routes =
+            parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
         val client = WebTestClient.bindToRouterFunction(routes).build()
         val badJson = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
             .headers {

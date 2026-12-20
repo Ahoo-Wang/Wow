@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.index.QueryIndexes
+import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
@@ -28,8 +29,10 @@ import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
@@ -97,8 +100,10 @@ fun queryIndexRoutes(
     authorizer: CommandAuthorizer? = null,
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
+    mappers: List<ProblemMapper> = emptyList(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = QueryIndexHandler(
         drops,
         Authenticator.public(callerResolver, statuses, options),
@@ -107,7 +112,7 @@ fun queryIndexRoutes(
     )
     return coRouter {
         POST("${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}") { request ->
-            statuses.answering { handler.drop(request) }
+            problems.answering { handler.drop(request) }
         }
     }.filter(PublicRequests.of(statuses, options))
 }
@@ -132,15 +137,7 @@ private class QueryIndexHandler(
 
     /** Refuses the drop of [type] to a [caller] confined to a tenant, and unless [authorizer] allows it. */
     private suspend fun authorize(caller: Caller, type: AggregateType) {
-        TenantPolicy.confinedTo(caller)?.let { tenant ->
-            throw ProblemException(
-                statuses.problemOf(
-                    FrameworkCodes.AUTH_FORBIDDEN,
-                    "The query indexes of $type are every tenant's: a caller confined to tenant $tenant may not drop them.",
-                    type.context,
-                ),
-            )
-        }
+        statuses.refuseConfined(caller, "drop the query indexes of $type", type.context)
         val authorization = authorizer.authorize(caller, actionOf(caller, type))
         if (authorization is Authorization.Denied) {
             throw ProblemException(statuses.problemOf(authorization.code, authorization.message, type.context))

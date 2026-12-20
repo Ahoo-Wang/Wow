@@ -64,6 +64,7 @@ Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAut
 - **Immediate schedule triggers** (`wow.http.ops.enabled: true`, authorized):
   - `POST /wow/ops/schedules/run-job` — runs an `@OnSchedule` job once immediately.
   - `POST /wow/ops/schedules/fire-timer` — claims, fires and settles an aggregate's pending timer immediately.
+  - A run of a `SYSTEM` or `SHARDED` job without `tenantId`, that job's timer, its `enable-job`, `reschedule-job` and `disable-job`, and actions on its parked entry take a cross-tenant caller (403 `wow.auth.forbidden` otherwise).
 - **Drop unplanned query indexes:**
   - `POST /wow/ops/query-indexes/drop-unplanned` with `{"aggregate": "<context>.<aggregate>"}` (authorized as `wow.query.DropUnplannedIndexes`, for a cross-tenant caller only; unavailable under `ddl: validate` or `none`).
   - Refuses with `409 wow.query.indexes-unsettled` if any planned index is missing, invalid or still building.
