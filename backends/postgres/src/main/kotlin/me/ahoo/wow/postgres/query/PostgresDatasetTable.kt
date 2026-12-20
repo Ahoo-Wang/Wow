@@ -53,7 +53,10 @@ internal enum class PostgresDatasetNullability {
     ;
 
     companion object {
-        /** The nullability of a column of a relation of kind [relkind] whose `attnotnull` is [notNull]. */
+        /**
+         * The nullability of a column of a relation of kind [relkind] whose `NOT NULL` the catalog states, [notNull]:
+         * `attnotnull` with no unvalidated or uninherited not-null constraint on it (#9993).
+         */
         fun of(relkind: Char, notNull: Boolean): PostgresDatasetNullability = when {
             relkind == 'v' || relkind == 'm' -> UNPROVEN
             !notNull -> NULLABLE

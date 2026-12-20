@@ -128,8 +128,16 @@ class PostgresDatasetBindings @JvmOverloads constructor(
         }
 
     private companion object {
+        /**
+         * A column's `attnotnull` proves it never NULL only when no not-null constraint on it is unvalidated (PostgreSQL
+         * 18 adds them `NOT VALID`, over rows that may hold NULL) or `NO INHERIT` on a table with children, whose rows a
+         * read of the table also holds (#9993). Before 18 no not-null constraint is a row of `pg_constraint`, so the
+         * guard reads none.
+         */
         const val CATALOG_SQL =
-            "SELECT c.relkind, a.attname, t.typname, t.typtype, a.attnotnull " +
+            "SELECT c.relkind, a.attname, t.typname, t.typtype, a.attnotnull AND NOT EXISTS (" +
+                "SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'n' " +
+                "AND k.conkey[1] = a.attnum AND (NOT k.convalidated OR (k.connoinherit AND c.relhassubclass))) " +
                 "FROM pg_class c " +
                 "JOIN pg_namespace n ON n.oid = c.relnamespace " +
                 "JOIN pg_attribute a ON a.attrelid = c.oid " +
