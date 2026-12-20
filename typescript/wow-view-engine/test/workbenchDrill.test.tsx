@@ -24,6 +24,7 @@ import {
   type ViewPermissions,
 } from '../src/index.js';
 import { useWorkbench, type WorkbenchOptions } from '../src/react/index.js';
+import { usePanelFollowUps } from '../src/react/usePanelFollowUps.js';
 import {
   analysisConfig,
   ordersDefinition,
@@ -180,6 +181,70 @@ describe('drilling from an analysis view', () => {
     expect(vi.mocked(source.aggregate).mock.calls.length).toBe(ran);
     // The drilled view is let go: it is nobody's to come back to.
     expect(drilled.disposed).toBe(true);
+  });
+
+  it('drills under the conditions the row ran under, not ones applied since and not yet answered (#9918)', async () => {
+    const { result, source } = setup();
+    await waitFor(() =>
+      expect(result.current.state?.query.status).toBe('success'),
+    );
+    // The next answer never lands: the rows on screen stay the ones that
+    // ran under PENDING.
+    vi.mocked(source.aggregate).mockReturnValueOnce(new Promise(() => {}));
+    act(() => {
+      result.current.runtime!.edit({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'status', operator: FilterOperator.EQ, value: 'SHIPPED' },
+          ],
+        },
+      });
+      result.current.runtime!.apply();
+    });
+
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+
+    const filter = JSON.stringify(draftOf(result.current.state)?.filter);
+    expect(filter).toContain('PENDING');
+    expect(filter).not.toContain('SHIPPED');
+  });
+
+  it("drills a board panel's row under the conditions it ran under too (#9918)", async () => {
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => source),
+      store: new MemoryViewStore({ instances: [chart] }),
+    });
+    const runtime = await engine.open('orders-chart');
+    if (runtime.kind === 'dashboard') throw new Error('a data view');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    vi.mocked(source.aggregate).mockReturnValueOnce(new Promise(() => {}));
+    runtime.edit({
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'status', operator: FilterOperator.EQ, value: 'SHIPPED' },
+        ],
+      },
+    });
+    runtime.apply();
+    const navigate = vi.fn();
+    const { result } = renderHook(() =>
+      usePanelFollowUps(runtime, { navigate, handOver: () => null }),
+    );
+
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+
+    const filter = JSON.stringify(navigate.mock.calls[0]?.[0]?.config?.filter);
+    expect(filter).toContain('PENDING');
+    expect(filter).not.toContain('SHIPPED');
   });
 
   it('inherits the scope the origin ran under (H4)', async () => {
