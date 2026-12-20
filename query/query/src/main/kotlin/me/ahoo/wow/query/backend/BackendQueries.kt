@@ -44,6 +44,7 @@ import me.ahoo.wow.query.aggregation.AggregationPlan
 import me.ahoo.wow.query.aggregation.EmptyAggregationValues
 import me.ahoo.wow.query.aggregation.PreviousStep
 import me.ahoo.wow.query.aggregation.outputReadings
+import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
@@ -302,9 +303,9 @@ private fun QueryBackend.groups(
 }
 
 /**
- * The groups each PREVIOUS step reads: the client's filter moved back by the step with every trusted admission
- * conjunct kept unchanged on top, or [current] when shifting does not change the effective filter. Admission proved
- * the client's range movable.
+ * The groups each PREVIOUS step reads: the client's filter, and that of each metric the step reads, moved back by the
+ * step with every trusted admission conjunct kept unchanged on top, or [current] when shifting changes neither. Admission
+ * proved the ranges movable.
  */
 private suspend fun QueryBackend.earlierGroups(
     query: AdmittedQuery<AggregationQuery>,
@@ -315,16 +316,10 @@ private suspend fun QueryBackend.earlierGroups(
 ): Map<PreviousStep, List<ObjectNode>> = steps.associateWith { step ->
     val along = query.field(step.field)
     val shifted = checkNotNull(step.shift(query.clientFilter, along.temporal, along.logicalField))
-    if (shifted == query.clientFilter) {
-        current
-    } else {
-        val earlier = query.withClientFilter(shifted) { plan.native.copy(filter = it) }
-        if (earlier.query.filter == plan.native.filter) {
-            current
-        } else {
-            groups(earlier, plan, budget).toList()
-        }
-    }
+    val own = checkNotNull(step.shiftMetrics(query.query, along.temporal))
+    val metrics = plan.native.metrics.map { metric -> own[metric.alias]?.let(metric::withFilter) ?: metric }
+    val earlier = query.withClientFilter(shifted) { plan.native.copy(filter = it, metrics = metrics) }
+    if (earlier.query == plan.native) current else groups(earlier, plan, budget).toList()
 }
 
 private fun emptySummary(metrics: List<AggregationMetric>): ObjectNode =

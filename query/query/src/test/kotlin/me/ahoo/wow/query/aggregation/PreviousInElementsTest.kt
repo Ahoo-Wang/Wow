@@ -180,10 +180,23 @@ class PreviousInElementsTest {
             .assert().containsExactly(MARCH, FEBRUARY)
     }
 
+    @Test
+    fun `a metric's own range moves as the group names the date, in the element and not at the root`() {
+        fun counted(scope: AggregationGroupScope) = RecordingBackend().also { backend ->
+            val query = monthly(MatchAllFilter, listOf(AggregationElement(payments)), scope = scope)
+            val ranged = query.copy(metrics = listOf(AggregationMetric.Count("n", inMarch), query.metrics[1]))
+            runTest { backend.aggregate(QueryAdmission.Trusted.aggregate(ranged, schema)).toList() }
+        }.metricFilters.map { (it as GreaterThanOrEqualFilter).value.toString().toLong() }
+        counted(AggregationGroupScope.ELEMENT).assert().containsExactly(MARCH, FEBRUARY)
+        // The root's date is another field than the payment's of that name, which the metric conditions.
+        counted(AggregationGroupScope.ROOT).assert().containsExactly(MARCH)
+    }
+
     private class RecordingBackend : QueryBackend {
         override val aggregateType: AggregateType = AggregateType("context", "aggregate")
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
         val filters = mutableListOf<FilterExpression>()
+        val metricFilters = mutableListOf<FilterExpression>()
 
         override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = emptyFlow()
 
@@ -194,6 +207,7 @@ class PreviousInElementsTest {
 
         override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> {
             filters += query.query.filter
+            metricFilters += query.query.metrics.first().filter
             return flowOf()
         }
     }

@@ -656,7 +656,8 @@ sealed interface QueryViolation {
 
     /**
      * A PREVIOUS window steps along the date group on [field], but the query conditions the field where its range
-     * cannot be shifted: outside the root filter's top-level AND (an element's filter and an ELEMENT_MATCH included),
+     * cannot be shifted: outside the top-level AND of the root filter or of the filter of a metric the window reads (an
+     * element's filter and an ELEMENT_MATCH included),
      * or with a value that is not an instant.
      */
     class PreviousUnshiftable @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
@@ -664,9 +665,9 @@ sealed interface QueryViolation {
             get() = QueryErrorCodes.PREVIOUS_UNSHIFTABLE
 
         override val message: String
-            get() = "PREVIOUS reads the earlier period by shifting the filter's range of [${this.field}], so the " +
-                "filter must condition the field only in its top-level AND, with instant values, and no element's " +
-                "filter or element match may condition it."
+            get() = "PREVIOUS reads the earlier period by shifting the range of [${this.field}] in the filter and in " +
+                "that of each metric it reads, so each must condition the field only in its top-level AND, with " +
+                "instant values, and no element's filter or element match may condition it."
 
         override fun equals(other: Any?): Boolean =
             this === other || other is PreviousUnshiftable && valueFields() == other.valueFields()

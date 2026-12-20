@@ -205,9 +205,10 @@ export const QueryErrorCodes = Object.freeze({
    */
   STORAGE_UNSUPPORTED: 'storage-unsupported',
   /**
-   * A `PREVIOUS` window steps along a date group whose field the filter
-   * conditions where its range cannot be shifted to the earlier period:
-   * outside the top-level `AND`, or with a value that is not an instant;
+   * A `PREVIOUS` window steps along a date group whose field the filter, or
+   * that of the metric it reads, conditions where its range cannot be shifted
+   * to the earlier period: outside the top-level `AND`, or with a value that
+   * is not an instant;
    * `path` is the field.
    */
   PREVIOUS_UNSHIFTABLE: 'previous-unshiftable',
