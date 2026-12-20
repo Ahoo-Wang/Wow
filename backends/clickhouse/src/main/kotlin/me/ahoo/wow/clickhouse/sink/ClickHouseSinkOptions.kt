@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.Ddl
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -28,6 +29,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
+@Poko
 class AggregateSinkOptions @InternalWowApi constructor(
     val history: Boolean = true,
     val historyTtl: Duration? = null,
@@ -36,15 +38,6 @@ class AggregateSinkOptions @InternalWowApi constructor(
         require(historyTtl == null || history) { "A history TTL needs the history kept." }
         require(historyTtl == null || historyTtl.inWholeSeconds > 0) { "A history TTL is at least a second." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AggregateSinkOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "AggregateSinkOptions(history=$history, historyTtl=$historyTtl)"
-
-    private fun valueFields(): List<Any?> = listOf(history, historyTtl)
 }
 
 /**
@@ -66,6 +59,7 @@ class AggregateSinkOptions @InternalWowApi constructor(
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
+@Poko
 class ClickHouseSinkOptions @InternalWowApi constructor(
     val database: String = DEFAULT_DATABASE,
     val ddl: Ddl = Ddl.AUTO,
@@ -86,27 +80,6 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
 
     /** How the commits of [type] are kept. */
     fun aggregate(type: AggregateType): AggregateSinkOptions = aggregates[type] ?: AggregateSinkOptions()
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ClickHouseSinkOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ClickHouseSinkOptions(database=$database, ddl=$ddl, batchSize=$batchSize, " +
-            "deduplicationWindow=$deduplicationWindow, aggregates=$aggregates, insertInterval=$insertInterval, " +
-            "maxBatchBytes=$maxBatchBytes, includeClientFacts=$includeClientFacts)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        database,
-        ddl,
-        batchSize,
-        deduplicationWindow,
-        aggregates,
-        insertInterval,
-        maxBatchBytes,
-        includeClientFacts,
-    )
 
     companion object {
         const val DEFAULT_DATABASE: String = "default"

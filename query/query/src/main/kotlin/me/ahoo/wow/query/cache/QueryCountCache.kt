@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.FilterExpression
@@ -48,6 +49,7 @@ fun interface SnapshotWriteCheckpoint {
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class QueryCountCacheOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
     val ttl: Duration = DEFAULT_TTL,
@@ -57,15 +59,6 @@ class QueryCountCacheOptions @InternalWowApi constructor(
         require(capacity > 0) { "capacity must be positive." }
         require(ttl.isPositive()) { "ttl must be positive." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryCountCacheOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "QueryCountCacheOptions(capacity=$capacity, ttl=$ttl, pagedTotals=$pagedTotals)"
-
-    private fun valueFields(): List<Any?> = listOf(capacity, ttl, pagedTotals)
 
     companion object {
         const val DEFAULT_CAPACITY: Int = 10_000

@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.caller
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * Whose name a fact is recorded in: the operator of a command and of the event stream
@@ -33,20 +34,12 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class Operator @InternalWowApi constructor(val id: String, val tenantId: String, val actedElsewhere: Boolean = false) {
     init {
         require(id.isNotBlank()) { "An operator needs an id." }
         require(tenantId.isNotBlank()) { "An operator needs a tenant." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Operator && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "Operator(id=$id, tenantId=$tenantId, actedElsewhere=$actedElsewhere)"
-
-    private fun valueFields(): List<Any?> = listOf(id, tenantId, actedElsewhere)
 
     companion object {
         /** The prefix of the id of a framework component that issues a command on its own. */

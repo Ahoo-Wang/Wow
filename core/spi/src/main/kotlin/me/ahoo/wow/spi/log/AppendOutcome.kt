@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.log
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
@@ -32,16 +33,8 @@ sealed interface AppendOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Committed @InternalWowApi constructor(val position: LogPosition) : AppendOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Committed && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Committed(position=$position)"
-
-        private fun valueFields(): List<Any?> = listOf(position)
-
         companion object {
             /** A Committed of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -54,16 +47,8 @@ sealed interface AppendOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class AlreadyCommitted @InternalWowApi constructor(val existing: EventStreamRecord) : AppendOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is AlreadyCommitted && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "AlreadyCommitted(existing=$existing)"
-
-        private fun valueFields(): List<Any?> = listOf(existing)
-
         companion object {
             /** An AlreadyCommitted of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -76,16 +61,8 @@ sealed interface AppendOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Conflict @InternalWowApi constructor(val currentVersion: Int) : AppendOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Conflict && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Conflict(currentVersion=$currentVersion)"
-
-        private fun valueFields(): List<Any?> = listOf(currentVersion)
-
         companion object {
             /** A Conflict of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -99,16 +76,8 @@ sealed interface AppendOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Unknown @InternalWowApi constructor(val cause: Throwable) : AppendOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Unknown && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Unknown(cause=$cause)"
-
-        private fun valueFields(): List<Any?> = listOf(cause)
-
         companion object {
             /** An Unknown of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -124,16 +93,8 @@ sealed interface AppendOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Rejected @InternalWowApi constructor(val cause: Throwable) : AppendOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Rejected && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Rejected(cause=$cause)"
-
-        private fun valueFields(): List<Any?> = listOf(cause)
-
         companion object {
             /** A Rejected of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -153,16 +114,8 @@ sealed interface AppendOutcome {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Unwritable @InternalWowApi constructor(val cause: Throwable) : AppendOutcome {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Unwritable && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Unwritable(cause=$cause)"
-
-        private fun valueFields(): List<Any?> = listOf(cause)
-
         companion object {
             /** An Unwritable of the given fields; parameters added later come last, with a default. */
             @JvmStatic

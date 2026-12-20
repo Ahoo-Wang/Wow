@@ -15,6 +15,7 @@ package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -90,6 +91,7 @@ fun interface ReadAuthorizer {
  * whoever stated that caller. An authorizer that decides by what a credential proves denies such a caller; the
  * command's authorizer is told the same by `CommandAction.vouched`.
  */
+@Poko
 class ReadAction @InternalWowApi constructor(
     val type: AggregateType,
     val model: QueryModel,
@@ -98,16 +100,6 @@ class ReadAction @InternalWowApi constructor(
     /** Whether a calling service stated this caller, and no credential of it was proved on this node. */
     val vouched: Boolean = false,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ReadAction && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ReadAction(type=$type, model=$model, operation=$operation, entry=$entry, vouched=$vouched)"
-
-    private fun valueFields(): List<Any?> = listOf(type, model, operation, entry, vouched)
-
     companion object {
         /** A ReadAction of the given fields; parameters added later come last, with a default. */
         @JvmStatic

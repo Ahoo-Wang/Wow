@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.subscription.FailureClass
 import kotlin.time.Duration
 
@@ -30,6 +31,7 @@ import kotlin.time.Duration
  * - [recoverable], [unrecoverable], [systemic]: the exception classes the handler classifies itself,
  *   each with its subclasses ([classify]); null when not given, never empty.
  */
+@Poko
 class HandlerRetry @InternalWowApi constructor(
     val maxAttempts: Int? = null,
     val initialBackoff: Duration? = null,
@@ -84,26 +86,6 @@ class HandlerRetry @InternalWowApi constructor(
         FailureClass.UNRECOVERABLE to unrecoverable,
     ).mapNotNull { (type, classes) -> classes.nearest(failure.javaClass)?.let { type to it } }
         .minByOrNull { it.second }?.first
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is HandlerRetry && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "HandlerRetry(" +
-        "maxAttempts=$maxAttempts, initialBackoff=$initialBackoff, maxBackoff=$maxBackoff, multiplier=$multiplier, " +
-        "timeout=$timeout, recoverable=$recoverable, unrecoverable=$unrecoverable, systemic=$systemic)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        maxAttempts,
-        initialBackoff,
-        maxBackoff,
-        multiplier,
-        timeout,
-        recoverable,
-        unrecoverable,
-        systemic,
-    )
 
     companion object {
         /** No setting given. */

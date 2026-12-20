@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
@@ -64,6 +65,7 @@ import me.ahoo.wow.api.schedule.Misfire
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class SubscriptionManifest @InternalWowApi constructor(
     val name: String,
     val kind: SubscriptionKind,
@@ -90,32 +92,6 @@ class SubscriptionManifest @InternalWowApi constructor(
      * a commit, so it is one.
      */
     val isWaitHop: Boolean get() = rejected == null || committed != null
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SubscriptionManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SubscriptionManifest(name=$name, kind=$kind, source=$source, function=$function, derives=$derives, " +
-            "rejected=$rejected, start=$start, schedules=$schedules, retry=$retry, committed=$committed, job=$job, " +
-            "calls=$calls, handlers=$handlers)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        name,
-        kind,
-        source,
-        function,
-        derives,
-        rejected,
-        start,
-        schedules,
-        retry,
-        committed,
-        job,
-        calls,
-        handlers,
-    )
 }
 
 /**
@@ -125,23 +101,14 @@ class SubscriptionManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class SubscriptionHandlerManifest @InternalWowApi constructor(
     val name: String,
     val events: List<String> = emptyList(),
     val derives: List<String>? = null,
     val schedules: List<String>? = null,
     val calls: List<String>? = null,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SubscriptionHandlerManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SubscriptionHandlerManifest(name=$name, events=$events, derives=$derives, schedules=$schedules, calls=$calls)"
-
-    private fun valueFields(): List<Any?> = listOf(name, events, derives, schedules, calls)
-}
+)
 
 /**
  * A job of an `@OnSchedule` handler: its [name], its default rule ([cron] read in [timeZone], missed slots
@@ -150,23 +117,14 @@ class SubscriptionHandlerManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class JobManifest @InternalWowApi constructor(
     val name: String,
     val cron: String,
     val timeZone: String = "UTC",
     val scope: JobScope = JobScope.SYSTEM,
     val misfire: Misfire = Misfire.COALESCE,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is JobManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "JobManifest(name=$name, cron=$cron, timeZone=$timeZone, scope=$scope, misfire=$misfire)"
-
-    private fun valueFields(): List<Any?> = listOf(name, cron, timeZone, scope, misfire)
-}
+)
 
 /**
  * A subscription handler's in-process retry budget as `@Retry` declares it: each setting null when it
@@ -176,6 +134,7 @@ class JobManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class RetryManifest @InternalWowApi constructor(
     val maxAttempts: Int? = null,
     val initialBackoff: String? = null,
@@ -186,20 +145,7 @@ class RetryManifest @InternalWowApi constructor(
     /** How many times longer each wait between attempts is than the one before. */
     val multiplier: Double? = null,
     val systemic: List<String>? = null,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RetryManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "RetryManifest(maxAttempts=$maxAttempts, initialBackoff=$initialBackoff, maxBackoff=$maxBackoff, " +
-            "timeout=$timeout, recoverable=$recoverable, unrecoverable=$unrecoverable, multiplier=$multiplier, " +
-            "systemic=$systemic)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(maxAttempts, initialBackoff, maxBackoff, timeout, recoverable, unrecoverable, multiplier, systemic)
-}
+)
 
 /**
  * The kind of a subscription a context declares: a projection, a reactor or a saga.
@@ -261,24 +207,14 @@ enum class SubscriptionStart {
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class SubscriptionSource @InternalWowApi constructor(
     val context: String? = null,
     val aggregates: List<String> = emptyList(),
     val events: List<String> = emptyList(),
     val nullableState: Boolean = false,
     val eventSchemas: List<String> = emptyList(),
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SubscriptionSource && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SubscriptionSource(context=$context, aggregates=$aggregates, events=$events, nullableState=$nullableState, " +
-            "eventSchemas=$eventSchemas)"
-
-    private fun valueFields(): List<Any?> = listOf(context, aggregates, events, nullableState, eventSchemas)
-}
+)
 
 /**
  * A stream of state events a context publishes for other contexts: those of its [aggregate], on
@@ -292,23 +228,13 @@ class SubscriptionSource @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class PublishedManifest @InternalWowApi constructor(
     val aggregate: String,
     val topic: String,
     val includeState: Boolean = true,
     val revealsDisplay: Boolean = false,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PublishedManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "PublishedManifest(aggregate=$aggregate, topic=$topic, includeState=$includeState, " +
-            "revealsDisplay=$revealsDisplay)"
-
-    private fun valueFields(): List<Any?> = listOf(aggregate, topic, includeState, revealsDisplay)
-
     companion object {
         /** The topic of the state events of [aggregate] of [context]: `wow.<context>.<aggregate>.state`. */
         fun defaultTopic(context: String, aggregate: String): String = "wow.$context.$aggregate.state"
@@ -321,6 +247,7 @@ class PublishedManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class FunctionManifest @InternalWowApi constructor(
     val kind: FunctionKind,
     val context: String,
@@ -330,15 +257,6 @@ class FunctionManifest @InternalWowApi constructor(
     init {
         require(kind in KINDS) { "A Manifest names the functions a context declares, $KINDS, not $kind." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is FunctionManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "FunctionManifest(kind=$kind, context=$context, processor=$processor, name=$name)"
-
-    private fun valueFields(): List<Any?> = listOf(kind, context, processor, name)
 
     companion object {
         /** The kinds of the functions a context declares, which a Manifest names; a reader leaves out any other. */

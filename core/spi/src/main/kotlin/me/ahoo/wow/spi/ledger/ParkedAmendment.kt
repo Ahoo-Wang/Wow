@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.ledger
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
@@ -34,6 +35,7 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class ClaimRetry @InternalWowApi constructor(
         val revision: Long,
         val at: Long,
@@ -42,15 +44,6 @@ sealed interface ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is ClaimRetry && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "ClaimRetry(revision=$revision, at=$at, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(revision, at, failedAt)
 
         companion object {
             /** A ClaimRetry of the given fields; parameters added later come last, with a default. */
@@ -69,19 +62,11 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class MarkRecoverable @InternalWowApi constructor(
         val recoverable: Recoverable,
         val failedAt: Long? = null,
     ) : ParkedAmendment {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is MarkRecoverable && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "MarkRecoverable(recoverable=$recoverable, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(recoverable, failedAt)
-
         companion object {
             /** A MarkRecoverable of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -100,19 +85,11 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class ApplyRetrySpec @InternalWowApi constructor(
         val spec: ParkedRetrySpec?,
         val failedAt: Long? = null,
     ) : ParkedAmendment {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is ApplyRetrySpec && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "ApplyRetrySpec(spec=$spec, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(spec, failedAt)
-
         companion object {
             /** An ApplyRetrySpec of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -132,19 +109,11 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Request @InternalWowApi constructor(
         val request: LedgerRequest,
         val failedAt: Long? = null,
     ) : ParkedAmendment {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Request && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Request(request=$request, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(request, failedAt)
-
         companion object {
             /** A Request of the given fields; parameters added later come last, with a default. */
             @JvmStatic
@@ -162,6 +131,7 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Schedule @InternalWowApi constructor(
         val revision: Long,
         val at: Long,
@@ -170,15 +140,6 @@ sealed interface ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Schedule && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Schedule(revision=$revision, at=$at, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(revision, at, failedAt)
 
         companion object {
             /** A Schedule of the given fields; parameters added later come last, with a default. */
@@ -196,6 +157,7 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class TakeRequest @InternalWowApi constructor(
         val revision: Long,
         val failedAt: Long? = null,
@@ -203,15 +165,6 @@ sealed interface ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is TakeRequest && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "TakeRequest(revision=$revision, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(revision, failedAt)
 
         companion object {
             /** A TakeRequest of the given fields; parameters added later come last, with a default. */
@@ -232,6 +185,7 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class ClaimRequest @InternalWowApi constructor(
         val revision: Long,
         val until: Long,
@@ -240,15 +194,6 @@ sealed interface ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is ClaimRequest && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "ClaimRequest(revision=$revision, until=$until, failedAt=$failedAt)"
-
-        private fun valueFields(): List<Any?> = listOf(revision, until, failedAt)
 
         companion object {
             /** A ClaimRequest of the given fields; parameters added later come last, with a default. */
@@ -272,6 +217,7 @@ sealed interface ParkedAmendment {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Restate @InternalWowApi constructor(
         val revision: Long,
         val reason: String,
@@ -286,18 +232,6 @@ sealed interface ParkedAmendment {
             require(revision >= 0) { "A ledger revision is never negative." }
             require(retries >= 0) { "The retries of a parked aggregate are never negative." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Restate && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String =
-            "Restate(revision=$revision, reason=$reason, failedAt=$failedAt, retries=$retries, " +
-                "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable, parking=$parking)"
-
-        private fun valueFields(): List<Any?> =
-            listOf(revision, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable, parking)
 
         companion object {
             /** A Restate of the given fields; parameters added later come last, with a default. */

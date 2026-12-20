@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A fragment and where it was read from, for the messages of [ManifestMerger].
@@ -21,13 +22,5 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * Fields may be added: pass the constructor's arguments by name.
  */
 @InternalWowApi
-class ManifestFragment @InternalWowApi constructor(val source: String, val manifest: Manifest) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ManifestFragment && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ManifestFragment(source=$source, manifest=$manifest)"
-
-    private fun valueFields(): List<Any?> = listOf(source, manifest)
-}
+@Poko
+class ManifestFragment @InternalWowApi constructor(val source: String, val manifest: Manifest)

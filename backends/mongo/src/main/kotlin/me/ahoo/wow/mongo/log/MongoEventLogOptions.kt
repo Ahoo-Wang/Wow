@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.log
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.spi.Ddl
@@ -27,6 +28,7 @@ import kotlin.time.Duration.Companion.seconds
  * configuration ([MongoStoreProvider][me.ahoo.wow.mongo.MongoStoreProvider]), and the log takes it whole.
  */
 @InternalWowApi
+@Poko
 class MongoEventLogOptions(
     /** How often a tail polls while it finds entries ([MongoEventLog]'s polling). */
     val pollInterval: Duration = DEFAULT_POLL_INTERVAL,
@@ -64,19 +66,6 @@ class MongoEventLogOptions(
         require(operationTimeout.isPositive()) { "The operation timeout is positive." }
         require(!doneGrace.isNegative()) { "The done blocks' grace is never negative." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is MongoEventLogOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "MongoEventLogOptions(pollInterval=$pollInterval, maxPollInterval=$maxPollInterval, tailBatch=$tailBatch, " +
-            "appendTimeout=$appendTimeout, operationTimeout=$operationTimeout, ddl=$ddl, sharding=$sharding, " +
-            "doneGrace=$doneGrace)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(pollInterval, maxPollInterval, tailBatch, appendTimeout, operationTimeout, ddl, sharding, doneGrace)
 
     internal companion object {
         val DEFAULT_POLL_INTERVAL: Duration = 50.milliseconds

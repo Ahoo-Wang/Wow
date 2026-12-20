@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.state
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -110,6 +111,7 @@ class StateEventPayload private constructor(
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class StateEventRecord @InternalWowApi constructor(
     val ref: AggregateRef,
     val version: Int,
@@ -189,11 +191,6 @@ class StateEventRecord @InternalWowApi constructor(
             accessVersion,
         )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is StateEventRecord && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     /**
      * Its fields, the events by their names, the state by its version, the declared access attributes by their names,
      * and the scope by its ids, the owner's and the space's, as the ref names the aggregate by its: no value of a body,
@@ -204,26 +201,6 @@ class StateEventRecord @InternalWowApi constructor(
             "commandType=$commandType, commitTime=$commitTime, events=$events, state=$state, scope=$scope, " +
             "deleted=$deleted, access=${access?.keys}, causation=$causation, headers=$headers, operator=$operator, " +
             "transport=$transport, imported=$imported, accessVersion=$accessVersion)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        ref,
-        version,
-        commandId,
-        requestId,
-        commandType,
-        commitTime,
-        events,
-        state,
-        scope,
-        deleted,
-        access,
-        causation,
-        headers,
-        operator,
-        transport,
-        imported,
-        accessVersion,
-    )
 
     companion object {
         /** The identity of [ref]'s commit at [version]: `ref@version`. */
