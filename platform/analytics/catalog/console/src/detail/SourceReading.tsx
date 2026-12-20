@@ -13,8 +13,7 @@
 
 import { useState, type FormEvent } from "react";
 import type { RecordDetailSectionContext } from "@ahoo-wang/wow-view-engine/react";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
+import { Badge, Input } from "@ahoo-wang/wow-console-kit/ui";
 import type { FieldSensitivity, SourceState } from "@/generated/index.ts";
 import { type Locale, type Message, useI18n } from "@/i18n.tsx";
 import { SOURCE_WORDS } from "@/views/sources.ts";

@@ -12,6 +12,7 @@
  */
 
 package me.ahoo.wow.manifest.tools
+
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive

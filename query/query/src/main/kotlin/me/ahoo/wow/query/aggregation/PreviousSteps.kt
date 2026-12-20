@@ -201,7 +201,7 @@ internal data class PreviousStep(
      * admission reads ([DateOperands]), it becomes the instant's text at UTC.
      */
     private fun shiftText(text: String): String? {
-        // A metric's operands come as they were sent, in the forms admission reads beside those a backend does.
+        // Admission gives a metric's operand in a form read here; a filter that was not admitted may hold another.
         val instant = parseInstant(text) ?: return DateOperands.instantOf(text)?.let(::movedBack)?.toString()
         val time = text.indexOf('T')
         return try {

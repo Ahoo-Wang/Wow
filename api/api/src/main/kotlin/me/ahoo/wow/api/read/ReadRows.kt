@@ -16,6 +16,7 @@ package me.ahoo.wow.api.read
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class Snapshot<out S : Any> @InternalWowApi constructor(
     val ref: AggregateRef,
     val version: Int,
@@ -42,31 +44,11 @@ class Snapshot<out S : Any> @InternalWowApi constructor(
     val firstOperator: Operator? = null,
     val schedules: Map<String, ScheduleRule> = emptyMap(),
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Snapshot<*> && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The state by class and the access attributes by name: their values are the domain's.
     override fun toString(): String =
         "Snapshot(ref=$ref, version=$version, scope=$scope, access=${access.keys}, deleted=$deleted, " +
             "operator=$operator, firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, " +
             "state=${state.javaClass.name}, firstOperator=$firstOperator, schedules=$schedules)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(
-            ref,
-            version,
-            scope,
-            access,
-            deleted,
-            operator,
-            firstEventTime,
-            lastEventTime,
-            state,
-            firstOperator,
-            schedules,
-        )
 
     companion object {
         /** A Snapshot of the given fields; parameters added later come last, with a default. */
@@ -108,6 +90,7 @@ class Snapshot<out S : Any> @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class EventStream @InternalWowApi constructor(
     val ref: AggregateRef,
     val version: Int,
@@ -119,18 +102,6 @@ class EventStream @InternalWowApi constructor(
     val operator: Operator?,
     val events: List<CommittedEvent>,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EventStream && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "EventStream(ref=$ref, version=$version, commitTime=$commitTime, commandId=$commandId, " +
-            "requestId=$requestId, commandType=$commandType, scope=$scope, operator=$operator, events=$events)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(ref, version, commitTime, commandId, requestId, commandType, scope, operator, events)
-
     companion object {
         /** An EventStream of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -157,16 +128,10 @@ class EventStream @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class CommittedEvent @InternalWowApi constructor(val name: String, val revision: Int, val body: Any) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommittedEvent && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its name and revision alone: the body holds the domain's data.
     override fun toString(): String = "CommittedEvent(name=$name, revision=$revision)"
-
-    private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
     companion object {
         /** A CommittedEvent of the given fields; parameters added later come last, with a default. */

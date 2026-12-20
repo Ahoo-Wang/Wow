@@ -26,8 +26,11 @@ import {
 } from "@/views/engine.ts";
 import { parkedCommands, type ParkedCommands } from "@/views/parkedCommands.ts";
 import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
-import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
-import { withCoSec } from "./cosec.ts";
+import {
+  DEFAULT_CONSOLE_CONFIG,
+  withCoSec,
+  type ConsoleConfig,
+} from "@ahoo-wang/wow-console-kit";
 
 /** What the console talks to the ops service with. */
 export interface OpsServices {

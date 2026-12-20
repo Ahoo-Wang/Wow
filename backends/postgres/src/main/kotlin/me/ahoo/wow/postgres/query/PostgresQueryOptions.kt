@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.Ddl
 
 /** The options of the PostgreSQL snapshot query backend. The host maps its configuration onto them. *
@@ -21,6 +22,7 @@ import me.ahoo.wow.spi.Ddl
  * to Wow.
  */
 @InternalWowApi
+@Poko
 class PostgresQueryOptions @InternalWowApi constructor(
     /** How the expression indexes are managed: [Ddl.AUTO] by default. */
     val indexDdl: Ddl = Ddl.AUTO,
@@ -30,15 +32,6 @@ class PostgresQueryOptions @InternalWowApi constructor(
     init {
         require(fetchSize >= 1) { "fetchSize must be at least 1." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PostgresQueryOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "PostgresQueryOptions(indexDdl=$indexDdl, fetchSize=$fetchSize)"
-
-    private fun valueFields(): List<Any?> = listOf(indexDdl, fetchSize)
 
     @InternalWowApi
     companion object {

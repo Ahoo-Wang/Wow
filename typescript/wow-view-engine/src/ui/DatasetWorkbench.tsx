@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useEngine } from '../react/engineContext.js';
-import { useToolRegistry } from '../react/toolRegistry.js';
+import { useSurfaceHost } from '../react/surfaceHost.js';
 import type { DatasetsState } from '../react/useDatasets.js';
 import { Alert, AlertDescription } from './components/alert.js';
 import { Button } from './components/button.js';
@@ -101,7 +101,7 @@ export interface DatasetWorkbenchProps extends Omit<
  */
 export function DatasetWorkbench(input: DatasetWorkbenchProps) {
   const hostedEngine = useEngine(input.engine);
-  useSyncDatasetsToToolRegistry(input.datasets.datasets);
+  useSyncDatasetsToSurfaceHost(input.datasets.datasets);
   return (
     <StartingWords engine={hostedEngine}>
       <DatasetWorkbenchSurface {...input} engine={hostedEngine} />
@@ -109,13 +109,13 @@ export function DatasetWorkbench(input: DatasetWorkbenchProps) {
   );
 }
 
-function useSyncDatasetsToToolRegistry(
+function useSyncDatasetsToSurfaceHost(
   datasets: DatasetsState['datasets'],
 ): void {
-  const toolRegistry = useToolRegistry();
+  const surfaceHost = useSurfaceHost();
   useEffect(() => {
-    if (!toolRegistry) return;
-    toolRegistry.setHostContext({
+    if (!surfaceHost) return;
+    surfaceHost.setHostContext({
       listDatasets: () =>
         Promise.resolve(
           datasets.map(item => ({
@@ -128,7 +128,7 @@ function useSyncDatasetsToToolRegistry(
           })),
         ),
     });
-  }, [toolRegistry, datasets]);
+  }, [surfaceHost, datasets]);
 }
 
 function DatasetWorkbenchSurface({

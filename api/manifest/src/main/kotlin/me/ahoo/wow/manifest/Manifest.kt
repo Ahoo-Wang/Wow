@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.problem.RetryAdvice
 
 /**
@@ -51,6 +52,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class Manifest @InternalWowApi constructor(
     val format: Int = FORMAT,
     val service: ServiceInfo? = null,
@@ -112,16 +114,6 @@ class Manifest @InternalWowApi constructor(
             return (schemaRefs.filter(::isSchemaRef) + schemas.flatMap(SchemaWalk::schemaRefs))
                 .filterTo(sortedSetOf()) { schemaKey(it) !in defs }.toList()
         }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Manifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "Manifest(format=$format, service=$service, contexts=$contexts, errors=$errors, defs=$defs, requires=$requires)"
-
-    private fun valueFields(): List<Any?> = listOf(format, service, contexts, errors, defs, requires)
 
     companion object {
         /** The format version of this structure; a reader refuses another. */
@@ -199,16 +191,8 @@ class Manifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
-class ServiceInfo @InternalWowApi constructor(val name: String, val version: String? = null) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ServiceInfo && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ServiceInfo(name=$name, version=$version)"
-
-    private fun valueFields(): List<Any?> = listOf(name, version)
-}
+@Poko
+class ServiceInfo @InternalWowApi constructor(val name: String, val version: String? = null)
 
 /**
  * A bounded context. [errors] optionally documents the domain's rejection codes, the `@ErrorCode` constants of its
@@ -225,6 +209,7 @@ class ServiceInfo @InternalWowApi constructor(val name: String, val version: Str
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class ContextManifest @InternalWowApi constructor(
     val name: String,
     val description: String? = null,
@@ -235,20 +220,7 @@ class ContextManifest @InternalWowApi constructor(
     val commands: List<CommandManifest> = emptyList(),
     val routes: List<ServiceRouteManifest> = emptyList(),
     val requires: List<String> = emptyList(),
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ContextManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ContextManifest(name=$name, description=$description, aggregates=$aggregates, " +
-            "subscriptions=$subscriptions, published=$published, errors=$errors, commands=$commands, routes=$routes, " +
-            "requires=$requires)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(name, description, aggregates, subscriptions, published, errors, commands, routes, requires)
-}
+)
 
 /**
  * An error code a client may receive: its [code], the HTTP [status] it is answered with, what it means, and what a retry
@@ -258,6 +230,7 @@ class ContextManifest @InternalWowApi constructor(
  *
  * Fields may be added: pass the constructor's arguments by name.
  */
+@Poko
 class ErrorManifest @InternalWowApi constructor(
     val code: String,
     val status: Int,
@@ -271,14 +244,4 @@ class ErrorManifest @InternalWowApi constructor(
         }
         require(retryAfter == null || retryAfter > 0) { "$code: a Retry-After is at least a second." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ErrorManifest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ErrorManifest(code=$code, status=$status, description=$description, retry=$retry, retryAfter=$retryAfter)"
-
-    private fun valueFields(): List<Any?> = listOf(code, status, description, retry, retryAfter)
 }

@@ -14,6 +14,7 @@
 package me.ahoo.wow.test
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.kernel.AggregateModel
 import tools.jackson.databind.JsonNode
 
@@ -23,6 +24,7 @@ import tools.jackson.databind.JsonNode
  *
  * Fields may be added in later releases: construct expected instances in tests with [of].
  */
+@Poko
 class DeclaredQueryIndex internal constructor(
     val name: String,
     val keys: List<String>,
@@ -43,12 +45,6 @@ class DeclaredQueryIndex internal constructor(
             }
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is DeclaredQueryIndex &&
-            name == other.name && keys == other.keys && descending == other.descending
-
-    override fun hashCode(): Int = listOf(name, keys, descending).hashCode()
 
     override fun toString(): String = if (descending.isEmpty()) {
         "DeclaredQueryIndex(name=$name, keys=$keys)"

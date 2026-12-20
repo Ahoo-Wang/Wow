@@ -36,6 +36,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.itemAdded
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.compareAggregate
 import org.junit.jupiter.api.Test
 
 /** An aggregate's changes ([compareAggregate]) the classification table of [ManifestCompatibilityTest] leaves out. */

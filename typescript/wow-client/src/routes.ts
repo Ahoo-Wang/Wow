@@ -25,12 +25,14 @@ import {
   type Call,
   newRequestId,
   type RequestOptions,
+  requestTarget,
   send,
   withRequestId,
   WowHeaders,
   type WowClientOptions,
 } from './http.js';
 import { ManifestSource, type RoutingManifest } from './manifest.js';
+import type { RouteManifest } from './manifestTypes.js';
 import { routeRequest } from './routeRequest.js';
 
 /** What a call of a service route sends, besides its route. */
@@ -146,4 +148,29 @@ export class ServiceRoutes {
         : await answer.json<T>();
     });
   }
+}
+
+/** Resolved target URL that a custom service route call would send. */
+export interface ServiceRoutePreview {
+  /** Resolved request target URL (base path + filled route path + query string). */
+  readonly target: string;
+}
+
+/**
+ * Resolves the request target URL that calling `context`.`name` with `call`
+ * would send against `route` without issuing any network call.
+ *
+ * @throws TypeError when a required path variable is missing or invalid
+ */
+export function previewRouteRequest(
+  client: WowClientOptions,
+  context: string,
+  name: string,
+  route: RouteManifest,
+  call: ServiceRouteCall = {},
+): ServiceRoutePreview {
+  const resolved = routeRequest(context, name, route, call);
+  return {
+    target: requestTarget(client, resolved.path, resolved.query),
+  };
 }

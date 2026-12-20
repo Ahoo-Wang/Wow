@@ -56,6 +56,11 @@ set -- "${ARGS[@]+"${ARGS[@]}"}"
 OUT="$ROOT/test/benchmarks/results/e2e/lease-storm-$LABEL"
 BUILT="$ROOT/examples/eshop/catalog/catalog-server/build/install/eshop-catalog-server"
 
+log() { echo "$*" >&2; }
+# The nodes' records: a pid is signalled only while it is still the node its file recorded.
+# shellcheck source=../nodes.sh
+. "$ROOT/test/benchmarks/harness/nodes.sh"
+
 mongo() { docker exec "$CONTAINER" mongosh --quiet --port "$1" "${@:2}"; }
 
 # Three mongod in one container, each published on the same host port, so the members' names (localhost:<port>)
@@ -102,10 +107,14 @@ start_secondary() {
   echo "secondary started $(date +%T)"
 }
 
+# The pid in node $1's file.
+node_pid() { cut -d' ' -f1 "$OUT/nodes/node-$1.pid"; }
+
 # The nodes: the eShop catalog server, profiles mongo and dev, default wow.cluster settings, one lease group of
-# $PARTITIONS partitions. Ports 18301.. (public) and 19301.. (internal); logs and pids in $OUT/nodes.
+# $PARTITIONS partitions. Ports 18301.. (public) and 19301.. (internal); logs and pids in $OUT/nodes
+# (each pid's file holds its record, node_record).
 nodes() {
-  local install=${INSTALL:-$BUILT}
+  local install=${INSTALL:-$BUILT} i pid
   mkdir -p "$OUT/nodes"
   case $1 in
     start)
@@ -114,22 +123,24 @@ nodes() {
           --spring.profiles.active=mongo,dev --spring.mongodb.uri="$URI" \
           --server.port=$((18300 + i)) --wow.internal.port=$((19300 + i)) --wow.node.id="node-$i" \
           --logging.level.me.ahoo.wow.runtime.cluster=info > "$OUT/nodes/node-$i.log" 2>&1 &
-        echo $! > "$OUT/nodes/node-$i.pid"
+        echo "$! $(node_start $!)" > "$OUT/nodes/node-$i.pid"
       done
       for i in $(seq 1 "$NODES"); do
         for _ in $(seq 1 200); do
           # Any HTTP answer counts, a 404 too: the public port serves the Manifest only where it is turned on.
           [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$((18300 + i))/wow/manifest")" != 000 ] && break
-          kill -0 "$(cat "$OUT/nodes/node-$i.pid")" 2>/dev/null || { echo "node-$i exited"; tail -20 "$OUT/nodes/node-$i.log"; return 1; }
+          kill -0 "$(node_pid "$i")" 2>/dev/null || { echo "node-$i exited"; tail -20 "$OUT/nodes/node-$i.log"; return 1; }
           sleep 0.3
         done
+        # Its command too, now that its launcher has become java.
+        node_record "$(node_pid "$i")" > "$OUT/nodes/node-$i.pid"
       done
       echo "started $NODES nodes ($LABEL) $(date +%T)"
       ;;
     stop)
-      for f in "$OUT"/nodes/node-*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+      for pid in $(cat "$OUT"/nodes/node-*.pid 2>/dev/null | same_nodes); do kill "$pid" 2>/dev/null; done
       sleep 3
-      for f in "$OUT"/nodes/node-*.pid; do [ -f "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done
+      for pid in $(cat "$OUT"/nodes/node-*.pid 2>/dev/null | same_nodes 2>/dev/null); do kill -9 "$pid" 2>/dev/null; done
       rm -f "$OUT"/nodes/node-*.pid
       echo "nodes stopped"
       ;;
@@ -175,9 +186,11 @@ storm() {
 # Kills node <i> as a crash (SIGKILL) and polls the lease collection every 100 ms until none of its leases is live and
 # the survivors own all $PARTITIONS partitions.
 takeover() {
-  local i=$1
+  local i=$1 pid
+  pid=$(same_nodes < "$OUT/nodes/node-$i.pid")
+  [ -n "$pid" ] || { echo "node-$i does not run"; return 1; }
   docker cp "$HERE/takeover.js" "$CONTAINER:/takeover.js" >/dev/null
-  kill -9 "$(cat "$OUT/nodes/node-$i.pid")"; echo "killed node-$i $(date +%T)"
+  kill -9 "$pid"; echo "killed node-$i $(date +%T)"
   mongo 27117 --eval "const DEAD='node-$i'; const PARTITIONS=$PARTITIONS" --file /takeover.js | tee -a "$OUT/takeover.txt"
 }
 

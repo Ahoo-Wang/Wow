@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.subscribe
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * An event of another context's published stream that the subscriber has no class for: its
@@ -26,21 +27,15 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: the runtime builds it, a test with [of].
  */
+@Poko
 class PublishedEvent @InternalWowApi constructor(val name: String, val revision: Int, val body: String) {
     init {
         require(name.isNotBlank()) { "An event needs a name." }
         require(revision >= 1) { "An event revision starts at 1." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PublishedEvent && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its name and revision alone: the body holds the domain's data.
     override fun toString(): String = "PublishedEvent(name=$name, revision=$revision)"
-
-    private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
     companion object {
         /** A PublishedEvent of the given fields; parameters added later come last, with a default. */

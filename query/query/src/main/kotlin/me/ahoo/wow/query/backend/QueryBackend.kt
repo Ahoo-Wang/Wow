@@ -16,6 +16,7 @@ package me.ahoo.wow.query.backend
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -32,19 +33,11 @@ import tools.jackson.databind.node.ObjectNode
  * compiles those facts with the model's sources; the storage never builds the schema itself.
  */
 @WowSpi
+@Poko
 class QueryBackendBinding<out B : QueryBackend> @InternalWowApi constructor(
     val backend: B,
     val storage: QueryStorageAdapter,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryBackendBinding<*> && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "QueryBackendBinding(backend=$backend, storage=$storage)"
-
-    private fun valueFields(): List<Any?> = listOf(backend, storage)
-
     companion object {
         /** A [QueryBackendBinding] of the given values. */
         @JvmStatic
@@ -126,6 +119,7 @@ sealed interface PageWindow {
      * [totalLimit] bounds that number: the backend may stop counting after `totalLimit + 1` matches,
      * as [QueryBackend.count] does; `null` asks for the exact number.
      */
+    @Poko
     class Offset @InternalWowApi constructor(
         val offset: Long,
         val limit: Int,
@@ -139,16 +133,6 @@ sealed interface PageWindow {
                 "totalLimit must be at least 1, and only bound a total that is asked for."
             }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Offset && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String =
-            "Offset(offset=$offset, limit=$limit, withTotal=$withTotal, totalLimit=$totalLimit)"
-
-        private fun valueFields(): List<Any?> = listOf(offset, limit, withTotal, totalLimit)
 
         companion object {
             /** A [Offset] of the given values. */
@@ -164,19 +148,11 @@ sealed interface PageWindow {
     }
 
     /** At most [limit] records strictly after [after] in sort order, from the first when [after] is `null`. */
+    @Poko
     class Keyset @InternalWowApi constructor(val after: CursorPosition?, val limit: Int) : PageWindow {
         init {
             require(limit >= 1) { "limit must be greater than or equal to 1." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Keyset && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Keyset(after=$after, limit=$limit)"
-
-        private fun valueFields(): List<Any?> = listOf(after, limit)
 
         companion object {
             /** A [Keyset] of the given values. */
@@ -194,19 +170,11 @@ sealed interface PageWindow {
 @WowSpi
 sealed interface GroupWindow {
     /** The first [limit] groups in the query's effective sort order. */
+    @Poko
     class First @InternalWowApi constructor(val limit: Int) : GroupWindow {
         init {
             require(limit >= 1) { "limit must be greater than or equal to 1." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is First && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "First(limit=$limit)"
-
-        private fun valueFields(): List<Any?> = listOf(limit)
 
         companion object {
             /** A [First] of the given values. */

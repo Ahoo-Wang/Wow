@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -31,16 +32,8 @@ import tools.jackson.databind.JsonNode
 sealed interface DeclarationValue<out T> {
     data object Unset : DeclarationValue<Nothing>
 
+    @Poko
     class Set<T> @InternalWowApi constructor(val value: T) : DeclarationValue<T> {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Set<*> && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Set(value=$value)"
-
-        private fun valueFields(): List<Any?> = listOf(value)
-
         companion object {
             /** A [Set] of the given values. */
             @JvmStatic
@@ -67,19 +60,11 @@ data class QuerySchemaRegistration(
  * What one source declares about a model's fields, by logical field, and the [indexes] it declares of the model (a
  * state's `x-wow-index`, its access attributes'), which a storage that sorts by its indexes alone reports from.
  */
+@Poko
 class QuerySchemaDeclaration @InternalWowApi constructor(
     val fields: Map<QueryField<*>, QueryFieldDeclaration>,
     val indexes: List<QueryIndexDeclaration> = emptyList(),
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QuerySchemaDeclaration && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "QuerySchemaDeclaration(fields=$fields, indexes=$indexes)"
-
-    private fun valueFields(): List<Any?> = listOf(fields, indexes)
-
     companion object {
         /** A [QuerySchemaDeclaration] of the given values. */
         @JvmStatic
@@ -94,6 +79,7 @@ class QuerySchemaDeclaration @InternalWowApi constructor(
  * [Unset][DeclarationValue.Unset] for a source of lower priority to state. A source of higher priority cannot drop
  * a sensitivity a lower one declares: replacing a protected structure keeps its masks, or fails.
  */
+@Poko
 class QueryFieldDeclaration @InternalWowApi constructor(
     val title: DeclarationValue<String?> = DeclarationValue.Unset,
     val description: DeclarationValue<String?> = DeclarationValue.Unset,
@@ -232,11 +218,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         unqueried,
     )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryFieldDeclaration && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "QueryFieldDeclaration(title=$title, description=$description, enumValues=$enumValues, " +
             "enumDescriptions=$enumDescriptions, valueTypes=$valueTypes, nullable=$nullable, required=$required, " +
@@ -245,30 +226,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed" +
             (if (removed.isEmpty()) "" else ", removed=$removed") +
             (if (unqueried.isEmpty()) ")" else ", unqueried=$unqueried)")
-
-    private fun valueFields(): List<Any?> = listOf(
-        title,
-        description,
-        enumValues,
-        enumDescriptions,
-        valueTypes,
-        nullable,
-        required,
-        kind,
-        properties,
-        items,
-        additionalProperties,
-        alternatives,
-        semanticType,
-        maskRule,
-        variant,
-        aliases,
-        deprecated,
-        text,
-        closed,
-        removed,
-        unqueried,
-    )
 
     companion object {
         /** A [QueryFieldDeclaration] of the given values. */

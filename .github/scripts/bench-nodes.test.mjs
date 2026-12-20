@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -97,6 +98,116 @@ test("a hand-over's restarted node, adopted by its pid file, is stopped before d
   );
 });
 
+/** The function [name] of the harness's [script], as its source: what runs it alone, without the script's command. */
+const shellFunction = (script, name) => {
+  const source = readFileSync(join(HARNESS, script), 'utf8');
+  const start = source.indexOf(`\n${name}() {`);
+  assert.ok(start >= 0, `${script} has ${name}`);
+  return source.slice(start, source.indexOf('\n}\n', start) + 3);
+};
+
+/** bench.sh's down over the session file [session]: no compose, no docker. */
+const down = session =>
+  nodes(`compose() { :; }
+docker() { :; }
+CLICKHOUSE=none
+ELASTICSEARCH=none
+SERVER_PIDS=()
+SESSION=${JSON.stringify(session)}
+${shellFunction('bench.sh', 'down')}
+down`);
+
+/** A process of the test's own, and the record the harness takes of it (nodes.sh's node_record). */
+const recorded = () => {
+  const node = spawn('sleep', ['30']);
+  const record = nodes(`node_record ${node.pid}`).stdout.trim();
+  const ended = new Promise(resolve =>
+    node.on('exit', (code, signal) => resolve(signal)),
+  );
+  return { node, record, ended };
+};
+
+/** [record] with its start, or its command, another process's. */
+const restarted = record => record.replace(/^(\d+) \S+/, '$1 earlier');
+const renamed = record => record.replace(/ sleep 30$/, ' java -jar node.jar');
+
+test('down signals a pid of its session only while it is still the node recorded, by start and command (#9872)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-nodes-'));
+  const others = {
+    'a pid given to another process since': restarted,
+    'a pid whose command is another': renamed,
+    'a pid recorded alone, by an earlier harness': record =>
+      record.split(' ')[0],
+  };
+  for (const [name, of] of Object.entries(others)) {
+    const mine = recorded();
+    const other = recorded();
+    const session = join(dir, 'session');
+    const records = `${mine.record}\n${of(other.record)}\n`;
+    writeFileSync(
+      session,
+      `S_PIDS='${mine.node.pid} ${other.node.pid}'\nS_NODES='${records}'\n`,
+    );
+    const stopped = down(session);
+    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.match(
+      stopped.stderr,
+      new RegExp(`recorded node pid ${other.node.pid} is gone, or .* dropped`),
+      name,
+    );
+    assert.equal(await mine.ended, 'SIGTERM', 'its own node is stopped');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(other.node.signalCode, null, `${name}: not signalled`);
+    assert.equal(existsSync(session), false);
+    // A session file with pids and no records, as an earlier harness wrote it: none is signalled.
+    writeFileSync(session, `S_PIDS='${other.node.pid}'\n`);
+    const before = down(session);
+    assert.equal(before.status, 0, before.stderr);
+    assert.match(before.stderr, /nothing signalled/);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(other.node.signalCode, null);
+    other.node.kill();
+  }
+});
+
+test('a node this shell started whose pid is another process by now is not signalled (#9872)', async () => {
+  const other = recorded();
+  const pid = other.node.pid;
+  const stopped = nodes(
+    `NODE_STARTS="${pid} earlier"; stop_nodes ${pid}; echo stopped`,
+  );
+  assert.equal(stopped.stdout, 'stopped\n', stopped.stderr);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(other.node.signalCode, null);
+  other.node.kill();
+});
+
+test("the lease storm's nodes stop and takeover signal only the nodes their files record (#9872)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-nodes-'));
+  mkdirSync(join(dir, 'nodes'));
+  const mine = recorded();
+  const other = recorded();
+  writeFileSync(join(dir, 'nodes/node-1.pid'), `${mine.record}\n`);
+  writeFileSync(join(dir, 'nodes/node-2.pid'), `${restarted(other.record)}\n`);
+  const storm = script =>
+    nodes(`docker() { :; }
+mongo() { :; }
+OUT=${JSON.stringify(dir)}; INSTALL=""; BUILT=""; HERE=""; CONTAINER=none; PARTITIONS=64
+${shellFunction('lease-storm/lease-storm.sh', 'nodes')}
+${shellFunction('lease-storm/lease-storm.sh', 'takeover')}
+set +e
+${script}`);
+  const takeover = storm('takeover 2');
+  assert.match(takeover.stdout, /node-2 does not run/);
+  const stopped = storm('nodes stop');
+  assert.match(stopped.stdout, /nodes stopped/);
+  assert.match(stopped.stderr, new RegExp(`node pid ${other.node.pid} is`));
+  assert.equal(await mine.ended, 'SIGTERM');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(other.node.signalCode, null);
+  other.node.kill();
+});
+
 test('a node that ignores TERM is killed after the stop seconds', async () => {
   const node = await stubborn();
   const exited = new Promise(resolve =>
@@ -118,8 +229,8 @@ test("the hand-over script gives bench.sh the restarted node's pid file, and kil
   const dir = mkdtempSync(join(tmpdir(), 'bench-nodes-'));
   const run = join(dir, 'run');
   mkdirSync(run);
-  // A restarted node, as the helper records one, that ignores TERM: only KILL ends it (the fake signal's state).
-  writeFileSync(join(run, 'node-restarted.pid'), '4343\n');
+  // An earlier run's restarted node: its pid may be any process's by now, so it is forgotten, never signalled.
+  writeFileSync(join(run, 'node-restarted.pid'), '4141\n');
   const signals = join(dir, 'signals.log');
   const dead = join(dir, 'dead');
   const processes = `
@@ -131,7 +242,14 @@ signal() { echo "signal $1 $2" >> '${signals}'; case "$1" in KILL) touch '${dead
   const bench = join(dir, 'bench.sh');
   writeFileSync(
     bench,
-    `#!/usr/bin/env bash\necho "$WOW_BENCH_ADOPTED_PIDS" > '${join(dir, 'adopted')}'\nexit 7\n`,
+    // It finds no pid file yet; then a node is restarted, as the helper records one, that ignores TERM: only KILL ends
+    // it (the fake signal's state).
+    `#!/usr/bin/env bash
+echo "$WOW_BENCH_ADOPTED_PIDS" > '${join(dir, 'adopted')}'
+if [ -f "$WOW_BENCH_ADOPTED_PIDS" ]; then touch '${join(dir, 'stale')}'; fi
+echo 4343 > "$WOW_BENCH_ADOPTED_PIDS"
+exit 7
+`,
   );
   chmodSync(bench, 0o755);
   const result = spawnSync(
@@ -154,6 +272,7 @@ signal() { echo "signal $1 $2" >> '${signals}'; case "$1" in KILL) touch '${dead
     readFileSync(join(dir, 'adopted'), 'utf8').trim(),
     join(run, 'node-restarted.pid'),
   );
+  assert.equal(existsSync(join(dir, 'stale')), false);
   const signalled = readFileSync(signals, 'utf8');
   assert.match(
     signalled,

@@ -48,7 +48,7 @@ outline: deep
 
 上下文自己的服务路由（它的代码声明的处理函数）按 Manifest 列出的样子提供。`wow.http.ops.enabled: true`（默认关闭）还提供运维人员的路由：`/wow/ops/parked` 下的停放条目、读取节点订阅的 `GET /wow/ops/subscriptions`、删除未计划查询索引的 `POST /wow/ops/query-indexes/drop-unplanned`，以及 `/wow/ops/schedules` 下的定时任务与定时器立即触发（`run-job` 与 `fire-timer`；[定时命令](../guide/scheduling#run-on-demand)、[运维控制台](../operate/ops-console)）。其中涉及所有租户的动作要求调用方可以跨作用域行事（[涉及所有租户的动作](../operate/security#whole-service-actions)）。
 
-某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`。
+某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`。为了让两者无法区分，存在的路由也只在认证调用方之后才拒绝无法解析的 `Wow-Scope` 和它不接受的查询参数；[在每个路径上都同样拒绝](#refused)的内容，例如未知的 `Wow-` 头，则先于认证。
 
 ## 请求头 {#request-headers}
 
@@ -142,6 +142,10 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 在请求体大小符合上限之后，JSON 读取器还会执行 Jackson 默认的 `StreamReadConstraints` 限制：单个数字字面量至多 1,000 位，JSON 嵌套深度至多 500 层，属性名长度至多 50,000 个字符。超出其中任一上限的请求体会返回 `400`（带对应路由的 malformed 错误码，如 `wow.command.malformed` 或 `wow.query.malformed`）及违规码 `invalid-json`。
 
 停顿的请求体，即连续 `wow.http.read-timeout`（30 秒）没有任何内容到达，会得到 `408` 回答：只有状态的 Problem，`detail` 指出该超时和它的配置项，连接随之关闭，与上面提前给出的回答一样：服务端关闭自己一侧，读取客户端可能仍在发送的内容，最多 5 秒，因此仍在发送的客户端读到的是 `408` 而不是重置；在 HTTP/2 上，回答之后它的流被重置。这个超时在两个端口上都生效，从请求头到请求体结束，所以它也会结束在提前给出的回答（`401`、`404`）之后仍在到达的请求体，否则服务器会为了在这个连接上接收下一个请求而继续读取它。它既不限制持续到达的请求体（无论多慢），也不限制回答：查询流或等待持续多久都可以，两次请求之间空闲的连接也会保留。它计时的是请求体没有被读取的时间，不论是谁停止了读取：Wow 自己的路由会一次读完请求体，但应用自己的路由如果以流的方式读取请求体、并在同样长的时间里不再请求任何内容（晚订阅，或在两段之间暂停），也会得到 `408`，即使客户端仍在发送。这样的路由应调高这个配置项，或者不停顿地读取请求体。
+
+### 先于 WebFlux 处理的命令 {#direct-ingress}
+
+节点可以先于 WebFlux，直接在 Reactor Netty 上回答公开端口的命令，答案与经过 WebFlux 时相同。只有当应用自己的任何东西都不会在 WebFlux 中作用于命令时它才这样做，并在启动时按实际构建的结果来判断，无论它以哪种方式进入其中（任意作用域的 Bean、`WebHttpHandlerBuilderCustomizer`、父上下文）。存在下列任何一项时，每条命令都经过 WebFlux：Wow 不认识的过滤器、异常处理器、处理器适配器或结果处理器，应用自己的 `HttpHandler` 或 `HttpHandlerDecoratorFactory`，生效的 `ObservationRegistry`，`spring.webflux.base-path`，应用的任何路由函数 Bean，排在服务 Wow 路由的映射之前、Wow 不认识的处理器映射，CORS 映射或 API 版本管理，以及 CoSec 的调用方解析器。节点在启动日志中说明是否使用直接路径，以及不使用的原因。`wow.http.direct-ingress.enabled: false` 关闭它；默认打开。
 
 ### 聚合 ID {#aggregate-ids}
 

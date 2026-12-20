@@ -19,6 +19,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -61,6 +62,7 @@ fun interface ParkedNotifier {
  *
  * Fields may be added: Wow builds a notice ([of], at the SPI's level); an application reads one.
  */
+@Poko
 class ParkedNotice @InternalWowApi constructor(
     val kind: Kind,
     /** The group the subscription runs in: a record of the checkpoint port's, so at the SPI's level. */
@@ -117,15 +119,8 @@ class ParkedNotice @InternalWowApi constructor(
         EXHAUSTED,
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ParkedNotice && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "ParkedNotice(kind=$kind, group=$group, context=$context, entry=$entry, spec=$spec, at=$at)"
-
-    private fun valueFields(): List<Any?> = listOf(kind, group, entry, spec, at)
 
     /** This ParkedNotice with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

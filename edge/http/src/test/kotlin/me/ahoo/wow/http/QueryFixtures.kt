@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.problem.ProblemMapper
+import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.query.QueryStreams
 import me.ahoo.wow.manifest.EventManifest
@@ -181,6 +182,8 @@ class QueryNode(
     readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
     /** The cart model's ownership, matching [manifest]. */
     ownership: Ownership = Ownership.OWNER,
+    /** The application's caller resolver. */
+    callers: CallerResolver = headerCallers,
 ) {
     private val cart = cartSnapshots(
         storage,
@@ -213,6 +216,7 @@ class QueryNode(
         mappers = mappers,
         maxReplay = maxReplay,
         ownership = ownership,
+        callers = callers,
     ) { log ->
         HttpQueries(
             snapshots = listOfNotNull(gateway),

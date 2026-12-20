@@ -19,7 +19,7 @@ body when none exists, replacing VERSION and NPM_DIST_TAG; edit the "What is in 
   `wow-mongo`, `wow-kafka`, `wow-test`, `wow-tck`, …); the Gradle plugins are `id("me.ahoo.wow")`, `id("me.ahoo.wow.api")` and `id("me.ahoo.wow.service")` of `version "VERSION"`,
   resolved from Maven Central (add `mavenCentral()` to `pluginManagement.repositories`).
 - **npm**, under the `NPM_DIST_TAG` dist-tag, never `latest`: `npm install @ahoo-wang/wow-client@VERSION`,
-  `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine`, `@ahoo-wang/wow-view-store`, `@ahoo-wang/wow-react`; the
+  `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine`, `@ahoo-wang/wow-view-store`, `@ahoo-wang/wow-react`, `@ahoo-wang/wow-ai-tools`; the
   package roots are Wow 10.
 - **Docker**, tag `VERSION` only, never `latest`, pushed by `image-deploy.yml`: `ahoowang/wow-ops-server`,
   `ahoowang/wow-view-store-server`, `ahoowang/wow-analytics-catalog-server`,

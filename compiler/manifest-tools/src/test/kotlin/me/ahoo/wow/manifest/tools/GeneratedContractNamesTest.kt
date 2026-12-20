@@ -23,6 +23,8 @@ import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.codegen.ContractSources
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.shadowing.AggregateTypeState
 import me.ahoo.wow.manifest.tools.shadowing.CatalogState
 import me.ahoo.wow.manifest.tools.shadowing.EntryState

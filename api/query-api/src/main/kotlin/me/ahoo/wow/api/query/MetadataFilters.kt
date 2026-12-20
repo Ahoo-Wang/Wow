@@ -14,7 +14,9 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
+@Poko
 class IdFilter @InternalWowApi constructor(val value: String) : FilterExpression {
     override val operator = FilterOperator.ID
 
@@ -24,14 +26,7 @@ class IdFilter @InternalWowApi constructor(val value: String) : FilterExpression
         value: String = this.value,
     ): IdFilter = IdFilter(value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IdFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "IdFilter()"
-
-    private fun valueFields(): List<Any?> = listOf(value)
 
     companion object {
         /** A [IdFilter] of the given values. */
@@ -72,6 +67,7 @@ class IdsFilter @InternalWowApi constructor(values: List<String>) : FilterExpres
     }
 }
 
+@Poko
 class AggregateIdFilter @InternalWowApi constructor(val value: String) : FilterExpression {
     override val operator = FilterOperator.AGGREGATE_ID
 
@@ -81,14 +77,7 @@ class AggregateIdFilter @InternalWowApi constructor(val value: String) : FilterE
         value: String = this.value,
     ): AggregateIdFilter = AggregateIdFilter(value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AggregateIdFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "AggregateIdFilter()"
-
-    private fun valueFields(): List<Any?> = listOf(value)
 
     companion object {
         /** A [AggregateIdFilter] of the given values. */
@@ -129,6 +118,7 @@ class AggregateIdsFilter @InternalWowApi constructor(values: List<String>) : Fil
     }
 }
 
+@Poko
 class TenantIdFilter @InternalWowApi constructor(val value: String) : FilterExpression {
     override val operator = FilterOperator.TENANT_ID
 
@@ -138,14 +128,7 @@ class TenantIdFilter @InternalWowApi constructor(val value: String) : FilterExpr
         value: String = this.value,
     ): TenantIdFilter = TenantIdFilter(value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TenantIdFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "TenantIdFilter()"
-
-    private fun valueFields(): List<Any?> = listOf(value)
 
     companion object {
         /** A [TenantIdFilter] of the given values. */
@@ -154,6 +137,7 @@ class TenantIdFilter @InternalWowApi constructor(val value: String) : FilterExpr
     }
 }
 
+@Poko
 class OwnerIdFilter @InternalWowApi constructor(val value: String) : FilterExpression {
     override val operator = FilterOperator.OWNER_ID
 
@@ -163,14 +147,7 @@ class OwnerIdFilter @InternalWowApi constructor(val value: String) : FilterExpre
         value: String = this.value,
     ): OwnerIdFilter = OwnerIdFilter(value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is OwnerIdFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "OwnerIdFilter()"
-
-    private fun valueFields(): List<Any?> = listOf(value)
 
     companion object {
         /** A [OwnerIdFilter] of the given values. */
@@ -179,6 +156,7 @@ class OwnerIdFilter @InternalWowApi constructor(val value: String) : FilterExpre
     }
 }
 
+@Poko
 class SpaceIdFilter @InternalWowApi constructor(val value: String) : FilterExpression {
     override val operator = FilterOperator.SPACE_ID
 
@@ -188,14 +166,7 @@ class SpaceIdFilter @InternalWowApi constructor(val value: String) : FilterExpre
         value: String = this.value,
     ): SpaceIdFilter = SpaceIdFilter(value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SpaceIdFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "SpaceIdFilter()"
-
-    private fun valueFields(): List<Any?> = listOf(value)
 
     companion object {
         /** A [SpaceIdFilter] of the given values. */

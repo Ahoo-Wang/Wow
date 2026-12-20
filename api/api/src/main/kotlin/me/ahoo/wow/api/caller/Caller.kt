@@ -15,6 +15,7 @@ package me.ahoo.wow.api.caller
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * Who sends a command or runs a query, as the edge authenticated it: the facts admission takes a
@@ -45,6 +46,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class Caller @InternalWowApi constructor(
     val tenantId: String = DEFAULT_TENANT,
     val scope: Scope = Scope.NONE,
@@ -98,17 +100,10 @@ class Caller @InternalWowApi constructor(
         service: Boolean = this.service,
     ): Caller = Caller(tenantId, scope, subject, crossScope, attributes, service)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Caller && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The attributes by their names alone: their values are the principal's roles, policies and claims.
     override fun toString(): String =
         "Caller(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, " +
             "attributes=${attributes.keys}, service=$service)"
-
-    private fun valueFields(): List<Any?> = listOf(tenantId, scope, subject, crossScope, attributes, service)
 
     companion object {
         /** The tenant of a principal that has none. */

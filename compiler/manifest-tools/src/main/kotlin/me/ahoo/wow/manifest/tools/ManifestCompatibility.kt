@@ -20,6 +20,20 @@ import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.tools.codegen.FrameworkText
+import me.ahoo.wow.manifest.tools.codegen.ReferencedCommands
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.EventTombstone
+import me.ahoo.wow.manifest.tools.compat.Exposure
+import me.ahoo.wow.manifest.tools.compat.ScheduledCommands
+import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
+import me.ahoo.wow.manifest.tools.compat.StoredCommand
+import me.ahoo.wow.manifest.tools.compat.compareAggregate
+import me.ahoo.wow.manifest.tools.compat.compareContextCommand
+import me.ahoo.wow.manifest.tools.compat.comparePublished
+import me.ahoo.wow.manifest.tools.compat.compareServiceRoute
+import me.ahoo.wow.manifest.tools.compat.compareSubscription
+import me.ahoo.wow.manifest.tools.compat.removedSubscription
 
 /** Whether a difference between two Manifests keeps the contract, and whether it keeps the service's own history. */
 enum class ChangeKind {

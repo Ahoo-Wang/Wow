@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.tools.HistoryRows.STORED
 import me.ahoo.wow.manifest.tools.HistoryRows.VERSIONS
 import me.ahoo.wow.manifest.tools.HistoryRows.WIRE
 import me.ahoo.wow.manifest.tools.HistoryRows.build
+import me.ahoo.wow.manifest.tools.compat.Baseline
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory

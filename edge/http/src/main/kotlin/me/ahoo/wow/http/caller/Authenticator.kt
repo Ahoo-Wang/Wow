@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.http.caller
 
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
+import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import org.springframework.web.reactive.function.server.ServerRequest
 
@@ -42,6 +46,10 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * `system:`, in any letter case) is refused with 403 `wow.auth.forbidden` too, naming the rule
  * ([Caller.reservedSubjectRefusal], #7364): a resolver's caller never passes for a service or a component of the
  * framework's.
+ *
+ * What the public port's filter refuses of a request by its route ([PublicRequests.heldFor]) is refused here, once the
+ * caller is known, so that a request without credentials is answered 401 on every path. So is a [resolver] that fails
+ * answered alike on every path of a context, by [failed], whatever its route makes of a failure of its own.
  */
 internal class Authenticator(
     private val resolver: CallerResolver,
@@ -52,36 +60,94 @@ internal class Authenticator(
     private val platformRoles: PlatformRoles = PlatformRoles.NONE,
     /** The header that selects the caller's own space ([WowHttpOptions.spaceHeader]). */
     private val spaceHeader: String = WowHeaders.SPACE,
+    /** The problem of a [resolver] that fails, the same on every route; null leaves the failure to the route. */
+    private val failed: ((Throwable) -> Problem)? = null,
 ) {
     suspend fun authenticate(request: ServerRequest): Caller {
-        val caller = resolver.resolve(request) ?: throw ProblemException(
-            statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "The request carries no credentials accepted here."),
+        val caller = verifyCaller(
+            caller = resolve(request),
+            spaceHeaderValue = request.headers().firstHeader(spaceHeader),
+            statuses = statuses,
+            internalPort = internalPort,
+            platformRoles = platformRoles,
         )
-        forbidden(request, caller)?.let { detail ->
-            throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail))
-        }
+        PublicRequests.heldFor(request)?.let { throw ProblemException(it) }
         return caller
     }
 
-    /** Why [caller] may not make [request] here, or null when it may. */
-    private fun forbidden(request: ServerRequest, caller: Caller): String? {
-        if (caller.service && !internalPort) {
-            return serviceRefused(caller)
-        }
-        // A subject the framework reserves for its own, in any letter case (#7364).
-        Caller.reservedSubjectRefusal(caller)?.let { return it }
-        // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
-        platformRoles.refusalOf(caller)?.let { return it }
-        val space = request.headers().firstHeader(spaceHeader)
-        return "The caller does not act in space '${space?.trim()}'."
-            .takeIf { space != null && space.trim() != caller.scope.spaceId }
+    @Suppress("TooGenericExceptionCaught") // Whatever fails an application's resolver is answered by its problem.
+    private suspend fun resolve(request: ServerRequest): Caller? = try {
+        resolver.resolve(request)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        throw failed?.let { ProblemException(it(failure)) } ?: failure
     }
 
     companion object {
-        /** An authenticator of the public port's routes, with [options]'s platform roles and space header. */
-        fun public(resolver: CallerResolver, statuses: ErrorStatuses, options: WowHttpOptions): Authenticator =
-            Authenticator(resolver, statuses, platformRoles = options.platformRoles, spaceHeader = options.spaceHeader)
+        /**
+         * An authenticator of the public port's routes, with [options]'s platform roles and space header, answering a
+         * resolver that fails by [problems].
+         */
+        fun public(
+            resolver: CallerResolver,
+            statuses: ErrorStatuses,
+            options: WowHttpOptions,
+            problems: FailureProblems? = null,
+        ): Authenticator = Authenticator(
+            resolver,
+            statuses,
+            platformRoles = options.platformRoles,
+            spaceHeader = options.spaceHeader,
+            failed = problems?.let { known -> { failure -> known.problemOf(failure) } },
+        )
     }
+}
+
+/**
+ * Verifies [caller] against [statuses], [internalPort], [platformRoles], and the request's [spaceHeaderValue]:
+ * throws 401 when null, or 403 when a service identity arrives outside the internal port, the subject uses a reserved
+ * prefix, a platform role is held outside the platform tenant, or the named space does not match.
+ */
+internal fun verifyCaller(
+    caller: Caller?,
+    spaceHeaderValue: String?,
+    statuses: ErrorStatuses,
+    internalPort: Boolean = false,
+    platformRoles: PlatformRoles = PlatformRoles.NONE,
+): Caller {
+    if (caller == null) {
+        throw ProblemException(
+            statuses.problemOf(
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                "The request carries no credentials accepted here.",
+            ),
+        )
+    }
+    val forbidden = forbiddenCaller(caller, spaceHeaderValue, internalPort, platformRoles)
+    if (forbidden != null) {
+        throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, forbidden))
+    }
+    return caller
+}
+
+/** Why [caller] may not make the request here, or null when it may. */
+private fun forbiddenCaller(
+    caller: Caller,
+    spaceHeaderValue: String?,
+    internalPort: Boolean,
+    platformRoles: PlatformRoles,
+): String? {
+    if (caller.service && !internalPort) {
+        return serviceRefused(caller)
+    }
+    // A subject the framework reserves for its own, in any letter case (#7364).
+    Caller.reservedSubjectRefusal(caller)?.let { return it }
+    // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
+    platformRoles.refusalOf(caller)?.let { return it }
+    val trimmed = spaceHeaderValue?.trim()
+    return "The caller does not act in space '$trimmed'."
+        .takeIf { trimmed != null && trimmed != caller.scope.spaceId }
 }
 
 /** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */

@@ -15,6 +15,7 @@ package me.ahoo.wow.test.query
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -34,6 +35,7 @@ import me.ahoo.wow.query.schema.QueryValueType
  *
  * Fields may be added in later releases; construct instances through [snapshotFieldsOf] or [snapshotFieldOf].
  */
+@Poko
 class SnapshotFieldDescriptor internal constructor(
     val path: String,
     val types: Set<QueryValueType>,
@@ -56,37 +58,9 @@ class SnapshotFieldDescriptor internal constructor(
     val exactNumber: Boolean? = null,
     val group: String? = null,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotFieldDescriptor && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "SnapshotFieldDescriptor(path=$path, types=$types, kind=$kind, nullable=$nullable, semantic=$semantic, " +
             "title=$title, scope=$scope, role=$role)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        path,
-        types,
-        kind,
-        nullable,
-        semantic,
-        title,
-        description,
-        scope,
-        role,
-        filterOperators,
-        sortable,
-        cursorSortable,
-        aggregatable,
-        groupable,
-        sensitivity,
-        deprecated,
-        deprecationMessage,
-        aliases,
-        exactNumber,
-        group,
-    )
 }
 
 /**

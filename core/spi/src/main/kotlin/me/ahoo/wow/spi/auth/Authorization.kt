@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.auth
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.FrameworkCodes
 
 /**
@@ -34,6 +35,7 @@ sealed interface Authorization {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Denied @InternalWowApi constructor(
         val message: String,
         val code: String = FrameworkCodes.AUTH_FORBIDDEN,
@@ -41,15 +43,6 @@ sealed interface Authorization {
         init {
             require(code.isNotBlank()) { "A denial has a code." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Denied && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Denied(message=$message, code=$code)"
-
-        private fun valueFields(): List<Any?> = listOf(message, code)
 
         companion object {
             /** A Denied of the given fields; parameters added later come last, with a default. */

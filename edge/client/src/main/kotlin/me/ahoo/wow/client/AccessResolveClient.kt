@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -49,6 +50,7 @@ import kotlin.time.toJavaDuration
  * One item in a Layer 2 delegated access-policy partial-evaluation batch sent to `POST /wow/internal/access/resolve`.
  */
 @WowSpi
+@Poko
 class AccessResolveRequest @InternalWowApi constructor(
     val aggregate: AggregateType,
     val queryType: String,
@@ -60,17 +62,6 @@ class AccessResolveRequest @InternalWowApi constructor(
             "Unknown queryType '$queryType'; expected one of $KNOWN_QUERY_TYPES."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AccessResolveRequest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "AccessResolveRequest(aggregate=$aggregate, queryType=$queryType, policyVersion=$policyVersion, " +
-            "service=$service)"
-
-    private fun valueFields(): List<Any?> = listOf(aggregate, queryType, policyVersion, service)
 
     companion object {
         private val KNOWN_QUERY_TYPES: Set<String> = setOf(
@@ -106,6 +97,7 @@ class AccessResolveRequest @InternalWowApi constructor(
  * Result of partial evaluation for one [aggregate] returned by `POST /wow/internal/access/resolve`.
  */
 @WowSpi
+@Poko
 class AccessResolveResult @InternalWowApi constructor(
     val aggregate: AggregateType,
     val authorized: Boolean,
@@ -124,24 +116,6 @@ class AccessResolveResult @InternalWowApi constructor(
             require(predicate == null) { "A denied AccessResolveResult must not carry a predicate." }
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AccessResolveResult && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "AccessResolveResult(aggregate=$aggregate, authorized=$authorized, denyCode=$denyCode, " +
-            "predicate=$predicate, policyVersion=$policyVersion, ttlSeconds=$ttlSeconds)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        aggregate,
-        authorized,
-        denyCode,
-        predicate,
-        policyVersion,
-        ttlSeconds
-    )
 
     companion object {
         /** Builds an [AccessResolveResult]. */

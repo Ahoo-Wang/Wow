@@ -27,7 +27,7 @@ import {
   tokenCaller,
   type CatalogCaller,
 } from "./caller.ts";
-import { accessToken } from "./testing.ts";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
 const ALICE: CatalogCaller = {

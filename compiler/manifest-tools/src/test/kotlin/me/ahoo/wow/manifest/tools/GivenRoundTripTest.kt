@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.probe.StateSnapshotProbe
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource

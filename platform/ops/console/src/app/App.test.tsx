@@ -23,7 +23,7 @@ import { I18nProvider, type Locale } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
 import { CallerStore, type OpsCaller } from "@/services/caller.ts";
 import type { OpsServices } from "@/services/ops.ts";
-import { accessToken } from "@/services/testing.ts";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { createOpsEngine } from "@/views/engine.ts";
 import { ServicesProvider } from "./services.tsx";
 

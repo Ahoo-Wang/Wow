@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 
 /**
@@ -23,6 +24,7 @@ import me.ahoo.wow.api.caller.Caller
  * the [attributes] out, the caller's claims.
  */
 @InternalWowApi
+@Poko
 class CallerWire(
     val tenantId: String = Caller.DEFAULT_TENANT,
     val scope: Scope = Scope.NONE,
@@ -34,15 +36,8 @@ class CallerWire(
     /** The caller this wire form holds. */
     fun caller(): Caller = Caller.of(tenantId, scope, subject, crossScope, attributes, service)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CallerWire && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "CallerWire(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, service=$service)"
-
-    private fun valueFields(): List<Any?> = listOf(tenantId, scope, subject, crossScope, attributes, service)
 
     @InternalWowApi
     companion object {

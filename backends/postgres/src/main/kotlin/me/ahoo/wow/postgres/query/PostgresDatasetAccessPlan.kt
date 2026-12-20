@@ -15,7 +15,6 @@ package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
-import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
@@ -34,11 +33,11 @@ import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.TRUE
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.escapeLike
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
 import me.ahoo.wow.query.admission.AdmittedQuery
-import me.ahoo.wow.query.dataset.DatasetAccess
-import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.dataset.SqlAccessDialect
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
@@ -65,7 +64,7 @@ internal class PostgresDatasetAccessPlan(
          */
         fun effectiveTable(dataset: QueryDataset, table: PostgresDatasetTable): PostgresDatasetTable {
             val maskedFields = dataset.scope.accessSources
-                .filter { it.role == DatasetAccessSourceRole.LEFT && it.mode == DatasetJoinAccessMode.MASK_COLUMNS }
+                .filter(DatasetAccessSql::isMaskSource)
                 .flatMapTo(LinkedHashSet()) { it.dependentColumns }
             return if (maskedFields.isEmpty()) table else maskedTable(table, maskedFields)
         }
@@ -85,10 +84,10 @@ internal class PostgresDatasetAccessPlan(
                 val compiled = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias).compile(filter)
                 return PostgresDatasetAccessPlan(baseFrom, table, compiled, hasMaskedColumns = false)
             }
-            val (byAlias, remainingFilter) = extractSourceRestrictions(filter)
+            val (byAlias, remainingFilter) = DatasetAccessSql.extractSourceRestrictions(filter)
             // Separate LEFT + MASK_COLUMNS sources from row-filtering sources so SQL parameters are bound in exact
             // left-to-right SQL order: LATERAL mask guards first, inner WHERE row conditions second, outer WHERE third.
-            val (maskSources, rowSources) = sources.partition(::isMaskSource)
+            val (maskSources, rowSources) = sources.partition(DatasetAccessSql::isMaskSource)
             val lateralGuards = ArrayList<Pair<String, String>>()
             val guardColsByAlias = LinkedHashMap<String, String>()
             for (source in maskSources) {
@@ -119,9 +118,6 @@ internal class PostgresDatasetAccessPlan(
             )
         }
 
-        private fun isMaskSource(source: QueryDatasetAccessSource): Boolean =
-            source.role == DatasetAccessSourceRole.LEFT && source.mode == DatasetJoinAccessMode.MASK_COLUMNS
-
         private fun plainPlan(
             admitted: AdmittedQuery<*>,
             table: PostgresDatasetTable,
@@ -136,7 +132,7 @@ internal class PostgresDatasetAccessPlan(
             return PostgresDatasetAccessPlan(
                 fromSource = baseFrom,
                 effectiveTable = table,
-                where = combineAnd(rowConditions + outer),
+                where = DatasetAccessSql.combineAnd(rowConditions + outer, SqlAccessDialect.POSTGRES),
                 hasMaskedColumns = false,
             )
         }
@@ -171,7 +167,7 @@ internal class PostgresDatasetAccessPlan(
                 }
             }
             val lateralSelect = lateralGuards.joinToString(", ") { (col, expr) -> "$expr AS $col" }
-            val innerWhere = combineAnd(rowConditions)
+            val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.POSTGRES)
             val alias = tableAlias ?: "_wow_masked"
             val fromSource = "(SELECT ${projections.joinToString(", ")} FROM ${table.qualifiedName} " +
                 "CROSS JOIN LATERAL (SELECT $lateralSelect) AS _wow_g WHERE $innerWhere) AS $alias"
@@ -192,7 +188,13 @@ internal class PostgresDatasetAccessPlan(
                 MatchAllFilter, MatchNoneFilter -> null
                 else -> PostgresAccessPredicates(parameters, table, prefix, rawColumn).compile(predicate)
             }
-            return maskGuardOf(predicate, rawColumn, compiledPredicate)
+            return DatasetAccessSql.maskGuardOf(
+                predicate,
+                rawColumn.mayHoldNull,
+                rawColumn.quoted,
+                compiledPredicate,
+                SqlAccessDialect.POSTGRES,
+            )
         }
 
         private fun compileRowCondition(
@@ -206,7 +208,14 @@ internal class PostgresDatasetAccessPlan(
                 MatchAllFilter, MatchNoneFilter -> null
                 else -> PostgresAccessPredicates(parameters, table, prefix, rawColumn).compile(predicate)
             }
-            return rowConditionOf(source, predicate, rawColumn, compiledPredicate)
+            return DatasetAccessSql.rowConditionOf(
+                source,
+                predicate,
+                rawColumn.mayHoldNull,
+                rawColumn.quoted,
+                compiledPredicate,
+                SqlAccessDialect.POSTGRES,
+            )
         }
 
         private fun resolveSourceColumns(
@@ -217,71 +226,9 @@ internal class PostgresDatasetAccessPlan(
             val prefix = source.accessColumnPrefix
             val rawColumn = rawName?.let { table.columns[it] }
             if (rawName == null || prefix == null || rawColumn == null) {
-                throw missingColumn(table, source.alias, rawName ?: "raw/prefix")
+                throw DatasetAccessSql.missingAccessColumn(table.qualifiedName, source.alias, rawName ?: "raw/prefix")
             }
             return Triple(rawName, prefix, rawColumn)
-        }
-
-        private fun maskGuardOf(
-            predicate: FilterExpression,
-            rawColumn: PostgresDatasetColumn,
-            compiledPredicate: String?,
-        ): String? = when (predicate) {
-            MatchAllFilter -> null
-            MatchNoneFilter -> FALSE
-            else -> "(${presenceOf(rawColumn)} AND ($compiledPredicate))"
-        }
-
-        private fun rowConditionOf(
-            source: QueryDatasetAccessSource,
-            predicate: FilterExpression,
-            rawColumn: PostgresDatasetColumn,
-            compiledPredicate: String?,
-        ): String {
-            if (source.role == DatasetAccessSourceRole.LEFT && source.allowUnmatched) {
-                return when (predicate) {
-                    MatchAllFilter -> TRUE
-                    MatchNoneFilter -> "${rawColumn.quoted} IS NULL"
-                    else -> "(${rawColumn.quoted} IS NULL OR (${rawColumn.quoted} <> '' AND ($compiledPredicate)))"
-                }
-            }
-            return when (predicate) {
-                MatchAllFilter -> if (source.role == DatasetAccessSourceRole.LEFT) "${rawColumn.quoted} IS NOT NULL" else TRUE
-                MatchNoneFilter -> FALSE
-                else -> "(${presenceOf(rawColumn)} AND ($compiledPredicate))"
-            }
-        }
-
-        private fun presenceOf(rawColumn: PostgresDatasetColumn): String =
-            if (rawColumn.mayHoldNull) "${rawColumn.quoted} IS NOT NULL AND ${rawColumn.quoted} <> ''" else "${rawColumn.quoted} <> ''"
-
-        private fun extractSourceRestrictions(
-            filter: FilterExpression,
-        ): Pair<Map<String, FilterExpression>, FilterExpression> {
-            val byAlias = linkedMapOf<String, FilterExpression>()
-            fun extract(node: FilterExpression): FilterExpression = when (node) {
-                is ElementMatchFilter -> {
-                    val pair = DatasetAccess.sourcePredicateOf(node)
-                    if (pair != null) {
-                        val existing = byAlias[pair.first]
-                        byAlias[pair.first] = if (existing == null) pair.second else AndFilter(listOf(existing, pair.second))
-                        MatchAllFilter
-                    } else {
-                        node
-                    }
-                }
-                is AndFilter -> {
-                    val kept = node.operands.map(::extract).filter { it !== MatchAllFilter }
-                    when (kept.size) {
-                        0 -> MatchAllFilter
-                        1 -> kept.single()
-                        else -> AndFilter(kept)
-                    }
-                }
-                else -> node
-            }
-            val remaining = extract(filter)
-            return byAlias to remaining
         }
 
         private fun maskedTable(table: PostgresDatasetTable, maskedFields: Set<String>): PostgresDatasetTable {
@@ -295,21 +242,6 @@ internal class PostgresDatasetAccessPlan(
             }
             return PostgresDatasetTable(table.schema, table.name, adjusted)
         }
-
-        private fun combineAnd(parts: List<String>): String {
-            if (parts.any { it == FALSE }) return FALSE
-            val meaningful = parts.filter { it != TRUE }
-            return when (meaningful.size) {
-                0 -> TRUE
-                1 -> meaningful.single()
-                else -> meaningful.joinToString(" AND ", "(", ")")
-            }
-        }
-
-        private fun missingColumn(table: PostgresDatasetTable, alias: String, name: String) =
-            QueryViolation.StorageUnsupported(
-                "the hidden access column [$name] for alias [$alias], which ${table.qualifiedName} lacks",
-            ).rejection()
     }
 }
 

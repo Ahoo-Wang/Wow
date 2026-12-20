@@ -14,7 +14,9 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
+@Poko
 class ThisMonthFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     override val timeZone: String? = null,
@@ -34,15 +36,6 @@ class ThisMonthFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): ThisMonthFilter = ThisMonthFilter(field, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ThisMonthFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ThisMonthFilter(field=$field, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, timeZone)
-
     companion object {
         /** A [ThisMonthFilter] of the given values. */
         @JvmStatic
@@ -54,6 +47,7 @@ class ThisMonthFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class LastMonthFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     override val timeZone: String? = null,
@@ -73,15 +67,6 @@ class LastMonthFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): LastMonthFilter = LastMonthFilter(field, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LastMonthFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "LastMonthFilter(field=$field, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, timeZone)
-
     companion object {
         /** A [LastMonthFilter] of the given values. */
         @JvmStatic
@@ -93,6 +78,7 @@ class LastMonthFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class NextMonthFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     override val timeZone: String? = null,
@@ -109,15 +95,6 @@ class NextMonthFilter @InternalWowApi constructor(
         field: QueryField<*> = this.field,
         timeZone: String? = this.timeZone,
     ): NextMonthFilter = NextMonthFilter(field, timeZone)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is NextMonthFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "NextMonthFilter(field=$field, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, timeZone)
 
     companion object {
         /** A [NextMonthFilter] of the given values. */

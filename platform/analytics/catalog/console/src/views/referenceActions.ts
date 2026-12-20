@@ -23,7 +23,7 @@ import {
 } from "@ahoo-wang/wow-view-engine";
 import { AnalyticsCatalogRoutes } from "@/generated/index.ts";
 import { said } from "./actionSupport.ts";
-import type { Words } from "./words.ts";
+import type { Words } from "@ahoo-wang/wow-console-kit";
 
 /** One input of a command a row offers: a property of its flat body. */
 export interface CommandInput {

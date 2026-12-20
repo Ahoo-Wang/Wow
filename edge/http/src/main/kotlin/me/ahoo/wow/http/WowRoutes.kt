@@ -18,12 +18,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
@@ -61,7 +59,6 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.state.StateReads
-import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.server.PathContainer
@@ -138,7 +135,7 @@ fun wowRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val boundRoutes = routes.bind(manifest)
-    val authenticator = Authenticator.public(callerResolver, statuses, options)
+    val authenticator = Authenticator.public(callerResolver, statuses, options, problems)
     // The public port: its commands carry the default request facts.
     val headers = RequestHeaders(statuses, publicPort = true, clientFacts = options.clientFacts)
     val commands = CommandHandler(gateway, authenticator, headers, statuses, options, scope)
@@ -221,8 +218,8 @@ fun wowFallbackRoutes(
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val parameters = RouteParameters()
-    val authenticator = Authenticator.public(callerResolver, statuses, options)
     val problems = FailureProblems.of(manifest, statuses, mappers)
+    val authenticator = Authenticator.public(callerResolver, statuses, options, problems)
     return wowRouter { contextFallback(manifest, parameters, problems, authenticator) }
         .filter(PublicRequests.of(statuses, options, parameters))
 }
@@ -495,19 +492,7 @@ private fun WowRouterDsl.commandRoutes(
     aggregate.commands.filterNot { publicPort && it.internal }.forEach { command ->
         command.routes.forEach { route ->
             val idVariable = CommandRoutes.idVariable(route.path)
-            val target = if (command.system) {
-                // A lifecycle command of an aggregate whose id is its owner's has a route by no id, the caller's own.
-                systemTarget(context, aggregate.name, command.name, idVariable)
-            } else {
-                CommandTarget(
-                    context,
-                    aggregate.name,
-                    command.name,
-                    idVariable = idVariable,
-                    creates = command.creation == Creation.REQUIRED,
-                    internal = command.internal,
-                )
-            }
+            val target = CommandTarget.forManifest(context, aggregate.name, command, idVariable)
             route(route, target, handler, problems, parameters)
         }
     }
@@ -526,7 +511,7 @@ private fun WowRouterDsl.contextRoutes(
 ) {
     context.commands.forEach { command ->
         command.routes.forEach { route ->
-            val target = systemTarget(context.name, null, command.name, CommandRoutes.idVariable(route.path))
+            val target = CommandTarget.system(context.name, null, command.name, CommandRoutes.idVariable(route.path))
             route(route, target, handler, problems, parameters)
         }
     }
@@ -547,44 +532,6 @@ private fun WowRouterDsl.route(
     route(HttpMethod.valueOf(route.method.uppercase(Locale.ROOT)), route.path) { request ->
         problems.answering { handler.handle(request, target) }
     }
-}
-
-/**
- * The command the route of the system command [name] sends, of [aggregate] (null for a context's command) in
- * [context]: a lifecycle command to the aggregate of the path's id; the snapshot rebuild to the instance of the
- * built-in rebuild aggregate named by [aggregate], whose snapshots it rebuilds; a job command to the instance of the
- * built-in job aggregate the path's id names. Each is sent through the gateway like any command, so its authorizer
- * (CoSec's, by the action of the route) decides who may send it in their tenant. The built-in aggregates' commands, the
- * rebuild and the jobs', are operational ones: a node without an authorizer refuses them on the public port
- * ([CommandTarget.operational]), as it refuses the operator's actions.
- */
-private fun systemTarget(
-    context: String,
-    aggregate: String?,
-    name: String,
-    idVariable: String? = CommandHandler.ID,
-): CommandTarget = when {
-    name == SnapshotRebuilds.REBUILD_SNAPSHOT -> CommandTarget(
-        context,
-        SnapshotRebuilds.AGGREGATE,
-        name,
-        idVariable = null,
-        id = checkNotNull(aggregate),
-    )
-
-    name in ScheduleJobs.COMMANDS -> CommandTarget(
-        context,
-        ScheduleJobs.AGGREGATE,
-        name,
-        idVariable = idVariable,
-    )
-
-    else -> CommandTarget(
-        context,
-        checkNotNull(aggregate) { "The system command $name has no aggregate." },
-        name,
-        idVariable = idVariable,
-    )
 }
 
 /**

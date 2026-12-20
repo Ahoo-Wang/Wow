@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.admission.QueryBudget
 import kotlin.time.Duration
@@ -30,6 +31,7 @@ import kotlin.time.Duration
  * without one.
  */
 @InternalWowApi
+@Poko
 class QueryEntryPolicy(
     val http: QueryBudget = QueryBudget.HTTP_DEFAULT,
     val inProcess: QueryBudget? = null,
@@ -64,14 +66,4 @@ class QueryEntryPolicy(
             inProcessTimeout: Duration? = QueryBudget.DEFAULT_TIMEOUT,
         ): QueryEntryPolicy = QueryEntryPolicy(http, inProcess, inProcessTimeout)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryEntryPolicy && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "QueryEntryPolicy(http=$http, inProcess=$inProcess, inProcessTimeout=$inProcessTimeout)"
-
-    private fun valueFields(): List<Any?> = listOf(http, inProcess, inProcessTimeout)
 }

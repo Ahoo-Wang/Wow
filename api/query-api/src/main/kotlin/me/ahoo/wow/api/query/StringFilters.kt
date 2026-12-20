@@ -14,7 +14,9 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
+@Poko
 class ContainsFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val value: String,
@@ -24,14 +26,7 @@ class ContainsFilter @InternalWowApi constructor(
 
     override fun withField(field: QueryField<*>): ContainsFilter = ContainsFilter(field, value, stringComparison)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ContainsFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "ContainsFilter(field=$field, stringComparison=$stringComparison)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value, stringComparison)
 
     companion object {
         /** A [ContainsFilter] of the given values. */
@@ -45,6 +40,7 @@ class ContainsFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class StartsWithFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val value: String,
@@ -54,14 +50,7 @@ class StartsWithFilter @InternalWowApi constructor(
 
     override fun withField(field: QueryField<*>): StartsWithFilter = StartsWithFilter(field, value, stringComparison)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is StartsWithFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "StartsWithFilter(field=$field, stringComparison=$stringComparison)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value, stringComparison)
 
     companion object {
         /** A [StartsWithFilter] of the given values. */
@@ -75,6 +64,7 @@ class StartsWithFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class EndsWithFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val value: String,
@@ -84,14 +74,7 @@ class EndsWithFilter @InternalWowApi constructor(
 
     override fun withField(field: QueryField<*>): EndsWithFilter = EndsWithFilter(field, value, stringComparison)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EndsWithFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "EndsWithFilter(field=$field, stringComparison=$stringComparison)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value, stringComparison)
 
     companion object {
         /** A [EndsWithFilter] of the given values. */

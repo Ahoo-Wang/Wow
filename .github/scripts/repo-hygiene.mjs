@@ -4,16 +4,34 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  buildFileSizeRatchet,
+  DEFAULT_FILE_SIZE_LIMIT,
+  fileSizeRatchetProblems,
+  isRatchetedSource,
+  lineCount,
+  RATCHET_FILE,
+} from './file-size-ratchet.mjs';
+
+export {
+  buildFileSizeRatchet,
+  DEFAULT_FILE_SIZE_LIMIT,
+  fileSizeRatchetProblems,
+  isRatchetedSource,
+  lineCount,
+  RATCHET_FILE,
+};
 
 // Keeps the repository free of leftovers that nothing reads: version catalog
 // entries no build script uses, ignore and labeler entries that name paths no
 // longer in the tree, CI scripts nothing calls, unreferenced files under
 // `documentation/docs/public/`, paths under the retired `example` directory
-// (the examples live in `examples/`), and tracked Kotlin/Java sources under
-// `src/` missing the Apache 2.0 license header. It reads only the tracked files
+// (the examples live in `examples/`), tracked Kotlin/Java sources under
+// `src/` missing the Apache 2.0 license header, and production `.kt`/`.ts`/
+// `.tsx` files exceeding their 600-line ceiling in `.github/file-size-ratchet.json`. It reads only the tracked files
 // (no Gradle, no dependencies). Dead `main` source links are checked by
 // documentation/test/source-links.test.mjs. A workflow trigger names only this
 // line's branch, `main`, the site's `gh-pages`, or a pattern (`bench-run/**`):
@@ -465,6 +483,15 @@ export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
       report(codecov, entry, why);
     }
   }
+  if (files.includes(RATCHET_FILE)) {
+    for (const { file, entry, why } of fileSizeRatchetProblems(
+      files,
+      read,
+      read(RATCHET_FILE),
+    )) {
+      report(file, entry, why);
+    }
+  }
   for (const [entry, owner] of allowed) {
     if (!found.has(entry))
       problems.push(
@@ -478,6 +505,19 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  if (process.argv.includes('--tighten-ratchet')) {
+    const files = trackedFiles(ROOT);
+    const read = file => readFileSync(join(ROOT, file), 'utf8');
+    const ratchet = buildFileSizeRatchet(files, read);
+    writeFileSync(
+      join(ROOT, RATCHET_FILE),
+      `${JSON.stringify(ratchet, null, 2)}\n`,
+    );
+    console.log(
+      `Updated ${RATCHET_FILE} (${Object.keys(ratchet.baselines).length} files > ${ratchet.limit} lines)`,
+    );
+    process.exit(0);
+  }
   const problems = hygieneProblems();
   if (problems.length > 0) {
     console.error(

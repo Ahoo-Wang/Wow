@@ -16,6 +16,7 @@ package me.ahoo.wow.api.ledger
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.naming.Escapes
@@ -164,6 +165,7 @@ sealed interface LedgerCommand {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class RetryParked @InternalWowApi constructor(
     override val subscription: String,
     override val context: String,
@@ -178,17 +180,6 @@ class RetryParked @InternalWowApi constructor(
      */
     val failedAt: Long? = null,
 ) : LedgerCommand {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RetryParked && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "RetryParked(subscription=$subscription, context=$context, aggregate=$aggregate, tenantId=$tenantId, id=$id, " +
-            "failedAt=$failedAt)"
-
-    private fun valueFields(): List<Any?> = listOf(subscription, context, aggregate, tenantId, id, failedAt)
-
     companion object {
         /** A RetryParked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -219,6 +210,7 @@ class RetryParked @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class SkipParked @InternalWowApi constructor(
     override val subscription: String,
     override val context: String,
@@ -233,17 +225,6 @@ class SkipParked @InternalWowApi constructor(
      */
     val failedAt: Long,
 ) : LedgerCommand {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SkipParked && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SkipParked(subscription=$subscription, context=$context, aggregate=$aggregate, tenantId=$tenantId, id=$id, " +
-            "failedAt=$failedAt)"
-
-    private fun valueFields(): List<Any?> = listOf(subscription, context, aggregate, tenantId, id, failedAt)
-
     companion object {
         /** A SkipParked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -274,6 +255,7 @@ class SkipParked @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class MarkParkedRecoverable @InternalWowApi constructor(
     override val subscription: String,
     override val context: String,
@@ -290,16 +272,6 @@ class MarkParkedRecoverable @InternalWowApi constructor(
      */
     val failedAt: Long? = null,
 ) : LedgerCommand {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is MarkParkedRecoverable && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "MarkParkedRecoverable(subscription=$subscription, context=$context, aggregate=$aggregate, tenantId=$tenantId, id=$id, recoverable=$recoverable, failedAt=$failedAt)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(subscription, context, aggregate, tenantId, id, recoverable, failedAt)
-
     companion object {
         /** A MarkParkedRecoverable of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -342,6 +314,7 @@ class MarkParkedRecoverable @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ApplyParkedRetrySpec @InternalWowApi constructor(
     override val subscription: String,
     override val context: String,
@@ -360,25 +333,6 @@ class ApplyParkedRetrySpec @InternalWowApi constructor(
      */
     val failedAt: Long? = null,
 ) : LedgerCommand {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ApplyParkedRetrySpec && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ApplyParkedRetrySpec(subscription=$subscription, context=$context, aggregate=$aggregate, tenantId=$tenantId, id=$id, maxRetries=$maxRetries, initialBackoff=$initialBackoff, claimTtl=$claimTtl, failedAt=$failedAt)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        subscription,
-        context,
-        aggregate,
-        tenantId,
-        id,
-        maxRetries,
-        initialBackoff,
-        claimTtl,
-        failedAt,
-    )
-
     companion object {
         /** An ApplyParkedRetrySpec of the given fields; parameters added later come last, with a default. */
         @JvmStatic

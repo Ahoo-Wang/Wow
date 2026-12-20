@@ -1,6 +1,6 @@
 ---
 name: "\U0001F41B TypeScript Package Bug Report"
-about: Something isn't working in wow-client, wow-react, wow-generator or wow-view-engine
+about: Something isn't working in wow-client, wow-react, wow-generator, wow-view-engine, wow-view-store or wow-ai-tools
 title: "[Bug][TypeScript] "
 labels: "bug, area: typescript"
 assignees: ''
@@ -8,7 +8,7 @@ assignees: ''
 
 ## TypeScript Package Bug Report
 
-Use this template for the npm packages built from `typescript/`: `@ahoo-wang/wow-client`, `@ahoo-wang/wow-react`, `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-view-engine`. For the Kotlin/JVM modules, use the Bug Report template instead.
+Use this template for the npm packages built from `typescript/`: `@ahoo-wang/wow-client`, `@ahoo-wang/wow-react`, `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine`, `@ahoo-wang/wow-view-store` and `@ahoo-wang/wow-ai-tools`. For the Kotlin/JVM modules, use the Bug Report template instead.
 
 Before reporting a bug, make sure you have:
 

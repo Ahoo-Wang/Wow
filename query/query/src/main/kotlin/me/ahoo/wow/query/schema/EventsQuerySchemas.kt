@@ -42,7 +42,9 @@ import java.util.concurrent.ConcurrentHashMap
  * **Revision-stable body fields.** A pushed-down condition reads the body as the log stores it, at the revision it was
  * committed at, while a record shows it upgraded to the current revision. A body path is stable when
  * every event that declares it is at revision 1: no upgrader ever ran, so the stored body is the body read. A body path
- * an event past revision 1 declares keeps no capability ([adapter]): filters, presence included (an upgrade adds and
+ * an event past revision 1 declares keeps no capability: [adapter] takes it from every path such an event declares by its
+ * names, and [QueryModelSchema.field] from one it reaches another way, through a map, as
+ * [EventBodyDeclarations.upgraded] says. Filters, presence included (an upgrade adds and
  * drops fields), sorts and aggregations on it are rejected (`UNSUPPORTED_CAPABILITY`). The body itself, which every
  * stored event has at any revision, keeps `PRESENCE` alone, undescribed bodies included.
  *
@@ -272,16 +274,26 @@ internal class EventBodyDeclarations private constructor(
         }
     }
 
+    /**
+     * Whether [field] is a body path that an event past revision 1 declares ([declaring]): a condition on it would read
+     * that event's bodies as they were stored, not upgraded.
+     */
+    fun upgraded(field: QueryField<*>): Boolean = field.path.startsWith("${events.path}.${EventFields.BODY}.") &&
+        declaring(QueryPathTemplate(field.toPathTemplate().segments.drop(BODY_SEGMENTS))).keys.any { it > 1 }
+
     internal companion object {
         /** A map's keys make the paths of a body unbounded: past this many, the found ones are found again. */
         const val MAX_CACHED_PATHS = 1024
+
+        /** The names of `events.body` before a path below it. */
+        private const val BODY_SEGMENTS = 2
 
         /** The declarations of the events of [root], an `events` model's logical root, as [profile] names them. */
         fun of(root: QueryValueSchema, profile: EventsQueryModelProfile): EventBodyDeclarations = EventBodyDeclarations(
             profile.eventsField,
             // Every variant of an event is an object of a name; the one of any name, and the system events', have no
             // revision of the aggregate's.
-            listOfNotNull(root.properties.getValue(EventStreamFields.EVENTS).items)
+            listOfNotNull(root.properties[EventStreamFields.EVENTS]?.items)
                 .flatMap { it.alternativesOrSelf() }
                 .mapNotNull { variant ->
                     val name = variant.variant ?: return@mapNotNull null

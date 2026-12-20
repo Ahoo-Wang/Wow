@@ -21,9 +21,9 @@ import {
   useState,
   type PropsWithChildren,
 } from "react";
-import { LOCALES, type Locale } from "@/views/words.ts";
+import { LOCALES, type Locale } from "@ahoo-wang/wow-console-kit";
 
-export type { Locale } from "@/views/words.ts";
+export type { Locale } from "@ahoo-wang/wow-console-kit";
 
 /** The shell's own words; the definitions' are under `views/`. */
 const SHELL = {

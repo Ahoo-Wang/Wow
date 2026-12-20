@@ -236,12 +236,16 @@ class ResourcesTest {
             },
         )
         clean.edge()
+        Thread.sleep(20)
         clean.start()
         val cleanProcesses = clean.stop()["processes"] as Map<String, Map<String, Any?>>
         val node1 = cleanProcesses["node-1"]!!
         node1["cpuSeconds"].assert().isNull()
         node1["averageCores"].assert().isNull()
         node1["cpuMissing"].assert().isEqualTo("end read: ps did not answer within 30s")
+        // What its deltas cover starts at the start edge, before the measured clock (#9871).
+        (node1["fromSecond"] as Double).assert().isLessThanOrEqualTo(-0.02)
+        (node1["toSecond"] as Double).assert().isGreaterThanOrEqualTo(0.0)
     }
 
     @Test

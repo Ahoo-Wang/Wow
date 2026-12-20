@@ -18,9 +18,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
 import {
-  emptyDashboardConfig,
   MemoryViewStore,
   ViewEngine,
   type DataViewDefinition,
@@ -36,10 +34,6 @@ import {
   validateKanban,
 } from '../src/record/kanban.js';
 import { memorySource } from '../src/testing/index.js';
-import {
-  createViewEngineTools,
-  createViewToolRegistry,
-} from '../src/tools/index.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
 
 const OPTIONS = [
@@ -134,64 +128,8 @@ describe('a field withheld from the assistant is no lane field', () => {
   });
 });
 
-describe('the doors a kanban over a withheld field had to the assistant are closed by admission', () => {
-  it('dashboard_control adds no owned panel laid out by one', async () => {
-    const engine = new ViewEngine({
-      resources: [
-        { definition: definition([TIER, STAGE]), source: memorySource([]) },
-        {
-          definition: {
-            id: 'board',
-            title: 'Board',
-            kind: 'dashboard',
-            views: [
-              { id: 'main', title: 'Main', config: emptyDashboardConfig() },
-            ],
-          },
-        },
-      ],
-      store: new MemoryViewStore(),
-    });
-    const board = await engine.open('system:board:main');
-    if (board.kind !== 'dashboard') throw new Error('expected a dashboard');
-    board.setBuilding(true);
-    const registry = createViewToolRegistry();
-    registry.registerSurface({
-      kind: 'dashboard',
-      targetId: 'board',
-      surfaceRole: 'workbench',
-      engine,
-      runtime: board,
-      editable: true,
-    });
-    const control = createViewEngineTools({
-      registry,
-      profile: 'full',
-    }).find(tool => tool.name === 'dashboard_control')!;
-    const out = (await control.execute(
-      {
-        targetId: 'board',
-        action: 'add_panel',
-        panelSpec: {
-          kind: 'view',
-          owned: {
-            definitionId: 'orders',
-            config: recordConfig({
-              layout: 'kanban',
-              kanban: { lane: 'tier' },
-            }) as unknown as ToolJsonObject,
-          },
-        },
-      },
-      { signal: new AbortController().signal },
-    )) as ToolJsonObject;
-    expect(out.ok).toBe(false);
-    expect(JSON.stringify(out)).toContain('lane-sensitive');
-    expect(board.getSnapshot().draft.panels).toHaveLength(0);
-    engine.dispose();
-  });
-
-  it('a drill into such a definition lays out its default kanban by a lane field that is not withheld', () => {
+describe('a drill into a definition with a withheld lane field', () => {
+  it('lays out its default kanban by a lane field that is not withheld', () => {
     const def = definition([TIER, STAGE]);
     expect(defaultKanbanSpec(def)).toEqual({ lane: 'stage' });
   });

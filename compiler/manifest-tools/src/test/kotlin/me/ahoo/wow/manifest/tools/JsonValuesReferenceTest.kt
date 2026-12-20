@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import java.io.File
