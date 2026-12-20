@@ -78,9 +78,9 @@ describe("the data owner's commands", () => {
     await commands().reviewSensitivity(id, [
       { path: "buyer", level: "display" },
     ]);
-    await commands().markReviewed(id);
-    await commands().approveSource(id);
-    await commands().approveSensitivityChange(id);
+    await commands().markReviewed(id, 1);
+    await commands().approveSource(id, 2);
+    await commands().approveSensitivityChange(id, ["phone"], 3);
     expect(
       sent.map(({ method, url }) => [method, url.split("/").pop()]),
     ).toEqual([
@@ -96,6 +96,8 @@ describe("the data owner's commands", () => {
     expect(sent[2].body).toEqual({
       fields: [{ path: "buyer", level: "display" }],
     });
+    // Only the values named, never every one pending when it lands.
+    expect(sent[5].body).toEqual({ keys: ["phone"] });
     expect(sent[0].headers.get(WowHeaders.WAIT)).toContain("snapshot");
   });
 
@@ -104,11 +106,11 @@ describe("the data owner's commands", () => {
     const definition = { subject: "o", sources: [], columns: [] };
     await commands().draftDataset("shop", "order_wide", definition, "  ");
     await commands().reviseDataset("shop.order_wide", definition, " Orders ");
-    await commands().publish("shop.order_wide");
-    await commands().approvePublication("shop.order_wide");
-    await commands().refusePublication("shop.order_wide", "Not yet.");
-    await commands().rollback("shop.order_wide", 1);
-    await commands().retire("shop.order_wide");
+    await commands().publish("shop.order_wide", 1);
+    await commands().approvePublication("shop.order_wide", 2);
+    await commands().refusePublication("shop.order_wide", "Not yet.", 3);
+    await commands().rollback("shop.order_wide", 1, 4);
+    await commands().retire("shop.order_wide", 5);
     expect(sent.map(({ url }) => url.split("/").pop())).toEqual([
       "draft-dataset",
       "revise-dataset",
@@ -144,6 +146,30 @@ describe("the data owner's commands", () => {
     ]);
   });
 
+  it("send a decision with the version it was made over, as If-Match", async () => {
+    const sent = service(OK);
+    const send = commands();
+    await send.markReviewed("s-1", 1);
+    await send.approveSource("s-1", 2);
+    await send.approveSensitivityChange("s-1", ["phone"], 3);
+    await send.publish("shop.wide", 4);
+    await send.approvePublication("shop.wide", 5);
+    await send.refusePublication("shop.wide", "Not yet.", 6);
+    await send.rollback("shop.wide", 1, 7);
+    await send.retire("shop.wide", 8);
+    expect(sent.map(({ headers }) => headers.get("If-Match"))).toEqual(
+      [1, 2, 3, 4, 5, 6, 7, 8].map((version) => `"${version}"`),
+    );
+  });
+
+  it("approve no lower protection without naming it", async () => {
+    const sent = service(OK);
+    await expect(
+      commands().approveSensitivityChange("s-1", [], 3),
+    ).rejects.toThrow("Nothing pending was named.");
+    expect(sent).toEqual([]);
+  });
+
   it("say the catalog's refusal in its words and its code", async () => {
     service(
       () =>
@@ -162,7 +188,7 @@ describe("the data owner's commands", () => {
         ),
     );
     const error = await commands()
-      .publish("shop.order_wide")
+      .publish("shop.order_wide", 1)
       .catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WowProblemError);
     expect(problemText(error)).toBe(

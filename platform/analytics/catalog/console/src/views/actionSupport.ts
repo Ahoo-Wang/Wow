@@ -64,6 +64,22 @@ export function stateOf(row: RecordRow): Record<string, unknown> {
   return (row.data.state ?? {}) as Record<string, unknown>;
 }
 
+/**
+ * Sends `command` for `row` with the version the row showed, which the
+ * catalog refuses once the record moved on. A row that holds none is not
+ * sent: without it the command would act on whatever the record holds when
+ * it lands.
+ */
+export async function decided<T>(
+  row: RecordRow,
+  command: (id: string, seen: number) => Promise<T>,
+): Promise<T> {
+  const seen = row.data.version;
+  if (typeof seen !== "number")
+    throw new Error("The row holds no version to decide over.");
+  return said(command(idOf(row), seen));
+}
+
 /** A typed text, or nothing when it was left blank. */
 export function textOf(input: ActionInput, name: string): string | undefined {
   const value = input[name];

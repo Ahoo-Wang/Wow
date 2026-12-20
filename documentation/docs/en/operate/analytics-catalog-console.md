@@ -56,6 +56,8 @@ Some changes take an approver whatever the switches say:
 - **A lower protection of a Wow table's values**, which its `wow_catalog` row now asks for, applies only once an approver accepts it. A Wow table's protection can otherwise only be tightened.
 - **An analyst's source becomes reviewed** only by an approver (or an admin), once its tenant column, or its being a shared dimension, is declared and every string column's protection reviewed.
 
+**A decision holds for what was shown.** Every action on a source or a dataset carries the version of the record it was decided over, and an approved lower protection names the values shown as pending. If the record changed in between (an editor published another definition, the warehouse lowered another value), the catalog refuses the command as a conflict: read the record again and decide anew.
+
 A publication that waits is in _Awaiting approval_, where an approver approves it, which compiles and publishes it, or refuses it. A refused or waiting publication changes nothing that queries read: the version serving goes on serving.
 
 ## The settings it reads

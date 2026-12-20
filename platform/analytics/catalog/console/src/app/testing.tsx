@@ -71,6 +71,7 @@ export const SOURCE_ROWS = [
   },
   {
     aggregateId: "default:wow:orders_state",
+    version: 4,
     state: {
       connection: "default",
       database: "wow",
@@ -155,6 +156,7 @@ export const DATASET_ROWS = [
   },
   {
     aggregateId: "shop.draft_wide",
+    version: 2,
     state: {
       context: "shop",
       name: "draft_wide",
@@ -172,6 +174,7 @@ export const DATASET_ROWS = [
   },
   {
     aggregateId: "shop.customer_contacts",
+    version: 9,
     state: {
       context: "shop",
       name: "customer_contacts",

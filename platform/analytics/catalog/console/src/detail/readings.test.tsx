@@ -327,6 +327,7 @@ describe("a dataset's detail", () => {
       expect(commands.rollback).toHaveBeenCalledWith(
         DATASET_ROWS[2].aggregateId,
         1,
+        DATASET_ROWS[2].version,
       ),
     );
   });

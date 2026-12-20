@@ -31,8 +31,15 @@ const holding =
   () =>
     roles;
 
-function row(key: string, state: Record<string, unknown>): RecordRow {
-  return { key, data: { aggregateId: key, state } } as RecordRow;
+/** The version every row here shows. */
+const SEEN = 7;
+
+function row(
+  key: string,
+  state: Record<string, unknown>,
+  version: number | undefined = SEEN,
+): RecordRow {
+  return { key, data: { aggregateId: key, version, state } } as RecordRow;
 }
 
 const SOURCES = [
@@ -136,9 +143,34 @@ describe("the actions on a source", () => {
     await harness.run("markReviewed", "draft", {});
     await harness.run("approve", "reviewed", {});
     await harness.run("approveLower", "wow", {});
-    expect(sent.markReviewed).toHaveBeenCalledWith("draft");
-    expect(sent.approveSource).toHaveBeenCalledWith("reviewed");
-    expect(sent.approveSensitivityChange).toHaveBeenCalledWith("wow");
+    expect(sent.markReviewed).toHaveBeenCalledWith("draft", SEEN);
+    expect(sent.approveSource).toHaveBeenCalledWith("reviewed", SEEN);
+    // Only what the row showed pending, over the version it showed it at.
+    expect(sent.approveSensitivityChange).toHaveBeenCalledWith(
+      "wow",
+      ["phone"],
+      SEEN,
+    );
+  });
+
+  it("send nothing over a row that shows no version", async () => {
+    const sent = commandsStub();
+    const unread = SOURCES.map(({ key, data }) => ({
+      key,
+      data: { ...data, version: undefined },
+    })) as RecordRow[];
+    const harness = actionHarness(sourceActions(sent), unread);
+    for (const [id, key] of [
+      ["markReviewed", "draft"],
+      ["approve", "reviewed"],
+      ["approveLower", "wow"],
+    ])
+      await expect(harness.run(id, key, {})).rejects.toThrow(
+        "The row holds no version to decide over.",
+      );
+    expect(sent.markReviewed).not.toHaveBeenCalled();
+    expect(sent.approveSource).not.toHaveBeenCalled();
+    expect(sent.approveSensitivityChange).not.toHaveBeenCalled();
   });
 
   it("are offered disabled, with why, where the caller's roles rule them out", () => {
@@ -297,16 +329,22 @@ describe("the actions on a dataset", () => {
     await harness.run("refuse", "requested", {});
     await harness.run("rollback", "published", { version: 1 });
     await harness.run("retire", "published", {});
-    expect(sent.publish).toHaveBeenCalledWith("draft");
-    expect(sent.approvePublication).toHaveBeenCalledWith("requested");
+    expect(sent.publish).toHaveBeenCalledWith("draft", SEEN);
+    expect(sent.approvePublication).toHaveBeenCalledWith("requested", SEEN);
     expect(sent.refusePublication).toHaveBeenNthCalledWith(
       1,
       "requested",
       "Not yet.",
+      SEEN,
     );
-    expect(sent.refusePublication).toHaveBeenNthCalledWith(2, "requested", "");
-    expect(sent.rollback).toHaveBeenCalledWith("published", 1);
-    expect(sent.retire).toHaveBeenCalledWith("published");
+    expect(sent.refusePublication).toHaveBeenNthCalledWith(
+      2,
+      "requested",
+      "",
+      SEEN,
+    );
+    expect(sent.rollback).toHaveBeenCalledWith("published", 1, SEEN);
+    expect(sent.retire).toHaveBeenCalledWith("published", SEEN);
   });
 
   it("report the catalog's refusal in its own words", async () => {

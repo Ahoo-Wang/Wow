@@ -173,6 +173,7 @@ describe("the console", () => {
     await waitFor(() =>
       expect(commands.markReviewed).toHaveBeenCalledWith(
         SOURCE_ROWS[0].aggregateId,
+        SOURCE_ROWS[0].version,
       ),
     );
   });
@@ -191,6 +192,7 @@ describe("the console", () => {
     await waitFor(() =>
       expect(commands.publish).toHaveBeenCalledWith(
         DATASET_ROWS[0].aggregateId,
+        DATASET_ROWS[0].version,
       ),
     );
     // A publication may only await an approver: the outcome says so.
@@ -208,6 +210,34 @@ describe("the console", () => {
     });
     expect(await within(table).findByText("Customer contacts")).toBeVisible();
     expect(within(table).queryByText("Orders")).toBeNull();
+  });
+
+  it("approves from a list over the version the list read, whichever columns it shows", async () => {
+    const { commands } = renderConsole(APPROVER, {
+      path: `/datasets?view=${encodeURIComponent(`system:${DATASETS}:awaiting-approval`)}`,
+    });
+    const { aggregateId, version } = DATASET_ROWS[2];
+    const table = await screen.findByRole("table", {
+      name: "Awaiting approval",
+    });
+    await userEvent.click(
+      await within(table).findByRole("button", {
+        name: `Actions for ${aggregateId}`,
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Approve publication" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Approve publication" }),
+    );
+    await waitFor(() =>
+      expect(commands.approvePublication).toHaveBeenCalledWith(
+        aggregateId,
+        version,
+      ),
+    );
   });
 
   it("offers the sources awaiting an approver only where a source takes one", async () => {

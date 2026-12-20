@@ -30,7 +30,7 @@ import {
  * revision: what it says comes from what the rollback changed.
  */
 describe("a rollback's outcome", () => {
-  const ID = DATASET_ROWS[2].aggregateId;
+  const { aggregateId: ID, version: VERSION } = DATASET_ROWS[2];
 
   async function rollBack(change: (state: { current: number }) => void) {
     const rows = structuredClone(DATASET_ROWS);
@@ -59,7 +59,9 @@ describe("a rollback's outcome", () => {
     await userEvent.click(
       within(asked).getByRole("button", { name: "Roll back" }),
     );
-    await waitFor(() => expect(commands.rollback).toHaveBeenCalledWith(ID, 1));
+    await waitFor(() =>
+      expect(commands.rollback).toHaveBeenCalledWith(ID, 1, VERSION),
+    );
     return versions;
   }
 
@@ -90,5 +92,42 @@ describe("a rollback's outcome", () => {
         "Publishing v1's definition takes an approver: it awaits one.",
       ),
     ).toBeVisible();
+  });
+
+  it("is sent over the version its question was asked over", async () => {
+    const rows = structuredClone(DATASET_ROWS);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(ID)}`,
+      engine: catalogEngine([], rows),
+    });
+    // Another command of the reader's reads the dataset again meanwhile.
+    commands.publish.mockImplementation(async () => {
+      rows[2].version = VERSION + 1;
+      rows[2].state.title = "Renamed since";
+      return {};
+    });
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "Roll back to v1" },
+        FIRST_RENDER,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Publish" }));
+    const dialogs = await screen.findAllByRole("dialog");
+    await userEvent.click(
+      within(dialogs[dialogs.length - 1]).getByRole("button", {
+        name: "Publish",
+      }),
+    );
+    await screen.findAllByText("Renamed since");
+    await userEvent.click(
+      within(
+        screen.getByRole("form", { name: "Roll back to v1" }),
+      ).getByRole("button", { name: "Roll back" }),
+    );
+    await waitFor(() =>
+      expect(commands.rollback).toHaveBeenCalledWith(ID, 1, VERSION),
+    );
   });
 });
