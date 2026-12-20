@@ -321,11 +321,18 @@ class IntakeServicePermitsTest {
     @Test
     fun `a record marked relayed whose caller is a service is malformed, whatever the permits say`(): Unit =
         runBlocking {
-            stockNode(CommandPermits { _, _, _, _ -> null })
-            mapOf("c-peer" to SALES_SERVICE, "c-own" to STOCK_SERVICE).forEach { (id, service) ->
-                sendWire("stock.item.Reserve", id, Reserve(1), Caller.ofService(service, TENANT), relayed = true)
+            // Permitted, not permitted, and the service itself, which no permit holds.
+            stockNode(reserveOnlyForSales)
+            val commands = listOf<Triple<String, Any, String>>(
+                Triple("c-permitted", Reserve(1), SALES_SERVICE),
+                Triple("c-system", DeleteAggregate(), SALES_SERVICE),
+                Triple("c-own", Reserve(1), STOCK_SERVICE),
+            )
+            commands.forEach { (id, body, service) ->
+                val type = if (body is Reserve) "stock.item.Reserve" else Lifecycle.DELETE_AGGREGATE
+                sendWire(type, id, body, Caller.ofService(service, TENANT), relayed = true)
             }
-            eventually { receipts().size == 2 }
+            eventually { receipts().size == commands.size }
             receipts().forEach { it.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED) }
             decided.assert().isEmpty()
         }

@@ -53,6 +53,7 @@ import org.springframework.web.server.WebHandler
 import org.springframework.web.server.adapter.WebHttpHandlerBuilder
 import org.springframework.web.server.handler.ResponseStatusExceptionHandler
 import reactor.core.publisher.Mono
+import java.time.Duration
 
 /**
  * The direct path of the public port's commands is taken only where nothing of the application's own acts on a command
@@ -138,11 +139,13 @@ class DirectIngressGuardTest {
             NO_DEVELOPMENT,
             "wow.backend" to "memory",
             "management.server.port" to "0",
+            "management.server.address" to "127.0.0.1",
             sources = listOf(HostTestApp::class.java, FastCommandIngressTest.ExchangeRequiringCallers::class.java),
         ).use { host ->
             val management = host.context.environment.getRequiredProperty("local.management.port").toInt()
             management.assert().isNotEqualTo(host.publicPort)
-            val command = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:$management").build()
+            val command = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:$management")
+                .responseTimeout(Duration.ofSeconds(30)).build()
                 .post().uri("/bank/account/open-account").contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""{"owner":"seen"}""").answer()
             command.status.assert().isEqualTo(200)

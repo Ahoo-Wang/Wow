@@ -16,7 +16,9 @@ package me.ahoo.wow.clickhouse
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
 
 /**
- * What a read with `FINAL` answers never depends on the server's or the user's profile: each read sends these settings.
+ * What a read with `FINAL` answers is never cut or stale by the server's or the user's profile: each read sends these
+ * settings. The rows a profile filters out (`additional_table_filters`, `additional_result_filter`) stay out: who may
+ * read what is the account's to say.
  *
  * - [MERGE]: the faster forms of `FINAL`, off. They leave out of the merge rows that a condition, or another partition,
  *   rules out, and a row left out may be the one that replaces a row read: the replaced row is then answered as the
@@ -24,6 +26,7 @@ import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
  *   with the others.) A later version reads skipping indexes exactly under `FINAL`, by a setting the minimum version
  *   ([ClickHouseServerVersion.MIN_VERSION]) does not know; such a read is answered without them.
  * - [WHOLE]: a read over a limit fails. With another overflow mode it would end early, and `FINAL` merge what was read.
+ * - The result's `limit` and `offset`, none but the statement's own: the profile's cut the answer and say nothing.
  * - The query cache, off: it answers the rows of before a change until its time to live ends.
  */
 internal object FinalReads {
@@ -37,5 +40,5 @@ internal object FinalReads {
         (ClickHouseDatasetOptions.OVERFLOW_MODES + "timeout_overflow_mode" + "timeout_overflow_mode_leaf")
             .associateWith { ClickHouseDatasetOptions.THROW }
 
-    val SETTINGS: Map<String, String> = MERGE + WHOLE + ("use_query_cache" to "0")
+    val SETTINGS: Map<String, String> = MERGE + WHOLE + mapOf("limit" to "0", "offset" to "0", "use_query_cache" to "0")
 }

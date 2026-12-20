@@ -31,7 +31,7 @@ class ClickHouseDatasetSettingsServerTest {
             .assert().containsAll(ClickHouseDatasetOptions.RESOURCE_SETTINGS).containsAll(FinalReads.SETTINGS.keys)
     }
 
-    /** A mode of a later version stops this test, so that it is added here. */
+    /** A mode a newer server brings stops this test: one the minimum version knows too belongs in [FinalReads]. */
     @Test
     fun `a read with FINAL sends every overflow mode the server knows`(): Unit = runBlocking {
         val modes = ClickHouseExecutor(client)
@@ -64,6 +64,14 @@ class ClickHouseDatasetSettingsServerTest {
             clientAsking(setting to "1").use { faster ->
                 faster.queryAll(open.sql).map { it.getString("id") }.assert().describedAs(setting).isEqualTo(replaced)
                 ClickHouseExecutor(faster).all(open).assert().describedAs(setting).isEmpty()
+            }
+        }
+
+        val ids = ClickHouseStatement("SELECT id FROM $table FINAL ORDER BY id")
+        listOf("limit", "offset").forEach { setting ->
+            clientAsking(setting to "1").use { cutting ->
+                cutting.queryAll(ids.sql).assert().describedAs(setting).hasSize(1)
+                ClickHouseExecutor(cutting).all(ids).assert().describedAs(setting).hasSize(2)
             }
         }
 
