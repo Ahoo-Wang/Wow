@@ -628,7 +628,8 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
   .sort();
 
 /** A job given every secret of the repository: `secrets: inherit`, quoted or not. */
-const INHERIT = /^[ \t]*secrets:[ \t]*(['"]?)inherit\1[ \t]*(?:#.*)?$/m;
+const INHERIT =
+  /^[ \t]*secrets:[ \t]*(?:#.*)?\n?[ \t]*(['"]?)inherit\1[ \t]*(?:#.*)?$/m;
 
 /**
  * Whether a job of `text`'s workflow holds what a release publishes with: a
@@ -722,6 +723,7 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
     "secrets: 'inherit'",
     'secrets: "inherit"',
     '    secrets: inherit # all of them',
+    '    secrets:\n      inherit',
   ])
     assert.match(form, INHERIT, form);
   const called = WORKFLOWS.filter(file =>
@@ -777,17 +779,30 @@ test('every Helm a workflow installs is checked against its published SHA-256, a
       'utf8',
     ).split('\n');
     lines.forEach((line, index) => {
-      const key = line.search(/(?<=^ *(?:- )?)uses: azure\/setup-helm@/);
-      if (key < 0) return;
+      if (!/setup-helm/i.test(line.replace(/#.*/, ''))) return;
+      // One spelling is read; any other use of the action fails here instead of passing unread.
+      const key = line.search(
+        /(?<=^ *(?:- )?)uses: azure\/setup-helm@[0-9a-f]{40}(?: #.*)?$/,
+      );
+      assert.ok(
+        key >= 0,
+        `${file}:${index + 1}: an azure/setup-helm step this row cannot read`,
+      );
       steps += 1;
-      // The step's other keys: the lines after it indented at least as far.
+      // The step's other keys: the lines after it indented at least as far; its inputs: those under its `with:`.
       const step = [];
       for (const next of lines.slice(index + 1)) {
         if (next.trim() && next.search(/\S/) < key) break;
         step.push(next);
       }
+      const at = step.findIndex(next => next === `${' '.repeat(key)}with:`);
+      const inputs = [];
+      for (const next of at < 0 ? [] : step.slice(at + 1)) {
+        if (next.trim() && next.search(/\S/) <= key) break;
+        inputs.push(next);
+      }
       assert.ok(
-        step.some(next => /^ +checksum-policy: required$/.test(next)),
+        inputs.includes(`${' '.repeat(key + 2)}checksum-policy: required`),
         `${file}:${index + 1}: azure/setup-helm without checksum-policy: required`,
       );
     });
