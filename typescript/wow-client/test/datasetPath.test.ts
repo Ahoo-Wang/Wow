@@ -54,6 +54,32 @@ describe.each(REFUSED)('a dataset entry at %j', path => {
   });
 });
 
+it.each([
+  ['a service’s own', '/wow/dataset/shop/orders/query'],
+  [
+    'one a dataset gateway rewrites under its prefix',
+    '/api/datasets/ordering/wow/dataset/shop/orders/query',
+  ],
+])('sends to the path a Wow server lists: %s', async (_whose, path) => {
+  const { requests } = stubFetch(() =>
+    jsonResponse({ total: 0, list: [], nextCursor: null }),
+  );
+  const client = new DatasetClient({ fetcher: testFetcher() }).fromEntry({
+    path,
+  });
+  expect(client.path).toBe(path);
+  await client.describe().catch(() => undefined);
+  expect(requests).toHaveLength(1);
+  expect(new URL(requests[0].url, 'https://own.example').pathname).toBe(path);
+  const actions = path.replace(/query$/, 'actions');
+  await new DatasetActionsClient({ fetcher: testFetcher() })
+    .list(actions)
+    .catch(() => undefined);
+  expect(new URL(requests[1].url, 'https://own.example').pathname).toBe(
+    actions,
+  );
+});
+
 it('keeps a path of the service as it is, a gateway’s prefix included', () => {
   const datasets = new DatasetClient({ fetcher: testFetcher() });
   for (const path of ['/wow/dataset/a/b/query', '/gw/up 1/a//b?x=//y'])
