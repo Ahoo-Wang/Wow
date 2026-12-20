@@ -67,6 +67,18 @@ class CatalogTrustTest {
     }
 
     @Test
+    fun `a row should speak of the table it names in its database, or has the uuid of`() {
+        val row = stateRow(access = "policy")
+        fun governedBy(row: CatalogRow) =
+            CatalogTrust.governedBy(STATE_TABLE.database, STATE_TABLE.name, STATE_TABLE.uuid, listOf(row))
+        governedBy(row).assert().hasSize(1)
+        governedBy(row.copy(tableUuid = "uuid-x")).assert().hasSize(1)
+        governedBy(row.copy(table = "other")).single().assert().contains("which is analytics.shop__order__state now")
+        governedBy(row.copy(table = "other", tableUuid = "uuid-x")).assert().isEmpty()
+        governedBy(row.copy(database = "other", tableUuid = "uuid-x")).assert().isEmpty()
+    }
+
+    @Test
     fun `the columns hash should be the Sink's`() {
         // SHA-256 of "id String\nstate String", as ClickHouseCatalog.columnsHash computes it.
         val expected = java.security.MessageDigest.getInstance(
@@ -85,6 +97,7 @@ class CatalogTrustTest {
         none.tables("db").assert().isEmpty()
         none.table("db", "t").assert().isNull()
         none.catalogRows("db", "t").assert().isEmpty()
+        none.sameRows("db", "t").assert().isEmpty()
         none.catalogChanges("db").assert().isEmpty()
     }
 }

@@ -412,6 +412,43 @@ class SourceGovernedRowSpec {
     }
 
     @Test
+    fun `a held Wow source should stay held over a table gone and back, and an approval should read the rows itself`() =
+        spec(STATE_ID) {
+            val sync = SyncSource(FakeCatalog.DATABASE, STATE)
+            // An aggregate without an owner or a space: its row names no column of either.
+            catalog.rows += stateRow().copy(ownerColumn = "", spaceColumn = "")
+            catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = LATER)
+            whenCommand(sync) {
+                expectState {
+                    governedUntrusted().assert().isTrue()
+                    ownerColumn.assert().isNull()
+                    spaceColumn.assert().isNull()
+                }
+            }
+            val gone = checkNotNull(catalog.tables.remove("${FakeCatalog.DATABASE}.$STATE"))
+            whenCommand(sync) {
+                expectState {
+                    missing.assert().isTrue()
+                    governedUntrusted().assert().isTrue()
+                }
+            }
+            catalog.put(gone)
+            whenCommand(sync) {
+                expectState {
+                    missing.assert().isFalse()
+                    governedUntrusted().assert().isTrue()
+                }
+            }
+            // The stale row is deleted, and no sync has looked since.
+            catalog.rows.removeLast()
+            whenCommand(ApproveSource) {
+                expectEventTypes(WowEnrichmentRefused::class, SourceApproved::class)
+                expectState { governedUntrusted().assert().isFalse() }
+            }
+            whenCommand(sync) { expectUnchanged() }
+        }
+
+    @Test
     fun `a Wow source should be held to a later row of a table with the same rows`() = spec(STATE_ID) {
         catalog.sameRows[STATE] = listOf(ORDERS)
         adoptedState()
@@ -433,6 +470,25 @@ class SourceGovernedRowSpec {
         val stored = WowJson.mapper.treeToValue(state, SourceState::class.java)
         stored.refusals.assert().containsExactly("not trusted")
         stored.governedBy.assert().isEmpty()
+    }
+
+    @Test
+    fun `a policy row should hold a table whose own table, or the linked one it names, is gone`() = spec(ORDERS_ID) {
+        // The linked table is gone, its row is not.
+        catalog.sameRows[ORDERS] = listOf(STATE)
+        catalog.tables.remove("${FakeCatalog.DATABASE}.$STATE")
+        catalog.rows += stateRow(access = "policy")
+        whenCommand(DraftSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectRejected(SourceRejections.WOW_SOURCE) { message.assert().contains("has the same rows") }
+        }
+        catalog.sameRows.clear()
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        givenCommands(MarkSourceReviewed)
+        // The table itself is gone, and no sync has said so yet.
+        catalog.tables.remove("${FakeCatalog.DATABASE}.$ORDERS")
+        catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
     }
 
     private companion object {
