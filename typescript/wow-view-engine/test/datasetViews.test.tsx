@@ -163,6 +163,46 @@ describe('useDatasets (D93)', () => {
     expect(asked.map(signal => signal.aborted)).toEqual([true, true]);
   });
 
+  it('shows one key’s datasets under no other: not while it reads, nor when the read fails, nor while paused', async () => {
+    const answers = new Map<string, () => Promise<DatasetResource[]>>([
+      ['alice', () => Promise.resolve([ORDERS, MEMBERS])],
+      ['bob', () => Promise.reject(new Error('forbidden'))],
+      ['carol', () => Promise.resolve([ORDERS])],
+    ]);
+    let caller = 'alice';
+    const resources = {
+      refresh: vi.fn(async () => ({
+        datasets: await answers.get(caller)!(),
+        duplicates: [],
+      })),
+    };
+    const { result, rerender } = renderHook(
+      ({ key }: { key: string | null }) =>
+        useDatasets(resources, key === null ? { paused: true } : { key }),
+      { initialProps: { key: 'alice' as string | null } },
+    );
+    await waitFor(() =>
+      expect(result.current.datasets).toEqual([ORDERS, MEMBERS]),
+    );
+
+    // Signed out, then someone else signs in and their read fails.
+    rerender({ key: null });
+    expect(result.current).toMatchObject({ datasets: [], status: 'idle' });
+    caller = 'bob';
+    rerender({ key: 'bob' });
+    expect(result.current).toMatchObject({ datasets: [], status: 'loading' });
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.datasets).toEqual([]);
+    caller = 'carol';
+    rerender({ key: 'carol' });
+    expect(result.current).toMatchObject({
+      datasets: [],
+      error: null,
+      status: 'loading',
+    });
+    await waitFor(() => expect(result.current.datasets).toEqual([ORDERS]));
+  });
+
   it('keeps what it read when a read fails, and says why', async () => {
     const resources = resourcesOf2([
       () => Promise.resolve([ORDERS]),
