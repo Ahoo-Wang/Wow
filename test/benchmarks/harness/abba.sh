@@ -75,7 +75,9 @@ abba() {
   local owner="abba-$$"
   lock_take "$owner" "$$" "$(lock_wait_option)" || exit 2
   export WOW_BENCH_OWNER=$owner
-  trap 'lock_release "$WOW_BENCH_OWNER"' EXIT
+  # However abba ends, its host sampler (below) ends with it.
+  ABBA_SAMPLER=""
+  trap 'if [ -n "$ABBA_SAMPLER" ]; then kill "$ABBA_SAMPLER" 2>/dev/null || true; fi; lock_release "$WOW_BENCH_OWNER"' EXIT
   # Under the lock, a second guard: every sweep starts by taking the harness down, and with its containers up another
   # run is measuring on them.
   local running
@@ -98,7 +100,7 @@ abba() {
   echo "$(opt profile "")" >"$root/profile.txt"
   # The host's foreign CPU each second, beside the sweeps (abba_host): a step it disturbed is flagged in the table.
   abba_host "$root/host.tsv" "${arms[@]}" &
-  local sampler=$!
+  ABBA_SAMPLER=$!
   local sweep index order arm name install args out status
   for sweep in $(seq 1 "$sweeps"); do
     order=()
@@ -129,7 +131,8 @@ abba() {
       if [ "$status" != 0 ]; then log "abba sweep $sweep, $name: bench.sh saturate failed ($status); see $out/saturate.log"; fi
     done
   done
-  kill "$sampler" 2>/dev/null || true
+  kill "$ABBA_SAMPLER" 2>/dev/null || true
+  ABBA_SAMPLER=""
   bench_node bench-abba.mjs "$root" | tee "$root/abba.md"
   log "table in $root/abba.md"
 }

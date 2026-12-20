@@ -536,3 +536,51 @@ test('bench.sh is clean by default and refuses, by name, what reads inside the m
   assert.equal(other.status, 2);
   assert.match(other.stderr, /--mode is clean or diagnostic, not light/);
 });
+
+/** [script] with abba.sh sourced under bench.sh's `set -euo pipefail`, this tree at [repo], its other helpers stubbed. */
+const harnessAbba = (repo, script) =>
+  spawnSync(
+    'bash',
+    [
+      '-c',
+      `set -euo pipefail
+REPO=${JSON.stringify(repo)}
+HARNESS=$REPO
+OPTIONS=""
+PASS=()
+${benchDefinitions(['log', 'parse', 'opt'])}
+lock_take() { :; }
+lock_release() { echo released; }
+lock_wait_option() { :; }
+docker() { :; }
+. ${JSON.stringify(join(HARNESS, 'abba.sh'))}
+${script}`,
+    ],
+    { encoding: 'utf8' },
+  );
+
+test('the host sampler ends with abba when abba ends early, and the lock is released (#9872)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bench-abba-'));
+  const out = join(root, 'out');
+  mkdirSync(out);
+  // A file where the first sweep's directory goes: abba ends there, the sampler (a sleep here) already started.
+  writeFileSync(join(out, '1-a-postgres'), '');
+  const ended = harnessAbba(
+    root,
+    `abba_host() { exec bash -c 'echo $$ >"$1"; exec sleep 30 >/dev/null 2>&1' sampler ${JSON.stringify(join(root, 'pid'))}; }
+mkdir() { until [ -s ${JSON.stringify(join(root, 'pid'))} ] || [ "$2" = ${JSON.stringify(out)} ]; do sleep 0.05; done; command mkdir "$@"; }
+abba --concurrencies=1 --out=${JSON.stringify(out)} '--arm=a||' '--arm=b||'`,
+  );
+  assert.notEqual(ended.status, 0);
+  assert.match(ended.stdout, /released/);
+  const sampler = Number(readFileSync(join(root, 'pid'), 'utf8'));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  let alive = true;
+  try {
+    process.kill(sampler, 0);
+    process.kill(sampler);
+  } catch {
+    alive = false;
+  }
+  assert.equal(alive, false, 'the sampler is gone');
+});
