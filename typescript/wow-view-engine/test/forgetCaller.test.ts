@@ -523,10 +523,13 @@ describe('what the last caller leaves on its way', () => {
   it('waits for the next caller’s own write, whatever a refused one does', async () => {
     const { engine, stores, as } = twoCallers();
     const read = deferred<ViewPreferences>();
-    vi.spyOn(stores.alice, 'getPreferences').mockReturnValue(read.promise);
+    const reading = vi
+      .spyOn(stores.alice, 'getPreferences')
+      .mockReturnValue(read.promise);
     const refused = expect(
       engine.setDefault('orders', 'orders-1'),
     ).rejects.toThrow();
+    await vi.waitFor(() => expect(reading).toHaveBeenCalled());
     as('bob');
     engine.forgetCaller();
     const go = deferred<void>();
