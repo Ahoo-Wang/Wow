@@ -17,9 +17,7 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
-import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -373,7 +371,8 @@ internal object DatasetPolicyEnforcement {
 
     /**
      * The declared [metrics] a caller under [decision] may ask for, with no column of [denied] in what they mean: none
-     * that reads a column of [hidden] or computes a window that is refused, nor one computed from such a metric.
+     * that reads a column of [hidden] or computes a window that is refused, itself or through a metric it is computed
+     * from.
      */
     private fun metricsUnder(
         decision: DatasetPolicyDecision,
@@ -382,37 +381,16 @@ internal object DatasetPolicyEnforcement {
         hidden: Set<String>,
         denied: DeniedColumns,
     ): List<SemanticMetricDescriptor> {
-        val references = metrics.associateWith {
-            QueryReferences(
-                dataset
-            ).also { refs -> collectMetric(it.metric, refs, null) }
-        }
-        val withheld = HashSet<String>()
-        var offered = metrics
-        do {
-            val before = offered
-            offered = before.filterNot { declared ->
-                val metric = declared.metric
-                val refused = references.getValue(declared).named(hidden) != null ||
-                    decision.hidesGroups && metric.windowed ||
-                    metric is AggregationMetric.Derived && metric.expression.reads(withheld)
-                refused.also { if (it) withheld += listOf(declared.name, metric.alias) }
-            }
-        } while (offered.size < before.size)
-        return offered.map { declared ->
-            // A metric's meaning names a column of the dataset, or one beside the column it reads.
-            val columns = references.getValue(declared).columns + ""
+        val byAlias = metrics.map { it.metric }.associateBy { it.alias }
+        return metrics.mapNotNull { declared ->
+            val refs = QueryReferences(dataset)
+            val parts = declared.metric.parts(byAlias).onEach { collectMetric(it, refs, null) }
+            if (refs.named(hidden) != null || decision.hidesGroups && parts.any { it.windowed }) return@mapNotNull null
+            // A sibling its meaning names is beside the value it is computed from; a count's is the dataset's own.
+            val columns = refs.values.ifEmpty { setOf("") }
             val semantic = columns.fold(declared.semantic) { meaning, column -> meaning?.without(denied, column) }
             if (semantic == declared.semantic) declared else declared.meaning(semantic)
         }
-    }
-
-    /** Whether this expression reads one of [metrics], as it is or over a window. */
-    private fun DerivedExpression.reads(metrics: Set<String>): Boolean = when (this) {
-        is DerivedExpression.MetricRef -> metric in metrics
-        is DerivedExpression.Window -> metric in metrics
-        is DerivedExpression.Binary -> left.reads(metrics) || right.reads(metrics)
-        is DerivedExpression.Constant -> false
     }
 
     private fun SemanticMetricDescriptor.meaning(semantic: QuerySemanticType?) =

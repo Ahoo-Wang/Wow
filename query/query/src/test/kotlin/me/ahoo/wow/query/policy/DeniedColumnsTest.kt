@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
@@ -67,8 +68,27 @@ class DeniedColumnsTest {
             moneyByField("currency", scale = 2)
         }
         metric(SemanticMetricDescriptor.of("turnover", sum("amount"), semantic = money))
-        metric(SemanticMetricDescriptor.of("doubled", derived("doubled", "turnover")))
+        // Declared before the one it is computed from.
         metric(SemanticMetricDescriptor.of("quadrupled", derived("quadrupled", "doubled")))
+        metric(SemanticMetricDescriptor.of("doubled", derived("doubled", "turnover"), semantic = money))
+        metric(SemanticMetricDescriptor.of("orders", AggregationMetric.Count("orders")))
+        metric(
+            SemanticMetricDescriptor.of(
+                "running",
+                AggregationMetric.Derived(
+                    "running",
+                    DerivedExpression.Running("orders", Sort(QueryField("turnover"), Sort.Direction.DESC)),
+                ),
+            ),
+        )
+        // The shipment's own currency is not the amount's.
+        metric(
+            SemanticMetricDescriptor.of(
+                "boxed",
+                sum("amount", "boxed", EqualFilter(QueryField("shipment.kind"), "box")),
+                semantic = money,
+            ),
+        )
         field("rates") {
             property("currency") { types(QueryValueType.STRING) }
             values {
@@ -78,7 +98,12 @@ class DeniedColumnsTest {
         }
         field("shipment") {
             aliases("parcel")
-            listOf("kind", "owner_context", "tenant").forEach { property(it) { types(QueryValueType.STRING) } }
+            listOf(
+                "kind",
+                "owner_context",
+                "tenant",
+                "currency"
+            ).forEach { property(it) { types(QueryValueType.STRING) } }
             property("id") {
                 types(QueryValueType.STRING)
                 semantic(
@@ -90,11 +115,13 @@ class DeniedColumnsTest {
 
     private val money get() = NumericFormat.Money.of(currencyField = "currency", scale = 2)
 
-    private fun sum(field: String) = AggregationMetric.Numeric(
-        AggregationFunction.SUM,
-        AggregationExpression.Field(QueryField(field)),
-        "turnover",
-    )
+    private fun sum(field: String, alias: String = "turnover", filter: FilterExpression = MatchAllFilter) =
+        AggregationMetric.Numeric(
+            AggregationFunction.SUM,
+            AggregationExpression.Field(QueryField(field)),
+            alias,
+            filter,
+        )
 
     private fun derived(alias: String, metric: String) =
         AggregationMetric.Derived(alias, DerivedExpression.MetricRef(metric).add(DerivedExpression.MetricRef(metric)))
@@ -155,15 +182,20 @@ class DeniedColumnsTest {
         whole.dynamic.single { it.pattern.startsWith("rates") }.semantic.assert().isEqualTo(money)
 
         val described = gateway(dataset, "currency", "rates.currency").describe(QueryEntry.HTTP, caller("ann"))
-        described.metrics!!.map { it.name to it.semantic }.assert()
-            .containsExactly("turnover" to NumericFormat.Decimal(2), "doubled" to null, "quadrupled" to null)
+        val decimal = NumericFormat.Decimal(2)
+        described.metrics!!.filter { it.semantic != null }.associate { it.name to it.semantic }.assert()
+            .isEqualTo(mapOf("turnover" to decimal, "doubled" to decimal, "boxed" to decimal))
+        // Beside what the metric filters by, not beside what it sums.
+        gateway(dataset, "shipment.currency").describe(QueryEntry.HTTP, caller("ann")).metrics.assert()
+            .isEqualTo(whole.metrics)
         described.dynamic.single {
             it.pattern.startsWith(
                 "rates"
             )
         }.semantic.assert().isEqualTo(NumericFormat.Decimal(2))
-        // A metric computed from one that reads a denied column reads it too.
-        gateway(dataset, "amount").describe(QueryEntry.HTTP, caller("ann")).metrics!!.assert().isEmpty()
+        // A metric computed from one that reads a denied column, or run along it, reads it too.
+        gateway(dataset, "amount").describe(QueryEntry.HTTP, caller("ann")).metrics!!.map { it.name }.assert()
+            .containsExactly("orders")
     }
 
     /** The caller may not know the name: its query wrote an alias, an object above it, or a system field. */
@@ -173,10 +205,12 @@ class DeniedColumnsTest {
         suspend fun refused(filter: FilterExpression) =
             assertThrows<ReadDeniedException> { gateway.count(CountQuery(filter), caller("ann")) }.message!!
         refused(EqualFilter(QueryField("parcel.kind"), "box")).assert().contains("[parcel.kind]")
-        refused(TenantIdFilter("t1")).assert().contains("without naming it").doesNotContain("tenant_id")
+        refused(
+            TenantIdFilter("t1")
+        ).assert().contains("The column the tenant filter reads").doesNotContain("tenant_id")
         val any = AggregationQuery(metrics = listOf(AggregationMetric.Any(QueryField("parcel"), "any")))
         assertThrows<ReadDeniedException> { gateway.aggregate(any, caller("ann")).toList() }.message!!.assert()
-            .contains("[parcel]").doesNotContain("kind").doesNotContain("shipment")
+            .contains("A column within [parcel]").doesNotContain("kind").doesNotContain("shipment")
         assertThrows<ReadDeniedException> {
             gateway.single(
                 SingleQuery(MatchAllFilter, Projection(include = listOf(QueryField("parcel.kind")))),

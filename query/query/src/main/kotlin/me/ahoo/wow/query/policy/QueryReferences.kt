@@ -19,6 +19,7 @@ import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FieldPredicate
@@ -43,9 +44,11 @@ import me.ahoo.wow.query.schema.QueryFieldDeclaration
  * relative to it.
  */
 internal class QueryReferences(val dataset: QueryDataset) {
-    /** Each column with the path the query wrote for it, an alias say, or `null` when the query names none. */
-    private val written: MutableMap<String, String?> = LinkedHashMap()
-    val columns: Set<String> get() = written.keys
+    /** Each column with the path the query wrote for it, an alias say. */
+    private val written: MutableMap<String, String> = LinkedHashMap()
+
+    /** Each column the query reads without naming one, with what of the query reads it. */
+    private val implied: MutableMap<String, String> = LinkedHashMap()
 
     /** Those of [columns] whose value is read whole, the columns below them with it. */
     val values: MutableSet<String> = LinkedHashSet()
@@ -60,9 +63,9 @@ internal class QueryReferences(val dataset: QueryDataset) {
         return column
     }
 
-    /** The column the dataset reads for something the query states without naming a column: a system field, say. */
-    fun addImplied(field: QueryField<*>?) {
-        field?.let { written.putIfAbsent(canonicalize(it.path, aliases), null) }
+    /** The column [field] the dataset keeps for what [reader] says of the query, which names no column: a system field's. */
+    fun addImplied(field: QueryField<*>?, reader: String) {
+        field?.let { implied.putIfAbsent(canonicalize(it.path, aliases), reader) }
     }
 
     fun addValue(field: QueryField<*>, scope: String?) {
@@ -73,12 +76,12 @@ internal class QueryReferences(val dataset: QueryDataset) {
      * The first of these that is one of [protected], below one, or, read whole, above one, as a refusal names it:
      * as the query wrote it, so that the refusal tells no name the caller did not bring; `null` for none.
      */
-    fun named(protected: Set<String>): String? {
-        val column = columns.firstOrNull { matchesProtected(it, protected) != null }
+    fun named(protected: Set<String>): String? =
+        written.entries.firstOrNull { matchesProtected(it.key, protected) != null }?.let { "Column [${it.value}]" }
+            ?: implied.entries.firstOrNull { matchesProtected(it.key, protected) != null }
+                ?.let { "The column ${it.value} reads" }
             ?: values.firstOrNull { value -> protected.any { it.startsWith("$value.") } }
-            ?: return null
-        return written[column]?.let { "Column [$it]" } ?: "A column this query reads without naming it"
-    }
+                ?.let { "A column within [${written[it]}]" }
 }
 
 /** Every alias [dataset] declares, at any depth, and the column it names. */
@@ -146,7 +149,7 @@ internal fun collectMetric(metric: AggregationMetric, refs: QueryReferences, sco
             refs.addValue(metric.field, scope)
             // At the record level one that names no order takes the dataset's event time.
             metric.orderBy?.let { refs.addValue(it, scope) }
-                ?: refs.addImplied(refs.dataset.eventTime.takeIf { scope == null })
+                ?: refs.addImplied(refs.dataset.eventTime.takeIf { scope == null }, "the default order of FIRST and LAST")
         }
         is AggregationMetric.Count, is AggregationMetric.Derived -> Unit
     }
@@ -167,10 +170,10 @@ private fun collectFilter(filter: FilterExpression, refs: QueryReferences, scope
         is ExpressionFilter -> collectExpression(filter.expression, refs, scope)
         is FieldPredicate -> refs.add(filter.field, scope)
         // A system field's filter names no column: it compares the one the dataset keeps that field in.
-        is IdFilter, is IdsFilter -> refs.addImplied(dataset.identity)
-        is TenantIdFilter -> refs.addImplied(dataset.scope.tenant)
-        is OwnerIdFilter -> refs.addImplied(dataset.scope.owner)
-        is SpaceIdFilter -> refs.addImplied(dataset.scope.space)
+        is IdFilter, is IdsFilter -> refs.addImplied(dataset.identity, "the identity filter")
+        is TenantIdFilter -> refs.addImplied(dataset.scope.tenant, "the tenant filter")
+        is OwnerIdFilter -> refs.addImplied(dataset.scope.owner, "the owner filter")
+        is SpaceIdFilter -> refs.addImplied(dataset.scope.space, "the space filter")
         else -> Unit
     }
 }
@@ -188,4 +191,24 @@ private fun collectExpression(expression: AggregationExpression, refs: QueryRefe
         }
         is AggregationExpression.Constant -> Unit
     }
+}
+
+/** This metric and those it is computed from, by their alias among [metrics], whatever lies between. */
+internal fun AggregationMetric.parts(metrics: Map<String, AggregationMetric>): Set<AggregationMetric> {
+    val parts = linkedSetOf(this)
+    val open = ArrayDeque(parts)
+    while (open.isNotEmpty()) {
+        val metric = open.removeFirst() as? AggregationMetric.Derived ?: continue
+        metric.expression.metrics().mapNotNull(metrics::get).filterTo(open, parts::add)
+    }
+    return parts
+}
+
+/** The aliases of the metrics this expression reads, the one a window runs along among them. */
+private fun DerivedExpression.metrics(): List<String> = when (this) {
+    is DerivedExpression.MetricRef -> listOf(metric)
+    is DerivedExpression.Running -> listOf(metric, order.field.path)
+    is DerivedExpression.Window -> listOf(metric)
+    is DerivedExpression.Binary -> left.metrics() + right.metrics()
+    is DerivedExpression.Constant -> emptyList()
 }
