@@ -187,7 +187,7 @@ internal class ClickHouseExecutor(
         .setFormat(ClickHouseFormat.JSONEachRow)
         .setQueryId(queryId)
         .apply {
-            val all = OUTPUT_SETTINGS + settings + DATE_SETTINGS + timeoutSettings(timeout)
+            val all = OUTPUT_SETTINGS + settings + OVERFLOW_SETTINGS + DATE_SETTINGS + timeoutSettings(timeout)
             all.forEach { (name, value) -> serverSetting(name, value) }
             networkTimeoutMillis(timeout)?.let { setNetworkTimeout(it, ChronoUnit.MILLIS) }
         }
@@ -238,8 +238,12 @@ internal class ClickHouseExecutor(
             "http_write_exception_in_output_format" to "0",
         )
 
-        /** The settings that decide how a statement writes its rows and computes dates, which no configuration sets. */
-        val OWN_SETTINGS: Set<String> = OUTPUT_SETTINGS.keys + DATE_SETTINGS.keys
+        /**
+         * What a statement over a limit does: it fails, whether the limit is of the configured settings or of the
+         * ClickHouse user's profile, whose own mode would answer part of the result as if it were all of it.
+         */
+        private val OVERFLOW_SETTINGS: Map<String, String> =
+            ClickHouseDatasetOptions.OVERFLOW_MODES.associateWith { ClickHouseDatasetOptions.THROW }
 
         /** `max_execution_time` of [timeout] in whole seconds, rounded up and at least 1, since `0` means unlimited. */
         fun timeoutSettings(timeout: Duration?): Map<String, String> {
