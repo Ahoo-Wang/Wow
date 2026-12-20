@@ -627,6 +627,9 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
   .filter(file => /\.ya?ml$/.test(file))
   .sort();
 
+/** A job given every secret of the repository: `secrets: inherit`, quoted or not. */
+const INHERIT = /^[ \t]*secrets:[ \t]*(['"]?)inherit\1[ \t]*(?:#.*)?$/m;
+
 /**
  * Whether a job of `text`'s workflow holds what a release publishes with: a
  * deploy secret (`secrets.X` or `secrets['X']`), the inherited secrets, npm's
@@ -635,9 +638,10 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
  */
 function publishes(text, body) {
   if (
-    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)|secrets:\s*inherit/.test(
+    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/.test(
       body,
-    )
+    ) ||
+    INHERIT.test(body)
   )
     return true;
   if (
@@ -710,9 +714,16 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
   for (const file of WORKFLOWS)
     assert.doesNotMatch(
       text(file),
-      /^[ \t]*secrets:[ \t]*inherit\b/m,
+      INHERIT,
       `${file} passes every secret to the workflow it calls`,
     );
+  for (const form of [
+    'secrets: inherit',
+    "secrets: 'inherit'",
+    'secrets: "inherit"',
+    '    secrets: inherit # all of them',
+  ])
+    assert.match(form, INHERIT, form);
   const called = WORKFLOWS.filter(file =>
     triggersOf(file).includes('workflow_call'),
   );
@@ -733,25 +744,28 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
       );
     // What the job of package-deploy.yml that calls it passes: each by its
     // own name, and nothing else.
-    const [, { body }] = Object.entries(jobs).find(([, job]) =>
+    const callers = Object.entries(jobs).filter(([, job]) =>
       new RegExp(
         `^ {4}uses: \\./\\.github/workflows/${file.replace('.', '\\.')}$`,
         'm',
       ).test(job.body),
     );
-    const passed = /^ {4}secrets:\n((?: {6}.*\n)+)/m.exec(body)?.[1] ?? '';
-    assert.deepEqual(
-      [...passed.matchAll(/^ {6}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gm)].map(
-        ([, to, from]) => `${to}=${from}`,
-      ),
-      names.map(name => `${name}=${name}`),
-      `package-deploy.yml passes ${file}`,
-    );
-    assert.equal(
-      passed.split('\n').filter(Boolean).length,
-      names.length,
-      `package-deploy.yml passes ${file} only these`,
-    );
+    assert.ok(callers.length > 0, `package-deploy.yml calls ${file}`);
+    for (const [caller, { body }] of callers) {
+      const passed = /^ {4}secrets:\n((?: {6}.*\n)+)/m.exec(body)?.[1] ?? '';
+      assert.deepEqual(
+        [...passed.matchAll(/^ {6}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gm)].map(
+          ([, to, from]) => `${to}=${from}`,
+        ),
+        names.map(name => `${name}=${name}`),
+        `${caller} passes ${file}`,
+      );
+      assert.equal(
+        passed.split('\n').filter(Boolean).length,
+        names.length,
+        `${caller} passes ${file} only these`,
+      );
+    }
   }
 });
 

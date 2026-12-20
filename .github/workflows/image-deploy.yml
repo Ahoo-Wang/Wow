@@ -65,8 +65,8 @@ on:
       migrate-data-sha256:
         type: string
         required: true
-    # Each secret it reads, passed by name: a called workflow gets no other
-    # (package-deploy.yml, #8453).
+    # Each secret it reads but the job's own token, passed by name: a called
+    # workflow gets no other (package-deploy.yml, #8453).
     secrets:
       DOCKERHUB_USERNAME:
         required: true
