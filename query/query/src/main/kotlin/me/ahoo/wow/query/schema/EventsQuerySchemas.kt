@@ -278,15 +278,15 @@ internal class EventBodyDeclarations private constructor(
      * Whether [field] is a body path that an event past revision 1 declares ([declaring]): a condition on it would read
      * that event's bodies as they were stored, not upgraded.
      */
-    fun upgraded(field: QueryField<*>): Boolean {
-        val body = "${events.path}.${EventFields.BODY}."
-        return field.path.startsWith(body) &&
-            declaring(QueryField(field.path.removePrefix(body)).toPathTemplate()).keys.any { it > 1 }
-    }
+    fun upgraded(field: QueryField<*>): Boolean = field.path.startsWith("${events.path}.${EventFields.BODY}.") &&
+        declaring(QueryPathTemplate(field.toPathTemplate().segments.drop(BODY_SEGMENTS))).keys.any { it > 1 }
 
     internal companion object {
         /** A map's keys make the paths of a body unbounded: past this many, the found ones are found again. */
         const val MAX_CACHED_PATHS = 1024
+
+        /** The names of `events.body` before a path below it. */
+        private const val BODY_SEGMENTS = 2
 
         /** The declarations of the events of [root], an `events` model's logical root, as [profile] names them. */
         fun of(root: QueryValueSchema, profile: EventsQueryModelProfile): EventBodyDeclarations = EventBodyDeclarations(
