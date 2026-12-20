@@ -22,8 +22,8 @@ import {
   EDITOR_ROLE,
   VIEWER_ROLE,
 } from "@/services/caller.ts";
-import { datasetActions } from "./datasetActions.ts";
-import { sourceActions } from "./sourceActions.ts";
+import { DATASET_ACTION_WORDS, datasetActions } from "./datasetActions.ts";
+import { SOURCE_ACTION_WORDS, sourceActions } from "./sourceActions.ts";
 
 /** A caller holding `roles`, where the catalog's roles decide. */
 const holding =
@@ -148,6 +148,27 @@ describe("the actions on a source", () => {
     expect(harness.asks("approveLower", "row").confirm).toMatchObject({
       tone: "danger",
     });
+  });
+
+  it("name the values whose lower protection is approved, the ones sent (#9966)", () => {
+    const harness = actionHarness(sourceActions(commandsStub()), [
+      ...SOURCES,
+      row("wow-2", {
+        kind: "WOW",
+        status: "ADOPTED",
+        pending: ["OrderCreated/phone", "OrderCreated/email"],
+      }),
+    ]);
+    const asked = (place: "row" | "bulk", keys: string[]) =>
+      harness.asks("approveLower", place, {}, keys).confirm?.values;
+    expect(asked("row", ["wow-2"])).toEqual({
+      pending: "OrderCreated/phone, OrderCreated/email",
+    });
+    expect(asked("bulk", ["wow", "wow-2", "draft"])).toEqual({
+      pending: "wow: phone; wow-2: OrderCreated/phone, OrderCreated/email",
+    });
+    for (const words of Object.values(SOURCE_ACTION_WORDS))
+      expect(words.approveLowerBody).toContain("{pending}");
   });
 
   it("send each command for the source", async () => {
@@ -347,6 +368,28 @@ describe("the actions on a dataset", () => {
     expect(approved?.confirm).toMatchObject({
       body: text("datasetActions.publishBodyApproval"),
     });
+  });
+
+  it("say what a requested publication takes an approver for, before it is decided (#9966)", () => {
+    const harness = actionHarness(datasetActions(commandsStub()), [
+      ...DATASETS,
+      row("requested-2", {
+        status: "DRAFT",
+        requestReasons: ["One.", "Two."],
+      }),
+    ]);
+    for (const id of ["approve", "refuse"]) {
+      const asked = (place: "row" | "bulk", keys: string[]) =>
+        harness.asks(id, place, {}, keys).confirm?.values;
+      expect(asked("row", ["requested-2"])).toEqual({ reasons: "One. Two." });
+      expect(asked("bulk", ["requested", "requested-2", "draft"])).toEqual({
+        reasons:
+          "requested: c.phone is sensitive: it takes an approver.; requested-2: One. Two.",
+      });
+    }
+    for (const words of Object.values(DATASET_ACTION_WORDS))
+      for (const body of [words.approveBody, words.refuseBody])
+        expect(body).toContain("{reasons}");
   });
 
   it("send each command for the dataset, with what the form says", async () => {

@@ -13,6 +13,8 @@
 
 import {
   actions,
+  type ActionConfirm,
+  type ActionInput,
   type RecordActions,
   type RecordRow,
 } from "@ahoo-wang/wow-view-engine";
@@ -23,6 +25,7 @@ import {
   decided,
   firstRefusal,
   holds,
+  saidBy,
   stateOf,
   textOf,
   UNKNOWN_ROLES,
@@ -49,10 +52,12 @@ export const DATASET_ACTION_WORDS = {
     approve: "Approve publication",
     approveConfirm: "Approve the publication of {count} datasets?",
     "approveConfirm-one": "Approve the publication of {count} dataset?",
-    approveBody: "The requested definition is compiled and published.",
+    approveBody:
+      "The requested definition is compiled and published. Why it takes an approver: {reasons}",
     refuse: "Refuse publication",
     refuseConfirm: "Refuse the publication of {count} datasets?",
     "refuseConfirm-one": "Refuse the publication of {count} dataset?",
+    refuseBody: "Why it takes an approver: {reasons}",
     reason: "Reason",
     rollback: "Roll back",
     rollbackConfirm: "Switch {count} datasets back?",
@@ -91,10 +96,11 @@ export const DATASET_ACTION_WORDS = {
     approve: "批准发布",
     approveConfirm: "批准 {count} 个数据集的发布？",
     "approveConfirm-one": "批准 {count} 个数据集的发布？",
-    approveBody: "请求发布的定义将被编译并发布。",
+    approveBody: "请求发布的定义将被编译并发布。需要审批的原因：{reasons}",
     refuse: "拒绝发布",
     refuseConfirm: "拒绝 {count} 个数据集的发布？",
     "refuseConfirm-one": "拒绝 {count} 个数据集的发布？",
+    refuseBody: "需要审批的原因：{reasons}",
     reason: "原因",
     rollback: "回滚",
     rollbackConfirm: "将 {count} 个数据集切回？",
@@ -127,12 +133,26 @@ function published(row: RecordRow): true | string {
   return status === "DRAFT" ? t.notPublished : true;
 }
 
-/** Whether a publication awaits an approver: its reasons are kept until it is decided. */
-function requested(row: RecordRow): true | string {
+/** Why the publication requested takes an approver, kept until it is decided. */
+function reasonsOf(row: RecordRow): readonly string[] {
   const reasons = stateOf(row).requestReasons;
-  return Array.isArray(reasons) && reasons.length > 0
-    ? true
-    : t.nothingRequested;
+  return Array.isArray(reasons) ? (reasons as string[]) : [];
+}
+
+/** Whether a publication awaits an approver. */
+function requested(row: RecordRow): true | string {
+  return reasonsOf(row).length > 0 ? true : t.nothingRequested;
+}
+
+/** An approver's question: it says what the requested publication takes one for. */
+function deciding(question: ActionConfirm) {
+  return (
+    _input: ActionInput,
+    rows?: readonly RecordRow[],
+  ): ActionConfirm => ({
+    ...question,
+    values: { reasons: saidBy(rows, reasonsOf, " ") },
+  });
 }
 
 /**
@@ -200,7 +220,7 @@ export function datasetActions(
       id: "approve",
       label: t.approve,
       available: (row) => firstRefusal(approver, () => requested(row)),
-      confirm: { title: t.approveConfirm, body: t.approveBody },
+      confirm: deciding({ title: t.approveConfirm, body: t.approveBody }),
       run: (row) => decided(row, commands.approvePublication),
     },
     {
@@ -209,7 +229,7 @@ export function datasetActions(
       tone: "danger",
       available: (row) => firstRefusal(approver, () => requested(row)),
       form: { reason: { label: t.reason } },
-      confirm: { title: t.refuseConfirm },
+      confirm: deciding({ title: t.refuseConfirm, body: t.refuseBody }),
       run: (row, input) =>
         decided(row, (id, seen) =>
           commands.refusePublication(id, textOf(input, "reason") ?? "", seen),

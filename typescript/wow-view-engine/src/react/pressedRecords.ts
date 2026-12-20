@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import type { RecordKey } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
 import { rowNameOf } from '../record/path.js';
-import type { ActionPlace } from '../runtime/actions.js';
+import type { ActionConfirm, ActionPlace } from '../runtime/actions.js';
 
 export type RowOf = (key: RecordKey) => RecordRow | undefined;
 
@@ -56,6 +56,28 @@ export function namesOf(
           rowNameOf(rowOf(key) ?? { key, data: {} }, rowName),
         ]),
       );
+}
+
+/**
+ * The words a run's name is said with: the question's own values and the
+ * option picked, and where the question names its answer (`action`), the
+ * count and the one record it was answered for, as the answer's button said
+ * them — a host's value of that name is not said.
+ */
+export function answerValues(
+  confirm: ActionConfirm | null,
+  answered: readonly RecordKey[],
+  names: ReadonlyMap<RecordKey, string> | undefined,
+  value: string | null,
+): Record<string, string> {
+  const values: Record<string, string> = { ...confirm?.values };
+  if (confirm?.action !== undefined) {
+    values.count = String(answered.length);
+    if (answered.length === 1)
+      values.record = names?.get(answered[0]) ?? String(answered[0]);
+  }
+  if (value !== null) values.value = value;
+  return values;
 }
 
 /** The newest read of each record a surface holds. */

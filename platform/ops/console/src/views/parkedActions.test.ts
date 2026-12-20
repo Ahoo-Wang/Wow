@@ -15,11 +15,17 @@ import { WowProblemError } from "@ahoo-wang/wow-client";
 import {
   ActionInputError,
   text,
+  textKeyOf,
   type RecordRow,
 } from "@ahoo-wang/wow-view-engine";
 import { actionHarness } from "@ahoo-wang/wow-view-engine/testing";
 import { describe, expect, it, vi } from "vitest";
-import { parkedActions, retrySpecOf } from "./parkedActions.ts";
+import { parked } from "./parked.ts";
+import {
+  PARKED_ACTION_WORDS,
+  parkedActions,
+  retrySpecOf,
+} from "./parkedActions.ts";
 import { RETRY_SPEC_INPUTS } from "./fixtures/retrySpecInputs.ts";
 import type { ParkedCommands } from "./parkedCommands.ts";
 
@@ -151,6 +157,57 @@ describe("the operator's actions", () => {
       "initialBackoff",
       "claimTtl",
     ]);
+  });
+
+  it("say where the entries they are asked over are parked, a selection's by place (#9966)", () => {
+    // One aggregate, parked by a projector and by a saga.
+    const at = (key: string, subscription: string, status = "exhausted") =>
+      ({
+        key,
+        data: {
+          state: {
+            service: "orders",
+            context: "shop",
+            subscription,
+            aggregate: { id: "order-42" },
+            status,
+            failedAt: "1760000000000",
+          },
+        },
+      }) as RecordRow;
+    const harness = actionHarness(
+      parkedActions(commands(), () => true),
+      [
+        at("a", "OrderSaga"),
+        at("b", "OrderProjector"),
+        at("c", "OrderProjector"),
+        at("d", "OrderSaga", "resolved"),
+      ],
+    );
+    const input = { recoverable: "recoverable" };
+    for (const id of harness.ids) {
+      const asked = (place: "row" | "bulk", keys: string[]) =>
+        harness.asks(id, place, input, keys).confirm;
+      expect(asked("row", ["a"])?.values).toEqual({
+        where: "orders · shop · OrderSaga",
+      });
+      // The resolved one is not sent, so neither counted nor named.
+      expect(asked("bulk", ["a", "b", "c", "d"])?.values).toEqual({
+        where:
+          "orders · shop · OrderProjector ×2; orders · shop · OrderSaga ×1",
+      });
+      const body = textKeyOf(asked("row", ["a"])!.body!)!.split(".")[1];
+      for (const words of Object.values(PARKED_ACTION_WORDS))
+        expect(words[body as keyof typeof words]).toContain("{where}");
+    }
+    // What the question reads is fetched whichever columns the view shows.
+    expect(parked.record?.rowFields).toEqual(
+      expect.arrayContaining([
+        "state.service",
+        "state.context",
+        "state.subscription",
+      ]),
+    );
   });
 
   it("send each command for the entry, with what the form says", async () => {

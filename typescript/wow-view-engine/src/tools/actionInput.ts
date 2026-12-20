@@ -12,15 +12,24 @@
  */
 
 import type { WowToolErrorCode } from '@ahoo-wang/wow-client/dsl';
-import type { FieldOption, RecordKey, TextResolver } from '../model/index.js';
+import {
+  say,
+  textKeyOf,
+  type FieldOption,
+  type RecordKey,
+  type TextResolver,
+} from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
+import { rowNameOf } from '../record/path.js';
 import {
   choiceOf,
   confirmOf,
+  initialInput,
   type ActionInput,
   type RecordAction,
 } from '../runtime/actions.js';
-import type { WorkbenchActionPlace } from './types.js';
+import type { ToolLocale } from './titles.js';
+import type { RecordSurfaceBinding, WorkbenchActionPlace } from './types.js';
 import { formatBoundedList, formatUnknownArg, resolveText } from './text.js';
 
 /** The record keys an argument names, or `undefined` when it is no list. */
@@ -262,6 +271,33 @@ export function hostPressInput(
   );
 }
 
+/** The records the surface holds now, by key: the page, its lanes, the detail. */
+export function collectLoadedRows(
+  binding: RecordSurfaceBinding,
+): Map<RecordKey, RecordRow> {
+  const map = new Map<RecordKey, RecordRow>();
+  const data = binding.runtime.getSnapshot().result?.data;
+  if (data?.kind === 'record') {
+    for (const row of data.view.rows) map.set(row.key, row);
+    for (const lane of data.view.lanes ?? []) {
+      for (const row of lane.rows) {
+        if (!map.has(row.key)) map.set(row.key, row);
+      }
+    }
+  }
+  if (
+    binding.detail?.openKey != null &&
+    binding.detail.record &&
+    !map.has(binding.detail.openKey)
+  ) {
+    map.set(binding.detail.openKey, {
+      key: binding.detail.openKey,
+      data: binding.detail.record,
+    });
+  }
+  return map;
+}
+
 /**
  * Why `keys` name no records an action may run on, or `null`: each must be
  * a record loaded on screen (a row, a card, the open detail), as the screen
@@ -289,22 +325,78 @@ export function rowKeysProblem(
   };
 }
 
-/** The question `action` asks with `input`, in words, as a plan's field. */
+/** `{field}` and friends, as the surface's own words carry them. */
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+/** The words a question is said in: the keys' own, and their language. */
+export interface AskedWords {
+  readonly resolver: TextResolver;
+  readonly locale: ToolLocale;
+}
+
+/**
+ * A question's words as its dialog says them: a key in the words in force,
+ * in the plural form the language takes for `count` where they have one
+ * (`<key>-one`), and each `{name}` said from `values`; one they do not hold
+ * stays as written.
+ */
+function sayAsked(
+  words: string,
+  count: number,
+  values: Readonly<Record<string, string>>,
+  { resolver, locale }: AskedWords,
+): string {
+  const key = textKeyOf(words);
+  const form = new Intl.PluralRules(locale).select(count);
+  const template =
+    key === null
+      ? words
+      : ((form === 'other' ? undefined : resolver(`${key}-${form}`)) ??
+        say(words, resolver));
+  return say(
+    template.replace(PLACEHOLDER, (whole, name: string) =>
+      Object.prototype.hasOwnProperty.call(values, name) ? values[name] : whole,
+    ),
+    resolver,
+  );
+}
+
+/**
+ * The question `action` asks of a press over `rows`, the records it would be
+ * sent for, in words, as a plan's field: what the dialog would say, so the
+ * reader who answers the assistant's prompt is told the same. `rowName` is
+ * the field a record is named by (`RecordCapability.rowName`).
+ */
 export function askedBy(
   action: RecordAction,
-  input: ActionInput,
-  resolver: TextResolver,
+  { input, chosen, lane }: PressInput,
+  rows: readonly RecordRow[],
+  rowName: string | undefined,
+  words: AskedWords,
 ): {
   question?: { title: string; body?: string; tone?: 'default' | 'danger' };
 } {
-  const asked = confirmOf(action, input);
+  const value = chosen?.label ?? lane?.label;
+  const asked = confirmOf(
+    action,
+    // A form's question is asked over what the form opens with.
+    { ...initialInput(action), ...input },
+    rows,
+  );
   if (!asked) return {};
+  const count = rows.length;
+  const values = {
+    ...asked.values,
+    count: new Intl.NumberFormat(words.locale).format(count),
+    ...(count === 1 ? { record: rowNameOf(rows[0], rowName) } : {}),
+    ...(value === undefined ? {} : { value }),
+  };
   return {
     question: {
-      title: resolveText(asked.title, resolver),
+      title: sayAsked(asked.title, count, values, words),
       ...(asked.body === undefined
         ? {}
-        : { body: resolveText(asked.body, resolver) }),
+        : { body: sayAsked(asked.body, count, values, words) }),
       ...(asked.tone === undefined ? {} : { tone: asked.tone }),
     },
   };
