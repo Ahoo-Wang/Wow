@@ -301,6 +301,21 @@ Sink 保有的每张表和每个视图都在注释里写明 Sink 表的格式：
 
 10.0 预发布版建的 `_state` 是 `ReplacingMergeTree(version)`，而 ClickHouse 不能修改已有表的引擎：Sink 拒绝写入它（`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`），读取它的数据集在重建之前停留在原来的内容。请把重建与升级一起安排：停掉旧版本的所有节点，删掉该聚合的 `_state` 和 `_state_mv`，或删掉它的全部表和视图，再提高 Sink 的 generation，由它从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。重放追上之前，读取 `_state` 的数据集，或由访问策略按它限制行的数据集，返回的行会偏少，绝不会偏多。在 `ddl: validate` 下以及集群上，Sink 什么也不建：在节点停止时删掉该聚合的全部表和视图，按[DDL](#the-columns-and-the-ddl)建好它们。在 `ddl: none` 下则是插入被拒绝，因为表没有 `access_as_of`。
 
+要一次处理一个数据库中的所有聚合，请在节点停止之后、新版本的第一个节点启动之前运行下面的语句，它写出要执行的语句，视图在前：
+
+```sql
+SELECT concat('DROP ', if(engine = 'MaterializedView', 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
+FROM system.tables
+WHERE database = '<db>' AND startsWith(comment, 'wow-sink-format:1')
+  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv'))
+ORDER BY engine = 'MaterializedView' DESC, name
+FORMAT TSVRaw
+```
+
+提高 generation 是重新填充 `_state` 的唯一受支持的方式。不要用 `_state_events` 来填充：历史保留的是每次提交写入时的内容，而访问属性的遍历或之后的变更只标记当前状态，带 TTL 的历史也已失去最早的提交。重放读取的是日志，日志中的流带有标记后的属性。
+
+节点遇到旧引擎的 `_state` 时照常启动并提供服务：它记录一条告警，说明该 Sink 的准备失败并给出上面的拒绝原因，该聚合类型的 Sink 的每次写入也同样失败。订阅会重试这样的写入，最终逐个停放相应的聚合，所以不要停留在这种状态：历史也会落后，因为失败的正是对 `_state_events` 的写入。不会有永久的丢失：提高后的 generation 会重新写入每次提交，跳过先前 generation 停放的条目即可。
+
 10.0 预发布版建的、没有 `declared_paths` 的 `wow_catalog` 随升级重建：Sink 不会修改它，分析目录也拒绝读取它。删掉它，Sink 会重新建它。10.0 beta 写的表也用候选版的名字（[从候选版升级](#upgrade-from-a-release-candidate)），而且事件的数据在那里叫 `payload`，现在叫 `body`：重建它们，不要改名，因为改名后 Sink 会拒绝它们并指出列（`<ctx>__<agg>__events has no body String`，以及历史表 `events` 的类型不同）。在什么都不检查的 `ddl: none` 下，向它们的插入会被拒绝。
 
 Sink 既不检查也不更改列的编解码器，所以早先版本建的表保留建表时的编解码器。要让它用上面的编解码器，对每一列执行 `ALTER TABLE <db>.<table> MODIFY COLUMN <column> <type> CODEC(<codec>)`，此后写入与合并的部分会用它；或者删掉 Sink 的表并调高它的代数，让它重新填满（[重建数仓](#rebuild-the-warehouse)）。

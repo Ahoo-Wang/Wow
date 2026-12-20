@@ -301,6 +301,21 @@ Every table and view the sink keeps says the format of the sink's tables in its 
 
 A `_state` a 10.0 pre-release created is a `ReplacingMergeTree(version)`, and ClickHouse cannot change a table's engine: the sink refuses to write it (`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`), and the datasets that read it stay as they were until it is rebuilt. Plan the rebuild with the upgrade: with every node of the earlier version stopped, drop the aggregate's `_state` and `_state_mv`, or all of its tables and views, and raise the sink's generation, which fills them again from the log ([Rebuild the warehouse](#rebuild-the-warehouse)). Until the replay has caught up, a dataset that reads `_state`, or whose rows an access policy restricts by it, answers fewer rows, never more. Under `ddl: validate`, and on a cluster, the sink creates nothing: with the nodes stopped, drop all of the aggregate's tables and views and create them from [the DDL](#the-columns-and-the-ddl). Under `ddl: none` the inserts are refused instead, since the table has no `access_as_of`.
 
+For every aggregate of a database at once, with the nodes stopped and before the first node of the new version starts, this writes the statements to run, the views first:
+
+```sql
+SELECT concat('DROP ', if(engine = 'MaterializedView', 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
+FROM system.tables
+WHERE database = '<db>' AND startsWith(comment, 'wow-sink-format:1')
+  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv'))
+ORDER BY engine = 'MaterializedView' DESC, name
+FORMAT TSVRaw
+```
+
+Raising the generation is the only supported way to fill `_state` again. Do not fill it from `_state_events`: the history keeps what each commit was written with, while an access walk or a later change stamps the current state alone, and a history with a TTL has lost its oldest commits. The replay reads the log, whose streams hold the attributes as stamped.
+
+A node that meets a `_state` of the earlier engine starts and serves: it logs a warning that the preparation of that sink failed, with the refusal above, and every write of that aggregate type's sink fails the same way. The subscription retries such a write and parks its aggregate in the end, one after another, so do not leave it so: the history lags too, since the write that fails is the one to `_state_events`. Nothing is lost for good: the raised generation writes every commit again, and the former one's parked entries are skipped.
+
 A `wow_catalog` a 10.0 pre-release created without `declared_paths` is recreated with the upgrade: the sink does not alter it, and the analytics catalog refuses to read it. Drop it, and the sink creates it again. The tables a 10.0 beta wrote are under a release candidate's names ([Upgrade from a release candidate](#upgrade-from-a-release-candidate)), and an event's data is `payload` there, where it is `body`: rebuild rather than rename them, since the sink refuses them renamed, naming the column (`<ctx>__<agg>__events has no body String`, and the history's `events` of another type). Under `ddl: none`, which checks nothing, the inserts into them are refused instead.
 
 The sink neither checks nor changes a column's codec, so a table an earlier version created keeps the codecs it was created with. To give it the codecs above, run `ALTER TABLE <db>.<table> MODIFY COLUMN <column> <type> CODEC(<codec>)` for each column, which applies to the parts written and merged from then on, or drop the sink's tables and raise its generation so that it fills them again ([Rebuild the warehouse](#rebuild-the-warehouse)).
