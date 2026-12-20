@@ -240,7 +240,12 @@ function caughtUp(
 }
 
 /** Which way a key press goes through the history, if it is one of its keys. */
-function shortcut(event: KeyboardEvent<HTMLElement>): 'undo' | 'redo' | null {
+export function shortcut(
+  event: Pick<
+    KeyboardEvent,
+    'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'key'
+  >,
+): 'undo' | 'redo' | null {
   if (event.altKey || !(event.metaKey || event.ctrlKey)) return null;
   const key = event.key.toLowerCase();
   if (key === 'z') return event.shiftKey ? 'redo' : 'undo';
