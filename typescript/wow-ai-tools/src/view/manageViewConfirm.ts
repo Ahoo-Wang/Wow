@@ -38,6 +38,7 @@ import {
 import { stableFingerprint } from '../core/snapshots.js';
 import { firstSaveTitle } from './manageViewExec.js';
 import { shownWrite, type ShownWrite } from './manageViewWrite.js';
+import { safeViewTitle } from './withheldConditions.js';
 
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
 export interface ShownView {
@@ -136,9 +137,13 @@ async function readView(
 function surfaceRuntime(entry: SurfaceRegistrationEntry) {
   const runtime = entry.binding.runtime;
   const snap = runtime.getSnapshot();
+  const title =
+    entry.binding.kind === 'dashboard'
+      ? snap.title
+      : safeViewTitle(entry.binding.runtime, entry.binding.engine);
   return {
     id: runtime.id,
-    title: snap.title,
+    title,
     definitionId: runtime.definition.id,
     scope: snap.scope,
     savedId: snap.saved?.id ?? null,

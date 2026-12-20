@@ -39,7 +39,7 @@ const FIELDS: readonly FieldDefinition[] = [
   {
     name: 'items',
     label: 'Items',
-    kind: 'array',
+    kind: 'elementMatch',
     elements: [
       { name: 'sku', label: 'SKU', kind: 'string' },
       {
@@ -53,7 +53,7 @@ const FIELDS: readonly FieldDefinition[] = [
   {
     name: 'secrets',
     label: 'Secrets',
-    kind: 'array',
+    kind: 'elementMatch',
     sensitivity: CONFIDENTIAL,
     elements: [{ name: 'note', label: 'Note', kind: 'string' }],
   },
@@ -75,7 +75,7 @@ describe('describeFilter maskLeaf option', () => {
     });
     expect(items).toHaveLength(2);
     expect(items[0].text).toContain('north');
-    expect(items[1].text).toBe('SSN = [REDACTED]');
+    expect(items[1].text).toBe('SSN is [REDACTED]');
     expect(items[1].value).toEqual({ kind: 'text', value: '[REDACTED]' });
     expect(items[1].text).not.toContain('123-45-6789');
   });
@@ -93,8 +93,8 @@ describe('describeFilter maskLeaf option', () => {
       redactedText: '[HIDDEN]',
     });
     expect(items).toHaveLength(2);
-    expect(items[0].text).toBe('Salary >= [HIDDEN]');
-    expect(items[1].text).toBe('Salary < [HIDDEN]');
+    expect(items[0].text).toBe('Salary at least [HIDDEN]');
+    expect(items[1].text).toBe('Salary less than [HIDDEN]');
     expect(items.every(item => item.value?.kind === 'text')).toBe(true);
   });
 

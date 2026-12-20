@@ -50,7 +50,7 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
       maskedColumns: ['cost'],
     },
     fields: [
-      { name: 'id', label: 'ID', kind: 'string' },
+      { name: 'id', label: 'ID', kind: 'string', sortable: true },
       {
         name: 'region',
         label: 'Region',
@@ -98,7 +98,7 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
       {
         name: 'items',
         label: 'Items',
-        kind: 'array',
+        kind: 'elementMatch',
         elements: [
           { name: 'sku', label: 'SKU', kind: 'string' },
           {
@@ -213,6 +213,14 @@ export function sensitiveOrdersDefinition(): DataViewDefinition {
             expression: { type: 'field', field: 'amount' },
           },
         ],
+        sort: [],
+        chart: {
+          type: 'bar',
+          cartesian: {
+            x: 'region',
+            series: [{ metric: 'totalAmount' }],
+          },
+        },
       },
     },
   ];
@@ -226,7 +234,7 @@ export function publicBillingDefinition(): DataViewDefinition {
     source: 'public-billing',
     title: 'Public Billing',
     fields: [
-      { name: 'id', label: 'ID', kind: 'string' },
+      { name: 'id', label: 'ID', kind: 'string', sortable: true },
       { name: 'region', label: 'Region', kind: 'enum' },
       { name: 'ssn', label: 'Reference Code', kind: 'string' },
       { name: 'amount', label: 'Amount', kind: 'number' },

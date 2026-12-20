@@ -35,7 +35,7 @@ async function openWiredBoard() {
       config: {
         ...emptyDashboardConfig(),
         fields: [
-          { name: 'secretFilter', label: 'Secret', kind: 'string' },
+          { name: 'customerCode', label: 'Secret', kind: 'string' },
           { name: 'regionFilter', label: 'Region', kind: 'string' },
         ],
         panels: [
@@ -46,7 +46,7 @@ async function openWiredBoard() {
             title: 'Orders Panel',
             layout: { x: 0, y: 0, w: 6, h: 4 },
             bindings: [
-              { dashboardField: 'secretFilter', panelField: 'ssn' },
+              { dashboardField: 'customerCode', panelField: 'ssn' },
               { dashboardField: 'regionFilter', panelField: 'region' },
             ],
           },
@@ -57,7 +57,7 @@ async function openWiredBoard() {
             title: 'Billing Panel',
             layout: { x: 6, y: 0, w: 6, h: 4 },
             bindings: [
-              { dashboardField: 'secretFilter', panelField: 'ssn' },
+              { dashboardField: 'customerCode', panelField: 'ssn' },
               { dashboardField: 'regionFilter', panelField: 'region' },
             ],
           },
@@ -68,7 +68,7 @@ async function openWiredBoard() {
   );
   const runtime = (await engine.open(savedBoard.id)) as DashboardRuntime;
   await runtime.ready();
-  runtime.setFilterValue('secretFilter', ['ssn-vip']);
+  runtime.setFilterValue('customerCode', ['ssn-vip']);
   runtime.setFilterValue('regionFilter', ['north']);
   return { ...ctx, runtime };
 }
@@ -85,11 +85,11 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
       openPanelInWorkbench: vi.fn().mockResolvedValue(true),
     };
 
-    // Canonical projection masks secretFilter while leaving regionFilter visible
+    // Canonical projection masks customerCode while leaving regionFilter visible
     const projected = projectForAssistant(binding);
     expect(projected.kind).toBe('dashboard');
     if (projected.kind !== 'dashboard') throw new Error('expected dashboard');
-    expect(projected.filterValues.secretFilter).toBe('[REDACTED]');
+    expect(projected.filterValues.customerCode).toBe('[REDACTED]');
     expect(projected.filterValues.regionFilter).toEqual(['north']);
 
     const registry = createViewToolRegistry();
@@ -110,7 +110,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     )) as ToolJsonObject;
     expect(overview.ok).toBe(true);
     const filters = overview.filters as ToolJsonObject[];
-    const secretEntry = filters.find(f => f.name === 'secretFilter')!;
+    const secretEntry = filters.find(f => f.name === 'customerCode')!;
     const regionEntry = filters.find(f => f.name === 'regionFilter')!;
     expect(secretEntry.value).toBe('[REDACTED]');
     expect(typeof secretEntry.withheld).toBe('string');
@@ -122,7 +122,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
       {
         targetId: 'board-1',
         action: 'set_filter',
-        filterName: 'secretFilter',
+        filterName: 'customerCode',
         filterValue: ['[REDACTED]'],
       },
       toolCtx(),
@@ -135,7 +135,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
       {
         targetId: 'board-1',
         action: 'set_filter',
-        filterName: 'secretFilter',
+        filterName: 'customerCode',
         filterValue: ['ssn-std'],
       },
       toolCtx(),
@@ -144,7 +144,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     expect(realWrite.value).toBe('[REDACTED]');
     expect(typeof realWrite.note).toBe('string');
 
-    // open_panel refuses p-billing because opening it would show secretFilter's value on a non-withheld field
+    // open_panel refuses p-billing because opening it would show customerCode's value on a non-withheld field
     const openRefused = (await dashCtrl.execute(
       {
         targetId: 'board-1',
@@ -187,7 +187,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     });
     const dashCtrl = tools.find(tool => tool.name === 'dashboard_control')!;
 
-    // Removing the only panel with a withheld wire while secretFilter holds a value is refused
+    // Removing the only panel with a withheld wire while customerCode holds a value is refused
     const removeRefused = (await dashCtrl.execute(
       {
         targetId: 'board-edit',
@@ -199,14 +199,14 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     expect(removeRefused.ok).toBe(false);
     expect(removeRefused.code).toBe('forbidden');
 
-    // Unbinding the withheld wire while secretFilter holds a value is refused
+    // Unbinding the withheld wire while customerCode holds a value is refused
     const unbindRefused = (await dashCtrl.execute(
       {
         targetId: 'board-edit',
         action: 'manage_filter',
         filterSpec: {
           op: 'unbind',
-          name: 'secretFilter',
+          name: 'customerCode',
           panelId: 'p-secret',
         },
       },
@@ -222,7 +222,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
         action: 'manage_filter',
         filterSpec: {
           op: 'retype',
-          name: 'secretFilter',
+          name: 'customerCode',
           type: 'number',
         },
       },
@@ -238,7 +238,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
         action: 'manage_filter',
         filterSpec: {
           op: 'update',
-          name: 'secretFilter',
+          name: 'customerCode',
           defaultValue: ['[REDACTED]'],
         },
       },
@@ -258,12 +258,12 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     )) as ToolJsonObject;
     expect(removeBilling.ok).toBe(true);
 
-    // After clearing secretFilter, removing p-secret is allowed
+    // After clearing customerCode, removing p-secret is allowed
     const cleared = (await dashCtrl.execute(
       {
         targetId: 'board-edit',
         action: 'set_filter',
-        filterName: 'secretFilter',
+        filterName: 'customerCode',
         filterValue: null,
       },
       toolCtx(),

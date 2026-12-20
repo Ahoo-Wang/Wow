@@ -142,7 +142,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
         metrics: [
           {
             type: AggregationMetricType.NUMERIC,
-            alias: 'secretCost',
+            alias: 'totalCost',
             function: AggregationFunction.SUM,
             expression: { type: 'field', field: 'cost' },
             filter: {
@@ -163,12 +163,13 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
             expression: { type: 'field', field: 'amount' },
           },
         ],
+        sort: [],
         having: {
           type: 'and',
           operands: [
             {
               type: 'condition',
-              metric: 'secretCost',
+              metric: 'totalCost',
               operator: 'gt',
               value: 2500,
             },
@@ -212,6 +213,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
         targetId: 'ana-1',
         analysis: {
           metrics: question.metrics,
+          sort: [],
           having: {
             type: 'and',
             operands: [
@@ -242,7 +244,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
           metrics: [
             {
               type: AggregationMetricType.NUMERIC,
-              alias: 'secretCost',
+              alias: 'totalCost',
               function: AggregationFunction.SUM,
               expression: { type: 'field', field: 'amount' },
             },
@@ -282,6 +284,14 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
             alias: 'cnt',
           },
         ],
+        sort: [],
+        chart: {
+          type: 'bar',
+          cartesian: {
+            x: 'ssn',
+            series: [{ metric: 'cnt' }],
+          },
+        },
       },
       scopeFilter: {
         op: FilterOperators.AND,
@@ -347,7 +357,7 @@ describe('withheld conditions: refusals, WithheldToken round-trip, cross-dataset
     expect(JSON.stringify(prompt)).not.toContain('Executive VIP');
     const saved = (await manage.execute(
       { targetId: 'ana-drill', action: 'save' },
-      { ...toolCtx(), callId: 'save-1' },
+      { ...toolCtx(), callId: 'save-1', confirmedAt: Date.now() },
     )) as ToolJsonObject;
     expect(saved.ok).toBe(true);
     expect(saved.title).toBe('Orders');
