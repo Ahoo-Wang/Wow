@@ -80,7 +80,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 | 命令 | 作用 |
 | --- | --- |
 | `PublishDataset` | 把定义发布为下一个版本 |
-| `ApproveDatasetPublication`、`RefuseDatasetPublication` | 决定需要审批人的发布 |
+| `ApproveDatasetPublication`、`RefuseDatasetPublication` | 决定需要审批人的发布。如果提出请求之后，这次发布又有了请求中没有写明的审批理由，批准会被拒绝；再次发布（若请求由切回产生，则再次切回）会带着新的理由重新请求 |
 | `RollbackDataset` | 较早版本的定义今天编译出的结果与发布时相同时，重新提供该版本，如果它的视图已被删除就重新创建；否则把这个定义作为下一个版本发布，或像发布一样请审批者批准。不再能编译的定义会被拒绝 |
 | `ConfigureDatasetDistribution`、`PromoteDatasetChannel` | 把一个已发布的版本固定到某个通道（`stable`、`canary`）或某个应用。固定当前版本以外的版本时，要求它的定义今天能够编译、读取源的方式与当时相同，并且不会比该版本更严格地保护任何值 |
 | `RetireDataset` | 停止查询；视图在保留期（默认 7 天）之后删除，在此之前再次发布会让数据集恢复 |
