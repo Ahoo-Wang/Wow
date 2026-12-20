@@ -217,7 +217,7 @@ function validateRecordCapability(definition: DataViewDefinition): Issue[] {
   // has no lane to draw, and no default config to build.
   // A field withheld from the assistant is no lane: where every field the
   // kanban could be laid out by is one, the kanban is not to be had, which
-  // stops the definition only where its first layout, its default, is it.
+  // stops the definition only where its default layout is it.
   if (
     capability.layouts.includes('kanban') &&
     laneFields(definition).length === 0
@@ -235,7 +235,9 @@ function validateRecordCapability(definition: DataViewDefinition): Issue[] {
             'definition.record.kanban-lane-withheld',
             ['record', 'layouts'],
             { fields: withheld.map(field => field.name).join(', ') },
-            capability.layouts[0] === 'kanban' ? 'error' : 'warning',
+            (capability.defaults?.layout ?? capability.layouts[0]) === 'kanban'
+              ? 'error'
+              : 'warning',
           ),
     );
   }

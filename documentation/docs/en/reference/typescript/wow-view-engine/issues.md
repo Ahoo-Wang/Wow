@@ -397,7 +397,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.fieldGroup.invalid` | A field group needs an id and a label. |
 | `definition.id.separator` | A definition id cannot contain {separator}. |
 | `definition.option.undescribed` | {value} is not one of the values the source lists for {field}. |
-| `definition.record.kanban-lane-withheld` | Every field the kanban could be laid out by is sensitive ({fields}); a board would show each record's masked value, so no kanban is offered. |
+| `definition.record.kanban-lane-withheld` | Every field the kanban could be laid out by is sensitive ({fields}); a board would show each record's masked value, so no board can be laid out. |
 | `definition.record.kanban-no-lane` | The kanban layout needs an enum field with options to lay lanes out by. |
 | `definition.record.layouts-empty` | The record capability offers no layout. |
 | `definition.record.max-sort-fields-invalid` | The sort bound must be a whole number of fields, not {value}. |

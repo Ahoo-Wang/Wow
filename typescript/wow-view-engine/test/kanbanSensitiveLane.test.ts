@@ -198,10 +198,18 @@ describe('the doors a kanban over a withheld field had to the assistant are clos
 });
 
 describe('a definition whose every lane field is withheld', () => {
-  function engineOf(layouts: readonly ('table' | 'kanban')[]) {
+  function engineOf(
+    layouts: readonly ('table' | 'kanban')[],
+    layout?: 'table' | 'kanban',
+  ) {
     const def: DataViewDefinition = {
       ...definition([TIER]),
-      record: { rowKey: 'id', paging: 'paged', layouts: [...layouts] },
+      record: {
+        rowKey: 'id',
+        paging: 'paged',
+        layouts: [...layouts],
+        ...(layout ? { defaults: { layout } } : {}),
+      },
     };
     return new ViewEngine({
       resources: [{ definition: def, source: memorySource([]) }],
@@ -222,18 +230,24 @@ describe('a definition whose every lane field is withheld', () => {
     engine.dispose();
   });
 
-  it('is refused where the kanban is its default layout', () => {
-    const engine = engineOf(['kanban', 'table']);
-    expect(engine.definitionIssues('orders')).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: 'definition.record.kanban-lane-withheld',
-          severity: 'error',
-        }),
-      ]),
-    );
-    engine.dispose();
-  });
+  it.each([
+    ['first layout', ['kanban', 'table'] as const, undefined],
+    ['declared default', ['table', 'kanban'] as const, 'kanban' as const],
+  ])(
+    'is refused where the kanban is its default layout (%s)',
+    (_n, layouts, layout) => {
+      const engine = engineOf(layouts, layout);
+      expect(engine.definitionIssues('orders')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'definition.record.kanban-lane-withheld',
+            severity: 'error',
+          }),
+        ]),
+      );
+      engine.dispose();
+    },
+  );
 });
 
 describe('switching a view to the kanban', () => {
