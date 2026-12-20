@@ -102,6 +102,8 @@ const SHELL = {
     enrichment: "From its wow_catalog row",
     editorsOnly:
       "Takes the role analytics.catalog.editor or analytics.catalog.admin.",
+    rollBackEditorsOnly:
+      "Rolling back takes the role analytics.catalog.editor or analytics.catalog.admin.",
     readOnlySource: "A Wow table: its wow_catalog row declares its scope.",
     newSource: "Draft a source",
     newSourceHint:
@@ -247,6 +249,8 @@ const SHELL = {
     enrichment: "来自其 wow_catalog 行",
     editorsOnly:
       "需要 analytics.catalog.editor 或 analytics.catalog.admin 角色。",
+    rollBackEditorsOnly:
+      "回滚需要 analytics.catalog.editor 或 analytics.catalog.admin 角色。",
     readOnlySource: "Wow 表：由其 wow_catalog 行声明作用域。",
     newSource: "起草数据源",
     newSourceHint:

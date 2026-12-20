@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import type { RecordDetailSectionContext } from "@ahoo-wang/wow-view-engine/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -307,11 +307,12 @@ export function DatasetReading({
     setRolled({ id, version, from: state.current });
     rolling.save(() => commands.rollback(id, version, over));
   };
-  // Only an editor rolls back; a dataset never published or retired has
-  // nothing to go back to here.
+  // Only an editor rolls back, which is said once above the versions; a
+  // dataset never published or retired has nothing to go back to here.
+  const editor = isEditor(caller);
   const rollsBack =
-    isEditor(caller) &&
-    (state.status === "PUBLISHED" || state.status === "NEEDS_REVISION");
+    state.status === "PUBLISHED" || state.status === "NEEDS_REVISION";
+  const editorsOnlyId = useId();
   return (
     <div className="flex flex-col gap-5">
       <Facts
@@ -370,6 +371,11 @@ export function DatasetReading({
               state={state}
             />
           ) : null}
+          {rollsBack && !editor && versions.length > 1 ? (
+            <p id={editorsOnlyId} className="text-xs text-muted-foreground">
+              {t("rollBackEditorsOnly")}
+            </p>
+          ) : null}
           {versions.map(({ artifact }) => {
             const serving = artifact.version === state.current;
             return (
@@ -378,7 +384,18 @@ export function DatasetReading({
                 artifact={artifact}
                 serving={serving}
                 rollBack={
-                  rollsBack && !serving && seen !== undefined ? (
+                  !rollsBack || serving || seen === undefined ? undefined : !editor ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="self-start"
+                      disabled
+                      aria-describedby={editorsOnlyId}
+                    >
+                      {t("rollBackTo", { version: artifact.version })}
+                    </Button>
+                  ) : (
                     <RollBack
                       key={`${id}-${artifact.version}-${state.current}`}
                       version={artifact.version}
@@ -386,7 +403,7 @@ export function DatasetReading({
                       busy={rolling.busy || edition.behind}
                       onRollBack={rollBack}
                     />
-                  ) : undefined
+                  )
                 }
               />
             );

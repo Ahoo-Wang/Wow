@@ -18,7 +18,8 @@ import { Input } from "@/components/ui/input";
 import type { FieldSensitivity, SourceState } from "@/generated/index.ts";
 import { type Locale, type Message, useI18n } from "@/i18n.tsx";
 import { SOURCE_WORDS } from "@/views/sources.ts";
-import { useServices } from "@/app/services.tsx";
+import { isEditor } from "@/services/caller.ts";
+import { useCaller, useServices } from "@/app/services.tsx";
 import {
   CONTROL,
   EditorFields,
@@ -56,6 +57,8 @@ function ScopeForm({
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
+  // The references are read, and scrolled, by every caller.
+  const readOnly = !isEditor(useCaller());
   const saving = useSaving(refresh, edition);
   const [tenant, setTenant] = useState(state.tenantColumn ?? "");
   const [owner, setOwner] = useState(state.ownerColumn ?? "");
@@ -126,20 +129,21 @@ function ScopeForm({
             ))}
           </datalist>
         </Section>
-        <Section title={t("references")} hint={t("referencesHint")}>
-          <textarea
-            aria-label={t("references")}
-            className={`${CONTROL} h-20 py-1 font-mono`}
-            value={references}
-            onChange={(event) => setReferences(event.target.value)}
-          />
-          {"line" in parsed ? (
-            <p role="alert" className="text-sm text-destructive">
-              {t("referencesInvalid", { line: parsed.line })}
-            </p>
-          ) : null}
-        </Section>
       </EditorFields>
+      <Section title={t("references")} hint={t("referencesHint")}>
+        <textarea
+          aria-label={t("references")}
+          readOnly={readOnly}
+          className={`${CONTROL} h-20 py-1 font-mono`}
+          value={references}
+          onChange={(event) => setReferences(event.target.value)}
+        />
+        {"line" in parsed ? (
+          <p role="alert" className="text-sm text-destructive">
+            {t("referencesInvalid", { line: parsed.line })}
+          </p>
+        ) : null}
+      </Section>
       <SaveBar saving={saving} disabled={"line" in parsed} reload={edition.reload} />
     </form>
   );

@@ -12,7 +12,13 @@
  */
 
 import { WowProblemError } from "@ahoo-wang/wow-client";
-import { screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -33,7 +39,7 @@ describe("a detail read by a caller who edits nothing", () => {
   afterEach(() => localStorage.clear());
 
   it("holds a source's forms off, saying the role they take (#9972)", async () => {
-    renderConsole(APPROVER, {
+    const { commands } = renderConsole(APPROVER, {
       path: open("sources", SOURCE_ROWS[0].aggregateId),
     });
     const scope = await screen.findByRole(
@@ -46,6 +52,7 @@ describe("a detail read by a caller who edits nothing", () => {
       for (const field of [
         ...within(form).queryAllByRole("combobox"),
         ...within(form).queryAllByRole("checkbox"),
+        ...within(form).queryAllByRole("spinbutton"),
       ])
         expect(field).toBeDisabled();
       const save = within(form).getByRole("button", { name: "Save" });
@@ -54,11 +61,39 @@ describe("a detail read by a caller who edits nothing", () => {
         "Takes the role analytics.catalog.editor or analytics.catalog.admin.",
       );
     }
+    // Read, and scrolled, by every caller; revised by an editor.
+    expect(
+      within(scope).getByRole("textbox", { name: "References" }),
+    ).toHaveAttribute("readonly");
+    for (const form of [scope, sensitivity]) fireEvent.submit(form);
+    expect(commands.reviseSource).not.toHaveBeenCalled();
+    expect(commands.reviewSensitivity).not.toHaveBeenCalled();
   });
 
-  it("shows a dataset's definition to read, not to revise, and no way back to a version (#9972)", async () => {
-    renderConsole(APPROVER, {
-      path: open("datasets", DATASET_ROWS[0].aggregateId),
+  it("holds the forms off once the caller in force is another, who is no editor", async () => {
+    const { callers } = renderConsole(EDITOR, {
+      path: open("sources", SOURCE_ROWS[0].aggregateId),
+    });
+    const scope = await screen.findByRole(
+      "form",
+      { name: "Scope" },
+      FIRST_RENDER,
+    );
+    expect(within(scope).getByRole("button", { name: "Save" })).toBeEnabled();
+    act(() => callers.set(APPROVER));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("form", { name: "Scope" })).getByRole(
+          "button",
+          { name: "Save" },
+        ),
+      ).toBeDisabled(),
+    );
+  });
+
+  it("shows a dataset's definition to read, not to revise, and the way back to a version held off (#9972)", async () => {
+    const { commands } = renderConsole(APPROVER, {
+      path: open("datasets", DATASET_ROWS[2].aggregateId),
       settings: { ...SETTINGS, rolesDecide: false },
     });
     const form = await screen.findByRole(
@@ -71,7 +106,27 @@ describe("a detail read by a caller who edits nothing", () => {
     });
     expect(definition).toHaveAttribute("readonly");
     expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: /^Roll back to/ })).toBeNull();
+    fireEvent.submit(form);
+    expect(commands.reviseDataset).not.toHaveBeenCalled();
+    const back = screen.getByRole("button", { name: /^Roll back to/ });
+    expect(back).toBeDisabled();
+    expect(back).toHaveAccessibleDescription(
+      "Rolling back takes the role analytics.catalog.editor or analytics.catalog.admin.",
+    );
+  });
+
+  it("offers an editor the way back, whoever decides commands", async () => {
+    renderConsole(EDITOR, {
+      path: open("datasets", DATASET_ROWS[2].aggregateId),
+      settings: { ...SETTINGS, rolesDecide: false },
+    });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Roll back to/ },
+        FIRST_RENDER,
+      ),
+    ).toBeEnabled();
   });
 });
 
@@ -271,6 +326,46 @@ describe("a source's detail", () => {
     );
   });
 
+  it("edits one revision of an event's value, and sends that one", async () => {
+    const at = (revision: number, level: string) => ({
+      event: "OrderCreated",
+      path: "address",
+      revision,
+      level,
+    });
+    const wow = {
+      ...SOURCE_ROWS[1],
+      state: {
+        ...SOURCE_ROWS[1].state,
+        sensitivity: [at(1, "display"), at(2, "confidential")],
+      },
+    } as unknown as (typeof SOURCE_ROWS)[number];
+    const { commands } = renderConsole(EDITOR, {
+      path: open("sources", wow.aggregateId),
+      engine: catalogEngine([], DATASET_ROWS, [wow]),
+    });
+    const form = await screen.findByRole(
+      "form",
+      { name: "Sensitivity" },
+      FIRST_RENDER,
+    );
+    const levelOf = (revision: number) =>
+      within(form).getByRole("combobox", {
+        name: `Level address@OrderCreated#${revision}`,
+      });
+    expect(levelOf(1)).toHaveValue("display");
+    expect(levelOf(2)).toHaveValue("confidential");
+    await userEvent.selectOptions(levelOf(1), "confidential");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(commands.reviewSensitivity).toHaveBeenCalledWith(
+        wow.aggregateId,
+        [at(1, "confidential")],
+        wow.version,
+      ),
+    );
+  });
+
   it("reads a Wow table as its catalog row declares it, and its pending protection", async () => {
     renderConsole(EDITOR, {
       path: open("sources", SOURCE_ROWS[1].aggregateId),
@@ -387,7 +482,7 @@ describe("a dataset's detail", () => {
     );
   });
 
-  it("offers no way back to a caller whose roles rule it out", async () => {
+  it("holds the way back off for a caller whose roles rule it out", async () => {
     renderConsole(
       { ...EDITOR, roles: ["analytics.catalog.viewer"] },
       { path: open("datasets", DATASET_ROWS[2].aggregateId) },
@@ -398,8 +493,8 @@ describe("a dataset's detail", () => {
       FIRST_RENDER,
     );
     expect(
-      within(versions).queryByRole("button", { name: /Roll back to/ }),
-    ).toBeNull();
+      within(versions).getByRole("button", { name: /Roll back to/ }),
+    ).toBeDisabled();
   });
 
   it("says whether it still serves only while it needs revision", async () => {

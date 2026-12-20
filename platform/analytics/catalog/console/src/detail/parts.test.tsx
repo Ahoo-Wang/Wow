@@ -14,7 +14,23 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { ServicesProvider } from "@/app/services.tsx";
+import { APPROVER, EDITOR } from "@/app/testing.tsx";
+import { CallerStore, type CatalogCaller } from "@/services/caller.ts";
+import type { CatalogServices } from "@/services/catalog.ts";
 import { useEdition, useSaving } from "./parts.tsx";
+
+/** A saving form's surroundings, of which it asks who calls. */
+const calledBy = (caller: CatalogCaller) => {
+  const callers = new CallerStore(null);
+  callers.set(caller);
+  return ({ children }: { children: ReactNode }) => (
+    <ServicesProvider services={{ callers } as CatalogServices}>
+      {children}
+    </ServicesProvider>
+  );
+};
 
 describe("a record's forms' version (#9971)", () => {
   it("is the one they were seeded at, then the one any of their own saves left", async () => {
@@ -25,7 +41,7 @@ describe("a record's forms' version (#9971)", () => {
         scope: useSaving(() => {}, edition),
         sensitivity: useSaving(() => {}, edition),
       };
-    });
+    }, { wrapper: calledBy(EDITOR) });
     const sent: (number | undefined)[] = [];
     await act(async () =>
       result.current.scope.save(async (expectedVersion) => {
@@ -43,6 +59,16 @@ describe("a record's forms' version (#9971)", () => {
     expect(sent).toEqual([3, 4]);
     // Not seeded again: what is typed stays.
     expect(result.current.edition.seed).toBe(3);
+  });
+
+  it("sends nothing for a caller who is no editor, however the form was submitted", async () => {
+    const { result } = renderHook(() => useSaving(() => {}), {
+      wrapper: calledBy(APPROVER),
+    });
+    const command = vi.fn(async () => ({}));
+    await act(async () => result.current.save(command));
+    expect(command).not.toHaveBeenCalled();
+    expect(result.current.busy).toBe(false);
   });
 
   it("is seeded again only when reloaded, or for another record", () => {
@@ -79,7 +105,7 @@ describe("a record's forms' version (#9971)", () => {
         const edition = useEdition("a", version, () => {});
         return { edition, saving: useSaving(() => {}, edition) };
       },
-      { initialProps: { version: 3 } },
+      { initialProps: { version: 3 }, wrapper: calledBy(EDITOR) },
     );
     await act(async () =>
       result.current.saving.save(async () => ({ version: 4 })),

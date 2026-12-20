@@ -166,7 +166,9 @@ export function useEdition(
 /**
  * A detail's edits: one at a time, the record read again after each. Each
  * is sent with the version the record's forms edit from (`edition`), so an
- * edit over another editor's is refused rather than written over it.
+ * edit over another editor's is refused rather than written over it. All of
+ * them take an editor: nothing is sent for anybody else, however the form
+ * was submitted.
  */
 export function useSaving(refresh: () => void, edition?: Edition): Saving {
   const [busy, setBusy] = useState(false);
@@ -176,8 +178,10 @@ export function useSaving(refresh: () => void, edition?: Edition): Saving {
   const base = edition?.base;
   const advance = edition?.advance;
   const form = edition !== undefined;
+  const editor = isEditor(useCaller());
   const save = useCallback(
     (command: (expectedVersion: number | undefined) => Promise<unknown>) => {
+      if (!editor) return;
       setBusy(true);
       setError(null);
       setConflict(false);
@@ -201,7 +205,7 @@ export function useSaving(refresh: () => void, edition?: Edition): Saving {
         },
       );
     },
-    [refresh, form, base, advance],
+    [editor, refresh, form, base, advance],
   );
   // Said once the record is read again: what is done next is decided over it.
   return {
