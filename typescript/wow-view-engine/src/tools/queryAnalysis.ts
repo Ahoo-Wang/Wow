@@ -55,6 +55,9 @@ import {
 import { entryFiltersShapeRefusal } from './filterInputShape.js';
 import { blankConditionRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '../filter/index.js';
+import { withHeldParts, withheldChanges } from './heldConditions.js';
+import { shownParams, withheldPaths } from './shownConditions.js';
+import { filterRefusal } from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 function hasAliasedObjects(
@@ -327,7 +330,10 @@ export async function handleAnalysisQuery(
   const snap = runtime.getSnapshot();
   const def = runtime.definition;
   const cap = def.analysis;
-  const analysisArg = isRecordObject(args.analysis) ? args.analysis : null;
+  const withholds = withheldPaths(def);
+  const analysisArg = isRecordObject(args.analysis)
+    ? withHeldParts(args.analysis, snap.draft, withholds)
+    : null;
 
   let nextConfig: AnalysisViewConfig = { ...snap.draft };
   let configChanged = false;
@@ -343,11 +349,7 @@ export async function handleAnalysisQuery(
       def.fields,
       runtime.kinds,
     );
-    if (next.refused) {
-      return toolError('invalid_arguments', next.refused, {
-        hint: 'Use op "and", "or" or "nor" for a filter group.',
-      });
-    }
+    if (next.refused) return filterRefusal(next.refused);
     filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
@@ -434,7 +436,7 @@ export async function handleAnalysisQuery(
           severity: found.severity,
           code: found.code,
           path: found.path.join('.'),
-          params: found.params,
+          params: shownParams(found, nextConfig, withholds),
           ...(hint ? { hint } : {}),
         };
       });
@@ -506,6 +508,6 @@ export async function handleAnalysisQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
-    ...(filterWarnings.length > 0 ? { warnings: filterWarnings } : {}),
+    ...withheldChanges(snap.draft, finalState.draft, withholds, filterWarnings),
   });
 }

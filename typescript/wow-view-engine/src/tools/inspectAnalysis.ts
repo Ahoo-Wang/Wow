@@ -38,6 +38,7 @@ import {
   shownHaving,
   shownMetrics,
   withheldInView,
+  withheldPaths,
 } from './shownConditions.js';
 import {
   containsMarkerValue,
@@ -183,11 +184,7 @@ export function buildAnalysisInspect({
   ) => conditionLines(fields, tree, runtime.kinds, withholds);
   const appliedFilterSummary = linesOf(snap.applied.filter);
   const lockedScopeFilterSummary = linesOf(runtime.scopeFilter);
-  const draftAliases = buildAnalysisExportFieldMaps(
-    def.fields,
-    draft,
-    scope?.reachable,
-  ).redactionMap;
+  const withholdsPath = withheldPaths(def);
 
   const elementsSummary = (draft.elements ?? []).map((element, index) => {
     const elFields = scope?.elements[index]
@@ -206,12 +203,8 @@ export function buildAnalysisInspect({
     appliedFilterSummary,
     lockedScopeFilterSummary,
     groups: draft.groups,
-    metrics: shownMetrics(
-      draft.metrics,
-      scope?.fields ?? fieldsByName,
-      withholds,
-    ),
-    having: shownHaving(draft.having ?? null, draftAliases, withholds),
+    metrics: shownMetrics(draft.metrics, withholdsPath),
+    having: shownHaving(draft, withholdsPath),
     top: draft.top ?? null,
     sort: draft.sort.map(item => ({
       alias: item.alias,

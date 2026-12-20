@@ -24,7 +24,7 @@ import type {
   ViewEngine,
   ViewRuntime,
 } from '../runtime/index.js';
-import { isSensitiveFieldDefinition } from './redact.js';
+import { isSensitiveFieldDefinition, qualifiedFields } from './redact.js';
 
 /** Valid `mode` values accepted by `field_lookup_values`. */
 export type FieldLookupMode =
@@ -104,14 +104,36 @@ export function resolveFieldLookupModes(
   return modes;
 }
 
-/** Whether the tools answer none of a field's values. */
+/** Whether the field at `path`, or an array it is an entry's of, is withheld. */
+function isPathWithheld(definition: DataViewDefinition, path: string): boolean {
+  const byPath = qualifiedFields(definition.fields);
+  const segments = path.split('.');
+  return segments.some((_segment, at) => {
+    const here = segments.slice(0, at + 1).join('.');
+    return (
+      isSensitiveFieldDefinition(byPath.get(here), here) ||
+      isMaskedFieldInDefinition(definition, here)
+    );
+  });
+}
+
+/**
+ * Whether the tools answer none of a field's values: it is sensitive or
+ * masked by access, an entry's field of an array that is, or a search that
+ * looks in a field that is (one that names no field is judged by its name).
+ */
 export function isWithheldIn(
   definition: DataViewDefinition,
   field: FieldDefinition,
 ): boolean {
-  return (
+  if (
     isSensitiveFieldDefinition(field) ||
-    isMaskedFieldInDefinition(definition, field.name)
+    isPathWithheld(definition, field.name)
+  )
+    return true;
+  const inside = field.name.slice(0, field.name.lastIndexOf('.') + 1);
+  return (field.searchFields ?? []).some(name =>
+    isPathWithheld(definition, `${inside}${name}`),
   );
 }
 
@@ -131,30 +153,82 @@ function isRemoteWithheld(remote: string, engine: ViewEngine): boolean {
   return named.length > 0 && named.every(Boolean);
 }
 
+/** Why a filter is withheld by what it is now known to be wired to, if so. */
+function withheldNow(
+  field: FieldDefinition,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): string | null {
+  if (isSensitiveFieldDefinition(field)) return 'is sensitive';
+  for (const wire of runtime.wiredFields(field.name)) {
+    if (!wire.definition || !wire.field) continue;
+    if (isSensitiveFieldDefinition(wire.field))
+      return 'is wired to a sensitive field';
+    if (isWithheldIn(wire.definition, wire.field))
+      return 'is wired to a field masked by access policy';
+  }
+  return field.remote !== undefined && isRemoteWithheld(field.remote, engine)
+    ? 'lists the entities of sensitive fields'
+    : null;
+}
+
+/** The filters of each open board seen withheld since a tool first read it. */
+const seenWithheld = new WeakMap<DashboardRuntime, ReadonlySet<string>>();
+
+/**
+ * The filters of `runtime` that are or were withheld. A filter keeps its
+ * value, its default and its options when a wire is taken off it, so one seen
+ * withheld stays so while the board is open, whoever rewires it.
+ */
+function everWithheld(
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): ReadonlySet<string> {
+  const known = seenWithheld.get(runtime);
+  if (known) return known;
+  const seen = new Set<string>();
+  const note = () => {
+    for (const field of runtime.fields)
+      if (!seen.has(field.name) && withheldNow(field, runtime, engine))
+        seen.add(field.name);
+  };
+  seenWithheld.set(runtime, seen);
+  note();
+  // Read by every change of the board, not by the next call of a tool: the
+  // wire may be gone by then.
+  runtime.subscribe(note);
+  return seen;
+}
+
+/** Whether a wire of the filter `name` leads to a field that cannot be read. */
+export function hasUnreadWire(
+  name: string,
+  runtime: DashboardRuntime,
+): boolean {
+  return runtime
+    .wiredFields(name)
+    .some(wire => !wire.definition || !wire.field);
+}
+
 /**
  * Why a dashboard filter's values are withheld from a lookup, or `null`. A
  * filter lists the values of the panels' fields it is wired to, so one wired
- * to a sensitive or access-masked field is withheld as that field is. A list
- * of its own — its options, its remote — stands for the wired fields' values
- * too, so it is withheld while a wire of it cannot be read.
+ * to a sensitive or access-masked field is withheld as that field is, and
+ * stays so once the wire is gone (`everWithheld`). A list of its own — its
+ * options, its remote — stands for the wired fields' values too, so it is
+ * withheld while a wire of it cannot be read.
  */
 export function withheldFilterReason(
   field: FieldDefinition,
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): string | null {
-  if (isSensitiveFieldDefinition(field)) return 'is sensitive';
-  let unread = false;
-  for (const wire of runtime.wiredFields(field.name)) {
-    if (!wire.definition || !wire.field) unread = true;
-    else if (isSensitiveFieldDefinition(wire.field))
-      return 'is wired to a sensitive field';
-    else if (isWithheldIn(wire.definition, wire.field))
-      return 'is wired to a field masked by access policy';
-  }
-  if (field.remote !== undefined && isRemoteWithheld(field.remote, engine))
-    return 'lists the entities of sensitive fields';
-  return unread && (field.remote !== undefined || field.options !== undefined)
+  const seen = everWithheld(runtime, engine);
+  const now = withheldNow(field, runtime, engine);
+  if (now !== null) return now;
+  if (seen.has(field.name)) return 'was wired to a withheld field';
+  return (field.remote !== undefined || field.options !== undefined) &&
+    hasUnreadWire(field.name, runtime)
     ? 'is wired to a panel field that cannot be read'
     : null;
 }

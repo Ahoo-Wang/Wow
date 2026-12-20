@@ -403,9 +403,13 @@ export function buildRecordInspect(options: {
       : undefined;
 
   const searchField = searchFieldOf(def.fields);
-  const searchText = searchField
+  const searched = searchField
     ? rootSearch(snap.applied.filter, searchField.name) || null
     : null;
+  const searchText =
+    searched !== null && searchField && withholds(searchField)
+      ? REDACTED_VALUE
+      : searched;
 
   const output: RecordInspectOutput = {
     ...base,

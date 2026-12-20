@@ -48,6 +48,9 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { withheldChanges } from './heldConditions.js';
+import { shownParams, withheldPaths } from './shownConditions.js';
+import { filterRefusal, maskedSearchRefusal } from './shownMask.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 export { buildNextFilter } from './normalizeConfig.js';
@@ -341,6 +344,8 @@ export async function handleRecordQuery(
   const validFields = new Set(def.fields.map(field => field.name));
   const recordArg = isRecordObject(args.record) ? args.record : null;
 
+  const withholds = withheldPaths(def);
+
   let nextConfig: RecordViewConfig = { ...snap.draft };
   let configChanged = false;
   let needsApply = false;
@@ -355,11 +360,7 @@ export async function handleRecordQuery(
       def.fields,
       runtime.kinds,
     );
-    if (next.refused) {
-      return toolError('invalid_arguments', next.refused, {
-        hint: 'Use op "and", "or" or "nor" for a filter group.',
-      });
-    }
+    if (next.refused) return filterRefusal(next.refused);
     filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
@@ -389,6 +390,8 @@ export async function handleRecordQuery(
       );
     }
     const text = typeof args.search === 'string' ? args.search : '';
+    const masked = maskedSearchRefusal(text);
+    if (masked) return masked;
     nextConfig = {
       ...nextConfig,
       filter: withRootSearch(nextConfig.filter, searchField.name, text),
@@ -439,7 +442,7 @@ export async function handleRecordQuery(
           severity: found.severity,
           code: found.code,
           path: found.path.join('.'),
-          params: found.params,
+          params: shownParams(found, nextConfig, withholds),
           ...(hint ? { hint } : {}),
         };
       });
@@ -539,6 +542,6 @@ export async function handleRecordQuery(
     rowCount,
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
-    ...(filterWarnings.length > 0 ? { warnings: filterWarnings } : {}),
+    ...withheldChanges(snap.draft, finalState.draft, withholds, filterWarnings),
   });
 }

@@ -450,8 +450,15 @@ export class ViewEngine {
     return this.opening.create(definitionId, input);
   }
 
-  /** First save creates, later saves overwrite. Both need a clean draft. */
-  async save(runtime: ViewRuntime): Promise<ViewInstance> {
+  /**
+   * First save creates, later saves overwrite. Both need a clean draft.
+   * `first.title` is the name a view never saved is created under, where it
+   * is not the one on screen; a later save renames nothing.
+   */
+  async save(
+    runtime: ViewRuntime,
+    first: { readonly title?: string } = {},
+  ): Promise<ViewInstance> {
     const target = this.runtimes.require(runtime);
     const dispatch = this.ledger.begin();
     const state = await savableState(target);
@@ -459,7 +466,7 @@ export class ViewEngine {
     if (!state.saved) {
       const input = {
         definitionId: target.definition.id,
-        title: requireTitle(state.title),
+        title: requireTitle(first.title ?? state.title),
         scope: state.scope,
         config: storable(target, state.draft),
       };

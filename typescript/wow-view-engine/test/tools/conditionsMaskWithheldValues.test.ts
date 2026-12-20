@@ -17,165 +17,24 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import {
-  AggregationFunction,
-  AggregationGroupType,
-  type ToolJsonObject,
-} from '@ahoo-wang/wow-client/dsl';
-import {
-  MemoryViewStore,
-  ViewEngine,
-  type AnalysisViewConfig,
-  type DashboardField,
-  type DashboardViewConfig,
-  type DataViewDefinition,
-  type FieldDefinition,
-  type FilterTree,
+import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import type {
+  AnalysisViewConfig,
+  DashboardField,
+  DashboardViewConfig,
+  FilterTree,
 } from '../../src/index.js';
-import { memorySource } from '../../src/testing/index.js';
-import type { ViewRuntime } from '../../src/runtime/index.js';
-import {
-  createViewEngineTools,
-  createViewToolRegistry,
-} from '../../src/tools/index.js';
 import { REDACTED_VALUE } from '../../src/tools/redact.js';
+import { analysisConfig, recordConfig } from '../fixtures.js';
 import {
-  analysisConfig,
-  dashboardConfig,
-  ordersDefinition,
-  recordConfig,
-} from '../fixtures.js';
-
-/** The value no tool may show. */
-const PHONE = '13800001111';
-const PRICE = 918273;
-
-/** Orders with a contact, the price it was sold at and its lines. */
-function orders(
-  contact: Partial<FieldDefinition>,
-  more: Partial<DataViewDefinition> = {},
-): DataViewDefinition {
-  const base = ordersDefinition();
-  return {
-    ...base,
-    fields: [
-      ...base.fields,
-      { name: 'contact', label: 'Contact', kind: 'string', ...contact },
-      {
-        name: 'price',
-        label: 'Price',
-        kind: 'number',
-        sensitivity: { level: 'confidential', comparable: true },
-      },
-      {
-        name: 'lines',
-        label: 'Lines',
-        kind: 'elementMatch',
-        elements: [
-          { name: 'sku', label: 'SKU', kind: 'string' },
-          {
-            name: 'buyer',
-            label: 'Buyer',
-            kind: 'string',
-            sensitivity: { level: 'pii', comparable: true },
-          },
-        ],
-      },
-    ],
-    analysis: {
-      ...base.analysis!,
-      having: true,
-      fields: [
-        ...base.analysis!.fields,
-        {
-          field: 'price',
-          groups: [],
-          functions: [AggregationFunction.MAX],
-        },
-        {
-          field: 'contact',
-          groups: [AggregationGroupType.TERMS],
-          functions: [],
-          expressionInput: false,
-        },
-      ],
-    },
-    ...more,
-  } as DataViewDefinition;
-}
-
-const WITHHELD: readonly [string, DataViewDefinition][] = [
-  [
-    'declared sensitive',
-    orders({ sensitivity: { level: 'pii', comparable: true } }),
-  ],
-  [
-    'masked by the access policy',
-    orders({}, { access: { scoped: true, maskedColumns: ['contact'] } }),
-  ],
-];
-
-const is = (field: string, value: unknown): FilterTree =>
-  ({
-    op: 'and',
-    children: [{ field, operator: 'eq', value }],
-  }) as unknown as FilterTree;
-
-/** An engine over `definition`, and the tools over one surface of it. */
-function engineOf(
-  definition: DataViewDefinition,
-  board?: Partial<DashboardViewConfig>,
-) {
-  return new ViewEngine({
-    resources: [
-      {
-        definition,
-        source: memorySource([
-          { id: '1', contact: PHONE, price: PRICE, amount: 1 },
-        ]),
-      },
-      { definition: { id: 'board', kind: 'dashboard', title: 'Board' } },
-    ],
-    store: new MemoryViewStore({
-      instances: board
-        ? [
-            {
-              id: 'b1',
-              definitionId: 'board',
-              title: 'Main',
-              scope: 'personal',
-              revision: '1',
-              config: dashboardConfig(board),
-            },
-          ]
-        : [],
-    }),
-  });
-}
-
-function toolsOver(
-  engine: ViewEngine,
-  runtime: Awaited<ReturnType<ViewEngine['open']>> | ViewRuntime,
-) {
-  const registry = createViewToolRegistry();
-  registry.registerSurface({
-    kind: runtime.kind,
-    targetId: 'it',
-    surfaceRole: 'workbench',
-    engine,
-    runtime,
-  } as Parameters<typeof registry.registerSurface>[0]);
-  const tools = createViewEngineTools({
-    registry,
-    allowDashboardDraftEdit: true,
-  });
-  return async (name: string, args: ToolJsonObject = {}) =>
-    (await tools
-      .find(tool => tool.name === name)!
-      .execute(args, {
-        signal: new AbortController().signal,
-      })) as ToolJsonObject;
-}
+  engineOf,
+  is,
+  orders,
+  PHONE,
+  PRICE,
+  toolsOver,
+  WITHHELD,
+} from './withheldFixture.js';
 
 describe.each(WITHHELD)('a condition on a field %s', (_how, definition) => {
   const open = (
@@ -211,7 +70,7 @@ describe.each(WITHHELD)('a condition on a field %s', (_how, definition) => {
       is('contact', PHONE),
     );
     const seen = await call('view_inspect', {
-      include: ['fields', 'rows', 'schema'],
+      include: ['data', 'schema'],
     });
     expect(JSON.stringify(seen)).not.toContain(PHONE);
     const query = seen.query as {
@@ -268,9 +127,18 @@ describe.each(WITHHELD)('a condition on a field %s', (_how, definition) => {
       children: [{ field: 'contact', operator: 'eq', withheld: true }],
     });
     expect(metrics[1]!.filter).toEqual(is('warehouse', 'CN'));
-    // Sent back as it was shown, it is refused, never run over a mask.
-    const back = await call('view_query', { analysis: { metrics } });
-    expect(back.ok).toBe(false);
+    // Sent back as it was shown, each keeps the value it holds.
+    const back = await call('view_query', {
+      analysis: { metrics: [...metrics, { type: 'count', alias: 'all' }] },
+    });
+    expect(back).toMatchObject({ ok: true });
+    expect(back.warnings).toBeUndefined();
+    const { draft } = runtime.getSnapshot();
+    expect((draft as AnalysisViewConfig).metrics).toEqual([
+      { type: 'count', alias: 'theirs', filter: is('contact', PHONE) },
+      { type: 'count', alias: 'cn', filter: is('warehouse', 'CN') },
+      { type: 'count', alias: 'all' },
+    ]);
   });
 
   it('is masked in a board’s filter, its answers and its fixed scope', async () => {

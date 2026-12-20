@@ -26,17 +26,23 @@ import type { ToolJsonObject, ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
 import {
   describeFilter,
   isFilterGroup,
+  isFilterLeaf,
   isFilterNode,
   type FieldKind,
   type FieldKindDescription,
   type FieldKindRegistry,
 } from '../filter/index.js';
 import { OPERATOR_TEXT } from '../filter/operatorWords.js';
-import type {
-  DataViewConfig,
-  DataViewDefinition,
-  FieldDefinition,
-  FilterTree,
+import {
+  AggregationMetricTypes,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type DataViewConfig,
+  type DataViewDefinition,
+  type FieldDefinition,
+  type FilterLeaf,
+  type FilterTree,
+  type Issue,
 } from '../model/index.js';
 import type {
   CrossFilterOutcome,
@@ -44,44 +50,81 @@ import type {
   ViewEngine,
   ViewRuntime,
 } from '../runtime/index.js';
-import { isWithheldIn, withheldFilterReason } from './lookupModes.js';
+import {
+  collectDerivedMetricRefs,
+  metricSourceFields,
+} from './exploreExport.js';
+import {
+  hasUnreadWire,
+  isWithheldIn,
+  withheldFilterReason,
+} from './lookupModes.js';
 import {
   isSensitiveFieldDefinition,
   maskedOrNull,
   REDACTED_VALUE,
 } from './redact.js';
+import { collectDefinitionFields } from './resolveLabels.js';
 import { isRecordObject, toToolJson } from './text.js';
 
 /** Whether the values of a field are withheld from the assistant. */
 export type Withholds = (field: FieldDefinition) => boolean;
+
+/** The same by a field's path; one the definition has not is withheld. */
+export type WithholdsPath = (path: string) => boolean;
 
 /** What a view withholds: a sensitive field, and one its access masks. */
 export function withheldInView(definition: DataViewDefinition): Withholds {
   return field => isWithheldIn(definition, field);
 }
 
-/** What a board withholds: a filter, by the panels' fields it is wired to. */
+/** `withheldInView`, asked by the path a condition or a metric names. */
+export function withheldPaths(definition: DataViewDefinition): WithholdsPath {
+  const fields = new Map<string, FieldDefinition>();
+  collectDefinitionFields(definition.fields, '', fields);
+  return path => {
+    const field = fields.get(path);
+    return field === undefined || isWithheldIn(definition, field);
+  };
+}
+
+/**
+ * What a board withholds: a filter, by the panels' fields it is or was wired
+ * to. While one of them cannot be read it may be withheld, so it is.
+ */
 export function withheldOnBoard(
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): Withholds {
-  return field => withheldFilterReason(field, runtime, engine) !== null;
+  return field =>
+    withheldFilterReason(field, runtime, engine) !== null ||
+    hasUnreadWire(field.name, runtime);
+}
+
+/** Whether a condition holds nothing to mask. */
+function holdsNothing(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    (Array.isArray(value) && value.length === 0)
+  );
 }
 
 /** A condition's reading without its value: the field and what is asked. */
 function withoutValue(
   said: FieldKindDescription,
   field: FieldDefinition,
-  operator: keyof typeof OPERATOR_TEXT,
+  leaf: FilterLeaf,
 ): FieldKindDescription {
-  // 「为空」 and a value the kind cannot read hold nothing to mask.
-  const valueless =
-    said.items === undefined &&
-    (said.value.kind === 'none' || said.value.kind === 'blank');
-  return valueless
-    ? said
+  if (holdsNothing(leaf.value)) return said;
+  const asked = `${field.label} ${OPERATOR_TEXT[said.operator ?? leaf.operator]}`;
+  // 「为空」 over a value left behind asks nothing with it: the words of the
+  // kind are not repeated, for they may say it.
+  return said.items === undefined && said.value.kind === 'none'
+    ? { text: asked, value: { kind: 'none' } }
     : {
-        text: `${field.label} ${OPERATOR_TEXT[said.operator ?? operator]} ${REDACTED_VALUE}`,
+        text: `${asked} ${REDACTED_VALUE}`,
         value: { kind: 'text', value: REDACTED_VALUE },
       };
 }
@@ -89,24 +132,33 @@ function withoutValue(
 /**
  * `kinds`, each reading a condition on a withheld field without its value.
  * The registry a kind is handed is this one too, so a condition inside a
- * predicate is read by the same rule.
+ * predicate is read by the same rule. A kind is a host's own object, frozen
+ * or of a class with private members: it is asked, never copied.
  */
 function maskingKinds(
   kinds: FieldKindRegistry,
   withholds: Withholds,
 ): FieldKindRegistry {
   return new Map(
-    [...kinds].map(([id, kind]): [typeof id, FieldKind] => [
-      id,
-      Object.assign(Object.create(kind) as FieldKind, {
-        describe: (context: Parameters<FieldKind['describe']>[0]) => {
-          const said = kind.describe(context);
-          return withholds(context.field)
-            ? withoutValue(said, context.field, context.leaf.operator)
-            : said;
+    [...kinds].map(([id, kind]): [typeof id, FieldKind] => {
+      const describe: FieldKind['describe'] = context => {
+        const said = kind.describe(context);
+        return withholds(context.field)
+          ? withoutValue(said, context.field, context.leaf)
+          : said;
+      };
+      const masking = new Proxy({} as FieldKind, {
+        has: (_target, key) => key in kind,
+        get: (_target, key) => {
+          if (key === 'describe') return describe;
+          const member: unknown = Reflect.get(kind, key, kind);
+          return typeof member === 'function'
+            ? (member.bind(kind) as unknown)
+            : member;
         },
-      }),
-    ]),
+      });
+      return [id, masking];
+    }),
   );
 }
 
@@ -125,47 +177,28 @@ export function conditionLines(
 }
 
 /**
- * `tree` as a tool hands it over whole (a metric's own filter). A withheld
- * condition has no `value`, and says so: sent back as it is, it is refused as
- * unfinished rather than run over the mask.
+ * `tree` as a tool hands it over whole (a metric's own filter): a withheld
+ * condition has no `value`, and says so.
  */
-function shownTree(
-  tree: FilterTree,
-  fields: ReadonlyMap<string, FieldDefinition>,
-  withholds: Withholds,
-): ToolJsonValue {
+function shownTree(tree: unknown, withholds: WithholdsPath): ToolJsonValue {
+  // What is no tree of conditions asks nothing: an empty object is said.
+  if (!isFilterGroup(tree))
+    return isRecordObject(tree) && Object.keys(tree).length === 0 ? {} : null;
   return {
     op: tree.op,
     children: tree.children.map((node): ToolJsonValue => {
       if (!isFilterNode(node)) return null;
-      if (isFilterGroup(node)) return shownTree(node, fields, withholds);
+      if (isFilterGroup(node)) return shownTree(node, withholds);
       const { value, ...rest } = node;
-      const field = fields.get(node.field);
-      const withheld = field
-        ? withholds(field)
-        : isSensitiveFieldDefinition(undefined, node.field);
       if (value === undefined || value === null) return toToolJson(node);
-      if (withheld)
-        return { ...(toToolJson(rest) as ToolJsonObject), withheld: true };
+      const said = toToolJson(rest) as ToolJsonObject;
+      if (withholds(node.field)) return { ...said, withheld: true };
+      // A predicate over an array's elements holds conditions of its own.
       return {
-        ...(toToolJson(rest) as ToolJsonObject),
-        // A predicate over an array's elements holds conditions of its own.
-        value:
-          isRecordObject(value) && Array.isArray(value.children)
-            ? shownTree(
-                value as unknown as FilterTree,
-                new Map([
-                  ...fields,
-                  ...(field?.elements ?? []).map(
-                    (element): [string, FieldDefinition] => {
-                      const name = `${node.field}.${element.name}`;
-                      return [name, { ...element, name }];
-                    },
-                  ),
-                ]),
-                withholds,
-              )
-            : toToolJson(value),
+        ...said,
+        value: isFilterGroup(value)
+          ? shownTree(value, withholds)
+          : toToolJson(value),
       };
     }),
   };
@@ -174,16 +207,43 @@ function shownTree(
 /** An analysis's metrics as a tool hands them over, their filters masked. */
 export function shownMetrics(
   metrics: readonly object[],
-  fields: ReadonlyMap<string, FieldDefinition>,
-  withholds: Withholds,
-): ToolJsonValue {
-  return metrics.map((metric): ToolJsonValue => {
+  withholds: WithholdsPath,
+): ToolJsonObject[] {
+  return metrics.map(metric => {
     const said = toToolJson(metric) as ToolJsonObject;
-    const { filter } = metric as { readonly filter?: FilterTree };
-    return filter
-      ? { ...said, filter: shownTree(filter, fields, withholds) }
-      : said;
+    const { filter } = metric as { readonly filter?: unknown };
+    return filter === undefined
+      ? said
+      : { ...said, filter: shownTree(filter, withholds) };
   });
+}
+
+/**
+ * Whether the values under an alias of `config` are a withheld field's: a
+ * group's or a metric's own field, and those a derived metric is worked out
+ * from. An alias the config has not is withheld.
+ */
+function withheldAliases(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  withholds: WithholdsPath,
+): (alias: string) => boolean {
+  const metrics = new Map(
+    config.metrics.map((metric): [string, AnalysisMetric] => [
+      metric.alias,
+      metric,
+    ]),
+  );
+  const judge = (alias: string, above: ReadonlySet<string>): boolean => {
+    const metric = metrics.get(alias);
+    if (!metric || above.has(alias)) return true;
+    if (isSensitiveFieldDefinition(undefined, alias)) return true;
+    if (metric.type !== AggregationMetricTypes.DERIVED)
+      return metricSourceFields(metric).some(withholds);
+    const refs: string[] = [];
+    collectDerivedMetricRefs(metric.expression, refs);
+    return refs.some(ref => judge(ref, new Set([...above, alias])));
+  };
+  return alias => judge(alias, new Set());
 }
 
 /** The operands of a 「只保留」 condition, whichever its type. */
@@ -194,29 +254,25 @@ const OPERANDS: ReadonlySet<string> = new Set([
   'upper',
 ]);
 
-/**
- * A 「只保留」 as a tool hands it over: no operand of a withheld metric's.
- * `aliases` is each alias by the field its values are masked as.
- */
+/** A 「只保留」 as a tool hands it over: no operand of a withheld metric's. */
 export function shownHaving(
-  having: unknown,
-  aliases: ReadonlyMap<string, FieldDefinition>,
-  withholds: Withholds,
+  config: Pick<AnalysisViewConfig, 'metrics' | 'having'>,
+  withholds: WithholdsPath,
 ): ToolJsonValue {
-  if (Array.isArray(having))
-    return having.map(each => shownHaving(each, aliases, withholds));
-  if (!isRecordObject(having)) return toToolJson(having);
-  const alias = typeof having.metric === 'string' ? having.metric : undefined;
-  const field = alias === undefined ? undefined : aliases.get(alias);
-  const withheld =
-    alias !== undefined &&
-    (isSensitiveFieldDefinition(field, alias) ||
-      (field !== undefined && withholds(field)));
-  const shown: Record<string, ToolJsonValue> = {};
-  for (const [key, value] of Object.entries(having))
-    if (!withheld || !OPERANDS.has(key))
-      shown[key] = shownHaving(value, aliases, withholds);
-  return withheld ? { ...shown, withheld: true } : shown;
+  const isWithheld = withheldAliases(config, withholds);
+  const said = (having: unknown): ToolJsonValue => {
+    if (Array.isArray(having)) return having.map(said);
+    if (!isRecordObject(having)) return toToolJson(having);
+    const hides =
+      typeof having.metric === 'string' && isWithheld(having.metric);
+    const shown: Record<string, ToolJsonValue> = {};
+    for (const [key, value] of Object.entries(having)) {
+      if (hides && OPERANDS.has(key)) shown.withheld = true;
+      else shown[key] = said(value);
+    }
+    return shown;
+  };
+  return said(config.having ?? null);
 }
 
 /** The values of a board's filters by name, the withheld ones masked. */
@@ -232,7 +288,7 @@ export function shownFilterValues(
         const field = fields.get(name);
         return [
           name,
-          field && withholds(field) ? maskedOrNull(value) : toToolJson(value),
+          !field || withholds(field) ? maskedOrNull(value) : toToolJson(value),
         ];
       },
     ),
@@ -240,21 +296,70 @@ export function shownFilterValues(
 }
 
 /**
+ * An issue's parameters as a tool shows them: where it was found on a
+ * condition whose value is withheld, the field alone, for the others quote
+ * the value. The view's own filter is judged at paths of its own, and a
+ * predicate's conditions at paths that leave its `value` out.
+ */
+export function shownParams(
+  found: Issue,
+  config: DataViewConfig,
+  withholds: WithholdsPath,
+): Issue['params'] {
+  if (!found.params) return undefined;
+  let at: unknown = found.path[0] === 'children' ? config.filter : config;
+  let field: string | undefined;
+  for (const step of found.path) {
+    const holder = isFilterLeaf(at) && step === 'children' ? at.value : at;
+    if (holder === null || typeof holder !== 'object') break;
+    at = (holder as unknown as Record<string | number, unknown>)[step];
+    if (isFilterLeaf(at)) field = at.field;
+  }
+  if (field === undefined || !withholds(field)) return found.params;
+  return 'field' in found.params ? { field: found.params.field } : {};
+}
+
+/** The conditions of a config that hold a withheld value, wherever they are. */
+export function withheldLeaves(
+  config: DataViewConfig,
+  withholds: WithholdsPath,
+): readonly FilterLeaf[] {
+  const found: FilterLeaf[] = [];
+  const walk = (tree: unknown): void => {
+    if (!isFilterGroup(tree)) return;
+    for (const node of tree.children) {
+      if (!isFilterNode(node)) continue;
+      if (isFilterGroup(node)) walk(node);
+      else if (holdsNothing(node.value)) continue;
+      else if (withholds(node.field)) found.push(node);
+      else walk(node.value);
+    }
+  };
+  walk(config.filter);
+  if (config.kind === 'analysis') {
+    for (const entry of [...(config.elements ?? []), ...config.metrics])
+      if (isRecordObject(entry)) walk(entry.filter);
+  }
+  return found;
+}
+
+/**
  * What a view is called to the assistant. One never saved and opened from a
- * group is named by the group (「订单 · 华南」): where what narrows it holds a
- * withheld value, it goes by its definition's name.
+ * group is named by the group (「订单 · 华南」): where what it was opened with
+ * narrows it by a withheld value, it goes by its definition's name, whatever
+ * has been taken off since.
  */
 export function shownTitle(runtime: ViewRuntime<DataViewConfig>): string {
-  const { definition, scopeFilter, kinds } = runtime;
+  const { definition, scopeFilter } = runtime;
   const { saved, title, applied } = runtime.getSnapshot();
   if (saved) return title;
-  const withholds = withheldInView(definition);
-  const names = [applied.filter, scopeFilter].some(tree =>
-    conditionLines(definition.fields, tree, kinds, withholds).some(line =>
-      line.includes(REDACTED_VALUE),
-    ),
-  );
-  return names ? definition.title : title;
+  const withholds = withheldPaths(definition);
+  const opened = runtime.opened ?? applied;
+  const named = [
+    opened,
+    { ...opened, filter: scopeFilter ?? opened.filter },
+  ].some(config => withheldLeaves(config, withholds).length > 0);
+  return named ? definition.title : title;
 }
 
 /**
@@ -271,11 +376,4 @@ export function shownOutcome(
   delete filter.options;
   delete filter.default;
   return toToolJson({ ...outcome, filter });
-}
-
-/** Whether a value given is the mask a withheld value is shown as. */
-export function isShownMask(value: unknown): boolean {
-  return Array.isArray(value)
-    ? value.some(isShownMask)
-    : value === REDACTED_VALUE;
 }

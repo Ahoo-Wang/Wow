@@ -17,6 +17,7 @@ import type { ViewEngine } from '../runtime/index.js';
 import { sameCaller } from '../runtime/ledgerFeed.js';
 import type { WriteHandle } from '../runtime/write.js';
 import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
+import { shownTitle } from './shownConditions.js';
 import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
 
 /** Supported `view_manage` action names. */
@@ -151,6 +152,20 @@ function resolveDashboardId(args: ToolJsonObject): string | undefined {
   return undefined;
 }
 
+/**
+ * The name a view never saved is saved under, where it is not the one on
+ * screen: one named by a group whose value is withheld goes by its
+ * definition's name, or every list of views would show the value.
+ */
+export function firstSaveTitle(
+  entry: SurfaceRegistrationEntry,
+): string | undefined {
+  if (entry.binding.kind === 'dashboard') return undefined;
+  const { runtime } = entry.binding;
+  const title = shownTitle(runtime);
+  return title === runtime.getSnapshot().title ? undefined : title;
+}
+
 async function executeSaveAndCopyActions(
   action: string,
   args: ToolJsonObject,
@@ -164,7 +179,11 @@ async function executeSaveAndCopyActions(
         hint: 'Mount/focus a view surface or pass a valid targetId from view_inspect.',
       });
     }
-    const saved = await engine.save(entry.binding.runtime);
+    const title = firstSaveTitle(entry);
+    const { runtime } = entry.binding;
+    const saved = await (title === undefined
+      ? engine.save(runtime)
+      : engine.save(runtime, { title }));
     return toToolJsonObject({
       ok: true,
       action,

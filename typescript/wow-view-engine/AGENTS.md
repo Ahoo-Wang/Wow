@@ -459,6 +459,7 @@ src/
     exportView.ts             — `view_export`, registered with `onExportCsv`: asks the user with the view, filters, rows, columns and file name, then hands over exactly that file
     filterInputShape.ts       — A model-written filter's shape at any depth: a group given two ways, naming a field, or with op and logic differing is refused (`filterShapeRefusal`); group operators lowered (`lowerGroupOps`)
     filterShape.ts            — A model-written filter's conditions read whole or refused (`readFilterNodes`, `groupOperatorOf`), and a condition with no value refused (`blankConditionRefusal`)
+    heldConditions.ts         — What a `view_query` patch does to conditions whose values are not shown: one sent back as shown keeps its value, one set is said to be set, one dropped is named
     index.ts                  — Entry — `createViewToolRegistry`, `createViewEngineTools` (with capability profiles), and public tool contracts
     insights.ts               — Structured token-efficient chart insight extractor covering every chart family without duplicating raw rows
     inspectAnalysis.ts        — Analysis surface inspector returning capabilities, field options, chart fits, structured insights, and redacted rows
@@ -469,7 +470,7 @@ src/
     inspectTypes.ts           — Polymorphic `view_inspect` output contracts for record, analysis, and dashboard surfaces
     inspectView.ts            — Polymorphic `view_inspect` tool covering record, analysis, and dashboard surfaces with action disabled reasons
     lookupDashboard.ts        — Dashboard global filter option and value-candidate lookup helper delegated by `field_lookup_values`
-    lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters
+    lookupModes.ts            — Single source of truth for resolving supported `field_lookup_values` modes (`lookupModes`) and accurate `unsupported` error hints across surfaces, definitions, and dashboard filters; what is withheld (`isWithheldIn`, `withheldFilterReason`: a board's filter by what it is or was wired to)
     lookupOptions.ts          — Shared remote OptionSource pagination, data-field lookup, and registered `DataViewDefinition` lookup helpers delegated by `field_lookup_values`
     lookupValues.ts           — `field_lookup_values` tool unifying remote option sources, value candidates, dashboard options, definition lookup, and form option search
     manageView.ts             — Fail-closed `view_manage` tool: policy checks, a confirmation that names the saved view acted on as it is stored, and an execute held to the effect it showed
@@ -492,6 +493,8 @@ src/
     registry.ts               — `createViewToolRegistry` managing role-prioritized surface resolution, focus timestamps, and LIFO form stacks
     resolveLabels.ts          — Reusable analysis group-key label resolver (static options and remote `OptionSource`) with sensitivity guards and output-budget shrink steps
     runAction.ts              — Fail-closed `view_run_action` tool enforcing action whitelists, bulk caps, kanban lane moves, and anti-TOCTOU checks
+    shownConditions.ts        — The conditions a tool shows, their values masked where the field's are: filter states and summaries, metric filters, 「只保留」, issue parameters, and the name of a view opened from a group
+    shownMask.ts              — The refusal of the mask given back as a value, in a filter, a search, a default or a row's group
     snapshots.ts              — Bounded LRU/TTL confirmation snapshot store with `AbortSignal` cleanup and deterministic payload fingerprinting
     strictDateBound.ts        — `strictDateBound`: a strict date bound (gt, lt) as the inclusive bound of the same meaning, or refused
     submitForm.ts             — Fail-closed `form_submit` tool enforcing policy whitelists, validation gates, and an execute held to the very submission its confirmation showed

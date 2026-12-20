@@ -98,7 +98,8 @@ function formatCellValue(
   return JSON.stringify(value);
 }
 
-function collectDerivedMetricRefs(
+/** The metrics a derived metric's expression names. */
+export function collectDerivedMetricRefs(
   expression: AnalysisDerivedExpression,
   out: string[],
 ): void {
@@ -112,7 +113,8 @@ function collectDerivedMetricRefs(
   }
 }
 
-function metricSourceFields(metric: AnalysisMetric): readonly string[] {
+/** The fields a metric reads its value from; none for a derived one. */
+export function metricSourceFields(metric: AnalysisMetric): readonly string[] {
   const fields: string[] = [];
   if ('field' in metric) fields.push(metric.field);
   if ('orderBy' in metric && typeof metric.orderBy === 'string')

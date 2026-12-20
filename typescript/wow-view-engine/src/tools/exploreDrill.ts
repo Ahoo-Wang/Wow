@@ -47,6 +47,8 @@ import {
 } from './carriedScope.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from './budget.js';
+import { shownTitle } from './shownConditions.js';
+import { maskedGroupRefusal } from './shownMask.js';
 import {
   formatBoundedList,
   isRecordObject,
@@ -322,7 +324,7 @@ async function handleSplitByAction(params: {
       },
     );
   }
-  const title = `${resolveText(snap.title, resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  const title = `${resolveText(shownTitle(analysisRuntime), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
   await entry.binding.explore.follow(patched, title, conditions);
   return toToolJsonObject({
     ok: true,
@@ -367,6 +369,12 @@ export async function handleAnalysisDrillAction(
     },
   };
 
+  const throughRow = isRecordObject(args.throughRow)
+    ? (args.throughRow as RecordData)
+    : null;
+  const masked = maskedGroupRefusal(groupAliases, row, throughRow);
+  if (masked) return masked;
+
   if (action === 'cross_dataset_drill') {
     return handleCrossDatasetDrill(
       entry,
@@ -380,9 +388,6 @@ export async function handleAnalysisDrillAction(
     );
   }
 
-  const throughRow = isRecordObject(args.throughRow)
-    ? (args.throughRow as RecordData)
-    : null;
   const drilled = throughRow
     ? drillSpan(
         config,
@@ -468,7 +473,7 @@ export async function handleAnalysisDrillAction(
         },
       );
     }
-    const title = `${resolveText(snap.title, resolver)} (Focused)`;
+    const title = `${resolveText(shownTitle(analysisRuntime), resolver)} (Focused)`;
     await entry.binding.explore.follow(patched, title, conditions);
     return toToolJsonObject({
       ok: true,

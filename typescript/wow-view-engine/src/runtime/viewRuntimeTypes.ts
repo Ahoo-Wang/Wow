@@ -67,6 +67,12 @@ export interface ViewRuntime<C extends ViewConfig = ViewConfig> {
    * on every render rather than once per runtime.
    */
   readonly fields: readonly FieldDefinition[];
+  /**
+   * The config it was opened on, whatever has been edited or applied since: a
+   * view opened from a group is named by it, and stays so when the group's
+   * conditions are taken off. Left out by a runtime that does not keep it.
+   */
+  readonly opened?: C;
   /** The registry admission used, which an editor must edit against. */
   readonly kinds: FieldKindRegistry;
   /**

@@ -101,6 +101,8 @@ export class DataViewRuntime<
   readonly id: string;
   readonly kind: C['kind'];
   readonly kinds: FieldKindRegistry;
+  /** See `ViewRuntime.opened`. */
+  readonly opened: C;
   readonly environment: RuntimeEnvironment;
 
   protected readonly store: RuntimeStore<ViewRuntimeState<C>>;
@@ -139,6 +141,7 @@ export class DataViewRuntime<
     this.id = options.id;
     this.kind = options.config.kind;
     this.kinds = options.kinds;
+    this.opened = options.config;
     this.labels = options.labels;
     this.runner = options.runner;
     this.environment = options.environment;

@@ -36,11 +36,15 @@ import {
   toToolJsonObject,
 } from './text.js';
 import {
-  isShownMask,
   shownFilterValues,
   shownOutcome,
   withheldOnBoard,
 } from './shownConditions.js';
+import {
+  holdsShownMask,
+  maskedDefaultRefusal,
+  maskedGroupRefusal,
+} from './shownMask.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -117,6 +121,45 @@ function panelIdError(
   });
 }
 
+/** Whether the filter `name` is one whose value is not shown. */
+function hidesFilter(
+  name: string,
+  runtime: DashboardSurfaceBinding['runtime'],
+  engine: DashboardSurfaceBinding['engine'],
+): boolean {
+  const field = runtime.fields.find(entry => entry.name === name);
+  return field !== undefined && withheldOnBoard(runtime, engine)(field);
+}
+
+/**
+ * The refusal of a press on a group that is masked: the one of the panel's
+ * groups whose field the filter `name` is wired to there.
+ */
+function maskedPressRefusal(
+  runtime: DashboardSurfaceBinding['runtime'],
+  panelId: string,
+  name: string | undefined,
+  ...rows: readonly RecordData[]
+): ReturnType<typeof toToolJsonObject> | undefined {
+  const state = runtime
+    .getSnapshot()
+    .panels.find(entry => entry.id === panelId);
+  const ran = state?.runtime?.getSnapshot().result?.config;
+  if (state?.panel.kind !== 'view' || ran?.kind !== 'analysis')
+    return undefined;
+  const wired = new Set(
+    state.panel.bindings
+      .filter(binding => binding.dashboardField === name)
+      .map(binding => binding.panelField),
+  );
+  return maskedGroupRefusal(
+    ran.groups
+      .filter(group => group.field !== undefined && wired.has(group.field))
+      .map(group => group.alias),
+    ...rows,
+  );
+}
+
 function handleSetFilter(
   { runtime, engine }: DashboardSurfaceBinding,
   args: Readonly<Record<string, unknown>>,
@@ -142,7 +185,7 @@ function handleSetFilter(
     args.filterValue === undefined ? null : args.filterValue
   ) as FilterValue | null;
   // The mask read back off a withheld filter would be looked for as a value.
-  if (isShownMask(value))
+  if (holdsShownMask(value))
     return toolError(
       'invalid_arguments',
       `Dashboard filter "${name}" was given the mask its value is shown as, not a value.`,
@@ -186,6 +229,11 @@ function handleSetFilter(
     action: 'set_filter',
     filterName: name,
     value: shownFilterValues(runtime, engine)[name] ?? null,
+    ...(value !== null && hidesFilter(name, runtime, engine)
+      ? {
+          note: `Dashboard filter "${name}" is set as given; its value is not shown back.`,
+        }
+      : {}),
   });
 }
 
@@ -293,6 +341,16 @@ async function handleReadAction(
         },
       );
     }
+    const click = runtime
+      .getSnapshot()
+      .panels.find(entry => entry.id === panelId)?.click;
+    const masked = maskedPressRefusal(
+      runtime,
+      panelId,
+      click?.kind === 'filter' ? click.filter : undefined,
+      row,
+    );
+    if (masked) return masked;
     return toToolJsonObject({
       ok: true,
       action,
@@ -320,6 +378,14 @@ async function handleReadAction(
         },
       );
     }
+    const masked = maskedPressRefusal(
+      runtime,
+      panelId,
+      filterName,
+      row,
+      throughRow,
+    );
+    if (masked) return masked;
     return toToolJsonObject({
       ok: true,
       action,
@@ -431,6 +497,8 @@ export function createDashboardControlTool(
       ]);
       if (!resolved.ok) return resolved.error;
       const binding = resolved.entry.binding as DashboardSurfaceBinding;
+      // What is withheld is known before an edit takes a wire away.
+      withheldOnBoard(binding.runtime, binding.engine);
 
       if (EDIT_ACTIONS.has(action)) {
         if (!deps.allowDraftEdit || binding.editable === false) {
@@ -440,6 +508,8 @@ export function createDashboardControlTool(
         if (action === 'revert' && isSurfaceDirty(resolved.entry)) {
           return discardRefusal('Reverting the dashboard', binding.targetId);
         }
+        const masked = maskedDefaultRefusal(args);
+        if (masked) return masked;
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,
           deps.registry.getHostContext().textWords,

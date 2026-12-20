@@ -145,7 +145,7 @@ function formatReplacedFieldsWarning(
 export interface NextFilterResult {
   readonly filter: FilterTree;
   readonly warnings: readonly string[];
-  readonly refused?: string; // a group operator not and, or, nor
+  readonly refused?: string; // why the filter cannot be read
 }
 
 /**
