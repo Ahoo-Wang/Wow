@@ -226,6 +226,12 @@ class QueryModelSchema(
     private val bindingIndex = QueryBindingIndex(this.bindings)
     private val dynamicFields = ConcurrentHashMap<QueryField<*>, QueryFieldSchema>()
     private val descriptors = ConcurrentHashMap<DescriptorKey, QueryModelDescriptor>()
+
+    /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
+    internal val eventBodies: EventBodyDeclarations? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        (profile as? EventsQueryModelProfile)?.let { EventBodyDeclarations.of(root, it) }
+    }
+
     private val staticFields: Map<QueryField<*>, QueryFieldSchema?> = definition.staticMatches.mapValues { (field, matches) ->
         resolveField(field, matches)
     }
@@ -237,10 +243,10 @@ class QueryModelSchema(
      */
     internal val searchFields: Map<String?, List<QueryFieldSchema>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         this.bindings.filterValues {
-            QueryCapability.FULL_TEXT_TERMS in it.bindings || QueryCapability.FULL_TEXT_PHRASE in it.bindings
+            FULL_TEXT.any(it.bindings::containsKey)
         }.keys.filter { it.keyCount == 0 && it.segments.isNotEmpty() }.map { it.logicalPath() }.distinct().sorted()
             .mapNotNull { path -> field(QueryField(path)) }
-            .filter { it.comparable && it.elementAncestors != null }
+            .filter { it.comparable && it.elementAncestors != null && FULL_TEXT.any(it.bindings::containsKey) }
             .groupBy { it.elementAncestors?.lastOrNull()?.path }
     }
 
@@ -299,11 +305,6 @@ class QueryModelSchema(
         revealsDisplay = revealsDisplay,
         told = told,
     )
-
-    /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
-    internal val eventBodies: EventBodyDeclarations? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        (profile as? EventsQueryModelProfile)?.let { EventBodyDeclarations.of(root, it) }
-    }
 
     /**
      * How the responses of a query that reveals `DISPLAY` values are masked ([QueryCaller.revealsDisplay][me.ahoo.wow.
@@ -384,7 +385,9 @@ class QueryModelSchema(
     )
 
     private fun resolveField(field: QueryField<*>, matches: List<QueryValueMatch>): QueryFieldSchema? {
-        if (matches.size == 1) return resolveSingleField(field, matches.single())
+        // The stored bodies of an event past revision 1 that declares the path are not those a reader sees.
+        val stored = eventBodies?.upgraded(field) != true
+        if (matches.size == 1) return resolveSingleField(field, matches.single(), stored)
         val value = mergeQueryValues(matches) ?: return null
         val locations = matches.map { match ->
             if (!match.complete) return@map null
@@ -402,7 +405,7 @@ class QueryModelSchema(
                 }
             }.orEmpty()
         }
-        val common = fields.firstOrNull().orEmpty().mapNotNull { (capability, first) ->
+        val common = fields.firstOrNull().orEmpty().takeIf { stored }.orEmpty().mapNotNull { (capability, first) ->
             val alternatives = fields.map { it[capability] ?: return@mapNotNull null }
             if (alternatives.any { it.physicalField != first.physicalField || it.physicalScope != first.physicalScope }) {
                 return@mapNotNull null
@@ -429,13 +432,13 @@ class QueryModelSchema(
         )
     }
 
-    private fun resolveSingleField(field: QueryField<*>, match: QueryValueMatch): QueryFieldSchema? {
+    private fun resolveSingleField(field: QueryField<*>, match: QueryValueMatch, stored: Boolean): QueryFieldSchema? {
         if (!match.complete) return null
         val location = bindingIndex.locate(match.path)
         val native = location?.first
         val keys = location?.second.orEmpty()
         val shared = HashMap<QueryFieldBindingTemplate, QueryFieldBinding>()
-        val bindings = native?.bindings?.mapValues { (_, template) ->
+        val bindings = native?.bindings?.takeIf { stored }?.mapValues { (_, template) ->
             shared.getOrPut(template) {
                 QueryFieldBinding(
                     template.physicalPath.field(keys),
@@ -533,6 +536,9 @@ class QueryFieldSchema internal constructor(
         storage = schema.storage,
     )
 }
+
+/** The capabilities a `SEARCH` of a field asks one of. */
+private val FULL_TEXT = listOf(QueryCapability.FULL_TEXT_TERMS, QueryCapability.FULL_TEXT_PHRASE)
 
 /** Whether this value, or one it holds or one of its alternatives, removes a name its schema marks write-only. */
 private fun QueryValueSchema.removesAny(): Boolean = removedNames.isNotEmpty() ||

@@ -30,9 +30,10 @@ import me.ahoo.wow.query.resolve.QueryResolver.Companion.normalizer
 import me.ahoo.wow.query.resolve.QueryResolver.Scope
 import me.ahoo.wow.query.schema.EventBodyDeclarations
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.requireValid
-import me.ahoo.wow.query.schema.toPathTemplate
 import me.ahoo.wow.query.spec.matchesAbsentField
 import me.ahoo.wow.spi.json.query.EventFields
 
@@ -116,7 +117,7 @@ internal class DeclaredBodies(
         val resolved = resolver.fields.getValue(field)
         val path = resolved.logicalField.path.removePrefix("${bodies.events.path}.").split('.')
         if (path.first() != EventFields.BODY || path.size == 1) return null
-        val declaring = bodies.declaring(QueryField(path.drop(1).joinToString(".")).toPathTemplate())
+        val declaring = bodies.declaring(QueryPathTemplate(path.drop(1).map(QueryPathSegment::Property)))
         requireValid(declaring.isNotEmpty()) {
             QueryViolation.UnsupportedCapability(resolved.logicalField, setOfNotNull(resolved.capability))
         }

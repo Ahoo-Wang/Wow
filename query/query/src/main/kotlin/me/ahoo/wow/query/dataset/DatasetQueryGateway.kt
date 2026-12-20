@@ -51,6 +51,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.DatasetPolicyEnforcement
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
+import me.ahoo.wow.query.policy.DeniedColumns
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
@@ -73,6 +74,12 @@ import java.util.concurrent.ConcurrentHashMap
 @InternalWowApi
 interface DatasetQueryGateway : QueryGateway {
     val dataset: QueryDataset
+
+    /**
+     * The columns the dataset's policy denies [caller], for an answer about the dataset that names columns to leave
+     * out; `null` for a caller [allowsDescribe] refuses. The policy is asked once for both.
+     */
+    suspend fun deniedColumns(caller: QueryCaller): DeniedColumns?
 }
 
 /** A [DatasetQueryGateway] over [backend], admitting against the schema [schemaProvider] compiles. */
@@ -224,10 +231,18 @@ class DefaultDatasetQueryGateway private constructor(
             DatasetPolicyEnforcement.applyDescriptor(base, operation.decision, dataset)
         }
 
-    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = try {
-        under(null) { delegate.allowsDescribe(caller) }
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = deniedColumns(caller) != null
+
+    override suspend fun deniedColumns(caller: QueryCaller): DeniedColumns? = try {
+        under(null) { operation ->
+            if (delegate.allowsDescribe(caller)) {
+                DatasetPolicyEnforcement.deniedColumns(operation.decision, dataset)
+            } else {
+                null
+            }
+        }
     } catch (_: ReadDeniedException) {
-        false
+        null
     }
 }
 
@@ -425,18 +440,19 @@ internal class UnavailableDatasetQueryGateway(
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
         throw unavailable(QueryType.DESCRIBE, caller)
 
-    override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = deniedColumns(caller) != null
+
+    override suspend fun deniedColumns(caller: QueryCaller): DeniedColumns? {
         QueryTargets.checkSubject(caller)
         val authorized = authorizer.allows(caller) {
             ReadAction(aggregateType, QueryModel.DATASET, QueryType.DESCRIBE, caller.entry, caller.vouched)
         }
-        if (!authorized) return false
-        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return true
+        if (!authorized) return null
         return try {
-            DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
-            true
+            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
+            DatasetPolicyEnforcement.deniedColumns(decision, dataset)
         } catch (_: ReadDeniedException) {
-            false
+            null
         }
     }
 }

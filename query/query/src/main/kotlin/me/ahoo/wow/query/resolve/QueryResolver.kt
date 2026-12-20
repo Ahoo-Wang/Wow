@@ -453,10 +453,10 @@ internal class QueryResolver(
             ) { QueryViolation.MetricFilterArrayField(reference.logical) }
         }
         builtInField(expression, reference, at.scope)?.let { return it }
-        val date = reference.effective.temporal == Temporal.Date && !at.metric
-        val lowered =
-            normalizer.lower(expression.withPredicateField(reference.name), now, temporal, reference.logical, date)
-        return registered(lowered, reference, at.scope)
+        val date = reference.effective.temporal == Temporal.Date
+        val named = expression.withPredicateField(reference.name)
+        val lowered = normalizer.lower(named, now, temporal, reference.logical, date && !at.metric)
+        return registered(if (date && at.metric) DateOperands.spelled(lowered) else lowered, reference, at.scope)
     }
 
     /**

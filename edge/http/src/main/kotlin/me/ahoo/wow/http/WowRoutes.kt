@@ -138,7 +138,7 @@ fun wowRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val boundRoutes = routes.bind(manifest)
-    val authenticator = Authenticator.public(callerResolver, statuses, options)
+    val authenticator = Authenticator.public(callerResolver, statuses, options, problems)
     // The public port: its commands carry the default request facts.
     val headers = RequestHeaders(statuses, publicPort = true, clientFacts = options.clientFacts)
     val commands = CommandHandler(gateway, authenticator, headers, statuses, options, scope)
@@ -221,8 +221,8 @@ fun wowFallbackRoutes(
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val parameters = RouteParameters()
-    val authenticator = Authenticator.public(callerResolver, statuses, options)
     val problems = FailureProblems.of(manifest, statuses, mappers)
+    val authenticator = Authenticator.public(callerResolver, statuses, options, problems)
     return wowRouter { contextFallback(manifest, parameters, problems, authenticator) }
         .filter(PublicRequests.of(statuses, options, parameters))
 }

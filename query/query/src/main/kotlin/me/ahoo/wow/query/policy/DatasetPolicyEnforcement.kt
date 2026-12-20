@@ -17,36 +17,16 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.query.AggregationExpression
-import me.ahoo.wow.api.query.AggregationGroup
-import me.ahoo.wow.api.query.AggregationGroupScope
-import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
-import me.ahoo.wow.api.query.AndFilter
-import me.ahoo.wow.api.query.ElementMatchFilter
-import me.ahoo.wow.api.query.ExpressionFilter
-import me.ahoo.wow.api.query.FieldPredicate
-import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.FilterOperator
-import me.ahoo.wow.api.query.HavingExpression
-import me.ahoo.wow.api.query.IdFilter
-import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.NorFilter
-import me.ahoo.wow.api.query.OrFilter
-import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.PagingMode
 import me.ahoo.wow.api.query.Projection
-import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.RewritableFilter
-import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SearchMode
-import me.ahoo.wow.api.query.SortCapable
-import me.ahoo.wow.api.query.SpaceIdFilter
-import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
@@ -58,16 +38,15 @@ import me.ahoo.wow.query.descriptor.FieldSortDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.RecordDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
-import me.ahoo.wow.query.error.QueryErrors
-import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.DeclarationValue
-import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.versionOf
 import me.ahoo.wow.spi.auth.Authorization
 import tools.jackson.databind.JsonNode
@@ -85,13 +64,13 @@ import kotlin.coroutines.coroutineContext
  * - Enforces per-column [ColumnAction] (`DENY`, `REDACT`, `MASK`, `ALLOW`) on query validation, row masking, and
  *   `DESCRIBE` responses, mixing a deterministic column-policy fingerprint into [QueryModelDescriptor.version] so
  *   HTTP `ETag` / `If-None-Match` never bleeds across roles.
- * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] on `AGGREGATION` and `COUNT`.
+ * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] on `AGGREGATION` and `COUNT`, and refuses the window
+ *   metrics, whose values would hold those of the groups it hides.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
 internal object DatasetPolicyEnforcement {
     private const val MASKED_LITERAL = "***"
-    private const val K_COUNT_PREFIX = "_k_count"
 
     /**
      * One operation on [dataset] as Layer 3 restricts it: what [resolver] decides of its caller, asked once the caller
@@ -121,6 +100,7 @@ internal object DatasetPolicyEnforcement {
         suspend fun decide(caller: Caller, action: ReadAction) {
             val decided = evaluate(resolver, dataset, caller, action)
             query?.let { validateQuery(it, decided, dataset) }
+            if (query is AggregationQuery) refuseWindows(query, decided, dataset)
             if (positions && protectsPosition(decided, dataset)) throw positionDenied(dataset)
             rowFilter = compileRowFilter(decided, dataset)
             decision = decided
@@ -249,6 +229,14 @@ internal object DatasetPolicyEnforcement {
     private fun QueryDataset.masksStatically(column: String): Boolean =
         declaration.fields[QueryField(column)]?.maskRule is DeclarationValue.Set
 
+    /** The columns [decision] denies, each with those below it, by the column's name or an alias of it. */
+    fun deniedColumns(decision: DatasetPolicyDecision, dataset: QueryDataset): DeniedColumns {
+        val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
+        if (denied.isEmpty()) return DeniedColumns.NONE
+        val aliases = aliasMapOf(dataset)
+        return DeniedColumns { matchesProtected(canonicalize(it, aliases), denied) != null }
+    }
+
     /** Compiles [decision]'s `rowFilter` onto declared dataset logical fields (fail-closed on unknown attributes). */
     fun compileRowFilter(decision: DatasetPolicyDecision, dataset: QueryDataset): FilterExpression {
         if (decision.rowFilter === AccessPredicate.Allowed) return MatchAllFilter
@@ -256,43 +244,6 @@ internal object DatasetPolicyEnforcement {
         return AccessFilters.compile(decision.rowFilter) { attribute ->
             QueryField(attribute.name).takeIf { it in declared }
         }
-    }
-
-    /** Plan produced by [enforceKAnonymity] for an [AggregationQuery]. */
-    @InternalWowApi
-    data class KAnonymityPlan(
-        val query: AggregationQuery,
-        /** Alias holding the bucket row count for post-query suppression when ungrouped, or `null`. */
-        val countAlias: String? = null,
-        /** Synthetic metric alias added by enforcement that must be stripped from emitted buckets, or `null`. */
-        val stripAlias: String? = null,
-    )
-
-    /**
-     * The columns a query names, each by its whole path: a field inside an expanded or matched element is written
-     * relative to it.
-     */
-    private class QueryReferences(val dataset: QueryDataset) {
-        val columns: MutableSet<String> = LinkedHashSet()
-
-        /** Those of [columns] whose value is read whole, the columns below them with it. */
-        val values: MutableSet<String> = LinkedHashSet()
-        var unqualifiedSearch: Boolean = false
-        private val aliases: Map<String, String> = aliasMapOf(dataset)
-
-        fun add(field: QueryField<*>, scope: String?): String = add(field.path, scope)
-
-        fun add(path: String, scope: String?): String =
-            canonicalize(if (scope == null) path else "$scope.$path", aliases).also(columns::add)
-
-        fun addValue(field: QueryField<*>, scope: String?) {
-            values += add(field, scope)
-        }
-
-        /** The first of these that is one of [protected], below one, or, read whole, above one; `null` for none. */
-        fun named(protected: Set<String>): String? =
-            columns.firstNotNullOfOrNull { matchesProtected(it, protected) }
-                ?: values.firstOrNull { value -> protected.any { it.startsWith("$value.") } }
     }
 
     /**
@@ -310,8 +261,7 @@ internal object DatasetPolicyEnforcement {
 
         if (query is Queryable<*>) {
             projectionPaths(query.projection)
-                .map { canonicalize(it, aliases) }
-                .firstNotNullOfOrNull { matchesProtected(it, denied) }
+                .firstOrNull { matchesProtected(canonicalize(it, aliases), denied) != null }
                 ?.let { col ->
                     throw ReadDeniedException(
                         FrameworkCodes.AUTH_FORBIDDEN,
@@ -320,16 +270,16 @@ internal object DatasetPolicyEnforcement {
                 }
         }
         val refs = referencedColumns(query, dataset)
-        refs.named(denied)?.let { col ->
+        refs.named(denied)?.let { column ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
-                "Column [$col] of dataset [${dataset.name}] is denied by dataset policy.",
+                "$column of dataset [${dataset.name}] is denied by dataset policy.",
             )
         }
-        refs.named(nonComparable)?.let { col ->
+        refs.named(nonComparable)?.let { column ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
-                "Column [$col] of dataset [${dataset.name}] is protected by dataset policy and cannot be filtered, sorted, searched, or aggregated.",
+                "$column of dataset [${dataset.name}] is protected by dataset policy and cannot be filtered, sorted, searched, or aggregated.",
             )
         }
         if (refs.unqualifiedSearch) {
@@ -386,7 +336,7 @@ internal object DatasetPolicyEnforcement {
         dataset: QueryDataset,
     ): QueryModelDescriptor {
         if (decision.columnActions.isEmpty() && decision.minGroupCount == null) return descriptor
-        val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
+        val denied = deniedColumns(decision, dataset)
         val hidden = nonComparable(decision, dataset)
         fun String.among(columns: Set<String>) = matchesProtected(this, columns) != null
         fun searchable(search: SearchDescriptor, modes: List<SearchMode>): SearchDescriptor? =
@@ -399,25 +349,52 @@ internal object DatasetPolicyEnforcement {
             record = record.copy(search = record.search?.let { searchable(it, modes) }),
             analysis = descriptor.analysis.copy(
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.among(hidden) },
+                windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
             ),
-            fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) },
+            fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) }
+                .map { it.copy(semantic = it.semantic?.without(denied, it.path)) },
             elements = descriptor.elements.filterNot { it.path.among(hidden) }
                 .map { element -> element.copy(search = element.search?.let { searchable(it, it.modes) }) },
             // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
-            dynamic = descriptor.dynamic.filterNot { it.pattern.among(hidden) },
+            dynamic = descriptor.dynamic.filterNot { it.pattern.among(hidden) }
+                .map { it.copy(semantic = it.semantic?.without(denied, it.pattern)) },
             constraints = descriptor.constraints.filterNot {
                 it.type == ConstraintDescriptor.CURSOR_UNIQUE_SORT && PagingMode.CURSOR !in record.paging
-            }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it.among(denied) }) },
-            metrics = descriptor.metrics?.filterNot { metric ->
-                val refs = QueryReferences(dataset).also { collectMetric(metric.metric, it, null) }
-                refs.named(hidden) != null
-            },
+            }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it in denied }) },
+            metrics = descriptor.metrics?.let { metricsUnder(decision, dataset, it, hidden, denied) },
             access = descriptor.access?.let { access ->
-                access.copy(maskedColumns = access.maskedColumns?.filterNot { it.among(denied) })
+                access.copy(maskedColumns = access.maskedColumns?.filterNot { it in denied })
             },
         )
         return updated.copy(version = versionOf(updated, policyFingerprint(decision)))
     }
+
+    /**
+     * The declared [metrics] a caller under [decision] may ask for, with no column of [denied] in what they mean: none
+     * that reads a column of [hidden] or computes a window that is refused, itself or through a metric it is computed
+     * from.
+     */
+    private fun metricsUnder(
+        decision: DatasetPolicyDecision,
+        dataset: QueryDataset,
+        metrics: List<SemanticMetricDescriptor>,
+        hidden: Set<String>,
+        denied: DeniedColumns,
+    ): List<SemanticMetricDescriptor> {
+        val byAlias = metrics.map { it.metric }.associateBy { it.alias }
+        return metrics.mapNotNull { declared ->
+            val refs = QueryReferences(dataset)
+            val parts = declared.metric.parts(byAlias).onEach { collectMetric(it, refs, null) }
+            if (refs.named(hidden) != null || decision.hidesGroups && parts.any { it.windowed }) return@mapNotNull null
+            // A sibling its meaning names is beside the value it is computed from; a count's is the dataset's own.
+            val columns = refs.values.ifEmpty { setOf("") }
+            val semantic = columns.fold(declared.semantic) { meaning, column -> meaning?.without(denied, column) }
+            if (semantic == declared.semantic) declared else declared.meaning(semantic)
+        }
+    }
+
+    private fun SemanticMetricDescriptor.meaning(semantic: QuerySemanticType?) =
+        SemanticMetricDescriptor(name, metric, title, description, semantic, group)
 
     /**
      * [field] as a caller under [decision] sees it, or `null` when the caller does not: a column's action is that of
@@ -473,59 +450,6 @@ internal object DatasetPolicyEnforcement {
         FilterOperator.SPACE_ID to { it.scope.space },
     )
 
-    /**
-     * Enforces k-anonymity (`minGroupCount > 1`) on [query]: reuses an existing unfiltered `COUNT` metric when
-     * present (avoiding extra work and `MAX_METRICS` overflow, and keeping the user's metric intact), otherwise
-     * appends a synthetic non-colliding count metric to strip from emitted buckets (or rejects cleanly with 400 when
-     * already at [AggregationQuery.MAX_METRICS]).
-     */
-    fun enforceKAnonymity(query: AggregationQuery, minGroupCount: Int?): KAnonymityPlan {
-        if (minGroupCount == null || minGroupCount <= 1) return KAnonymityPlan(query)
-        val existingCount = query.metrics.firstOrNull {
-            it is AggregationMetric.Count && it.filter === MatchAllFilter
-        }
-        val countAlias: String
-        val stripAlias: String?
-        val metrics: List<AggregationMetric>
-        if (existingCount != null) {
-            countAlias = existingCount.alias
-            stripAlias = null
-            metrics = query.metrics
-        } else {
-            if (query.metrics.size >= AggregationQuery.MAX_METRICS) {
-                throw QueryRequestException(
-                    message = "Aggregation query already declares ${query.metrics.size} metrics " +
-                        "(limit ${AggregationQuery.MAX_METRICS}); include an unfiltered count metric or fewer metrics.",
-                    code = QueryErrorCodes.INVALID_REQUEST,
-                    name = "metrics",
-                    problem = QueryErrors.INVALID,
-                )
-            }
-            val existingAliases = query.metrics.mapTo(HashSet()) { it.alias } + query.groupBy.map { it.alias }
-            countAlias = generateSequence(0) { it + 1 }
-                .map { idx -> if (idx == 0) K_COUNT_PREFIX else "${K_COUNT_PREFIX}_$idx" }
-                .first { it !in existingAliases }
-            stripAlias = countAlias
-            metrics = query.metrics + AggregationMetric.Count.of(countAlias)
-        }
-        val combinedHaving = if (query.groupBy.isNotEmpty()) {
-            val kHaving = HavingExpression.gte(countAlias, minGroupCount.toLong())
-            query.having?.let { it and kHaving } ?: kHaving
-        } else {
-            query.having
-        }
-        val rewritten = AggregationQuery(
-            filter = query.filter,
-            elements = query.elements,
-            groupBy = query.groupBy,
-            metrics = metrics,
-            sort = query.sort,
-            limit = query.limit,
-            having = combinedHaving,
-        )
-        return KAnonymityPlan(rewritten, countAlias = countAlias, stripAlias = stripAlias)
-    }
-
     private fun policyFingerprint(decision: DatasetPolicyDecision): String = buildString {
         append("policy:")
         decision.columnActions.entries.sortedBy { it.key }.forEach { (col, action) ->
@@ -534,114 +458,6 @@ internal object DatasetPolicyEnforcement {
         decision.minGroupCount?.let { append("minGroupCount=").append(it) }
     }
 
-    /** Every alias [dataset] declares, at any depth, and the column it names. */
-    private fun aliasMapOf(dataset: QueryDataset): Map<String, String> = buildMap {
-        dataset.declaration.fields.forEach { (field, declaration) -> putAliases(field.path, declaration) }
-    }
-
-    private fun MutableMap<String, String>.putAliases(path: String, declaration: QueryFieldDeclaration) {
-        declaration.aliases.orNull().orEmpty().forEach { alias -> put(alias.path, path) }
-        declaration.properties.orNull().orEmpty().forEach { (name, property) -> putAliases("$path.$name", property) }
-        declaration.items.orNull()?.let { putAliases(path, it) }
-        declaration.alternatives.orNull().orEmpty().forEach { putAliases(path, it) }
-    }
-
-    private fun <T> DeclarationValue<T>.orNull(): T? = (this as? DeclarationValue.Set)?.value
-
-    /** [path] with the alias it is, or starts with, replaced by the column it names: `addr.city` → `address.city`. */
-    private fun canonicalize(path: String, aliases: Map<String, String>): String {
-        if (aliases.isEmpty()) return path
-        var end = path.length
-        while (end > 0) {
-            aliases[path.substring(0, end)]?.let { return it + path.substring(end) }
-            end = path.lastIndexOf('.', end - 1)
-        }
-        return path
-    }
-
-    private fun matchesProtected(path: String, protected: Set<String>): String? =
-        protected.firstOrNull { col -> path == col || path.startsWith("$col.") }
-
     private fun projectionPaths(projection: Projection): Set<String> =
         projection.include.mapTo(LinkedHashSet()) { it.path }
-
-    private fun referencedColumns(query: Any, dataset: QueryDataset): QueryReferences {
-        val refs = QueryReferences(dataset)
-        if (query is FilterCapable<*>) collectFilter(query.filter, refs, null)
-        // AggregationQuery.sort names output aliases (groupBy/metric aliases), never raw dataset columns.
-        if (query is SortCapable && query !is AggregationQuery) query.sort.forEach { refs.add(it.field, null) }
-        if (query is AggregationQuery) collectAggregation(query, refs)
-        return refs
-    }
-
-    private fun collectAggregation(query: AggregationQuery, refs: QueryReferences) {
-        val scope = query.elements.fold(null as String?) { outer, element ->
-            refs.add(element.path, outer).also { collectFilter(element.filter, refs, it) }
-        }
-        query.groupBy.forEach { group ->
-            // A ROOT group reads its field on the record the elements belong to.
-            val read = if (group.scope == AggregationGroupScope.ROOT) null else scope
-            group.field?.let { refs.addValue(it, read) }
-            when (group) {
-                is AggregationGroup.Terms -> group.expression?.let { collectExpression(it, refs, read) }
-                is AggregationGroup.Histogram -> group.expression?.let { collectExpression(it, refs, read) }
-                is AggregationGroup.DateHistogram, is AggregationGroup.DatePart -> Unit
-            }
-        }
-        query.metrics.forEach { collectMetric(it, refs, scope) }
-    }
-
-    private fun collectMetric(metric: AggregationMetric, refs: QueryReferences, scope: String?) {
-        collectFilter(metric.filter, refs, scope)
-        when (metric) {
-            is AggregationMetric.Numeric -> collectExpression(metric.expression, refs, scope)
-            is AggregationMetric.DistinctCount -> collectExpression(metric.expression, refs, scope)
-            is AggregationMetric.Percentile -> collectExpression(metric.expression, refs, scope)
-            is AggregationMetric.Any -> refs.addValue(metric.field, scope)
-            is AggregationMetric.Edge -> {
-                refs.addValue(metric.field, scope)
-                // At the record level one that names no order takes the dataset's event time.
-                (metric.orderBy ?: refs.dataset.eventTime.takeIf { scope == null })?.let { refs.addValue(it, scope) }
-            }
-            is AggregationMetric.Count, is AggregationMetric.Derived -> Unit
-        }
-    }
-
-    @Suppress("CyclomaticComplexMethod")
-    private fun collectFilter(filter: FilterExpression, refs: QueryReferences, scope: String?) {
-        val dataset = refs.dataset
-        when (filter) {
-            is AndFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
-            is OrFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
-            is NorFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
-            is ElementMatchFilter -> collectFilter(filter.predicate, refs, refs.add(filter.field, scope))
-            is SearchFilter -> {
-                if (filter.fields.isEmpty()) refs.unqualifiedSearch = true
-                filter.fields.forEach { refs.add(it, scope) }
-            }
-            is ExpressionFilter -> collectExpression(filter.expression, refs, scope)
-            is FieldPredicate -> refs.add(filter.field, scope)
-            // A system field's filter names no column: it compares the one the dataset keeps that field in.
-            is IdFilter, is IdsFilter -> dataset.identity?.let { refs.add(it, null) }
-            is TenantIdFilter -> dataset.scope.tenant?.let { refs.add(it, null) }
-            is OwnerIdFilter -> dataset.scope.owner?.let { refs.add(it, null) }
-            is SpaceIdFilter -> dataset.scope.space?.let { refs.add(it, null) }
-            else -> Unit
-        }
-    }
-
-    private fun collectExpression(expression: AggregationExpression, refs: QueryReferences, scope: String?) {
-        when (expression) {
-            is AggregationExpression.Field -> refs.addValue(expression.field, scope)
-            is AggregationExpression.Binary -> {
-                collectExpression(expression.left, refs, scope)
-                collectExpression(expression.right, refs, scope)
-            }
-            is AggregationExpression.DateDiff -> {
-                refs.addValue(expression.from, scope)
-                refs.addValue(expression.to, scope)
-            }
-            is AggregationExpression.Constant -> Unit
-        }
-    }
 }
