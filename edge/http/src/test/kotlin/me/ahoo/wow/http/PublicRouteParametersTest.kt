@@ -22,6 +22,7 @@ import me.ahoo.wow.http.matrix.matrixNode
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
 import me.ahoo.wow.http.ops.queryIndexRoutes
+import me.ahoo.wow.http.ops.scheduleOpsRoutes
 import me.ahoo.wow.http.ops.subscriptionRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -105,8 +106,8 @@ class PublicRouteParametersTest {
     }
 
     /**
-     * The operator's routes: the parked entries', the subscriptions' and the query indexes' drop, over a node that is
-     * not started.
+     * The operator's routes: the parked entries', the subscriptions', the query indexes' drop and the schedules', over
+     * a node that is not started.
      */
     private val operatorRoutes: RouterFunction<ServerResponse> = run {
         val node = ServiceNode(
@@ -129,6 +130,7 @@ class PublicRouteParametersTest {
         parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), null, headerCallers)
             .and(subscriptionRoutes(NodeSampler(node), cartManifest(), callerResolver = headerCallers))
             .and(queryIndexRoutes(QueryIndexDrops { null }, cartManifest(), callerResolver = headerCallers))
+            .and(scheduleOpsRoutes(node.schedules, cartManifest(), callerResolver = headerCallers))
     }
 
     /**
@@ -221,20 +223,31 @@ class PublicRouteParametersTest {
             "" to mapOf("Wow-Wiat" to "committed"),
         )
         val told = rows.flatMap { (query, headers) ->
-            val none = send(routers.first(), unknown, query, headers, user = null)
+            // Whatever the method, a read's answer differing from a write's in its Cache-Control.
+            val none = listOf(HttpMethod.GET, HttpMethod.POST, HttpMethod.DELETE).associateWith { method ->
+                send(routers.first(), method to unknown.second, query, headers, user = null).told()
+            }
             routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
                 .filterNot { (_, route) -> route.second.endsWith("/**") }
                 .mapNotNull { (routes, route) ->
                     val answer = send(routes, route, query, headers, user = null)
                     "$query $headers on ${route.first} ${route.second}: ${answer.status} ${answer.body}"
-                        .takeUnless { answer.status == none.status && answer.body == none.body }
+                        .takeUnless { answer.told() == none.getValue(route.first) }
                 }
         }
         told.assert().isEmpty()
         send(routers.first(), unknown, "?unknown=1", user = null).status.assert().isEqualTo(401)
+        // A dataset's path that names none is told from one that does by its caller alone.
+        val nameless = HttpMethod.GET to "/wow/dataset/%20/sales/query"
+        send(datasetNode.routes, nameless, "?unknown=1", user = null).status.assert().isEqualTo(401)
+        send(datasetNode.routes, nameless, "").status.assert().isEqualTo(404)
+        send(datasetNode.routes, nameless, "?unknown=1").status.assert().isEqualTo(400)
         // Once the caller is known, such a path is the 404 it was.
         send(routers.first(), unknown, "?unknown=1", mapOf(WowHeaders.SCOPE to "owner")).status.assert().isEqualTo(404)
     }
+
+    /** What an answer tells: its status, its body and its headers. */
+    private fun Answer.told() = Triple(status, body, headers.headerNames().associateWith { headers.get(it) })
 
     /**
      * The code a route refuses a query parameter it does not read with, by its family, as the reference's table goes:

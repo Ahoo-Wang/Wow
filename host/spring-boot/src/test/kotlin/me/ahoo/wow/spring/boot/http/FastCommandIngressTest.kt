@@ -25,32 +25,24 @@ import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spring.boot.AnonymousCallers
-import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
 import me.ahoo.wow.spring.boot.NO_DEVELOPMENT
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.FactoryBean
 import org.springframework.boot.webflux.autoconfigure.WebFluxProperties
-import org.springframework.boot.webflux.autoconfigure.WebHttpHandlerBuilderCustomizer
-import org.springframework.context.ApplicationContext
-import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Scope
 import org.springframework.context.support.StaticApplicationContext
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.http.codec.ServerCodecConfigurer
-import org.springframework.http.server.reactive.HttpHandler
 import org.springframework.http.server.reactive.HttpHandlerDecoratorFactory
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
-import org.springframework.web.reactive.DispatcherHandler
 import org.springframework.web.reactive.HandlerMapping
 import org.springframework.web.reactive.config.CorsRegistry
 import org.springframework.web.reactive.config.WebFluxConfigurer
@@ -60,9 +52,7 @@ import org.springframework.web.reactive.function.server.router
 import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.server.WebExceptionHandler
 import org.springframework.web.server.WebFilter
-import org.springframework.web.server.WebFilterChain
 import org.springframework.web.server.adapter.ForwardedHeaderTransformer
-import org.springframework.web.server.adapter.WebHttpHandlerBuilder
 import reactor.core.publisher.Mono
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -410,77 +400,6 @@ class FastCommandIngressTest {
         holder.handle(dummyReq, dummyRes).block()
     }
 
-    /**
-     * What stands in front of the routes is read from what WebFlux built: however a filter or a handler came to it, it
-     * answers every command, as it answers every other request.
-     */
-    @Test
-    fun `disables fast path for whatever is in the built chain, however it came there`() {
-        listOf(
-            CustomizerFilterConfig::class.java,
-            CustomizerExceptionHandlerConfig::class.java,
-            PrototypeFilterConfig::class.java,
-            FactoryFilterConfig::class.java,
-            OwnHttpHandlerConfig::class.java,
-        ).forEach { config ->
-            startHost(sources = listOf(HostTestApp::class.java, config)).use { host ->
-                host.context.getBean(FastCommandHolder::class.java).active.assert().describedAs(config.simpleName)
-                    .isNull()
-                val answer = host.post("/bank/account/open-account", """{"owner":"seen"}""")
-                answer.status.assert().describedAs(config.simpleName).isEqualTo(200)
-                if (config != CustomizerExceptionHandlerConfig::class.java) {
-                    answer.headers.getFirst(SEEN).assert().describedAs(config.simpleName).isEqualTo("yes")
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `disables fast path when a filter is a parent context's`() {
-        val parent = AnnotationConfigApplicationContext(CustomWebFilterConfig::class.java)
-        val handler = WebHttpHandlerBuilder.webHandler(DispatcherHandler())
-            .filter(parent.getBean(WebFilter::class.java)).build()
-        startHost().use { host ->
-            activationOf(host, handler).active.assert().isNull()
-            // The same chain without it, and a dispatcher that is not WebFlux's own.
-            activationOf(host, WebHttpHandlerBuilder.webHandler(DispatcherHandler()).build()).active.assert().isNotNull()
-            activationOf(host, WebHttpHandlerBuilder.webHandler { Mono.empty() }.build()).active.assert().isNull()
-            activationOf(host, HttpHandler { _, _ -> Mono.empty() }).active.assert().isNull()
-            activationOf(host, null).active.assert().isNull()
-        }
-        parent.close()
-    }
-
-    @Test
-    fun `a host turns the fast path off by its key`() {
-        startHost("wow.http.direct-ingress.enabled" to "false").use { host ->
-            host.context.getBean(FastCommandHolder::class.java).active.assert().isNull()
-            host.post("/bank/account/open-account", """{"owner":"off"}""").status.assert().isEqualTo(200)
-        }
-    }
-
-    /** The guard's answer for a host whose server would be given [handler]. */
-    private fun activationOf(host: Host, handler: HttpHandler?): FastCommandHolder {
-        val ctx = StaticApplicationContext()
-        handler?.let { ctx.beanFactory.registerSingleton("httpHandler", it) }
-        ctx.refresh()
-        val holder = FastCommandHolder()
-        FastCommandActivation(
-            holder = holder,
-            beanFactory = ctx.beanFactory,
-            environment = StandardEnvironment(),
-            manifest = host.context.getBean(me.ahoo.wow.manifest.Manifest::class.java),
-            gateway = host.node.gateway,
-            callerResolver = CallerResolver.ANONYMOUS,
-            options = host.context.getBean(me.ahoo.wow.http.WowHttpOptions::class.java),
-            scope = host.context.getBean(me.ahoo.wow.spring.boot.node.RoutesScope::class.java).scope,
-            mappers = ctx.beanFactory.getBeanProvider(me.ahoo.wow.api.problem.ProblemMapper::class.java),
-            codecConfigurer = ctx.beanFactory.getBeanProvider(ServerCodecConfigurer::class.java),
-        ).afterSingletonsInstantiated()
-        ctx.close()
-        return holder
-    }
-
     class ForwardedCapture {
         val lastAuth = AtomicReference<String?>()
     }
@@ -563,60 +482,6 @@ class FastCommandIngressTest {
     class CustomWebFilterConfig {
         @Bean
         fun customWebFilter(): WebFilter = WebFilter { exchange, chain -> chain.filter(exchange) }
-    }
-
-    /** Marks each answer it sees. */
-    private class SeenFilter : WebFilter {
-        override fun filter(exchange: ServerWebExchange, chain: WebFilterChain): Mono<Void> {
-            exchange.response.headers.set(SEEN, "yes")
-            return chain.filter(exchange)
-        }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    class CustomizerFilterConfig {
-        @Bean
-        fun filterCustomizer() = WebHttpHandlerBuilderCustomizer { it.filters { filters -> filters.add(SeenFilter()) } }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    class CustomizerExceptionHandlerConfig {
-        @Bean
-        fun handlerCustomizer() = WebHttpHandlerBuilderCustomizer { builder ->
-            builder.exceptionHandler(WebExceptionHandler { _, failure -> Mono.error(failure) })
-        }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    class PrototypeFilterConfig {
-        @Bean
-        @Scope("prototype")
-        fun prototypeFilter(): WebFilter = SeenFilter()
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    class FactoryFilterConfig {
-        @Bean
-        fun factoryFilter(): FactoryBean<WebFilter> = object : FactoryBean<WebFilter> {
-            override fun getObject(): WebFilter = SeenFilter()
-            override fun getObjectType(): Class<*> = WebFilter::class.java
-        }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    class OwnHttpHandlerConfig {
-        @Bean
-        fun ownHttpHandler(context: ApplicationContext): HttpHandler {
-            val built = WebHttpHandlerBuilder.applicationContext(context).build()
-            return HttpHandler { request, response ->
-                response.headers.set(SEEN, "yes")
-                built.handle(request, response)
-            }
-        }
-    }
-
-    private companion object {
-        const val SEEN = "X-Seen"
     }
 
     @Configuration(proxyBeanMethods = false)

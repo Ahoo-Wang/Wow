@@ -74,7 +74,10 @@ import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
 import org.springframework.http.codec.ServerCodecConfigurer
 import org.springframework.util.unit.DataSize
+import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.reactive.HandlerMapping
+import org.springframework.web.reactive.accept.ApiVersionStrategy
+import org.springframework.web.reactive.config.CorsRegistry
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -301,7 +304,8 @@ internal class NodePublicPort {
      * 404 `application/problem+json` response and `PublicRequests` header checks, once their caller is
      * authenticated by the host's [CallerResolver], as on Wow's routes. Active only in a reactive web application, and
      * falls back to [ServerCodecConfigurer.create] when no [ServerCodecConfigurer] bean is present (for example in a
-     * sliced context without `WebFluxAutoConfiguration`, #9221).
+     * sliced context without `WebFluxAutoConfiguration`, #9221). It takes the CORS mappings and the API version strategy
+     * WebFlux gives the mapping of Wow's routes, so that they act alike on a path that has a route and one that has none.
      */
     @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
@@ -312,10 +316,15 @@ internal class NodePublicPort {
         callers: CallerResolver,
         mappers: ObjectProvider<ProblemMapper>,
         codecConfigurer: ObjectProvider<ServerCodecConfigurer>,
+        configurers: ObjectProvider<WebFluxConfigurer>,
+        versions: ObjectProvider<ApiVersionStrategy>,
     ): HandlerMapping {
         val fallback = wowFallbackRoutes(manifest, callers, options, mappers.orderedStream().toList())
+        val cors = ConfiguredCors().also { registry -> configurers.forEach { it.addCorsMappings(registry) } }
         val delegate = RouterFunctionMapping(fallback).apply {
             setMessageReaders(codecConfigurer.getIfAvailable { ServerCodecConfigurer.create() }.readers)
+            setCorsConfigurations(cors.configurations())
+            versions.ifAvailable?.let(::setApiVersionStrategy)
         }
         return object : HandlerMapping, Ordered {
             override fun getOrder(): Int = FALLBACK_HANDLER_ORDER
@@ -588,4 +597,9 @@ internal class NodePublicPort {
         /** The host's log category: the lines that moved here from [WowAutoConfiguration] keep it. */
         private val logger = KotlinLogging.logger(WowAutoConfiguration::class.java.name)
     }
+}
+
+/** The CORS mappings the application's `WebFluxConfigurer`s add, as WebFlux reads them for its own handler mappings. */
+private class ConfiguredCors : CorsRegistry() {
+    fun configurations(): Map<String, CorsConfiguration> = corsConfigurations
 }

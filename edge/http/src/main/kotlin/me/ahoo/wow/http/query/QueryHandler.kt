@@ -267,8 +267,10 @@ internal class QueryHandler(
             )
 
     /** A dataset path that names no dataset: 404 `wow.query.dataset-not-found`. */
-    suspend fun noDataset(request: ServerRequest): ServerResponse =
+    suspend fun noDataset(request: ServerRequest): ServerResponse = answering(null) {
+        authenticator.authenticate(request)
         statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset at ${request.path()}.").respond()
+    }
 
     /** The query of [request]'s body and whether it streams, once the body and response type are negotiated. */
     private suspend fun bodyAndStream(request: ServerRequest): Pair<QueryBody, Boolean> {

@@ -48,7 +48,7 @@ An internal command (`@InternalCommand`, `"internal": true` in the Manifest) has
 
 A context's own service routes, the handlers its code declares, are served as its Manifest lists them. `wow.http.ops.enabled: true` (off by default) also serves the operator's routes: the parked entries under `/wow/ops/parked`, the read of the node's subscriptions (`GET /wow/ops/subscriptions`), the drop of unplanned query indexes (`POST /wow/ops/query-indexes/drop-unplanned`), and immediate schedule triggers under `/wow/ops/schedules` (`run-job` and `fire-timer`; [Scheduled Commands](../guide/scheduling#run-on-demand), [Ops Console](../operate/ops-console)).
 
-Any other request under a context's path is a `404` problem, once its caller is authenticated: without credentials it is `401`, as on a route that exists, where a `Wow-Scope` that does not parse and a query parameter the route does not take are refused once the caller is authenticated too.
+Any other request under a context's path is a `404` problem, once its caller is authenticated: without credentials it is `401`, as on a route that exists. So that the two cannot be told apart, a route too refuses a `Wow-Scope` that does not parse, and a query parameter it does not take, only once its caller is authenticated; what is [refused on every path](#refused) alike, such as an unknown `Wow-` header, comes first.
 
 ## Request headers
 
@@ -145,7 +145,7 @@ A body that stalls, nothing of it arriving for `wow.http.read-timeout` (30 secon
 
 ### Commands ahead of WebFlux {#direct-ingress}
 
-The node may answer the public port's commands on Reactor Netty directly, ahead of WebFlux, with the same answers as on any other path. It does so only when nothing of the application's own stands in front of the routes, and judges that at its start by what WebFlux built: each filter, exception handler and handler of the server's `HttpHandler`, whichever way it came there (a bean, a `WebHttpHandlerBuilderCustomizer`, a parent context). One that Wow does not know, an `HttpHandlerDecoratorFactory`, an active `ObservationRegistry`, `spring.webflux.base-path`, a router or a handler mapping of the application's own in front of Wow's routes, CORS on them, or CoSec's caller resolver sends every command through WebFlux. The node's log says at its start whether the direct path is used, and why not. `wow.http.direct-ingress.enabled: false` turns it off; it is on by default.
+The node may answer the public port's commands on Reactor Netty directly, ahead of WebFlux, with the answers WebFlux would give. It does so only when nothing of the application's own acts on a command there, and judges that at its start by what was built, whichever way it came there (a bean of any scope, a `WebHttpHandlerBuilderCustomizer`, a parent context). Every command goes through WebFlux when there is a filter, an exception handler, a handler adapter or a result handler Wow does not know, an `HttpHandler` or an `HttpHandlerDecoratorFactory` of the application's own, an active `ObservationRegistry`, `spring.webflux.base-path`, any router function bean of the application's, a handler mapping asked before the one that serves Wow's routes, CORS mappings or API versioning, or CoSec's caller resolver. The node's log says at its start whether the direct path is used, and why not. `wow.http.direct-ingress.enabled: false` turns it off; it is on by default.
 
 ### Aggregate ids {#aggregate-ids}
 

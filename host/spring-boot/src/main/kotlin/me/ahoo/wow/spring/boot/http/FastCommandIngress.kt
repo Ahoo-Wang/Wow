@@ -34,8 +34,6 @@ import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.webflux.autoconfigure.WebFluxProperties
-import org.springframework.core.Ordered
-import org.springframework.core.annotation.OrderUtils
 import org.springframework.core.codec.ByteArrayDecoder
 import org.springframework.core.env.Environment
 import org.springframework.http.codec.DecoderHttpMessageReader
@@ -46,7 +44,9 @@ import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter
 import org.springframework.util.ClassUtils
 import org.springframework.util.ReflectionUtils
 import org.springframework.web.reactive.DispatcherHandler
+import org.springframework.web.reactive.HandlerAdapter
 import org.springframework.web.reactive.HandlerMapping
+import org.springframework.web.reactive.HandlerResultHandler
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping
 import org.springframework.web.reactive.handler.AbstractHandlerMapping
@@ -55,7 +55,6 @@ import org.springframework.web.server.WebFilter
 import org.springframework.web.server.adapter.HttpWebHandlerAdapter
 import org.springframework.web.server.handler.ExceptionHandlingWebHandler
 import org.springframework.web.server.handler.FilteringWebHandler
-import org.springframework.web.server.handler.ResponseStatusExceptionHandler
 import reactor.core.publisher.Mono
 import reactor.netty.http.server.HttpServerRequest
 import reactor.netty.http.server.HttpServerResponse
@@ -88,13 +87,15 @@ internal class FastCommandHolder {
 
 /**
  * What WebFlux built to answer a request with, read from the server's own [HttpHandler]: the [filters] and
- * [exceptionHandlers] it runs, as instances, however each came to it (a bean of any scope or of a parent context, a
- * `FactoryBean`'s, one a `WebHttpHandlerBuilderCustomizer` added).
+ * [exceptionHandlers] it runs and the handler mappings its [dispatcher] asks, in its order, as instances, however each
+ * came to it (a bean of any scope or of a parent context, a `FactoryBean`'s, one a `WebHttpHandlerBuilderCustomizer`
+ * added).
  */
 private class BuiltChain(
     val adapter: HttpWebHandlerAdapter,
     val filters: List<WebFilter>,
     val exceptionHandlers: List<WebExceptionHandler>,
+    val dispatcher: DispatcherHandler,
 ) {
     companion object {
         /**
@@ -107,10 +108,9 @@ private class BuiltChain(
             val handling = (adapter?.delegate as? ExceptionHandlingWebHandler)
                 ?.takeIf { it.isExactly<ExceptionHandlingWebHandler>() }
             val filtering = (handling?.delegate as? FilteringWebHandler)?.takeIf { it.isExactly<FilteringWebHandler>() }
-            if (filtering?.delegate?.isExactly<DispatcherHandler>() != true) {
-                return null
-            }
-            return BuiltChain(adapter, filtering.filters, handling.exceptionHandlers)
+            val dispatcher = (filtering?.delegate as? DispatcherHandler)?.takeIf { it.isExactly<DispatcherHandler>() }
+                ?: return null
+            return BuiltChain(adapter, filtering.filters, handling.exceptionHandlers, dispatcher)
         }
 
         private inline fun <reified T : Any> Any.isExactly(): Boolean = javaClass == T::class.java
@@ -122,10 +122,12 @@ private class BuiltChain(
  * `wowPlatformRoles` and before `WebServerStartStopLifecycle` binds the Netty socket) and activates
  * [FastCommandHandler] on [holder] when safe.
  *
- * The direct ingress goes around WebFlux, so it is on only when nothing but what Wow knows stands in front of its
- * command routes: the guard judges what was built ([BuiltChain]), each filter, exception handler and handler by its
- * class, and then the beans that act outside that chain (an `HttpHandlerDecoratorFactory`, an observation registry) or
- * after it (router functions, handler mappings). [enabled] (`wow.http.direct-ingress.enabled`) turns it off.
+ * The direct ingress goes around WebFlux, so it is on only when nothing but what Wow knows acts on a command of its
+ * routes there. The guard judges what was built ([BuiltChain]): the server's handler and its layers, each filter and
+ * exception handler, each handler mapping the dispatcher asks before the one that serves Wow's routes, and that one
+ * itself. What the dispatcher does not show it reads as the beans it takes them from, of any scope and of a parent
+ * context too: handler adapters, result handlers and router functions. [enabled] (`wow.http.direct-ingress.enabled`)
+ * turns it off.
  */
 internal class FastCommandActivation(
     private val holder: FastCommandHolder,
@@ -142,14 +144,19 @@ internal class FastCommandActivation(
 ) : SmartInitializingSingleton {
     override fun afterSingletonsInstantiated() {
         val forwardedNames = LinkedHashSet<String>()
-        val httpHandler = if (enabled) beanFactory.getBeanProvider(HttpHandler::class.java).ifUnique else null
+        var httpHandler: HttpHandler? = null
+        // The handler is read last: reading it builds it, which nothing else did yet in a lazy context.
         val refusal = checkSwitch()
+            ?: checkCallerResolver()
             ?: checkBasePath()
-            ?: checkBuiltChain(httpHandler, forwardedNames)
             ?: checkHandlerDecorators()
             ?: checkObservationRegistry()
-            ?: checkRoutes()
-            ?: checkCallerResolver()
+            ?: checkRouters()
+            ?: checkDispatch()
+            ?: checkBuiltChain(
+                beanFactory.getBeanProvider(HttpHandler::class.java).ifUnique.also { httpHandler = it },
+                forwardedNames,
+            )
 
         if (refusal != null) {
             holder.active = null
@@ -202,6 +209,36 @@ internal class FastCommandActivation(
             ?: chain.adapter.forwardedHeaderTransformer?.let {
                 "a ForwardedHeaderTransformer (${it.javaClass.name}) is present"
             }
+            ?: checkObservation(chain.adapter)
+            ?: checkMappings(chain.dispatcher)
+    }
+
+    /** One the builder was given, which no bean here may be: a parent context's, a customizer's. */
+    private fun checkObservation(adapter: HttpWebHandlerAdapter): String? =
+        if (ClassUtils.isPresent(OBSERVATION_REGISTRY_CLASS, beanFactory.javaClass.classLoader)) {
+            ObservationGuard.registryOf(
+                adapter
+            )?.let { "active ObservationRegistry (${it.javaClass.name}) is built in" }
+        } else {
+            null
+        }
+
+    /** The mapping that serves Wow's routes is WebFlux's own, and the dispatcher asks no unknown one before it. */
+    private fun checkMappings(dispatcher: DispatcherHandler): String? {
+        val mappings = dispatcher.handlerMappings.orEmpty()
+        val routes = ROUTER_FUNCTION_MAPPING.takeIf(beanFactory::containsBean)?.let(beanFactory::getBean)
+        val position = mappings.indexOfFirst { it === routes }
+        if (position < 0 || routes !is RouterFunctionMapping || routes.javaClass != RouterFunctionMapping::class.java) {
+            return "WebFlux's own $ROUTER_FUNCTION_MAPPING does not serve the routes"
+        }
+        mappings.subList(0, position).firstOrNull { !isSafePrecedingHandlerMapping(it) }?.let {
+            return "a HandlerMapping (${it.javaClass.name}) precedes $ROUTER_FUNCTION_MAPPING"
+        }
+        return when {
+            hasCorsConfiguration(routes) -> "$ROUTER_FUNCTION_MAPPING has CORS configuration"
+            routes.apiVersionStrategy != null -> "$ROUTER_FUNCTION_MAPPING has an API version strategy"
+            else -> null
+        }
     }
 
     private fun checkFilters(filters: List<WebFilter>, forwardedNames: MutableSet<String>): String? {
@@ -216,9 +253,7 @@ internal class FastCommandActivation(
 
     private fun checkExceptionHandlers(handlers: List<WebExceptionHandler>): String? {
         for (handler in handlers) {
-            val allowed = handler is GlobalErrors ||
-                handler is ResponseStatusExceptionHandler ||
-                handler.javaClass.name in ALLOWED_EXCEPTION_HANDLERS
+            val allowed = handler is GlobalErrors || handler.javaClass.name in ALLOWED_EXCEPTION_HANDLERS
             if (!allowed) {
                 return "a custom WebExceptionHandler (${handler.javaClass.name}) is present"
             }
@@ -258,30 +293,18 @@ internal class FastCommandActivation(
         return null
     }
 
-    private fun checkRoutes(): String? {
-        val routerNames = beanFactory.getBeanNamesForType(RouterFunction::class.java, true, false)
-        for (name in routerNames) {
-            if (name !in ALLOWED_ROUTER_BEANS) {
-                return "custom RouterFunction bean '$name' is present"
-            }
+    private fun checkRouters(): String? =
+        BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory, RouterFunction::class.java)
+            .firstOrNull { it !in ALLOWED_ROUTER_BEANS }
+            ?.let { "custom RouterFunction bean '$it' is present" }
+
+    /** What the dispatcher runs a route's handler and writes its answer with, which it shows to no one. */
+    private fun checkDispatch(): String? =
+        listOf(HandlerAdapter::class.java, HandlerResultHandler::class.java).firstNotNullOfOrNull { type ->
+            BeanFactoryUtils.beansOfTypeIncludingAncestors(beanFactory, type, true, false).values
+                .firstOrNull { !it.javaClass.name.startsWith(WEBFLUX_PACKAGE) }
+                ?.let { "a custom ${type.simpleName} (${it.javaClass.name}) is present" }
         }
-        val mappings = beanFactory.getBeansOfType(HandlerMapping::class.java, false, false)
-        for ((name, mapping) in mappings) {
-            if (mapping is RouterFunctionMapping) {
-                if (hasCorsConfiguration(mapping)) {
-                    return "RouterFunctionMapping bean '$name' has CORS configuration"
-                }
-                continue
-            }
-            val order = (mapping as? Ordered)?.order
-                ?: OrderUtils.getOrder(mapping.javaClass)
-                ?: Ordered.LOWEST_PRECEDENCE
-            if (order < ROUTER_FUNCTION_MAPPING_ORDER && !isSafePrecedingHandlerMapping(mapping)) {
-                return "HandlerMapping bean '$name' (${mapping.javaClass.name}, order=$order) precedes RouterFunctionMapping"
-            }
-        }
-        return null
-    }
 
     private fun isSafePrecedingHandlerMapping(mapping: HandlerMapping): Boolean {
         val className = mapping.javaClass.name
@@ -311,7 +334,8 @@ internal class FastCommandActivation(
         private const val WEBFLUX_BASE_PATH = "spring.webflux.base-path"
         private const val ACTUATOR_BASE_PATH = "management.endpoints.web.base-path"
         private const val DEFAULT_ACTUATOR_BASE_PATH = "/actuator"
-        private const val ROUTER_FUNCTION_MAPPING_ORDER = -1
+        private const val ROUTER_FUNCTION_MAPPING = "routerFunctionMapping"
+        private const val WEBFLUX_PACKAGE = "org.springframework.web.reactive."
         private const val OBSERVATION_REGISTRY_CLASS = "io.micrometer.observation.ObservationRegistry"
         private const val ADDITIONAL_HEALTH_MAPPING =
             "org.springframework.boot.webflux.actuate.endpoint.web.AdditionalHealthEndpointPathsWebFluxHandlerMapping"
@@ -322,6 +346,8 @@ internal class FastCommandActivation(
         )
 
         private val ALLOWED_EXCEPTION_HANDLERS = setOf(
+            "org.springframework.web.server.handler.ResponseStatusExceptionHandler",
+            "org.springframework.web.reactive.handler.WebFluxResponseStatusExceptionHandler",
             // WebFlux's own, which marks where an error passed through.
             "org.springframework.web.server.handler.ExceptionHandlingWebHandler\$CheckpointInsertingHandler",
             "org.springframework.boot.webflux.autoconfigure.error.DefaultErrorWebExceptionHandler",
@@ -423,4 +449,8 @@ private object ObservationGuard {
         beanFactory.getBeansOfType(ObservationRegistry::class.java, false, false)
             .values
             .firstOrNull { it !== ObservationRegistry.NOOP }
+
+    /** The registry [adapter] observes each request with; null for none. */
+    fun registryOf(adapter: HttpWebHandlerAdapter): ObservationRegistry? =
+        adapter.observationRegistry?.takeIf { it !== ObservationRegistry.NOOP }
 }

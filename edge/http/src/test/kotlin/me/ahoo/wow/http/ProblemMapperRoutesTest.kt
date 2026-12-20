@@ -37,6 +37,7 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.node.ObjectNode
@@ -144,6 +145,21 @@ class ProblemMapperRoutesTest {
                 .header(IDP, says).answer()
             mounted.status.assert().describedAs(says).isEqualTo(known.status)
             mounted.body.assert().describedAs(says).isEqualTo(known.body)
+        }
+    }
+
+    @Test
+    fun `a caller resolver that fails is answered on a query's path as on one no route takes`() {
+        listOf(
+            IllegalStateException("The token does not parse."),
+            StorageUnavailableException("The sessions' store is down."),
+            UpstreamException("The IdP did not answer."),
+        ).forEach { failure ->
+            val http = QueryNode(mappers = listOf(upstream), callers = { throw failure }).http
+            val query = http.post("/$CONTEXT/cart/snapshot/query", """{"kind":"list","filter":{"op":"match-all"}}""")
+            val unknown = http.post("/$CONTEXT/cart/no-such-route", "{}")
+            query.status.assert().describedAs("$failure").isEqualTo(unknown.status)
+            query.body.assert().describedAs("$failure").isEqualTo(unknown.body)
         }
     }
 

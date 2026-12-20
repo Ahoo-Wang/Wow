@@ -48,7 +48,7 @@ outline: deep
 
 上下文自己的服务路由（它的代码声明的处理函数）按 Manifest 列出的样子提供。`wow.http.ops.enabled: true`（默认关闭）还提供运维人员的路由：`/wow/ops/parked` 下的停放条目、读取节点订阅的 `GET /wow/ops/subscriptions`、删除未计划查询索引的 `POST /wow/ops/query-indexes/drop-unplanned`，以及 `/wow/ops/schedules` 下的定时任务与定时器立即触发（`run-job` 与 `fire-timer`；[定时命令](../guide/scheduling#run-on-demand)、[运维控制台](../operate/ops-console)）。
 
-某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`；在存在的路由上，无法解析的 `Wow-Scope` 和该路由不接受的查询参数也在认证调用方之后才被拒绝。
+某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`。为了让两者无法区分，存在的路由也只在认证调用方之后才拒绝无法解析的 `Wow-Scope` 和它不接受的查询参数；[在每个路径上都同样拒绝](#refused)的内容，例如未知的 `Wow-` 头，则先于认证。
 
 ## 请求头 {#request-headers}
 
@@ -145,7 +145,7 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 
 ### 先于 WebFlux 处理的命令 {#direct-ingress}
 
-节点可以先于 WebFlux，直接在 Reactor Netty 上回答公开端口的命令，答案与其他路径上的相同。只有当路由之前没有应用自己的任何东西时它才这样做，并在启动时按 WebFlux 实际构建的结果来判断：服务器的 `HttpHandler` 中的每个过滤器、异常处理器和处理器，无论它以哪种方式进入其中（Bean、`WebHttpHandlerBuilderCustomizer`、父上下文）。只要有一个是 Wow 不认识的，或者存在 `HttpHandlerDecoratorFactory`、生效的 `ObservationRegistry`、`spring.webflux.base-path`、排在 Wow 的路由之前的应用自己的路由或处理器映射、这些路由上的 CORS，或 CoSec 的调用方解析器，每条命令就都经过 WebFlux。节点在启动日志中说明是否使用直接路径，以及不使用的原因。`wow.http.direct-ingress.enabled: false` 关闭它；默认打开。
+节点可以先于 WebFlux，直接在 Reactor Netty 上回答公开端口的命令，答案与经过 WebFlux 时相同。只有当应用自己的任何东西都不会在 WebFlux 中作用于命令时它才这样做，并在启动时按实际构建的结果来判断，无论它以哪种方式进入其中（任意作用域的 Bean、`WebHttpHandlerBuilderCustomizer`、父上下文）。存在下列任何一项时，每条命令都经过 WebFlux：Wow 不认识的过滤器、异常处理器、处理器适配器或结果处理器，应用自己的 `HttpHandler` 或 `HttpHandlerDecoratorFactory`，生效的 `ObservationRegistry`，`spring.webflux.base-path`，应用的任何路由函数 Bean，排在服务 Wow 路由的映射之前的处理器映射，CORS 映射或 API 版本管理，以及 CoSec 的调用方解析器。节点在启动日志中说明是否使用直接路径，以及不使用的原因。`wow.http.direct-ingress.enabled: false` 关闭它；默认打开。
 
 ### 聚合 ID {#aggregate-ids}
 

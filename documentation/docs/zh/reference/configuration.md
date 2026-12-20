@@ -267,7 +267,7 @@ The direct path of the public port's commands, ahead of WebFlux.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `wow.http.direct-ingress.enabled` | `Boolean` | `true` | Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same answers. On by default, and then used only when nothing of the application's own stands in front of the routes: no filter, exception handler, handler decorator or handler mapping Wow does not know, no observation registry, no base path and no CoSec; the node logs at its start whether it is used, and why not. Off sends every command through WebFlux. |
+| `wow.http.direct-ingress.enabled` | `Boolean` | `true` | Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same answers. On by default, and then used only when nothing of the application's own acts on a command there: no filter, exception handler, handler adapter, result handler or handler mapping in front of the routes that Wow does not know, no handler decorator, router function, CORS mapping, API versioning, observation registry or base path, and no CoSec; the node logs at its start whether it is used, and why not. Off sends every command through WebFlux. |
 
 ## `wow.http.errors.[<code>]`
 
