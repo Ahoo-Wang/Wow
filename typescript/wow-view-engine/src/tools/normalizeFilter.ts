@@ -21,6 +21,7 @@ import {
   type FilterOperatorName,
   type FilterTree,
   type FilterValue,
+  temporalOf,
 } from '../model/index.js';
 import {
   isFilterGroup,
@@ -253,7 +254,11 @@ function convertFieldExpression(
           : FilterOperators.LTE;
       // A date field compares by on-or-before and on-or-after only: a
       // strict bound keeps its meaning by the adjacent one (#9913).
-      const value = strictDateBound(op, expr.value, field.kind === 'date');
+      const value = strictDateBound(
+        op,
+        expr.value,
+        temporalOf(field).type === 'date',
+      );
       if (value === undefined) return null;
       return [
         makeLeaf(

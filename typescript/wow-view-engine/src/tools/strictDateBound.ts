@@ -12,15 +12,18 @@
  */
 
 import { FilterOperators } from '../model/index.js';
+import { isRecordObject } from './text.js';
 
 const DAY_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**
  * The value a strict date bound (`gt`, `lt`) keeps its meaning by as an
  * inclusive one: a day moves to the next (`gt`) or the previous (`lt`)
- * day, an instant is kept (inclusive differs at that instant alone), and a
- * relative or preset value, which has no adjacent bound, is refused
- * (`undefined`). An inclusive bound is kept as given.
+ * day; an instant or a relative value, on a field compared by instant, is
+ * kept (inclusive differs at that one instant alone); an instant on a field
+ * of whole days, whose day depends on a time zone, and a preset, which has
+ * no adjacent bound, are refused (`undefined`). An inclusive bound is kept
+ * as given.
  */
 export function strictDateBound(
   op: string,
@@ -30,16 +33,15 @@ export function strictDateBound(
   if (op !== FilterOperators.GT && op !== FilterOperators.LT) return value;
   const day = typeof value === 'string' ? DAY_ONLY.exec(value.trim()) : null;
   if (!day) {
+    if (dayGrain) return undefined;
+    if (isRecordObject(value) && value.type === 'relative') return value;
     const at =
       typeof value === 'number' && Number.isFinite(value)
         ? value
         : typeof value === 'string'
           ? Date.parse(value)
           : Number.NaN;
-    if (Number.isNaN(at)) return undefined;
-    // An instant on a field of whole days is its day: moved as a day is.
-    if (!dayGrain) return value;
-    return strictDateBound(op, new Date(at).toISOString().slice(0, 10));
+    return Number.isNaN(at) ? undefined : value;
   }
   const date = new Date(
     Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])),

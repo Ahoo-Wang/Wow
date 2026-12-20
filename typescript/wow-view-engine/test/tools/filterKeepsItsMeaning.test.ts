@@ -150,8 +150,8 @@ describe('#9913 a strict date bound keeps its meaning', () => {
     });
   });
 
-  it('refuses a strict bound it cannot keep (a relative value)', () => {
-    const out = leaf('lt', { type: 'relative', amount: 7, unit: 'days' });
+  it('refuses a strict bound it cannot keep (a preset)', () => {
+    const out = leaf('lt', { type: 'preset', preset: 'lastMonth' });
     expect(JSON.stringify(out)).not.toContain('"operator":"lte"');
   });
 });
@@ -609,16 +609,28 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
     });
   });
 
-  it('moves an instant on a day-grain date field by its day', () => {
-    const fields: readonly FieldDefinition[] = [
-      { name: 'day', label: 'Day', kind: 'date' },
-    ];
-    expect(
-      normalizeFilterInput(
-        { op: 'lt', field: 'day', value: '2026-01-31T00:00:00Z' },
-        fields,
-      ),
-    ).toMatchObject({
+  it('refuses a strict instant on a field of whole days, and keeps one on a field compared by instant', () => {
+    const day: FieldDefinition = {
+      name: 'day',
+      label: 'Day',
+      kind: 'date',
+      temporal: { type: 'date' },
+    };
+    const byInstant: FieldDefinition = {
+      name: 'day',
+      label: 'Day',
+      kind: 'date',
+    };
+    const read = (field: FieldDefinition, value: unknown) =>
+      normalizeFilterInput({ op: 'lt', field: 'day', value }, [field]);
+    for (const value of [
+      '2026-01-31T00:00:00',
+      '2026-01-31T00:00:00+08:00',
+      Date.UTC(2026, 0, 31),
+    ]) {
+      expect(JSON.stringify(read(day, value))).not.toContain('"lte"');
+    }
+    expect(read(day, '2026-01-31')).toMatchObject({
       children: [
         { operator: 'lte', value: { type: 'absolute', from: '2026-01-30' } },
       ],
