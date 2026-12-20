@@ -118,6 +118,11 @@ describe('the time beside the calendar', () => {
     expect(document.activeElement).toBe(box('From time hour'));
     expect(box('To time hour')).toBeTruthy();
     expect(day.changes).toEqual([]);
+
+    // Folded again with no time typed: nothing to write.
+    await user.click(screen.getByRole('button', { name: 'Remove time' }));
+    expect(day.changes).toEqual([]);
+    expect(screen.getByText('Whole day')).toBeTruthy();
   });
 
   it('types 09:05 to the minute, moving on from the hour by itself', async () => {

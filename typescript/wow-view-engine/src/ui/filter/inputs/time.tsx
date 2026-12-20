@@ -136,7 +136,7 @@ export function TimeOfDay({
             className="fve:self-start"
             disabled={disabled}
             onClick={() => {
-              if (from.time !== '' || (range && to.time !== '')) onClear();
+              if (timed) onClear();
               setOpen(false);
               land.current = 'add';
               announcer.say(messages.label('label.date.time-removed'));
