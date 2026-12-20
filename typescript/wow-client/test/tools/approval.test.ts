@@ -191,6 +191,7 @@ describe('runWowToolWithApproval', () => {
     expect(requestApproval).not.toHaveBeenCalled();
     expect(result).toEqual({
       status: 'executed',
+      ok: true,
       risk: 'safe',
       approval: null,
       prompt: null,
@@ -238,6 +239,7 @@ describe('runWowToolWithApproval', () => {
     expect(seenRequests[0]?.prompt?.risk).toBe('confirm');
     expect(result).toEqual({
       status: 'executed',
+      ok: true,
       risk: 'confirm',
       approval: 'confirmed',
       confirmedAt: 1_700_000_000_000,
@@ -334,6 +336,7 @@ describe('runWowToolWithApproval', () => {
     expect(requestApproval).not.toHaveBeenCalled();
     expect(result).toEqual({
       status: 'executed',
+      ok: true,
       risk: 'confirm',
       approval: 'auto_approved',
       confirmedAt: 1_700_000_000_123,
@@ -771,7 +774,11 @@ describe('runWowToolWithApproval', () => {
         observer: event => events.push(event),
       },
     );
-    expect(softFailRes.status).toBe('executed');
+    expect(softFailRes).toMatchObject({
+      status: 'executed',
+      ok: false,
+      errorCode: 'validation_failed',
+    });
     expect(events).toEqual([
       {
         toolName: 'sample_write',

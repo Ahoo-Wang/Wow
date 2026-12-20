@@ -23,6 +23,8 @@ import {
 } from '../../src/dsl.js';
 import { createWowClientTools } from '../../src/tools/index.js';
 import { isSensitiveKey } from '../../src/tools/redact.js';
+import { runWowToolWithApproval } from '../../src/tools.js';
+import type { WowTool } from '../../src/dsl/toolContract.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
 
@@ -114,4 +116,36 @@ describe('#9879 a key is sensitive by its whole words', () => {
     expect((out.rows as ToolJsonObject[])[0].inputTokens).toBe(1200);
     expect(JSON.stringify(out.warnings ?? [])).not.toContain('redacted');
   });
+});
+
+describe('#9880 executed says whether the tool reported success', () => {
+  const tool = (output: ToolJsonObject): WowTool => ({
+    name: 'sample_write',
+    description: 'A write.',
+    inputSchema: { type: 'object', properties: {} },
+    confirm: 'user',
+    risk: 'confirm',
+    execute: async () => output,
+  });
+
+  it.each([
+    [{ ok: false, code: 'forbidden', message: 'No.' }, false, 'forbidden'],
+    [
+      { ok: false, code: 'stale_confirmation', message: 'Changed.' },
+      false,
+      'stale_confirmation',
+    ],
+    [{ ok: true, id: 'x' }, true, undefined],
+  ])(
+    'a confirmed run of a tool answering %j is ok: %s',
+    async (output, ok, errorCode) => {
+      const result = await runWowToolWithApproval(tool(output), {}, CALL(), {
+        requestApproval: () => 'confirmed',
+      });
+      expect(result).toMatchObject({ status: 'executed', ok });
+      expect(result.status === 'executed' && result.errorCode).toBe(
+        errorCode ?? undefined,
+      );
+    },
+  );
 });
