@@ -12,6 +12,7 @@ import {
   MEASURE,
   WALK,
   failedQueries,
+  measureTables,
   readMeasure,
   walkTables,
 } from './bench-measure.mjs';
@@ -336,6 +337,55 @@ test('the access-dataset suite times each dataset query of both arms, ABBA, and 
   assert.equal(readMeasure(join(dir, 'nothing')), undefined);
   assert.equal(quantile([], 0.5), null);
   assert.equal(quantile([3, 1, 2], 0.99), 3);
+});
+
+test('a ratio is judged only by a band of two good runs of each arm, else undetermined (#9978)', () => {
+  const run = (arm, p50) => ({
+    arm,
+    status: p50 ? 'ok' : 'failed',
+    ...(p50 ? { measure: { shapes: { list: { p50 } } } } : {}),
+  });
+  const verdict = (claims, policy) =>
+    measureTables({
+      arms: [{ id: 'claims' }, { id: 'policy' }],
+      runs: [
+        ...claims.map(p50 => run('claims', p50)),
+        ...policy.map(p50 => run('policy', p50)),
+      ],
+    })
+      .find(line => line.startsWith('| list | ×'))
+      .split(' | ')
+      .slice(1, 3);
+  const none = 'undetermined (fewer than two good runs an arm)';
+  for (const [claims, policy, expected] of [
+    // Round 2 of both arms failed: nothing measured the noise.
+    [
+      [12, 0],
+      [12.6, 0],
+      ['×1.05', none],
+    ],
+    // One arm's spread is not the other's.
+    [
+      [12, 12.1],
+      [12.6, 0],
+      ['×1.05', none],
+    ],
+    [
+      [12, 12.1],
+      [12.6, 12.7],
+      ['×1.05', 'no'],
+    ],
+    [
+      [12, 13],
+      [12.6, 12.7],
+      ['×1.05', 'yes: no conclusion'],
+    ],
+  ])
+    assert.deepEqual(
+      verdict(claims, policy),
+      expected,
+      `${claims} against ${policy}`,
+    );
 });
 
 test('a measure run whose timed queries were answered other than 200 fails, naming each status and its count', () => {
