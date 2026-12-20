@@ -197,6 +197,22 @@ describe('the time filter on a panel whose view the engine has not opened', () =
     expect(JSON.stringify(await call('view_inspect'))).not.toContain('1987');
   });
 
+  it.each(['system:orders:all:x', 'system:orders:mine:'])(
+    'is not taken to reach a view under the malformed id %s',
+    async instanceId => {
+      const { runtime, call } = await opened();
+      expect(
+        await call('dashboard_control', {
+          action: 'update_panel',
+          panelId: 'p1',
+          panelSpec: { instanceId },
+        }),
+      ).toMatchObject({ ok: false, code: 'forbidden' });
+      runtime.apply();
+      expect(JSON.stringify(await call('view_inspect'))).not.toContain('1987');
+    },
+  );
+
   it('is withheld until the view a panel is given is read', async () => {
     const { call } = await opened();
     const [edit, seen] = await Promise.all([

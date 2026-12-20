@@ -38,8 +38,9 @@ const UNOPENED: ReadonlySet<string> = new Set([
  * What the view of `panel` over `definition` says of time: the system
  * view's own field where it names one (`null` for a view read whole), else
  * the definition's; `undefined` where it says nothing or the engine cannot
- * open the view (a system view the definition does not declare, or a panel
- * the board reports as not opened), which the engine wires to nothing.
+ * open the view (a malformed system id, a system view the definition does
+ * not declare, or a panel the board reports as not opened), which the
+ * engine wires to nothing.
  */
 export function panelTimeField(
   runtime: DashboardRuntime,
@@ -60,8 +61,11 @@ export function panelTimeField(
     ) {
       return undefined;
     }
-    const parts =
-      panel.owned === undefined ? (panel.instanceId?.split(':') ?? []) : [];
+    const id = panel.owned === undefined ? (panel.instanceId ?? '') : '';
+    const parts = id.split(':');
+    // An id in the system namespace that names no definition and view is
+    // one the engine opens nothing for.
+    if (id.startsWith('system:') && parts.length !== 3) return undefined;
     const system = parts.length === 3 && parts[0] === 'system';
     const view = system
       ? parts[1] === definition.id
