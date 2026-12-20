@@ -293,7 +293,7 @@ internal class EventBodyDeclarations private constructor(
             profile.eventsField,
             // Every variant of an event is an object of a name; the one of any name, and the system events', have no
             // revision of the aggregate's.
-            listOfNotNull(root.properties.getValue(EventStreamFields.EVENTS).items)
+            listOfNotNull(root.properties[EventStreamFields.EVENTS]?.items)
                 .flatMap { it.alternativesOrSelf() }
                 .mapNotNull { variant ->
                     val name = variant.variant ?: return@mapNotNull null
