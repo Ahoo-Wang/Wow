@@ -102,6 +102,7 @@ agent() {
 # --build-arg is passed here. A stage name, an ARG with no such default and `scratch` are left to the build.
 pull_bases() {
   local file=$1 base attempt bases
+  # shellcheck disable=SC2016 # an awk program: its $ are awk's
   bases='
     toupper($1) == "ARG" && !from {
       for (i = 2; i <= NF; i++) if ((eq = index($i, "=")) > 0) {
