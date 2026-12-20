@@ -176,6 +176,19 @@ export function viewPermissionsFromCapabilities(
   };
 }
 
+/** Why the capabilities are not known: nothing says whether a store is there. */
+function unread(
+  why: string,
+  isRefused = false,
+  cause?: unknown,
+): ViewStoreError {
+  return new ViewStoreError(
+    isRefused ? 'FORBIDDEN' : 'UNAVAILABLE',
+    `The view store's capabilities could not be read: ${why}.`,
+    cause === undefined ? {} : { cause },
+  );
+}
+
 /**
  * Probes `GET ${basePath ?? ''}/view-store/capabilities` with `fetcher`,
  * returning `{ available: false, ... }` cleanly on `404` or `501` so hosts can
@@ -203,27 +216,31 @@ export async function probeRemoteViewStoreCapabilities(
     if (failure.status === 404 || failure.status === 501) {
       return UNAVAILABLE_CAPABILITIES;
     }
-    throw error;
+    options.signal?.throwIfAborted();
+    throw unread(
+      failure.reason,
+      failure.status === 401 || failure.status === 403,
+      error,
+    );
   }
   if (response.status === 404 || response.status === 501) {
     return UNAVAILABLE_CAPABILITIES;
   }
   if (!response.ok) {
-    throw new ViewStoreError(
-      response.status === 401 || response.status === 403
-        ? 'FORBIDDEN'
-        : 'UNAVAILABLE',
-      `The view store's capabilities could not be read: HTTP ${response.status}.`,
+    throw unread(
+      `HTTP ${response.status}`,
+      response.status === 401 || response.status === 403,
     );
   }
-  const body =
-    (await response.json()) as Partial<ViewStoreCapabilitiesSnapshot>;
+  let body: Partial<ViewStoreCapabilitiesSnapshot>;
+  try {
+    body = (await response.json()) as Partial<ViewStoreCapabilitiesSnapshot>;
+  } catch (error) {
+    throw unread('the answer is not JSON', false, error);
+  }
   if (body?.available === false) return UNAVAILABLE_CAPABILITIES;
   if (body?.available !== true || !body.audiences) {
-    throw new ViewStoreError(
-      'UNAVAILABLE',
-      "The view store's capabilities could not be read: the answer is not one.",
-    );
+    throw unread('the answer is no capabilities');
   }
   return body as ViewStoreCapabilitiesSnapshot;
 }

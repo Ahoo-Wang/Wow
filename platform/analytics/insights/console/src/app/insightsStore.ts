@@ -37,7 +37,8 @@ export interface InsightsContextValue {
   readonly services: InsightsServices;
   readonly datasetsState: DatasetsState;
   readonly datasetCards: readonly DatasetCardMeta[];
-  readonly storeTier: WowViewStoreTier;
+  /** Where boards are kept; `null` until the store is known. */
+  readonly storeTier: WowViewStoreTier | null;
   readonly ready: boolean;
   readonly rolePreset: EmbedRolePreset;
   readonly colorMode: ColorMode;

@@ -221,7 +221,7 @@ The service's own code stays in `detail.code`; `WowViewStoreErrorCodes` names th
 | A store such as a `WowViewStore` | That store, and never another: when its server says it has no view store, `ready()` and every call fail with `UNAVAILABLE` |
 | `{ kind: 'auto', remote, fallback }` | `remote`, or `fallback` (`'local'`, or `'ephemeral'`) where the server says it has no view store |
 
-Only a 404, a 501 or `available: false` says there is no view store. A timeout, a server error or a refused caller is a failure: `ready()` rejects, and so does the list, rather than showing the browser's views in place of the server's. The next `ready()`, or the next read, asks again.
+Only a 404, a 501 or `available: false` says there is no view store. A timeout, a server error, a refused caller or a malformed answer is a failure, and `ready()` rejects with it. With `{ kind: 'auto' }` the list fails too, rather than showing the browser's views in place of the server's; a store you gave is still read. The next `ready()`, or the next call, asks again.
 
 With a store that answers `capabilities()`, what a reader may do follows the server's answer for the audience of each view, together with the store's own `permissions`. Until the server has answered, nothing is offered that writes.
 

@@ -221,7 +221,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 | 一个存储，例如 `WowViewStore` | 就是这个存储，从不换成别的：它的服务端说没有视图存储时，`ready()` 与每次调用都以 `UNAVAILABLE` 失败 |
 | `{ kind: 'auto', remote, fallback }` | `remote`；服务端说没有视图存储时用 `fallback`（`'local'` 或 `'ephemeral'`） |
 
-只有 404、501 或 `available: false` 才表示没有视图存储。超时、服务端错误或拒绝调用方都是失败：`ready()` 被拒绝，列表也一样，而不是用浏览器里的视图代替服务端的。下一次 `ready()` 或下一次读取会重新询问。
+只有 404、501 或 `available: false` 才表示没有视图存储。超时、服务端错误、拒绝调用方或格式不对的回答都是失败，`ready()` 随之失败。用 `{ kind: 'auto' }` 时列表也会失败，而不是用浏览器里的视图代替服务端的；您给定的存储仍可读取。下一次 `ready()` 或下一次调用会重新询问。
 
 存储能回答 `capabilities()` 时，读者能做什么按服务端对每个视图受众的回答决定，并与存储自己的 `permissions` 同时成立。服务端回答之前，不提供任何写操作。
 

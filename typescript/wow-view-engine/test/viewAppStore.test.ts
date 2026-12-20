@@ -18,6 +18,7 @@
  * reader may do is judged by each view's audience.
  */
 
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ephemeralViewStore,
@@ -32,6 +33,7 @@ import {
   type WowViewAppOptions,
   type WowViewAppStoreOption,
 } from '../src/ui/index.js';
+import { useViewList } from '../src/react/index.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
 
 const apps: WowViewApp[] = [];
@@ -222,6 +224,160 @@ describe.each(BOTH)('the permissions of a server’s store, %s', (_how, as) => {
   });
 });
 
+describe.each(BOTH)('what a server’s store allows, %s', (_how, as) => {
+  it('is drawn as it is known at each answer of the list, a failed one too', async () => {
+    const capabilities = says();
+    capabilities.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'no'));
+    const { remote } = await server(capabilities);
+    let isDown = true;
+    const list: ViewStore['list'] = (id, options) =>
+      isDown
+        ? Promise.reject(new ViewStoreError('UNAVAILABLE', 'down'))
+        : remote.list(id, options);
+    const { app } = appOver(as({ ...remote, list }));
+    const { result } = renderHook(() => useViewList(app.engine, 'orders'));
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.permissions.createPersonal).toBe(false);
+
+    // The server says what it allows; the list itself is still down.
+    act(() => result.current.refresh());
+    await waitFor(() =>
+      expect(result.current.permissions.createPersonal).toBe(true),
+    );
+    isDown = false;
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.permissions).toMatchObject({
+      createPersonal: true,
+      createShared: false,
+    });
+  });
+
+  it('is what both the host and the server allow for everyone’s views', async () => {
+    const permissions: NonNullable<ViewStore['permissions']> = () => ({
+      createPersonal: true,
+      createShared: true,
+      reorder: true,
+      setDefault: true,
+      editSystem: false,
+      editDatasetWording: true,
+      instance: () => ({ save: true, rename: true, delete: true }),
+    });
+    // A store that moves no view keeps every other answer.
+    const { remote } = await server(
+      says({
+        audiences: { ...CAPABILITIES.audiences, system: { edit: true } },
+        datasetWording: { edit: true },
+      }),
+      { permissions, changeAudience: undefined },
+    );
+    const { app } = appOver(as(remote));
+    await app.ready();
+    expect(app.engine.permissions('orders')).toMatchObject({
+      editSystem: false,
+      editDatasetWording: true,
+    });
+  });
+
+  it('follows a view just made, one deleted, and a move a late list does not know', async () => {
+    let late: (() => void) | undefined;
+    const { remote, personal, shared } = await server(says());
+    const list: ViewStore['list'] = async (id, options) => {
+      const page = await remote.list(id, options);
+      if (late !== undefined) await new Promise<void>(done => (late = done));
+      return page;
+    };
+    const { app } = appOver(as({ ...remote, list }));
+    const { engine } = app;
+    const { store } = engine;
+    const may = (id: string) => engine.permissions('orders').instance(id).save;
+    const made = await store.create(view('New', 'personal'), {
+      requestId: 'r1',
+    });
+    expect(may(made.id)).toBe(true);
+    await store.delete(made.id, made.revision, { requestId: 'r2' });
+    expect(may(made.id)).toBe(false);
+
+    await store.list('orders');
+    expect([may(personal.id), may(shared.id)]).toEqual([true, false]);
+    late = () => {};
+    const listing = store.list('orders');
+    await new Promise(done => setTimeout(done));
+    await store.changeAudience!(personal.id, 'shared', personal.revision, {
+      requestId: 'r3',
+    });
+    expect(may(personal.id)).toBe(false);
+    late();
+    await listing;
+    expect(may(personal.id)).toBe(false);
+    late = undefined;
+
+    // Moved by someone else: the conflict says where it is now.
+    const moved = await remote.changeAudience!(
+      shared.id,
+      'personal',
+      shared.revision,
+      { requestId: 'r4' },
+    );
+    await expect(
+      store.rename(shared.id, 'X', shared.revision, { requestId: 'r5' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(moved.scope).toBe('personal');
+    expect(may(shared.id)).toBe(true);
+  });
+
+  it('is asked for before a view is moved', async () => {
+    const { remote, personal } = await server(
+      says({ audiences: { ...CAPABILITIES.audiences, shared: all } }),
+    );
+    const { app } = appOver(as(remote));
+    const moved = await app.engine.changeAudience(personal.id, 'shared');
+    expect(moved.scope).toBe('shared');
+  });
+});
+
+describe('a server that never says what it allows', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['for long enough', () => vi.advanceTimersByTimeAsync(15_000)],
+    ['before the app is disposed', null],
+  ])('is not waited for without end: %s', async (_when, wait) => {
+    vi.useFakeTimers();
+    const capabilities = vi.fn(() => new Promise<never>(() => {}));
+    const { remote } = await server(capabilities);
+    const { app: chosen } = appOver(auto(remote));
+    const { app: kept } = appOver(remote);
+    const settled = Promise.allSettled([
+      chosen.ready(),
+      chosen.engine.store.list('orders'),
+      kept.ready(),
+      kept.engine.store.list('orders'),
+    ]);
+    if (wait) await wait();
+    else [chosen, kept].forEach(app => app.dispose());
+    const outcomes = await settled;
+    expect(outcomes.map(outcome => outcome.status)).toEqual([
+      'rejected',
+      'rejected',
+      'rejected',
+      // A given store is read all the same.
+      'fulfilled',
+    ]);
+    expect((outcomes[0] as PromiseRejectedResult).reason).toMatchObject({
+      name: 'ViewStoreError',
+      code: 'UNAVAILABLE',
+    });
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    // Nothing is kept of it: the next call asks again.
+    chosen.ready().catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    if (wait) expect(capabilities).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('a store that was given', () => {
   it('is never replaced: one its server has not fails ready() and every call alike', async () => {
     const capabilities = says({ available: false });
@@ -254,6 +410,11 @@ describe('a store that was given', () => {
     const { app } = appOver(remote);
     await expect(app.ready()).rejects.toMatchObject({ message: 'busy' });
     expect((await app.engine.store.list('orders')).items).toHaveLength(2);
+    // Nobody knows whether a write may be made.
+    expect(app.engine.permissions('orders')).toMatchObject({
+      createPersonal: false,
+      createShared: false,
+    });
   });
 
   it('that says nothing of capabilities is used as it is', async () => {
@@ -320,6 +481,19 @@ describe('the store `auto` chooses', () => {
     await expect(app.ready()).rejects.toThrow();
     await expect(store.list('orders')).rejects.toThrow();
     await expect(write()).rejects.toThrow();
+    expect(map.size).toBe(0);
+  });
+
+  it('is no browser where the store’s own answer is no capabilities', async () => {
+    const { remote } = await server(
+      vi.fn(async () => ({}) as ViewStoreCapabilitiesSnapshot),
+    );
+    const { map, options } = browser();
+    const { app } = appOver({ kind: 'auto', remote, ...options });
+    await expect(app.ready()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(
+      app.engine.store.create(view('New', 'personal'), { requestId: 'r1' }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(map.size).toBe(0);
   });
 

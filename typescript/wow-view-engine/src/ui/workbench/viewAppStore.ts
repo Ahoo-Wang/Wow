@@ -26,6 +26,7 @@
 import {
   isSystemInstanceId,
   ViewStoreError,
+  type ViewInstance,
   type ViewScope,
 } from '../../model/index.js';
 import { ALLOW_ALL } from '../../runtime/permissions.js';
@@ -155,6 +156,54 @@ export function askedOnce<T>(
   };
 }
 
+/**
+ * How long the server may take to say what its store allows: every call
+ * waits for it, so it is not waited for without end.
+ */
+const ASKING_MS = 15_000;
+
+/**
+ * What `ask` answers of a store, or an `UNAVAILABLE` where it is no answer,
+ * takes longer than `ASKING_MS`, or the app is disposed first.
+ */
+async function capabilitiesOf(
+  ask: (options: ReadOptions) => Promise<ViewStoreCapabilitiesSnapshot>,
+  disposed: AbortSignal,
+): Promise<ViewStoreCapabilitiesSnapshot> {
+  const asking = new AbortController();
+  const stop = (why: string) =>
+    asking.abort(
+      new ViewStoreError(
+        'UNAVAILABLE',
+        `The view store did not say what it allows: ${why}.`,
+      ),
+    );
+  const onDispose = () => stop('the application was disposed');
+  if (disposed.aborted) onDispose();
+  disposed.addEventListener('abort', onDispose, { once: true });
+  const timer = setTimeout(() => stop('it did not answer'), ASKING_MS);
+  try {
+    const { signal } = asking;
+    const answer = await waitedBy(
+      // One that throws rejects like any other.
+      new Promise<ViewStoreCapabilitiesSnapshot>(resolve =>
+        resolve(ask({ signal })),
+      ),
+      signal,
+    );
+    // Only a server that says so has no store; a malformed answer says nothing.
+    if (answer?.available !== true && answer?.available !== false)
+      throw new ViewStoreError(
+        'UNAVAILABLE',
+        'The view store did not say what it allows: the answer is no capabilities.',
+      );
+    return answer;
+  } finally {
+    clearTimeout(timer);
+    disposed.removeEventListener('abort', onDispose);
+  }
+}
+
 function isViewStore(value: unknown): value is CapabilityAwareViewStore {
   return (
     typeof value === 'object' &&
@@ -174,9 +223,31 @@ function scopesSeen(store: ViewStore): {
   scopeOf: (id: string) => ViewScope | undefined;
 } {
   const scopes = new Map<string, ViewScope>();
-  const seen = <T extends { id: string; scope: ViewScope }>(view: T): T => {
-    scopes.set(view.id, view.scope);
+  // What a write answered is newer than a list asked before it.
+  const written = new Map<string, number>();
+  let turn = 0;
+  const seen = <T extends { id: string; scope: ViewScope }>(
+    view: T,
+    asked = (turn += 1),
+  ): T => {
+    if ((written.get(view.id) ?? 0) <= asked) scopes.set(view.id, view.scope);
     return view;
+  };
+  const write = async (
+    sending: () => Promise<ViewInstance>,
+  ): Promise<ViewInstance> => {
+    const note = (view: ViewInstance) => {
+      written.set(view.id, (turn += 1));
+      return seen(view, turn);
+    };
+    try {
+      return note(await sending());
+    } catch (error) {
+      // The view as the server holds it, moved by someone else meanwhile.
+      if (error instanceof ViewStoreError && error.instance)
+        note(error.instance);
+      throw error;
+    }
   };
   const { changeAudience } = store;
   return {
@@ -187,28 +258,25 @@ function scopesSeen(store: ViewStore): {
         ? { permissions: definitionId => store.permissions!(definitionId) }
         : {}),
       async list(definitionId, options) {
+        const asked = (turn += 1);
         const page = await store.list(definitionId, options);
-        page.items.forEach(seen);
+        page.items.forEach(view => seen(view, asked));
         return page;
       },
-      get: async (id, options) => seen(await store.get(id, options)),
-      create: async (input, options) =>
-        seen(await store.create(input, options)),
-      save: async (id, config, revision, options) =>
-        seen(await store.save(id, config, revision, options)),
-      rename: async (id, title, revision, options) =>
-        seen(await store.rename(id, title, revision, options)),
+      async get(id, options) {
+        const asked = (turn += 1);
+        return seen(await store.get(id, options), asked);
+      },
+      create: (input, options) => write(() => store.create(input, options)),
+      save: (id, config, revision, options) =>
+        write(() => store.save(id, config, revision, options)),
+      rename: (id, title, revision, options) =>
+        write(() => store.rename(id, title, revision, options)),
       ...(changeAudience
         ? {
-            changeAudience: async (id, audience, revision, options) =>
-              seen(
-                await changeAudience.call(
-                  store,
-                  id,
-                  audience,
-                  revision,
-                  options,
-                ),
+            changeAudience: (id, audience, revision, options) =>
+              write(() =>
+                changeAudience.call(store, id, audience, revision, options),
               ),
           }
         : {}),
@@ -307,14 +375,17 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
   const { remote } = spec;
   if (!remote) return known(fallback());
   return chosenStore(async () => {
-    const probing = { signal: disposing.signal };
-    const capabilities = remote.capabilities
-      ? await remote.capabilities(probing)
-      : await probeRemoteViewStoreCapabilities(
-          options.fetcher,
-          options.basePath,
-          probing,
-        );
+    const capabilities = await capabilitiesOf(
+      probing =>
+        remote.capabilities
+          ? remote.capabilities(probing)
+          : probeRemoteViewStoreCapabilities(
+              options.fetcher,
+              options.basePath,
+              probing,
+            ),
+      disposing.signal,
+    );
     if (!capabilities.available) return { ...fallback(), capabilities };
     const { store, scopeOf } = scopesSeen(remote);
     const permissions = permissionsUnder(remote, capabilities, scopeOf);
@@ -330,8 +401,8 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
  * A store the host gave: the app's, whatever its server answers. What the
  * server lets the caller do is asked first, by `ready()` or by the first call
  * of the store: a server that has no such store fails them all, until one
- * asking finds it; one that could not be asked leaves it to the store's own
- * answers, and is asked again by the next.
+ * asking finds it. One that could not be asked is read all the same, takes no
+ * write, for nobody knows whether it may, and is asked again by the next call.
  */
 function givenStore(
   given: CapabilityAwareViewStore,
@@ -350,30 +421,22 @@ function givenStore(
       dispose,
     };
   const { store, scopeOf } = scopesSeen(given);
-  const none = () => UNDECIDED;
-  const ofHost = (definitionId: string): ViewPermissions =>
-    given.permissions?.(definitionId) ?? ALLOW_ALL;
-  let permissions: (definitionId: string) => ViewPermissions = none;
+  let permissions: (definitionId: string) => ViewPermissions = () => UNDECIDED;
   let absent = false;
   let decided: DecidedStore | null = null;
   const decide = askedOnce(async (): Promise<DecidedStore> => {
     if (decided) return decided;
-    let capabilities: ViewStoreCapabilitiesSnapshot;
-    try {
-      capabilities = await given.capabilities!({ signal: disposed });
-    } catch (error) {
-      if (!absent) permissions = ofHost;
-      throw error;
-    }
+    const capabilities = await capabilitiesOf(
+      options => given.capabilities!(options),
+      disposed,
+    );
     absent = !capabilities.available;
-    permissions = absent
-      ? none
-      : permissionsUnder(given, capabilities, scopeOf);
     if (absent)
       throw new ViewStoreError(
         'UNAVAILABLE',
         'The view store given to createWowViewApp is not available on its server.',
       );
+    permissions = permissionsUnder(given, capabilities, scopeOf);
     return (decided = { store: asking, tier, capabilities });
   });
   const asked = async (options?: ReadOptions): Promise<ViewStore> => {
@@ -443,9 +506,18 @@ function chosenStore(
       get local() {
         return decided?.store.local;
       },
-      get changeAudience() {
-        const store = decided?.store;
-        return store?.changeAudience?.bind(store);
+      get changeAudience(): ViewStore['changeAudience'] {
+        if (decided) return decided.store.changeAudience?.bind(decided.store);
+        // Not known yet: asked like any other call, and refused then.
+        return async (id, audience, revision, options) => {
+          const store = await chosen(options);
+          if (!store.changeAudience)
+            throw new ViewStoreError(
+              'UNSUPPORTED',
+              'The view store cannot move a view to another audience.',
+            );
+          return store.changeAudience(id, audience, revision, options);
+        };
       },
       permissions: definitionId =>
         decided === null
