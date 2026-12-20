@@ -23,6 +23,7 @@ import type {
 import {
   AggregationExpressionTypes,
   AggregationFunctions,
+  AggregationGroupTypes,
   AggregationMetricTypes,
   DeletionStates,
   FilterOperators,
@@ -35,6 +36,16 @@ import {
 import { readPath } from '../record/path.js';
 
 type AnyFilter = FilterExpression | ElementFilterExpression;
+
+/**
+ * A query this evaluator does not answer, refused whole: a condition, a group
+ * or a metric it left out would be an answer to another question.
+ */
+function unanswered(what: string): never {
+  throw new Error(
+    `localSource does not answer ${what}: ask a Wow query model, or leave it out of the source's descriptor.`,
+  );
+}
 
 function scalarText(value: unknown): string {
   if (
@@ -145,7 +156,8 @@ function matchSearch(
 }
 
 function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
-  if (!('field' in expr) || typeof expr.field !== 'string') return true;
+  if (!('field' in expr) || typeof expr.field !== 'string')
+    return unanswered(`the filter operator "${expr.op}"`);
   const raw = readPath(row, expr.field);
   const candidates = Array.isArray(raw) ? raw : [raw];
   switch (expr.op) {
@@ -185,6 +197,10 @@ function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
       return raw !== null && raw !== undefined;
     case FilterOperators.IS_EMPTY:
       return isEmptyValue(raw);
+    case FilterOperators.IS_EMPTY_STRING:
+      return raw === '';
+    case FilterOperators.IS_NOT_EMPTY_STRING:
+      return typeof raw === 'string' && raw !== '';
     case FilterOperators.EXISTS:
       return raw !== undefined;
     case FilterOperators.NOT_EXISTS:
@@ -199,7 +215,7 @@ function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
     case FilterOperators.AFTER_NOW:
       return typeof raw === 'number' && raw > nowMs;
     default:
-      return true;
+      return unanswered(`the filter operator "${expr.op}"`);
   }
 }
 
@@ -288,11 +304,51 @@ function assignPath(
   if (leaf !== undefined) cursor[leaf] = value;
 }
 
+/** Refuses an aggregation that asks for more than is worked out here. */
+function admitAggregate(query: AggregationQuery): void {
+  if (query.having) unanswered('a having');
+  if (query.elements?.length) unanswered('an expansion of elements');
+  for (const group of query.groupBy ?? []) {
+    if (group.type !== AggregationGroupTypes.TERMS)
+      unanswered(`a group of type "${group.type}"`);
+    else if (group.missingKey !== undefined)
+      unanswered('a group with a key for what is missing');
+  }
+  for (const metric of query.metrics) {
+    if (!ANSWERED_METRICS.has(metric.type))
+      unanswered(`a metric of type "${metric.type}"`);
+    if ('expression' in metric && fieldOfMetric(metric) === undefined)
+      unanswered('a metric over a computed value');
+    if (
+      metric.type === AggregationMetricTypes.NUMERIC &&
+      !ANSWERED_FUNCTIONS.has(metric.function)
+    )
+      unanswered(`the function "${metric.function}"`);
+  }
+}
+
+const ANSWERED_METRICS: ReadonlySet<string> = new Set([
+  AggregationMetricTypes.COUNT,
+  AggregationMetricTypes.NUMERIC,
+  AggregationMetricTypes.DISTINCT_COUNT,
+  AggregationMetricTypes.ANY,
+  AggregationMetricTypes.FIRST,
+  AggregationMetricTypes.LAST,
+]);
+
+const ANSWERED_FUNCTIONS: ReadonlySet<string> = new Set([
+  AggregationFunctions.SUM,
+  AggregationFunctions.AVG,
+  AggregationFunctions.MIN,
+  AggregationFunctions.MAX,
+]);
+
 export function runAggregate(
   rows: readonly RecordData[],
   query: AggregationQuery,
   nowMs: number,
 ): AggregationResult<object> {
+  admitAggregate(query);
   const groups = query.groupBy ?? [];
   if (groups.length === 0) {
     return { rows: [computeMetrics(rows, query.metrics, nowMs)] };
@@ -374,6 +430,21 @@ function compareMetricValue(left: unknown, right: unknown): number {
   return compareScalar(left, right);
 }
 
+/** `rows` in the order a first or last value is taken by, where it names one. */
+function inOrder(
+  rows: readonly RecordData[],
+  metric: AggregationMetric,
+): readonly RecordData[] {
+  const by = 'orderBy' in metric ? metric.orderBy : undefined;
+  if (typeof by !== 'string') return rows;
+  // Only a record that has the order's value counts, as on the server.
+  return rows
+    .filter(row => (readPath(row, by) ?? null) !== null)
+    .sort((left, right) =>
+      compareScalar(readPath(left, by), readPath(right, by)),
+    );
+}
+
 function computeMetric(
   rows: readonly RecordData[],
   metric: AggregationMetric,
@@ -385,7 +456,7 @@ function computeMetric(
   }
   const field = fieldOfMetric(metric);
   if (!field) return null;
-  const values = scoped
+  const values = inOrder(scoped, metric)
     .map(row => readPath(row, field))
     .filter(v => v !== null && v !== undefined);
   if (metric.type === AggregationMetricTypes.DISTINCT_COUNT) {

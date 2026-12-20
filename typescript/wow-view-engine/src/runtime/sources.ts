@@ -232,6 +232,12 @@ function describeLocal(
  * Creates a zero-dependency production {@link ViewSource} backed by an
  * in-memory array or an async loader (deduplicating concurrent in-flight reads
  * and supporting optional caching with {@link LocalViewSource.invalidate}).
+ *
+ * It answers conditions on the records' own values, groups by a field's
+ * values, and counts, sums, averages, extremes, distinct counts and first or
+ * last values. What it does not work out (a duration condition, a date or
+ * number band, a having, a percentile, a computed or derived value, an
+ * expansion of elements) it refuses, so a `descriptor` should not offer it.
  */
 export function localSource<T extends RecordData = RecordData>(
   load:

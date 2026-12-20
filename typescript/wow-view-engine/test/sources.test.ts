@@ -339,6 +339,109 @@ describe('localSource', () => {
     ]);
   });
 
+  it.each([
+    ['is-empty-string', filter.isEmptyString('name'), ['1']],
+    ['is-not-empty-string', filter.isNotEmptyString('name'), ['2']],
+  ])('tells a blank text from none: %s', async (_op, asked, ids) => {
+    const source = localSource([
+      { id: '1', name: '' },
+      { id: '2', name: 'x' },
+      { id: '3', name: null },
+      { id: '4' },
+    ]);
+    const page = await source.paged({ filter: asked });
+    expect(page.list.map(row => (row as RecordData).id)).toEqual(ids);
+  });
+
+  it('takes a first and a last value by the field that orders them', async () => {
+    const source = localSource([
+      { at: 2, stock: 20 },
+      { at: 3, stock: 30 },
+      { at: 1, stock: 10 },
+      { stock: 99 },
+    ]);
+    const { rows } = await source.aggregate({
+      metrics: [
+        aggregation.first('stock', 'opening', { orderBy: 'at' }),
+        aggregation.last('stock', 'closing', { orderBy: 'at' }),
+      ],
+    });
+    expect(rows).toEqual([{ opening: 10, closing: 30 }]);
+  });
+
+  const byDay = {
+    type: AggregationGroupType.DATE_HISTOGRAM,
+    field: 'at',
+    alias: 'day',
+    unit: 'DAY',
+  };
+  const count = aggregation.count('n');
+  const byName = {
+    type: AggregationGroupType.TERMS,
+    field: 'name',
+    alias: 'name',
+  };
+  const unknown = { op: 'NOT_YET_KNOWN', field: 'name' };
+  it.each([
+    ['an unknown operator', { filter: unknown, metrics: [count] }],
+    [
+      'one inside a nor',
+      { filter: { op: 'NOR', operands: [unknown] }, metrics: [count] },
+    ],
+    [
+      'one of a metric’s own filter',
+      { metrics: [{ ...count, filter: unknown }] },
+    ],
+    ['an operator of no field', { filter: { op: 'X' }, metrics: [count] }],
+    ['a date histogram', { groupBy: [byDay], metrics: [count] }],
+    [
+      'a key for what is missing',
+      { groupBy: [{ ...byName, missingKey: '-' }], metrics: [count] },
+    ],
+    [
+      'a having',
+      {
+        groupBy: [byName],
+        metrics: [count],
+        having: aggregation.having.gt('n', 3),
+      },
+    ],
+    ['elements', { elements: [{ path: 'lines' }], metrics: [count] }],
+    [
+      'a percentile',
+      {
+        metrics: [
+          aggregation.percentile(aggregation.field('at'), 'p', {
+            percentile: 95,
+          }),
+        ],
+      },
+    ],
+    [
+      'a standard deviation',
+      { metrics: [aggregation.stddev(aggregation.field('at'), 's')] },
+    ],
+    [
+      'a computed value',
+      {
+        metrics: [
+          aggregation.sum(
+            {
+              type: 'CONSTANT',
+              value: 1,
+            } as never,
+            's',
+          ),
+        ],
+      },
+    ],
+  ])('refuses what it does not work out: %s', async (_what, query) => {
+    const source = localSource([{ at: 1, name: 'x' }]);
+    await expect(source.aggregate(query as never)).rejects.toThrow(
+      'localSource does not answer',
+    );
+  });
+
   it('aggregates exact-text numbers in SUM, AVG, MIN and MAX (#9154)', async () => {
     const exactRows: RecordData[] = [
       { id: '1', amount: '12.50', big: '9007199254740993', tag: 'b' },
