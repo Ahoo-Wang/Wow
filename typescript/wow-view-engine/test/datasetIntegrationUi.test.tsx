@@ -195,7 +195,7 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
     ).toHaveLength(sections);
   });
 
-  it('probes remote capabilities, falls back cleanly on 404/501, and wires ViewHost app/rolePreset/height/tokenSource/entities/cellRenderers', async () => {
+  it('asks nothing of a store with no remote, and wires ViewHost app/rolePreset/height/tokenSource/entities/cellRenderers', async () => {
     const descriptor = retailDescriptor({
       access: { scoped: true, maskedColumns: ['channel'] },
     });
@@ -265,7 +265,7 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
       fetchFn.mock.calls.some(([url]) =>
         String(url).includes('/view-store/capabilities'),
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     // ViewHost accepts app, rolePreset, height, tokenSource="auto", entities, cellRenderers
     render(
@@ -888,9 +888,7 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
     const directStore = ephemeralViewStore();
     const directApp = createWowViewApp({ fetcher, store: directStore });
     expect((await directApp.ready()).storeTier).toBe('remote');
-    expect(directApp.engine.store.permissions?.('d1').createPersonal).toBe(
-      true,
-    );
+    expect(directApp.engine.permissions('d1').createPersonal).toBe(true);
     directApp.dispose();
 
     const backing = ephemeralViewStore();

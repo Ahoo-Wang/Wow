@@ -136,6 +136,10 @@ class HttpCommandCaller internal constructor(
     @Suppress("TooGenericExceptionCaught") // Whatever fails the exchange is a call that reached no result.
     override suspend fun call(call: OutgoingCall): CommandResult {
         val command = call.command
+        // As the target refuses such an id itself: a rejection, which the saga's @OnRejected takes.
+        command.ref.id.takeIf { command.ref.isAssigned }?.let(HttpTransport::unsendable)?.let { refusal ->
+            return HttpTransport.refusedCommand(command.id, command.requestId, command.ref, call.name, refusal, clock())
+        }
         val answer = try {
             transport.exchange(requestOf(call), Exchange.CALL)
         } catch (cancelled: CancellationException) {

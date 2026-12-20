@@ -69,7 +69,7 @@
   }, {
     "name" : "wow.analytics.catalog.require-publication-approval",
     "type" : "java.lang.Boolean",
-    "description" : "Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that computes from sensitive values or lowers a protection takes one either way.",
+    "description" : "Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
     "defaultValue" : false
   }, {

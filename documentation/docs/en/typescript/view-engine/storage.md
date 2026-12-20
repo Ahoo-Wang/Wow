@@ -210,6 +210,21 @@ Every rejection is a [`ViewStoreError`](../../reference/typescript/wow-view-engi
 
 The service's own code stays in `detail.code`; `WowViewStoreErrorCodes` names the view store's codes. The engine handles all of these; do not wrap them.
 
+## In an application made by `createWowViewApp` {#in-a-view-app}
+
+`createWowViewApp` takes the store as its `store` option and decides which one it is once. Every read and write waits for that decision, so a view never lands in a store the list does not read:
+
+| `store` | Where the views are kept |
+| --- | --- |
+| `'local'` (the default), `{ kind: 'local', ... }`, `'auto'` | This browser; nothing is asked of a server |
+| `'ephemeral'`, `{ kind: 'ephemeral', seed }` | Memory, until the page is left |
+| A store such as a `WowViewStore` | That store, and never another: when its server says it has no view store, `ready()` and every call fail with `UNAVAILABLE` |
+| `{ kind: 'auto', remote, fallback }` | `remote`, or `fallback` (`'local'`, or `'ephemeral'`) where the server says it has no view store |
+
+Only a 404, a 501 or `available: false` says there is no view store. A timeout, a server error, a refused caller or a malformed answer is a failure, and `ready()` rejects with it. With `{ kind: 'auto' }` the list fails too, rather than showing the browser's views in place of the server's; a store you gave is still read. The next `ready()`, or the next call, asks again.
+
+With a store that answers `capabilities()`, what a reader may do follows the server's answer for the audience of each view, together with the store's own `permissions`. Until the server has answered, nothing is offered that writes.
+
 ## A store of your own {#a-store-of-your-own}
 
 Not for a Wow backend: `WowViewStore` already handles replays, audience moves, system-view versions and error codes, which is where a hand-written store goes wrong. Write a `ViewStore` only for another backend:

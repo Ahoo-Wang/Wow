@@ -44,8 +44,9 @@ class AnalyticsCatalogProperties(
     /** Whether a dataset reads only the sources an approver approved (`ApproveSource`). */
     var requireSourceApproval: Boolean = false,
     /**
-     * Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that computes from
-     * sensitive values or lowers a protection takes one either way.
+     * Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads
+     * sensitive values other than into a column that masks them, joins a source without its access policy
+     * (`REFERENCE_ONLY`), or lowers a protection, takes one either way.
      */
     var requirePublicationApproval: Boolean = false,
 ) {

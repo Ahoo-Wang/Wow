@@ -326,9 +326,19 @@ describe('localViewStore (Tier 1)', () => {
         json: async () => ({}),
       })),
     };
-    expect(
-      (await probeRemoteViewStoreCapabilities(serverErr, undefined)).available,
-    ).toBe(false);
+    await expect(
+      probeRemoteViewStoreCapabilities(serverErr, undefined),
+    ).rejects.toMatchObject({ name: 'ViewStoreError', code: 'UNAVAILABLE' });
+    const refused = {
+      fetch: vi.fn(async () => ({
+        ok: false,
+        status: 403,
+        json: async () => ({}),
+      })),
+    };
+    await expect(
+      probeRemoteViewStoreCapabilities(refused, undefined),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     const malformed = {
       fetch: vi.fn(async () => ({
@@ -337,9 +347,9 @@ describe('localViewStore (Tier 1)', () => {
         json: async () => ({ unexpected: true }),
       })),
     };
-    expect(
-      (await probeRemoteViewStoreCapabilities(malformed, undefined)).available,
-    ).toBe(false);
+    await expect(
+      probeRemoteViewStoreCapabilities(malformed, undefined),
+    ).rejects.toMatchObject({ name: 'ViewStoreError', code: 'UNAVAILABLE' });
 
     const throwing404 = {
       fetch: vi.fn(async () => {
