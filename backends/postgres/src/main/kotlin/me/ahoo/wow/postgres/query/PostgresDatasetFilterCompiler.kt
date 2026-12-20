@@ -14,10 +14,8 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.query.AggregationExpression
-import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
-import me.ahoo.wow.api.query.CaseFolding
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.EndsWithFilter
@@ -50,27 +48,20 @@ import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
-import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.MAX_PATTERN_BYTES
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.TRUE
-import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.comparison
-import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.escapeLike
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
 import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.backend.parseInstantOperand
+import me.ahoo.wow.query.backend.toLongExactOrNull
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import java.math.BigDecimal
-import java.math.BigInteger
 import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
-import java.util.concurrent.TimeUnit
+import me.ahoo.wow.query.backend.toBigDecimalOrNull as coerceBigDecimalOrNull
 
 /**
  * Translates admitted dataset filters and expressions into parameterized PostgreSQL SQL over flat typed columns.
@@ -95,14 +86,18 @@ internal class PostgresDatasetFilterCompiler(
         MatchNoneFilter -> FALSE
         is AndFilter -> filter.operands.joinToString(" AND ", "(", ")") { compile(it) }
         is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { compile(it) }
-        is NorFilter -> "NOT coalesce(" + filter.operands.joinToString(" OR ", "(", ")") { compile(it) } + ", false)"
+        is NorFilter -> norSql(filter.operands, ::compile)
         is IdFilter -> systemEqual(filter, filter.value)
         is IdsFilter -> systemIn(filter, filter.values)
         is TenantIdFilter -> systemEqual(filter, filter.value)
         is OwnerIdFilter -> systemEqual(filter, filter.value)
         is SpaceIdFilter -> systemEqual(filter, filter.value)
-        is ExpressionFilter -> "(${computed(filter.expression)} ${comparison(filter.comparison)} " +
-            parameters.bind(SqlParameter.Float8(filter.value)) + "::float8)"
+        is ExpressionFilter -> expressionFilterSql(
+            computed(filter.expression),
+            filter.comparison,
+            filter.value,
+            parameters,
+        )
         is FieldPredicate -> predicate(filter)
         else -> throw unsupported(filter)
     }
@@ -142,25 +137,12 @@ internal class PostgresDatasetFilterCompiler(
     }
 
     /** Computed expression in IEEE-754 doubles (`float8`). */
-    fun computed(expression: AggregationExpression): String = when (expression) {
-        is AggregationExpression.Field -> "(${raw(columnOf(expression.field))})::float8"
-        is AggregationExpression.Constant -> "${parameters.bind(SqlParameter.Float8(expression.value))}::float8"
-        is AggregationExpression.Binary -> {
-            val left = computed(expression.left)
-            val right = computed(expression.right)
-            when (expression.operator) {
-                AggregationExpressionOperator.ADD -> "($left + $right)"
-                AggregationExpressionOperator.SUBTRACT -> "($left - $right)"
-                AggregationExpressionOperator.MULTIPLY -> "($left * $right)"
-                AggregationExpressionOperator.DIVIDE -> "($left / NULLIF($right, 0))"
-            }
-        }
-        is AggregationExpression.DateDiff -> {
-            val from = epochMillis(expression.from)
-            val to = epochMillis(expression.to)
-            "((($to - $from))::float8 / ${expression.unit.millis})"
-        }
-    }
+    fun computed(expression: AggregationExpression): String = compileComputedExpression(
+        parameters = parameters,
+        expression = expression,
+        fieldAsFloat8 = { "(${raw(columnOf(it))})::float8" },
+        epochMillis = ::epochMillis,
+    )
 
     /** [field] as a `timestamptz` instant expression. */
     fun instant(field: QueryField<*>): String {
@@ -168,7 +150,7 @@ internal class PostgresDatasetFilterCompiler(
         if (column.temporal) return compared(column)
         val epoch = admitted.field(field).temporal as? Temporal.Epoch
             ?: throw QueryExecutionException("Field [${field.path}] stores no instant.")
-        val millis = epochMillisExpr(raw(column), epoch.timeUnit)
+        val millis = epochMillisSql(raw(column), epoch.timeUnit)
         return "to_timestamp(($millis) / 1000.0)"
     }
 
@@ -178,16 +160,7 @@ internal class PostgresDatasetFilterCompiler(
         if (column.temporal) return "(extract(epoch from ${compared(column)}) * 1000.0)"
         val epoch = admitted.field(field).temporal as? Temporal.Epoch
             ?: throw QueryExecutionException("Field [${field.path}] stores no instant.")
-        return epochMillisExpr(raw(column), epoch.timeUnit)
-    }
-
-    private fun epochMillisExpr(rawColumn: String, unit: TimeUnit): String {
-        val perUnit = unit.toNanos(1)
-        return when {
-            unit == TimeUnit.MILLISECONDS -> rawColumn
-            perUnit > NANOS_PER_MILLI -> "($rawColumn * ${perUnit / NANOS_PER_MILLI})"
-            else -> "floor($rawColumn / ${NANOS_PER_MILLI / perUnit}.0)"
-        }
+        return epochMillisSql(raw(column), epoch.timeUnit)
     }
 
     private fun systemColumn(filter: FilterExpression): PostgresDatasetColumn =
@@ -285,59 +258,23 @@ internal class PostgresDatasetFilterCompiler(
         return "(${parameters.bind(SqlParameter.Text(text))}::text = ANY($col))"
     }
 
-    @Suppress("CyclomaticComplexMethod")
     private fun nulPredicate(column: PostgresDatasetColumn, filter: FieldPredicate): String? {
         if (column.family != PostgresDatasetTypeFamily.STRING) return null
-        fun textOf(value: Any?): String? = value.operandValue() as? String
-        return when (filter) {
-            is EqualFilter -> FALSE.takeIf { textOf(filter.value)?.holdsNul() == true }
-            is NotEqualFilter -> TRUE.takeIf { textOf(filter.value)?.holdsNul() == true }
-            is InFilter -> {
-                val rawValues = filter.values
-                if (rawValues.none { textOf(it)?.holdsNul() == true }) return null
-                val held = rawValues.filterNot { textOf(it)?.holdsNul() == true }
-                if (held.isEmpty()) FALSE else inPredicate(column, held, filter.field)
-            }
-            is NotInFilter -> {
-                val rawValues = filter.values
-                if (rawValues.none { textOf(it)?.holdsNul() == true }) return null
-                val held = rawValues.filterNot { textOf(it)?.holdsNul() == true }
-                if (held.isEmpty()) TRUE else "(${inPredicate(column, held, filter.field)}) IS NOT TRUE"
-            }
-            is GreaterThanFilter -> nulRange(column, ">", filter.value, filter.field)
-            is GreaterThanOrEqualFilter -> nulRange(column, ">", filter.value, filter.field)
-            is LessThanFilter -> nulRange(column, "<=", filter.value, filter.field)
-            is LessThanOrEqualFilter -> nulRange(column, "<=", filter.value, filter.field)
-            is BetweenFilter -> {
-                val lowNul = textOf(filter.lowerBound)?.holdsNul() == true
-                val highNul = textOf(filter.upperBound)?.holdsNul() == true
-                if (!lowNul && !highNul) {
-                    null
-                } else {
-                    val low = nulRange(column, ">", filter.lowerBound, filter.field)
-                        ?: "(${compared(column)} >= ${bindScalar(column, filter.lowerBound, filter.field)})"
-                    val high = nulRange(column, "<=", filter.upperBound, filter.field)
-                        ?: "(${compared(column)} <= ${bindScalar(column, filter.upperBound, filter.field)})"
-                    "($low AND $high)"
-                }
-            }
-            is ContainsFilter -> FALSE.takeIf { filter.value.holdsNul() }
-            is StartsWithFilter -> FALSE.takeIf { filter.value.holdsNul() }
-            is EndsWithFilter -> FALSE.takeIf { filter.value.holdsNul() }
-            else -> null
-        }
-    }
-
-    private fun nulRange(
-        column: PostgresDatasetColumn,
-        operator: String,
-        value: Any?,
-        field: QueryField<*>,
-    ): String? {
-        val text = value.operandValue() as? String ?: return null
-        if (!text.holdsNul()) return null
-        val prefix = text.substringBefore('\u0000')
-        return "(${compared(column)} $operator ${bindScalar(column, prefix, field)})"
+        return compileNulPredicate(
+            filter = filter,
+            toOperand = { it },
+            hasNul = { (it.operandValue() as? String)?.holdsNul() == true },
+            nulTextPrefix = { value ->
+                (value.operandValue() as? String)?.takeIf { it.holdsNul() }?.substringBefore(POSTGRES_NUL)
+            },
+            compileIn = { held -> inPredicate(column, held, filter.field) },
+            compileRange = { operator, operand ->
+                "(${compared(column)} $operator ${bindScalar(column, operand, filter.field)})"
+            },
+            compilePrefixRange = { operator, prefix ->
+                "(${compared(column)} $operator ${bindScalar(column, prefix, filter.field)})"
+            },
+        )
     }
 
     @Suppress("CyclomaticComplexMethod")
@@ -403,24 +340,7 @@ internal class PostgresDatasetFilterCompiler(
         comparison: StringComparison,
         leading: Boolean,
         trailing: Boolean,
-    ): String {
-        val target = compared(column)
-        return if (comparison == StringComparison.CASE_INSENSITIVE) {
-            val pattern = (if (leading) "" else "^") + CaseFolding.pattern(operand) + (if (trailing) "" else "$")
-            val bytes = pattern.toByteArray(Charsets.UTF_8).size
-            if (bytes > MAX_PATTERN_BYTES) {
-                throw QueryViolation.StorageUnsupported(
-                    "an ignore-case match of a ${operand.length}-character operand, whose regular expression of " +
-                        "$bytes bytes passes the $MAX_PATTERN_BYTES PostgreSQL is sent",
-                    field,
-                ).rejection()
-            }
-            "($target ~ ${parameters.bind(SqlParameter.Text(pattern))})"
-        } else {
-            val pattern = (if (leading) "%" else "") + operand.escapeLike() + (if (trailing) "%" else "")
-            "($target LIKE ${parameters.bind(SqlParameter.Text(pattern))} ESCAPE '\\')"
-        }
-    }
+    ): String = "(${literalMatchSql(compared(column), field, operand, comparison, leading, trailing, parameters)})"
 
     /** Binds a scalar operand [value] according to [column]'s family; returns SQL placeholder expression. */
     @Suppress("ThrowsCount")
@@ -474,54 +394,8 @@ internal class PostgresDatasetFilterCompiler(
         QueryViolation.StorageUnsupported("filter [${filter.operator}]").rejection()
 
     companion object {
-        private const val NANOS_PER_MILLI = 1_000_000L
+        fun toBigDecimalOrNull(value: Any?): BigDecimal? = coerceBigDecimalOrNull(value)
 
-        fun toBigDecimalOrNull(value: Any?): BigDecimal? = when (value) {
-            is BigDecimal -> value
-            is BigInteger -> BigDecimal(value)
-            is Long, is Int, is Short, is Byte -> BigDecimal.valueOf((value as Number).toLong())
-            is Double -> if (value.isFinite()) BigDecimal.valueOf(value) else null
-            is Float -> if (value.isFinite()) BigDecimal(value.toString()) else null
-            else -> null
-        }
-
-        private fun BigDecimal.toLongExactOrNull(): Long? = try {
-            longValueExact()
-        } catch (_: ArithmeticException) {
-            null
-        }
-
-        fun parseInstant(operand: Any, field: QueryField<*>): Instant = when (operand) {
-            is Instant -> operand
-            is OffsetDateTime -> operand.toInstant()
-            is Number -> Instant.ofEpochMilli(operand.toLong())
-            is String -> parseInstantText(operand, field)
-            else -> throw QueryViolation.StorageUnsupported(
-                "a [${operand.javaClass.simpleName}] operand for a date field",
-                field,
-            ).rejection()
-        }
-
-        private fun parseInstantText(text: String, field: QueryField<*>): Instant = try {
-            when (
-                val parsed = DateTimeFormatter.ISO_DATE_TIME.parseBest(
-                    text,
-                    ZonedDateTime::from,
-                    LocalDateTime::from
-                )
-            ) {
-                is ZonedDateTime -> parsed.toInstant()
-                else -> (parsed as LocalDateTime).toInstant(ZoneOffset.UTC)
-            }
-        } catch (_: DateTimeParseException) {
-            try {
-                LocalDate.parse(text).atStartOfDay(ZoneOffset.UTC).toInstant()
-            } catch (_: DateTimeParseException) {
-                throw QueryViolation.StorageUnsupported(
-                    "a date operand that is not an ISO-8601 date or date-time",
-                    field,
-                ).rejection()
-            }
-        }
+        fun parseInstant(operand: Any, field: QueryField<*>): Instant = parseInstantOperand(operand, field)
     }
 }
