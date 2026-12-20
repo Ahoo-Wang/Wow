@@ -14,6 +14,7 @@
 import {
   AggregationDatePart,
   AggregationDateUnit,
+  AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
@@ -1013,6 +1014,45 @@ describe('the tray’s metric cards', () => {
     // query, and the chart and the sort point at it.
     expect(metric().alias).toBe('amount_1');
     expect(engine.openRuntimes()[0].getSnapshot().issues).toEqual([]);
+  });
+
+  it('keeps a metric’s own condition and display name across a summary swap (#9953)', async () => {
+    const user = userEvent.setup();
+    const shipped = {
+      op: 'and' as const,
+      children: [
+        { field: 'status', operator: FilterOperator.EQ, value: 'SHIPPED' },
+      ],
+    };
+    const { engine } = await open({
+      config: {
+        metrics: [
+          {
+            alias: 'gmv',
+            type: AggregationMetricType.NUMERIC,
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'amount',
+            },
+            label: 'GMV',
+            filter: shipped,
+          },
+        ] as AnalysisViewConfig['metrics'],
+      },
+    });
+    await user.click(await screen.findByLabelText('Summary for GMV'));
+    await user.click(await screen.findByRole('option', { name: 'Average' }));
+    await waitFor(() =>
+      expect(draft(engine).metrics[0]).toMatchObject({
+        function: AggregationFunction.AVG,
+      }),
+    );
+    expect(draft(engine).metrics[0]).toMatchObject({
+      alias: 'gmv',
+      label: 'GMV',
+      filter: shipped,
+    });
   });
 
   it('changes a metric summary and removes rows again', async () => {
