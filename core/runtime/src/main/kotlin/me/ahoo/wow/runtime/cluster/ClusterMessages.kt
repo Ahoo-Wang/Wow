@@ -20,6 +20,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
@@ -366,6 +367,7 @@ class CommandWire private constructor(
  * receipt is built after the command was decided.
  */
 @InternalWowApi
+@Poko
 class ReplyTo(
     val context: String,
     val subscription: String,
@@ -383,16 +385,6 @@ class ReplyTo(
 
     /** The saga's execution that derived the command. */
     fun executionId(): ExecutionId = execution
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ReplyTo && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ReplyTo(" +
-        "context=$context, subscription=$subscription, ref=$ref, version=$version, committed=$committed)"
-
-    private fun valueFields(): List<Any?> = listOf(context, subscription, ref, version, committed)
 
     /** This ReplyTo with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
