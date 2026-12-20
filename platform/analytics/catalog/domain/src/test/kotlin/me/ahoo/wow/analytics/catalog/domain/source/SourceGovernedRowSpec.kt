@@ -251,6 +251,25 @@ class SourceGovernedRowSpec {
         }
     }
 
+    @Test
+    fun `a policy row should hold a table whose own table, or the linked one it names, is gone`() = spec(ORDERS_ID) {
+        // The linked table is gone, its row is not.
+        catalog.sameRows[ORDERS] = listOf(STATE)
+        catalog.tables.remove("${FakeCatalog.DATABASE}.$STATE")
+        catalog.rows += stateRow(access = "policy")
+        whenCommand(DraftSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectRejected(SourceRejections.WOW_SOURCE) { message.assert().contains("has the same rows") }
+        }
+        catalog.sameRows.clear()
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        givenCommands(MarkSourceReviewed)
+        // The table itself is gone, and no sync has said so yet.
+        catalog.tables.remove("${FakeCatalog.DATABASE}.$ORDERS")
+        catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+    }
+
     private companion object {
         const val NO_UUID = "00000000-0000-0000-0000-000000000000"
         const val LATER = "2026-10-20 10:00:00.000"
