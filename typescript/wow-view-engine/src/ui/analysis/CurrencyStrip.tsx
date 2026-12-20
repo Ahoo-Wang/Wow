@@ -68,15 +68,17 @@ export function CurrencyStrip({
             variant="outline"
             size="xs"
             data-slot="group-by-currency"
+            // Run at once, unless other edits wait for Apply (#9951).
             onClick={() => {
-              analysis.addGroup(
-                groupOfType(
-                  field,
-                  AggregationGroupTypes.TERMS,
-                  freeAlias(field.field, usedAliases(analysis)),
+              analysis.editNow(() =>
+                analysis.addGroup(
+                  groupOfType(
+                    field,
+                    AggregationGroupTypes.TERMS,
+                    freeAlias(field.field, usedAliases(analysis)),
+                  ),
                 ),
               );
-              analysis.submit();
             }}
           >
             {messages.label('label.analysis.group-by-currency', {

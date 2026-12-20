@@ -17,7 +17,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.postgres.PostgresFailures
@@ -40,7 +39,9 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
+import java.sql.SQLTimeoutException
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -65,11 +66,16 @@ import kotlin.time.TimeSource
  * run on [dispatcher], virtual threads by default.
  *
  * An acquisition, a renewal and a heartbeat take at most the TTL they are given, never more than the connection's own
- * network timeout (`wow.postgres.operation-timeout`) ([LeaseStore]'s time bound): the pinned connection waits for their
- * reply that long at most, which matters twice here, since the store's operations run one at a time and a renewal
- * would otherwise wait behind an acquisition held by a row lock or a server that stopped answering. A call that times
- * out loses its connection (pgjdbc closes it) and fails as transient; the next operation borrows another. The server
- * may still apply its write: an autocommitted statement carries no server bound ([PostgresTimeouts]).
+ * network timeout (`wow.postgres.operation-timeout`) ([LeaseStore]'s time bound), the wait for the operation ahead of
+ * them on the connection included: since the store's operations run one at a time, a renewal would otherwise wait
+ * behind an acquisition held by a row lock, or a read whose reply was lost, past its TTL (#9796). No call waits for
+ * its reply longer than the shortest TTL this store has been given, once it has been given one (a release, a leave
+ * and a read of the owners or members have no TTL of their own), so none holds the connection longer than a renewal
+ * may wait. Borrowing a new connection, after one was lost, waits as the pool does. A call that runs out of its time waiting for the
+ * connection fails as transient ([SQLTimeoutException]) and leaves it to the operation ahead; one that runs out
+ * waiting for its reply loses its connection (pgjdbc closes it) and fails as transient; the next operation borrows
+ * another. The server may still apply its write: an autocommitted statement carries no server bound
+ * ([PostgresTimeouts]).
  *
  * A heartbeat also deletes the member records of its membership long expired ([LeaseStore.heartbeat],
  * [ExpiredMembers]): one statement on the key's service and membership, at most once per TTL.
@@ -99,7 +105,7 @@ class PostgresLeaseStore(
 
     override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
         val now = clock.millis()
-        return single(ACQUIRE, ::leaseOf, within = ttl) {
+        return single(ACQUIRE, ::leaseOf, within = given(ttl)) {
             setString(1, group.service)
             setString(2, group.name)
             setInt(3, partition)
@@ -121,7 +127,7 @@ class PostgresLeaseStore(
             return emptyList()
         }
         val now = clock.millis()
-        return execute(RENEW, within = ttl) {
+        return execute(RENEW, within = given(ttl)) {
             setLong(1, now + ttl.inWholeMilliseconds)
             setString(2, group.service)
             setString(3, group.name)
@@ -132,7 +138,10 @@ class PostgresLeaseStore(
         }
     }
 
-    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean = execute(RELEASE) {
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean = execute(
+        RELEASE,
+        within = shortest(),
+    ) {
         setString(1, group.service)
         setString(2, group.name)
         setInt(3, partition)
@@ -141,7 +150,7 @@ class PostgresLeaseStore(
         executeUpdate() == 1
     }
 
-    override suspend fun owners(group: LeaseGroup): List<Lease> = execute(OWNERS) {
+    override suspend fun owners(group: LeaseGroup): List<Lease> = execute(OWNERS, within = shortest()) {
         setString(1, group.service)
         setString(2, group.name)
         setLong(3, clock.millis())
@@ -159,7 +168,7 @@ class PostgresLeaseStore(
         val started = TimeSource.Monotonic.markNow()
         val expiresAt = clock.millis() + ttl.inWholeMilliseconds
         val sorted = groups.toSortedSet()
-        val member = execute(HEARTBEAT, within = ttl) {
+        val member = execute(HEARTBEAT, within = given(ttl)) {
             setString(1, service)
             setString(2, membership)
             setString(3, node)
@@ -204,7 +213,10 @@ class PostgresLeaseStore(
         }
     }
 
-    override suspend fun members(service: String, membership: String): List<Member> = execute(MEMBERS) {
+    override suspend fun members(service: String, membership: String): List<Member> = execute(
+        MEMBERS,
+        within = shortest(),
+    ) {
         setString(1, service)
         setString(2, membership)
         setLong(3, clock.millis())
@@ -212,7 +224,7 @@ class PostgresLeaseStore(
     }
 
     override suspend fun leave(service: String, node: String, membership: String) {
-        execute(LEAVE) {
+        execute(LEAVE, within = shortest()) {
             setString(1, service)
             setString(2, membership)
             setString(3, node)
@@ -235,6 +247,28 @@ class PostgresLeaseStore(
     @Volatile
     private var pinned: Pinned? = null
     private val pinning = Mutex()
+
+    /** The shortest TTL a call has given this store ([given]), in milliseconds: [Long.MAX_VALUE] until one has. */
+    private val shortestTtl = AtomicLong(Long.MAX_VALUE)
+
+    /** [ttl], recorded as the shortest given this store when it is ([shortest]). */
+    private fun given(ttl: Duration): Duration {
+        shortestTtl.accumulateAndGet(ttl.inWholeMilliseconds.coerceAtLeast(1), ::minOf)
+        return ttl
+    }
+
+    /** The shortest TTL a call has given this store ([given]), or null before any has: what bounds the other calls. */
+    private fun shortest(): Duration? = shortestTtl.get().takeIf { it != Long.MAX_VALUE }?.milliseconds
+
+    /**
+     * How long a call may hold the connection waiting for its reply: what is [left] of its own bound, and never more
+     * than the [shortest] TTL, so that a call with a long TTL (a snapshot or access lease) does not hold the
+     * connection longer than a renewal with a short one may wait for it.
+     */
+    private fun holding(left: Duration?): Duration? {
+        val shortest = shortest() ?: return left
+        return if (left == null || left > shortest) shortest else left
+    }
 
     /** Whether it was closed ([close]): written under [pinning], or by a [close] that stopped waiting for it. */
     @Volatile
@@ -293,26 +327,77 @@ class PostgresLeaseStore(
         }
     }
 
-    /** Runs [sql] on the pinned connection, its reply waited for at most [within] when given ([bounded]). */
+    /**
+     * Runs [sql] on the pinned connection, the whole call taking at most [within] when given: the wait for the
+     * operation ahead of it ([lockWithin]), then for its reply, with what is left and at most the [shortest] TTL
+     * ([holding], [bounded]). A call with nothing left once it has the connection fails ([busy]), its statement
+     * never sent. Borrowing a connection after one was lost waits as the pool does, outside the bound.
+     */
     private suspend fun <T> execute(
         sql: String,
         within: Duration? = null,
         block: PreparedStatement.() -> T,
-    ): T = dispatcher.jdbc {
-        pinning.withLock {
-            check(!closed) { CLOSED }
-            val held = pinned ?: borrow()
+    ): T {
+        val started = TimeSource.Monotonic.markNow()
+        return dispatcher.jdbc {
+            lockWithin(within, started)
             try {
-                bounded(held.connection, within) { held.connection.prepareStatement(sql).use { it.block() } }
-            } catch (failure: SQLException) {
-                if (PostgresFailures.isTransient(failure) || held.connection.isClosed) {
-                    pinned = null
-                    runCatching { release(held) }
+                check(!closed) { CLOSED }
+                val held = pinned ?: borrow()
+                val left = within?.let { it - started.elapsedNow() }
+                if (left != null && !left.isPositive()) {
+                    throw busy(within)
                 }
-                throw failure
+                try {
+                    bounded(held.connection, holding(left)) {
+                        held.connection.prepareStatement(sql).use { it.block() }
+                    }
+                } catch (failure: SQLException) {
+                    if (PostgresFailures.isTransient(failure) || held.connection.isClosed) {
+                        pinned = null
+                        runCatching { release(held) }
+                    }
+                    throw failure
+                }
+            } finally {
+                pinning.unlock()
             }
         }
     }
+
+    /**
+     * Takes [pinning], waiting for it at most what is left of [within] since [started] when given: a call whose time
+     * runs out first fails as transient ([busy]) without it. As in [closeWithin], a lock handed over as the time runs
+     * out, or as the call is cancelled, is not left held (#7620).
+     */
+    private suspend fun lockWithin(within: Duration?, started: TimeSource.Monotonic.ValueTimeMark) {
+        if (within == null) {
+            pinning.lock()
+            return
+        }
+        var locked = false
+        try {
+            // A time already run out returns null at once.
+            withTimeoutOrNull(within - started.elapsedNow()) {
+                pinning.lock()
+                locked = true
+            }
+        } catch (cancelled: CancellationException) {
+            if (locked) {
+                pinning.unlock()
+            }
+            throw cancelled
+        }
+        if (!locked) {
+            throw busy(within)
+        }
+    }
+
+    /** The failure of a call whose time ran out before the operation ahead of it gave the connection up. */
+    private fun busy(within: Duration): SQLTimeoutException =
+        SQLTimeoutException(
+            "The lease store's connection stayed busy with an earlier operation past this call's $within."
+        )
 
     /**
      * Runs [block] with [connection] waiting at most [within] for a reply, when that is shorter than its own network

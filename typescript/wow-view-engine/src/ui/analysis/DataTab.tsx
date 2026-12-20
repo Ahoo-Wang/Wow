@@ -42,6 +42,7 @@ import {
   ProfileSlots,
 } from './StatisticalOptions.js';
 import { SeriesList } from './SeriesList.js';
+import { UnplacedStages } from './UnplacedStages.js';
 import {
   ChoiceField,
   NameField,
@@ -285,14 +286,15 @@ function FunnelData({ chart, shape, rows, label, onChange }: OptionsPageProps) {
     );
   }
   const stages = spec.stages;
-  // The order in force, followed by any value the result has that the
-  // order does not name yet — a group the analyst has not placed.
-  const order = [
-    ...stages.order,
-    ...stageValues(rows, stages.category).filter(
-      value => !stages.order.includes(value),
-    ),
-  ];
+  // An order of two or more is the analyst's, and the funnel draws it and
+  // nothing else: a value it does not name is listed apart, as not drawn,
+  // with a way to add it (#9955). Short of that the funnel is completed
+  // from the rows (`withStagesFrom`), so their values are its stages.
+  const placed = stages.order.length >= 2;
+  const unplaced = stageValues(rows, stages.category).filter(
+    value => !stages.order.includes(value),
+  );
+  const order = placed ? stages.order : [...stages.order, ...unplaced];
   return (
     <>
       <SlotSelect
@@ -332,6 +334,11 @@ function FunnelData({ chart, shape, rows, label, onChange }: OptionsPageProps) {
             ),
           )
         }
+      />
+      <UnplacedStages
+        values={placed ? unplaced : []}
+        name={value => label(stages.category, value)}
+        onAdd={value => update(withStageOrder(spec, [...stages.order, value]))}
       />
     </>
   );

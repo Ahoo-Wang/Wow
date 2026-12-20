@@ -25,8 +25,11 @@ import {
   Lines,
   SaveBar,
   Section,
+  useEdition,
+  type Edition,
   useSaving,
   useYesNo,
+  versionOf,
 } from "./parts.tsx";
 import {
   changedSensitivity,
@@ -41,15 +44,18 @@ import {
 function ScopeForm({
   id,
   state,
+  edition,
   refresh,
 }: {
   id: string;
   state: SourceState;
+  /** The version the record's forms edit from. */
+  edition: Edition;
   refresh: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh);
+  const saving = useSaving(refresh, edition);
   const [tenant, setTenant] = useState(state.tenantColumn ?? "");
   const [owner, setOwner] = useState(state.ownerColumn ?? "");
   const [space, setSpace] = useState(state.spaceColumn ?? "");
@@ -63,14 +69,18 @@ function ScopeForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!("references" in parsed)) return;
-    saving.save(() =>
-      commands.reviseSource(id, {
-        tenantColumn: tenantless ? null : column(tenant),
-        ownerColumn: tenantless ? null : column(owner),
-        spaceColumn: tenantless ? null : column(space),
-        tenantless,
-        references: parsed.references,
-      }),
+    saving.save((expectedVersion) =>
+      commands.reviseSource(
+        id,
+        {
+          tenantColumn: tenantless ? null : column(tenant),
+          ownerColumn: tenantless ? null : column(owner),
+          spaceColumn: tenantless ? null : column(space),
+          tenantless,
+          references: parsed.references,
+        },
+        expectedVersion,
+      ),
     );
   };
 
@@ -127,7 +137,7 @@ function ScopeForm({
           </p>
         ) : null}
       </Section>
-      <SaveBar saving={saving} disabled={"line" in parsed} />
+      <SaveBar saving={saving} disabled={"line" in parsed} reload={edition.reload} />
     </form>
   );
 }
@@ -145,15 +155,18 @@ const LEVEL_WORDS = {
 function SensitivityForm({
   id,
   rows,
+  edition,
   refresh,
 }: {
   id: string;
   rows: SensitivityRow[];
+  /** The version the record's forms edit from. */
+  edition: Edition;
   refresh: () => void;
 }) {
   const { t } = useI18n();
   const { commands } = useServices();
-  const saving = useSaving(refresh);
+  const saving = useSaving(refresh, edition);
   const [edited, setEdited] = useState<Record<string, FieldSensitivity>>({});
   const changed = changedSensitivity(rows, edited);
   const edit = (row: SensitivityRow, change: Partial<FieldSensitivity>) =>
@@ -167,8 +180,13 @@ function SensitivityForm({
     event.preventDefault();
     if (changed.length === 0) return;
     // Once saved, the record read again holds what was edited.
-    saving.save(() =>
-      commands.reviewSensitivity(id, changed).then(() => setEdited({})),
+    saving.save((expectedVersion) =>
+      commands
+        .reviewSensitivity(id, changed, expectedVersion)
+        .then((result) => {
+          setEdited({});
+          return result;
+        }),
     );
   };
 
@@ -244,7 +262,11 @@ function SensitivityForm({
             })}
           </tbody>
         </table>
-        <SaveBar saving={saving} disabled={changed.length === 0} />
+        <SaveBar
+          saving={saving}
+          disabled={changed.length === 0}
+          reload={edition.reload}
+        />
       </Section>
     </form>
   );
@@ -265,6 +287,7 @@ export function SourceReading({
   const state = sourceOf(row.data);
   const id = String(row.key);
   const analyst = state.kind !== "WOW";
+  const edition = useEdition(id, versionOf(row.data), refresh);
   const enrichment = state.enrichment;
   return (
     <div className="flex flex-col gap-5">
@@ -302,9 +325,10 @@ export function SourceReading({
       <Lines title={t("refusals")} lines={state.refusals ?? []} />
       {!complete ? null : analyst ? (
         <ScopeForm
-          key={`scope-${id}`}
+          key={`scope-${id}-${edition.seed}`}
           id={id}
           state={state}
+          edition={edition}
           refresh={refresh}
         />
       ) : (
@@ -312,9 +336,10 @@ export function SourceReading({
       )}
       {complete ? (
         <SensitivityForm
-          key={`sensitivity-${id}`}
+          key={`sensitivity-${id}-${edition.seed}`}
           id={id}
           rows={sensitivityRows(state)}
+          edition={edition}
           refresh={refresh}
         />
       ) : null}

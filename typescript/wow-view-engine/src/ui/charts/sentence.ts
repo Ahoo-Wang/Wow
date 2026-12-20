@@ -335,7 +335,15 @@ export function trendSentence(
   ctx: ReadingContext,
 ): string | undefined {
   const card = spec?.metric;
-  const points = data.trend ?? [];
+  // The period under way, which the headline skipped, is read for nothing
+  // here either: half a day is no lowest and no fall (#9939).
+  const skipped =
+    data.period?.skipped === undefined
+      ? undefined
+      : { at: data.period.skipped };
+  const points = (data.trend ?? []).filter(
+    point => skipped === undefined || point.x !== skipped.at,
+  );
   if (points.length < 2) return undefined;
   const bounds = highLow(
     points.map(point => ({
@@ -348,17 +356,19 @@ export function trendSentence(
   if (!bounds) return undefined;
   const first = points[0];
   const last = points[points.length - 1];
-  return ctx.messages.label('label.chart.sentence.time', {
-    count: points.length,
-    first: ctx.label(card?.trend?.x, first?.x),
-    last: ctx.label(card?.trend?.x, last?.x),
-    trend: ctx.messages.label(
-      `label.chart.sentence.${fittedDirection(
-        points.map(point => point.value),
-      )}`,
-    ),
-    ...said(ctx, bounds),
-  });
+  return (
+    ctx.messages.label('label.chart.sentence.time', {
+      count: points.length,
+      first: ctx.label(card?.trend?.x, first?.x),
+      last: ctx.label(card?.trend?.x, last?.x),
+      trend: ctx.messages.label(
+        `label.chart.sentence.${fittedDirection(
+          points.map(point => point.value),
+        )}`,
+      ),
+      ...said(ctx, bounds),
+    }) + unfinishedClause(ctx, { unfinished: skipped }, card?.trend?.x)
+  );
 }
 
 /**

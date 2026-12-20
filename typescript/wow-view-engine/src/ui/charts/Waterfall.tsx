@@ -140,6 +140,7 @@ export function Waterfall({
       option={option}
       adapt={adapt}
       onClick={onClick || undefined}
+      notes={basis ? [...notes, words.basis] : notes}
       legend={
         notes.length > 0
           ? chartNotes(notes, 'waterfall-notes', basis)

@@ -177,12 +177,21 @@ eShop 的 Web 界面通过从各服务的 Manifest 生成的 TypeScript 客户�
  * `onProgress` gets each hop's result as it arrives. An admission refusal
  * (an empty basket, say) rejects with its problem (a `WowProblemError`); a hop that does
  * not succeed ends the progress with its result as the `failure`, and a chain
- * that ends before its plan does with its last result as `ended`.
+ * that ends before its plan does with its last result as `ended`. Neither
+ * says what became of the order (a wait that timed out, a hop that failed,
+ * leave it going on or where it was), so a stream over short of the paid
+ * order is followed by a read of the order's state.
+ *
+ * A stream lost after its head rejects with `wow.command.unknown`: whether
+ * the checkout committed is unknown, and checking out again with the request
+ * id the rejection carries (`requestIdOf(error)`, passed as `requestId`) is
+ * answered as the duplicate of a checkout that did commit.
  */
 export async function checkout(
   clients: ShopClients,
   onProgress: (progress: CheckoutProgress) => void,
   signal?: AbortSignal,
+  requestId?: string,
 ): Promise<CheckoutProgress> {
   const stream = await clients.basket.basket.commands.checkoutBasketOwnStream(
     {},
@@ -190,6 +199,7 @@ export async function checkout(
       wait: WaitPlan.of(...CHECKOUT_TO_PAID.map((step) => step.hop)),
       timeout: CHECKOUT_TIMEOUT,
       signal,
+      ...(requestId === undefined ? {} : { requestId }),
     },
   );
   const results: CommandResult[] = [];
@@ -230,6 +240,23 @@ export async function checkout(
   }
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  const over = { ...progress, done: true };
+  if (progress.orderId !== undefined && !isPaid(over)) {
+    const order = await clients.ordering.order.state
+      .get(progress.orderId, { signal })
+      .catch(() => undefined);
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    if (order)
+      progress = {
+        ...progress,
+        order: {
+          status: order.state.status,
+          cancelReason: order.state.cancelReason,
+        },
+      };
   }
   progress = { ...progress, done: true };
   onProgress(progress);

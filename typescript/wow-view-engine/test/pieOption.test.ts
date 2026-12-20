@@ -190,9 +190,16 @@ describe('pieOption', () => {
     const donut = optionOf({ spec: spec({ donut: true }), pickable: true });
     expect(donut.series[0].radius).toEqual(['50%', '72%']);
     expect(donut.series[0].cursor).toBe('pointer');
-    expect(donut.graphic[0].style.text).toBe(
-      '{value|short amount=100}\n{word|Total}',
-    );
+    const positive = { ...data, slices: data.slices.slice(0, 3) };
+    expect(
+      (
+        pieOption(
+          positive,
+          context({ spec: spec({ donut: true }) }),
+          theme,
+        ) as Loose
+      ).graphic[0].style.text,
+    ).toBe('{value|short amount=100}\n{word|Total}');
     expect(
       optionOf({ spec: spec({ donut: true }), adds: false }),
     ).not.toHaveProperty('graphic');
@@ -202,6 +209,28 @@ describe('pieOption', () => {
     expect(
       pieOption(
         { ...data, omitted: 1 },
+        context({ spec: spec({ donut: true }) }),
+        theme,
+      ),
+    ).not.toHaveProperty('graphic');
+  });
+
+  it('writes no whole in a donut’s hole over rows cut short or a slice below zero (#9932)', () => {
+    // The first groups of more: their sum is not the total of all groups.
+    expect(
+      optionOf({ spec: spec({ donut: true }), cutShort: true }),
+    ).not.toHaveProperty('graphic');
+    // A refund of 40 beside 100: the rows add up to 60, the positive
+    // slices to 100; neither is a whole the hole may call the total.
+    expect(
+      pieOption(
+        {
+          type: 'pie',
+          slices: [
+            { category: 'A', value: 100 },
+            { category: 'B', value: -40 },
+          ],
+        },
         context({ spec: spec({ donut: true }) }),
         theme,
       ),

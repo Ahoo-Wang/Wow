@@ -107,6 +107,10 @@ export const chartMessages = {
   'label.chart.target-value': 'Target value',
   'label.chart.slot.stage-order': 'Stage order',
   'label.chart.remove-stage': 'Remove stage {name}',
+  // Values of the stage's dimension the funnel's order does not name: not
+  // drawn until added.
+  'label.chart.stages-unplaced': 'Not drawn',
+  'label.chart.add-stage': 'Add stage {name}',
   'label.chart.compare-mode': 'Comparison',
   'label.chart.compare.delta': 'Difference',
   'label.chart.compare.percent': 'Percent',

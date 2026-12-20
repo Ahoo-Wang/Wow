@@ -86,6 +86,7 @@ export function Candlestick({
       option={option}
       onClick={onClick}
       chunk="statistics"
+      notes={notes}
       legend={chartNotes(notes, 'candlestick-notes')}
       data={{
         'data-chart': 'candlestick',

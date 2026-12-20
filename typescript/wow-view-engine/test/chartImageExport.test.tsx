@@ -172,6 +172,29 @@ describe('the chart as a picture', () => {
     expect(svg).toContain('Conditions: All records');
   });
 
+  it('keeps in its head what the chart says over itself on the page (#9937)', async () => {
+    const files = downloads();
+    // The first groups of more: on the page, the pie's legend says its
+    // shares are of the groups shown; the picture has no such lead.
+    const { user } = show(
+      chartConfig({
+        limit: 2,
+        chart: {
+          type: 'pie',
+          pie: { category: 'warehouse', value: 'orders' },
+        },
+      }),
+    );
+    await screen.findByRole('img', { name: /Record count by Warehouse/ });
+    expect(await screen.findByText(/Shares of the groups shown/)).toBeTruthy();
+    const menu = await exportMenu(user);
+    await user.click(
+      within(menu).getByRole('menuitem', { name: 'Export image (SVG)' }),
+    );
+    await waitFor(() => expect(files).toHaveLength(1));
+    expect(await files[0].blob.text()).toContain('Shares of the groups shown');
+  });
+
   it('says a PNG the page would not draw, and lets the line go', async () => {
     downloads();
     // An image that never loads: a page whose `img-src` refuses `blob:`.

@@ -305,6 +305,51 @@ describe('MetricCard target bar and useAnalysisResult with exact text (#9149, #9
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
+  it("writes an exact-text headline by the card's own format, as its target (#9938)", () => {
+    const data: MetricCardData = {
+      type: 'metric',
+      value: '12345678.90',
+      measured: 12345678.9,
+      target: 20000000,
+    };
+    render(
+      <ViewSurface locale="en-US" messages={defaultMessages}>
+        <MetricCard
+          data={data}
+          spec={{
+            type: 'metric',
+            metric: { metric: 'total', format: 'compact', target: 20000000 },
+          }}
+          name="Total"
+          label={(_alias, value) => `column:${String(value)}`}
+          column={() => 'Total'}
+        />
+      </ViewSurface>,
+    );
+    expect(screen.queryByText('column:12345678.90')).toBeNull();
+    expect(screen.getByText('12.3M')).toBeTruthy();
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuetext')).not.toContain('12345678.90');
+  });
+
+  it('writes a moment headline as its column reads it whatever the format', () => {
+    render(
+      <ViewSurface locale="en-US" messages={defaultMessages}>
+        <MetricCard
+          data={{ type: 'metric', value: '2026-09-18' }}
+          spec={{
+            type: 'metric',
+            metric: { metric: 'latest', format: 'compact' },
+          }}
+          name="Latest"
+          label={(_alias, value) => `column:${String(value)}`}
+          column={() => 'Latest'}
+        />
+      </ViewSurface>,
+    );
+    expect(screen.getByText('column:2026-09-18')).toBeTruthy();
+  });
+
   it('passes numericColumns from projected view into shapeChart and shareRefusals in useAnalysisResult', () => {
     const definition = moneyDefinition();
     const ran = sumConfig({

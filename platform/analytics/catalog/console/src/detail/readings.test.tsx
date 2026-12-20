@@ -62,6 +62,8 @@ describe("a source's detail", () => {
             { path: "customer_id", context: "crm", aggregate: "customer" },
           ],
         },
+        // The version the form was opened from.
+        3,
       ),
     );
     expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
@@ -87,6 +89,7 @@ describe("a source's detail", () => {
       expect(commands.reviseSource).toHaveBeenCalledWith(
         SOURCE_ROWS[0].aggregateId,
         expect.objectContaining({ tenantless: true, tenantColumn: null }),
+        3,
       ),
     );
   });
@@ -123,6 +126,7 @@ describe("a source's detail", () => {
           { path: "buyer", level: "display", keepPrefix: 1, keepSuffix: 4 },
           { path: "customer_id", level: null },
         ],
+        3,
       ),
     );
     expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
@@ -148,6 +152,68 @@ describe("a source's detail", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(
       "nothing is not a column.",
+    );
+  });
+
+  it("says an edit over another editor's was refused, and offers to reload (#9971)", async () => {
+    const { commands } = renderConsole(EDITOR, {
+      path: open("sources", SOURCE_ROWS[0].aggregateId),
+    });
+    commands.reviseSource.mockRejectedValue(
+      new WowProblemError({
+        type: "urn:wow:error:wow.aggregate.version-mismatch",
+        title: "Version mismatch",
+        status: 412,
+        code: "wow.aggregate.version-mismatch",
+      }),
+    );
+    const form = await screen.findByRole(
+      "form",
+      { name: "Scope" },
+      FIRST_RENDER,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "This record changed after the form was opened",
+    );
+    expect(commands.reviseSource).toHaveBeenCalledWith(
+      SOURCE_ROWS[0].aggregateId,
+      expect.anything(),
+      3,
+    );
+    expect(
+      within(form).getByRole("button", { name: "Reload" }),
+    ).toBeInTheDocument();
+  });
+
+  it("sends a form's edit from the version another form's save left (#9971)", async () => {
+    const { commands } = renderConsole(EDITOR, {
+      path: open("sources", SOURCE_ROWS[0].aggregateId),
+    });
+    commands.reviseSource.mockResolvedValue({ version: 4 });
+    const scope = await screen.findByRole(
+      "form",
+      { name: "Scope" },
+      FIRST_RENDER,
+    );
+    await userEvent.click(within(scope).getByRole("button", { name: "Save" }));
+    expect(await within(scope).findByRole("status")).toHaveTextContent(
+      "Saved.",
+    );
+    const sensitivity = screen.getByRole("form", { name: "Sensitivity" });
+    await userEvent.selectOptions(
+      within(sensitivity).getByRole("combobox", { name: "Level id" }),
+      "confidential",
+    );
+    await userEvent.click(
+      within(sensitivity).getByRole("button", { name: "Save" }),
+    );
+    await waitFor(() =>
+      expect(commands.reviewSensitivity).toHaveBeenCalledWith(
+        SOURCE_ROWS[0].aggregateId,
+        expect.anything(),
+        4,
+      ),
     );
   });
 
@@ -204,6 +270,8 @@ describe("a dataset's detail", () => {
         DATASET_ROWS[0].aggregateId,
         { subject: "o", sources: [], columns: [] },
         undefined,
+        // The version the form was opened from.
+        5,
       ),
     );
   });

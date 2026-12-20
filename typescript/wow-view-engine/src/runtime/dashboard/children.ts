@@ -30,6 +30,7 @@ import type {
 import type { DataViewRuntime } from '../viewRuntime.js';
 import { hasError } from '../runtimeStore.js';
 import { kanbanQuestion } from '../restyle.js';
+import { isViewCommandError } from '../write.js';
 import { atPanel, notOwned, panelIssues } from './panels.js';
 
 /**
@@ -212,7 +213,26 @@ export class PanelChildren {
     // The panel points somewhere else now, or the instance was reloaded.
     if (existing) this.drop(panelId);
 
-    const runtime = this.create(view, scope);
+    // A view the engine will not build — its definition contradicted by the
+    // descriptor the source answers now (`view.definition.invalid`) — is
+    // that panel's problem, as a refused scope is: thrown, it would leave
+    // the board's sync before any panel is drawn (#9890).
+    let runtime: DataViewRuntime;
+    try {
+      runtime = this.create(view, scope);
+    } catch (error) {
+      if (!isViewCommandError(error)) throw error;
+      return {
+        runtime: null,
+        issues: [
+          ...own,
+          ...atPanel(
+            index,
+            [error.issue].filter(found => notOwned(own, found)),
+          ),
+        ],
+      };
+    }
     // A scope a panel's definition refuses is no longer among that child's
     // issues — it drops what it cannot carry and runs un-narrowed, which is
     // right for a view a host embedded and wrong for a panel of a board: the

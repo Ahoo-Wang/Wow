@@ -73,6 +73,9 @@ const SHELL = {
     send: "Save",
     sending: "Saving…",
     saved: "Saved.",
+    changedMeanwhile:
+      "This record changed after the form was opened: nothing was saved. Reload it to edit what it holds now.",
+    reload: "Reload",
     columns: "Columns",
     column: "Column",
     type: "Type",
@@ -211,6 +214,8 @@ const SHELL = {
     send: "保存",
     sending: "正在保存…",
     saved: "已保存。",
+    changedMeanwhile: "打开表单后，此记录已被修改：未保存任何内容。请重新加载后再编辑。",
+    reload: "重新加载",
     columns: "列",
     column: "列",
     type: "类型",

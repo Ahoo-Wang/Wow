@@ -310,6 +310,43 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
     });
     expect(JSON.stringify(queries[1]!.body)).toContain('"offline"');
   });
+  it('QuickTable re-rendered with an equal inline dataset and config keeps its engine and asks nothing again (#9928)', async () => {
+    const queries: unknown[] = [];
+    const fetcher = createDatasetFetcher((_path, body) => queries.push(body));
+    const described = () =>
+      vi
+        .mocked(fetcher.fetch)
+        .mock.calls.filter(
+          ([url, init]) =>
+            String(url).endsWith('/query') &&
+            (init?.method ?? 'GET').toUpperCase() === 'GET',
+        ).length;
+    const table = () => (
+      <QuickTable
+        fetcher={fetcher}
+        dataset={{
+          context: 'retail',
+          dataset: 'sales',
+          path: '/wow/dataset/retail/sales/query',
+        }}
+        config={recordConfig({
+          table: { columns: [{ field: 'order_id' }, { field: 'amount' }] },
+          card: { title: 'order_id', fields: ['amount'] },
+        })}
+      />
+    );
+
+    const { rerender } = render(table());
+    await waitFor(() => expect(queries.length).toBe(1));
+    const asked = described();
+
+    rerender(table());
+    rerender(table());
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    expect(described()).toBe(asked);
+    expect(queries.length).toBe(1);
+  });
 });
 
 describe('EmbedBaseProps colorMode="host" alignment (#9597)', () => {

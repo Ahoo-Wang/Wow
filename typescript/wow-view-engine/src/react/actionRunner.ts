@@ -218,10 +218,12 @@ const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
  * Whether a failure leaves the outcome unknown: the request may have
  * reached the service, and no answer came back — a timeout or an abort (by
  * name, on the error or what caused it), a request the network dropped
- * (fetch's `TypeError`), a gateway that gave up waiting (504).
+ * (fetch's `TypeError`), a gateway that gave up waiting (504), a Wow
+ * client's `wow.command.unknown` (an answer lost after the head).
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
   if (failure.unreachable === true || failure.status === 504) return true;
+  if (failure.code === 'wow.command.unknown') return true;
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {
     if (cause === null) return false;

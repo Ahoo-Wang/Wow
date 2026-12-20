@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DatasetClient, type WowClientOptions } from '@ahoo-wang/wow-client';
 import {
   systemInstanceId,
@@ -83,13 +83,39 @@ export function useQuickDataset({
     error: Issue | null;
   }>({ key: '', engine: null, instanceId: null, error: null });
 
-  const datasetKey =
-    typeof dataset === 'string'
-      ? dataset
-      : `${dataset.context}.${dataset.dataset}:${dataset.path}`;
-  const runKey = `${datasetKey}\u0000${basePath ?? ''}\u0000${kind}\u0000${attempt}`;
+  // The load is keyed by what the inputs say, not by their identity: a
+  // parent that passes an equal `dataset` or `config` written inline on each
+  // render keeps its engine, and the reader's sort, page and open record
+  // (#9928). The effect reads the inputs back off these keys, so it runs
+  // again exactly when they say something else.
+  const datasetKey = typeof dataset === 'string' ? dataset : stable(dataset);
+  const configKey = config === undefined ? '' : stable(config);
+  const runKey = [
+    datasetKey,
+    basePath ?? '',
+    kind,
+    title ?? '',
+    configKey,
+    attempt,
+  ].join('\u0000');
+  const target = useMemo(
+    (): QuickDatasetTarget =>
+      datasetKey.startsWith('{')
+        ? (JSON.parse(datasetKey) as QuickDatasetTarget)
+        : datasetKey,
+    [datasetKey],
+  );
+  const shape = useMemo(
+    () =>
+      configKey === ''
+        ? undefined
+        : (JSON.parse(configKey) as AnalysisViewConfig | RecordViewConfig),
+    [configKey],
+  );
 
   useEffect(() => {
+    const dataset = target;
+    const config = shape;
     const controller = new AbortController();
     let cancelled = false;
     let createdEngine: ViewEngine | null = null;
@@ -208,7 +234,7 @@ export function useQuickDataset({
       controller.abort();
       createdEngine?.dispose();
     };
-  }, [fetcher, dataset, basePath, kind, title, config, attempt, runKey]);
+  }, [fetcher, target, basePath, kind, title, shape, attempt, runKey]);
 
   const retry = useCallback(() => {
     setAttempt(current => current + 1);
@@ -239,4 +265,18 @@ export function useQuickDataset({
     error: null,
     retry,
   };
+}
+
+/**
+ * A JSON value written out with its object keys in order, so two equal
+ * values give one key whatever order their members were written in.
+ */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, member: unknown) =>
+    member !== null && typeof member === 'object' && !Array.isArray(member)
+      ? Object.fromEntries(
+          Object.entries(member).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : member,
+  );
 }

@@ -20,7 +20,13 @@ import {
 } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parkedCommands, problemText, refusedInput } from "./parkedCommands.ts";
+import {
+  isUnknownOutcome,
+  parkedCommands,
+  problemText,
+  refusedInput,
+} from "./parkedCommands.ts";
+import { parkedActions } from "./parkedActions.ts";
 
 const ID = "payment-service:Saga.onEvent:eshop-payment.payment:(0):p-1";
 
@@ -144,6 +150,121 @@ describe("the operator's commands", () => {
     expect(problemText(error)).toBe(
       "Saga.onEvent no longer parks p-1. (ops.parked.resolved)",
     );
+  });
+});
+
+describe("a command whose outcome is unknown (#9964)", () => {
+  /** An answer whose body is lost after its head: the outcome is unknown. */
+  const LOST = () =>
+    new Response("{", {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("is sent again under its request id by the next press on the same parking", async () => {
+    const answers = [LOST, OK, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    const error = await parked
+      .retry(ID, undefined, "1760000000000")
+      .catch((thrown: unknown) => thrown);
+    expect(isUnknownOutcome(error)).toBe(true);
+    await parked.retry(ID, undefined, "1760000000000");
+    // Answered: the next retry is another request.
+    await parked.retry(ID, undefined, "1760000000000");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("is not the request of another action, entry or parking", async () => {
+    const answers = [LOST, OK, OK, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.skip(ID, undefined, "1760000000000").catch(() => {});
+    await parked.retry(ID, undefined, "1760000000000");
+    await parked.skip(ID, undefined, "1760000000001");
+    await parked.skip(`${ID}-2`, undefined, "1760000000000");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(new Set(ids).size).toBe(4);
+  });
+
+  it("is a wait that timed out too: the command may have committed", async () => {
+    const TIMED_OUT = () =>
+      new Response(
+        JSON.stringify({
+          type: "urn:wow:error:wow.wait.timeout",
+          title: "Wait timed out",
+          status: 504,
+          code: "wow.wait.timeout",
+        }),
+        {
+          status: 504,
+          headers: { "Content-Type": "application/problem+json" },
+        },
+      );
+    const answers = [TIMED_OUT, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    const error = await parked
+      .skip(ID, undefined, "1760000000000")
+      .catch((thrown: unknown) => thrown);
+    expect(isUnknownOutcome(error)).toBe(true);
+    await parked.skip(ID, undefined, "1760000000000");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it("is not the request of another choice: the service matches an id by command, not body", async () => {
+    const answers = [LOST, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked
+      .markRecoverable(ID, "unrecoverable", "1760000000000")
+      .catch(() => {});
+    await parked.markRecoverable(ID, "recoverable", "1760000000000");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it("is let go once the service answers, a refusal included", async () => {
+    const REFUSED = () =>
+      new Response(
+        JSON.stringify({
+          type: "urn:wow:error:ops.parked.resolved",
+          title: "Conflict",
+          status: 409,
+          code: "ops.parked.resolved",
+        }),
+        {
+          status: 409,
+          headers: { "Content-Type": "application/problem+json" },
+        },
+      );
+    const answers = [LOST, REFUSED, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    await parked.retry(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("is said as unknown, not as a failure of the action", async () => {
+    service(LOST);
+    const actions = parkedActions(commands(), () => true);
+    const retry = actions.find((action) => action.id === "retry")!;
+    const error = await Promise.resolve(
+      retry.run(
+        { key: ID, data: { state: { status: "exhausted", failedAt: "1" } } },
+        {},
+        { signal: new AbortController().signal },
+      ),
+    ).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(WowProblemError);
+    expect((error as WowProblemError).code).toBe("wow.command.unknown");
   });
 });
 

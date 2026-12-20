@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { WowProblemError } from '@ahoo-wang/wow-client';
 import {
   act,
   cleanup,
@@ -518,6 +519,28 @@ describe('a record opened by its key (G2)', () => {
     expect(line.getAttribute('data-code')).toBe('record.detail.forbidden');
     expect(line.textContent).toMatch(/do not have permission/);
     // Trying again would be refused again; there is no button for it.
+    expect(
+      within(panel).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull();
+  });
+
+  it('says the same of a refusal a wow-client source rejects with (#9900)', async () => {
+    const refused = new WowProblemError({
+      type: 'urn:wow:error:wow.query.forbidden',
+      title: 'Forbidden',
+      status: 403,
+      code: 'wow.query.forbidden',
+      detail: 'Not yours.',
+    });
+    render(
+      <Host
+        engine={engineOver(detailSource(() => refused))}
+        initial={FAR_ID}
+      />,
+    );
+    const panel = await screen.findByRole('dialog');
+    const line = await within(panel).findByRole('alert');
+    expect(line.getAttribute('data-code')).toBe('record.detail.forbidden');
     expect(
       within(panel).queryByRole('button', { name: 'Try again' }),
     ).toBeNull();

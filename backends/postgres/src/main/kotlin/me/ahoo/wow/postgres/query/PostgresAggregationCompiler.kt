@@ -249,9 +249,8 @@ internal class PostgresAggregationCompiler(
     }
 
     /**
-     * Plain-field `AVG` divides with at least 34 fractional digits (`Decimal128`'s width, matching the reference) so
-     * PostgreSQL's `select_div_scale` does not truncate repeating decimals at 16 digits (#8015). A non-field expression
-     * is computed in doubles (`float8`). Each `FILTER` clause binds its own parameters left to right.
+     * Plain-field `AVG` is the [exactAverage]. A non-field expression is computed in doubles (`float8`). Each `FILTER`
+     * clause binds its own parameters left to right.
      */
     private fun average(compiler: PostgresFilterCompiler, metric: AggregationMetric.Numeric): String {
         if (metric.expression !is AggregationExpression.Field) {
@@ -260,7 +259,7 @@ internal class PostgresAggregationCompiler(
         val value = compiler.numeric(metric.expression)
         val sumFilter = filter(compiler, metric.filter)
         val countFilter = filter(compiler, metric.filter)
-        return "trim_scale(sum($value)$sumFilter / NULLIF(count($value)$countFilter * $DECIMAL128_UNIT, 0))"
+        return exactAverage(value, sumFilter, countFilter)
     }
 
     /**
@@ -348,7 +347,6 @@ internal class PostgresAggregationCompiler(
 
     companion object {
         private const val PERCENT = 100.0
-        private const val DECIMAL128_UNIT = "1.0000000000000000000000000000000000"
 
         fun group(index: Int): String = "g$index"
 

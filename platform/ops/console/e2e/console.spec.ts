@@ -379,20 +379,16 @@ test("a view saved here stays in this browser: no audience, no link", async ({
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("a caller without ops.operator reads the entries, and the service's refusal is said", async ({
+test("a caller without ops.operator reads the entries, and is offered no action on them", async ({
   page,
 }) => {
   await open(page, VIEWER);
   await expect(
     page.getByText("This caller has no ops.operator role"),
   ).toBeVisible();
-  await row(page, unrecoverable).getByRole("button", { name: "Retry" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Retry" }).click();
-  // The problem's own words and code (application/problem+json), said on
-  // the outcome line.
+  await expect(row(page, unrecoverable)).toBeVisible();
+  // The service refuses its actions (wow.auth.forbidden): none is offered.
   await expect(
-    page
-      .getByRole("alert")
-      .filter({ hasText: "it needs ops.operator. (wow.auth.forbidden)" }),
-  ).toBeVisible();
+    row(page, unrecoverable).getByRole("button", { name: "Retry" }),
+  ).toHaveCount(0);
 });

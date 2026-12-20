@@ -37,6 +37,7 @@ import { currencyIssues } from '../analysis/currency.js';
 import { numericColumns } from '../analysis/columns.js';
 import {
   SHARE_REFUSAL_CODES,
+  drawsWholeOfRows,
   shareRefusals,
 } from '../analysis/shareCurrency.js';
 import { foldsSplit, splitWholeConfig } from '../analysis/splitOther.js';
@@ -535,14 +536,16 @@ function cutShortIssues(
   // own true number, and a view that asks for its top 30 has left the rest
   // out on purpose — worth saying, but as a note, not as a warning that
   // something is wrong.
-  const severity = sharesOfWhole(config) ? 'warning' : 'note';
+  const severity = drawsWholeOfRows(config) ? 'warning' : 'note';
   // A ranking — the groups ordered by a metric and cut at N — left the rest
   // out on purpose: 「销售额前 10 的城市」 is the question, and a note under
   // it saying "only the first 10 are shown" tells its author what they
   // asked for. The probe cannot know intent; the sort is the one place the
   // config says it. Unsorted, or sorted by a dimension, the first N are
-  // whichever the order happens to put first, and the note stays. A pie
-  // keeps its warning either way: its slices are shares of what is shown.
+  // whichever the order happens to put first, and the note stays. A chart
+  // drawn as a whole of its rows — a pie, a treemap, a waterfall, a stack
+  // (`drawsWholeOfRows`) — keeps its warning either way: its whole is of
+  // what is shown (#9894).
   if (severity === 'note' && isRanking(config)) return [];
   if (view.truncated)
     return [
@@ -664,9 +667,4 @@ function isRanking(config: AnalysisViewConfig): boolean {
     first !== undefined &&
     config.metrics.some(metric => metric.alias === first.alias)
   );
-}
-
-/** Whether the result is drawn as shares of the groups it holds. */
-function sharesOfWhole(config: AnalysisViewConfig): boolean {
-  return config.layout === 'chart' && config.chart?.type === 'pie';
 }

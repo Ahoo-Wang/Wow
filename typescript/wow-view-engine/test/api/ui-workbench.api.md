@@ -2569,6 +2569,8 @@ const enCatalogue: {
     'label.chart.target-value': string;
     'label.chart.slot.stage-order': string;
     'label.chart.remove-stage': string;
+    'label.chart.stages-unplaced': string;
+    'label.chart.add-stage': string;
     'label.chart.compare-mode': string;
     'label.chart.compare.delta': string;
     'label.chart.compare.percent': string;
@@ -3579,6 +3581,8 @@ const enCatalogue: {
     'label.export.groups-one': string;
     'label.export.groups-first': string;
     'label.export.groups-first-one': string;
+    'label.export.groups-maybe-first': string;
+    'label.export.groups-maybe-first-one': string;
     'label.export.whole': string;
     'label.export.and-totals': string;
     'label.export.done-analysis': string;

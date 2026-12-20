@@ -84,6 +84,9 @@ export async function sourceReason(error: unknown): Promise<string> {
   return (await sourceFailure(error)).reason;
 }
 
+/** The reason of an exchange that got no response: no words of the service's. */
+const NO_RESPONSE = 'No response from the service';
+
 async function readFailure(error: unknown): Promise<SourceFailure> {
   // A rejection that carries its problem (a `WowProblemError`) names its
   // code and its status; an exchange's body is the service's problem.
@@ -98,6 +101,18 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
     const answered = toldFailure(await bodyOf(exchange), status);
     if (answered) return answered;
     if (status !== undefined) return { reason: `HTTP ${status}`, status };
+    // An exchange that got no response — a timeout, a network failure the
+    // fetcher wrapped — has nothing of the service's to say, and its message
+    // names the request's URL (#9903): the view says it got no answer, and
+    // the message is the host's (`onError`), never the reason shown — fetch's
+    // own `TypeError` beneath it names none, and stays the reason.
+    if (exchange.response === null || exchange.response === undefined) {
+      const cause = (error as { cause?: unknown }).cause;
+      return {
+        reason: cause instanceof TypeError ? cause.message : NO_RESPONSE,
+        unreachable: true,
+      };
+    }
   }
   const reason = error instanceof Error ? error.message : String(error);
   return isNetworkFailure(error) ? { reason, unreachable: true } : { reason };
@@ -180,13 +195,15 @@ export function isForbiddenFailure(failure: SourceFailure): boolean {
 }
 
 /**
- * Whether a dataset is temporarily unavailable (HTTP 409, or Wow's
- * `DATASET_UNAVAILABLE` / `provisional` cold-start state): neutral retryable
- * state rather than an unexpected failure.
+ * Whether a dataset is temporarily unavailable (Wow's `DATASET_UNAVAILABLE`
+ * / `provisional` cold-start state): neutral retryable state rather than an
+ * unexpected failure. Read by the code first: Wow answers 409 for other codes
+ * too (`wow.query.indexes-unsettled`, an operator's problem), which keep the
+ * service's own reason (#9901). Only a 409 with no code is taken for one.
  */
 export function isDatasetUnavailableFailure(failure: SourceFailure): boolean {
-  if (failure.status === 409) return true;
   const code = (failure.code ?? '').toLowerCase();
+  if (code === '') return failure.status === 409;
   return (
     code.includes('dataset-unavailable') ||
     code.includes('dataset_unavailable') ||

@@ -386,7 +386,6 @@ class QueryDatasetsUpgradeTest {
                     policyMode = "delegated",
                     service = "crm-service",
                 ),
-                CatalogDatasetPublications.AccessSource(alias = "", context = "ignored", aggregate = "bad"),
             ),
         )
         val sources = CatalogDatasetPublications.toQueryDataset(descriptor).scope.accessSources

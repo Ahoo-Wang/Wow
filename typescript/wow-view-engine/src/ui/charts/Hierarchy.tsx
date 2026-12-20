@@ -141,6 +141,7 @@ export function Hierarchy({
       adapt={adapt}
       onClick={onClick}
       chunk="hierarchy"
+      notes={notes}
       legend={chartNotes(notes, `${data.type}-notes`)}
       data={{
         'data-chart': data.type,

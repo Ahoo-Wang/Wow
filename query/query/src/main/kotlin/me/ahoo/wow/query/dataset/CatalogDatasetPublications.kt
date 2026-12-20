@@ -54,6 +54,10 @@ object CatalogDatasetPublications {
     const val STATUS_NEEDS_REVISION: String = "NEEDS_REVISION"
     const val STATUS_RETIRED: String = "RETIRED"
     const val DEDUPLICATE_NONE: String = "NONE"
+    private const val DECLARATIVE = "declarative"
+
+    /** The access policy modes a governed aggregate exports: none, `declarative` with its rule, `delegated`. */
+    private val POLICY_MODES = setOf("", DECLARATIVE, "delegated")
 
     private val VALUE_TYPES: Map<String, QueryValueType> = listOf(
         QueryValueType.STRING,
@@ -260,7 +264,13 @@ object CatalogDatasetPublications {
         val datasets: List<Descriptor> = emptyList(),
     )
 
-    /** Converts a storage-neutral catalog publication [descriptor] into a runtime [QueryDataset]. */
+    /**
+     * Converts a storage-neutral catalog publication [descriptor] into a runtime [QueryDataset]. A publication whose
+     * protection this node cannot read is refused ([IllegalArgumentException]), never served with less of it: an access
+     * source without its alias, context or aggregate, or with a policy rule it cannot apply; a scope whose tenant
+     * column and `tenantless` disagree. A field of a sensitivity level this node does not know is read as
+     * [SensitivityLevel.CONFIDENTIAL], as every reader of `wow_catalog` reads it: masked and never compared.
+     */
     fun toQueryDataset(descriptor: Descriptor): QueryDataset {
         val dataset = QueryDataset.of(descriptor.aggregateType) {
             applyScope(this, descriptor.scope)
@@ -272,7 +282,7 @@ object CatalogDatasetPublications {
             storage(buildStorageNode(descriptor.storage))
             // Trusted catalog endpoint boundary: catalog compiled protection from wow_catalog lineage.
             lineage(QueryDatasetLineage.DECLARED)
-            descriptor.accessSources.forEach { source -> toQueryAccessSource(source)?.let(::accessSource) }
+            descriptor.accessSources.forEach { source -> accessSource(toQueryAccessSource(source)) }
             applyFields(this, descriptor.schema.fields)
             descriptor.metrics.forEach { m ->
                 m.toAggregationMetric()?.let { agg ->
@@ -293,7 +303,12 @@ object CatalogDatasetPublications {
     }
 
     private fun applyScope(builder: QueryDatasetBuilder, scope: Scope) {
-        scope.tenant?.takeIf(String::isNotBlank)?.let(builder::tenant) ?: builder.tenantless()
+        val tenant = scope.tenant?.takeIf(String::isNotBlank)
+        require((tenant == null) == scope.tenantless) {
+            "The publication's scope names a tenant column only when it is not tenantless: " +
+                "this one names ${if (tenant == null) "none and is not" else "one and is"} tenantless."
+        }
+        tenant?.let(builder::tenant) ?: builder.tenantless()
         scope.owner?.takeIf(String::isNotBlank)?.let(builder::owner)
         scope.space?.takeIf(String::isNotBlank)?.let(builder::space)
     }
@@ -312,7 +327,9 @@ object CatalogDatasetPublications {
             declared.group?.takeIf(String::isNotBlank)?.let { builder.fieldGroup(fieldName, it) }
             declared.exactNumber?.let { builder.exactNumber(fieldName, it) }
             val sensitive = declared.sensitive ?: return@forEach
-            val level = sensitive.level?.let(::parseSensitivityLevel) ?: return@forEach
+            val raw = sensitive.level?.takeIf(String::isNotBlank) ?: return@forEach
+            // A level added within 10.x protects no more than masking: read as the strongest this node enforces.
+            val level = parseSensitivityLevel(raw) ?: SensitivityLevel.CONFIDENTIAL
             builder.sensitive(fieldName, level, QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix))
         }
     }
@@ -376,13 +393,19 @@ object CatalogDatasetPublications {
         WireNames.entryOf<SensitivityLevel>(raw.lowercase())
             ?: SensitivityLevel.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
 
-    private fun toQueryAccessSource(source: AccessSource): QueryDatasetAccessSource? {
-        if (source.alias.isBlank() || source.context.isBlank() || source.aggregate.isBlank()) return null
+    private fun toQueryAccessSource(source: AccessSource): QueryDatasetAccessSource {
+        require(source.alias.isNotBlank() && source.context.isNotBlank() && source.aggregate.isNotBlank()) {
+            "An access source of the publication has no alias, context or aggregate."
+        }
+        val declarative = source.policyMode == DECLARATIVE
+        require(source.policyMode in POLICY_MODES && declarative == source.policyRule.isNotBlank()) {
+            "Access source [${source.alias}] has a policy this node cannot apply: a declarative policy carries its " +
+                "rule, and no other does."
+        }
         val role = parseAccessRole(source.role, source.joinKind)
         val mode = parseAccessMode(source.accessMode)
         val ownership = WireNames.entryOf<Ownership>(source.ownership) ?: Ownership.OWNER
-        val rule = source.policyRule.takeIf { it.isNotBlank() && source.policyMode == "declarative" }
-            ?.let(AccessRuleJson::fromJson)
+        val rule = source.policyRule.takeIf { declarative }?.let(AccessRuleJson::fromJson)
         return QueryDatasetAccessSource.of(
             alias = source.alias,
             aggregate = AggregateType(source.context, source.aggregate),
