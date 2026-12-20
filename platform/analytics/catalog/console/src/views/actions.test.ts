@@ -70,6 +70,14 @@ const SOURCES = [
     missing: false,
     pending: [],
   }),
+  row("wow-held", {
+    kind: "WOW",
+    status: "ADOPTED",
+    approved: true,
+    missing: false,
+    pending: [],
+    governedBy: ["The wow_catalog row of moved says a policy."],
+  }),
 ];
 
 const versions = (...numbers: number[]) =>
@@ -120,6 +128,8 @@ describe("the actions on a source", () => {
     expect(harness.state("approve", "wow")).toMatchObject({
       reason: text("sourceActions.alreadyApproved"),
     });
+    // An approval ends a claim no row makes any more, so it is offered again.
+    expect(harness.state("approve", "wow-held").available).toBe(true);
   });
 
   it("accept a lower protection of a Wow table only, as a danger", () => {

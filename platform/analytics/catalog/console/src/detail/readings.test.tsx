@@ -236,6 +236,7 @@ describe("a source's detail", () => {
     ).toBeVisible();
     expect(screen.queryByRole("form", { name: "Scope" })).toBeNull();
     expect(screen.getByText("OrderCreated/phone")).toBeVisible();
+    expect(screen.getByText(/row of moved_sink says/)).toBeVisible();
     expect(screen.getByText("shop.order")).toBeVisible();
     const form = screen.getByRole("form", { name: "Sensitivity" });
     expect(within(form).getByText("OrderCreated/address")).toBeVisible();
