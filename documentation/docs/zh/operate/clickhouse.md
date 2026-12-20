@@ -546,16 +546,16 @@ Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，
 
 10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次，直到把它复制到带有该键的表中：
 
-1. 升级其 Sink 写入该数据库的每个服务的每个节点，并查看是谁写入了这些行：`SELECT writer, count() FROM <db>.wow_catalog FINAL GROUP BY writer`。
+1. 升级其 Sink 写入该数据库的每个服务的每个节点，并查看是谁写入了这些行：`SELECT writer, count() FROM <db>.wow_catalog GROUP BY writer`。
 2. 按上面的语句创建 `<db>.wow_catalog_new`，去掉 `CONSTRAINT` 一行，引擎与现有的表相同，并带上你自己添加的列。
-3. 连同写入者复制各行：`INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog FINAL SETTINGS insert_allow_materialized_columns = 1`，其中的列是全部列，包括 `written_at` 与 `writer`。不要复制你不信任的写入者的行。
+3. 连同写入者复制各行：`INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog SETTINGS insert_allow_materialized_columns = 1`，不加 `FINAL`，否则两个账户写入相同内容时会漏掉其中一个账户的行；其中的列是全部列，包括 `written_at` 与 `writer`。不要复制你不信任的写入者的行。
 4. `EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new`，然后重启这些服务：每个 Sink 加上约束并追加自己的行，包括复制期间写入的行。最后删除 `wow_catalog_new`。
 
 不要改为直接删除该表：没有运行中的 Sink 保存的表（例如已下线的服务的表），它们的行不会再有人写入，其中关于访问策略的说明也随之丢失。在集群上，请保留一张 Sink 与分析目录都能访问到的 `ReplacingMergeTree` 或 `ReplicatedReplacingMergeTree`：分析目录不读取 `Distributed` 表。
 
 ## 数据集 {#datasets}
 
-服务在它的表之上声明数据集（`META-INF/wow/dataset/<context>.<dataset>.json`），节点在 ClickHouse 中查询它们：例如 ordering 基于它的订单的销售数据集。`wow.clickhouse.query.enabled` 提供它们，默认打开；`wow.clickhouse.query.settings.<name>` 设置每个数据集查询运行时的 ClickHouse 设置，例如 `max_memory_usage`。只接受下面列出的资源设置，它们都不改变查询的答案；列表之外的设置，无论取值是什么都会被拒绝：节点不会启动，失败信息会指出是哪个设置。执行时间不在其中，它来自每个查询的预算。超出限制的查询会失败，而不是返回部分结果，无论限制设置在这里还是在 ClickHouse 用户的 profile 中；读取表的列也在这些限制之下运行。不改变答案的性能设置应放在 ClickHouse 用户的 settings profile 中，由服务端的管理者负责。有些设置会让 `FINAL` 读取返回已被替换的行：跳过部分行的合并的设置（`use_skip_indexes_if_final`、`do_not_merge_across_partitions_select_final`、`optimize_move_to_prewhere_if_final`）、`throw` 以外的溢出模式，以及 `use_query_cache`。无论 profile 怎样设置，数据集查询与 Sink 对 `_state` 的读取都以安全的取值发送它们，因此必须允许该用户更改这些设置，在集群上分片的用户也一样。`FINAL` 读取因此不使用跳数索引。`wow.query.dataset.max-concurrent` 限制同时运行的数量，这样分析查询就不会占满 Sink 正在写入的数仓。
+服务在它的表之上声明数据集（`META-INF/wow/dataset/<context>.<dataset>.json`），节点在 ClickHouse 中查询它们：例如 ordering 基于它的订单的销售数据集。`wow.clickhouse.query.enabled` 提供它们，默认打开；`wow.clickhouse.query.settings.<name>` 设置每个数据集查询运行时的 ClickHouse 设置，例如 `max_memory_usage`。只接受下面列出的资源设置，它们都不改变查询的答案；列表之外的设置，无论取值是什么都会被拒绝：节点不会启动，失败信息会指出是哪个设置。执行时间不在其中，它来自每个查询的预算。超出限制的查询会失败，而不是返回部分结果，无论限制设置在这里还是在 ClickHouse 用户的 profile 中；读取表的列也在这些限制之下运行。不改变答案的性能设置应放在 ClickHouse 用户的 settings profile 中，由服务端的管理者负责。有些设置会让 `FINAL` 读取返回已被替换的行：跳过部分行的合并的设置（`use_skip_indexes_if_final`、`do_not_merge_across_partitions_select_final`、`optimize_move_to_prewhere_if_final`）、`throw` 以外的溢出模式，以及 `use_query_cache`。无论 profile 怎样设置，数据集查询与 Sink 对 `_state` 的读取都以安全的取值发送它们，因此必须允许该用户更改这些设置，在集群上分片的用户也一样。`FINAL` 读取因此不使用跳数索引。分析目录读取 `wow_catalog` 和表的清单时，以同样的取值发送溢出模式与查询缓存，并一同发送 `final`、`limit`、`offset`、`additional_table_filters`、`additional_result_filter` 与 `output_format_json_named_tuples_as_objects`；也必须允许它的用户更改这些设置，否则它的读取会失败。`wow.query.dataset.max-concurrent` 限制同时运行的数量，这样分析查询就不会占满 Sink 正在写入的数仓。
 
 数据集查询可以使用的设置：
 
