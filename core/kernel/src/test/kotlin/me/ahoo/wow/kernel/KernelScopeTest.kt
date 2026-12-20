@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
@@ -29,6 +33,9 @@ import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -218,6 +225,60 @@ class KernelScopeTest {
         send(TransferSpace("space-b"), Scope("carol", "space-a"), requestId = "to-b")
             .rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         versions().assert().containsExactly(1, 2, 3)
+    }
+
+    /** The transferred part is checked on the aggregate as it was before the stream, whoever names the request id. */
+    @Test
+    fun `a transfer's request id sent by one who never held the aggregate learns nothing`(): Unit = runTest {
+        created()
+        send(TransferOwner("bob"), owned, requestId = "to-bob").committed()
+        send(TransferSpace("space-b"), Scope("bob", "space-a"), requestId = "to-b").committed()
+        listOf(
+            // Another owner of the same space, and the owner the transfer gave it to, who did not send it.
+            Scope("carol", "space-a") to "to-bob",
+            Scope("bob", "space-a") to "to-bob",
+            // The same owner in another space than the one it was moved out of.
+            Scope("bob", "space-x") to "to-b",
+            Scope("bob", "space-b") to "to-b",
+        ).forEach { (scope, requestId) ->
+            val body = if (requestId == "to-bob") TransferOwner("bob") else TransferSpace("space-b")
+            send(body, scope, requestId).rejection().assert().describedAs("$scope $requestId")
+                .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            // Another command under the same request id learns no more.
+            send(AddItem("apple", 1), scope, requestId).rejection().assert().describedAs("$scope $requestId")
+                .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
+        // A caller with no owner of its own, such as an employee, is not checked on it.
+        send(TransferOwner("bob"), Scope(spaceId = "space-a"), "to-bob").assert()
+            .isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+    }
+
+    /** What a transfer's retry is checked on is read from the log: a read that fails never answers a refusal. */
+    @Test
+    fun `a transfer's retry whose check cannot be read is unknown, and an unavailable store is thrown`(): Unit = runTest {
+        created()
+        send(TransferOwner("bob"), owned, requestId = "to-bob").committed()
+        var failure: Throwable = IllegalStateException("unreadable")
+        val failing = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                flow { throw failure }
+        }
+        send(TransferOwner("bob"), owned, "to-bob", kernel = Kernel(failing, codec)).assert()
+            .isInstanceOf(CommandOutcome.Unknown::class.java)
+        failure = StorageUnavailableException("down")
+        assertThrows<StorageUnavailableException> {
+            send(TransferOwner("bob"), owned, "to-bob", kernel = Kernel(failing, codec))
+        }
+        // A stream the log no longer holds leaves nothing to check the retry on.
+        val missing = object : EventLog by log {
+            override fun read(
+                ref: AggregateRef,
+                fromVersion: Int,
+                toVersion: Int
+            ): Flow<EventStreamRecord> = emptyFlow()
+        }
+        send(TransferOwner("bob"), owned, "to-bob", kernel = Kernel(missing, codec)).rejection().assert()
+            .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
     }
 
     @Test

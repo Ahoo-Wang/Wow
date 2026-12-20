@@ -91,7 +91,8 @@ internal class CommandReach(
     /** Whether a policy of its own governs the aggregate. */
     val governed: Boolean get() = policy != null
 
-    private val trusted = command.isDerived || policy != null && command.caller?.service == true
+    /** Whether the command reaches every aggregate, whatever its scope and attributes. */
+    val trusted: Boolean = command.isDerived || policy != null && command.caller?.service == true
 
     private var writePredicate: AccessPredicate? = null
     private var readPredicate: AccessPredicate? = null
