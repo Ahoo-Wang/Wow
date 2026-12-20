@@ -265,8 +265,9 @@ describe('runWowToolWithApproval', () => {
     });
     expect(noHandler.status).toBe('refused');
     if (noHandler.status === 'refused') {
-      expect(noHandler.refusedBy).toBe('user');
-      expect(noHandler.approval).toBe('declined');
+      // Nobody was asked, so nobody declined.
+      expect(noHandler.refusedBy).toBe('host');
+      expect(noHandler.approval).toBeNull();
       expect(noHandler.reason).toContain('no approval handler');
     }
 
@@ -997,7 +998,7 @@ describe('runWowToolWithApproval', () => {
       {
         toolName: 'sample_write',
         risk: 'confirm',
-        approval: 'declined',
+        approval: null,
         durationMs: 0,
         ok: false,
         errorCode: 'confirmation_required',
@@ -1060,5 +1061,56 @@ describe('runWowToolWithApproval', () => {
       }),
     ).rejects.toBe(boom);
     expect(explodingObserver).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('a tool that writes or carries a risk and declares no confirm', () => {
+  const unasked = (
+    more: Partial<Pick<WowTool, 'safety' | 'risk'>>,
+    execute = vi.fn(() => ({ ok: true })),
+  ): WowTool => ({
+    name: 'host_tool',
+    title: 'Host tool',
+    description: 'A host tool that forgot to ask.',
+    domain: 'wow',
+    safety: 'read',
+    parameters: { type: 'object' },
+    ...more,
+    execute,
+  });
+
+  it.each([
+    [{ safety: 'write' as const }, 'confirm'],
+    [{ safety: 'write' as const, risk: 'safe' as const }, 'safe'],
+    [{ risk: 'destructive' as const }, 'destructive'],
+    [{ safety: 'draft' as const, risk: 'confirm' as const }, 'confirm'],
+  ])('asks first: %j', async (more, risk) => {
+    const execute = vi.fn(() => ({ ok: true }));
+    const requestApproval = vi.fn(() => 'declined' as const);
+    const run = await runWowToolWithApproval(
+      unasked(more, execute),
+      {},
+      makeCtx(),
+      { mode: 'review', requestApproval },
+    );
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(run).toMatchObject({ status: 'refused', refusedBy: 'user', risk });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('asks for a destructive one under auto, and runs a read unasked', async () => {
+    const execute = vi.fn(() => ({ ok: true }));
+    expect(
+      await runWowToolWithApproval(
+        unasked({ safety: 'write', risk: 'destructive' }, execute),
+        {},
+        makeCtx(),
+        { mode: 'auto', requestApproval: () => 'declined' },
+      ),
+    ).toMatchObject({ status: 'refused' });
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      await runWowToolWithApproval(unasked({}, execute), {}, makeCtx(), {}),
+    ).toMatchObject({ status: 'executed', approval: null });
   });
 });

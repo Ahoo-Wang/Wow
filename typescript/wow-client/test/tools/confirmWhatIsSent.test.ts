@@ -17,7 +17,7 @@
  * nothing once the user declined.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   visibleText,
   type ToolConfirmationPrompt,
@@ -554,4 +554,24 @@ describe('visibleText spells out every character a prompt would draw as nothing'
   it('leaves a visible character past the first plane whole', () => {
     expect(visibleText('a\u{1f600}b')).toBe('a\u{1f600}b');
   });
+});
+
+describe('a confirmation whose request cannot be read', () => {
+  it.each(WRITES)(
+    'answers a prompt that says why, and does not throw: $what',
+    async ({ tool, args }) => {
+      vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')));
+      const write = tool(toolsOf({ crm: { fetcher: testFetcher() } }));
+      const ctx = { signal, callId: 'c1', turnId: 't1' };
+      const prompt = await write.confirmation!(args, ctx);
+      expect(prompt.title).toBeTruthy();
+      expect(JSON.stringify(prompt)).not.toContain('undefined');
+      const answer = (await write.execute(args, {
+        ...ctx,
+        confirmedAt: Date.now(),
+      })) as ToolJsonObject;
+      expect(answer.ok).toBe(false);
+      vi.unstubAllGlobals();
+    },
+  );
 });

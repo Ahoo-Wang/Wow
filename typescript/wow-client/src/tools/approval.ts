@@ -241,10 +241,25 @@ export function resolveToolRisk(
 }
 
 /**
+ * Whether a call waits for approval: a tool that declares `confirm: 'user'`,
+ * and any that writes or carries a risk, whatever it declares, so a write
+ * that forgot to say so is not run unasked.
+ */
+function asksFirst(
+  tool: Pick<WowTool, 'safety' | 'confirm' | 'risk'>,
+): boolean {
+  return (
+    tool.confirm === 'user' ||
+    tool.safety === 'write' ||
+    resolveToolRisk(tool) !== 'safe'
+  );
+}
+
+/**
  * Executes a {@link WowTool} under a three-tier {@link ToolApprovalMode} while enforcing the canonical safety pipeline.
  *
  * Execution order: `hostGate` -> `tool.precheck` -> `tool.confirmation` -> mode-vs-risk gate -> `tool.execute`.
- * For tools declaring `confirm: 'user'`, `tool.confirmation()` always runs even in `'auto'` and `'turbo'` modes
+ * For tools declaring `confirm: 'user'`, and any that writes or carries a risk, `tool.confirmation()` always runs even in `'auto'` and `'turbo'` modes
  * so anti-TOCTOU snapshots and dynamic risk checks are preserved, and `confirmedAt` is stamped on approval or auto-approval.
  */
 export async function runWowToolWithApproval<
@@ -350,7 +365,7 @@ export async function runWowToolWithApproval<
       }
     }
 
-    if (tool.confirm !== 'user') {
+    if (!asksFirst(tool)) {
       const output = await tool.execute(args, ctx);
       return finishExecuted({
         status: 'executed',
@@ -395,9 +410,10 @@ export async function runWowToolWithApproval<
       return finishRefused(
         {
           status: 'refused',
-          refusedBy: 'user',
+          // The host gave nobody to ask: no user declined anything.
+          refusedBy: 'host',
           risk: currentRisk,
-          approval: 'declined',
+          approval: null,
           prompt,
           reason:
             'User confirmation is required, but no approval handler was configured.',
