@@ -346,8 +346,12 @@ export function lostWireRefusal(
     return anySpeakingRefusal(binding, before);
   }
 
-  const nextDraft = predictEdit(before.draft, action, args, panel =>
-    resolvePanelDefinition(panel, runtime, engine),
+  const nextDraft = predictEdit(
+    before.draft,
+    action,
+    args,
+    panel => resolvePanelDefinition(panel, runtime, engine),
+    before.saved?.config.kind === 'dashboard' ? before.saved.config : null,
   );
   if (nextDraft === 'unknown') return anySpeakingRefusal(binding, before);
   if (nextDraft === before.draft) return undefined;

@@ -372,6 +372,21 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     },
   );
 
+  it('does not go back to a saved board where it is wired to a shown field only', async () => {
+    const { engine, runtime } = await openBoard(
+      board([panel('p1', { warehouse: 'who' })], { fields: [text('who')] }),
+    );
+    const call = toolsOver(engine, runtime, { surfaceRole: 'embed' });
+    runtime.setBuilding(true);
+    runtime.bindPanel('who', 'p1', 'contact');
+    runtime.setFilterValue('who', [PHONE]);
+    expect(await call('dashboard_control', { action: 'revert' })).toMatchObject(
+      { code: 'forbidden' },
+    );
+    expect(runtime.wiredFields('who')).toHaveLength(1);
+    expect(JSON.stringify(await call('view_inspect'))).not.toContain(PHONE);
+  });
+
   it('leaves the next filter of its name nothing it held', async () => {
     const { runtime, call } = await openBoard(
       board([panel('p1', { contact: 'filter-1', warehouse: 'where' })], {

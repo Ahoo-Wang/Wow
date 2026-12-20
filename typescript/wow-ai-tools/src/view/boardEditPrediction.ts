@@ -53,7 +53,6 @@ const KEEPS_WIRES: ReadonlySet<string> = new Set([
   'set_width',
   'add_panel',
   'duplicate_panel',
-  'revert',
   'manage_tab:add',
   'manage_tab:rename',
   'manage_tab:move',
@@ -126,8 +125,11 @@ export function predictEdit(
   action: string,
   args: ToolJsonObject,
   definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
+  saved: DashboardViewConfig | null,
 ): DashboardViewConfig | 'unknown' {
   if (rejectedByHandler(action, args)) return draft;
+  // A revert leaves the board as saved, as the engine reads it.
+  if (action === 'revert') return saved ?? 'unknown';
   const key = editKey(action, args);
   if (KEEPS_WIRES.has(key)) return draft;
   if (!MOVES_WIRES.has(key)) return 'unknown';
