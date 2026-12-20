@@ -31,10 +31,10 @@ import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 
 /**
- * Recompiles the published datasets a source's change may break (-2): every
- * commit of a source sends `RecompileDataset` to each published dataset whose published definition reads it (or
- * that needs revision already), read from the datasets' snapshots; each dataset then compiles its published definition against the source as it is
- * now.
+ * Recompiles the published datasets a source's change may break (-2): every commit of a source sends
+ * `RecompileDataset` to each published dataset (or one that needs revision already) whose published definition, or
+ * that of a version a channel or an app override gives, reads it, read from the datasets' snapshots; each dataset then
+ * compiles those definitions against the source as it is now.
  */
 @Saga
 class DatasetRecompilation {
@@ -48,7 +48,7 @@ class DatasetRecompilation {
         val readers = context.queries.trusted().unbounded().snapshots<DatasetState>()
             .list(listQuery { })
             .map { it.state }
-            .filter { dataset -> dataset.status in RECOMPILED && dataset.published().reads(source) }
+            .filter { dataset -> dataset.status in RECOMPILED && dataset.served().any { it.reads(source) } }
             .toList()
         return readers.map { dataset ->
             val id = AnalyticsCatalogContext.datasetIdOf(dataset.context, dataset.name)
@@ -56,10 +56,12 @@ class DatasetRecompilation {
         }
     }
 
-    private fun DatasetVersion?.reads(source: String): Boolean =
-        this?.definition?.let { def ->
-            def.sources.any { it.sourceId == source } || def.rollups.any { it.sourceId == source }
-        } == true
+    /** The versions its queries may read: the published one and those its channels and overrides give. */
+    private fun DatasetState.served(): List<DatasetVersion> =
+        (pinnedVersions(distribution) + current).mapNotNull { version(it) }
+
+    private fun DatasetVersion.reads(source: String): Boolean =
+        definition.sources.any { it.sourceId == source } || definition.rollups.any { it.sourceId == source }
 
     private companion object {
         val DATASET = DatasetModel.TYPE

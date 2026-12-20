@@ -73,7 +73,10 @@ data class DatasetPublicationRequested(val definition: DatasetDefinition, val re
 @Summary("A dataset's publication was refused")
 data class DatasetPublicationRefused(val reason: String)
 
-/** The dataset's distribution policy was updated to [distribution] without recompiling its warehouse view. */
+/**
+ * The dataset's distribution policy was updated to [distribution] without recompiling its warehouse view: an editor
+ * configured it, or the catalog moved the pins to a version less protected than its sources ask now.
+ */
 @Summary("A dataset's distribution policy was configured")
 data class DatasetDistributionConfigured(val distribution: DatasetDistribution)
 

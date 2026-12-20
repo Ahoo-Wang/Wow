@@ -287,7 +287,11 @@ export function SourceReading({
   const state = sourceOf(row.data);
   const id = String(row.key);
   const analyst = state.kind !== "WOW";
-  const edition = useEdition(id, versionOf(row.data), refresh);
+  const edition = useEdition(
+    id,
+    complete ? versionOf(row.data) : undefined,
+    refresh,
+  );
   const enrichment = state.enrichment;
   return (
     <div className="flex flex-col gap-5">

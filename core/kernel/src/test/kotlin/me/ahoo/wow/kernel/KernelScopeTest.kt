@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
@@ -23,12 +27,16 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.api.lifecycle.OwnerTransferred
 import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -218,6 +226,78 @@ class KernelScopeTest {
         send(TransferSpace("space-b"), Scope("carol", "space-a"), requestId = "to-b")
             .rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         versions().assert().containsExactly(1, 2, 3)
+    }
+
+    /** The transferred part is checked on the aggregate as it was before the stream, whoever names the request id. */
+    @Test
+    fun `a transfer's request id sent by one who never held the aggregate learns nothing`(): Unit = runTest {
+        created()
+        send(TransferOwner("bob"), owned, requestId = "to-bob").committed()
+        send(TransferSpace("space-b"), Scope("bob", "space-a"), requestId = "to-b").committed()
+        listOf(
+            // Another owner of the same space, and the owner the transfer gave it to, who did not send it.
+            Scope("carol", "space-a") to "to-bob",
+            Scope("bob", "space-a") to "to-bob",
+            // The same owner in another space than the one it was moved out of.
+            Scope("bob", "space-x") to "to-b",
+            Scope("bob", "space-b") to "to-b",
+        ).forEach { (scope, requestId) ->
+            val body = if (requestId == "to-bob") TransferOwner("bob") else TransferSpace("space-b")
+            send(body, scope, requestId).rejection().assert().describedAs("$scope $requestId")
+                .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            // Another command under the same request id learns no more.
+            send(AddItem("apple", 1), scope, requestId).rejection().assert().describedAs("$scope $requestId")
+                .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
+        // A caller with no owner of its own, such as an employee, is not checked on it.
+        send(TransferOwner("bob"), Scope(spaceId = "space-a"), "to-bob").assert()
+            .isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+    }
+
+    /** [log] whose read of the stream before the transfer, version 1 alone, is [served] instead; every load is whole. */
+    private fun servingBefore(served: () -> Flow<EventStreamRecord>) = object : EventLog by log {
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            if (fromVersion == 1 && toVersion == 1) served() else log.read(ref, fromVersion, toVersion)
+    }
+
+    /** What a transfer's retry is checked on is read from the log: a read that fails never answers a refusal. */
+    @Test
+    fun `a transfer's retry whose check cannot be read is unknown, and an unavailable store is thrown`(): Unit = runTest {
+        created()
+        send(TransferOwner("bob"), owned, requestId = "to-bob").committed()
+        val unreadable = Kernel(servingBefore { flow { error("unreadable") } }, codec)
+        send(TransferOwner("bob"), owned, "to-bob", kernel = unreadable).assert()
+            .isInstanceOf(CommandOutcome.Unknown::class.java)
+        val down = Kernel(servingBefore { flow { throw StorageUnavailableException("down") } }, codec)
+        assertThrows<StorageUnavailableException> { send(TransferOwner("bob"), owned, "to-bob", kernel = down) }
+        // A stream the log no longer holds leaves nothing to check the retry on.
+        val missing = Kernel(servingBefore { emptyFlow() }, codec)
+        send(TransferOwner("bob"), owned, "to-bob", kernel = missing).rejection().assert()
+            .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+    }
+
+    /** A creation may hand its aggregate over only within its creator's reach, which is then what its retry is checked on. */
+    @Test
+    fun `a creation that transfers its aggregate answers no one who does not reach it`(): Unit = runTest {
+        val model = aggregate<CartState>("example", "gift") {
+            initial { CartState(it.id) }
+            decide<CreateCart>(Creation.REQUIRED) { _, command ->
+                Decision.events(CartCreated(command.owner), OwnerTransferred("bob"))
+            }
+            evolve<CartCreated> { owner = it.owner }
+        }
+        val gift = model.type.ref("tenant", "gift-1")
+        suspend fun create(scope: Scope): CommandOutcome =
+            kernel.execute(model, Command("c-${sequence++}", "create", gift, CreateCart("ahoo"), scope = scope))
+
+        create(owned).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+        // An employee, who acts as no owner, creates it for another.
+        val employee = Scope(spaceId = "space-a")
+        create(employee).committed().stream.scope.assert().isEqualTo(Scope("bob", "space-a"))
+        create(employee).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+        listOf(Scope("mallory", "space-a"), Scope("bob", "space-x")).forEach { scope ->
+            create(scope).rejection().assert().describedAs("$scope").isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
     }
 
     @Test

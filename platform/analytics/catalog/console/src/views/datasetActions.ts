@@ -20,10 +20,9 @@ import type { CatalogSettings } from "@/generated/index.ts";
 import { ADMIN_ROLE, APPROVER_ROLE, EDITOR_ROLE } from "@/services/caller.ts";
 import type { CatalogCommands } from "./catalogCommands.ts";
 import {
+  decided,
   firstRefusal,
   holds,
-  idOf,
-  said,
   stateOf,
   textOf,
   UNKNOWN_ROLES,
@@ -195,14 +194,14 @@ export function datasetActions(
         body: everyApproved ? t.publishBodyApproval : t.publishBody,
       },
       done: everyApproved ? t.publishRequested : t.publishDone,
-      run: (row) => said(commands.publish(idOf(row))),
+      run: (row) => decided(row, commands.publish),
     },
     {
       id: "approve",
       label: t.approve,
       available: (row) => firstRefusal(approver, () => requested(row)),
       confirm: { title: t.approveConfirm, body: t.approveBody },
-      run: (row) => said(commands.approvePublication(idOf(row))),
+      run: (row) => decided(row, commands.approvePublication),
     },
     {
       id: "refuse",
@@ -212,8 +211,8 @@ export function datasetActions(
       form: { reason: { label: t.reason } },
       confirm: { title: t.refuseConfirm },
       run: (row, input) =>
-        said(
-          commands.refusePublication(idOf(row), textOf(input, "reason") ?? ""),
+        decided(row, (id, seen) =>
+          commands.refusePublication(id, textOf(input, "reason") ?? "", seen),
         ),
     },
     {
@@ -228,7 +227,9 @@ export function datasetActions(
       form: { version: { label: t.version, input: "number" } },
       confirm: { title: t.rollbackConfirm, body: t.rollbackBody },
       run: (row, input) =>
-        said(commands.rollback(idOf(row), Number(input.version))),
+        decided(row, (id, seen) =>
+          commands.rollback(id, Number(input.version), seen),
+        ),
     },
     {
       id: "retire",
@@ -236,7 +237,7 @@ export function datasetActions(
       tone: "danger",
       available: (row) => firstRefusal(editor, () => published(row)),
       confirm: { title: t.retireConfirm, body: t.retireBody },
-      run: (row) => said(commands.retire(idOf(row))),
+      run: (row) => decided(row, commands.retire),
     },
   ]);
 }

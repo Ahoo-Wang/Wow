@@ -133,7 +133,15 @@ class ClickHouseCatalogIntegrationTest {
             "ALTER TABLE $DATABASE.wow_catalog UPDATE access = 'policy' WHERE fingerprint = 'f-1' SETTINGS mutations_sync = 1"
         )
         catalog.catalogRows(DATABASE, STATE).single { it.fingerprint == "f-1" }.access.assert().isEqualTo("policy")
-        catalog.catalogChanges(DATABASE).keys.assert().containsExactly(STATE)
+        val changes = catalog.catalogChanges(DATABASE)
+        changes.keys.assert().containsExactly(STATE)
+        catalog.catalogChanges(DATABASE).assert().isEqualTo(changes)
+        // A row that is not the table's last one changes the listing too.
+        execute(
+            "ALTER TABLE $DATABASE.wow_catalog UPDATE access = 'default' WHERE fingerprint = 'f-1' " +
+                "SETTINGS mutations_sync = 1"
+        )
+        catalog.catalogChanges(DATABASE).assert().isNotEqualTo(changes)
         val table = checkNotNull(catalog.table(DATABASE, STATE))
         CatalogTrust.evaluate(table, listOf(row), TrustedWriters.of(mapOf(container.username to listOf("shop"))))
             .assert().isEqualTo(CatalogTrust.Verdict.Trusted(row))
@@ -289,7 +297,7 @@ class ClickHouseCatalogIntegrationTest {
                 )
 
                 // Without restarting or waiting for the 5-minute TTL, catalogChanges + catalogRows observe the new columns.
-                migratedCatalog.catalogChanges(db).assert().containsEntry(STATE, "2026-01-01 00:01:00.000")
+                migratedCatalog.catalogChanges(db).getValue(STATE).assert().startsWith("2026-01-01 00:01:00.000")
                 val row = migratedCatalog.catalogRows(db, STATE).single()
                 row.accessAttributes.map { it.name }.assert().containsExactly("owner", "salesOwnerId")
                 row.accessPolicyMode.assert().isEqualTo("delegated")

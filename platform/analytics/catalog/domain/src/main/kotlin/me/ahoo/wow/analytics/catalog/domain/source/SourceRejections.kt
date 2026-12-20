@@ -27,7 +27,7 @@ object SourceRejections {
     const val TABLE_NOT_FOUND = "analytics.catalog.table-not-found"
 
     @ErrorCode(
-        description = "The table is a Wow table, described by its trusted wow_catalog row: not an analyst's to draft or revise.",
+        description = "The table is a Wow table, described by its wow_catalog row: not an analyst's to draft, revise, review or have approved.",
         status = 409,
     )
     const val WOW_SOURCE = "analytics.catalog.wow-source"

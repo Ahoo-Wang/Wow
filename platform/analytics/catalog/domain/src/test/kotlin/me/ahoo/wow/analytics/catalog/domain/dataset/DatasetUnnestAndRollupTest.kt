@@ -496,6 +496,47 @@ class DatasetUnnestAndRollupTest {
     }
 
     @Test
+    fun `a rollup as the subject is refused as a problem of the definition`() {
+        val rollup = DatasetRollup(
+            alias = "pay",
+            sourceId = paymentId,
+            groupBy = listOf(
+                DatasetRollupKey("tenant_id", "pay.tenant_id"),
+                DatasetRollupKey("order_id", "pay.order_id"),
+            ),
+            metrics = listOf(DatasetRollupMetric("paid_amount", DatasetRollupFunction.SUM, from = "pay.paid_amount")),
+            filters = listOf("pay.status = 'CAPTURED'"),
+        )
+        // The order joined onto it: each output is a column of the raw table too, so nothing else is wrong of it.
+        val joined = DatasetDefinition(
+            sources = listOf(DatasetSource("o", orderId)),
+            subject = "pay",
+            rollups = listOf(rollup),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "o",
+                    on = listOf(
+                        DatasetJoinKey("pay.tenant_id", "o.tenant_id"),
+                        DatasetJoinKey("pay.order_id", "o.aggregate_id"),
+                    ),
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("order_id", from = "pay.order_id"),
+                DatasetColumn("paid_amount", from = "pay.paid_amount"),
+            ),
+        )
+        val sources = mapOf(orderId to orderSource(), paymentId to paymentSource())
+        for (definition in listOf(joined, joined.copy(sources = emptyList(), joins = emptyList()))) {
+            val compiled = DatasetCompiler.compile(definition, sources, "shop", "paid", 1)
+            (compiled is DatasetCompilation.Invalid).assert().isTrue()
+            (compiled as DatasetCompilation.Invalid).problems.assert().contains(
+                "The subject pay is a rollup: the subject is one of the sources, which a rollup joins.",
+            )
+        }
+    }
+
+    @Test
     fun `invalid semantic and enumValues declarations fail closed`() {
         val sources = mapOf(orderId to orderSource())
         val badSemantics = DatasetCompiler.compile(

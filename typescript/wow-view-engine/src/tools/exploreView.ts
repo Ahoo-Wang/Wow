@@ -25,6 +25,7 @@ import type {
 } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
 import { inAppPathProblem } from './contentUrls.js';
+import { boardHolds } from './boardScope.js';
 import { handleOpenAdHoc } from './exploreAdHoc.js';
 import { handleAnalysisDrillAction } from './exploreDrill.js';
 import { EXPORT_CSV_SHRINK_STEPS, handleExportCsv } from './exploreExport.js';
@@ -491,10 +492,9 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
   };
 }
 
-/** Whether a surface's view runs within a host's scope. */
+/** Whether a surface runs within a host's scope, or a board's. */
 function holdsScope(entry: SurfaceRegistrationEntry): boolean {
-  return (
-    (entry.binding.kind === 'record' || entry.binding.kind === 'analysis') &&
-    entry.binding.runtime.scopeFilter !== null
-  );
+  return entry.binding.kind === 'dashboard'
+    ? boardHolds(entry.binding.runtime)
+    : entry.binding.runtime.scopeFilter !== null;
 }

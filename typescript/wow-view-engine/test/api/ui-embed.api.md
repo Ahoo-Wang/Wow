@@ -1038,6 +1038,7 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     holdFilters(held: HeldFilters | null): Issue[];
     holdsFilter?(name: string): boolean;
     holdsTimeGrouping?(): boolean;
+    panelDefinition(panelId: string): DataViewDefinition | null;
     panelRuntime(panelId: string): ViewRuntime<DataViewConfig> | null;
     preload(instanceId: string): Promise<void>;
     pressed(panelId: string, row: RecordData): boolean;
@@ -1052,6 +1053,11 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     setRefreshInterval(interval: number | null): void;
     showTab(tabId: string | null): void;
     spanFilters(panelId: string): DashboardField[];
+    wiredFields(name: string): readonly {
+        panelId: string;
+        definition: DataViewDefinition | null;
+        field: FieldDefinition | null;
+    }[];
     wiredOptions(name: string): FieldOption[] | null;
 }
 

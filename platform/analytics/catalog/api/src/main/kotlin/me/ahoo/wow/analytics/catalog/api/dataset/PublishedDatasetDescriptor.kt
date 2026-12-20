@@ -219,7 +219,8 @@ data class DatasetPublicationNotification(
  *
  * Carries only the active resolved [PublishedDatasetDescriptor] per matching dataset (never `DatasetState.versions`
  * full history), the effective [channel], the monotonic [cursor] for subsequent `since` polling, and whether this
- * response is [incremental].
+ * response is [incremental]: the changes since the cursor given and those shortly before it, so a subscriber meets a
+ * change again and applies it as none.
  */
 data class PublishedDatasetFeed(
     val channel: String,

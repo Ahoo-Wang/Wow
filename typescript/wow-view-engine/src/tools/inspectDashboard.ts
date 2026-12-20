@@ -23,14 +23,17 @@ import {
   type TextResolver,
 } from '../model/index.js';
 import { stageValue } from '../analysis/funnel.js';
-import { describeFilter } from '../filter/index.js';
 import type { ViewRuntime } from '../runtime/index.js';
 import { DASHBOARD_EDIT_ACTIONS } from './controlDashboard.js';
 import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
-import { resolveDashboardFilterLookupModes } from './lookupModes.js';
+import { describeFilter } from '../filter/index.js';
+import {
+  resolveDashboardFilterLookupModes,
+  withheldFilterReason,
+} from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
@@ -348,9 +351,14 @@ export function buildDashboardInspect({
     const type = filterTypeOf(field.kind) ?? 'text';
     const value = snap.filters.values[field.name] ?? null;
     const fromPanel = snap.filters.from?.[field.name] ?? null;
-    const wired = runtime.wiredOptions(field.name);
-    const options = field.options ?? wired ?? undefined;
     const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
+    // A withheld filter lists none of its wired fields' values, the options
+    // they declare included. The value in force is shown, as a view's is.
+    const withheld =
+      withheldFilterReason(runtimeField, runtime, binding.engine) !== null;
+    const options = withheld
+      ? undefined
+      : (field.options ?? runtime.wiredOptions(field.name) ?? undefined);
     const lookupModes = resolveDashboardFilterLookupModes(
       runtimeField,
       runtime,
