@@ -24,7 +24,7 @@ import type {
 import { isRecordObject, toolError } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
 import { withheldPaths } from './withheldConditions.js';
-import { hidesFilter } from './withheldBoard.js';
+import { hidesFilter, withheldOnPanel } from './withheldBoard.js';
 
 /** The groups of the analysis `panelId` shows, each with whether its field is withheld. */
 function groupsOf(
@@ -86,7 +86,9 @@ export function maskedPressRefusal(
 /**
  * Refuses a press a tool sets up on panel `panelId` that would carry a
  * withheld value off the board: to another board, a filter or group named
- * whose value is withheld; to a view or a page, any group of a withheld field.
+ * whose value is withheld; to a view or a page, any group of a withheld field;
+ * to a view or another board, the panel's scope where a withheld filter's
+ * value is in it.
  */
 export function withheldClickRefusal(
   { runtime, engine }: DashboardSurfaceBinding,
@@ -102,8 +104,21 @@ export function withheldClickRefusal(
   ) as PanelClick | null;
   if (!click || click.kind === 'filter') return undefined;
   const groups = groupsOf(runtime, args.panelId);
+  // A view or a board opened by a press takes the board's scope of the panel
+  // with it, values of withheld filters included.
+  const handed = runtime.handOver?.(args.panelId) ?? null;
+  const scoped =
+    (click.kind === 'view' || click.kind === 'dashboard') &&
+    withheldOnPanel(
+      runtime,
+      engine,
+      args.panelId,
+      handed?.scopeFilter,
+      handed?.filter,
+    ).size > 0;
   const carried =
-    click.kind === 'dashboard'
+    scoped ||
+    (click.kind === 'dashboard'
       ? Object.values(
           (isRecordObject(click.values) ? click.values : {}) as Record<
             string,
@@ -122,7 +137,7 @@ export function withheldClickRefusal(
                       group.field === source.dimension),
                 )),
         ).length > 0
-      : groups.some(group => group.withheld);
+      : groups.some(group => group.withheld));
   return carried
     ? toolError(
         'forbidden',

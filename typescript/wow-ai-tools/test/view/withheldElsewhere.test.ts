@@ -168,6 +168,43 @@ describe('a withheld value', () => {
     expect(set).toMatchObject({ ok: false, code: 'forbidden' });
   });
 
+  it('is carried into a view by no press a tool sets up on a panel it narrows', async () => {
+    const grouped = (more: object = {}) =>
+      panel(
+        'p2',
+        { warehouse: 'who' },
+        {
+          owned: {
+            definitionId: 'orders',
+            config: analysisConfig({
+              groups: [{ type: 'terms', field: 'warehouse', alias: 'w' }],
+            } as never),
+          },
+          ...more,
+        },
+      );
+    const opens = {
+      action: 'update_panel',
+      panelId: 'p2',
+      panelSpec: { click: { kind: 'view', instanceId: 'system:orders:all' } },
+    };
+    const held = await openBoard(
+      board([panel('p1', { contact: 'who' }), grouped()]),
+    );
+    expect(await held.call('dashboard_control', opens)).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+    });
+    const plain = await openBoard(
+      board([panel('p1', { contact: 'who' }), grouped()], {
+        fields: [text('who')],
+      }),
+    );
+    expect(await plain.call('dashboard_control', opens)).toMatchObject({
+      ok: true,
+    });
+  });
+
   it('is not said by a panel’s own title', async () => {
     const { call, runtime } = await openBoard(
       board(
