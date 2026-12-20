@@ -142,6 +142,14 @@ export function iterateAll<
  * needs one more page to confirm the end), avoiding silently truncated
  * collections. Honors `options.signal` before each page request and stops
  * fetching when the caller breaks out of iteration.
+ *
+ * The pages are numbered and read one after another, each against the set as
+ * it stands when it is asked for: a record added, removed or moved by its
+ * sort key between two pages shifts every later page, so a record may be
+ * missed or returned twice, and the result is not a consistent read of a set
+ * that is being written. The tie-breaker makes the order deterministic, not
+ * the set still. Read such a set with the query client's forward-only
+ * `cursor()` (#9884).
  */
 export function iterateAll<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,
@@ -222,6 +230,14 @@ export function readAllPages<
  * {@link iterateAll}, with `total: 'none'`, deterministic tie-breaker sorting
  * (`aggregateId` ascending by default), `AbortSignal` support, and configurable
  * `maxPages` / `maxItems` bounds.
+ *
+ * The pages are numbered and read one after another, each against the set as
+ * it stands when it is asked for: a record added, removed or moved by its
+ * sort key between two pages shifts every later page, so a record may be
+ * missed or returned twice, and the result is not a consistent read of a set
+ * that is being written. The tie-breaker makes the order deterministic, not
+ * the set still. Read such a set with the query client's forward-only
+ * `cursor()` (#9884).
  */
 export function readAllPages<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,

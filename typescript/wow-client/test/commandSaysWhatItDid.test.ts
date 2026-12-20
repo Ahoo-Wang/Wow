@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-/** A command call says what the command did: failed, refused before sending, or answered. */
+/** A call says what it did: a command failed or refused before sending, a read of pages what it read. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -22,6 +22,7 @@ import {
   type RoutingManifest,
 } from '../src/index.js';
 import { commandResultOf } from '../src/testing.js';
+import { readAllPages } from '../src/readAllPages.js';
 import { stubFetch, testFetcher } from './fixtures/fetchStub.js';
 import { problemResponse } from './fixtures/clients.js';
 
@@ -113,5 +114,28 @@ describe('#9883 a header a request cannot carry is refused before anything is se
     expect(error).toBeInstanceOf(TypeError);
     expect(String((error as Error).message)).toContain('nothing was sent');
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('#9884 a read of all pages is the offset pages it says it reads', () => {
+  it('misses a record when one before it leaves the set between pages, as its doc says', async () => {
+    let rows = Array.from({ length: 150 }, (_, at) => ({
+      aggregateId: String(at + 1).padStart(3, '0'),
+    }));
+    let asked = 0;
+    const read = await readAllPages(
+      async query => {
+        asked += 1;
+        const { index, size } = query.pagination!;
+        const page = rows.slice((index - 1) * size, index * size);
+        // Record 007 leaves the set after the first page is read.
+        if (asked === 1) rows = rows.filter(row => row.aggregateId !== '007');
+        return { list: page };
+      },
+      {},
+      { pageSize: 100 },
+    );
+    expect(read).toHaveLength(149);
+    expect(read.map(row => row.aggregateId)).not.toContain('101');
   });
 });
