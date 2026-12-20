@@ -539,6 +539,8 @@ Wow 9.x 的 BI 同步还会创建一张命令表 `<ctx>_<agg>_command`，由命�
 
 Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；分析目录的数据集不读取聚合有策略的表，也不绑定 Wow 表文档列中 `declared_paths` 未声明的子路径。写入它失败只记日志，从不让 Sink 失败。
 
+**其 Sink 为分析目录供数的节点要运行查询引擎。** 只有带查询引擎的节点才知道服务的访问策略：没有它的节点，其 Sink 会让 `access` 留空，读作受策略约束，因此只由这类节点写入的表，分析目录的任何数据集都不读取。有了查询引擎，这一行就会写明 `default` 或 `policy`。
+
 ## 数据集 {#datasets}
 
 服务在它的表之上声明数据集（`META-INF/wow/dataset/<context>.<dataset>.json`），节点在 ClickHouse 中查询它们：例如 ordering 基于它的订单的销售数据集。`wow.clickhouse.query.enabled` 提供它们，默认打开；`wow.clickhouse.query.settings.<name>` 设置每个数据集查询运行时的 ClickHouse 设置，例如 `max_memory_usage`。只接受下面列出的资源设置，它们都不改变查询的答案；列表之外的设置，无论取值是什么都会被拒绝：节点不会启动，失败信息会指出是哪个设置。执行时间不在其中，它来自每个查询的预算。超出限制的查询会失败，而不是返回部分结果，无论限制设置在这里还是在 ClickHouse 用户的 profile 中；读取表的列也在这些限制之下运行。不改变答案的性能设置应放在 ClickHouse 用户的 settings profile 中，由服务端的管理者负责。`wow.query.dataset.max-concurrent` 限制同时运行的数量，这样分析查询就不会占满 Sink 正在写入的数仓。

@@ -36,8 +36,17 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 internal sealed interface DatasetExpression {
     /** The value at [path] (empty for the whole column) of [alias]'s [column]. */
     data class Ref(val alias: String, val column: String, val path: List<String> = emptyList()) : DatasetExpression {
-        /** The reference as the definition writes it, `<alias>.<column>[.<path>]`. */
-        override fun toString(): String = (listOf(alias, column) + path).joinToString(".")
+        /**
+         * The reference as the definition writes it, `<alias>.<column>[.<path>]`, a name that is no plain one between
+         * backticks: so no name, whatever it holds, reads as more than one reference.
+         */
+        override fun toString(): String = (listOf(alias, column) + path).joinToString(".") { name ->
+            if (PLAIN_NAME.matches(name)) name else "`$name`"
+        }
+
+        private companion object {
+            val PLAIN_NAME = Regex("[A-Za-z0-9_{}-]+")
+        }
     }
 
     data class Literal(val kind: Kind, val text: String) : DatasetExpression {

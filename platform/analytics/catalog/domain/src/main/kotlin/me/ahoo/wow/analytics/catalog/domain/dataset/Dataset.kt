@@ -336,7 +336,7 @@ class Dataset(private val state: DatasetState) {
      * protect more today ([DatasetExposure]): each such pin gives [serving] instead, the version the dataset serves from
      * now on. Null when that changes nothing, and while the dataset serves none: its pins are held once it serves one.
      * A version whose definition does not compile for now (its source under review, its table gone) stays, as the
-     * current one goes on serving then, unless it reads a source the catalog may not read at all.
+     * current one goes on serving then ([DatasetExposure.exposed]).
      */
     private suspend fun pinsHeld(
         serving: DatasetVersion?,
@@ -346,10 +346,8 @@ class Dataset(private val state: DatasetState) {
         val served = serving?.artifact?.version ?: return null
         val distribution = state.distribution
         val exposed = (pinnedVersions(distribution) - served).mapNotNull { state.version(it) }.filter { pinned ->
-            when (val compiled = compiled(pinned.definition, sources, policy, pinned.artifact.title)) {
-                is DatasetCompilation.Invalid -> compiled.forbidden
-                is DatasetCompilation.Compiled -> DatasetExposure.of(pinned.artifact, compiled).isNotEmpty()
-            }
+            val compiled = compiled(pinned.definition, sources, policy, pinned.artifact.title)
+            DatasetExposure.exposed(pinned.artifact, compiled)
         }.mapTo(HashSet()) { it.artifact.version }
         if (exposed.isEmpty()) return null
         fun held(pins: Map<String, Int>) = pins.mapValues { if (it.value in exposed) served else it.value }
@@ -364,8 +362,9 @@ class Dataset(private val state: DatasetState) {
      * contract holds: the view gives the same columns, by name and type, as the published one, and it takes no new
      * approval, so only its masking or its rendering differs. Anything else (a definition that no longer compiles,
      * columns that would change, a new approval) marks the dataset as needing revision; the published version goes on
-     * serving while its view still gives the columns it was published with, and is refused otherwise. The versions its
-     * channels and overrides give are held to their sources too ([pinsHeld]).
+     * serving while its view still gives the columns it was published with and it protects no less than its definition
+     * would today ([DatasetExposure.exposed]), and is refused otherwise. The versions its channels and overrides give
+     * are held to their sources too ([pinsHeld]).
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -407,18 +406,21 @@ class Dataset(private val state: DatasetState) {
         if (artifact != null && same(current, artifact)) {
             return DatasetRevisionCleared(current.version).takeIf { state.status == DatasetStatus.NEEDS_REVISION }
         }
-        if (artifact == null) {
-            val invalid = compiled as DatasetCompilation.Invalid
-            // A source the catalog may not read: no version of the dataset is served, whatever its view still gives.
-            return needsRevision(invalid.problems, !invalid.forbidden && holds(current, warehouse))
+        // What ends the serving is said beside what the recompilation cannot publish.
+        suspend fun needsRevision(problems: List<String>): DatasetNeedsRevision? {
+            val exposed = DatasetExposure.exposed(current, compiled)
+            val exposing = if (exposed) DatasetExposure.of(current, compiled) else emptyList()
+            val unsaid = exposing.filterNot { reason -> problems.any { it.startsWith(reason) } }
+            return needsRevision(problems + unsaid, !exposed && holds(current, warehouse))
         }
+        if (artifact == null) return needsRevision((compiled as DatasetCompilation.Invalid).problems)
         val problems = incompatibility(current, artifact, warehouse)
-        if (problems.isNotEmpty()) return needsRevision(problems, holds(current, warehouse))
+        if (problems.isNotEmpty()) return needsRevision(problems)
         val columns = try {
             warehouse.create(artifact)
         } catch (failed: DatasetWarehouseException) {
             val problem = "The view ${artifact.database}.${artifact.view}: ${failed.message}"
-            return needsRevision(listOf(problem), holds(current, warehouse))
+            return needsRevision(listOf(problem))
         }
         return DatasetPublished(artifact.copy(columns = columns), published.definition, recompiled = true)
     }

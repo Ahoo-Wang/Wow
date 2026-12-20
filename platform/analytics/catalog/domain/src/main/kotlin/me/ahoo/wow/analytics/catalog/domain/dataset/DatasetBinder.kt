@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
@@ -116,14 +117,17 @@ internal object DatasetBinder {
     sealed interface Result {
         data class Bound(val dataset: BoundDataset) : Result
 
-        /** Why it does not bind; [forbidden] when a source it reads is one the catalog may not read at all. */
-        data class Invalid(val problems: List<String>, val forbidden: Boolean = false) : Result
+        /**
+         * Why it does not bind; [absent] when all that is wrong is what is not there for now ([DatasetProblems]), and no
+         * source it reads is one the catalog may not read at all.
+         */
+        data class Invalid(val problems: List<String>, val absent: Boolean = false) : Result
     }
 
     /** [definition] over [sources], each source it names by id as the catalog has it now, or null when it has none. */
     @Suppress("CyclomaticComplexMethod", "LongMethod") // One check after another, each adding its problem.
     fun bind(definition: DatasetDefinition, sources: Map<String, SourceState?>, approvedOnly: Boolean = false): Result {
-        val problems = mutableListOf<String>()
+        val problems = DatasetProblems()
         var forbidden = false
         val aliases = linkedMapOf<String, BoundSource>()
         definition.sources.forEach { source ->
@@ -135,7 +139,11 @@ internal object DatasetBinder {
                 val state = sources[source.sourceId]
                 forbidden = forbidden || state != null && unbindableGoverned(state)
                 val unusable = unusable(source.sourceId, state, approvedOnly)
-                if (unusable != null) problems += unusable else aliases[source.alias] = BoundSource(source.alias, source.sourceId, state!!)
+                if (unusable != null) {
+                    problems.absent(unusable)
+                } else {
+                    aliases[source.alias] = BoundSource(source.alias, source.sourceId, state!!)
+                }
             }
         }
         if (definition.sources.isEmpty()) problems += "A dataset reads one source at least."
@@ -160,7 +168,7 @@ internal object DatasetBinder {
                 "The subject ${definition.subject} is not an alias of the sources."
             }
             // Every join and reference is read from the subject on: without it, nothing else can be checked.
-            return Result.Invalid(problems, forbidden)
+            return Result.Invalid(problems)
         }
         val unnests = DatasetAdvancedBinder.bindUnnests(definition.unnests, definition, aliases, rollups, problems)
 
@@ -191,7 +199,7 @@ internal object DatasetBinder {
                         } else {
                             val root = aliases.getValue(unnest.rootSourceAlias)
                             DatasetLineage.problem(root.state, unnest.expand(ref), checkDeclared)?.let {
-                                problems += "$what reads $ref: $it"
+                                problems.absent("$what reads $ref: $it")
                                 resolved = false
                             }
                         }
@@ -230,7 +238,7 @@ internal object DatasetBinder {
                     }
 
                     else -> DatasetLineage.problem(source.state, ref, checkDeclared)?.let {
-                        problems += "$what reads $ref: $it"
+                        problems.absent("$what reads $ref: $it")
                         resolved = false
                     }
                 }
@@ -307,6 +315,9 @@ internal object DatasetBinder {
                 // Whatever the mode: a shown key of the joined source gives the left value it equals.
                 if (sensitive.isNotEmpty()) approvals += "$what keys on the sensitive values $sensitive."
                 joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched)
+            } else if (source != null && keysOnNoTenant(join, source, definition, rollups)) {
+                // The subject or a key is not there for now: what the joined source says of its tenants still is.
+                problems += "$what ${noTenantKey(source)}"
             }
             joined += join.alias
             unnests.values.filter { it.rootSourceAlias == join.alias }.forEach { joined += it.alias }
@@ -420,7 +431,7 @@ internal object DatasetBinder {
                 }
             }
         }
-        DatasetAdvancedBinder.validateMetrics(definition.metrics, boundByName, problems)
+        DatasetAdvancedBinder.validateMetrics(definition.metrics, names, boundByName, problems)
 
         // The filters every row passes; one reading a sensitive value asks an approver, as a computed column does.
         val filters = definition.filters.mapIndexedNotNull { index, filter ->
@@ -437,7 +448,9 @@ internal object DatasetBinder {
                 }
             }
         }
-        if (problems.isNotEmpty() || subject == null) return Result.Invalid(problems.distinct(), forbidden)
+        if (problems.isNotEmpty() || subject == null) {
+            return Result.Invalid(problems.distinct(), absent = !forbidden && problems.absentOnly)
+        }
         return Result.Bound(
             BoundDataset(
                 subject = subject,
@@ -623,7 +636,34 @@ internal object DatasetBinder {
         return if (tenant) {
             null
         } else {
-            "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
+            noTenantKey(source)
+        }
+    }
+
+    private fun noTenantKey(source: BoundSource): String =
+        "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
+
+    /** Whether no key of [join], as it is written, names the tenant column of its [source], which is no shared dimension. */
+    private fun keysOnNoTenant(
+        join: DatasetJoin,
+        source: BoundSource,
+        definition: DatasetDefinition,
+        rollups: Map<String, BoundRollup>,
+    ): Boolean {
+        if (source.state.tenantless) return false
+        val rollup = rollups[source.alias]
+        // A rollup that is not bound says itself why.
+        if (rollup == null && definition.rollups.any { it.alias == source.alias }) return false
+        val tenant = DatasetExpression.Ref(
+            source.alias,
+            rollup?.tenantKeyName() ?: source.state.tenantColumn ?: return true
+        )
+        return join.on.none { key ->
+            try {
+                DatasetExpression.parse(key.right) == tenant
+            } catch (_: DatasetExpressionException) {
+                false
+            }
         }
     }
 }
