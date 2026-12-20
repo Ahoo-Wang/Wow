@@ -85,6 +85,22 @@ object CatalogTrust {
     }
 
     /**
+     * What [table]'s rows say of an access policy, whoever wrote them: why an analyst may not describe the table, empty
+     * when no row says so. A claim that protects more is honoured without the trust that adopting a row takes. Each
+     * writer's last row of the table as it is now is read (an earlier one, or one of a table dropped since, describes
+     * what is no more); one that does not say whether a policy decides the rows is read as a policy's.
+     */
+    fun governedBy(table: WarehouseTable, rows: List<CatalogRow>): List<String> =
+        rows.filter { it.database == table.database && it.table == table.name && it.tableUuid == table.uuid }
+            .groupBy { it.writer }.values.map { written -> written.maxBy { it.writtenAt } }
+            .filter { it.access != DEFAULT_ACCESS }
+            .map { row ->
+                val says = if (row.access.isEmpty()) "does not say whether" else "says"
+                "The wow_catalog row of ${row.writer} $says the access policy of ${row.context}.${row.aggregate} " +
+                    "decides the rows of ${table.database}.${table.name}."
+            }.sorted()
+
+    /**
      * The digest of [columns] a `wow_catalog` row's `columns_hash` is compared with: SHA-256, in lower-case hex, of
      * each column's `<name> <type>` as `system.columns` reads them, in order, one per line (as the Sink computes it).
      */
@@ -94,6 +110,9 @@ object CatalogTrust {
             .joinToString("") { "%02x".format(it) }
 
     private const val FINGERPRINT_PREFIX = 12
+
+    /** The `access` of a row whose aggregate's rows are read by their scope's columns, not by an access policy. */
+    private const val DEFAULT_ACCESS = "default"
 }
 
 /**
