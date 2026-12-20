@@ -20,7 +20,9 @@ version under `/wow/dataset/<context>/<name>/query`, each value masked as its so
 plane's: they need no catalog role, only the node's query policies (each caller reads its own tenant's, owner's and
 space's rows), and run under the dataset bulkhead (`wow.query.dataset.max-concurrent`, 8). No dataset reads a Wow table
 whose aggregate has an access policy, or whose `wow_catalog` row does not say it has none: only the service that owns
-the aggregate can evaluate its policy, so such a definition is refused and a published one stops serving. A column whose source
+the aggregate can evaluate its policy, so such a definition is refused and a published one stops serving. So does one
+whose adopted row says it has none, while a row written no earlier says a policy decides the rows, or, once no trusted
+row describes the table, any row does, whoever wrote it. A column whose source
 declares it a reference (or a Wow table's `aggregate_id`) is declared `REFERENCE` to that aggregate, so a row's action
 goes to the service that owns it. A retired dataset's views are
 dropped 7 days later. A change of a source recompiles the datasets that read it (`DatasetRecompilation`): what compiles
@@ -53,7 +55,7 @@ until a revision is published or its sources come back.
 | `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | editor, admin | Says who receives the dataset and pins published versions to channels and applications; an older version is pinned only when a publication of its definition today would protect no more |
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any computing from, filtering on or joining on sensitive values or lowering a protection |
-| `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source |
+| `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source; ends what a sync recorded of a Wow table's policy row once no row says so |
 | `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed, and moves a channel or an application pinned to a version its sources protect more now to the version served |
 
 The internal commands (`@InternalCommand`) are the catalog's own: its watcher, its recompilation saga and a retirement's schedule send them in process, and the public port answers their routes `404`. The watcher syncs each changed table every `refresh-interval` and every table when the node starts, including each table the catalog holds a source of that the warehouse no longer lists, so a table dropped while the catalog was down is marked missing.

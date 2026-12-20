@@ -569,6 +569,28 @@ class DatasetSpec {
     }
 
     @Test
+    fun `a published dataset should stop serving while a row not adopted says a policy governs its Wow source`() = spec {
+        drafted()
+        givenCommands(PublishDataset)
+        val claim = "The wow_catalog row of moved says the access policy of shop.member decides the rows."
+        catalog[MEMBERS_ID] = DatasetFixtures.members().apply {
+            onSourcing(WowEnrichmentRefused(emptyList(), governedBy = listOf(claim)))
+        }
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetNeedsRevision::class)
+            expectState {
+                problems.single().assert().contains(claim)
+                serving().assert().isNull()
+            }
+        }
+        // Why a row was not adopted stops nothing by itself.
+        catalog[MEMBERS_ID] = DatasetFixtures.members().apply {
+            onSourcing(WowEnrichmentRefused(listOf("the writer moved is not trusted for shop")))
+        }
+        whenCommand(RecompileDataset) { expectEvents(DatasetRevisionCleared(1)) }
+    }
+
+    @Test
     fun `publishing should take an approver when the switch says so, or when it computes from sensitive values`() {
         policy = policy.copy(approvePublications = true)
         spec {

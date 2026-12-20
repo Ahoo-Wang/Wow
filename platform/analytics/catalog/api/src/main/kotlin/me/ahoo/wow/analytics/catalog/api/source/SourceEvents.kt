@@ -102,9 +102,12 @@ data class WowEnrichmentAdopted(
  * The table's `wow_catalog` rows were not adopted, for [reasons]: an untrusted writer, another
  * table's uuid, other columns than the table has. Recorded for the audit when the reasons change. Of an analyst's
  * source, [reasons] are the rows that say an access policy decides the table's rows, empty once none does: the refusal ended.
+ *
+ * Of a Wow source that its own row says the default rule reads, [governedBy] are the rows that say a policy decides them:
+ * no dataset reads it while there is one. Empty once none does, and in an event recorded before 10.0.0 kept them.
  */
 @Summary("A table's wow_catalog rows were refused")
-data class WowEnrichmentRefused(val reasons: List<String>)
+data class WowEnrichmentRefused(val reasons: List<String>, val governedBy: List<String> = emptyList())
 
 /**
  * The Wow source's trusted `wow_catalog` row is gone: each value keeps its protection, and the keys it gave are

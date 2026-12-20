@@ -327,6 +327,7 @@ export function SourceReading({
       ) : null}
       <Lines title={t("pending")} lines={state.pending ?? []} />
       <Lines title={t("refusals")} lines={state.refusals ?? []} />
+      <Lines title={t("governedBy")} lines={state.governedBy ?? []} />
       {!complete ? null : analyst ? (
         <ScopeForm
           key={`scope-${id}-${edition.seed}`}

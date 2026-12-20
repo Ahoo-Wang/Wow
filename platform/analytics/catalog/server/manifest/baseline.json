@@ -254,7 +254,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.source",
-        "fingerprint" : "a0b65fefed040db6"
+        "fingerprint" : "7a4a0a0b4bfe0847"
       },
       "snapshot" : {
         "enabled" : true
@@ -275,7 +275,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/analytics-catalog.source.ApproveSource",
         "creation" : "none",
-        "produces" : [ "SourceApproved" ],
+        "produces" : [ "SourceApproved", "WowEnrichmentRefused" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/source/{id}/approve-source"
@@ -2295,6 +2295,12 @@
           "type" : "boolean",
           "readOnly" : true
         },
+        "governedBy" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
         "kind" : {
           "type" : "string",
           "enum" : [ "ANALYST", "WOW" ],
@@ -2360,7 +2366,7 @@
           "type" : "boolean"
         }
       },
-      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "references", "refusals", "reviewedColumns", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
+      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "engine", "enrichmentLost", "exists", "governedBy", "kind", "missing", "pending", "references", "refusals", "reviewedColumns", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
     },
     "analytics-catalog.source.ApproveSensitivityChange" : {
@@ -2792,6 +2798,12 @@
     "analytics-catalog.source.WowEnrichmentRefused" : {
       "type" : "object",
       "properties" : {
+        "governedBy" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
         "reasons" : {
           "type" : "array",
           "items" : {

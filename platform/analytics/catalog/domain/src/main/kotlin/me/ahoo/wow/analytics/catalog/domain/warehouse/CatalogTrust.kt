@@ -92,15 +92,26 @@ object CatalogTrust {
      * has none of it (the sink writes one after it creates a table), of the one before, so a table created again ends no
      * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
      * one that says: a node without a query engine knows less, not otherwise.
+     *
+     * With [since], when the row the catalog adopted was written, only a row that says so itself and was written no
+     * earlier counts: the adopted row says the default rule, and one that says nothing, or that came before, does not
+     * speak against it.
      */
-    fun governedBy(database: String, table: String, uuid: String, rows: List<CatalogRow>): List<String> =
+    fun governedBy(
+        database: String,
+        table: String,
+        uuid: String,
+        rows: List<CatalogRow>,
+        since: String? = null,
+    ): List<String> =
         rows.filter { it.database == database && it.table == table || it.tableUuid == uuid && isTableUuid(uuid) }
-            .groupBy { it.writer }.values.map { written ->
+            .groupBy { it.writer }.values.mapNotNull { written ->
                 val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
-                current.filter { it.access.isNotEmpty() }.ifEmpty { current }
-                    .maxWith(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
+                val says = current.filter { it.access.isNotEmpty() }
+                (if (since == null) says.ifEmpty { current } else says)
+                    .maxWithOrNull(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
             }
-            .filter { it.access != DEFAULT_ACCESS }
+            .filter { it.access != DEFAULT_ACCESS && (since == null || it.writtenAt >= since) }
             .map { row ->
                 val says = if (row.access.isEmpty()) "does not say whether" else "says"
                 val renamed = if (row.table == table) "" else ", which is $database.$table now"
@@ -123,7 +134,7 @@ object CatalogTrust {
     private const val FINGERPRINT_PREFIX = 12
 
     /** The `access` of a row whose aggregate's rows are read by their scope's columns, not by an access policy. */
-    private const val DEFAULT_ACCESS = "default"
+    internal const val DEFAULT_ACCESS: String = "default"
 }
 
 /**
