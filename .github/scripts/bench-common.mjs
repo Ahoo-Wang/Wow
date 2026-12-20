@@ -66,6 +66,8 @@ set -uo pipefail
 bench=$1; shift
 mkdir -p "$RUN_DIR"
 log="$RUN_DIR/bench-output.log"; : > "$log"
+# An earlier run's in this directory: its node is gone, and the pid may be another process's by now.
+rm -f "$RUN_DIR/node-restarted.pid"
 handover() {
   for _ in $(seq 1 900); do grep -q ': measure$' "$log" && break; sleep 1; done
   grep -q ': measure$' "$log" || return 0

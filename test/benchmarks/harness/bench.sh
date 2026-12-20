@@ -218,8 +218,9 @@ build() {
 down() {
   local pid
   if [ -f "$SESSION" ]; then
+    # A session of a harness before S_NODES has the pids alone: nothing tells whose they are now, so none is signalled.
     # shellcheck disable=SC1090
-    SERVER_PIDS=($(. "$SESSION"; echo "$S_PIDS"))
+    SERVER_PIDS=($({ . "$SESSION"; echo "${S_NODES:-$(echo "$S_PIDS" | tr ' ' '\n')}"; } | same_nodes))
     rm -f "$SESSION"
   fi
   # Every node goes before its stores, a hand-over's restarted one too (nodes.sh): a node left running past this
@@ -341,6 +342,8 @@ start_node() {
   JAVA_HOME="$SERVER_JAVA" JAVA_OPTS="$jvm" ${PREFIX[@]+"${PREFIX[@]}"} "$launcher" \
     "${args[@]}" ${extra[@]+"${extra[@]}"} >"$OUT/node-$n.log" 2>&1 &
   SERVER_PIDS+=($!)
+  NODE_STARTS="$NODE_STARTS$! $(node_start $!)
+"
   TARGETS+=("http://127.0.0.1:$port")
 }
 
@@ -485,9 +488,13 @@ setup() {
   if [ "$UP" = true ]; then
     # results/e2e is ignored by git: a fresh checkout has no such directory until a run's output makes one.
     mkdir -p "$(dirname "$SESSION")"
+    local nodes=""
+    for n in "${SERVER_PIDS[@]}"; do nodes="$nodes$(node_record "$n")
+"; done
     {
       printf 'S_KEY=%q\n' "$(session_key)"
       printf 'S_PIDS=%q\n' "${SERVER_PIDS[*]}"
+      printf 'S_NODES=%q\n' "$nodes"
       printf 'S_TARGETS=%q\n' "${TARGETS[*]}"
       printf 'S_STORE=%q\n' "$store"
       printf 'S_META=%q\n' "$META"
@@ -525,12 +532,11 @@ resume() {
   if [ "$S_KEY" != "$(session_key)" ]; then
     log "--reuse: the session is $S_KEY, not $(session_key)"; exit 2
   fi
-  SERVER_PIDS=($S_PIDS)
+  SERVER_PIDS=($(echo "${S_NODES:-}" | same_nodes))
   TARGETS=($S_TARGETS)
-  local pid
-  for pid in "${SERVER_PIDS[@]}"; do
-    if ! kill -0 "$pid" 2>/dev/null; then log "--reuse: the session's server $pid is gone; run bench.sh up again"; exit 2; fi
-  done
+  if [ "${SERVER_PIDS[*]-}" != "$S_PIDS" ]; then
+    log "--reuse: not every server of the session ($S_PIDS) still runs; run bench.sh up again"; exit 2
+  fi
   TARGET_LIST=$(IFS=,; echo "${TARGETS[*]}")
   containers "$S_STORE"
   STORE_OPTION="--$S_STORE=wow-e2e-bench-$S_STORE"

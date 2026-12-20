@@ -516,7 +516,7 @@ measure_sink() {
 # Stops measure_sink's node and forgets it, so that the next start_node 1 is a node of its own.
 sink_stop() {
   local pid=${SERVER_PIDS[0]}
-  kill "$pid" 2>/dev/null || true
+  if ! node_replaced "$pid"; then kill "$pid" 2>/dev/null || true; fi
   wait "$pid" 2>/dev/null || true
   SERVER_PIDS=()
   TARGETS=()
