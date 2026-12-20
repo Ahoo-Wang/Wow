@@ -24,6 +24,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
+import org.springframework.core.env.Environment
 import org.springframework.http.client.ReactorResourceFactory
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RouterFunction
@@ -58,9 +59,11 @@ open class ConsoleRelayTestApp {
     open fun consoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
         webClientBuilder: ObjectProvider<WebClient.Builder>,
+        environment: Environment,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
         (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        environment,
     )
 }
 

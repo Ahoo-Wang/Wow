@@ -36,6 +36,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.RelayedRequests
 import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.entityTag
@@ -180,6 +181,11 @@ fun interface DatasetDirectoryFetcher {
  * - `{prefix}/{upstream}/wow/dataset/...` transparently proxies query, descriptor, SSE, row-action, and relative
  *   `{field}/state` live-preview requests to the named upstream with zero response-body rewriting, returning `404` for
  *   unknown upstreams.
+ *
+ * Both are routes of the public port: a request with a header of the internal port (`Wow-Call`, `Wow-Reveal`,
+ * `Wow-Service`) is refused with 403 `wow.auth.forbidden` before any upstream is called. Every other header is forwarded,
+ * a `CoSec-Identity` among them: mount the routes only where a gateway in front of this host writes or removes it. The
+ * Spring Boot host does so by itself (`wow.bff.datasets.*`).
  */
 fun federatedDatasetBffRoutes(
     options: FederatedDatasetBffOptions,
@@ -192,20 +198,24 @@ fun federatedDatasetBffRoutes(
     scope = scope,
 )
 
-/** Internal overload allowing the Spring Boot host to supply a `WowClient`-backed [DatasetDirectoryFetcher]. */
+/**
+ * Internal overload allowing the Spring Boot host to supply a `WowClient`-backed [DatasetDirectoryFetcher], and to name
+ * the [withheldHeaders] its proxy leaves out of what it forwards; what the directory forwards is the [fetcher]'s.
+ */
 @InternalWowApi
 fun federatedDatasetBffRoutes(
     options: FederatedDatasetBffOptions,
     fetcher: DatasetDirectoryFetcher,
     webClient: WebClient = defaultBffWebClient(options),
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    withheldHeaders: Set<String> = emptySet(),
 ): RouterFunction<ServerResponse> {
-    val handler = FederatedDatasetBffHandler(options, fetcher, webClient, scope)
+    val handler = FederatedDatasetBffHandler(options, fetcher, webClient, scope, withheldHeaders)
     val proxyPredicate = RequestPredicate { request -> parseProxyPath(options.prefix, request.uri().rawPath) != null }
     return coRouter {
         GET(WowPaths.DATASETS) { request -> handler.list(request) }
         proxyPredicate.invoke { request -> handler.proxy(request) }
-    }
+    }.filter(RelayedRequests())
 }
 
 internal fun defaultBffWebClient(options: FederatedDatasetBffOptions): WebClient {
@@ -223,6 +233,7 @@ private class FederatedDatasetBffHandler(
     private val fetcher: DatasetDirectoryFetcher,
     private val webClient: WebClient,
     private val scope: CoroutineScope,
+    private val withheldHeaders: Set<String>,
 ) {
     private val statuses = ErrorStatuses(Manifest())
 
@@ -268,7 +279,7 @@ private class FederatedDatasetBffHandler(
         val method = request.method()
         val requestSpec = webClient.method(method)
             .uri(targetUri)
-            .headers { target -> copyRequestHeaders(request.headers().asHttpHeaders(), target) }
+            .headers { target -> copyRequestHeaders(request.headers().asHttpHeaders(), target, withheldHeaders) }
         val finalSpec = if (hasBody(method)) {
             requestSpec.body(BodyInserters.fromDataBuffers(request.exchange().request.body))
         } else {
@@ -577,9 +588,9 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
     }
 }
 
-internal fun copyRequestHeaders(source: HttpHeaders, target: HttpHeaders) {
+internal fun copyRequestHeaders(source: HttpHeaders, target: HttpHeaders, withheld: Set<String> = emptySet()) {
     source.forEach { name, values ->
-        if (name.lowercase() !in HOP_BY_HOP_REQUEST) {
+        if (name.lowercase() !in HOP_BY_HOP_REQUEST && withheld.none { it.equals(name, ignoreCase = true) }) {
             target.addAll(name, values)
         }
     }

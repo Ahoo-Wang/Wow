@@ -106,10 +106,12 @@ internal class PostgresDatasetSchemaAdapter(
             }
             QueryValueBindings(capabilities.associateWith { native }, path, path)
         }
-        val datasetAccess = if (dataset.scope.accessSources.isNotEmpty()) SupportMode.NATIVE else SupportMode.NONE
+        // The inlined access columns of governed sources are read; the current access record of an aggregate the rows
+        // are bound to is not, so a policy of that aggregate reads none of them.
+        val datasetSources = if (dataset.scope.accessSources.isNotEmpty()) SupportMode.NATIVE else SupportMode.NONE
         return QueryStorageFacts(
             bindings = bindings,
-            storage = storageSupport(maxOffsetWindow, datasetAccess),
+            storage = storageSupport(maxOffsetWindow, datasetSources),
         )
     }
 
@@ -161,7 +163,7 @@ internal class PostgresDatasetSchemaAdapter(
 
         fun storageSupport(
             maxOffsetWindow: Int? = PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
-            datasetAccess: SupportMode = SupportMode.NONE,
+            datasetSources: SupportMode = SupportMode.NONE,
         ): StorageSupport = StorageSupport.of(
             paging = PagingSupport.of(maxOffsetWindow = maxOffsetWindow),
             aggregation = AggregationSupport.of(
@@ -171,7 +173,7 @@ internal class PostgresDatasetSchemaAdapter(
             parallelArraySort = SupportMode.NONE,
             absentValues = AbsentValues.AS_MISSING,
             arrayEquality = SupportMode.NATIVE,
-            datasetAccess = datasetAccess,
+            datasetSources = datasetSources,
         )
 
         internal fun PostgresDatasetColumn.capabilities(): Set<QueryCapability> = buildSet {

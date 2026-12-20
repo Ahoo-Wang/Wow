@@ -212,11 +212,19 @@ class StorageSupport @InternalWowApi constructor(
      * none) declares NONE, and admission refuses such a sort ([sorts]) rather than have it ordered otherwise.
      */
     val nullElementSort: SupportMode = SupportMode.NATIVE,
+    /**
+     * The restrictions of a dataset's governed sources ([me.ahoo.wow.query.dataset.QueryDatasetScope.accessSources]),
+     * one per source by its alias and the access columns its relation inlines. NATIVE or NONE: with NONE an access
+     * policy reads none of the rows of a dataset with a governed source. Apart from [datasetAccess]: a dataset that
+     * declares both is read under both, so each has to be native.
+     */
+    val datasetSources: SupportMode = datasetAccess,
 ) {
     init {
         require(parallelArraySort != SupportMode.RESIDUAL) { "Parallel array sort has no residual implementation." }
         require(arrayEquality != SupportMode.RESIDUAL) { "Array equality has no residual implementation." }
         require(datasetAccess != SupportMode.RESIDUAL) { "A dataset's access has no residual implementation." }
+        require(datasetSources != SupportMode.RESIDUAL) { "A dataset's sources have no residual implementation." }
         require(nullElementSort != SupportMode.RESIDUAL) { "A null element's sort has no residual implementation." }
     }
 
@@ -228,10 +236,18 @@ class StorageSupport @InternalWowApi constructor(
     override fun toString(): String =
         "StorageSupport(paging=$paging, aggregation=$aggregation, parallelArraySort=$parallelArraySort, " +
             "absentValues=$absentValues, arrayEquality=$arrayEquality, datasetAccess=$datasetAccess, " +
-            "nullElementSort=$nullElementSort)"
+            "nullElementSort=$nullElementSort, datasetSources=$datasetSources)"
 
-    private fun valueFields(): List<Any?> =
-        listOf(paging, aggregation, parallelArraySort, absentValues, arrayEquality, datasetAccess, nullElementSort)
+    private fun valueFields(): List<Any?> = listOf(
+        paging,
+        aggregation,
+        parallelArraySort,
+        absentValues,
+        arrayEquality,
+        datasetAccess,
+        nullElementSort,
+        datasetSources,
+    )
 
     /** Whether this storage sorts a field holding [value] as the protocol orders it: see [nullElementSort]. */
     @InternalWowApi
@@ -247,7 +263,8 @@ class StorageSupport @InternalWowApi constructor(
 
         /**
          * Every capability as given: paging, aggregation, the array and presence features, a dataset's access and a
-         * `null` element's sort; everything native by default but a dataset's access, as [NATIVE].
+         * `null` element's sort; everything native by default but a dataset's access, as [NATIVE], and its governed
+         * sources, which are as its access is.
          */
         @JvmStatic
         @JvmOverloads
@@ -259,6 +276,7 @@ class StorageSupport @InternalWowApi constructor(
             arrayEquality: SupportMode = SupportMode.NATIVE,
             datasetAccess: SupportMode = SupportMode.NONE,
             nullElementSort: SupportMode = SupportMode.NATIVE,
+            datasetSources: SupportMode = datasetAccess,
         ): StorageSupport = StorageSupport(
             paging,
             aggregation,
@@ -267,6 +285,7 @@ class StorageSupport @InternalWowApi constructor(
             arrayEquality,
             datasetAccess,
             nullElementSort,
+            datasetSources,
         )
     }
 }

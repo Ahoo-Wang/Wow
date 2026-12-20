@@ -26,19 +26,26 @@ import type { FormToolHandle, ViewToolRegistry } from '../tools/types.js';
 export const ToolRegistryContext =
   /* @__PURE__ */ createContext<ViewToolRegistry | null>(null);
 
-/** Returns an explicit `own` registry if provided, otherwise the nearest {@link ToolRegistryContext} registry. */
+/** Whether a {@link ToolSurfaceScope} above is inactive: nothing below it registers, anywhere. */
+const InactiveScopeContext = /* @__PURE__ */ createContext(false);
+
+/**
+ * Returns an explicit `own` registry if provided, otherwise the nearest
+ * {@link ToolRegistryContext} registry; `null` inside an inactive
+ * {@link ToolSurfaceScope}, an explicit one included.
+ */
 export function useToolRegistry(
   own?: ViewToolRegistry | null,
 ): ViewToolRegistry | null {
   const inherited = useContext(ToolRegistryContext);
-  return own ?? inherited;
+  return useContext(InactiveScopeContext) ? null : (own ?? inherited);
 }
 
-/** Returns the nearest {@link ToolRegistryContext} registry while `active` is true, or `null` when inactive. */
+/** Returns the nearest {@link ToolRegistryContext} registry while `active` is true, or `null` when inactive or inside an inactive {@link ToolSurfaceScope}. */
 export function useScopedToolRegistry(
   active: boolean,
 ): ViewToolRegistry | null {
-  const inherited = useContext(ToolRegistryContext);
+  const inherited = useToolRegistry();
   return active ? inherited : null;
 }
 
@@ -50,13 +57,18 @@ export interface ToolSurfaceScopeProps {
   readonly children?: ReactNode;
 }
 
-/** Scopes {@link ToolRegistryContext} so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state. */
+/** Scopes {@link ToolRegistryContext} so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state, also those given a registry of their own. */
 export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement {
   const scoped = useScopedToolRegistry(props.active);
+  const outerInactive = useContext(InactiveScopeContext);
   return createElement(
     ToolRegistryContext.Provider,
     { value: scoped },
-    props.children,
+    createElement(
+      InactiveScopeContext.Provider,
+      { value: outerInactive || !props.active },
+      props.children,
+    ),
   );
 }
 

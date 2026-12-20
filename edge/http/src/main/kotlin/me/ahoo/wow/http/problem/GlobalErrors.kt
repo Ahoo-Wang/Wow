@@ -79,7 +79,8 @@ class GlobalErrors(
         (ex as? ResponseStatusException)?.let { response.headers.addAll(it.headers) }
         response.headers.contentType = MediaType.APPLICATION_PROBLEM_JSON
         problem.retryAfterHeader?.let { response.headers.set(HttpHeaders.RETRY_AFTER, it.toString()) }
-        SecurityHeaders.applyDefaults(response.headers)
+        val method = exchange.request.method
+        SecurityHeaders.applyDefaults(response.headers, privateAnswer = SecurityHeaders.isRead(method))
         return response.writeWith(
             Mono.fromSupplier { response.bufferFactory().wrap(HttpJson.write(problem.members())) }
         )

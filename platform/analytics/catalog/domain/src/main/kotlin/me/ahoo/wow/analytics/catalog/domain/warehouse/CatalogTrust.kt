@@ -85,6 +85,28 @@ object CatalogTrust {
     }
 
     /**
+     * What the [rows] of [database]'s [table], whose uuid is [uuid], say of an access policy, whoever wrote them: why an
+     * analyst may not describe the table, empty when none says so. A claim that protects more is honoured without the
+     * trust that adopting a row takes. Each writer's last row is read: of the table as it is now, and, while the writer
+     * has none of it (the sink writes one after it creates a table), of the one before, so a table created again ends no
+     * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
+     * one that says: a node without a query engine knows less, not otherwise.
+     */
+    fun governedBy(database: String, table: String, uuid: String, rows: List<CatalogRow>): List<String> =
+        rows.filter { it.database == database && it.table == table }
+            .groupBy { it.writer }.values.map { written ->
+                val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
+                current.filter { it.access.isNotEmpty() }.ifEmpty { current }
+                    .maxWith(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
+            }
+            .filter { it.access != DEFAULT_ACCESS }
+            .map { row ->
+                val says = if (row.access.isEmpty()) "does not say whether" else "says"
+                "The wow_catalog row of ${row.writer} $says the access policy of ${row.context}.${row.aggregate} " +
+                    "decides the rows of $database.$table."
+            }.sorted()
+
+    /**
      * The digest of [columns] a `wow_catalog` row's `columns_hash` is compared with: SHA-256, in lower-case hex, of
      * each column's `<name> <type>` as `system.columns` reads them, in order, one per line (as the Sink computes it).
      */
@@ -94,6 +116,9 @@ object CatalogTrust {
             .joinToString("") { "%02x".format(it) }
 
     private const val FINGERPRINT_PREFIX = 12
+
+    /** The `access` of a row whose aggregate's rows are read by their scope's columns, not by an access policy. */
+    private const val DEFAULT_ACCESS = "default"
 }
 
 /**

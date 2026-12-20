@@ -183,9 +183,9 @@ class AnalyticsCatalogConfigurationTest {
 
     @Test
     fun `console view-store router should work with or without a WebClient builder bean`() {
-        configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), provider<WebClient.Builder>(null))
-            .assert().isNotNull()
-        configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), provider(WebClient.builder()))
-            .assert().isNotNull()
+        listOf(provider<WebClient.Builder>(null), provider(WebClient.builder())).forEach { builder ->
+            configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), builder, StandardEnvironment())
+                .assert().isNotNull()
+        }
     }
 }

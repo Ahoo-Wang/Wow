@@ -16,6 +16,7 @@ package me.ahoo.wow.kernel
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.firstOrNull
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
@@ -120,7 +121,7 @@ internal class RequestCheck(
             null -> null
             is EventStreamRecord -> {
                 foundAt = existing.version
-                duplicateOf(existing)
+                duplicateOf(existing, suppress)
             }
 
             RequestLookup.Voided -> voided()
@@ -178,9 +179,46 @@ internal class RequestCheck(
      */
     fun voided(): CommandOutcome = voided(command)
 
-    /** The answer to the command when [existing] committed its request: a duplicate, or a refusal. */
-    fun duplicateOf(existing: EventStreamRecord): CommandOutcome =
-        duplicate(existing, command, commandType, reach, codec)
+    /**
+     * The answer to the command when [existing] committed its request: a duplicate, or a refusal. A retry of a stream
+     * that transferred its aggregate ([transferred]) reads the one before it, whose scope is what its caller is checked
+     * on; a read that fails with a non-fatal failure other than [StorageUnavailableException] answers
+     * [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when non-null.
+     */
+    suspend fun duplicateOf(existing: EventStreamRecord, suppress: Throwable? = null): CommandOutcome {
+        // A creation leaves its aggregate within its creator's reach, transferred or not ([leaves]): its scope after it.
+        val before = if (reach.trusted || existing.version == 1 || !transferred(existing)) {
+            existing.scope
+        } else {
+            try {
+                scopeBefore(existing) ?: return notFound(command)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (unavailable: StorageUnavailableException) {
+                suppress?.let(unavailable::addSuppressed)
+                throw unavailable
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever stops the read, the request did commit.
+                readFailure: Throwable,
+            ) {
+                return unknownLookup(readFailure, suppress)
+            }
+        }
+        return duplicate(existing, before, command, commandType, reach, codec)
+    }
+
+    /**
+     * The scope [existing]'s aggregate had before it: the scope of the stream before it, null when the log does not hold
+     * that one.
+     */
+    private suspend fun scopeBefore(existing: EventStreamRecord): Scope? {
+        val version = existing.version - 1
+        val before = log.read(existing.ref, version, version).firstOrNull()
+        if (before == null) {
+            logger.warn { "The log holds ${existing.ref}@${existing.version} and not the stream before it." }
+        }
+        return before?.scope
+    }
 
     /**
      * [outcome], a refusal decided on [loaded] once its events evolved the state, which may have changed it in place:

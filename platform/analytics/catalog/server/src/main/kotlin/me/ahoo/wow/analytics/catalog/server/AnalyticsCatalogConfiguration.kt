@@ -112,9 +112,11 @@ class AnalyticsCatalogConfiguration {
     fun analyticsCatalogConsoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
         webClientBuilder: ObjectProvider<WebClient.Builder>,
+        environment: Environment,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
         (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        environment,
     )
 
     /** Broadcast hub for SSE publication change notifications (`GET /analytics-catalog/publications/events`). */

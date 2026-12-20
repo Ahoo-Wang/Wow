@@ -35,6 +35,9 @@ import org.springframework.mock.web.server.MockServerWebExchange
 import org.springframework.test.web.reactive.server.HttpHandlerConnector
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.server.RouterFunctions
+import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.awaitBody
+import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.adapter.WebHttpHandlerBuilder
@@ -83,6 +86,9 @@ class GlobalErrorsTest {
         GET("/app/gone") { throw WowProblemException("$CONTEXT.catalog.gone", 499, RetryAdvice.NONE, null, "Gone.") }
         GET("/app/origin") {
             throw WowProblemException("$CONTEXT.catalog.origin", 520, RetryAdvice.SAME_REQUEST, null, "Origin down.")
+        }
+        POST("/app/orders") { request ->
+            ServerResponse.ok().bodyValueAndAwait(request.awaitBody<ErrorInfo>().code)
         }
         GET("/app/empty") { throw WowProblemException(CART_EMPTY, 409, RetryAdvice.NONE, null, "The cart is empty.") }
         GET("/app/unauthenticated") {
@@ -137,6 +143,14 @@ class GlobalErrorsTest {
         val failed = get("/app/failed")
         failed.status.assert().isEqualTo(500)
         failed.body!!["result"]["status"].asString().assert().isEqualTo("failed")
+    }
+
+    @Test
+    fun `a media type a route does not read is named alone, not the type the body is read as`() {
+        val refused = client.post().uri("/app/orders").header("Content-Type", "text/plain").bodyValue("x").answer()
+        refused.status.assert().isEqualTo(415)
+        refused.body!!["detail"].asString().assert().isEqualTo("Content type 'text/plain' not supported")
+        refused.headers.getFirst("Accept").assert().contains("application/json")
     }
 
     @Test

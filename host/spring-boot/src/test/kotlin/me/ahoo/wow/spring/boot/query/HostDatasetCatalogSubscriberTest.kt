@@ -205,6 +205,19 @@ class HostDatasetCatalogSubscriberTest {
             subscriber.sync().assert().isEqualTo(1)
             datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v2")
 
+            // A change the feed answers again, beside another or alone, is none (#9857).
+            responseBody.set(
+                feedJson(
+                    2000L,
+                    incremental = true,
+                    datasetsJson = descriptorJson("orders", 2) + "," + descriptorJson("items", 1),
+                ),
+            )
+            responseEtag.set("\"2000-late\"")
+            subscriber.sync().assert().isEqualTo(1)
+            responseEtag.set("\"2000-again\"")
+            subscriber.sync().assert().isEqualTo(0)
+
             // Incremental RETIRED tombstone removes the dataset from QueryDatasets.
             val retiredJson = descriptorJson("orders", 2, status = "RETIRED")
             responseBody.set(feedJson(3000L, incremental = true, datasetsJson = retiredJson))

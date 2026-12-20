@@ -198,11 +198,15 @@ class ClickHouseWarehouseCatalog(
             return emptyMap()
         }
         return try {
-            val changes = rows(
-                "SELECT `table`, toString(max(written_at)) AS written_at FROM ${identifier(database)}.$CATALOG " +
+            val read = rows(
+                // Every row counts, not the last alone: what one writer says of a table stands beside another's.
+                "SELECT `table`, toString(max(written_at)) AS written_at, " +
+                    "toString(sum(cityHash64(c.writer, c.fingerprint, c.access, c.written_at))) AS `rows` " +
+                    "FROM ${identifier(database)}.$CATALOG AS c FINAL " +
                     "WHERE `database` = {database:String} GROUP BY `table`",
                 mapOf("database" to database),
-            ).associate { it.text("table") to it.text("written_at") }
+            )
+            val changes = read.associate { it.text("table") to it.text("written_at") }
             val previous = observedChanges.put(database, changes)
             val seenMax = observedMaxWrittenAt[database]
             val advanced = (previous != null && changes != previous) ||
@@ -210,7 +214,9 @@ class ClickHouseWarehouseCatalog(
             if (advanced) {
                 invalidateIfMissingOptionalColumns(database)
             }
-            changes
+            read.associate { row ->
+                row.text("table") to listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (

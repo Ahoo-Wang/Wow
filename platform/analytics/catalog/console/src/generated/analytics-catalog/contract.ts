@@ -23,7 +23,7 @@ export const AnalyticsCatalogContract = {
     ANALYTICS__CATALOG__NAME_TAKEN: 'analytics.catalog.name-taken',
     /** 409: The dataset was never published. */
     ANALYTICS__CATALOG__NOT_PUBLISHED: 'analytics.catalog.not-published',
-    /** 409: No publication of the dataset awaits an approver. */
+    /** 409: No publication of the dataset awaits an approver, or not for every reason it takes one for now. */
     ANALYTICS__CATALOG__NOT_REQUESTED: 'analytics.catalog.not-requested',
     /** 409: The source's table is no longer in the warehouse. */
     ANALYTICS__CATALOG__TABLE_MISSING: 'analytics.catalog.table-missing',
@@ -33,7 +33,7 @@ export const AnalyticsCatalogContract = {
     ANALYTICS__CATALOG__UNKNOWN_AGGREGATE: 'analytics.catalog.unknown-aggregate',
     /** 503: The warehouse did not create the dataset version's view. */
     ANALYTICS__CATALOG__VIEW_FAILED: 'analytics.catalog.view-failed',
-    /** 409: The table is a Wow table, described by its trusted wow_catalog row: not an analyst's to draft or revise. */
+    /** 409: The table is a Wow table, described by its wow_catalog row: not an analyst's to draft, revise, review or have approved. */
     ANALYTICS__CATALOG__WOW_SOURCE: 'analytics.catalog.wow-source',
   },
   /** The hops of a wait chain (`Wow-Wait`) in `analytics-catalog`, as the Kotlin contract's `Wait` holds them. `WaitPlan.of(...)` chains them, those of other contexts too. */
