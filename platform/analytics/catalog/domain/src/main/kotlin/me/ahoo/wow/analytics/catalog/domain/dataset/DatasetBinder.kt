@@ -303,9 +303,9 @@ internal object DatasetBinder {
                     }
                     val aggregate = source.state.enrichment?.let { "${it.context}.${it.aggregate}" } ?: source.id
                     approvals += "$what exempts row-level access policy (REFERENCE_ONLY) on $aggregate."
-                } else if (sensitive.isNotEmpty()) {
-                    approvals += "$what keys on the sensitive values $sensitive."
                 }
+                // Whatever the mode: a shown key of the joined source gives the left value it equals.
+                if (sensitive.isNotEmpty()) approvals += "$what keys on the sensitive values $sensitive."
                 joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched)
             }
             joined += join.alias
