@@ -85,9 +85,8 @@ export function lowerGroupOps(input: unknown): unknown {
 /**
  * Why a filter input cannot be read as one meaning, at any depth: a group
  * that gives its conditions more than one way (`conditions`, `children`,
- * `operands`), that also names a field, or whose `op` and `logic` differ;
- * and an `in` with an empty list, which the kernel would read as no
- * condition. `undefined` where none of these is found.
+ * `operands`), that also names a field, or whose `op` and `logic` differ.
+ * `undefined` where none of these is found.
  */
 export function filterShapeRefusal(input: unknown): string | undefined {
   const pending: unknown[] = [input];
@@ -105,13 +104,6 @@ export function filterShapeRefusal(input: unknown): string | undefined {
       next.op.toLowerCase() !== next.logic.toLowerCase()
     )
       return `A filter group gives its operator twice ("${next.op}" and "${next.logic}"): give op or logic.`;
-    const list = next.values ?? next.value;
-    if (
-      (next.operator ?? next.op) === FilterOperators.IN &&
-      Array.isArray(list) &&
-      list.length === 0
-    )
-      return `"in" on "${String(next.field)}" needs at least one value: an empty list matches no record.`;
     pending.push(...nestedFilters(next));
   }
   return undefined;

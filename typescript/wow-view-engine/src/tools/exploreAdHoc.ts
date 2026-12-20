@@ -24,6 +24,7 @@ import type { SurfaceRegistrationEntry } from './types.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
+import { blankConditionRefusal } from './filterShape.js';
 import {
   entryFiltersShapeRefusal,
   filterShapeRefusal,
@@ -110,6 +111,17 @@ export async function handleOpenAdHoc(
     config,
   ).filter(found => found.severity === 'error');
   if (errors.length > 0) return buildAdHocValidationError(def, errors);
+  const blank = [
+    config.filter,
+    ...(config.kind === 'analysis'
+      ? config.metrics.map(metric =>
+          'filter' in metric ? metric.filter : undefined,
+        )
+      : []),
+  ]
+    .map(filter => blankConditionRefusal(filter, def.fields, engine.kinds))
+    .find(found => found !== undefined);
+  if (blank) return toolError('invalid_arguments', blank);
   if (
     config.kind === 'record' &&
     isSensitiveKanban(config, qualifiedFields(def.fields))
@@ -182,10 +194,15 @@ export async function handleOpenAdHoc(
       );
     }
   }
-  const runtime = engine.create(defId, { title, audience: 'personal', config });
+  // The scope is in force from the first query, not set after it.
+  const runtime = engine.create(defId, {
+    title,
+    audience: 'personal',
+    config,
+    scopeFilter: scoped.scope,
+  });
   try {
     const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
-    if (scoped.scope) dataRuntime.setScopeFilter(scoped.scope);
     const settled = await waitForRuntimeQuery(
       dataRuntime,
       () => dataRuntime.apply(),

@@ -17,7 +17,12 @@ import {
   type FilterGroupOperator,
   type FilterNode,
 } from '../model/index.js';
-import { isFilterGroup } from '../filter/index.js';
+import {
+  isBlankLeafValue,
+  isFilterGroup,
+  isFilterLeaf,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import {
   normalizeFilterInput,
   normalizeQueryCondition,
@@ -120,4 +125,41 @@ export function readFilterNodes(
     return isFilterGroup(normalized) ? normalized.children : unreadable(input);
   }
   return [];
+}
+
+/**
+ * Why a filter, as normalized, holds a condition with no value, which the
+ * kernel would take as no condition and match every record by: refused
+ * instead (`eq` with no value, `in` an empty list, `contains ""`, ...).
+ * Element-match predicates are judged on their element fields; a condition
+ * on a field the definition does not have is validation's to report.
+ */
+export function blankConditionRefusal(
+  filter: unknown,
+  fields: readonly FieldDefinition[],
+  kinds: FieldKindRegistry,
+): string | undefined {
+  if (!isFilterGroup(filter)) return undefined;
+  const byName = new Map(fields.map(field => [field.name, field]));
+  for (const node of filter.children) {
+    if (!isFilterLeaf(node)) {
+      const nested = blankConditionRefusal(node, fields, kinds);
+      if (nested) return nested;
+      continue;
+    }
+    const field = byName.get(node.field);
+    const kind = field ? kinds.get(field.kind) : undefined;
+    if (!field || !kind) continue;
+    if (isBlankLeafValue(node.value, node.operator, field, kind, kinds))
+      return `The condition on "${node.field}" (${node.operator}) has no value, and would match every record: give its value, or leave the condition out. Nothing was changed.`;
+    if (isFilterGroup(node.value)) {
+      const nested = blankConditionRefusal(
+        node.value,
+        field.elements ?? [],
+        kinds,
+      );
+      if (nested) return nested;
+    }
+  }
+  return undefined;
 }

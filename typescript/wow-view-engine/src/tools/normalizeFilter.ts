@@ -264,7 +264,7 @@ function convertFieldExpression(
       const value = strictDateBound(
         op,
         expr.value,
-        temporalOf(field).type === 'date',
+        field.kind === 'date' && temporalOf(field).type === 'date',
       );
       if (value === undefined) return null;
       return [

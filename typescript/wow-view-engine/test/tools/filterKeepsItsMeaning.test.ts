@@ -246,7 +246,7 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
         { targetId: 'ana', ...args },
         { signal: new AbortController().signal },
       )) as ToolJsonObject;
-    return { navigate, run, query };
+    return { navigate, run, query, registry, engine };
   }
 
   it('cross_dataset_drill carries the view’s filter and the host’s scope', async () => {
@@ -406,6 +406,36 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('refuses an ad-hoc question naming a surface that is not there while a scope is held', async () => {
+    const { run, registry, engine } = await drillSetup();
+    registry.setHostContext({ engine });
+    const out = await run({
+      ...HEADLESS,
+      targetId: 'nope',
+      targetDefinitionId: 'orders',
+    } as ToolJsonObject);
+    expect(out.code).toBe('not_found');
+  });
+
+  it('refuses an ad-hoc question carrying a blank condition', async () => {
+    const { run } = await drillSetup();
+    const out = await run({
+      ...HEADLESS,
+      targetDefinitionId: 'orders',
+      adHoc: {
+        ...HEADLESS.adHoc,
+        config: {
+          kind: 'record',
+          filter: {
+            op: 'and',
+            children: [{ field: 'status', operator: 'eq' }],
+          },
+        },
+      },
+    } as ToolJsonObject);
+    expect(out.code).toBe('invalid_arguments');
+  });
+
   it('refuses an analysis filter it cannot read, and changes nothing', async () => {
     const { query } = await drillSetup();
     const out = await query({ filter: { op: 'xor', children: [CANCELLED] } });
@@ -505,6 +535,18 @@ describe('a filter carried onto another dataset only ever widens', () => {
       children: [{ ...leaf('buyer'), field: 'customer' }],
     });
   });
+
+  it.each([['or'], ['nor']])(
+    'carries a %s holding an empty and, which is no condition on either side',
+    op => {
+      const filter = {
+        op: op as 'or',
+        children: [{ op: 'and' as const, children: [] }, leaf('a')],
+      };
+      const out = mapFilterAcross(filter, SOURCE, TARGET);
+      expect(out).toEqual({ filter, unmapped: [] });
+    },
+  );
 
   it('drops a nor whose nested and would lose a part', () => {
     const out = mapFilterAcross(
@@ -672,6 +714,20 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
     };
     const read = (field: FieldDefinition, value: unknown) =>
       normalizeFilterInput({ op: 'lt', field: 'day', value }, [field]);
+    const loggedAsDate: FieldDefinition = {
+      name: 'day',
+      label: 'Logged',
+      kind: 'datetime',
+      temporal: { type: 'date' },
+    };
+    expect(read(loggedAsDate, '2026-01-31T10:00:00Z')).toMatchObject({
+      children: [
+        {
+          operator: 'lte',
+          value: { type: 'absolute', from: '2026-01-31T10:00:00Z' },
+        },
+      ],
+    });
     for (const value of [
       '2026-01-31T00:00:00',
       '2026-01-31T00:00:00+08:00',
@@ -712,6 +768,19 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
 });
 
 describe('a condition written with no value keeps its meaning', () => {
+  it('reads value before an empty values on an in, as before', async () => {
+    const { runtime, run } = await setup();
+    const out = await run({
+      conditions: [
+        { field: 'status', operator: 'in', value: ['PAID'], values: [] },
+      ],
+    });
+    expect(out.ok).toBe(true);
+    expect(JSON.stringify(runtime.getSnapshot().draft.filter)).toContain(
+      'PAID',
+    );
+  });
+
   it.each([
     ['eq', 'conditions', 'o4'],
     ['ne', 'conditions', 'o1,o2,o3'],
@@ -748,6 +817,26 @@ describe('a condition written with no value keeps its meaning', () => {
     [
       'a nested leaf',
       { op: 'and', children: [{ field: 'status', operator: 'in', value: [] }] },
+    ],
+    [
+      'a condition with no value',
+      { conditions: [{ field: 'status', operator: 'eq' }] },
+    ],
+    [
+      'a condition with an empty text',
+      { conditions: [{ field: 'status', operator: 'contains', value: '' }] },
+    ],
+    [
+      'an in with no list',
+      { conditions: [{ field: 'status', operator: 'in' }] },
+    ],
+    [
+      'a tree condition with no value',
+      { op: 'and', children: [{ field: 'status', operator: 'ne' }] },
+    ],
+    [
+      'a gt with a null value',
+      { conditions: [{ field: 'amount', operator: 'gt', value: null }] },
     ],
   ])('refuses in with no values, written as %s', async (_n, filter) => {
     const { runtime, run } = await setup();

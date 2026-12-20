@@ -33,7 +33,12 @@ import {
   type RuntimeLimits,
   type SummaryFunction,
 } from '../model/index.js';
-import { isFilterGroup, isFilterLeaf, isSimpleTree } from '../filter/index.js';
+import {
+  isFilterGroup,
+  isFilterLeaf,
+  isSimpleTree,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import {
   analysisScope,
   defaultAnalysisConfig,
@@ -43,6 +48,7 @@ import {
 import { defaultRecordConfig } from '../record/index.js';
 import { normalizeFilterInput } from './normalizeFilter.js';
 import {
+  blankConditionRefusal,
   groupOperatorOf,
   readFilterNodes,
   unknownGroupOp,
@@ -154,6 +160,7 @@ export function buildNextFilterWithWarnings(
   clearFilter: boolean,
   filterArg: Record<string, unknown> | null,
   fields: readonly FieldDefinition[] = [],
+  kinds?: FieldKindRegistry,
 ): NextFilterResult {
   const base: FilterTree = clearFilter
     ? { op: FilterOperators.AND, children: [] }
@@ -171,6 +178,14 @@ export function buildNextFilterWithWarnings(
   if (typeof read === 'string')
     return { filter: base, warnings: [], refused: read };
   const nodes: FilterNode[] = read;
+  const blank =
+    kinds &&
+    blankConditionRefusal(
+      { op: FilterOperators.AND, children: nodes },
+      fields,
+      kinds,
+    );
+  if (blank) return { filter: base, warnings: [], refused: blank };
 
   if (filterArg.mode === 'merge') {
     if (base.children.length === 0) {

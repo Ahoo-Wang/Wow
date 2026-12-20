@@ -353,6 +353,7 @@ export async function handleRecordQuery(
       args.clearFilter === true,
       filterArg,
       def.fields,
+      runtime.kinds,
     );
     if (next.refused) {
       return toolError('invalid_arguments', next.refused, {
