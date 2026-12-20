@@ -96,7 +96,11 @@ export function mapFilterAcross(
     if (node.op !== FilterOperators.AND && children.some(c => c === null))
       return null;
     const kept = children.filter((c): c is FilterNode => c !== null);
-    return kept.length === 0 && node.op === FilterOperators.AND
+    // An `and` that lost every part is left behind; one that had none is
+    // carried as it is, no condition on either side.
+    return kept.length === 0 &&
+      node.op === FilterOperators.AND &&
+      node.children.length > 0
       ? null
       : { op: node.op, children: kept };
   };
