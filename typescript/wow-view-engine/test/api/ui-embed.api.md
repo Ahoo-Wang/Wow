@@ -5094,6 +5094,7 @@ interface RecordCardField {
     kind?: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     // (undocumented)
