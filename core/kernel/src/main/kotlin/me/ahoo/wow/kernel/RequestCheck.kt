@@ -219,9 +219,9 @@ internal class RequestCheck(
      * The state [existing]'s aggregate had before it, replayed from the log, at most [maxReplay] streams. A later stamp
      * of the stream before rewrites the attributes it records, so they are no account of that state; the replay is.
      * Null, with a warning, when it cannot be replayed: further than [maxReplay], a history the log does not hold
-     * whole, an event it cannot read or evolve, a read that does not end within the log's timeout. The check of the
-     * stream itself, which has just read the stream before it, then decides alone, as before this one was added: the
-     * retry is answered as it was, never left unknown or unavailable for good. Only a fatal error is thrown.
+     * whole, an event it cannot read or evolve, a store that fails or does not answer within the log's timeout. The
+     * check of the stream itself, which has just read the stream before it, then decides alone, as before this one was
+     * added: the retry is answered as it was, never left unknown or unavailable for good. Only a fatal error is thrown.
      */
     private suspend fun stateBefore(existing: EventStreamRecord): CachedState? {
         @Suppress("UNCHECKED_CAST") // The model of [existing]'s aggregate type, whatever its state class.
