@@ -611,7 +611,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         val cmd = place("o-state-1", wait = WaitPlan.COMMITTED)
         val settlement = Settlement(reachedResult(cmd, commandFunction(order, cmd), Hop.committed("shop"), 0L))
 
-        val dupState = WaitCoordinator.CommittedState()
+        val dupState = CommittedState()
         dupState.complete(settlement).assert().isTrue()
         dupState.complete(settlement).assert().isFalse()
 
