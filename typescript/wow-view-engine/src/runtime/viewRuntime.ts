@@ -321,7 +321,6 @@ export class DataViewRuntime<
     const over = restyle ? {} : this.startOver();
     const drafted = shed && this.drafted(shed.draft);
     this.store.setState({ applied: next, ...drafted, ...over });
-    // What the two broke together may hold now: the scope is asked again.
     if (this.hold.refused) this.setScopeFilter(this.hold.refused);
     else if (restyle) restyle();
     else this.execute();
@@ -415,10 +414,8 @@ export class DataViewRuntime<
     // what it alone breaks keeps it out. A view already waiting to be fixed
     // is not fixed by refusing the host's condition too.
     if (this.store.refuse(scopeRefusal(own, merged)).length > 0) {
-      if (held) {
-        this.hold.refused = tree;
-        this.store.setState({ query: this.hold.query(hasError(own)) });
-      }
+      const query = held && this.hold.again(tree, hasError(own), this.state);
+      if (query) this.store.setState({ query });
       return this.refusedScopeFilter;
     }
 
@@ -535,7 +532,6 @@ export class DataViewRuntime<
     this.appliedAdmitted = !hasError(this.admit(this.state.applied));
     this.store.setState({ issues: this.admit(this.state.draft) });
     this.store.retime();
-    // What the source admits now may take the scope it refused.
     if (this.hold.refused) this.setScopeFilter(this.hold.refused);
   }
 

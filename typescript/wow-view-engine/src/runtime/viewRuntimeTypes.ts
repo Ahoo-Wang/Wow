@@ -185,10 +185,9 @@ export interface ViewRuntime<C extends ViewConfig = ViewConfig> {
    * asked for is in force.
    *
    * A refusal is the host's condition and not the view's defect, so it is not
-   * among `state.issues`. A view opened under a scope its definition cannot
-   * take asks nothing, and its query says so (`runtime.scope.refused`), until
-   * `setScopeFilter` gives one it can, `null` included; one refused later
-   * leaves the scope before it in force.
+   * among `state.issues`. One a view is opened under holds it: it asks nothing
+   * (`runtime.scope.refused`) until `setScopeFilter` gives one it can, `null`
+   * included; one refused later leaves the scope before it in force.
    * Read rather than only returned by `setScopeFilter`, because a scope goes
    * in at construction as well, and a host that opened one through
    * `ViewEngine.open` has no return value to read it from.
@@ -540,8 +539,7 @@ export interface CreateInput<C extends ViewConfig> {
   /**
    * The host's injected condition, as `open` takes it: a view made from an
    * open one — a drill-through — inherits the scope its origin ran under,
-   * so it never shows a row the page around it was narrowed away from; one
-   * refused holds the view, as `OpenOptions.scopeFilter` does.
+   * so it never shows a row the page around it was narrowed away from.
    */
   scopeFilter?: FilterTree | null;
 }

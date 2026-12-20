@@ -23,6 +23,7 @@ import {
   issue,
   walkFilter,
 } from '../filter/index.js';
+import { dequal } from 'dequal';
 import type { ViewQueryState } from './viewRuntimeTypes.js';
 
 /** What a refused scope is called where none of its conditions can be read. */
@@ -49,7 +50,9 @@ export const IDLE: ViewQueryState = { status: 'idle' };
 /**
  * The scope a view was opened on and cannot take, until the host gives one it
  * can: nothing is asked of the source meanwhile, for the answer would be wider
- * than the page says (D17-5 as amended, #9902).
+ * than the page says (D17-5 as amended, #9902). It is asked again on every
+ * apply (what the view and the scope broke together may hold now) and every
+ * new reading of the definition (what the source admits now may take it).
  */
 export class ScopeHold {
   constructor(
@@ -57,6 +60,20 @@ export class ScopeHold {
     public refused: FilterTree | null,
     private readonly fields: () => readonly FieldDefinition[],
   ) {}
+
+  /**
+   * Holds `tree`, asked again and refused: the query state the view is to
+   * show, or `null` where it shows that already.
+   */
+  again(
+    tree: FilterTree | null,
+    broken: boolean,
+    { query: now }: { readonly query: ViewQueryState },
+  ): ViewQueryState | null {
+    this.refused = tree;
+    const query = this.query(broken);
+    return dequal(query, now) ? null : query;
+  }
 
   /** Why no read may leave: the conditions the host asked for, by their fields. */
   get issue(): Issue | null {
