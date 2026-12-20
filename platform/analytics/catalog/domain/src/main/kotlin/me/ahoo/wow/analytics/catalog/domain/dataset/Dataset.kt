@@ -31,6 +31,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews
@@ -115,7 +116,9 @@ class Dataset(private val state: DatasetState) {
     // Decision: a publication or a request for its approval, two kinds of event.
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand(
-        produces = [DatasetPublished::class, DatasetPublicationRequested::class],
+        produces = [
+            DatasetPublished::class, DatasetPublicationRequested::class, DatasetDistributionConfigured::class,
+        ],
         schedules = [DropDatasetViews::class]
     )
     suspend fun onPublish(
@@ -143,18 +146,22 @@ class Dataset(private val state: DatasetState) {
             if (state.requested == definition) return Decision.NoOp
             return Decision.events(DatasetPublicationRequested(definition, reasons))
         }
-        return Decision.events(published(artifact, definition, warehouse, scope))
+        return served(published(artifact, definition, warehouse, scope), sources, policy)
     }
 
+    // Decision: the publication, and the pins it moves or ends.
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
-    @OnCommand(schedules = [DropDatasetViews::class])
+    @OnCommand(
+        produces = [DatasetPublished::class, DatasetDistributionConfigured::class],
+        schedules = [DropDatasetViews::class],
+    )
     suspend fun onApprovePublication(
         command: ApproveDatasetPublication,
         sources: DatasetSources,
         warehouse: DatasetWarehouse,
         policy: DatasetPolicy,
         scope: DecideScope,
-    ): DatasetPublished {
+    ): Decision {
         val requested = state.requested ?: reject(
             DatasetRejections.NOT_REQUESTED,
             "No publication of ${state.context}.${state.name} awaits an approver.",
@@ -163,7 +170,8 @@ class Dataset(private val state: DatasetState) {
             is DatasetCompilation.Invalid ->
                 reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
 
-            is DatasetCompilation.Compiled -> published(compiled.artifact, requested, warehouse, scope)
+            is DatasetCompilation.Compiled ->
+                served(published(compiled.artifact, requested, warehouse, scope), sources, policy)
         }
     }
 
@@ -181,22 +189,33 @@ class Dataset(private val state: DatasetState) {
 
     /**
      * Updates the dataset's distribution policy (targets, channels, app overrides, serving mode) without touching or
-     * recompiling warehouse views. Every referenced channel/override version must be an already-compiled version.
+     * recompiling warehouse views. Every referenced channel/override version must be an already-compiled version, and
+     * one no channel or override gave before must be served as a publication of it would be today ([requireHeld]).
      */
     @OnCommand
-    fun onConfigureDistribution(command: ConfigureDatasetDistribution): DatasetDistributionConfigured? {
+    suspend fun onConfigureDistribution(
+        command: ConfigureDatasetDistribution,
+        sources: DatasetSources,
+        policy: DatasetPolicy,
+    ): DatasetDistributionConfigured? {
         val distribution = command.distribution
         validateDistribution(distribution)
         if (distribution == state.distribution) return null
+        (pinnedVersions(distribution) - pinnedVersions(state.distribution)).forEach { requireHeld(it, sources, policy) }
         return DatasetDistributionConfigured(distribution)
     }
 
     /**
      * Points [PromoteDatasetChannel.channel] to compiled [PromoteDatasetChannel.version] without recompiling
-     * warehouse views, enabling zero-conflict canary rollout and instant rollback.
+     * warehouse views, enabling zero-conflict canary rollout and instant rollback. The version must be served as a
+     * publication of it would be today ([requireHeld]).
      */
     @OnCommand
-    fun onPromoteChannel(command: PromoteDatasetChannel): DatasetChannelPromoted? {
+    suspend fun onPromoteChannel(
+        command: PromoteDatasetChannel,
+        sources: DatasetSources,
+        policy: DatasetPolicy,
+    ): DatasetChannelPromoted? {
         if (!NAME.matches(command.channel)) {
             reject(
                 SourceRejections.INVALID,
@@ -218,6 +237,7 @@ class Dataset(private val state: DatasetState) {
         requireCompiledVersion(command.version)
         val previous = state.distribution.channels[command.channel]
         if (previous == command.version) return null
+        requireHeld(command.version, sources, policy)
         return DatasetChannelPromoted(command.channel, command.version, previous)
     }
 
@@ -259,16 +279,84 @@ class Dataset(private val state: DatasetState) {
     }
 
     /**
+     * Rejects serving [version], another one than the current, when it would give a value or a row that a publication
+     * of its definition would not give today ([DatasetExposure]): a channel or an override serves a version as a
+     * rollback to it would.
+     */
+    private suspend fun requireHeld(version: Int, sources: DatasetSources, policy: DatasetPolicy) {
+        if (version == state.current) return
+        val problems = exposure(checkNotNull(state.version(version)), sources, policy)
+        if (problems.isNotEmpty()) {
+            reject(
+                DatasetRejections.DEFINITION_INVALID,
+                "Version $version of ${state.context}.${state.name} would not be published as it is today: " +
+                    "${problems.joinToString(" ")} Publish its definition again, then pin the version that gives.",
+            )
+        }
+    }
+
+    /** Why [version] may not be served as it was published, against the catalog's [sources] now; empty when it may. */
+    private suspend fun exposure(version: DatasetVersion, sources: DatasetSources, policy: DatasetPolicy) =
+        DatasetExposure.of(version.artifact, compiled(version.definition, sources, policy, version.artifact.title))
+
+    /** [published] decided, with what it makes of the pins ([pinsHeld]). */
+    private suspend fun served(published: DatasetPublished, sources: DatasetSources, policy: DatasetPolicy): Decision =
+        eventsOf(published, pinsHeld(DatasetVersion(published.artifact, published.definition), sources, policy))
+
+    private fun eventsOf(vararg events: Any?): Decision {
+        val decided = events.filterNotNull()
+        return if (decided.isEmpty()) Decision.NoOp else Decision.events(*decided.toTypedArray())
+    }
+
+    /**
+     * The distribution once each version a channel or an override gives is one that may still be served
+     * ([DatasetExposure]), null when that changes nothing. A pin to one that may not follows [serving], the version
+     * the dataset serves from now on, when that is the same definition with the same columns, and ends otherwise:
+     * what it named is served by no name. [serving] itself, or the [DatasetState.current] one while the dataset needs
+     * revision and so gives none here, is judged by the dataset's status, not by its pins.
+     */
+    private suspend fun pinsHeld(
+        serving: DatasetVersion?,
+        sources: DatasetSources,
+        policy: DatasetPolicy,
+    ): DatasetDistributionConfigured? {
+        val distribution = state.distribution
+        val judged = serving?.artifact?.version ?: state.current
+        val next = (pinnedVersions(distribution) - judged).mapNotNull { state.version(it) }
+            .filter { exposure(it, sources, policy).isNotEmpty() }
+            .associate { pinned ->
+                val follows = serving != null && serving.definition == pinned.definition &&
+                    serving.artifact.columns == pinned.artifact.columns
+                pinned.artifact.version to serving?.artifact?.version?.takeIf { follows }
+            }
+        if (next.isEmpty()) return null
+        fun held(pins: Map<String, Int>): Map<String, Int> = buildMap {
+            pins.forEach { (name, version) ->
+                (if (version in next) next[version] else version)?.let { put(name, it) }
+            }
+        }
+        return DatasetDistributionConfigured(
+            distribution.copy(channels = held(distribution.channels), appOverrides = held(distribution.appOverrides)),
+        )
+    }
+
+    /**
      * Compiles the published definition again after a source changed (-2). The same compilation
      * changes nothing (or clears a revision it needed). Another one is published as the next version only when its
      * contract holds: the view gives the same columns, by name and type, as the published one, and it takes no new
      * approval, so only its masking or its rendering differs. Anything else (a definition that no longer compiles,
      * columns that would change, a new approval) marks the dataset as needing revision; the published version goes on
-     * serving while its view still gives the columns it was published with, and is refused otherwise.
+     * serving while its view still gives the columns it was published with, and is refused otherwise. The versions its
+     * channels and overrides give are held to their sources too ([pinsHeld]).
      */
-    // Decision: a publication, a revision needed or one cleared, three kinds of event.
+    // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
-    @OnCommand(produces = [DatasetPublished::class, DatasetNeedsRevision::class, DatasetRevisionCleared::class])
+    @OnCommand(
+        produces = [
+            DatasetPublished::class, DatasetNeedsRevision::class, DatasetRevisionCleared::class,
+            DatasetDistributionConfigured::class,
+        ],
+    )
     suspend fun onRecompile(
         command: RecompileDataset,
         sources: DatasetSources,
@@ -277,15 +365,29 @@ class Dataset(private val state: DatasetState) {
     ): Decision {
         val published = state.published()
         if (published == null || state.status !in RECOMPILED) return Decision.NoOp
+        val recompiled = recompiled(published, sources, warehouse, policy)
+        // The version served once this is decided; none while the dataset needs revision.
+        val serving = when (recompiled) {
+            is DatasetPublished -> DatasetVersion(recompiled.artifact, recompiled.definition)
+            is DatasetRevisionCleared -> published
+            null -> published.takeIf { state.status == DatasetStatus.PUBLISHED }
+            else -> null
+        }
+        return eventsOf(recompiled, pinsHeld(serving, sources, policy))
+    }
+
+    /** What compiling [published] again decides: its next version, a revision needed or cleared; null for nothing. */
+    private suspend fun recompiled(
+        published: DatasetVersion,
+        sources: DatasetSources,
+        warehouse: DatasetWarehouse,
+        policy: DatasetPolicy,
+    ): Any? {
         val current = published.artifact
         val compiled = compiled(published.definition, sources, policy, title = current.title)
         val artifact = (compiled as? DatasetCompilation.Compiled)?.artifact
         if (artifact != null && same(current, artifact)) {
-            return if (state.status == DatasetStatus.NEEDS_REVISION) {
-                Decision.events(DatasetRevisionCleared(current.version))
-            } else {
-                Decision.NoOp
-            }
+            return DatasetRevisionCleared(current.version).takeIf { state.status == DatasetStatus.NEEDS_REVISION }
         }
         if (artifact == null) {
             val invalid = compiled as DatasetCompilation.Invalid
@@ -300,9 +402,7 @@ class Dataset(private val state: DatasetState) {
             val problem = "The view ${artifact.database}.${artifact.view}: ${failed.message}"
             return needsRevision(listOf(problem), holds(current, warehouse))
         }
-        return Decision.events(
-            DatasetPublished(artifact.copy(columns = columns), published.definition, recompiled = true)
-        )
+        return DatasetPublished(artifact.copy(columns = columns), published.definition, recompiled = true)
     }
 
     /** Why [next] does not keep [current]'s contract: new approvals, or columns of other names or types. */
@@ -329,10 +429,10 @@ class Dataset(private val state: DatasetState) {
         return warehouse.describe("SELECT * FROM $view") == current.columns
     }
 
-    private fun needsRevision(problems: List<String>, serving: Boolean): Decision {
+    private fun needsRevision(problems: List<String>, serving: Boolean): DatasetNeedsRevision? {
         val unchanged = state.status == DatasetStatus.NEEDS_REVISION && state.problems == problems &&
             state.stillServing == serving
-        return if (unchanged) Decision.NoOp else Decision.events(DatasetNeedsRevision(problems, serving))
+        return if (unchanged) null else DatasetNeedsRevision(problems, serving)
     }
 
     /** [definition] as the next version, against the catalog's [sources] and the [policy]'s database. */
@@ -377,9 +477,12 @@ class Dataset(private val state: DatasetState) {
      * version, with the protection its sources give today. So a rollback never serves a value or a row that a
      * publication of the same definition would not.
      */
-    // Decision: the version served again, its definition published or requested of an approver, three kinds of event.
+    // Decision: the version served again, its definition published or requested of an approver, and the pins that changes.
     @OnCommand(
-        produces = [DatasetRolledBack::class, DatasetPublished::class, DatasetPublicationRequested::class],
+        produces = [
+            DatasetRolledBack::class, DatasetPublished::class, DatasetPublicationRequested::class,
+            DatasetDistributionConfigured::class,
+        ],
         schedules = [DropDatasetViews::class],
     )
     suspend fun onRollback(
@@ -408,7 +511,7 @@ class Dataset(private val state: DatasetState) {
             return Decision.events(DatasetPublicationRequested(version.definition, reasons))
         }
         if (!same(version.artifact, artifact)) {
-            return Decision.events(published(artifact, version.definition, warehouse, scope))
+            return served(published(artifact, version.definition, warehouse, scope), sources, policy)
         }
         try {
             warehouse.create(version.artifact)
@@ -416,7 +519,7 @@ class Dataset(private val state: DatasetState) {
             failedView(version.artifact, failed)
         }
         scope.cancelSchedule(DROP_VIEWS)
-        return Decision.events(DatasetRolledBack(command.version, state.current))
+        return eventsOf(DatasetRolledBack(command.version, state.current), pinsHeld(version, sources, policy))
     }
 
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.

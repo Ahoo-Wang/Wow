@@ -68,6 +68,21 @@ object DatasetFixtures {
         ),
     )
 
+    /** [ORDERS] with the phone confidential now, where [ORDER_PHONE] shows a part of it. */
+    fun confidentialOrders(): SourceState = analyst(
+        "orders",
+        ORDERS.columns,
+        tenant = "tenant",
+        owner = "owner",
+        sensitivity = listOf(
+            FieldSensitivity("tenant"),
+            FieldSensitivity("owner"),
+            FieldSensitivity("phone", SensitivityLevel.CONFIDENTIAL),
+            FieldSensitivity("member_id"),
+            FieldSensitivity("region"),
+        ),
+    )
+
     /** The shop's members as the Sink keeps their state: the customer's phone and card inside `state`. */
     val MEMBERS: SourceState = members()
 
