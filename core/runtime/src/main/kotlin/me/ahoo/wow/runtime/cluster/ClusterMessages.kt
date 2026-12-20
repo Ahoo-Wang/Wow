@@ -67,7 +67,8 @@ import tools.jackson.databind.JsonNode
  * command type before its body is read: the topic's counterpart of the 404 its public port gives a path with no route
  * (#7676). Any other command of such a record is authorized there by the target's command authorizers once its caller
  * is admitted, before its body is read, the caller told to be one a calling service vouches for (#7739); a record
- * without the mark, or a marked one that carries no caller, is not authorized there.
+ * without the mark, or a marked one that carries no caller, is not authorized there. A marked one whose caller is a
+ * service acting as itself, which no relaying node writes, is refused as `wow.command.malformed`.
  * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked (defaulting to `false`
  * when omitted by an external topic producer), whatever caller they carry.
  *
