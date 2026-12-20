@@ -30,12 +30,40 @@ export const FORBIDDEN_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
   'space',
 ]);
 
-/** Whole words that make a key a credential's wherever they stand. */
-const SENSITIVE_WORDS: ReadonlySet<string> = new Set([
-  'confidential',
-  'password',
-  'passwd',
-  'secret',
+/** What a credential's key holds somewhere, in any case. */
+const CREDENTIAL_TEXT = /confidential|password|passwd|secret|token/;
+
+/** English words that hold one of those and name no credential. */
+const ORDINARY_WORDS =
+  /secretar(?:y|ies|ial)|confidentialit(?:y|ies)|tokeni[sz](?:e|ed|er|ers|ation)/g;
+
+/** Words after `token` that make a key a count of tokens, not one. */
+const COUNTING_AFTER: ReadonlySet<string> = new Set([
+  'budget',
+  'count',
+  'counts',
+  'limit',
+  'limits',
+  'remaining',
+  'size',
+  'total',
+  'usage',
+  'used',
+]);
+
+/** Words before `tokens` that make a key a count of tokens, not a list. */
+const COUNTING_BEFORE: ReadonlySet<string> = new Set([
+  'cached',
+  'completion',
+  'input',
+  'max',
+  'min',
+  'output',
+  'prompt',
+  'reasoning',
+  'remaining',
+  'total',
+  'used',
 ]);
 
 /** A key's words: split on camel case, digits, `_`, `-`, `.` and spaces. */
@@ -48,40 +76,29 @@ function wordsOf(key: string): string[] {
     .map(word => word.toLowerCase());
 }
 
-/** Words after `token` that make a key a count of tokens, not one. */
-const COUNTING_WORDS: ReadonlySet<string> = new Set([
-  'budget',
-  'count',
-  'limit',
-  'num',
-  'number',
-  'size',
-  'total',
-  'usage',
-]);
-
 /**
- * Whether a property name names a credential, judged by its whole words:
- * a key with the word confidential, password, passwd or secret; the word
- * token, unless a counting word follows it (`accessToken`, `tokenValue`,
- * not `tokenCount`, nor the plural counts `inputTokens`); or the words api
- * key (`apiKey`, `x-api-key`). A word that only contains one (`secretary`,
- * `confidentiality`) is not.
+ * Whether a property name names a credential. A key holding confidential,
+ * password, passwd, secret, token or api key anywhere does (`accesstoken`,
+ * `clientSecrets`, `dbpassword`, `apiKeys`), save where that text is only
+ * part of an ordinary word (`secretary`, `confidentiality`, `tokenizer`) or
+ * a count of tokens: `token` before a counting word (`tokenCount`), or
+ * `tokens` after or before one (`inputTokens`, `max_tokens`). A credential
+ * is never returned by its name being taken for an ordinary word (#9879).
  */
 export function isSensitiveKey(key: string): boolean {
+  if (/api[-_]?key/i.test(key)) return true;
   const words = wordsOf(key);
-  if (words.some(word => SENSITIVE_WORDS.has(word))) return true;
-  if (
-    words.some(
-      (word, at) =>
-        word === 'token' && !COUNTING_WORDS.has(words[at + 1] ?? ''),
-    )
-  )
-    return true;
-  return words.some(
-    (word, at) =>
-      word === 'apikey' || (word === 'api' && words[at + 1] === 'key'),
-  );
+  return words.some((word, at) => {
+    const rest = word.replace(ORDINARY_WORDS, ' ');
+    if (!CREDENTIAL_TEXT.test(rest)) return false;
+    const before = words[at - 1] ?? '';
+    const after = words[at + 1] ?? '';
+    if (rest === 'token' && COUNTING_AFTER.has(after)) return false;
+    return !(
+      rest === 'tokens' &&
+      (COUNTING_BEFORE.has(before) || COUNTING_AFTER.has(after))
+    );
+  });
 }
 
 /**

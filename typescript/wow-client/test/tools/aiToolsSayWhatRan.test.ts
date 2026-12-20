@@ -22,7 +22,11 @@ import {
   type ToolJsonObject,
 } from '../../src/dsl.js';
 import { createWowClientTools } from '../../src/tools/index.js';
-import { isSensitiveKey } from '../../src/tools/redact.js';
+import {
+  isSensitiveKey,
+  REDACTED_VALUE,
+  redactToolValue,
+} from '../../src/tools/redact.js';
 import { runWowToolWithApproval } from '../../src/tools.js';
 import type { WowTool } from '../../src/dsl/toolContract.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
@@ -49,11 +53,56 @@ describe('#9879 a key is sensitive by its whole words', () => {
     ['secretaryName', false],
     ['confidentialityLevel', false],
     ['customerName', false],
+    ['passwords', true],
+    ['secrets', true],
+    ['clientSecrets', true],
+    ['apiKeys', true],
+    ['api_keys', true],
+    ['accesstoken', true],
+    ['ACCESSTOKEN', true],
+    ['refreshtoken', true],
+    ['clientsecret', true],
+    ['secretkey', true],
+    ['dbpassword', true],
+    ['PASSWORDHASH', true],
+    ['apitoken', true],
+    ['xapikey', true],
+    ['XAPIKey', true],
+    ['refreshTokens', true],
+    ['accessTokens', true],
+    ['tokens', true],
+    ['tokenNumber', true],
+    ['paymentTokenNumber', true],
+    ['token2', true],
+    ['max_tokens', false],
+    ['outputTokens', false],
+    ['tokenizer', false],
+    ['tokenUsage', false],
   ])('%s is sensitive: %s', (key, sensitive) => {
     expect(isSensitiveKey(key)).toBe(sensitive);
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('still redacts a credential under a run-together or plural key', () => {
+    expect(
+      redactToolValue({
+        state: {
+          accesstoken: 'at',
+          passwords: ['p1'],
+          refreshTokens: ['r1'],
+          inputTokens: 12,
+        },
+      }),
+    ).toEqual({
+      state: {
+        accesstoken: REDACTED_VALUE,
+        passwords: REDACTED_VALUE,
+        refreshTokens: REDACTED_VALUE,
+        inputTokens: 12,
+      },
+    });
+  });
 
   it('returns an aggregate over inputTokens under its own alias', async () => {
     const descriptor: QueryModelDescriptor = {
