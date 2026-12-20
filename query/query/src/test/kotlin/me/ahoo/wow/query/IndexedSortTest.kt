@@ -206,6 +206,17 @@ class IndexedSortTest {
                 limit = 10,
             )
             strict.aggregate(byBuyer, http).toList().assert().isEmpty()
+            // A metric's sort is refused, by the budget's own rule for aggregations.
+            val byCount = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(BUYER, "buyer")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("count"), Sort.Direction.DESC)),
+                limit = 10,
+            )
+            val error = runCatching { strict.aggregate(byCount, http).toList() }
+                .exceptionOrNull() as QueryRequestException
+            error.code.assert().isEqualTo(QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
+            error.message.assert().contains("aggregation metric sorting")
         }
     }
 
