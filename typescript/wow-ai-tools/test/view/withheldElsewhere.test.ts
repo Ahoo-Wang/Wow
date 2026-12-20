@@ -327,34 +327,38 @@ describe('a withheld value', () => {
     expect(target.title).toBe('Q1 2026');
   });
 
-  it('given back as the mask in a having is refused as the mask', async () => {
-    const engine = engineOf(withheld());
-    const runtime = engine.create('orders', {
-      title: 'Amounts',
-      audience: 'personal',
-      config: analysisConfig({
-        metrics: [
-          {
-            type: 'count',
-            alias: 'theirs',
-            filter: tree(leaf('contact', PHONE)),
-          },
-        ],
-      } as never),
-    });
-    const answer = await toolsOver(engine, runtime)('view_query', {
-      analysis: {
-        metrics: [{ type: 'count', alias: 'n' }],
-        having: {
-          type: 'condition',
-          metric: 'n',
-          operator: 'eq',
-          value: REDACTED_VALUE,
+  it.each<[string, object]>([
+    ['value', { operator: 'eq', value: REDACTED_VALUE }],
+    ['values', { operator: 'in', values: [REDACTED_VALUE] }],
+    ['lower', { operator: 'between', lower: REDACTED_VALUE, upper: 9 }],
+    ['upper', { operator: 'between', lower: 1, upper: REDACTED_VALUE }],
+  ])(
+    'given back as the mask in a having’s %s is refused as the mask',
+    async (_, operands) => {
+      const engine = engineOf(withheld());
+      const runtime = engine.create('orders', {
+        title: 'Amounts',
+        audience: 'personal',
+        config: analysisConfig({
+          metrics: [
+            {
+              type: 'count',
+              alias: 'theirs',
+              filter: tree(leaf('contact', PHONE)),
+            },
+          ],
+        } as never),
+      });
+      const answer = await toolsOver(engine, runtime)('view_query', {
+        analysis: {
+          metrics: [{ type: 'count', alias: 'n' }],
+          having: { type: 'condition', metric: 'n', ...operands },
         },
-      },
-    });
-    expect(JSON.stringify(answer)).toContain('mask');
-  });
+      });
+      expect(answer).toMatchObject({ code: 'invalid_arguments' });
+      expect(JSON.stringify(answer)).toContain('mask');
+    },
+  );
 
   it('is in no param of an issue on a having, which keeps its metric and type', () => {
     const config = analysisConfig({
