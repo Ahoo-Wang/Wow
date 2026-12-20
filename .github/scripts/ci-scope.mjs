@@ -174,8 +174,10 @@ const IMAGE_PLATFORMS = 'imagePlatforms';
 const IMAGE_PINS = 'imagePins';
 const IMAGE_PINS_PATH =
   /^(?:renovate\.json$|(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+|test|deploy)\/.*\.(?:ya?ml|sh|env)$|\.github\/gcp-ci\/.*\.tf$|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
+// The five Dockerfiles image-deploy.yml releases are built there too, a base-image
+// bump of theirs included (workflow-images.test.mjs holds the list to its matrix).
 const IMAGE_PLATFORMS_PATH =
-  /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
+  /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$|(?:platform\/ops\/ops-server|platform\/view-store\/view-store-server|platform\/analytics\/(?:catalog|insights)\/server|migration\/migrate-data)\/Dockerfile$)/;
 
 // A light scope stands in for a full one when only Markdown changed, so it
 // turns off again once any path turns the full scope on.

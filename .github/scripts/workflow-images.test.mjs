@@ -600,6 +600,19 @@ test("ci.yml's image-platforms job proves the images image-deploy.yml's push job
   assert.ok(!canWrite(proof.body), 'the proof holds no secret and no write');
   assert.match(proof.body, /--platform linux\/amd64,linux\/arm64/);
   assert.doesNotMatch(proof.body, /--push|type=registry|docker\/login-action/);
+  // Every Dockerfile the release pushes is built here too, before any registry is published to (#9988), and a
+  // change to one, its base image's bump included, turns the proof on.
+  const contexts = [...push.body.matchAll(/^\s+context: ([\w./-]+)$/gm)].map(
+    ([, context]) => context,
+  );
+  assert.equal(contexts.length, 5, 'the release pushes five images');
+  for (const context of contexts) {
+    assert.ok(
+      proof.body.includes(`            ${context}:`),
+      `the proof does not build ${context}`,
+    );
+    assert.ok(scopes([`${context}/Dockerfile`]).imagePlatforms, context);
+  }
 });
 
 test('renovatebot/github-action runs the very Renovate image renovate.yml names', () => {

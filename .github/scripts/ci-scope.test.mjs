@@ -770,14 +770,20 @@ test('the image platforms proof runs for what can change the images it proves', 
     '.github/workflows/image-deploy.yml',
     '.github/image-platforms/Dockerfile',
     '.github/workflows/ci.yml',
+    // A Dockerfile the release pushes, a bump of its base image included (#9988).
+    'migration/migrate-data/Dockerfile',
+    'platform/ops/ops-server/Dockerfile',
+    'platform/view-store/view-store-server/Dockerfile',
+    'platform/analytics/catalog/server/Dockerfile',
+    'platform/analytics/insights/server/Dockerfile',
     // An unknown path or a CI script runs everything.
     '.github/scripts/ci-scope.mjs',
     'new-directory/index.ts',
   ])
     assert.ok(scopes([path]).imagePlatforms, path);
   for (const path of [
-    'migration/migrate-data/Dockerfile',
-    'platform/ops/ops-server/Dockerfile',
+    'deploy/eshop-basket/Dockerfile',
+    'platform/ops/ops-server/src/main/kotlin/me/ahoo/wow/ops/server/OpsAuthorizer.kt',
     '.github/workflows/chart-deploy.yml',
     '.github/workflows/package-deploy.yml',
     'renovate.json',
