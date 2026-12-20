@@ -644,7 +644,12 @@ export const parked: DataViewDefinition = {
     // What the actions read to decide what an entry takes, whichever
     // columns the open view shows.
     // The parking a retry or a skip names: one parked again since is stale.
+    // Where an entry is parked, which a question names: one aggregate may be
+    // parked in several subscriptions.
     rowFields: [
+      "state.service",
+      "state.context",
+      "state.subscription",
       "state.status",
       "state.recoverable",
       "state.requested",
