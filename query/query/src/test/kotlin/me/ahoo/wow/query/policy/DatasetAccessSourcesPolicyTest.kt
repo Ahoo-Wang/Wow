@@ -294,6 +294,20 @@ class DatasetAccessSourcesPolicyTest {
             .isEqualTo(AndFilter(listOf(TenantIdFilter("t-1"), OwnerIdFilter("u-1"))))
         val ofItsOwn = schemaOf(datasetOf(listOf(primarySource), bound = "shop.order"))
         scope.evaluate(owner, contextOf(ofItsOwn)).assert().isEqualTo(TenantIdFilter("t-1"))
+        // Hosted here without a policy, the aggregate is read by the default rule whatever a source's rule grants.
+        val hosted = ScopeQueryPolicy(
+            ownerships = QueryOwnership.OWNERS,
+            restrictions = OwnerRestrictions.BY_OWNERSHIP,
+            access = AccessPolicies.of(
+                manifest = manifest,
+                contexts = setOf("crm"),
+                policies = emptyList(),
+                aggregatesOf = { emptyList() },
+            ),
+        )
+        val ofCustomers = schemaOf(datasetOf(listOf(primaryOf(customerType, AccessRule.Allow)), bound = "crm.customer"))
+        hosted.evaluate(owner, contextOf(ofCustomers)).assert()
+            .isEqualTo(AndFilter(listOf(TenantIdFilter("t-1"), OwnerIdFilter("u-1"))))
     }
 
     private fun primaryOf(aggregate: AggregateType, rule: AccessRule?) = QueryDatasetAccessSource.of(

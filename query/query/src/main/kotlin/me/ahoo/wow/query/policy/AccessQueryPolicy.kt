@@ -262,8 +262,10 @@ class AccessPolicies private constructor(
  *   one semi-join of the dataset's id column on the aggregates' current access records (on ClickHouse, the Sink's
  *   `_state`). A row whose aggregate the storage holds no attributes of is never read. A predicate that grants every
  *   aggregate restricts nothing and reads no access record; on a storage that does not declare
- *   [StorageSupport.datasetAccess] any other predicate reads none of the rows, logged once. A dataset bound to no
- *   governed aggregate is left to the default rule.
+ *   [StorageSupport.datasetAccess] any other predicate reads none of the rows, logged once. A dataset with governed
+ *   sources ([me.ahoo.wow.query.dataset.QueryDatasetScope.accessSources]) is read under each of theirs too, one
+ *   restriction a source, and by none of its rows on a storage that does not declare [StorageSupport.datasetSources].
+ *   A dataset with neither is left to the default rule.
  *
  * An attribute the aggregate does not have ([AccessPolicies.declares]) matches nothing, and is logged once: the policy
  * fails closed. Between a change of an aggregate's attributes and the stamp of its earlier streams, an events query
@@ -307,6 +309,9 @@ class AccessQueryPolicy @JvmOverloads constructor(
     private val sourceResolver: DatasetAccessSourceResolver = DatasetAccessSourceResolver.FAIL_CLOSED,
 ) : QueryPolicy {
     private val undeclared = ConcurrentHashMap.newKeySet<Pair<AggregateType, String>>()
+
+    /** The datasets whose storage reads no governed source, and those whose storage reads no aggregate's record. */
+    private val sourcesUnread = ConcurrentHashMap.newKeySet<AggregateType>()
     private val unrestricted = ConcurrentHashMap.newKeySet<AggregateType>()
 
     /** Right after the scope, before the application's policies. */
@@ -401,7 +406,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
         val active = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
         if (active.isEmpty()) return MatchAllFilter
         if (storage.datasetSources == SupportMode.NONE) {
-            if (unrestricted.add(dataset.name)) {
+            if (sourcesUnread.add(dataset.name)) {
                 logger.warn {
                     "The storage of dataset ${dataset.name} cannot read inlined access attributes of its governed " +
                         "sources: failing closed."

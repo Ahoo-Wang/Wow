@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
@@ -445,6 +446,19 @@ class ClickHouseJoinAccessIntegrationTest {
             totalGmv["gmv"].asLong().assert().isEqualTo(600L)
         }
 
+    /** A governed primary source of another aggregate than the one the rows are bound to, which grants every row. */
+    private fun grantingPrimary() = QueryDatasetAccessSource.of(
+        alias = "o",
+        aggregate = storeType,
+        role = DatasetAccessSourceRole.PRIMARY,
+        mode = DatasetJoinAccessMode.RESTRICT,
+        allowUnmatched = false,
+        accessColumnPrefix = "__access_o_",
+        rawAccessColumn = "__access_o__raw",
+        accessRule = AccessRule.Allow,
+        ownership = Ownership.OWNER,
+    )
+
     /** Rows bound to an order whose policy grants a department, and no governed source that says so. */
     @Test
     fun `a dataset bound to an aggregate is read under its policy beside its sources`(): Unit = runBlocking {
@@ -474,7 +488,8 @@ class ClickHouseJoinAccessIntegrationTest {
         mapOf(
             "bound_masked" to sources.filter { it.mode == DatasetJoinAccessMode.MASK_COLUMNS },
             "bound_references" to sources.filter { it.mode == DatasetJoinAccessMode.REFERENCE_ONLY },
-            "bound_both" to sources,
+            // A governed primary source that grants every order: the aggregate's policy alone leaves the finance one out.
+            "bound_both" to sources.map { if (it.role == DatasetAccessSourceRole.PRIMARY) grantingPrimary() else it },
         ).forEach { (name, declared) ->
             val dataset = QueryDataset.of(AggregateType("bi", name)) {
                 tenant("tenant_id")
@@ -489,6 +504,15 @@ class ClickHouseJoinAccessIntegrationTest {
             // o4 is the finance department's.
             rows.map { it["order_id"].asString() }.assert().describedAs(name).containsExactly("o1", "o2", "o3")
             rows[1]["vip_level"].isNull.assert().describedAs(name).isEqualTo(name != "bound_references")
+            val gateway = gatewayFor(dataset, orders)
+            gateway.count(CountQuery(MatchAllFilter), alice).count.assert().describedAs(name).isEqualTo(3L)
+            val sum = AggregationMetric.Numeric(
+                AggregationFunction.SUM,
+                AggregationExpression.Field(QueryField("amount")),
+                "gmv",
+            )
+            gateway.aggregate(AggregationQuery(filter = MatchAllFilter, metrics = listOf(sum)), alice).toList().single()
+                .get("gmv").asLong().assert().describedAs(name).isEqualTo(600L)
         }
     }
 

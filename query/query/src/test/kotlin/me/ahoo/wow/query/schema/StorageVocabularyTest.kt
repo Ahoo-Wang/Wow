@@ -92,6 +92,13 @@ class StorageVocabularyTest {
         val declared = StorageSupport.of(datasetAccess = SupportMode.NATIVE, nullElementSort = SupportMode.NONE)
         declared.datasetAccess.assert().isEqualTo(SupportMode.NATIVE)
         declared.nullElementSort.assert().isEqualTo(SupportMode.NONE)
+        // A dataset's governed sources are as its access is, unless the storage tells them apart.
+        declared.datasetSources.assert().isEqualTo(SupportMode.NATIVE)
+        StorageSupport.of().datasetSources.assert().isEqualTo(SupportMode.NONE)
+        val recordOnly = StorageSupport.of(datasetAccess = SupportMode.NATIVE, datasetSources = SupportMode.NONE)
+        recordOnly.assert().isNotEqualTo(StorageSupport.of(datasetAccess = SupportMode.NATIVE))
+        recordOnly.toString().assert().contains("datasetAccess=NATIVE").contains("datasetSources=NONE")
+        assertThrows<IllegalArgumentException> { StorageSupport.of(datasetSources = SupportMode.RESIDUAL) }
         StorageSupport.of().assert().isEqualTo(StorageSupport.NATIVE)
         assertThrows<IllegalArgumentException> { PagingSupport.of(keyset = SupportMode.RESIDUAL) }
     }

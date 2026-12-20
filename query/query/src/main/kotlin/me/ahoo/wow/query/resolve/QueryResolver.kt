@@ -338,8 +338,9 @@ internal class QueryResolver(
 
     /**
      * A dataset's access restriction ([DatasetAccess]): only admission appends it, at the root of a query of a dataset
-     * bound to an aggregate, and only a storage that declares it ([me.ahoo.wow.query.schema.StorageSupport]'s
-     * `datasetAccess`) reads it; any other is an unknown field, so a caller never names `@access`. Its predicate
+     * bound to an aggregate (`@access`) or with the governed source it names (`@access.<alias>`), and only a storage
+     * that declares it ([me.ahoo.wow.query.schema.StorageSupport]'s `datasetAccess` and `datasetSources`) reads it; any
+     * other is an unknown field, so a caller never names `@access`. Its predicate
      * compares the access record's attributes, not the dataset's fields: it is checked to be in the restriction's
      * vocabulary and passed on as the policy compiled it.
      */
@@ -354,10 +355,12 @@ internal class QueryResolver(
         requireValid(at.trusted && !at.metric && at.scope === ROOT && recognized) {
             QueryViolation.UnknownField(expression.field)
         }
-        val support = if (alias == null) schema.storage.datasetAccess else schema.storage.datasetSources
-        requireValid(support != SupportMode.NONE) {
-            QueryViolation.StorageUnsupported("the access attributes of a dataset's aggregate")
+        val (support, what) = if (alias == null) {
+            schema.storage.datasetAccess to "the access attributes of a dataset's aggregate"
+        } else {
+            schema.storage.datasetSources to "the access attributes of a dataset's governed sources"
         }
+        requireValid(support != SupportMode.NONE) { QueryViolation.StorageUnsupported(what) }
         return ElementMatchFilter(expression.field, DatasetAccess.requireComparisons(expression.predicate))
     }
 
