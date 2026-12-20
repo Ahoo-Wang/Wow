@@ -41,15 +41,10 @@
       "import": "./dist/react.js",
       "default": "./dist/react.js"
     },
-    "./tools": {
-      "types": "./dist/tools/index.d.ts",
-      "import": "./dist/tools.js",
-      "default": "./dist/tools.js"
-    },
-    "./tool-registry": {
-      "types": "./dist/tool-registry/index.d.ts",
-      "import": "./dist/tool-registry.js",
-      "default": "./dist/tool-registry.js"
+    "./spi": {
+      "types": "./dist/spi.d.ts",
+      "import": "./dist/spi.js",
+      "default": "./dist/spi.js"
     },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
@@ -124,7 +119,6 @@
     "dayjs": "catalog:",
     "dequal": "catalog:",
     "echarts": "catalog:",
-    "mdast-util-from-markdown": "catalog:",
     "react-day-picker": "catalog:",
     "react-grid-layout": "catalog:",
     "react-markdown": "catalog:"

@@ -972,10 +972,9 @@ try {
       `declare const store: ViewStore;`,
       `declare const config: RecordViewConfig;`,
       `import { memorySource, matches } from '${name}/testing';`,
-      `import { createViewToolRegistry, createViewEngineTools } from '${name}/tools';`,
-      `void [engine, store, config, MemoryViewStore, validateDashboard];`,
+      `import { describeFilter, validateDataConfig } from '${name}/spi';`,
+      `void [engine, store, config, MemoryViewStore, validateDashboard, describeFilter, validateDataConfig];`,
       `void [memorySource([]), matches({}, { op: 'MATCH_ALL' } as never)];`,
-      `void createViewEngineTools({ registry: createViewToolRegistry() });`,
       '',
     ].join('\n'),
   );
@@ -1036,8 +1035,7 @@ for (const file of visited) {
 const SURFACE_LISTS = {
   [name]: 'test/surface/root.txt',
   [`${name}/react`]: 'test/surface/react.txt',
-  [`${name}/tools`]: 'test/surface/tools.txt',
-  [`${name}/tool-registry`]: 'test/surface/tool-registry.txt',
+  [`${name}/spi`]: 'test/surface/spi.txt',
   [`${name}/ui`]: 'test/surface/ui.txt',
   [`${name}/ui/embed`]: 'test/surface/ui-embed.txt',
   [`${name}/ui/workbench`]: 'test/surface/ui-workbench.txt',
@@ -1064,8 +1062,7 @@ for (const { specifier, resolved } of jsEntries) {
   );
 }
 
-// 7a. Sub-entries under `/ui/*` share exact runtime bindings with `/ui`, and
-// `/tool-registry` shares exact runtime bindings with `/react` and `/tools`
+// 7a. Sub-entries under `/ui/*` share exact runtime bindings with `/ui`
 // (single chunk instance — no duplicated React context or component identity).
 const uiModule = loadedModules.get(`${name}/ui`);
 for (const sub of [
@@ -1081,34 +1078,6 @@ for (const sub of [
       `${sub} export "${key}" is not the same runtime instance as ${name}/ui`,
     );
   }
-}
-const toolRegistryModule = loadedModules.get(`${name}/tool-registry`);
-const reactModule = loadedModules.get(`${name}/react`);
-const toolsModule = loadedModules.get(`${name}/tools`);
-assert.ok(toolRegistryModule, `${name}/tool-registry failed to load`);
-assert.ok(
-  Object.is(
-    reactModule.ToolRegistryContext,
-    toolRegistryModule.ToolRegistryContext,
-  ),
-  `${name}/tool-registry ToolRegistryContext is not the same runtime instance as ${name}/react`,
-);
-assert.ok(
-  Object.is(reactModule.useToolRegistry, toolRegistryModule.useToolRegistry),
-  `${name}/tool-registry useToolRegistry is not the same runtime instance as ${name}/react`,
-);
-assert.ok(
-  Object.is(
-    toolsModule.createViewToolRegistry,
-    toolRegistryModule.createViewToolRegistry,
-  ),
-  `${name}/tool-registry createViewToolRegistry is not the same runtime instance as ${name}/tools`,
-);
-for (const [key, value] of Object.entries(toolRegistryModule)) {
-  assert.ok(
-    Object.is(reactModule[key], value) || Object.is(toolsModule[key], value),
-    `${name}/tool-registry export "${key}" is not the same runtime instance as ${name}/react or ${name}/tools`,
-  );
 }
 
 // 7b. The names `/ui` lists as built in are the presets the stylesheet ships,
@@ -1191,8 +1160,7 @@ assert.ok(
 for (const entry of [
   '.',
   './react',
-  './tools',
-  './tool-registry',
+  './spi',
   './ui',
   './ui/embed',
   './ui/workbench',
@@ -1205,51 +1173,6 @@ for (const entry of [
     offending,
     [],
     `${entry} loads mingo, an optional peer only /testing may import: ${offending.join(', ')}`,
-  );
-}
-
-// 13c. `/tool-registry` stays free of ViewEngine, UI, filter runtime, and tool
-// builder chunks (#9655): only `react` is permitted as an external dependency,
-// and its static closure must never pull in `createViewEngineTools` or
-// `ViewEngine`.
-{
-  const registryFiles = entryFiles('./tool-registry');
-  const registryReached = [...registryFiles, ...lazyChunks(registryFiles)];
-  const registryCode = registryReached
-    .map(file => readFileSync(file, 'utf8'))
-    .join('\n');
-  for (const forbidden of [
-    'createViewEngineTools',
-    'ViewEngine',
-    'catalog_discover',
-    'view_inspect',
-    'view_query',
-    'view_explore',
-    'dashboard_control',
-    'form_inspect',
-    'form_prefill',
-    'view_manage',
-    'form_submit',
-    'view_run_action',
-    'field_lookup_values',
-  ]) {
-    assert.ok(
-      !registryCode.includes(forbidden),
-      `./tool-registry static closure must not include ${forbidden}`,
-    );
-  }
-  const externalInRegistry = new Set();
-  for (const file of registryReached) {
-    for (const [, pkg] of readFileSync(file, 'utf8').matchAll(
-      /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']((?:@[\w.-]+\/)?\w[\w.-]*)(?:\/[^"']*)?["']/g,
-    )) {
-      externalInRegistry.add(pkg);
-    }
-  }
-  assert.deepEqual(
-    [...externalInRegistry].sort(),
-    ['react'],
-    `./tool-registry must import only react externally, got: ${[...externalInRegistry].join(', ')}`,
   );
 }
 
@@ -1283,8 +1206,7 @@ assert.ok(
 for (const entry of [
   '.',
   './react',
-  './tools',
-  './tool-registry',
+  './spi',
   './ui',
   './ui/embed',
   './ui/workbench',
@@ -1318,8 +1240,7 @@ for (const peer of ['@base-ui/react', 'lucide-react', 'react-error-boundary']) {
   for (const entry of [
     '.',
     './react',
-    './tools',
-    './tool-registry',
+    './spi',
     './testing',
     './react-router',
   ]) {
@@ -1448,8 +1369,7 @@ const sizes = checkSizes({
   measured: {
     '.': gzippedSize(entryFiles('.')),
     './react': gzippedSize(entryFiles('./react')),
-    './tools': gzippedSize(entryFiles('./tools')),
-    './tool-registry': gzippedSize(entryFiles('./tool-registry')),
+    './spi': gzippedSize(entryFiles('./spi')),
     './ui': gzippedSize(uiFiles),
     './ui/embed': gzippedSize(entryFiles('./ui/embed')),
     './ui/workbench': gzippedSize(entryFiles('./ui/workbench')),

@@ -15,6 +15,7 @@ package me.ahoo.wow.query
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -35,6 +36,7 @@ internal enum class QueryScopeProvenance {
  * The caller's scope, split by [provenance][QueryScopeProvenance]: both halves restrict the query alike.
  */
 @WowSpi
+@Poko
 class QueryScope @InternalWowApi constructor(
     val authenticated: FilterExpression = MatchAllFilter,
     val declared: FilterExpression = MatchAllFilter,
@@ -58,15 +60,6 @@ class QueryScope @InternalWowApi constructor(
             declared: FilterExpression = MatchAllFilter,
         ): QueryScope = QueryScope(authenticated, declared)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryScope && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "QueryScope(authenticated=$authenticated, declared=$declared)"
-
-    private fun valueFields(): List<Any?> = listOf(authenticated, declared)
 }
 
 /** This filter AND [other]; a match-all half adds no node, so it is neither budgeted nor seen by policies. */

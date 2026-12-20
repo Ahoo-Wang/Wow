@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.timer
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -66,6 +67,7 @@ import me.ahoo.wow.spi.log.Partitioner
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Timer @InternalWowApi constructor(
     val id: String,
     val owner: AggregateRef,
@@ -160,41 +162,12 @@ class Timer @InternalWowApi constructor(
             expireFrom,
         )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Timer && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its command's type alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String =
         "Timer(id=$id, owner=$owner, key=$key, version=$version, partition=$partition, rule=$rule, dueAt=$dueAt, " +
             "target=$target, commandType=$commandType, slot=$slot, causation=$causation, " +
             "headers=$headers, operator=$operator, status=$status, attempts=$attempts, outcome=$outcome, " +
             "scope=$scope, slotDueAt=$slotDueAt, skipped=$skipped, expireFrom=$expireFrom)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        id,
-        owner,
-        key,
-        version,
-        partition,
-        rule,
-        dueAt,
-        target,
-        commandType,
-        body,
-        slot,
-        causation,
-        headers,
-        operator,
-        status,
-        attempts,
-        outcome,
-        scope,
-        slotDueAt,
-        skipped,
-        expireFrom,
-    )
 
     companion object {
         /** A Timer of the given fields; parameters added later come last, with a default. */

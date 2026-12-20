@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.kernel.Kernel
 
 /**
@@ -27,6 +28,7 @@ import me.ahoo.wow.kernel.Kernel
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class StateCacheOptions @InternalWowApi constructor(
     val capacity: Int? = null,
     val recentRequests: Int = Kernel.DEFAULT_RECENT_REQUESTS,
@@ -42,13 +44,4 @@ class StateCacheOptions @InternalWowApi constructor(
         capacity: Int? = this.capacity,
         recentRequests: Int = this.recentRequests,
     ): StateCacheOptions = StateCacheOptions(capacity, recentRequests)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is StateCacheOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "StateCacheOptions(capacity=$capacity, recentRequests=$recentRequests)"
-
-    private fun valueFields(): List<Any?> = listOf(capacity, recentRequests)
 }

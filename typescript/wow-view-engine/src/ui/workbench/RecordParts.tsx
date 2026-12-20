@@ -17,16 +17,16 @@ import type { RecordRow } from '../../record/index.js';
 import type { RecordViewRuntime } from '../../runtime/index.js';
 import type { RecordActions } from '../../runtime/actions.js';
 import {
+  type SurfaceDetailBridge,
   useRecordKanban,
   useRecordTable,
-  useRegisterPendingActionForm,
+  useRegisterMountedActionController,
   type RecordActionSlots,
   type RecordDetailControl,
   type RecordDetailSection,
   type RecordDetailSectionContext,
   type WorkbenchController,
 } from '../../react/index.js';
-import type { RecordDetailBridge } from '../../tools/types.js';
 import { useStale } from '../../react/useStale.js';
 import { SurfaceAnnouncer, useAnnouncer } from '../kit/Announcer.js';
 import { Button } from '../components/button.js';
@@ -188,7 +188,7 @@ export interface RecordPartsProps extends RecordViewOptions {
   /** Told of a render failure in a host's section of the record detail. */
   onRenderFailure?: RenderFailureHandler;
   /** Internal ref bridged to `DataWorkbench` tool registration when active. */
-  detailBridgeRef?: { current: RecordDetailBridge | null };
+  detailBridgeRef?: { current: SurfaceDetailBridge | null };
   children: RenderParts;
 }
 
@@ -283,7 +283,7 @@ export function RecordParts({
     ...(wording ? { messages: wording } : {}),
     ...(locale ? { locale } : {}),
   });
-  useRecordPartsToolBridge(surface, detail, table, detailBridgeRef);
+  useRecordPartsSurfaceBridge(surface, detail, table, detailBridgeRef);
 
   // The condition fold, held here only so the empty result can open it.
   //
@@ -559,13 +559,13 @@ export function RecordParts({
   });
 }
 
-function useRecordPartsToolBridge(
+function useRecordPartsSurfaceBridge(
   surface: ReturnType<typeof useActionSurface>,
   detail: RecordDetailController,
   table: ReturnType<typeof useRecordTable>,
-  detailBridgeRef: { current: RecordDetailBridge | null } | undefined,
+  detailBridgeRef: { current: SurfaceDetailBridge | null } | undefined,
 ): void {
-  useRegisterPendingActionForm(surface.controller);
+  useRegisterMountedActionController(surface.controller);
   useEffect(() => {
     if (!detailBridgeRef) return;
     detailBridgeRef.current = {

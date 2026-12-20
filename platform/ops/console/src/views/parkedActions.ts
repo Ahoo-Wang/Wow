@@ -28,7 +28,7 @@ import {
   problemText,
   refusedInput,
 } from "./parkedCommands.ts";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The words of the actions, per language; a `-one` form where English counts one apart. */
 export const PARKED_ACTION_WORDS = {

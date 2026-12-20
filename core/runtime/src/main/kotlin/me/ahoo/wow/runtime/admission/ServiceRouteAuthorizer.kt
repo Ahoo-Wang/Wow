@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.spi.auth.Authorization
 
@@ -22,6 +23,7 @@ import me.ahoo.wow.spi.auth.Authorization
  * What a caller asks of a service route, as authorization sees it before the request is decoded:
  * the route [name] of [context], its [method] and the [path] it was called at, in [tenantId] and [scope].
  */
+@Poko
 class RouteAction @InternalWowApi constructor(
     val context: String,
     val name: String,
@@ -30,16 +32,6 @@ class RouteAction @InternalWowApi constructor(
     val tenantId: String,
     val scope: Scope,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RouteAction && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "RouteAction(context=$context, name=$name, method=$method, path=$path, tenantId=$tenantId, scope=$scope)"
-
-    private fun valueFields(): List<Any?> = listOf(context, name, method, path, tenantId, scope)
-
     companion object {
         /** A RouteAction of the given fields; parameters added later come last, with a default. */
         @JvmStatic

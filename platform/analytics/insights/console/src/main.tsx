@@ -21,7 +21,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { InsightsProvider } from "@/app/InsightsContext.tsx";
 import { I18nProvider } from "@/i18n.tsx";
 import { insightsRoutes } from "@/router.tsx";
-import { loadConsoleConfig } from "@/services/config.ts";
+import { loadConsoleConfig } from "@ahoo-wang/wow-console-kit";
 import { createInsightsServices } from "@/services/insights.ts";
 
 async function bootstrap() {

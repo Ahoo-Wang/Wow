@@ -16,6 +16,7 @@ package me.ahoo.wow.api.schedule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.time.Duration
@@ -52,6 +53,7 @@ enum class JobScope {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class JobRule @InternalWowApi constructor(
     val cron: String? = null,
     /**
@@ -70,15 +72,6 @@ class JobRule @InternalWowApi constructor(
     fun over(default: ScheduleRule.Cron): ScheduleRule.Cron =
         ScheduleRule.Cron(cron ?: default.expression, timeZone ?: default.timeZone, misfire ?: default.misfire)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is JobRule && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "JobRule(cron=$cron, timeZone=$timeZone, misfire=$misfire)"
-
-    private fun valueFields(): List<Any?> = listOf(cron, timeZone, misfire)
-
     companion object {
         /** A JobRule of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -96,19 +89,11 @@ class JobRule @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class EnableJob @InternalWowApi constructor(val job: String, val rule: JobRule? = null) {
     init {
         require(job.isNotBlank()) { "A job has a name." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EnableJob && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "EnableJob(job=$job, rule=$rule)"
-
-    private fun valueFields(): List<Any?> = listOf(job, rule)
 
     companion object {
         /** An EnableJob of the given fields; parameters added later come last, with a default. */
@@ -124,16 +109,8 @@ class EnableJob @InternalWowApi constructor(val job: String, val rule: JobRule? 
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class RescheduleJob @InternalWowApi constructor(val rule: JobRule? = null) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RescheduleJob && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "RescheduleJob(rule=$rule)"
-
-    private fun valueFields(): List<Any?> = listOf(rule)
-
     companion object {
         /** A RescheduleJob of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -178,21 +155,13 @@ class TickJob {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class JobEnabled @InternalWowApi constructor(
     val job: String,
     val rule: ScheduleRule.Cron,
     val override: JobRule? = null,
     val partition: Int? = null,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is JobEnabled && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "JobEnabled(job=$job, rule=$rule, override=$override, partition=$partition)"
-
-    private fun valueFields(): List<Any?> = listOf(job, rule, override, partition)
-
     companion object {
         /** A JobEnabled of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -207,16 +176,8 @@ class JobEnabled @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class JobRescheduled @InternalWowApi constructor(val rule: ScheduleRule.Cron, val override: JobRule? = null) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is JobRescheduled && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "JobRescheduled(rule=$rule, override=$override)"
-
-    private fun valueFields(): List<Any?> = listOf(rule, override)
-
     companion object {
         /** A JobRescheduled of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -252,16 +213,8 @@ class JobDisabled(val held: Boolean = false) {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class JobTicked @InternalWowApi constructor(val timer: String, val slot: Long, val due: Long, val skipped: Long) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is JobTicked && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "JobTicked(timer=$timer, slot=$slot, due=$due, skipped=$skipped)"
-
-    private fun valueFields(): List<Any?> = listOf(timer, slot, due, skipped)
-
     companion object {
         /** A JobTicked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -298,6 +251,7 @@ enum class TickOrigin {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ScheduleTick @InternalWowApi constructor(
     val tenantId: String,
     val job: String,
@@ -359,17 +313,6 @@ class ScheduleTick @InternalWowApi constructor(
     @JvmOverloads
     fun isSameDay(zone: ZoneId, now: Long = System.currentTimeMillis()): Boolean =
         Instant.ofEpochMilli(due).atZone(zone).toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ScheduleTick && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ScheduleTick(tenantId=$tenantId, job=$job, slot=$slot, due=$due, skipped=$skipped, partition=$partition, " +
-            "origin=$origin)"
-
-    private fun valueFields(): List<Any?> = listOf(tenantId, job, slot, due, skipped, partition, origin)
 
     companion object {
         /** A ScheduleTick of the given fields; parameters added later come last, with a default. */

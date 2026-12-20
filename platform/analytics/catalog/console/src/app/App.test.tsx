@@ -16,7 +16,7 @@ import { WowProblemError } from "@ahoo-wang/wow-client";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { accessToken } from "@/services/testing.ts";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DATASETS } from "@/views/datasets.ts";
 import { SOURCES } from "@/views/sources.ts";
 import {

@@ -28,6 +28,9 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.codegen.ContractSources
+import me.ahoo.wow.manifest.tools.codegen.StateViewSources
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.WowJson
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test

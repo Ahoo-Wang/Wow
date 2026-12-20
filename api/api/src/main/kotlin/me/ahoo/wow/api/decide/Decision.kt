@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.decide
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.FrameworkCodes
 
 /**
@@ -40,20 +41,14 @@ sealed interface Decision {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Events @InternalWowApi constructor(val events: List<Any>) : Decision {
         init {
             requireUse(events.isNotEmpty()) { "A decision to produce events needs at least one event." }
         }
 
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Events && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         // The events named by their classes: they hold the domain's data.
         override fun toString(): String = "Events(events=${events.map { it.javaClass.name }})"
-
-        private fun valueFields(): List<Any?> = listOf(events)
 
         companion object {
             /** An Events of the given fields; parameters added later come last, with a default. */
@@ -72,17 +67,11 @@ sealed interface Decision {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Rejected @InternalWowApi constructor(val rejection: Rejection, val events: List<Any> = emptyList()) :
         Decision {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Rejected && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         // The rejection as it is answered, and the events named by their classes: they hold the domain's data.
         override fun toString(): String = "Rejected(rejection=$rejection, events=${events.map { it.javaClass.name }})"
-
-        private fun valueFields(): List<Any?> = listOf(rejection, events)
 
         companion object {
             /** A Rejected of the given fields; parameters added later come last, with a default. */
@@ -125,6 +114,7 @@ sealed interface Decision {
  * Fields may be added: a decide function rejects with [Decision.reject]; construct a rejection itself
  * with [of]. The constructor is internal to Wow.
  */
+@Poko
 class Rejection @InternalWowApi constructor(
     val code: String,
     val message: String,
@@ -133,15 +123,6 @@ class Rejection @InternalWowApi constructor(
     init {
         require(code.isNotBlank()) { "A rejection needs a code." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Rejection && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "Rejection(code=$code, message=$message, extensions=$extensions)"
-
-    private fun valueFields(): List<Any?> = listOf(code, message, extensions)
 
     companion object {
 

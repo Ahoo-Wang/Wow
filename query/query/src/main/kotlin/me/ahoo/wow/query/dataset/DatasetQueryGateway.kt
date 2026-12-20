@@ -51,6 +51,8 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.DatasetPolicyEnforcement
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
+import me.ahoo.wow.query.policy.DeniedColumns
+import me.ahoo.wow.query.policy.EffectiveDataset
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
@@ -73,6 +75,18 @@ import java.util.concurrent.ConcurrentHashMap
 @InternalWowApi
 interface DatasetQueryGateway : QueryGateway {
     val dataset: QueryDataset
+
+    /**
+     * The caller-scoped [EffectiveDataset] view for [caller], or `null` when [allowsDescribe] refuses [caller].
+     * The policy is asked once for authorization and column restrictions alike.
+     */
+    suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset?
+
+    /**
+     * The columns the dataset's policy denies [caller], for an answer about the dataset that names columns to leave
+     * out; `null` for a caller [allowsDescribe] refuses. The policy is asked once for both.
+     */
+    suspend fun deniedColumns(caller: QueryCaller): DeniedColumns? = effectiveDataset(caller)?.denied
 }
 
 /** A [DatasetQueryGateway] over [backend], admitting against the schema [schemaProvider] compiles. */
@@ -165,8 +179,7 @@ class DefaultDatasetQueryGateway private constructor(
 
     /** Never while the policy protects a column of the unique key, whose value every position holds. */
     override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = under(query) { operation ->
-        delegate.resumes(query, caller) &&
-            !DatasetPolicyEnforcement.protectsPosition(operation.decision, dataset)
+        delegate.resumes(query, caller) && !operation.effective.protectsPosition
     }
 
     override fun stream(
@@ -221,13 +234,17 @@ class DefaultDatasetQueryGateway private constructor(
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
         under(null) { operation ->
             val base = delegate.describe(entry, caller, defaultListSize)
-            DatasetPolicyEnforcement.applyDescriptor(base, operation.decision, dataset)
+            operation.effective.applyDescriptor(base)
         }
 
-    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = try {
-        under(null) { delegate.allowsDescribe(caller) }
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = effectiveDataset(caller) != null
+
+    override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? = try {
+        under(null) { operation ->
+            if (delegate.allowsDescribe(caller)) operation.effective else null
+        }
     } catch (_: ReadDeniedException) {
-        false
+        null
     }
 }
 
@@ -425,18 +442,19 @@ internal class UnavailableDatasetQueryGateway(
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
         throw unavailable(QueryType.DESCRIBE, caller)
 
-    override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = effectiveDataset(caller) != null
+
+    override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? {
         QueryTargets.checkSubject(caller)
         val authorized = authorizer.allows(caller) {
             ReadAction(aggregateType, QueryModel.DATASET, QueryType.DESCRIBE, caller.entry, caller.vouched)
         }
-        if (!authorized) return false
-        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return true
+        if (!authorized) return null
         return try {
-            DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
-            true
+            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
+            EffectiveDataset.of(dataset, decision)
         } catch (_: ReadDeniedException) {
-            false
+            null
         }
     }
 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.ledger
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
@@ -274,6 +275,7 @@ interface FailureLedger {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class DueCursor @InternalWowApi constructor(
     val partition: Int,
     val nextAttemptAt: Long?,
@@ -282,15 +284,6 @@ class DueCursor @InternalWowApi constructor(
     init {
         require(partition >= 0) { "A partition is never negative." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is DueCursor && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "DueCursor(partition=$partition, nextAttemptAt=$nextAttemptAt, ref=$ref)"
-
-    private fun valueFields(): List<Any?> = listOf(partition, nextAttemptAt, ref)
 
     companion object {
         /** A cursor at [entry]'s position in [FailureLedger.due]'s order. */
@@ -341,6 +334,7 @@ class DueCursor @InternalWowApi constructor(
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class ParkedAggregate @InternalWowApi constructor(
     val subscription: SubscriptionId,
     val ref: AggregateRef,
@@ -443,37 +437,12 @@ class ParkedAggregate @InternalWowApi constructor(
             unknownRequest,
         )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ParkedAggregate && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "ParkedAggregate(subscription=$subscription, ref=$ref, partition=$partition, fromVersion=$fromVersion, " +
             "reason=$reason, failedAt=$failedAt, fromPosition=$fromPosition, skipOnly=$skipOnly, retries=$retries, " +
             "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable, request=$request, " +
             "nextAttemptAt=$nextAttemptAt, revision=$revision, fromIncarnation=$fromIncarnation" +
             (unknownRequest?.let { ", unknownRequest=$it" }.orEmpty()) + ")"
-
-    private fun valueFields(): List<Any?> = listOf(
-        subscription,
-        ref,
-        partition,
-        fromVersion,
-        reason,
-        failedAt,
-        fromPosition,
-        skipOnly,
-        retries,
-        lastRetryAt,
-        retrySpec,
-        recoverable,
-        request,
-        nextAttemptAt,
-        revision,
-        fromIncarnation,
-        unknownRequest,
-    )
 
     companion object {
         /** The [nextAttemptAt] of an entry that is not retried automatically: never due until it changes. */
@@ -540,6 +509,7 @@ class ParkedAggregate @InternalWowApi constructor(
  * replaces `retry_spec` during a mixed-minor rollout (or wait for a `wow_format` increment).
  */
 @WowSpi
+@Poko
 class ParkedRetrySpec @InternalWowApi constructor(
     val maxRetries: Int = DEFAULT_MAX_RETRIES,
     val initialBackoff: Duration = DEFAULT_INITIAL_BACKOFF,
@@ -568,16 +538,6 @@ class ParkedRetrySpec @InternalWowApi constructor(
         initialBackoff: Duration = this.initialBackoff,
         claimTtl: Duration = this.claimTtl,
     ): ParkedRetrySpec = ParkedRetrySpec(maxRetries, initialBackoff, claimTtl)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ParkedRetrySpec && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ParkedRetrySpec(maxRetries=$maxRetries, initialBackoff=$initialBackoff, claimTtl=$claimTtl)"
-
-    private fun valueFields(): List<Any?> = listOf(maxRetries, initialBackoff, claimTtl)
 
     companion object {
         /**

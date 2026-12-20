@@ -26,6 +26,9 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.schema.QueryKeywords
+import me.ahoo.wow.manifest.tools.schema.RevealedDisplays
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.annotation.JsonSerialize

@@ -13,7 +13,7 @@
 
 import type { ReactNode } from "react";
 import { Ban, Eye, UserRound } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n, type Message } from "@/i18n.tsx";
 import {
   isApprover,

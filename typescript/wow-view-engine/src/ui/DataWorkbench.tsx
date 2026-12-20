@@ -30,17 +30,15 @@ import type {
   ViewNavigation,
 } from '../runtime/index.js';
 import {
-  useRegisterWorkbench,
-  useToolRegistry,
+  type MountedAnalysisSurface,
+  type MountedRecordSurface,
+  type SurfaceDetailBridge,
+  type SurfaceSwitchResult,
+  useRegisterMountedSurface,
+  useSurfaceHost,
   useWorkbench,
   type WorkbenchController,
 } from '../react/index.js';
-import type {
-  AnalysisSurfaceBinding,
-  RecordDetailBridge,
-  RecordSurfaceBinding,
-  WorkbenchSwitchResult,
-} from '../tools/types.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import {
   useAddressedHandOver,
@@ -462,8 +460,8 @@ function DataWorkbenchSurface({
   useLayoutEffect(() => {
     if (savedId !== null) lastSavedIdRef.current = savedId;
   }, [savedId]);
-  const detailBridgeRef = useRef<RecordDetailBridge | null>(null);
-  useDataWorkbenchToolRegistration({
+  const detailBridgeRef = useRef<SurfaceDetailBridge | null>(null);
+  useDataWorkbenchSurfaceRegistration({
     engine,
     definitionId,
     workbench,
@@ -547,7 +545,7 @@ function DataWorkbenchSurface({
   );
 }
 
-function useDataWorkbenchToolRegistration({
+function useDataWorkbenchSurfaceRegistration({
   engine,
   definitionId,
   workbench,
@@ -562,16 +560,16 @@ function useDataWorkbenchToolRegistration({
   wording: ViewMessages | undefined;
   onNavigate: ((to: ViewNavigation) => void) | undefined;
   record: RecordViewOptions | undefined;
-  detailBridgeRef: { readonly current: RecordDetailBridge | null };
+  detailBridgeRef: { readonly current: SurfaceDetailBridge | null };
 }): void {
-  const toolRegistry = useToolRegistry();
+  const surfaceHost = useSurfaceHost();
   const uid = useId();
   const { runtime } = workbench;
   const binding = useMemo<
-    RecordSurfaceBinding | AnalysisSurfaceBinding | null
+    MountedRecordSurface | MountedAnalysisSurface | null
   >(() => {
     if (
-      !toolRegistry ||
+      !surfaceHost ||
       !runtime ||
       (runtime.kind !== 'record' && runtime.kind !== 'analysis')
     ) {
@@ -580,7 +578,7 @@ function useDataWorkbenchToolRegistration({
     const switchView = (
       targetInstanceId: string,
       options?: { readonly forceDiscardDirty?: boolean },
-    ): Promise<WorkbenchSwitchResult> => {
+    ): Promise<SurfaceSwitchResult> => {
       const target = workbench.list.items.find(
         item => item.id === targetInstanceId,
       );
@@ -664,7 +662,7 @@ function useDataWorkbenchToolRegistration({
       },
     };
   }, [
-    toolRegistry,
+    surfaceHost,
     runtime,
     definitionId,
     uid,
@@ -675,5 +673,5 @@ function useDataWorkbenchToolRegistration({
     record,
     detailBridgeRef,
   ]);
-  useRegisterWorkbench(binding, toolRegistry);
+  useRegisterMountedSurface(binding, surfaceHost);
 }

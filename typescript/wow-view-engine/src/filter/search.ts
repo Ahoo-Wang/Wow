@@ -86,6 +86,7 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * (`shedOnApply`), so both shed the wrapper together or neither does, and a
  * view saved as `{ and: [or] }` keeps it.
  */
+/** Returns a copy of `filter` with its root text-search condition updated. */
 export function withRootSearch(
   tree: FilterTree,
   field: string,

@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -43,6 +44,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added.
  */
 @InternalWowApi
+@Poko
 class KernelOptions(
     val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     val verifyDecidePurity: Boolean = false,
@@ -61,28 +63,6 @@ class KernelOptions(
         require(snapshotLoadTimeout.isPositive()) { "A snapshot load's timeout is positive." }
         require(logReadTimeout.isPositive()) { "A log read's timeout is positive." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is KernelOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "KernelOptions(maxAttempts=$maxAttempts, verifyDecidePurity=$verifyDecidePurity, " +
-            "reservationTtl=$reservationTtl, maxEarlyWait=$maxEarlyWait, recentRequests=$recentRequests, " +
-            "maxReplay=$maxReplay, snapshotLoadTimeout=$snapshotLoadTimeout, logReadTimeout=$logReadTimeout)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(
-            maxAttempts,
-            verifyDecidePurity,
-            reservationTtl,
-            maxEarlyWait,
-            recentRequests,
-            maxReplay,
-            snapshotLoadTimeout,
-            logReadTimeout,
-        )
 
     @InternalWowApi
     companion object {

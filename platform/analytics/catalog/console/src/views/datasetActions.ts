@@ -31,7 +31,7 @@ import {
   UNKNOWN_ROLES,
   type CallerRoles,
 } from "./actionSupport.ts";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The words of the actions on a dataset, per language. */
 export const DATASET_ACTION_WORDS = {

@@ -36,6 +36,7 @@ detekt = "1.23.8"
 dokka = "2.3.1"
 kotlin = "2.4.21"
 ksp = "2.3.14"
+poko = "0.23.2"
 publish-plugin = "2.0.0"
 
 [libraries]
@@ -79,4 +80,5 @@ detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
 dokka = { id = "org.jetbrains.dokka", version.ref = "dokka" }
 kotlin = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-spring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlin" }
+poko = { id = "dev.drewhamilton.poko", version.ref = "poko" }
 publish = { id = "io.github.gradle-nexus.publish-plugin", version.ref = "publish-plugin" }

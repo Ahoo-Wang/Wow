@@ -611,7 +611,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         val cmd = place("o-state-1", wait = WaitPlan.COMMITTED)
         val settlement = Settlement(reachedResult(cmd, commandFunction(order, cmd), Hop.committed("shop"), 0L))
 
-        val dupState = WaitCoordinator.CommittedState()
+        val dupState = CommittedState()
         dupState.complete(settlement).assert().isTrue()
         dupState.complete(settlement).assert().isFalse()
 
@@ -622,10 +622,10 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         val lateValues = mutableListOf<Any>()
         for (pre in listOf(
             settlement,
-            WaitCoordinator.CommittedFailure(IllegalStateException("late ex")),
-            WaitCoordinator.CommittedFailure(CancellationException("late cancel")),
+            CommittedFailure(IllegalStateException("late ex")),
+            CommittedFailure(CancellationException("late cancel")),
         )) {
-            val st = WaitCoordinator.CommittedState()
+            val st = CommittedState()
             st.complete(pre).assert().isTrue()
             st.await(cancelled) { lateValues += it }
         }
@@ -636,7 +636,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             every { isActive } answers { active }
             every { isCancelled } answers { !active }
         }
-        val st2 = WaitCoordinator.CommittedState()
+        val st2 = CommittedState()
         st2.await(cancellingWaiter) {}
         active = false
         st2.complete(settlement).assert().isFalse()
@@ -648,7 +648,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             every { isCancelled } returns false
             every { resumeWith(any()) } answers { resumed = firstArg<Result<Settlement?>>().getOrNull() }
         }
-        val st3 = WaitCoordinator.CommittedState()
+        val st3 = CommittedState()
         st3.complete(settlement).assert().isTrue()
         st3.await(activeCont) {}
         (resumed === settlement).assert().isTrue()
@@ -660,7 +660,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             every { isCancelled } answers { midCancelled }
             every { resumeWith(any()) } answers { midCancelled = true }
         }
-        val st4 = WaitCoordinator.CommittedState()
+        val st4 = CommittedState()
         st4.await(racingWaiter) {}
         st4.complete(settlement).assert().isFalse()
     }
@@ -670,11 +670,11 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         val cmd = place("o-late-1", wait = WaitPlan.COMMITTED)
         val settlement = Settlement(reachedResult(cmd, commandFunction(order, cmd), Hop.committed("shop"), 0L))
         coordinator.handleLateCommitted(cmd, settlement)
-        coordinator.handleLateCommitted(cmd, WaitCoordinator.CommittedFailure(IllegalStateException("late")))
-        coordinator.handleLateCommitted(cmd, WaitCoordinator.CommittedFailure(CancellationException("cancelled")))
+        coordinator.handleLateCommitted(cmd, CommittedFailure(IllegalStateException("late")))
+        coordinator.handleLateCommitted(cmd, CommittedFailure(CancellationException("cancelled")))
         val fatalErr = AssertionError("late fatal")
         assertThrows<AssertionError> {
-            coordinator.handleLateCommitted(cmd, WaitCoordinator.CommittedFailure(fatalErr))
+            coordinator.handleLateCommitted(cmd, CommittedFailure(fatalErr))
         }
     }
 

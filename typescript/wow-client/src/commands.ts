@@ -26,6 +26,7 @@ import {
   prepareCall,
   type PreparedCall,
   type RequestOptions,
+  requestTarget,
   resolveClientOptions,
   type TargetScope,
   withRequestId,
@@ -45,6 +46,7 @@ import {
   type RoutingCommand,
   type RoutingManifest,
 } from './manifest.js';
+import type { CommandManifest } from './manifestTypes.js';
 import {
   CommandFailedError,
   CommandRejectedError,
@@ -297,6 +299,42 @@ export function bodyOf(
     );
   }
   return body;
+}
+
+/** Resolved HTTP method, target URL, and JSON body that a command request would send. */
+export interface CommandRequestPreview {
+  /** HTTP method (`'POST'` or `'DELETE'`). */
+  readonly method: 'POST' | 'DELETE';
+  /** Resolved request target URL (base path + command route path). */
+  readonly target: string;
+  /** Resolved request body (`undefined` for `DELETE`). */
+  readonly body?: object;
+}
+
+/**
+ * Resolves the HTTP method, target URL, and JSON body that `request` would send
+ * against `command` without issuing any network call.
+ *
+ * @throws TypeError when the route or aggregate id cannot be resolved
+ */
+export function previewCommandRequest(
+  client: WowClientOptions,
+  command: CommandManifest,
+  request: CommandRequest,
+): CommandRequestPreview {
+  const idProperty = command.idProperty;
+  const route = routeOf(
+    request,
+    command.routes,
+    idProperty === undefined ? request.aggregateId : undefined,
+  );
+  const body =
+    route.method === 'DELETE' ? undefined : bodyOf(request, idProperty);
+  return {
+    method: route.method,
+    target: requestTarget(client, route.path),
+    ...(body === undefined ? {} : { body }),
+  };
 }
 
 /** The aggregate type a full type name `context.aggregate.Command` names. */

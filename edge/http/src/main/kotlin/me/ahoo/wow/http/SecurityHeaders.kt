@@ -13,11 +13,13 @@
 
 package me.ahoo.wow.http
 
+import io.netty.util.AsciiString
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
+import io.netty.handler.codec.http.HttpHeaders as NettyHttpHeaders
 
 /**
  * Default security response headers emitted directly by Wow's public HTTP routes and global error handler (#9268).
@@ -43,6 +45,15 @@ internal object SecurityHeaders {
         CONTENT_SECURITY_POLICY to CONTENT_SECURITY_POLICY_VALUE,
     )
 
+    private val CONTENT_TYPE_OPTIONS_ASCII = AsciiString.cached(CONTENT_TYPE_OPTIONS)
+    private val CONTENT_TYPE_OPTIONS_VALUE_ASCII = AsciiString.cached(CONTENT_TYPE_OPTIONS_VALUE)
+    private val FRAME_OPTIONS_ASCII = AsciiString.cached(FRAME_OPTIONS)
+    private val FRAME_OPTIONS_VALUE_ASCII = AsciiString.cached(FRAME_OPTIONS_VALUE)
+    private val REFERRER_POLICY_ASCII = AsciiString.cached(REFERRER_POLICY)
+    private val REFERRER_POLICY_VALUE_ASCII = AsciiString.cached(REFERRER_POLICY_VALUE)
+    private val CONTENT_SECURITY_POLICY_ASCII = AsciiString.cached(CONTENT_SECURITY_POLICY)
+    private val CONTENT_SECURITY_POLICY_VALUE_ASCII = AsciiString.cached(CONTENT_SECURITY_POLICY_VALUE)
+
     /** Sets each default security header on [headers] that is not already present. */
     fun applyDefaults(headers: HttpHeaders) {
         if (headers.getFirst(CONTENT_TYPE_OPTIONS) == null) {
@@ -57,6 +68,14 @@ internal object SecurityHeaders {
         if (headers.getFirst(CONTENT_SECURITY_POLICY) == null) {
             headers.set(CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_VALUE)
         }
+    }
+
+    /** Sets the default security headers on a fresh Reactor Netty response [headers] with cached [AsciiString]s. */
+    fun setDefaults(headers: NettyHttpHeaders) {
+        headers.set(CONTENT_TYPE_OPTIONS_ASCII, CONTENT_TYPE_OPTIONS_VALUE_ASCII)
+        headers.set(FRAME_OPTIONS_ASCII, FRAME_OPTIONS_VALUE_ASCII)
+        headers.set(REFERRER_POLICY_ASCII, REFERRER_POLICY_VALUE_ASCII)
+        headers.set(CONTENT_SECURITY_POLICY_ASCII, CONTENT_SECURITY_POLICY_VALUE_ASCII)
     }
 
     /** Wraps [response] so [DEFAULTS] are present in both its [ServerResponse.headers] and the written exchange. */

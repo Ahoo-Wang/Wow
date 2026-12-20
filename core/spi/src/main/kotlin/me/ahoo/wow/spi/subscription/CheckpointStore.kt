@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.subscription
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
@@ -148,6 +149,7 @@ class CheckpointGroup @InternalWowApi constructor(val group: LeaseGroup, val inc
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Checkpoint @InternalWowApi constructor(
     val subscription: String,
     val partition: Int,
@@ -157,16 +159,6 @@ class Checkpoint @InternalWowApi constructor(
     init {
         require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Checkpoint && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "Checkpoint(subscription=$subscription, partition=$partition, position=$position, leaderEpoch=$leaderEpoch)"
-
-    private fun valueFields(): List<Any?> = listOf(subscription, partition, position, leaderEpoch)
 
     companion object {
         /** A Checkpoint of the given fields; parameters added later come last, with a default. */

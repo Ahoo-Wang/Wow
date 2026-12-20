@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.manifest.FrameworkErrors
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -34,6 +35,7 @@ import kotlin.time.toKotlinDuration
  * gateway's bare 502 (whether its node took the request is unknown: the caller's to send again, with the same request
  * id), nor any other problem. At most [maxAttempts] attempts in all; 1 never retries ([NONE]).
  */
+@Poko
 class RetryPolicy private constructor(
     val maxAttempts: Int,
     val maxRetryAfter: Duration,
@@ -54,16 +56,6 @@ class RetryPolicy private constructor(
         retryAfter != null -> retryAfter.takeIf { it <= maxRetryAfter }
         else -> (backoff * (1 shl (attempt - 1).coerceAtMost(MAX_SHIFT))).coerceAtMost(maxRetryAfter)
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RetryPolicy && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "RetryPolicy(maxAttempts=$maxAttempts, maxRetryAfter=$maxRetryAfter, backoff=$backoff)"
-
-    private fun valueFields(): List<Any?> = listOf(maxAttempts, maxRetryAfter, backoff)
 
     companion object {
         private const val MAX_SHIFT = 10

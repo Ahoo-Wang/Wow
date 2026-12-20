@@ -52,7 +52,7 @@ object BackgroundLoopRules {
         ("access/AccessWalking.kt" to "stampPaced") to "one stamp tried again while the store's bulkhead refuses it",
         ("timer/TimerRunner.kt" to "dispatch") to "the timers due in one round of the timer loop, until none is",
         ("state/SharedStateReader.kt" to "rebuild") to "one state rebuilt, by this reader or another, until it is",
-        ("state/SharedStates.kt" to "committedUpTo") to "a walk down one aggregate's pending versions",
+        ("state/SharedStateStripe.kt" to "committedUpTo") to "a walk down one aggregate's pending versions",
         ("state/StateReads.kt" to "latest") to "one state read again until its version or its deadline",
         ("subscription/EntryHandling.kt" to "retried") to "one entry's attempts, up to the retry policy",
         ("subscription/PartitionPause.kt" to "awaitRunning") to "a handling's wait while its partition is paused",

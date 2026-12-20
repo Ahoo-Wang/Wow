@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import kotlin.time.Duration
 
 /**
@@ -35,6 +36,7 @@ import kotlin.time.Duration
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class ExecutorOptions @InternalWowApi constructor(
     val laneCapacity: Int = Executor.DEFAULT_LANE_CAPACITY,
     val maxBatch: Int = Executor.DEFAULT_MAX_BATCH,
@@ -66,17 +68,6 @@ class ExecutorOptions @InternalWowApi constructor(
         decideTimeout: Duration = this.decideTimeout,
         decideTimeouts: Map<AggregateType, Duration> = this.decideTimeouts,
     ): ExecutorOptions = ExecutorOptions(laneCapacity, maxBatch, maxInFlight, decideTimeout, decideTimeouts)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ExecutorOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ExecutorOptions(laneCapacity=$laneCapacity, maxBatch=$maxBatch, maxInFlight=$maxInFlight, " +
-            "decideTimeout=$decideTimeout, decideTimeouts=$decideTimeouts)"
-
-    private fun valueFields(): List<Any?> = listOf(laneCapacity, maxBatch, maxInFlight, decideTimeout, decideTimeouts)
 }
 
 /**

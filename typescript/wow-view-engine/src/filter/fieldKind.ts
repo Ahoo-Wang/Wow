@@ -357,6 +357,7 @@ export function writeValue<T>(value: T): FilterValue {
  * those are by describing their editor as `none`, which is a better answer
  * than a list here could be, because a custom kind gets it right too.
  */
+/** Reports whether a filter leaf value is effectively blank. */
 export function isBlankLeafValue(
   value: unknown,
   operator: FilterOperatorName,

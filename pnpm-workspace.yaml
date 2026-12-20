@@ -1,5 +1,6 @@
 packages:
   - typescript/*
+  - platform/console-kit
   - platform/ops/console
   - platform/analytics/catalog/console
   - platform/analytics/insights/console

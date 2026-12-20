@@ -274,6 +274,7 @@ export function isReferenceFilterValue(
   );
 }
 
+/** Reports whether `value` is a structured date-time filter value. */
 export function isDateTimeFilterValue(
   value: unknown,
 ): value is DateTimeFilterValue {

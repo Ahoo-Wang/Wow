@@ -11,29 +11,32 @@
  * limitations under the License.
  */
 
-import type { RequestInterceptor } from "@ahoo-wang/fetcher";
-import { developmentCaller } from "@ahoo-wang/wow-client";
 import type { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import {
+  ConsoleCallerStore,
+  DEFAULT_TENANT,
+  hasRole,
+  tokenCaller as readTokenCaller,
+  type ConsoleCaller,
+} from "@ahoo-wang/wow-console-kit";
 
-/**
- * Who calls the analytics catalog. A deployment (the server's `cosec`
- * profile) reads it from the CoSec access token the analyst signed in with
- * (`via: "cosec"`): its subject, its tenant and its roles, which the console
- * reads from the token too. A development run of the service (its `dev`
- * profile) reads it from request headers instead (the host's development
- * callers): `Wow-User` names the caller — without it the service answers 401
- * — `Wow-Tenant` its tenant (`(platform)`, the catalog's, sent always),
- * `Wow-Roles` its roles ({@link callerHeaders}).
- */
-export interface CatalogCaller {
-  user: string;
-  tenant: string;
-  roles: readonly string[];
-  /** `cosec` when the caller is a CoSec token's; a caller of headers otherwise. */
-  via?: "cosec";
-  /** When a CoSec token's caller stops being one (its `exp`), epoch milliseconds. */
-  expiresAt?: number;
-}
+export {
+  DEFAULT_TENANT,
+  VIEW_STORE_SHARED_WRITER_ROLE,
+  VIEW_STORE_SYSTEM_WRITER_ROLE,
+  callerHeaders,
+  callerKey,
+  forgetOnChange,
+  hasRole,
+  isSharedViewWriter,
+  isSystemViewWriter,
+  parseRoles,
+  readCaller,
+  type SignedOut,
+} from "@ahoo-wang/wow-console-kit";
+
+/** Who calls the analytics catalog. */
+export type CatalogCaller = ConsoleCaller;
 
 /** The catalog's roles (`AnalyticsCatalogRoles`, D251 ②). */
 export const ADMIN_ROLE = "analytics.catalog.admin";
@@ -41,22 +44,7 @@ export const APPROVER_ROLE = "analytics.catalog.approver";
 export const EDITOR_ROLE = "analytics.catalog.editor";
 export const VIEWER_ROLE = "analytics.catalog.viewer";
 
-/** The role that writes shared views, shared preferences, and dataset wordings (`ViewStoreRoles.SHARED_WRITER`). */
-export const VIEW_STORE_SHARED_WRITER_ROLE = "view-store.shared-writer";
-
-/** The role that writes stored system views (`ViewStoreRoles.SYSTEM_WRITER`). */
-export const VIEW_STORE_SYSTEM_WRITER_ROLE = "view-store.system-writer";
-
-/** The catalog's tenant: every source and dataset is the platform's. */
-export const DEFAULT_TENANT = "(platform)";
-
-/** Roles as a header lists them: comma-separated, blanks dropped. */
-export function parseRoles(value: string): string[] {
-  return value
-    .split(",")
-    .map((role) => role.trim())
-    .filter((role) => role !== "");
-}
+const STORAGE_KEY = "wow-analytics-catalog-console.caller";
 
 /** Whether `caller` runs an analyst's work (drafts, revises, publishes), as the service decides it. */
 export function isEditor(caller: CatalogCaller | null): boolean {
@@ -75,265 +63,21 @@ export function isReader(caller: CatalogCaller | null): boolean {
   );
 }
 
-/** Whether `caller` has `role`. */
-export function hasRole(caller: CatalogCaller | null, role: string): boolean {
-  return caller?.roles.includes(role) ?? false;
-}
-
-/** Whether `caller` holds the role that writes shared views and dataset wordings. */
-export function isSharedViewWriter(caller: CatalogCaller | null): boolean {
-  return hasRole(caller, VIEW_STORE_SHARED_WRITER_ROLE);
-}
-
-/** Whether `caller` holds the role that writes stored system views. */
-export function isSystemViewWriter(caller: CatalogCaller | null): boolean {
-  return hasRole(caller, VIEW_STORE_SYSTEM_WRITER_ROLE);
-}
-
-/** A caller read back from storage, or `null` for anything else. */
-export function readCaller(value: string | null): CatalogCaller | null {
-  if (!value) return null;
-  try {
-    const parsed = JSON.parse(value) as Partial<CatalogCaller>;
-    if (typeof parsed.user !== "string" || parsed.user.trim() === "")
-      return null;
-    return {
-      user: parsed.user.trim(),
-      tenant:
-        typeof parsed.tenant === "string" && parsed.tenant.trim() !== ""
-          ? parsed.tenant.trim()
-          : DEFAULT_TENANT,
-      roles: Array.isArray(parsed.roles)
-        ? parsed.roles.filter(
-            (role): role is string => typeof role === "string",
-          )
-        : [],
-    };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The caller of the CoSec token `tokens` holds, or `null` without one that is
  * still valid; without a tenant, the catalog's.
  */
 export function tokenCaller(tokens: TokenStorage | null): CatalogCaller | null {
-  if (!tokens?.authenticated) return null;
-  const payload = tokens.currentUser;
-  if (!payload?.sub) return null;
-  return {
-    user: payload.sub,
-    tenant: payload.tenantId || DEFAULT_TENANT,
-    roles: Array.isArray(payload.roles) ? payload.roles : [],
-    via: "cosec",
-    ...(typeof payload.exp === "number"
-      ? { expiresAt: payload.exp * 1000 }
-      : {}),
-  };
+  return readTokenCaller(tokens, DEFAULT_TENANT);
 }
 
-const STORAGE_KEY = "wow-analytics-catalog-console.caller";
-
-/**
- * Why the console was signed out, to say on the sign-in page: the CoSec
- * token expired, the gateway or the service refused it, or the service is
- * not a development run and reads no caller from headers.
- */
-export type SignedOut = "expired" | "refused" | "headers-refused";
-
-/**
- * The caller in force, and who listens for a change: the CoSec token's when
- * one is signed in (`tokens`, kept where CoSec front ends keep it, so a single
- * sign-on that stored one signs the console in too), else the caller of
- * headers named for a local run, kept on this machine.
- */
-export class CallerStore {
-  private headers: CatalogCaller | null;
-  private caller: CatalogCaller | null;
-  private why: SignedOut | null = null;
-  private readonly listeners = new Set<() => void>();
-
-  constructor(
-    private readonly storage: Storage | null = safeStorage(),
-    private readonly tokens: TokenStorage | null = null,
-  ) {
-    this.headers = readCaller(this.read());
-    this.caller = this.current();
-    if (this.caller?.via === "cosec") this.keep(null);
-    // The token is shared with other tabs and CoSec front ends, and the
-    // requests read it from storage: who the console says is calling follows
-    // a sign-in or sign-out made there.
-    this.tokens?.addListener({
-      name: STORAGE_KEY,
-      handle: () => this.tokensChanged(),
-    });
+/** Analytics catalog caller store persisted under the catalog console storage key. */
+export class CallerStore extends ConsoleCallerStore {
+  constructor(storage?: Storage | null, tokens?: TokenStorage | null) {
+    super(
+      { storageKey: STORAGE_KEY, tokenDefaultTenant: DEFAULT_TENANT },
+      storage,
+      tokens,
+    );
   }
-
-  get = (): CatalogCaller | null => this.caller;
-
-  /** Why the console was last signed out, until a caller is named again. */
-  signedOut = (): SignedOut | null => this.why;
-
-  /**
-   * Signs out after the service answered 401: the caller in force, CoSec's
-   * or of headers, is let go, and `why` is said on the sign-in page.
-   */
-  refused(): void {
-    const caller = this.caller;
-    if (!caller) return;
-    const why: SignedOut =
-      caller.via !== "cosec"
-        ? "headers-refused"
-        : expired(caller)
-          ? "expired"
-          : "refused";
-    this.tokens?.signOut();
-    this.keep(null);
-    this.why = why;
-    this.changed();
-  }
-
-  /** Whether a CoSec token can be signed in with here. */
-  get signsIn(): boolean {
-    return this.tokens !== null;
-  }
-
-  /**
-   * Calls as the caller of headers `caller`, or as nobody with `null`: either
-   * way the CoSec token, if any, is signed out.
-   */
-  set(caller: CatalogCaller | null): void {
-    this.tokens?.signOut();
-    this.keep(caller);
-    this.why = null;
-    this.changed();
-  }
-
-  /**
-   * Signs in with the CoSec access token `accessToken`; `false`, and nobody
-   * signed in, when it is not one or has expired. The console cannot refresh
-   * it: the operator signs in again.
-   */
-  signIn(accessToken: string): boolean {
-    if (!this.tokens) return false;
-    this.tokens.signIn({ accessToken, refreshToken: accessToken });
-    const signedIn = tokenCaller(this.tokens) !== null;
-    if (signedIn) {
-      this.keep(null);
-      this.why = null;
-    } else this.tokens.signOut();
-    this.changed();
-    return signedIn;
-  }
-
-  private keep(caller: CatalogCaller | null): void {
-    this.headers = caller;
-    try {
-      if (caller) this.storage?.setItem(STORAGE_KEY, JSON.stringify(caller));
-      else this.storage?.removeItem(STORAGE_KEY);
-    } catch {
-      // Kept for this visit only.
-    }
-  }
-
-  private current(): CatalogCaller | null {
-    return tokenCaller(this.tokens) ?? this.headers;
-  }
-
-  private tokensChanged(): void {
-    const next = this.current();
-    if (sameCaller(next, this.caller)) return;
-    // A token signed in with ends a caller of headers, here as where it was.
-    if (next?.via === "cosec") this.keep(null);
-    // A token let go once it ran out (the client drops one it cannot
-    // refresh) is said to have expired; another tab's sign-out says nothing.
-    if (next) this.why = null;
-    else if (this.caller && expired(this.caller)) this.why = "expired";
-    this.changed();
-  }
-
-  private changed(): void {
-    this.caller = this.current();
-    for (const listener of this.listeners) listener();
-  }
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  private read(): string | null {
-    try {
-      return this.storage?.getItem(STORAGE_KEY) ?? null;
-    } catch {
-      return null;
-    }
-  }
-}
-
-/**
- * Has `engine` forget what it read and wrote for a caller once another is in
- * force, or none: the console keeps one engine, and nothing of one caller's
- * is the next one's. A token renewed for the same caller changes nothing.
- */
-export function forgetOnChange(
-  callers: Pick<CallerStore, "get" | "subscribe">,
-  engine: { forgetCaller(): void },
-): () => void {
-  const keyOf = () => {
-    const caller = callers.get();
-    return caller && callerKey(caller);
-  };
-  let last = keyOf();
-  return callers.subscribe(() => {
-    const now = keyOf();
-    if (now === last) return;
-    last = now;
-    engine.forgetCaller();
-  });
-}
-
-function safeStorage(): Storage | null {
-  try {
-    return localStorage;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Sends the caller of headers in force as the headers the catalog reads;
- * a CoSec token's caller goes as its token instead (`withCoSec`).
- */
-export function callerHeaders(
-  caller: () => CatalogCaller | null,
-): RequestInterceptor {
-  return developmentCaller(() => {
-    const current = caller();
-    if (!current || current.via === "cosec") return null;
-    return { user: current.user, tenant: current.tenant, roles: current.roles };
-  });
-}
-
-function expired(caller: CatalogCaller): boolean {
-  return (
-    caller.via === "cosec" &&
-    caller.expiresAt !== undefined &&
-    caller.expiresAt <= Date.now()
-  );
-}
-
-function sameCaller(a: CatalogCaller | null, b: CatalogCaller | null): boolean {
-  if (!a || !b) return a === b;
-  return (
-    callerKey(a) === callerKey(b) &&
-    a.via === b.via &&
-    a.expiresAt === b.expiresAt
-  );
-}
-
-/** What a caller is known by: another one reads other records. */
-export function callerKey(caller: CatalogCaller): string {
-  return `${caller.tenant}/${caller.user}/${caller.roles.join(",")}`;
 }

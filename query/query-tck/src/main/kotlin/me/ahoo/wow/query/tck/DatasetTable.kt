@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.query.tck
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /** A column of a TCK dataset table, in storage-neutral terms; each backend maps it to a native type. */
 @WowSpi
+@Poko
 class DatasetColumn @InternalWowApi constructor(val name: String, val type: Type, val nullable: Boolean = false) {
     /**
      * A date column stores instants and is declared with the `TEMPORAL_DATE` semantic (a string at the query
@@ -25,15 +27,6 @@ class DatasetColumn @InternalWowApi constructor(val name: String, val type: Type
      * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
      */
     enum class Type { STRING, INTEGER, FLOAT, DECIMAL, BOOLEAN, DATE, STRING_ARRAY }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is DatasetColumn && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "DatasetColumn(name=$name, type=$type, nullable=$nullable)"
-
-    private fun valueFields(): List<Any?> = listOf(name, type, nullable)
 
     companion object {
         /** A [DatasetColumn] of the given values. */
@@ -49,20 +42,12 @@ class DatasetColumn @InternalWowApi constructor(val name: String, val type: Type
  * it as its storage stores a missing value (NULL, or an empty array).
  */
 @WowSpi
+@Poko
 class DatasetTable @InternalWowApi constructor(
     val name: String,
     val columns: List<DatasetColumn>,
     val rows: List<Map<String, Any?>>
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is DatasetTable && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "DatasetTable(name=$name, columns=$columns, rows=$rows)"
-
-    private fun valueFields(): List<Any?> = listOf(name, columns, rows)
-
     companion object {
         /** A [DatasetTable] of the given values. */
         @JvmStatic

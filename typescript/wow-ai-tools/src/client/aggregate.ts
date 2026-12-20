@@ -1,0 +1,482 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {
+  aggregation,
+  type AggregationGroup,
+  type AggregationMetric,
+  type AggregationQuery,
+  type FieldSort,
+  type FilterExpression,
+  type HavingExpression,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  toToolJsonValue,
+  truncateListToBudget,
+} from '../core/budget.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  WowTool,
+} from '../core/contract.js';
+import {
+  DEFAULT_AGGREGATE_LIMIT,
+  HARD_AGGREGATE_LIMIT,
+  WOW_AGGREGATE_PARAMETERS,
+} from './aggregateSchema.js';
+import {
+  buildEffectiveConfidentialPaths,
+  normalizeGroupByMissingKeys,
+  validateAggregationAgainstDescriptor,
+  validateAggregationInputs,
+} from './aggregateValidation.js';
+import { buildVisualSuggestion } from './aggregateVisualSuggestion.js';
+import {
+  buildFieldLookup,
+  buildFilterValidationFeedback,
+  foldDeletionFilter,
+  parseDeletionState,
+  parseModelTarget,
+  validateFilterExpression,
+} from './descriptorValidation.js';
+import {
+  containsRedactedMarker,
+  enrichClientError,
+  formatBoundedList,
+} from './errorHints.js';
+import {
+  confidentialPathsOf,
+  REDACTED_VALUE,
+  redactToolValue,
+} from './redact.js';
+import {
+  formatClientError,
+  isAccessAllowed,
+  type ListedModel,
+  modelAccessSubject,
+  rejectForbiddenArgs,
+  type ServiceRegistry,
+  toolError,
+  withUncheckedWarning,
+} from './serviceRegistry.js';
+import type { WowCatalogAccessSubject, WowModelTarget } from './types.js';
+
+/**
+ * Builds the read-only `wow_aggregate` tool for ad-hoc aggregations with
+ * visual chart suggestions.
+ */
+export function createWowAggregateTool(
+  registry: ServiceRegistry,
+  options?: {
+    readonly maxOutputBytes?: number;
+    readonly resolveDefinitionId?: (target: WowModelTarget) => string | null;
+    readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
+  },
+): WowTool {
+  const maxBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+
+  return {
+    name: 'wow_aggregate',
+    title: 'Run Wow Aggregation',
+    description:
+      'Execute ad-hoc V10 aggregations over snapshots, event streams, or datasets with descriptor validation, exact-number handling, and suggested chart configuration.',
+    domain: 'wow',
+    safety: 'read',
+    risk: 'safe',
+    parameters: WOW_AGGREGATE_PARAMETERS,
+    async execute(args, ctx): Promise<ToolJsonValue> {
+      const forbidden = rejectForbiddenArgs(args);
+      if (forbidden) return toToolJsonValue(forbidden);
+
+      const targetParsed = parseModelTarget(args.target);
+      if (!targetParsed.ok) {
+        return toToolJsonValue(
+          toolError('invalid_arguments', targetParsed.message, {
+            hints: [
+              'Call catalog_discover(action: "list") to get canonical { kind, context, name } target coordinates.',
+            ],
+          }),
+        );
+      }
+      const target = targetParsed.target;
+
+      if (!Array.isArray(args.metrics) || args.metrics.length === 0) {
+        const usedAggregations = 'aggregations' in args;
+        return toToolJsonValue(
+          toolError(
+            'invalid_arguments',
+            usedAggregations
+              ? 'wow_aggregate uses "metrics" (not "aggregations") as a non-empty array of V10 AggregationMetric definitions.'
+              : '"metrics" must be a non-empty array of V10 AggregationMetric definitions.',
+            {
+              hints: [
+                usedAggregations
+                  ? 'Rename "aggregations" to "metrics", e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].'
+                  : 'Provide at least one metric, e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
+              ],
+            },
+          ),
+        );
+      }
+
+      const serviceResolved = registry.resolve(
+        typeof args.service === 'string' ? args.service : undefined,
+      );
+      if (!serviceResolved.ok) {
+        return toToolJsonValue(serviceResolved.error);
+      }
+      const serviceName = serviceResolved.name;
+      if (
+        !isAccessAllowed(
+          options?.canAccess,
+          modelAccessSubject(serviceName, target),
+        )
+      ) {
+        return toToolJsonValue(
+          toolError(
+            'forbidden',
+            `Access denied to ${target.kind} model "${target.context}.${target.name}" in service "${serviceName}".`,
+            {
+              hints: [
+                'Caller lacks access to this model; do not retry the same call. Check catalog_discover(action: "list") for accessible models.',
+              ],
+            },
+          ),
+        );
+      }
+
+      let activeDescriptor: QueryModelDescriptor | undefined;
+      let listed: Pick<ListedModel, 'unchecked'> = {};
+      try {
+        const model = await registry.findModel(
+          serviceName,
+          target.kind,
+          target.context,
+          target.name,
+          ctx.signal,
+        );
+        listed = model;
+        const descriptor = await registry.describe(
+          serviceName,
+          model,
+          ctx.signal,
+        );
+        activeDescriptor = descriptor;
+        const lookup = buildFieldLookup(descriptor);
+        const confidential = confidentialPathsOf(descriptor);
+
+        const deletionParsed = parseDeletionState(args.deletion);
+        if (!deletionParsed.ok) {
+          return toToolJsonValue(
+            toolError('validation_failed', deletionParsed.issue, {
+              hints: ['Set "deletion" to "active", "deleted", or "all".'],
+            }),
+          );
+        }
+
+        if (args.filter !== undefined) {
+          const filterIssues = validateFilterExpression(
+            args.filter,
+            descriptor,
+            lookup,
+          );
+          if (filterIssues.length > 0) {
+            const feedback = buildFilterValidationFeedback(descriptor);
+            return toToolJsonValue(
+              toolError('validation_failed', filterIssues.join(' '), {
+                details: {
+                  issues: filterIssues,
+                  ...(feedback.sampleFilterableFields
+                    ? {
+                        sampleFilterableFields: feedback.sampleFilterableFields,
+                      }
+                    : {}),
+                },
+                hints: feedback.hints,
+              }),
+            );
+          }
+        }
+
+        const effectiveFilter = foldDeletionFilter(
+          args.filter as FilterExpression | undefined,
+          deletionParsed.state,
+        );
+
+        if (
+          args.limit !== undefined &&
+          (typeof args.limit !== 'number' ||
+            !Number.isInteger(args.limit) ||
+            args.limit < 1)
+        ) {
+          return toToolJsonValue(
+            toolError(
+              'validation_failed',
+              `Invalid limit "${String(args.limit)}". Expected a positive integer >= 1.`,
+              {
+                hints: [
+                  `Set "limit" to a positive integer (1..${Math.min(HARD_AGGREGATE_LIMIT, descriptor.limits.aggregation.maxLimit)}).`,
+                ],
+              },
+            ),
+          );
+        }
+        const maxAllowedLimit = Math.min(
+          HARD_AGGREGATE_LIMIT,
+          descriptor.limits.aggregation.maxLimit,
+        );
+        const requestedLimit =
+          typeof args.limit === 'number' ? args.limit : DEFAULT_AGGREGATE_LIMIT;
+        const clampedLimit = Math.max(
+          1,
+          Math.min(maxAllowedLimit, requestedLimit),
+        );
+
+        const inputValidation = validateAggregationInputs(
+          args.elements,
+          args.groupBy,
+          args.metrics,
+          args.having,
+          args.sort,
+        );
+        if (!inputValidation.ok) {
+          return toToolJsonValue(
+            toolError('validation_failed', inputValidation.issues.join(' '), {
+              details: { issues: [...inputValidation.issues] },
+              hints: [...inputValidation.hints],
+            }),
+          );
+        }
+        const sanitizedElements = inputValidation.elements;
+        const normalizedMetrics = inputValidation.metrics;
+        const normalizationWarnings = inputValidation.warnings;
+
+        for (let i = 0; i < (sanitizedElements?.length ?? 0); i += 1) {
+          const elem = sanitizedElements![i];
+          if (elem.filter !== undefined) {
+            const elemFilterIssues = validateFilterExpression(
+              elem.filter,
+              descriptor,
+              lookup,
+              elem.path,
+            );
+            if (elemFilterIssues.length > 0) {
+              const feedback = buildFilterValidationFeedback(descriptor);
+              return toToolJsonValue(
+                toolError(
+                  'validation_failed',
+                  `elements[${i}].filter: ${elemFilterIssues.join(' ')}`,
+                  {
+                    details: {
+                      issues: elemFilterIssues,
+                    },
+                    hints: feedback.hints,
+                  },
+                ),
+              );
+            }
+          }
+        }
+
+        const innerScope =
+          sanitizedElements && sanitizedElements.length > 0
+            ? sanitizedElements[sanitizedElements.length - 1].path
+            : undefined;
+        for (let i = 0; i < normalizedMetrics.length; i += 1) {
+          const metricObj = normalizedMetrics[i] as Record<string, unknown>;
+          if (metricObj.filter !== undefined) {
+            const metricFilterIssues = validateFilterExpression(
+              metricObj.filter,
+              descriptor,
+              lookup,
+              innerScope,
+            );
+            if (metricFilterIssues.length > 0) {
+              const feedback = buildFilterValidationFeedback(descriptor);
+              return toToolJsonValue(
+                toolError(
+                  'validation_failed',
+                  `metrics[${i}].filter: ${metricFilterIssues.join(' ')}`,
+                  {
+                    details: {
+                      issues: metricFilterIssues,
+                    },
+                    hints: feedback.hints,
+                  },
+                ),
+              );
+            }
+          }
+        }
+
+        const { groupBy: sanitizedGroupBy, warnings: missingKeyWarnings } =
+          normalizeGroupByMissingKeys(
+            args.groupBy,
+            lookup,
+            descriptor,
+            innerScope,
+          );
+        const allNormalizationWarnings = [
+          ...normalizationWarnings,
+          ...missingKeyWarnings,
+        ];
+
+        const candidate: AggregationQuery = {
+          ...(effectiveFilter === undefined ? {} : { filter: effectiveFilter }),
+          ...(sanitizedElements ? { elements: sanitizedElements } : {}),
+          ...(Array.isArray(sanitizedGroupBy) && sanitizedGroupBy.length > 0
+            ? { groupBy: sanitizedGroupBy as unknown as AggregationGroup[] }
+            : {}),
+          metrics: normalizedMetrics as unknown as [
+            AggregationMetric,
+            ...AggregationMetric[],
+          ],
+          ...(args.having !== undefined
+            ? { having: args.having as unknown as HavingExpression }
+            : {}),
+          ...(Array.isArray(args.sort) && args.sort.length > 0
+            ? { sort: args.sort as unknown as FieldSort[] }
+            : {}),
+          limit: clampedLimit,
+        };
+
+        let admitted: AggregationQuery;
+        try {
+          admitted = aggregation.query(candidate);
+        } catch (error) {
+          return toToolJsonValue(
+            toolError(
+              'validation_failed',
+              error instanceof Error ? error.message : String(error),
+              {
+                hints: [
+                  'Ensure metric/group aliases are unique and follow V10 lowercase kebab-case type names. Example numeric metric: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }.',
+                ],
+              },
+            ),
+          );
+        }
+
+        const descriptorIssues = validateAggregationAgainstDescriptor(
+          admitted,
+          descriptor,
+          lookup,
+        );
+        if (descriptorIssues.length > 0) {
+          const aggregatableFields = descriptor.fields
+            .filter(
+              f =>
+                f.sensitivity?.aggregatable !== false &&
+                ((f.aggregate?.groups.length ?? 0) > 0 ||
+                  (f.aggregate?.functions.length ?? 0) > 0),
+            )
+            .map(f => f.path);
+          return toToolJsonValue(
+            toolError('validation_failed', descriptorIssues.join(' '), {
+              details: { issues: descriptorIssues },
+              hints: [
+                aggregatableFields.length > 0
+                  ? `Call catalog_discover(action: "model_descriptor") to inspect field-level aggregate capabilities. Sample aggregatable fields: ${formatBoundedList(aggregatableFields)}.`
+                  : 'Call catalog_discover(action: "model_descriptor") to inspect allowed group types, metric types, and aggregatable fields.',
+              ],
+            }),
+          );
+        }
+
+        const client = registry
+          .queryClientOf(serviceName, model)
+          .withDescriptor(descriptor);
+        const result = await client.aggregate(admitted, { signal: ctx.signal });
+        const effectiveConfidential = buildEffectiveConfidentialPaths(
+          admitted,
+          confidential,
+          lookup,
+        );
+        const rows = result.rows.map(
+          row =>
+            redactToolValue(
+              toToolJsonValue(row),
+              effectiveConfidential,
+            ) as ToolJsonObject,
+        );
+        const visualSuggestion =
+          args.suggestChart !== false
+            ? buildVisualSuggestion(
+                target,
+                admitted,
+                lookup,
+                descriptor,
+                rows.length,
+                options?.resolveDefinitionId,
+              )
+            : undefined;
+
+        const { payload } = truncateListToBudget(
+          rows,
+          (sliced, outputTruncated) => {
+            const warnings: string[] = [...allNormalizationWarnings];
+            if (outputTruncated) {
+              warnings.push(
+                'Output was truncated to fit the response byte budget. Narrow filter, reduce groupBy cardinality, or lower limit.',
+              );
+            } else if (rows.length >= clampedLimit) {
+              warnings.push(
+                `Result reached limit (${clampedLimit}); additional groups may exist. Add sort or raise limit (up to ${maxAllowedLimit}) to inspect more.`,
+              );
+            }
+            if (containsRedactedMarker(sliced, REDACTED_VALUE)) {
+              warnings.push(
+                'Some field values were redacted as [REDACTED] due to sensitivity or access policy.',
+              );
+            }
+            if (args.suggestChart !== false && visualSuggestion === undefined) {
+              warnings.push(
+                'No chart is suggested: the filter holds a condition an analysis view cannot hold to the same meaning (for example match-none, search, an id, tenant, owner or space filter, a calendar window or an offset from now, a case-insensitive comparison, or a time written without its offset), so a chart of it would show other numbers than these rows.',
+              );
+            }
+            return {
+              ok: true,
+              service: serviceName,
+              target,
+              rowCount: rows.length,
+              truncated: outputTruncated || rows.length >= clampedLimit,
+              rows: sliced,
+              ...(visualSuggestion === undefined
+                ? {}
+                : {
+                    visualSuggestion: toToolJsonValue(
+                      visualSuggestion,
+                    ) as ToolJsonObject,
+                  }),
+              outputTruncated,
+              ...(warnings.length > 0 ? { warnings } : {}),
+            };
+          },
+          maxBytes,
+        );
+        return withUncheckedWarning(payload, model);
+      } catch (error) {
+        return withUncheckedWarning(
+          toToolJsonValue(
+            enrichClientError(formatClientError(error, ctx.signal), {
+              descriptor: activeDescriptor,
+            }),
+          ) as ToolJsonObject,
+          listed,
+        );
+      }
+    },
+  };
+}

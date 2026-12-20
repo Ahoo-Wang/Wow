@@ -50,6 +50,8 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.backend.parseIsoInstant
+import me.ahoo.wow.query.backend.toBigDecimalOrNull
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.filter.predicateField
@@ -58,14 +60,8 @@ import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import java.math.BigDecimal
-import java.math.BigInteger
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -308,7 +304,7 @@ internal class ClickHouseFilterCompiler(
     private fun instant(operand: Any, column: TypedColumn, field: QueryField<*>): String = when (operand) {
         is Number -> "fromUnixTimestamp64Milli(${parameters.bind(operand.toLong().toString(), "Int64")}, 'UTC')"
         is String -> {
-            val instant = operand.parseInstant(field)
+            val instant = parseIsoInstant(operand, field)
             val digits = instant.nano.toString().padStart(NANO_DIGITS, '0').trimEnd('0').length
             val scale = maxOf(MILLI_DIGITS, column.scale, digits)
             "toDateTime64(${parameters.bind(DATE_TIME_TEXT.format(instant), "String")}, $scale, 'UTC')"
@@ -321,15 +317,11 @@ internal class ClickHouseFilterCompiler(
     }
 
     private fun number(operand: Any, column: TypedColumn, field: QueryField<*>): String {
-        val exact = when (operand) {
-            is BigDecimal -> operand
-            is BigInteger -> BigDecimal(operand)
-            is Double, is Float -> BigDecimal(operand.toString())
-            is Number -> BigDecimal.valueOf(operand.toLong())
-            // A cursor position's exact text: a decimal, or an integer past a long.
-            is String -> operand.toBigDecimalOrNull()
-            else -> null
-        }?.stripTrailingZeros() ?: throw QueryViolation.StorageUnsupported(
+        val exact = (
+            toBigDecimalOrNull(operand)
+                // A cursor position's exact text: a decimal, or an integer past a long.
+                ?: (operand as? String)?.toBigDecimalOrNull()
+            )?.stripTrailingZeros() ?: throw QueryViolation.StorageUnsupported(
             "a [${operand.javaClass.simpleName}] operand for a numeric field",
             field,
         ).rejection()
@@ -350,20 +342,6 @@ internal class ClickHouseFilterCompiler(
             else -> "Decimal($MAX_DECIMAL_DIGITS, $scale)"
         }
         return parameters.bind(exact.setScale(scale).toPlainString(), type)
-    }
-
-    private fun String.parseInstant(field: QueryField<*>): Instant = try {
-        when (val parsed = DateTimeFormatter.ISO_DATE_TIME.parseBest(this, ZonedDateTime::from, LocalDateTime::from)) {
-            is ZonedDateTime -> parsed.toInstant()
-            else -> (parsed as LocalDateTime).toInstant(ZoneOffset.UTC)
-        }
-    } catch (_: DateTimeParseException) {
-        try {
-            LocalDate.parse(this).atStartOfDay(ZoneOffset.UTC).toInstant()
-        } catch (_: DateTimeParseException) {
-            throw QueryViolation.StorageUnsupported("a date operand that is not an ISO-8601 date or date-time", field)
-                .rejection()
-        }
     }
 
     private fun expressionComparison(filter: ExpressionFilter): String {

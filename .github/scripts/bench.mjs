@@ -21,6 +21,7 @@ import {
   ms,
   layoutOf,
   num,
+  operationsOver,
   poolsText,
   propsText,
   readJson,
@@ -1409,6 +1410,17 @@ function suiteAnomalies(suite, noise) {
   if (suite.kind === 'measure') return measureAnomalies(suite);
   if (suite.curve) return curveAnomalies(suite);
   if (suite.kind === 'component') {
+    for (const run of suite.runs.filter(it => it.failedCommands)) {
+      rows.push({
+        suite: labelOf(suite),
+        run: run.name,
+        context: 'counts',
+        kind: 'commands failed',
+        detail: `${Object.entries(run.failedCommands)
+          .map(([kind, count]) => `${kind} ${count}`)
+          .join(', ')} of ${COMPONENT.ops}: its counts are no result`,
+      });
+    }
     // More store round trips or allocations per operation than the baseline: a regression of the core path's cost.
     for (const head of suite.runs.filter(
       run => run.arm === 'head' && run.status === 'ok',
@@ -1625,15 +1637,29 @@ export function mergeParts(parts) {
 export const SAME = 'same-rate';
 export const OWN = 'own-share';
 
-/** The load generator's searches of one sweep (saturation.json, the cap's and the steps past it) as one. */
+/** Whether at most 1% of a saturation.json's step failed: the load generator's bound on a saturation point. */
+const withinErrorBound = step => {
+  const failed = Object.values(step.errors ?? {}).reduce((a, b) => a + b, 0);
+  return failed <= (ANOMALY.errorPercent / 100) * ((step.ok ?? 0) + failed);
+};
+
+/**
+ * The load generator's searches of one sweep (saturation.json, the cap's and the steps past it) as one. The
+ * saturation point is the best step within the error bound, as the generator's own; none when every step is past it.
+ */
 export function mergeSaturations(parts) {
   const steps = parts.flatMap(part => part.steps ?? []);
-  const best = steps.reduce((a, b) => (b.throughput > a.throughput ? b : a));
+  const best = steps
+    .filter(withinErrorBound)
+    .reduce(
+      (a, b) => (a === undefined || b.throughput > a.throughput ? b : a),
+      undefined,
+    );
   return {
     steps,
-    saturationThroughput: best.throughput,
-    saturationConcurrency: best.concurrency,
-    generatorCores: best.generatorCores,
+    saturationThroughput: best?.throughput,
+    saturationConcurrency: best?.concurrency,
+    generatorCores: best?.generatorCores,
     availableProcessors: parts[0].availableProcessors,
   };
 }
@@ -2419,20 +2445,30 @@ export function metrics(result) {
   };
   const bottleneck = Object.entries(consumers).sort((a, b) => b[1] - a[1])[0];
   // The servers' heap allocation per operation, when every server JVM's counter was read at start and stop.
-  const allocated = Object.values(resources.processes ?? {}).map(
-    process => process.allocatedBytes,
-  );
-  const operations = (results.ok ?? 0) + (results.failed ?? 0);
-  const allocatedBytesPerOp =
-    allocated.length > 0 && allocated.every(Number.isFinite) && operations > 0
-      ? allocated.reduce((a, b) => a + b, 0) / operations
-      : undefined;
-  // PostgreSQL's transactions committed and WAL bytes written over the measured phase, per operation.
-  const commits = resources.stores?.postgres?.delta?.xact_commit;
-  const walBytes = resources.stores?.postgres?.delta?.wal_bytes;
-  // The servers' collection time over the measured phase (jstat's GCT), as a share of it, and their largest RSS.
+  // Each delta is divided by the operations of its own span (operationsOver): a clean run's starts before the phase.
   const processes = Object.values(resources.processes ?? {});
-  const gcSeconds = processes.map(process => process.gc?.delta?.GCT);
+  const operations = (results.ok ?? 0) + (results.failed ?? 0);
+  const allocated = processes.map(
+    process =>
+      process.allocatedBytes / operationsOver(result, process, operations),
+  );
+  const allocatedBytesPerOp =
+    processes.every(process => Number.isFinite(process.allocatedBytes)) &&
+    allocated.length > 0 &&
+    operations > 0
+      ? allocated.reduce((a, b) => a + b, 0)
+      : undefined;
+  // PostgreSQL's transactions committed and WAL bytes written, per operation.
+  const postgres = resources.stores?.postgres;
+  const commits = postgres?.delta?.xact_commit;
+  const walBytes = postgres?.delta?.wal_bytes;
+  const storeOperations = operationsOver(result, postgres, operations);
+  // The servers' collection time (jstat's GCT) as a share of the seconds it was read over, and their largest RSS.
+  const gcShares = processes.map(
+    process =>
+      process.gc?.delta?.GCT /
+      (process.toSecond - process.fromSecond || resources.seconds),
+  );
   return {
     rate,
     throughput,
@@ -2494,21 +2530,20 @@ export function metrics(result) {
     allocatedBytesPerOp,
     commitsPerOp:
       Number.isFinite(commits) && operations > 0
-        ? commits / operations
+        ? commits / storeOperations
         : undefined,
     // Every operation the run sent, its warm-up's too: those that reached their completion point and those that failed.
     sentOk: results.sent?.ok,
     sentFailed: results.sent?.failed,
     walBytesPerOp:
       Number.isFinite(walBytes) && operations > 0
-        ? walBytes / operations
+        ? walBytes / storeOperations
         : undefined,
     gcShare:
       processes.length > 0 &&
-      gcSeconds.every(Number.isFinite) &&
+      gcShares.every(Number.isFinite) &&
       resources.seconds > 0
-        ? gcSeconds.reduce((a, b) => a + b, 0) /
-          (resources.seconds * processes.length)
+        ? gcShares.reduce((a, b) => a + b, 0) / processes.length
         : undefined,
     rssMaxMb:
       processes.length > 0
@@ -3906,11 +3941,23 @@ export function runSuite(name, options) {
         sample => sample.status === 'ok',
       );
       if (ok.length > 0) {
+        // The search whose load generator worked hardest: one it bound makes the arm's figure the generator's.
+        const busiest = ok.reduce((most, sample) =>
+          (sample.generatorCores ?? 0) > (most.generatorCores ?? 0)
+            ? sample
+            : most,
+        );
         suite.saturation[arm.id] = {
           status: 'ok',
           throughput: median(ok.map(sample => sample.throughput)),
           samples: ok.length,
           capped: ok.some(sample => sample.capped),
+          ...(busiest.generatorCores === undefined
+            ? {}
+            : {
+                generatorCores: busiest.generatorCores,
+                generatorCpus: busiest.generatorCpus,
+              }),
         };
       }
     }
@@ -4056,9 +4103,16 @@ export function runSuite(name, options) {
         );
         const file = join(dir, 'component.json');
         const run = { name: runName, arm: arm.id, scenario, status: 'failed' };
-        if (status === 0 && existsSync(file)) {
+        const component = existsSync(file) ? readJson(file) : undefined;
+        // Commands that failed: the counts are over them too, and one that fails early costs less, so the run is no
+        // result. Read from the file as well, since a baseline's ComponentBench may exit 0 with them.
+        const failed = Object.entries(component?.failed ?? {});
+        if (failed.length > 0) {
+          run.failedCommands = Object.fromEntries(failed);
+          suite.failures++;
+        } else if (status === 0 && component) {
           run.status = 'ok';
-          run.component = readJson(file);
+          run.component = component;
         } else if (status === 3) {
           // A build older than ComponentBench: nothing to compare, not a failure.
           run.status = 'unavailable';
@@ -4272,6 +4326,11 @@ export function runSuite(name, options) {
             fine.push(extra);
             run.extended = [...(run.extended ?? []), `${runName}-${more.next}`];
             continue;
+          }
+          if (swept.peak.throughput === undefined) {
+            // Every full-length step failed more than the bound: the sweep has no peak.
+            failed();
+            break;
           }
           if (more.next) suite.failures++;
           Object.assign(
@@ -4623,7 +4682,7 @@ export function renderReport(suites, meta = {}) {
       '',
       '## Saturation samples (closed loop)',
       '',
-      "Closed-loop searches alone, several an arm in turn (ABBA), each from empty stores. The range runs from the lowest b over the highest a to the highest over the lowest; the A/A spread is the larger of the two arms' (their most over their least, less 1), and a range within it is level.",
+      "Closed-loop searches alone, several an arm in turn (ABBA), each from empty stores. The range runs from the lowest b over the highest a to the highest over the lowest; the A/A spread is the larger of the two arms' (their most over their least, less 1), and a range within it is level. A search at the ceiling of clients is a lower bound, so the range is marked: `≥` with one of b's, `≤` with one of a's, `~` with both. A search the load generator bound has no ratio.",
       '',
       ...samplesTable(sampled),
     );

@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
+import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
 import org.junit.jupiter.api.Test
 
 /**

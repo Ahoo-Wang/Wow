@@ -64,12 +64,14 @@ internal class Authenticator(
     private val failed: ((Throwable) -> Problem)? = null,
 ) {
     suspend fun authenticate(request: ServerRequest): Caller {
-        val caller = resolve(request) ?: throw ProblemException(
-            statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, "The request carries no credentials accepted here."),
+        val caller = verifyCaller(
+            caller = resolve(request),
+            spaceHeaderValue = request.headers().firstHeader(spaceHeader),
+            statuses = statuses,
+            internalPort = internalPort,
+            platformRoles = platformRoles,
         )
-        val refusal = forbidden(request, caller)?.let { statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, it) }
-            ?: PublicRequests.heldFor(request)
-        refusal?.let { throw ProblemException(it) }
+        PublicRequests.heldFor(request)?.let { throw ProblemException(it) }
         return caller
     }
 
@@ -80,20 +82,6 @@ internal class Authenticator(
         throw cancelled
     } catch (failure: Exception) {
         throw failed?.let { ProblemException(it(failure)) } ?: failure
-    }
-
-    /** Why [caller] may not make [request] here, or null when it may. */
-    private fun forbidden(request: ServerRequest, caller: Caller): String? {
-        if (caller.service && !internalPort) {
-            return serviceRefused(caller)
-        }
-        // A subject the framework reserves for its own, in any letter case (#7364).
-        Caller.reservedSubjectRefusal(caller)?.let { return it }
-        // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
-        platformRoles.refusalOf(caller)?.let { return it }
-        val space = request.headers().firstHeader(spaceHeader)
-        return "The caller does not act in space '${space?.trim()}'."
-            .takeIf { space != null && space.trim() != caller.scope.spaceId }
     }
 
     companion object {
@@ -114,6 +102,52 @@ internal class Authenticator(
             failed = problems?.let { known -> { failure -> known.problemOf(failure) } },
         )
     }
+}
+
+/**
+ * Verifies [caller] against [statuses], [internalPort], [platformRoles], and the request's [spaceHeaderValue]:
+ * throws 401 when null, or 403 when a service identity arrives outside the internal port, the subject uses a reserved
+ * prefix, a platform role is held outside the platform tenant, or the named space does not match.
+ */
+internal fun verifyCaller(
+    caller: Caller?,
+    spaceHeaderValue: String?,
+    statuses: ErrorStatuses,
+    internalPort: Boolean = false,
+    platformRoles: PlatformRoles = PlatformRoles.NONE,
+): Caller {
+    if (caller == null) {
+        throw ProblemException(
+            statuses.problemOf(
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                "The request carries no credentials accepted here.",
+            ),
+        )
+    }
+    val forbidden = forbiddenCaller(caller, spaceHeaderValue, internalPort, platformRoles)
+    if (forbidden != null) {
+        throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, forbidden))
+    }
+    return caller
+}
+
+/** Why [caller] may not make the request here, or null when it may. */
+private fun forbiddenCaller(
+    caller: Caller,
+    spaceHeaderValue: String?,
+    internalPort: Boolean,
+    platformRoles: PlatformRoles,
+): String? {
+    if (caller.service && !internalPort) {
+        return serviceRefused(caller)
+    }
+    // A subject the framework reserves for its own, in any letter case (#7364).
+    Caller.reservedSubjectRefusal(caller)?.let { return it }
+    // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
+    platformRoles.refusalOf(caller)?.let { return it }
+    val trimmed = spaceHeaderValue?.trim()
+    return "The caller does not act in space '$trimmed'."
+        .takeIf { trimmed != null && trimmed != caller.scope.spaceId }
 }
 
 /** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */

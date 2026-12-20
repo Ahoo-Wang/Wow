@@ -611,6 +611,26 @@ test("a window's verdicts are read by measurement, and the store's counters per 
     commits: 0.5,
     walBytes: null,
   });
+  // Read from 5 s before its 20 s phase: 125 commands' transactions.
+  assert.equal(
+    storeCountersPerCommand(
+      {
+        load: { measureSeconds: 20 },
+        results: { ok: 100 },
+        resources: {
+          stores: {
+            mongo: {
+              fromSecond: -5,
+              toSecond: 20.4,
+              delta: { transactions_committed: 50 },
+            },
+          },
+        },
+      },
+      'mongo',
+    ).commits,
+    0.4,
+  );
   assert.deepEqual(
     storeCountersPerCommand({ results: { ok: 0 } }, 'postgres'),
     {},

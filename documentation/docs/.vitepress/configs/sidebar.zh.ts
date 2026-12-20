@@ -52,8 +52,7 @@ const viewEngineReference: DefaultTheme.SidebarItem[] = [
                 items: [
                     {text: '根入口', link: 'symbols'},
                     {text: '/react', link: 'symbols-react'},
-                    {text: '/tools', link: 'symbols-tools'},
-                    {text: '/tool-registry', link: 'symbols-tool-registry'},
+                    {text: '/spi', link: 'symbols-spi'},
                     {text: '/ui', link: 'symbols-ui'},
                     {text: '/testing', link: 'symbols-testing'},
                     {text: '/react-router', link: 'symbols-react-router'},
@@ -105,7 +104,17 @@ const typescriptZh: DefaultTheme.SidebarItem[] = [
             {text: '/errors（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-errors'},
             {text: '/routes（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-routes'},
             {text: '/testing（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-testing'},
-            {text: '/tools（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-tools'},
+        ],
+    },
+    {
+        base: '/reference/typescript/wow-ai-tools/',
+        text: 'wow-ai-tools',
+        collapsed: true,
+        items: [
+            {text: '根入口（英文）', link: 'symbols'},
+            {text: '/client（英文）', link: 'symbols-client'},
+            {text: '/registry（英文）', link: 'symbols-registry'},
+            {text: '/view（英文）', link: 'symbols-view'},
         ],
     },
     {

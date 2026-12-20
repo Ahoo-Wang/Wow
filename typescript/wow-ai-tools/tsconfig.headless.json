@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "composite": false,
+    "incremental": false,
+    "noEmit": true
+  },
+  "include": [
+    "src/index.ts",
+    "src/client.ts",
+    "src/view.ts",
+    "src/core/**/*.ts",
+    "src/client/**/*.ts",
+    "src/registry/registry.ts",
+    "src/registry/pendingActionForm.ts",
+    "src/view/**/*.ts"
+  ]
+}

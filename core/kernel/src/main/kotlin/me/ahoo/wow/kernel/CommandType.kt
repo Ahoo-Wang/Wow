@@ -16,6 +16,7 @@ package me.ahoo.wow.kernel
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.MountedCommand
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * How a command type is named: `context.aggregate.CommandName`, the class's simple name unless the
@@ -25,6 +26,7 @@ import me.ahoo.wow.api.annotation.MountedCommand
  * [aliases] are names the type had before (`@Alias`): a stream recorded under one of them is this command's, so a
  * request retried after the rename is still a retry, and a command forwarded under a former name is still found.
  */
+@Poko
 class CommandType @InternalWowApi constructor(
     val name: String,
     val type: Class<*>,
@@ -37,15 +39,6 @@ class CommandType @InternalWowApi constructor(
 
     /** Whether [name] is this type's name or one of its former names. */
     fun isNamed(name: String): Boolean = name == this.name || name in aliases
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandType && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "CommandType(name=$name, type=$type, aliases=$aliases)"
-
-    private fun valueFields(): List<Any?> = listOf(name, type, aliases)
 
     companion object {
         /** A CommandType of the given fields; parameters added later come last, with a default. */

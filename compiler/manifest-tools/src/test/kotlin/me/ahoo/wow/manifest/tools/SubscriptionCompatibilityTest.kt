@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.COMMITTED
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CONTEXT
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
+import me.ahoo.wow.manifest.tools.compat.removedSubscription
 import org.junit.jupiter.api.Test
 
 /** A subscription removed ([removedSubscription]): the handler added beside it that is likely its rename. */

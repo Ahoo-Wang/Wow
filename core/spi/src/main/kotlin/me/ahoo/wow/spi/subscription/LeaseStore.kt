@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.subscription
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import kotlin.time.Duration
 
@@ -27,6 +28,7 @@ import kotlin.time.Duration
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Lease @InternalWowApi constructor(
     val group: LeaseGroup,
     val partition: Int,
@@ -43,16 +45,6 @@ class Lease @InternalWowApi constructor(
         epoch: Long = this.epoch,
         expiresAt: Long = this.expiresAt,
     ): Lease = Lease(group, partition, owner, epoch, expiresAt)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Lease && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "Lease(group=$group, partition=$partition, owner=$owner, epoch=$epoch, expiresAt=$expiresAt)"
-
-    private fun valueFields(): List<Any?> = listOf(group, partition, owner, epoch, expiresAt)
 
     companion object {
         /** A Lease of the given fields; parameters added later come last, with a default. */
@@ -80,6 +72,7 @@ class Lease @InternalWowApi constructor(
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Member @InternalWowApi constructor(
     val service: String,
     val node: String,
@@ -89,17 +82,6 @@ class Member @InternalWowApi constructor(
     val wowVersion: String? = null,
     val membership: String = "",
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Member && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "Member(service=$service, node=$node, address=$address, expiresAt=$expiresAt, groups=$groups, " +
-            "wowVersion=$wowVersion, membership=$membership)"
-
-    private fun valueFields(): List<Any?> = listOf(service, node, address, expiresAt, groups, wowVersion, membership)
-
     companion object {
         /** A Member of the given fields; parameters added later come last, with a default. */
         @JvmStatic

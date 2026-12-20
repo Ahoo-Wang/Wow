@@ -26,7 +26,7 @@ import { definitionWords } from "./messages.ts";
 import { PARKED, PARKED_SOURCE, PARKED_WORDS, parked } from "./parked.ts";
 import { PARKED_ACTION_WORDS } from "./parkedActions.ts";
 import { overview, OVERVIEW_WORDS } from "./overview.ts";
-import { LOCALES } from "./words.ts";
+import { LOCALES } from "@ahoo-wang/wow-console-kit";
 
 /**
  * The descriptor the ops service answers for its `parked` snapshots

@@ -181,8 +181,7 @@ export default defineConfig({
       entry: {
         index: 'src/index.ts',
         react: 'src/react/index.ts',
-        tools: 'src/tools/index.ts',
-        'tool-registry': 'src/tool-registry/index.ts',
+        spi: 'src/spi.ts',
         ui: 'src/ui/index.ts',
         'ui/embed': 'src/ui/embed.ts',
         'ui/workbench': 'src/ui/workbench.ts',
@@ -206,31 +205,6 @@ export default defineConfig({
         // internal JSDoc and license headers from runtime JS (public docs ship
         // in `.d.ts` and notices in `THIRD_PARTY_NOTICES.md`).
         comments: { annotation: true, jsdoc: false, legal: false },
-        // Keep the four `/tool-registry` submodules in independent shared
-        // chunks so host shells that only wire `createViewToolRegistry` +
-        // `ToolRegistryContext` stay <= 3 KB gzipped even when `/react` and
-        // `/tools` are lazy-loaded, while still preserving exact `Object.is`
-        // singleton identity across entries.
-        codeSplitting: {
-          groups: [
-            {
-              name: 'tool-registry-core',
-              test: /\/src\/tool-registry\/registry\.ts$/,
-            },
-            {
-              name: 'tool-registry-context',
-              test: /\/src\/tool-registry\/context\.ts$/,
-            },
-            {
-              name: 'tool-registry-security',
-              test: /\/src\/tool-registry\/security\.ts$/,
-            },
-            {
-              name: 'tool-registry-detail-bridge',
-              test: /\/src\/tool-registry\/detailBridge\.ts$/,
-            },
-          ],
-        },
       },
     },
   },

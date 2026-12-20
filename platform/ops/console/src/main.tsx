@@ -20,7 +20,7 @@ import { ErrorBoundary } from "@/app/ErrorBoundary.tsx";
 import { ServicesProvider } from "@/app/services.tsx";
 import { I18nProvider } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
-import { loadConsoleConfig } from "@/services/config.ts";
+import { loadConsoleConfig } from "@ahoo-wang/wow-console-kit";
 import { createOpsServices } from "@/services/ops.ts";
 
 const root = document.getElementById("root");

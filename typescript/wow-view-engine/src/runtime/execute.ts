@@ -582,6 +582,7 @@ function cutShortIssues(
  * `atLimit`, its sort and limit, its rows); only how the rows are drawn is
  * the draft's.
  */
+/** Collects rendering issues detected on an executed analysis result. */
 export function drawnResultIssues(
   state:
     | {
