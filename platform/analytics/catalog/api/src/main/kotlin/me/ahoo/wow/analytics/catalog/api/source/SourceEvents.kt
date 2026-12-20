@@ -104,7 +104,7 @@ data class WowEnrichmentAdopted(
  * source, [reasons] are the rows that say an access policy decides the table's rows, empty once none does: the refusal ended.
  *
  * Of a Wow source that its own row says the default rule reads, [governedBy] are the rows that say a policy decides them:
- * no dataset reads it while there is one. Empty once none does, and in an event recorded before 10.0.0 kept them.
+ * no dataset reads it while there is one. Empty once none does, and in an event stored before the field existed.
  */
 @Summary("A table's wow_catalog rows were refused")
 data class WowEnrichmentRefused(val reasons: List<String>, val governedBy: List<String> = emptyList())

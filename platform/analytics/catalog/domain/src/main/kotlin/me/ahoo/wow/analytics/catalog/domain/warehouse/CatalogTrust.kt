@@ -93,9 +93,9 @@ object CatalogTrust {
      * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
      * one that says: a node without a query engine knows less, not otherwise.
      *
-     * With [since], when the row the catalog adopted was written, only a row that says so itself and was written no
-     * earlier counts: the adopted row says the default rule, and one that says nothing, or that came before, does not
-     * speak against it.
+     * With [since], when the row the catalog adopted was written, only a row written no earlier counts: the adopted one
+     * says the default rule, and was the later word. While that row still describes the table ([adopted]), one that does
+     * not say is no word against it.
      */
     fun governedBy(
         database: String,
@@ -103,12 +103,13 @@ object CatalogTrust {
         uuid: String,
         rows: List<CatalogRow>,
         since: String? = null,
+        adopted: Boolean = false,
     ): List<String> =
         rows.filter { it.database == database && it.table == table || it.tableUuid == uuid && isTableUuid(uuid) }
             .groupBy { it.writer }.values.mapNotNull { written ->
                 val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
                 val says = current.filter { it.access.isNotEmpty() }
-                (if (since == null) says.ifEmpty { current } else says)
+                (if (adopted) says else says.ifEmpty { current })
                     .maxWithOrNull(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
             }
             .filter { it.access != DEFAULT_ACCESS && (since == null || it.writtenAt >= since) }

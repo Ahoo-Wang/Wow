@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.ReviseSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
@@ -323,7 +324,7 @@ class SourceGovernedRowSpec {
     }
 
     @Test
-    fun `a lost Wow source should be held to any row that says a policy until one says otherwise`() = spec(STATE_ID) {
+    fun `a lost Wow source should be held to a later row until one says otherwise`() = spec(STATE_ID) {
         adoptedState()
         val sync = SyncSource(FakeCatalog.DATABASE, STATE)
         catalog.rows.clear()
@@ -333,7 +334,7 @@ class SourceGovernedRowSpec {
         }
         for (access in listOf("policy", "")) {
             catalog.rows.clear()
-            catalog.rows += stateRow(writer = "moved", access = access, writtenAt = EARLIER)
+            catalog.rows += stateRow(writer = "moved", access = access, writtenAt = LATER)
             whenCommand(sync) {
                 expectEventTypes(WowEnrichmentRefused::class)
                 expectState {
@@ -360,6 +361,41 @@ class SourceGovernedRowSpec {
         whenCommand(sync) { expectState { governedUntrusted().assert().isTrue() } }
         catalog.rows += stateRow(writer = "moved", writtenAt = LATER)
         whenCommand(sync) { expectState { governedUntrusted().assert().isFalse() } }
+    }
+
+    @Test
+    fun `a row the adopted one came after should say nothing once that one is lost`() = spec(STATE_ID) {
+        catalog.rows += stateRow(writer = "former", access = "policy", writtenAt = EARLIER)
+        catalog.rows += stateRow(access = "policy", writtenAt = EARLIER).copy(columnsHash = "former")
+        adoptedState()
+        // The table's columns change before the sink writes its next row, and the same content written by another
+        // account takes the place of the adopted row: its writer's last row left is the earlier one.
+        catalog.put(STATE_TABLE.copy(columns = STATE_TABLE.columns + SourceColumn("added", "UInt8")))
+        catalog.rows.removeLast()
+        catalog.rows += stateRow(writer = "moved", writtenAt = LATER)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+            expectState {
+                enrichmentLost.assert().isTrue()
+                governedUntrusted().assert().isFalse()
+            }
+        }
+    }
+
+    @Test
+    fun `an analyst's source refused for a later row should stay held when it becomes a Wow source`() = spec(
+        ORDERS_ID
+    ) {
+        refusedOrders()
+        catalog.rows.clear()
+        catalog.rows += stateRow(table = ORDERS_TABLE)
+        catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectEventTypes(WowEnrichmentAdopted::class, WowEnrichmentRefused::class)
+            expectState {
+                kind.assert().isEqualTo(SourceKind.WOW)
+                governedUntrusted().assert().isTrue()
+            }
+        }
     }
 
     @Test

@@ -92,6 +92,12 @@ function analyst(row: RecordRow): true | string {
   return stateOf(row).kind === "WOW" ? t.wowTable : true;
 }
 
+/** Whether no dataset reads a Wow table for a row's policy, which an approval ends once no row says so. */
+function held(row: RecordRow): boolean {
+  const governedBy = stateOf(row).governedBy;
+  return Array.isArray(governedBy) && governedBy.length > 0;
+}
+
 /** The values whose lower protection an approver has not yet accepted. */
 function pendingOf(row: RecordRow): readonly string[] {
   const pending = stateOf(row).pending;
@@ -139,7 +145,9 @@ export function sourceActions(
       available: (row) =>
         firstRefusal(approver, () => {
           if (stateOf(row).status === "DRAFT") return t.draft;
-          return stateOf(row).approved === true ? t.alreadyApproved : true;
+          return stateOf(row).approved === true && !held(row)
+            ? t.alreadyApproved
+            : true;
         }),
       confirm: { title: t.approveConfirm, body: t.approveBody },
       run: (row) => decided(row, commands.approveSource),

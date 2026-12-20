@@ -67,9 +67,9 @@ import me.ahoo.wow.api.decide.reject
  *   source of a table that gets one becomes a Wow source. Nor is a table an analyst's whose row, trusted or not, says
  *   an access policy decides its rows ([CatalogTrust.governedBy]): it is not drafted, and an analyst's source of a table
  *   that gets such a row, for itself or for a table with the same rows, is read by no dataset until a trusted row
- *   describes the table, or none says so. Nor is a Wow source whose own row says the default rule reads its rows, while
- *   a row written no earlier says a policy decides them, or, once no trusted row describes it, any row does.
- *   Refusals, adoptions and losses are events: the audit.
+ *   describes the table, or none says so. No dataset reads a Wow source either whose own row says the default rule reads
+ *   its rows, while a row written no earlier says a policy decides them. Refusals, adoptions and losses are events: the
+ *   audit.
  *
  * Every source is in the platform's tenant ([AnalyticsCatalogContext.TENANT_ID], the type's fixed tenant), a
  * resource of that tenant ([Ownership.TENANT]); who may send what is the service's authorizer's to say.
@@ -233,7 +233,7 @@ class Source(private val state: SourceState) {
     private suspend fun governedNow(catalog: WarehouseCatalog): List<String> {
         val uuid = catalog.table(state.database, state.table)?.uuid ?: state.tableUuid
         val rows = catalog.catalogRows(state.database, state.table)
-        return claims(catalog, state.database, state.table, uuid, rows).governedBy
+        return claims(catalog, state.database, state.table, uuid, rows, state.enrichment?.writtenAt).governedBy
     }
 
     /**
@@ -252,7 +252,8 @@ class Source(private val state: SourceState) {
 
     /**
      * What the [rows] of [database]'s [table], whose uuid is [uuid], and those of each table that has the same rows
-     * ([WarehouseCatalog.sameRows]) say of an access policy ([CatalogTrust.governedBy]), [since] the one adopted if any.
+     * ([WarehouseCatalog.sameRows]) say of an access policy ([CatalogTrust.governedBy]), [since] the row
+     * last adopted was written if any, which still describes the table when [adopted].
      */
     private suspend fun claims(
         catalog: WarehouseCatalog,
@@ -261,12 +262,14 @@ class Source(private val state: SourceState) {
         uuid: String,
         rows: List<CatalogRow>,
         since: String? = null,
+        adopted: Boolean = false,
     ): Claims {
-        val own = rows.takeIf { it.isNotEmpty() }?.let { CatalogTrust.governedBy(database, table, uuid, it, since) }
+        val own = rows.takeIf { it.isNotEmpty() }
+            ?.let { CatalogTrust.governedBy(database, table, uuid, it, since, adopted) }
         val others = catalog.sameRows(database, table).mapNotNull { other ->
             val said = catalog.catalogRows(other.database, other.table).ifEmpty { return@mapNotNull null }
             val otherUuid = catalog.table(other.database, other.table)?.uuid.orEmpty()
-            CatalogTrust.governedBy(other.database, other.table, otherUuid, said, since)
+            CatalogTrust.governedBy(other.database, other.table, otherUuid, said, since, adopted)
                 .map { "$it $database.$table $SAME_ROWS" }
         }
         return Claims(own, others.takeIf { it.isNotEmpty() }?.flatten())
@@ -315,7 +318,7 @@ class Source(private val state: SourceState) {
         if (verdict is CatalogTrust.Verdict.Trusted) {
             val row = verdict.row
             val governedBy = if (row.access == CatalogTrust.DEFAULT_ACCESS) {
-                claims(catalog, table.database, table.name, table.uuid, rows, since = row.writtenAt).governedBy
+                claims(catalog, table.database, table.name, table.uuid, rows, row.writtenAt, adopted = true).governedBy
             } else {
                 emptyList()
             }
@@ -326,7 +329,8 @@ class Source(private val state: SourceState) {
         }
         // No row at all says nothing: what one said before holds until a row, or an approver, says otherwise.
         val governedBy = if (readByDefault()) {
-            claims(catalog, table.database, table.name, table.uuid, rows).after(state.policyClaims())
+            claims(catalog, table.database, table.name, table.uuid, rows, state.enrichment?.writtenAt)
+                .after(state.policyClaims())
         } else {
             emptyList()
         }
@@ -359,7 +363,7 @@ class Source(private val state: SourceState) {
     /**
      * Approves the source for the datasets. The table's `wow_catalog` rows are read again: an analyst's source is refused
      * while one says an access policy decides the rows; of a Wow source, the approval ends what a sync recorded of such
-     * a row once none says so.
+     * a row once none says so, and ends nothing while one does.
      */
     // Decision: the approval, and the end of a refusal, two kinds of event.
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
@@ -373,11 +377,8 @@ class Source(private val state: SourceState) {
         }
         if (state.kind == SourceKind.ANALYST) rejectGoverned(governedNow(catalog).ifEmpty { state.refusals })
         val events = buildList {
-            if (state.governedBy.isNotEmpty() && governedNow(catalog).isEmpty()) {
-                add(
-                    WowEnrichmentRefused(state.refusals)
-                )
-            }
+            val ended = state.governedBy.isNotEmpty() && governedNow(catalog).isEmpty()
+            if (ended) add(WowEnrichmentRefused(state.refusals))
             if (!state.approved) add(SourceApproved)
         }
         return if (events.isEmpty()) Decision.NoOp else Decision.events(*events.toTypedArray())
