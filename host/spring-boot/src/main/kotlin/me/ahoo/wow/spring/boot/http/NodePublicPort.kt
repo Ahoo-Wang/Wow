@@ -442,6 +442,7 @@ internal class NodePublicPort {
     @ConditionalOnClass(NettyRouteProvider::class)
     @InternalWowApi
     fun wowFastCommandActivation(
+        properties: WowProperties,
         holder: FastCommandHolder,
         beanFactory: ListableBeanFactory,
         environment: Environment,
@@ -463,6 +464,7 @@ internal class NodePublicPort {
         scope = routes.scope,
         mappers = mappers,
         codecConfigurer = codecConfigurer,
+        enabled = properties.http.directIngress.enabled,
     )
 
     internal companion object {

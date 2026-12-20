@@ -101,6 +101,11 @@
     "description" : "The client address and `User-Agent` of each command, recorded as request facts.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
+    "name" : "wow.http.direct-ingress",
+    "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$DirectIngress",
+    "description" : "The direct path of the public port's commands, ahead of WebFlux.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
+  }, {
     "name" : "wow.http.global-errors",
     "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$GlobalErrors",
     "description" : "The problem+json answers of what fails on the application's own routes.",
@@ -734,6 +739,12 @@
     "type" : "java.lang.Boolean",
     "description" : "Whether the public port records each command's client address and `User-Agent` as the request facts `remote_ip` and `user_agent`, for audit. They are personal data, and written into the event stream, which is never deleted: once recorded, they cannot be erased. The records the service publishes to other contexts leave both out. On by default; off records neither.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$ClientFacts",
+    "defaultValue" : true
+  }, {
+    "name" : "wow.http.direct-ingress.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same answers. On by default, and then used only when nothing of the application's own stands in front of the routes: no filter, exception handler, handler decorator or handler mapping Wow does not know, no observation registry, no base path and no CoSec; the node logs at its start whether it is used, and why not. Off sends every command through WebFlux.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$DirectIngress",
     "defaultValue" : true
   }, {
     "name" : "wow.http.errors",

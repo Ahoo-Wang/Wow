@@ -124,6 +124,9 @@ class HttpProperties {
     /** The problem+json answers of what fails on the application's own routes. */
     var globalErrors: GlobalErrors = GlobalErrors()
 
+    /** The direct path of the public port's commands, ahead of WebFlux. */
+    var directIngress: DirectIngress = DirectIngress()
+
     /** The service's Manifest route. */
     var manifest: Manifest = Manifest()
 
@@ -161,6 +164,19 @@ class HttpProperties {
         /**
          * Whether what fails on the application's own routes is answered as the framework routes' problem+json, so
          * every route answers errors alike: on by default; off leaves those errors to Spring's error handling.
+         */
+        var enabled: Boolean = true
+    }
+
+    /** The direct path of the public port's commands, ahead of WebFlux. */
+    @InternalWowApi
+    class DirectIngress {
+        /**
+         * Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same
+         * answers. On by default, and then used only when nothing of the application's own stands in front of the
+         * routes: no filter, exception handler, handler decorator or handler mapping Wow does not know, no
+         * observation registry, no base path and no CoSec; the node logs at its start whether it is used, and why not.
+         * Off sends every command through WebFlux.
          */
         var enabled: Boolean = true
     }
