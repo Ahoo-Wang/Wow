@@ -105,7 +105,7 @@ export function resolveFieldLookupModes(
 }
 
 /** Whether the tools answer none of a field's values. */
-function isWithheldIn(
+export function isWithheldIn(
   definition: DataViewDefinition,
   field: FieldDefinition,
 ): boolean {

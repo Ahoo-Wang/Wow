@@ -29,11 +29,12 @@ import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
-import { describeFilter } from '../filter/index.js';
+import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import {
-  resolveDashboardFilterLookupModes,
-  withheldFilterReason,
-} from './lookupModes.js';
+  conditionLines,
+  shownFilterValues,
+  withheldOnBoard,
+} from './shownConditions.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
@@ -347,15 +348,15 @@ export function buildDashboardInspect({
   const runtimeFieldsByName = new Map(
     runtime.fields.map(field => [field.name, field]),
   );
+  const withholds = withheldOnBoard(runtime, binding.engine);
+  const values = shownFilterValues(runtime, binding.engine);
   const filters = draft.fields.map(field => {
     const type = filterTypeOf(field.kind) ?? 'text';
-    const value = snap.filters.values[field.name] ?? null;
     const fromPanel = snap.filters.from?.[field.name] ?? null;
     const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
     // A withheld filter lists none of its wired fields' values, the options
-    // they declare included. The value in force is shown, as a view's is.
-    const withheld =
-      withheldFilterReason(runtimeField, runtime, binding.engine) !== null;
+    // they declare included, and the value in force is masked.
+    const withheld = withholds(runtimeField);
     const options = withheld
       ? undefined
       : (field.options ?? runtime.wiredOptions(field.name) ?? undefined);
@@ -368,7 +369,7 @@ export function buildDashboardInspect({
       name: field.name,
       label: field.label,
       type,
-      value: toToolJson(value),
+      value: values[field.name] ?? null,
       required: field.required === true,
       multiple: field.multiple === true,
       lockedByHost: runtime.holdsFilter?.(field.name) === true,
@@ -382,11 +383,12 @@ export function buildDashboardInspect({
     });
   });
 
-  const fixedScopeSummary = describeFilter(
+  const fixedScopeSummary = conditionLines(
     runtime.fields,
     draft.fixed,
     runtime.kinds,
-  ).map(item => item.text);
+    withholds,
+  );
 
   const includeData = include.has('data');
   const panels = include.has('panels')

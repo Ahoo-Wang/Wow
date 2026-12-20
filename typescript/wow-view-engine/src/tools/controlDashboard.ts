@@ -35,6 +35,12 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import {
+  isShownMask,
+  shownFilterValues,
+  shownOutcome,
+  withheldOnBoard,
+} from './shownConditions.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -112,7 +118,7 @@ function panelIdError(
 }
 
 function handleSetFilter(
-  runtime: DashboardSurfaceBinding['runtime'],
+  { runtime, engine }: DashboardSurfaceBinding,
   args: Readonly<Record<string, unknown>>,
 ): ReturnType<typeof toToolJsonObject> {
   const name = typeof args.filterName === 'string' ? args.filterName : '';
@@ -135,6 +141,15 @@ function handleSetFilter(
   const value = (
     args.filterValue === undefined ? null : args.filterValue
   ) as FilterValue | null;
+  // The mask read back off a withheld filter would be looked for as a value.
+  if (isShownMask(value))
+    return toolError(
+      'invalid_arguments',
+      `Dashboard filter "${name}" was given the mask its value is shown as, not a value.`,
+      {
+        hint: `Leave the filter as it is, pass the value the user gives, or filterValue: null to clear it.`,
+      },
+    );
   const issues = runtime.setFilterValue(name, value);
   if (issues.length > 0) {
     const held = issues.some(found => found.code === 'dashboard.filter.held');
@@ -170,7 +185,7 @@ function handleSetFilter(
     ok: true,
     action: 'set_filter',
     filterName: name,
-    value: runtime.getSnapshot().filters.values[name] ?? null,
+    value: shownFilterValues(runtime, engine)[name] ?? null,
   });
 }
 
@@ -254,13 +269,13 @@ async function handleReadAction(
       activeTabId: runtime.getSnapshot().tab,
     });
   }
-  if (action === 'set_filter') return handleSetFilter(runtime, args);
+  if (action === 'set_filter') return handleSetFilter(binding, args);
   if (action === 'clear_filters') {
     runtime.clearFilters();
     return toToolJsonObject({
       ok: true,
       action,
-      filters: runtime.getSnapshot().filters.values,
+      filters: shownFilterValues(runtime, binding.engine),
     });
   }
   if (action === 'set_time_grouping') {
@@ -282,7 +297,10 @@ async function handleReadAction(
       ok: true,
       action,
       panelId,
-      outcome: runtime.crossFilter(panelId, row),
+      outcome: shownOutcome(
+        runtime.crossFilter(panelId, row),
+        withheldOnBoard(runtime, binding.engine),
+      ),
     });
   }
   if (action === 'brush_span') {
@@ -307,7 +325,10 @@ async function handleReadAction(
       action,
       panelId,
       filterName,
-      outcome: runtime.pressSpan(panelId, filterName, row, throughRow),
+      outcome: shownOutcome(
+        runtime.pressSpan(panelId, filterName, row, throughRow),
+        withheldOnBoard(runtime, binding.engine),
+      ),
     });
   }
   if (action === 'refresh') {

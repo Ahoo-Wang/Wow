@@ -16,9 +16,9 @@ import {
   CHART_TYPES,
   WindowFunctions,
   type FieldDefinition,
+  type FilterTree,
   type TextResolver,
 } from '../model/index.js';
-import { describeFilter } from '../filter/index.js';
 import {
   analysisScope,
   fitCharts,
@@ -33,6 +33,12 @@ import { chartInsightsShown } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
+import {
+  conditionLines,
+  shownHaving,
+  shownMetrics,
+  withheldInView,
+} from './shownConditions.js';
 import {
   containsMarkerValue,
   resolveJsonText,
@@ -170,16 +176,18 @@ export function buildAnalysisInspect({
   const resultView =
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
-  const appliedFilterSummary = describeFilter(
+  const withholds = withheldInView(def);
+  const linesOf = (
+    tree: FilterTree | null | undefined,
+    fields: readonly FieldDefinition[] = def.fields,
+  ) => conditionLines(fields, tree, runtime.kinds, withholds);
+  const appliedFilterSummary = linesOf(snap.applied.filter);
+  const lockedScopeFilterSummary = linesOf(runtime.scopeFilter);
+  const draftAliases = buildAnalysisExportFieldMaps(
     def.fields,
-    snap.applied.filter,
-    runtime.kinds,
-  ).map(item => item.text);
-  const lockedScopeFilterSummary = runtime.scopeFilter
-    ? describeFilter(def.fields, runtime.scopeFilter, runtime.kinds).map(
-        item => item.text,
-      )
-    : [];
+    draft,
+    scope?.reachable,
+  ).redactionMap;
 
   const elementsSummary = (draft.elements ?? []).map((element, index) => {
     const elFields = scope?.elements[index]
@@ -187,11 +195,7 @@ export function buildAnalysisInspect({
       : [];
     return {
       path: element.path,
-      filterSummary: element.filter
-        ? describeFilter(elFields, element.filter, runtime.kinds).map(
-            item => item.text,
-          )
-        : [],
+      filterSummary: linesOf(element.filter, elFields),
     };
   });
 
@@ -202,8 +206,12 @@ export function buildAnalysisInspect({
     appliedFilterSummary,
     lockedScopeFilterSummary,
     groups: draft.groups,
-    metrics: draft.metrics,
-    having: draft.having ?? null,
+    metrics: shownMetrics(
+      draft.metrics,
+      scope?.fields ?? fieldsByName,
+      withholds,
+    ),
+    having: shownHaving(draft.having ?? null, draftAliases, withholds),
     top: draft.top ?? null,
     sort: draft.sort.map(item => ({
       alias: item.alias,

@@ -18,13 +18,12 @@ import {
   type RecordKey,
   type TextResolver,
 } from '../model/index.js';
-import {
-  describeFilter,
-  operatorsOf,
-  rootSearch,
-  searchFieldOf,
-} from '../filter/index.js';
-import type { FieldDefinition, RecordViewConfig } from '../model/index.js';
+import { operatorsOf, rootSearch, searchFieldOf } from '../filter/index.js';
+import type {
+  FieldDefinition,
+  FilterTree,
+  RecordViewConfig,
+} from '../model/index.js';
 import { validateKanban } from '../record/kanban.js';
 import type { SummaryRow } from '../record/summaries.js';
 import type { RecordActions } from '../runtime/actions.js';
@@ -40,6 +39,7 @@ import type {
 } from './inspectTypes.js';
 import { buildRecordActionsSummary } from './inspectRecordActions.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { conditionLines, withheldInView } from './shownConditions.js';
 import {
   isSensitiveFieldDefinition,
   maskedOrNull,
@@ -280,16 +280,11 @@ export function buildRecordInspect(options: {
     snap.result?.data.kind === 'record' ? snap.result.data : null;
   const view = resultRecord?.view ?? null;
 
-  const appliedFilterSummary = describeFilter(
-    def.fields,
-    snap.applied.filter,
-    runtime.kinds,
-  ).map(item => item.text);
-  const lockedScopeFilterSummary = runtime.scopeFilter
-    ? describeFilter(def.fields, runtime.scopeFilter, runtime.kinds).map(
-        item => item.text,
-      )
-    : [];
+  const withholds = withheldInView(def);
+  const linesOf = (tree: FilterTree | null | undefined) =>
+    conditionLines(def.fields, tree, runtime.kinds, withholds);
+  const appliedFilterSummary = linesOf(snap.applied.filter);
+  const lockedScopeFilterSummary = linesOf(runtime.scopeFilter);
 
   let paging: RecordInspectPaging | null = null;
   if (view) {

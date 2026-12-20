@@ -50,6 +50,7 @@ import {
   resolveText,
   toolError,
 } from './text.js';
+import { shownTitle } from './shownConditions.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -127,6 +128,13 @@ export interface InspectViewDeps {
   readonly allowDashboardDraftEdit?: boolean;
 }
 
+/** The open view's name, a withheld group's value not among it. */
+function titleOfSurface(binding: SurfaceRegistrationEntry['binding']): string {
+  return binding.kind === 'dashboard'
+    ? binding.runtime.getSnapshot().title
+    : shownTitle(binding.runtime);
+}
+
 function buildInspectBase(
   registry: ViewToolRegistry,
   entry: SurfaceRegistrationEntry,
@@ -141,7 +149,7 @@ function buildInspectBase(
     kind: surface.binding.kind,
     definitionId: surface.binding.runtime.definition.id,
     title: resolveText(
-      surface.binding.title ?? surface.binding.runtime.getSnapshot().title,
+      surface.binding.title ?? titleOfSurface(surface.binding),
       resolver,
     ),
     surfaceRole: surface.binding.surfaceRole,
@@ -172,7 +180,10 @@ function buildInspectBase(
       kind: entry.binding.kind,
       runtimeId: runtime.id,
       definitionId: runtime.definition.id,
-      title: resolveText(entry.binding.title ?? runtimeState.title, resolver),
+      title: resolveText(
+        entry.binding.title ?? titleOfSurface(entry.binding),
+        resolver,
+      ),
       surfaceRole: entry.binding.surfaceRole,
       instanceId: currentInstanceId,
       dirty: runtimeState.dirty,
