@@ -26,6 +26,7 @@ import {
   projectRow,
   runAggregate,
 } from './localEval.js';
+import { abortReason, sharedRead, type SharedRead } from './sharedRead.js';
 import type { SourceOptions, ViewSource } from './source.js';
 
 /**
@@ -203,10 +204,7 @@ export interface LocalViewSource extends ViewSource {
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
-  if (!signal?.aborted) return;
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) throw reason;
-  throw new DOMException('The operation was aborted.', 'AbortError');
+  if (signal?.aborted) throw abortReason(signal);
 }
 
 function describeLocal(
@@ -249,7 +247,7 @@ export function localSource<T extends RecordData = RecordData>(
   } = options;
   const loader = typeof load === 'function' ? load : null;
   let cached: readonly T[] | null = loader ? null : (load as readonly T[]);
-  let pending: Promise<readonly T[]> | null = null;
+  let pending: SharedRead<readonly T[]> | null = null;
   let generation = 0;
 
   const loadRows = async (
@@ -260,19 +258,22 @@ export function localSource<T extends RecordData = RecordData>(
     if (cache && cached !== null) return cached;
     if (!pending) {
       const currentGen = generation;
-      pending = Promise.resolve()
-        .then(() => loader(callOptions))
-        .then(rows => {
+      const over = () => {
+        if (currentGen === generation) pending = null;
+      };
+      pending = sharedRead(async signal => {
+        // After a turn, so that one that answers at once is shared too.
+        await Promise.resolve();
+        try {
+          const rows = await loader({ ...callOptions, signal });
           if (cache && currentGen === generation) cached = rows;
           return rows;
-        })
-        .finally(() => {
-          if (currentGen === generation) pending = null;
-        });
+        } finally {
+          over();
+        }
+      }, over);
     }
-    const rows = await pending;
-    throwIfAborted(callOptions?.signal);
-    return rows;
+    return pending.join(callOptions?.signal);
   };
 
   return {
