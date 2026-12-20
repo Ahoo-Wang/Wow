@@ -18,6 +18,7 @@
  * where one has no number: the way a run went, and a stack's whole.
  */
 
+import { AggregationDateUnit } from '@ahoo-wang/wow-client/dsl';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CartesianData, ChartData, ChartSpec } from '../src/index.js';
@@ -340,7 +341,7 @@ describe('the way a run went, over a period nothing measured', () => {
         value: 10000,
         period: {
           at: '2026-01-03T00:00:00.000Z',
-          unit: 'day',
+          unit: AggregationDateUnit.DAY,
           skipped: '2026-01-04T00:00:00.000Z',
         },
         trend: [
