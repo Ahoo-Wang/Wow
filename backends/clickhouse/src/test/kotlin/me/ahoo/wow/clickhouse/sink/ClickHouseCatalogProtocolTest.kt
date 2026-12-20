@@ -1,0 +1,118 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.clickhouse.sink
+
+import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+internal class ClickHouseCatalogProtocolTest {
+    @Test
+    fun `READ_SETTINGS hardens overflow modes, query cache, final, limits, and named tuples`() {
+        val settings = ClickHouseCatalogProtocol.READ_SETTINGS
+        settings["read_overflow_mode"].assert().isEqualTo("throw")
+        settings["timeout_overflow_mode_leaf"].assert().isEqualTo("throw")
+        settings["use_query_cache"].assert().isEqualTo("0")
+        settings["final"].assert().isEqualTo("0")
+        settings["limit"].assert().isEqualTo("0")
+        settings["offset"].assert().isEqualTo("0")
+        settings["additional_table_filters"].assert().isEqualTo("{}")
+        settings["additional_result_filter"].assert().isEqualTo("")
+        settings["output_format_json_named_tuples_as_objects"].assert().isEqualTo("1")
+    }
+
+    @Test
+    fun `optionalColumnsOf and hasAllOptionalColumns reflect additive format-1 access columns`() {
+        val none = setOf("table", "writer", "declared_paths")
+        ClickHouseCatalogProtocol.optionalColumnsOf(none).assert().isEmpty()
+        ClickHouseCatalogProtocol.hasAllOptionalColumns(none).assert().isFalse()
+
+        val partial = none + setOf(ClickHouseCatalog.ACCESS_POLICY_MODE, ClickHouseCatalog.ACCESS_ATTRIBUTES)
+        ClickHouseCatalogProtocol.optionalColumnsOf(partial).assert().containsExactly(
+            ClickHouseCatalog.ACCESS_ATTRIBUTES,
+            ClickHouseCatalog.ACCESS_POLICY_MODE,
+        )
+        ClickHouseCatalogProtocol.hasAllOptionalColumns(partial).assert().isFalse()
+
+        val all = none + ClickHouseCatalogProtocol.OPTIONAL_ACCESS_COLUMNS
+        ClickHouseCatalogProtocol.optionalColumnsOf(all).assert()
+            .isEqualTo(ClickHouseCatalogProtocol.OPTIONAL_ACCESS_COLUMNS)
+        ClickHouseCatalogProtocol.hasAllOptionalColumns(all).assert().isTrue()
+    }
+
+    @Test
+    fun `catalogRowsSql and catalogChangesSql deduplicate per writer without FINAL`() {
+        val rowsSql = ClickHouseCatalogProtocol.catalogRowsSql(
+            "analytics",
+            setOf(ClickHouseCatalog.ACCESS_ATTRIBUTES),
+        )
+        rowsSql.assert()
+            .contains("FROM `analytics`.wow_catalog")
+            .contains("LIMIT 1 BY `table`, fingerprint, writer")
+            .contains("access = 'default', access = ''")
+            .contains("WHERE format = 1")
+            .contains(ClickHouseCatalog.ACCESS_ATTRIBUTES)
+            .doesNotContain(ClickHouseCatalog.ACCESS_POLICY_RULE)
+            .doesNotContain(" FINAL ")
+
+        val changesSql = ClickHouseCatalogProtocol.catalogChangesSql("analytics")
+        changesSql.assert()
+            .contains("FROM `analytics`.wow_catalog")
+            .contains("LIMIT 1 BY `table`, fingerprint, writer")
+            .contains("GROUP BY `table`")
+    }
+
+    @Test
+    fun `verifyTrustworthy accepts ReplacingMergeTree engines with MATERIALIZED currentUser writer`() {
+        for (engine in listOf("ReplacingMergeTree", "ReplicatedReplacingMergeTree", "SharedReplacingMergeTree")) {
+            ClickHouseCatalogProtocol.verifyTrustworthy(
+                database = "analytics",
+                engine = engine,
+                hasWriterColumn = true,
+                writerKind = "MATERIALIZED",
+                writerExpression = "currentUser()",
+            )
+        }
+    }
+
+    @Test
+    fun `verifyTrustworthy refuses non-replacing engines and untrusted writer columns`() {
+        assertThrows<IllegalStateException> {
+            ClickHouseCatalogProtocol.verifyTrustworthy("analytics", "MergeTree", true, "MATERIALIZED", "currentUser()")
+        }.message.assert().contains("on MergeTree")
+
+        assertThrows<IllegalStateException> {
+            ClickHouseCatalogProtocol.verifyTrustworthy("analytics", "ReplacingMergeTree", false, "", "")
+        }.message.assert().contains("no `writer` column")
+
+        assertThrows<IllegalStateException> {
+            ClickHouseCatalogProtocol.verifyTrustworthy("analytics", "ReplacingMergeTree", true, "", "")
+        }.message.assert().contains("a plain `writer` column")
+
+        assertThrows<IllegalStateException> {
+            ClickHouseCatalogProtocol.verifyTrustworthy("analytics", "ReplacingMergeTree", true, "DEFAULT", "'svc'")
+        }.message.assert().contains("`writer` DEFAULT 'svc'")
+    }
+
+    @Test
+    fun `probe and grant SQL queries reference wow_catalog and system tables`() {
+        ClickHouseCatalogProtocol.EXISTS_PROBE_SQL.assert().contains("system.tables").contains("wow_catalog")
+        ClickHouseCatalogProtocol.ENGINE_PROBE_SQL.assert().contains("system.tables").contains("wow_catalog")
+        ClickHouseCatalogProtocol.COLUMNS_PROBE_SQL.assert().contains("system.columns").contains("wow_catalog")
+        ClickHouseCatalogProtocol.INSERT_GRANTS_SQL.assert().contains("system.grants").contains("INSERT")
+        ClickHouseCatalogProtocol.ROLE_GRANTS_SQL.assert().contains("system.role_grants")
+        ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL.assert().contains("system.tables").contains("wow_catalog")
+        ClickHouseCatalogProtocol.identifier("a`b").assert().isEqualTo("`a\\`b`")
+    }
+}
