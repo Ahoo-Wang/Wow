@@ -35,6 +35,7 @@ import {
   toReferenceValue,
 } from './normalizeDateValue.js';
 import { strictDateBound } from './strictDateBound.js';
+import { lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject } from './text.js';
 
 const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
@@ -391,24 +392,29 @@ function isLooseFilterLeaf(raw: unknown): raw is Record<string, unknown> & {
 /**
  * Normalizes either a `FilterTree` (coercing date/datetime leaf values,
  * `values`/`lowerBound`/`upperBound` aliases, and fieldless deletion leaves)
- * or a Wow DSL `FilterExpression` into a `FilterTree`.
+ * or a Wow DSL `FilterExpression` into a `FilterTree`, its group operators
+ * read in any case.
  */
 export function normalizeFilterInput(
   raw: unknown,
   fields: readonly FieldDefinition[],
 ): unknown {
+  return normalizeTree(lowerGroupOps(raw), fields);
+}
+
+function normalizeTree(
+  raw: unknown,
+  fields: readonly FieldDefinition[],
+): unknown {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
   if (isLogicalGroupLike(raw)) {
-    return normalizeFilterInput(
-      { op: raw.logic, children: raw.children },
-      fields,
-    );
+    return normalizeTree({ op: raw.logic, children: raw.children }, fields);
   }
   if (isFilterGroup(raw)) {
     const children: FilterNode[] = [];
     for (const child of raw.children) {
       if (isFilterGroup(child) || isLogicalGroupLike(child)) {
-        children.push(normalizeFilterInput(child, fields) as FilterNode);
+        children.push(normalizeTree(child, fields) as FilterNode);
       } else if (isFilterLeaf(child) || isLooseFilterLeaf(child)) {
         const normalized = normalizeLeaf(child, fieldsByName);
         if (normalized !== null) children.push(normalized);

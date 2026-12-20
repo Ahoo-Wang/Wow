@@ -78,6 +78,7 @@ async function setup() {
 }
 
 const CANCELLED = { field: 'status', operator: 'eq', value: 'CANCELLED' };
+const PAID_OP = { op: 'eq', field: 'status', value: 'PAID' };
 
 describe('#9912 a filter group keeps its operator', () => {
   it.each([
@@ -235,7 +236,15 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
         { targetId: 'ana', ...args },
         { signal: new AbortController().signal },
       )) as ToolJsonObject;
-    return { navigate, run };
+    const viewQuery = createViewEngineTools({ registry }).find(
+      tool => tool.name === 'view_query',
+    )!;
+    const query = async (args: ToolJsonObject) =>
+      (await viewQuery.execute(
+        { targetId: 'ana', ...args },
+        { signal: new AbortController().signal },
+      )) as ToolJsonObject;
+    return { navigate, run, query };
   }
 
   it('cross_dataset_drill carries the view’s filter and the host’s scope', async () => {
@@ -378,6 +387,36 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     expect(out.code).toBe('forbidden');
   });
 
+  const TWO_WAYS = {
+    op: 'and',
+    children: [{ op: 'nor', children: [CANCELLED], operands: [PAID_OP] }],
+  };
+
+  it('refuses an ad-hoc filter given two ways at any depth', async () => {
+    const { run } = await drillSetup();
+    const out = await run({
+      ...HEADLESS,
+      targetDefinitionId: 'orders',
+      adHoc: {
+        ...HEADLESS.adHoc,
+        config: { kind: 'record', filter: TWO_WAYS },
+      },
+    } as ToolJsonObject);
+    expect(out.code).toBe('invalid_arguments');
+  });
+
+  it('refuses a metric filter given two ways', async () => {
+    const { query } = await drillSetup();
+    const out = await query({
+      analysis: {
+        metrics: [
+          { type: AggregationMetricType.COUNT, alias: 'cnt', filter: TWO_WAYS },
+        ],
+      },
+    } as ToolJsonObject);
+    expect(out.code).toBe('invalid_arguments');
+  });
+
   it('answers a headless ad-hoc question within the view’s scope', async () => {
     const { run } = await drillSetup();
     const out = await run({
@@ -494,6 +533,51 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
       'a condition carrying nor',
       { op: 'nor', field: 'status', operator: 'eq', value: 'CANCELLED' },
     ],
+    ['a condition left undefined', { conditions: [undefined] }],
+    [
+      'a nested group given two ways',
+      {
+        op: 'and',
+        children: [{ op: 'nor', children: [CANCELLED], operands: [PAID_OP] }],
+      },
+    ],
+    [
+      'a group given two ways inside operands',
+      {
+        op: 'and',
+        operands: [{ op: 'nor', operands: [PAID_OP], children: [CANCELLED] }],
+      },
+    ],
+    [
+      'a conditions item given two ways',
+      {
+        conditions: [{ op: 'nor', children: [CANCELLED], operands: [PAID_OP] }],
+      },
+    ],
+    [
+      'a group that also names a field',
+      {
+        op: 'or',
+        field: 'status',
+        conditions: [CANCELLED, { field: 'amount', operator: 'gte', value: 3 }],
+      },
+    ],
+    [
+      'a nested group whose op and logic differ',
+      {
+        op: 'and',
+        children: [
+          {
+            op: 'or',
+            logic: 'and',
+            children: [
+              CANCELLED,
+              { field: 'amount', operator: 'gte', value: 3 },
+            ],
+          },
+        ],
+      },
+    ],
   ])('refuses %s, and changes nothing', async (_n, filter) => {
     const { runtime, run } = await setup();
     const before = runtime.getSnapshot().draft.filter;
@@ -501,6 +585,18 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
     expect(out.code).toBe('invalid_arguments');
     expect(runtime.getSnapshot().draft.filter).toEqual(before);
   });
+
+  it.each([[{ op: 'or' }], [{ op: 'AND' }], [{ op: 'nor', mode: 'merge' }]])(
+    'reads a group with no conditions %j as no condition',
+    async filter => {
+      const { runtime, run } = await setup();
+      const out = await run(filter as ToolJsonObject);
+      expect(out.ok).toBe(true);
+      expect(JSON.stringify(runtime.getSnapshot().draft.filter)).not.toContain(
+        'CANCELLED',
+      );
+    },
+  );
 
   it('reads an in written with value as its list', () => {
     expect(

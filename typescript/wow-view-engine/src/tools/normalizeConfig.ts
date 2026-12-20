@@ -44,10 +44,10 @@ import { defaultRecordConfig } from '../record/index.js';
 import { normalizeFilterInput } from './normalizeFilter.js';
 import {
   groupOperatorOf,
-  lowerGroupOps,
   readFilterNodes,
   unknownGroupOp,
 } from './filterShape.js';
+import { filterShapeRefusal, lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject, normalizeSortDirection } from './text.js';
 
 const LOWER_BOUNDS: ReadonlySet<string> = new Set([
@@ -161,6 +161,8 @@ export function buildNextFilterWithWarnings(
   if (!filterArg) return { filter: base, warnings: [] };
   // A group keeps its operator, at any depth and in any case, and a part
   // that cannot be read refuses the filter (#9912).
+  const shape = filterShapeRefusal(filterArg);
+  if (shape) return { filter: base, warnings: [], refused: shape };
   const input = lowerGroupOps(filterArg) as Record<string, unknown>;
   const op = groupOperatorOf(input);
   if (!op)

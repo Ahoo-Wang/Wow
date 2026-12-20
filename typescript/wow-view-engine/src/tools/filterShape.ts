@@ -22,6 +22,7 @@ import {
   normalizeFilterInput,
   normalizeQueryCondition,
 } from './normalizeFilter.js';
+import { NESTS } from './filterInputShape.js';
 import { isRecordObject } from './text.js';
 
 const GROUP_OPS = new Set<string>([
@@ -29,36 +30,6 @@ const GROUP_OPS = new Set<string>([
   FilterOperators.OR,
   FilterOperators.NOR,
 ]);
-
-const NESTS = ['children', 'operands', 'conditions'] as const;
-
-/**
- * `input` with every group operator (`op` or `logic` of an object holding
- * `children`, `operands` or `conditions`) spelled as Wow spells it, in
- * lower case, at every depth: `NOR` is `nor` wherever it is written.
- */
-export function lowerGroupOps(input: unknown): unknown {
-  if (Array.isArray(input)) return input.map(lowerGroupOps);
-  if (!isRecordObject(input)) return input;
-  if (!NESTS.some(key => Array.isArray(input[key]))) return input;
-  const out: Record<string, unknown> = { ...input };
-  for (const key of ['op', 'logic'] as const) {
-    const value = input[key];
-    if (typeof value === 'string' && GROUP_OPS.has(value.toLowerCase()))
-      out[key] = value.toLowerCase();
-  }
-  for (const key of NESTS) {
-    if (Array.isArray(input[key])) out[key] = lowerGroupOps(input[key]);
-  }
-  return out;
-}
-
-/** Whether a filter input gives its conditions more than one way. */
-export function isMixedShape(
-  input: Readonly<Record<string, unknown>>,
-): boolean {
-  return NESTS.filter(key => input[key] !== undefined).length > 1;
-}
 
 /**
  * The operator of a filter group given as input, as Wow spells it, in any
@@ -93,21 +64,26 @@ export function unknownGroupOp(
 
 /** Why a filter input could not be read. */
 function unreadable(what: unknown): string {
-  return `The filter could not be read as written: ${JSON.stringify(what).slice(0, 200)}. Nothing was changed.`;
+  let written: string;
+  try {
+    written = String(JSON.stringify(what) ?? what);
+  } catch {
+    written = String(what);
+  }
+  return `The filter could not be read as written: ${written.slice(0, 200)}. Nothing was changed.`;
 }
 
 /**
  * The conditions a filter input gives, as the view's filter nodes, or why
  * it cannot be read: a part that does not convert refuses the whole filter
- * rather than being dropped, and conditions given more than one way are
- * refused. A group operator is read by `groupOperatorOf`.
+ * rather than being dropped (its shape is `filterShapeRefusal`'s to judge
+ * first). A group operator is read by `groupOperatorOf`; a group with no
+ * conditions is no condition.
  */
 export function readFilterNodes(
   input: Readonly<Record<string, unknown>>,
   fields: readonly FieldDefinition[],
 ): FilterNode[] | string {
-  if (isMixedShape(input))
-    return "Give a filter group's conditions one way: conditions, children or operands.";
   if (input.conditions !== undefined) {
     if (!Array.isArray(input.conditions)) return unreadable(input.conditions);
     const nodes: FilterNode[] = [];
@@ -134,6 +110,12 @@ export function readFilterNodes(
       input.op === undefined && typeof input.logic === 'string'
         ? { ...input, op: input.logic }
         : input;
+    // A bare group (`{ op: "or" }`) gives no condition, as it did before.
+    if (
+      GROUP_OPS.has(String(asOp.op).toLowerCase()) &&
+      !NESTS.some(key => input[key] !== undefined)
+    )
+      return [];
     const normalized = normalizeFilterInput(asOp, fields);
     return isFilterGroup(normalized) ? normalized.children : unreadable(input);
   }

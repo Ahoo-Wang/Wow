@@ -24,6 +24,10 @@ import type { SurfaceRegistrationEntry } from './types.js';
 import { extractChartInsights } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import {
+  entryFiltersShapeRefusal,
+  filterShapeRefusal,
+} from './filterInputShape.js';
+import {
   buildAdHocValidationError,
   validateAdHocKindMatch,
 } from './normalizeDateValue.js';
@@ -88,6 +92,10 @@ export async function handleOpenAdHoc(
   const rawConfig = adHoc.config as Record<string, unknown>;
   const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);
   if (kindError) return kindError;
+  const shape =
+    filterShapeRefusal(rawConfig.filter) ??
+    entryFiltersShapeRefusal(rawConfig.elements, rawConfig.metrics);
+  if (shape) return toolError('invalid_arguments', shape);
   const config = normalizeAdHocConfig(
     def,
     engine.limits,

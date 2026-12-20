@@ -52,6 +52,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { entryFiltersShapeRefusal } from './filterInputShape.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 function hasAliasedObjects(
@@ -107,6 +108,11 @@ function patchAnalysisFields(
       readonly questionChanged: boolean;
     }
   | { readonly ok: false; readonly error: ToolJsonObject } {
+  const shape = entryFiltersShapeRefusal(
+    analysisArg.elements,
+    analysisArg.metrics,
+  );
+  if (shape) return { ok: false, error: toolError('invalid_arguments', shape) };
   let nextConfig = current;
   let configChanged = false;
   let questionChanged = false;
