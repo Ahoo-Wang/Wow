@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -31,6 +35,8 @@ import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 
 /**
@@ -304,6 +310,40 @@ class KernelAccessPolicyTest {
             .rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         kernel.execute(model, command(Relocate("b", "hr"), alice, requestId = "move")).assert()
             .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+    }
+
+    /** The log, but for the replay of the streams before a transfer: none of them, or [failure]. */
+    private class ReplayLog(private val inner: EventLog) : EventLog by inner {
+        var missing = false
+        var failure: Throwable? = null
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+            if (fromVersion != 1 || toVersion !in 2 until Int.MAX_VALUE) return inner.read(ref, fromVersion, toVersion)
+            if (missing) return emptyFlow()
+            return failure?.let { thrown -> flow { throw thrown } } ?: inner.read(ref, fromVersion, toVersion)
+        }
+    }
+
+    @Test
+    fun `a replay that cannot run leaves the stream's check to decide, and a fatal error or a cancellation is thrown`():
+        Unit = runTest {
+        val replays = ReplayLog(InMemoryEventLog())
+        val kernel = Kernel(replays, EventCodec(), policies = { if (it == model.type) policy else null })
+        val both = caller("alice", "sales", "hr")
+        kernel.execute(model, command(Write("sales"), both)).committed()
+        kernel.execute(model, command(Retitle("plan"), both)).committed()
+        val moved = kernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).committed()
+        suspend fun retry() = kernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move"))
+        // A history the log does not hold whole, or an event that cannot be read: answered as before.
+        replays.missing = true
+        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        replays.missing = false
+        replays.failure = IllegalStateException("unreadable")
+        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        replays.failure = OutOfMemoryError("fatal")
+        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+        replays.failure = CancellationException("stopped")
+        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
     }
 
     @Test

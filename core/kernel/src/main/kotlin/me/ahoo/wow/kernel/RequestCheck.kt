@@ -212,7 +212,7 @@ internal class RequestCheck(
         }
         if (!reach.retries(existing, before, codec)) return notFound(command)
         val replayed = if (moved && reach.governed) stateBefore(existing) else null
-        return duplicate(existing, before, command, commandType, reach, codec, replayed)
+        return duplicate(existing, command, commandType, reach, replayed)
     }
 
     /**
