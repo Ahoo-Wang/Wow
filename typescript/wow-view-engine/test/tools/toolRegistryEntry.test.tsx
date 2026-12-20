@@ -67,7 +67,8 @@ import {
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '../..');
 const MAX_SHELL_ENTRY_GZIP_BYTES = 3 * 1024;
-const MAX_FULL_ENTRY_GZIP_BYTES = 5 * 1024;
+// 5,418 B with the whole rule a credential is withheld by (`sensitiveKey.ts`).
+const MAX_FULL_ENTRY_GZIP_BYTES = 6 * 1024;
 const FORBIDDEN_IN_ENTRY = [
   'createViewEngineTools',
   'ViewEngine',
