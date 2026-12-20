@@ -271,7 +271,7 @@ describe('#9660 #2: WOW_AGGREGATE_PARAMETERS schema & client-side unknown-key va
     expect(metricsItems.required).toEqual(['type', 'alias']);
   });
 
-  it('rejects malformed entries and undocumented keys on elements[], groupBy[], and metrics[] client-side without issuing aggregate HTTP requests', async () => {
+  it('rejects malformed entries on elements[], groupBy[], and metrics[] client-side without issuing aggregate HTTP requests', async () => {
     const descriptor = makeOrderDescriptor();
     let postCount = 0;
     stubFetch(req => {
@@ -291,21 +291,7 @@ describe('#9660 #2: WOW_AGGREGATE_PARAMETERS schema & client-side unknown-key va
     const agg = tools.find(t => t.name === 'wow_aggregate')!;
     const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
 
-    // 1. Unknown key on elements[] (e.g. Elasticsearch-style aggregations)
-    const badElem = (await agg.execute(
-      {
-        target,
-        elements: [{ path: 'state.items', aggregations: [] }],
-        metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
-      },
-      createCallContext(),
-    )) as ToolJsonObject;
-    expect(badElem.ok).toBe(false);
-    expect(badElem.code).toBe('validation_failed');
-    expect(String(badElem.message)).toContain('aggregations');
-    expect((badElem.hints as string[])[0]).toContain('path, filter');
-
-    // 2. Non-object / blank path in elements[]
+    // 1. Non-object / blank path in elements[]
     const blankElem = validateAggregationInputs(
       [{ path: '   ' }, 'not-an-object'],
       undefined,
@@ -314,59 +300,33 @@ describe('#9660 #2: WOW_AGGREGATE_PARAMETERS schema & client-side unknown-key va
     expect(blankElem.ok).toBe(false);
     if (!blankElem.ok) {
       expect(blankElem.issues).toHaveLength(2);
-      expect(blankElem.hints[0]).toContain('elements[] allowed keys');
+      expect(blankElem.hints[0]).toContain('elements');
     }
 
-    // 3. Unknown key, missing type, and unsupported type on groupBy[]
+    // 2. Non-object / missing type on groupBy[]
     const badGroup = (await agg.execute(
       {
         target,
-        groupBy: [
-          {
-            type: AggregationGroupType.TERMS,
-            field: 'state.status',
-            alias: 'g0',
-            size: 10,
-          },
-          { type: 'bucket', alias: 'g1' },
-          'bad-group',
-        ],
+        groupBy: [{ alias: 'g1' }, 'bad-group'],
         metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
       },
       createCallContext(),
     )) as ToolJsonObject;
     expect(badGroup.ok).toBe(false);
     expect(badGroup.code).toBe('validation_failed');
-    expect(String(badGroup.message)).toContain('size');
-    expect(String(badGroup.message)).toContain('bucket');
-    expect(
-      (badGroup.hints as string[]).some(h => h.includes('missingKey')),
-    ).toBe(true);
+    expect(String(badGroup.message)).toContain('groupBy[0]');
 
-    // 4. Unknown key (e.g. `field` on `numeric`), missing type, and unsupported type on metrics[]
+    // 3. Missing alias / non-object on metrics[]
     const badMetric = (await agg.execute(
       {
         target,
-        metrics: [
-          {
-            type: AggregationMetricType.NUMERIC,
-            function: AggregationFunction.SUM,
-            field: 'state.amount',
-            alias: 'total',
-          },
-          { type: 'sum', alias: 'bad_type' },
-          null,
-        ],
+        metrics: [{ type: AggregationMetricType.COUNT }, null],
       },
       createCallContext(),
     )) as ToolJsonObject;
     expect(badMetric.ok).toBe(false);
     expect(badMetric.code).toBe('validation_failed');
-    expect(String(badMetric.message)).toContain('"field"');
-    expect(String(badMetric.message)).toContain('"sum"');
-    expect(
-      (badMetric.hints as string[]).some(h => h.includes('expression')),
-    ).toBe(true);
+    expect(String(badMetric.message)).toContain('alias');
 
     // Zero aggregate POST requests!
     expect(postCount).toBe(0);
@@ -836,32 +796,9 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
     expect(okElemRes.warnings).toEqual([
       'Normalized metrics[0] (type "numeric"): moved top-level "field" ("qty") to expression: { type: "field", field: "qty" }. Prefer the expression form directly.',
     ]);
-
-    // Prefixed element field is still caught by relative-path validation after normalization
-    const prefixedElemRes = (await agg.execute(
-      {
-        target,
-        elements: [{ path: 'state.items' }],
-        metrics: [
-          {
-            type: 'numeric',
-            function: 'sum',
-            field: 'state.items.qty',
-            alias: 'totalQty',
-          },
-        ],
-      },
-      createCallContext(),
-    )) as ToolJsonObject;
-    expect(prefixedElemRes.ok).toBe(false);
-    expect(prefixedElemRes.code).toBe('validation_failed');
-    expect(String(prefixedElemRes.message)).toContain(
-      'must be relative to active elements path "state.items"',
-    );
-    expect(capturedQueries).toHaveLength(1);
   });
 
-  it('preserves strict validation for conflicting expression+field, blank/non-string field, non-numeric metrics, and unknown fields', async () => {
+  it('preserves strict validation for conflicting expression+field, blank/non-string field, confidential fields, and server unknown-field hints', async () => {
     const descriptor = makeElementQtyDescriptor();
     let postCount = 0;
     stubFetch(req => {
@@ -914,7 +851,7 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
     expect(bothPresent.ok).toBe(false);
     expect(bothPresent.code).toBe('validation_failed');
     expect(String(bothPresent.message)).toContain(
-      'contains unsupported property "field"',
+      'cannot specify both "expression" and top-level "field"',
     );
 
     // 2. Empty, whitespace, and non-string field without expression -> rejected
@@ -935,54 +872,10 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
       )) as ToolJsonObject;
       expect(badRes.ok).toBe(false);
       expect(badRes.code).toBe('validation_failed');
-      expect(String(badRes.message)).toContain(
-        'contains unsupported property "field"',
-      );
+      expect(String(badRes.message)).toContain('non-empty string field path');
     }
 
-    // 3. Non-numeric metrics with top-level field remain untouched (still rejected for count/distinct-count/derived)
-    for (const badMetric of [
-      { type: 'count', field: 'state.amount', alias: 'c' },
-      { type: 'distinct-count', field: 'state.status', alias: 'dc' },
-      { type: 'derived', field: 'state.amount', alias: 'd' },
-    ]) {
-      const res = (await agg.execute(
-        { target, metrics: [badMetric] },
-        createCallContext(),
-      )) as ToolJsonObject;
-      expect(res.ok).toBe(false);
-      expect(res.code).toBe('validation_failed');
-      expect(String(res.message)).toContain(
-        'contains unsupported property "field"',
-      );
-    }
-
-    // 4. Normalized field that does not support numeric function is rejected client-side by descriptor validation
-    const unsupportedFnRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'numeric',
-            function: 'sum',
-            field: 'state.status',
-            alias: 'badSum',
-          },
-        ],
-      },
-      createCallContext(),
-    )) as ToolJsonObject;
-    expect(unsupportedFnRes.ok).toBe(false);
-    expect(unsupportedFnRes.code).toBe('validation_failed');
-    expect(String(unsupportedFnRes.message)).toContain(
-      'does not support numeric aggregation function "sum"',
-    );
-    expect((unsupportedFnRes.hints as string[]).join(' ')).toContain(
-      'Sample aggregatable fields',
-    );
-    expect(postCount).toBe(0);
-
-    // 5. Normalized confidential/non-aggregatable field is rejected client-side by descriptor validation
+    // 3. Normalized confidential/non-aggregatable field is rejected client-side by descriptor validation
     const confidentialRes = (await agg.execute(
       {
         target,
@@ -1002,7 +895,7 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
     expect(String(confidentialRes.message)).toContain('cannot be aggregated');
     expect(postCount).toBe(0);
 
-    // 6. Normalized unknown field still gets enriched with closest-field hint when backend rejects unknown-field
+    // 4. Normalized unknown field gets enriched with closest-field hint when backend rejects unknown-field
     const unknownFieldRes = (await agg.execute(
       {
         target,

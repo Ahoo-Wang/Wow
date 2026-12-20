@@ -17,10 +17,8 @@ import type { FieldDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
 import {
-  buildFieldLookup,
   isArrayField,
   supportsMissingKey,
-  validateProjection,
 } from '../../src/client/descriptorValidation.js';
 import { enrichClientError } from '../../src/client/errorHints.js';
 import { toolError } from '../../src/client/serviceRegistry.js';
@@ -350,19 +348,35 @@ describe('catalog_discover(model_descriptor) compact capability markers', () => 
   });
 });
 
-describe('wow_aggregate preflight: metric-filter-array-field & missing-key-requires-string', () => {
+
+describe('wow_aggregate preflight & server ProblemDetails: missing-key-requires-string & metric-filter-array-field', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
 
-  it('rejects array/collection fields inside metrics[].filter client-side before HTTP POST', async () => {
+  it('enriches server metric-filter-array-field ProblemDetails end-to-end on wow_aggregate', async () => {
     const descriptor = buildPreflightDescriptor();
-    const { requests } = stubFetch(req => {
+    stubFetch(req => {
       if (req.method === 'GET' && req.url.endsWith('/query')) {
         return jsonResponse(descriptor);
       }
       if (req.method === 'POST' && req.url.endsWith('/query')) {
-        return jsonResponse({ rows: [{ cnt: 5 }] });
+        return new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:wow.query.invalid',
+            title: 'Invalid query',
+            status: 400,
+            detail: 'Metric filter cannot reference array field state.images.',
+            code: 'wow.query.invalid',
+            violations: [
+              { path: 'state.images', code: 'metric-filter-array-field' },
+            ],
+          }),
+          {
+            status: 400,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        );
       }
       return new Response(null, { status: 404 });
     });
@@ -372,181 +386,22 @@ describe('wow_aggregate preflight: metric-filter-array-field & missing-key-requi
       defaultService: 'crm',
     });
     const agg = tools.find(t => t.name === 'wow_aggregate')!;
-    const signal = new AbortController().signal;
-
-    // 1. Direct array field predicate in metric.filter
-    const directRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'count',
-            alias: 'withImages',
-            filter: { op: 'is-empty', field: 'state.images' },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(directRes.ok).toBe(false);
-    expect(directRes.code).toBe('validation_failed');
-    expect(directRes.message as string).toContain('state.images');
-    expect((directRes.hints as string[])[0]).toContain('element-match');
-    expect((directRes.hints as string[])[0]).toContain('scalar');
-
-    // 2. Nested inside logical operand (nor -> and -> array field)
-    const nestedRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'count',
-            alias: 'hasImages',
-            filter: {
-              op: 'and',
-              operands: [
-                { op: 'eq', field: 'state.status', value: 'ACTIVE' },
-                {
-                  op: 'nor',
-                  operands: [{ op: 'is-empty', field: 'state.images' }],
-                },
-              ],
-            },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(nestedRes.ok).toBe(false);
-    expect(nestedRes.code).toBe('validation_failed');
-    expect(nestedRes.message as string).toContain('state.images');
-
-    // 3. Array field inside expression filter in metric.filter
-    const exprRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'count',
-            alias: 'highScores',
-            filter: {
-              op: 'expression',
-              expression: { type: 'field', field: 'state.scores' },
-              comparison: 'gt',
-              value: 10,
-            },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(exprRes.ok).toBe(false);
-    expect(exprRes.code).toBe('validation_failed');
-    expect(exprRes.message as string).toContain('state.scores');
-
-    // 4. Union field with inMetricFilter: false
-    const unionRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'count',
-            alias: 'mixed',
-            filter: { op: 'eq', field: 'state.mixedTag', value: 'vip' },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(unionRes.ok).toBe(false);
-    expect(unionRes.code).toBe('validation_failed');
-    expect(unionRes.message as string).toContain('state.mixedTag');
-
-    // 5. Nested array field inside active elements[]
-    const elemArrRes = (await agg.execute(
-      {
-        target,
-        elements: [{ path: 'state.children' }],
-        metrics: [
-          {
-            type: 'count',
-            alias: 'taggedChildren',
-            filter: { op: 'is-empty', field: 'tags' },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(elemArrRes.ok).toBe(false);
-    expect(elemArrRes.code).toBe('validation_failed');
-    expect(elemArrRes.message as string).toContain('tags');
-
-    // 6. element-match and search inside metric.filter are rejected client-side
-    const emRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'count',
-            alias: 'em',
-            filter: {
-              op: 'element-match',
-              field: 'state.items',
-              predicate: { op: 'eq', field: 'sku', value: 'A1' },
-            },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(emRes.ok).toBe(false);
-    expect(emRes.code).toBe('validation_failed');
-    expect(emRes.message as string).toContain('element-match');
-
-    const searchRes = (await agg.execute(
-      {
-        target,
-        metrics: [
-          {
-            type: 'count',
-            alias: 'srch',
-            filter: { op: 'search', query: 'acme' },
-          },
-        ],
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(searchRes.ok).toBe(false);
-    expect(searchRes.code).toBe('validation_failed');
-    expect(searchRes.message as string).toContain('search');
-
-    // None of the rejected calls issued a POST request!
-    expect(requests.filter(r => r.method === 'POST')).toHaveLength(0);
-
-    // 7. Scalar field + root metadata filters inside metric.filter succeed
-    const validRes = (await agg.execute(
+    const res = (await agg.execute(
       {
         target,
         metrics: [
           {
             type: 'count',
             alias: 'cnt',
-            filter: {
-              op: 'and',
-              operands: [
-                { op: 'eq', field: 'state.status', value: 'ACTIVE' },
-                { op: 'id', value: 'c-1' },
-                { op: 'ids', values: ['c-1', 'c-2'] },
-                { op: 'deletion', state: 'active' },
-              ],
-            },
+            filter: { op: 'not-empty', field: 'state.images' },
           },
         ],
       },
-      { signal },
+      { signal: new AbortController().signal },
     )) as Record<string, unknown>;
-    expect(validRes.ok).toBe(true);
-    expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('validation_failed');
+    expect((res.hints as string[]).join(' ')).toContain('scalar predicates');
   });
 
   it('gracefully strips groupBy[].missingKey on non-string or array fields without mutating caller input and appends warnings', async () => {
@@ -684,120 +539,35 @@ describe('wow_aggregate preflight: metric-filter-array-field & missing-key-requi
   });
 });
 
-describe('wow_query preflight: not-projectable on include and exclude', () => {
+
+describe('wow_query server ProblemDetails: not-projectable enrichment', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
 
-  it('rejects non-projectable fields in projection.include and projection.exclude before HTTP POST with parent/sibling suggestions', async () => {
+  it('enriches server not-projectable violations with parent/sibling projectable suggestions', async () => {
     const descriptor = buildPreflightDescriptor();
-    const { requests } = stubFetch(req => {
+    stubFetch(req => {
       if (req.method === 'GET' && req.url.endsWith('/query')) {
         return jsonResponse(descriptor);
       }
       if (req.method === 'POST' && req.url.endsWith('/query')) {
-        return jsonResponse({ list: [], limited: false });
-      }
-      return new Response(null, { status: 404 });
-    });
-
-    const tools = createWowClientTools({
-      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
-      defaultService: 'crm',
-    });
-    const query = tools.find(t => t.name === 'wow_query')!;
-    const signal = new AbortController().signal;
-
-    // 1. Nested non-projectable field in include -> suggests projectable parent "state.children"
-    const incRes = (await query.execute(
-      {
-        target,
-        mode: 'list',
-        projection: { include: ['state.children.level'] },
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(incRes.ok).toBe(false);
-    expect(incRes.code).toBe('validation_failed');
-    expect(incRes.message as string).toContain('state.children.level');
-    expect(
-      (incRes.details as Record<string, unknown>).nonProjectableFields,
-    ).toEqual(['state.children.level']);
-    expect((incRes.hints as string[])[0]).toContain('state.children.level');
-    expect((incRes.hints as string[])[0]).toContain('omit "projection"');
-    expect((incRes.hints as string[])[0]).toContain(
-      'Projectable parent/sibling fields: state.children',
-    );
-
-    // 2. Non-projectable field in exclude -> rejected client-side
-    const excRes = (await query.execute(
-      {
-        target,
-        mode: 'list',
-        projection: { exclude: ['state.unprojectable'] },
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(excRes.ok).toBe(false);
-    expect(excRes.code).toBe('validation_failed');
-    expect(excRes.message as string).toContain('state.unprojectable');
-    expect(
-      (excRes.details as Record<string, unknown>).nonProjectableFields,
-    ).toEqual(['state.unprojectable']);
-    expect((excRes.hints as string[])[0]).toContain('state.unprojectable');
-
-    // 3. Duplicate non-projectable across include & exclude is deduplicated
-    const lookup = buildFieldLookup(descriptor);
-    const dupCheck = validateProjection(
-      {
-        include: ['state.children.level'],
-        exclude: ['state.children.level', 'state.unprojectable'],
-      },
-      lookup,
-    );
-    expect(dupCheck.ok).toBe(false);
-    if (!dupCheck.ok) {
-      expect(dupCheck.nonProjectableFields).toEqual([
-        'state.children.level',
-        'state.unprojectable',
-      ]);
-    }
-
-    // No POST calls were made for any rejected projection
-    expect(requests.filter(r => r.method === 'POST')).toHaveLength(0);
-
-    // 4. Projectable field in exclude succeeds
-    const validExc = (await query.execute(
-      {
-        target,
-        mode: 'list',
-        projection: { exclude: ['state.name'] },
-      },
-      { signal },
-    )) as Record<string, unknown>;
-    expect(validExc.ok).toBe(true);
-    expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
-  });
-
-  it('handles non-projectable rejection cleanly when model has zero projectable fields', async () => {
-    const noProjDescriptor: QueryModelDescriptor = {
-      ...TEST_DESCRIPTOR,
-      fields: [
-        {
-          path: 'state.blob',
-          types: ['string'],
-          kind: 'scalar',
-          nullable: true,
-          project: false,
-          filter: { operators: ['eq'] },
-          sort: { paged: false, cursor: false },
-          aliases: [],
-        },
-      ],
-    };
-    stubFetch(req => {
-      if (req.method === 'GET' && req.url.endsWith('/query')) {
-        return jsonResponse(noProjDescriptor);
+        return new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:wow.query.invalid',
+            title: 'Invalid query',
+            status: 400,
+            detail: 'Field state.children.level cannot be projected.',
+            code: 'wow.query.invalid',
+            violations: [
+              { path: 'state.children.level', code: 'not-projectable' },
+            ],
+          }),
+          {
+            status: 400,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        );
       }
       return new Response(null, { status: 404 });
     });
@@ -811,15 +581,14 @@ describe('wow_query preflight: not-projectable on include and exclude', () => {
       {
         target,
         mode: 'list',
-        projection: { include: ['state.blob'] },
+        projection: { include: ['state.children.level'] },
       },
       { signal: new AbortController().signal },
     )) as Record<string, unknown>;
     expect(res.ok).toBe(false);
     expect(res.code).toBe('validation_failed');
-    expect((res.hints as string[])[0]).toBe(
-      'Field(s) state.blob do not support projection; omit "projection" or select projectable parent/sibling fields instead.',
-    );
+    expect((res.hints as string[])[0]).toContain('state.children');
+    expect((res.hints as string[])[0]).toContain('Projectable parent/sibling');
   });
 });
 

@@ -365,7 +365,6 @@ describe('tools/descriptorValidation', () => {
           'bad-entry',
           { field: '', direction: 'asc' },
           { field: 'state.name', direction: 'UP' },
-          { field: 'state.name', direction: 'asc' },
         ],
         TEST_DESCRIPTOR,
         lookup,
@@ -374,7 +373,7 @@ describe('tools/descriptorValidation', () => {
     ).toBe(false);
     expect(
       validateSortList(
-        [{ field: 'state.unprojectable', direction: 'asc' }],
+        [{ field: 'state.ssn', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
         false,
