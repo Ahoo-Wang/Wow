@@ -151,12 +151,13 @@ class EventsQuerySchemas(
             val unstable = unstableBodyPaths(logicalSchema)
             return QueryStorageFacts(
                 bindings = facts.bindings.mapValues { (path, bindings) ->
-                    val names = if (path.isBodyPath()) path.bodyNames() else null
-                    if (names == null || names !in unstable) {
+                    if (!path.isBodyPath() || path.bodyNames() !in unstable) {
                         bindings
                     } else {
+                        // The body itself, not a key of one that is a map.
+                        val itself = path.segments.size == BODY_DEPTH
                         QueryValueBindings(
-                            bindings.bindings.filterKeys { names.isEmpty() && it == QueryCapability.PRESENCE },
+                            bindings.bindings.filterKeys { itself && it == QueryCapability.PRESENCE },
                             bindings.projectionPath,
                             bindings.responsePath,
                         )
