@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.query.QueryResponse
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
 import io.mockk.mockk
@@ -41,7 +42,9 @@ import org.springframework.boot.health.contributor.Status
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.web.reactive.function.client.WebClient
+import java.io.ByteArrayInputStream
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 
 @OptIn(InternalWowApi::class) // The host's settings, as the configuration reads them.
 class AnalyticsCatalogConfigurationTest {
@@ -90,6 +93,32 @@ class AnalyticsCatalogConfigurationTest {
         )
         listed.connection.assert().isEqualTo("dw")
         listed.databases.assert().containsExactly("a", "b")
+    }
+
+    @Test
+    fun `the accounts trusted for a context should be the writers the grants are held to`() {
+        val client = mockk<Client>()
+        val nobody = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("idle" to mutableListOf()))
+        val watcher = configuration.catalogInserterWatcher(provider(client), WarehouseCatalog.NONE, nobody)
+        // Nobody is trusted: it asks the server nothing, which this client would refuse.
+        runBlocking { watcher.look() }.assert().isEmpty()
+        val trusting = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("sink" to mutableListOf("shop")))
+        val asked = mutableListOf<Any?>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any()) } answers {
+            asked += secondArg<Map<String, Any>>()["databases"]
+            CompletableFuture.completedFuture(
+                mockk<QueryResponse>(relaxed = true) { every { inputStream } answers { ByteArrayInputStream(ByteArray(0)) } },
+            )
+        }
+        val catalog = ClickHouseWarehouseCatalog(client, "dw", listOf("a", "b"))
+        runBlocking {
+            configuration.catalogInserterWatcher(
+                provider(client),
+                catalog,
+                trusting
+            ).look()
+        }.assert().isEmpty()
+        asked.assert().contains(listOf("a", "b"))
     }
 
     @Test
