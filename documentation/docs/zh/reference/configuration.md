@@ -93,7 +93,7 @@ The settings of ClickHouse: the connection the Sink and the dataset backend shar
 | `wow.clickhouse.query.enabled` | `Boolean` | `true` | Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client. |
 | `wow.clickhouse.query.max-offset-window` | `Integer` | `10000` | The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. |
 | `wow.clickhouse.query.metadata-ttl` | `Duration` | `PT1M` | How long a dataset table's columns and engine are reused before system.columns is read again. |
-| `wow.clickhouse.query.settings` | `Map<String,String>` |  | Server settings every dataset query runs under, such as max_memory_usage; the execution time comes from each query's budget (wow.query.budgets.http.timeout), not from here. |
+| `wow.clickhouse.query.settings` | `Map<String,String>` |  | Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout). |
 | `wow.clickhouse.sink.batch-size` | `Integer` | `1000` | The most records one insert carries. |
 | `wow.clickhouse.sink.deduplication-window` | `Integer` | `1000` | How many recent inserts each table remembers to drop a retried one: the non_replicated_deduplication_window of the tables auto creates. |
 | `wow.clickhouse.sink.enabled` | `Boolean` | `false` | Whether the Manifest's published streams are written to ClickHouse; off unless set, so a ClickHouse client or endpoint alone writes nothing. |
