@@ -13,9 +13,7 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import type { RecordDetailSectionContext } from "@ahoo-wang/wow-view-engine/react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Badge, Button, Input } from "@ahoo-wang/wow-console-kit/ui";
 import type { DatasetArtifact, DatasetState } from "@/generated/index.ts";
 import { type Locale, useI18n } from "@/i18n.tsx";
 import { isEditor } from "@/services/caller.ts";

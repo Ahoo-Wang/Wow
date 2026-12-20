@@ -12,7 +12,7 @@
  */
 
 import type { DashboardDefinition } from "@ahoo-wang/wow-view-engine";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The definition the boards over the datasets are views of. */
 export const BOARDS = "analytics-catalog-boards";

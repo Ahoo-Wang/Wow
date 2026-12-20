@@ -607,6 +607,7 @@ test('the view store client, what its suites import, the service and its modules
 
 test('the ops console, the ops service and what the console builds with run the ops-console jobs', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/ops/console/src/main.tsx',
     'platform/ops/console/package.json',
     'platform/ops/ops-server/src/main/resources/application.yaml',
@@ -641,6 +642,7 @@ test('the ops console, the ops service and what the console builds with run the 
 
 test('the catalog console, the catalog service and what the console builds with run the catalog-console jobs', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/analytics/catalog/console/src/main.tsx',
     'platform/analytics/catalog/console/package.json',
     'platform/analytics/catalog/server/src/main/resources/application.yaml',
@@ -670,6 +672,7 @@ test('the catalog console, the catalog service and what the console builds with 
 
 test('the insights console, the insights server and what the console builds with run the insights-console job', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/analytics/insights/console/src/main.tsx',
     'platform/analytics/insights/console/package.json',
     'platform/analytics/insights/server/src/main/resources/application.yaml',

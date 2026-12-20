@@ -22,7 +22,7 @@ import { DATASET_ACTION_WORDS } from "./datasetActions.ts";
 import { DATASET_WORDS } from "./datasets.ts";
 import { SOURCE_ACTION_WORDS } from "./sourceActions.ts";
 import { SOURCE_WORDS } from "./sources.ts";
-import { scoped, type Locale, type Words } from "./words.ts";
+import { scoped, type Locale, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** Each file's words, under the scope its keys are written in. */
 const WORDS: Readonly<Record<string, Words>> = {
