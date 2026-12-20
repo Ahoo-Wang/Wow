@@ -43,7 +43,7 @@ import java.util.concurrent.ConcurrentHashMap
  * committed at, while a record shows it upgraded to the current revision. A body path is stable when
  * every event that declares it is at revision 1: no upgrader ever ran, so the stored body is the body read. A body path
  * an event past revision 1 declares keeps no capability: [adapter] takes it from every path such an event declares by its
- * names, and [QueryModelSchema.field] from one it reaches another way, through a map, as
+ * names, and [QueryModelSchema.field] from one it reaches another way, through a map or below a free object, as
  * [EventBodyDeclarations.upgraded] says. Filters, presence included (an upgrade adds and
  * drops fields), sorts and aggregations on it are rejected (`UNSUPPORTED_CAPABILITY`). The body itself, which every
  * stored event has at any revision, keeps `PRESENCE` alone, undescribed bodies included.
@@ -263,8 +263,8 @@ internal class EventBodyDeclarations private constructor(
      * path its body's schema reaches, or reaches a value of unknown shape or a free object on the way to (a value it
      * declares open, whose reads answer what it holds as stored, #10159): a free object (`{"type": "object"}`, an
      * `ObjectNode`) declares every path below it. A system event's body and one the Manifest does not describe, a free
-     * object at the body's root, declare none, nor does an event whose own schema is a free object, nor the variant of
-     * any name of an aggregate the Manifest does not hold.
+     * object at the body's root, declare none, nor does an event whose own schema is a free object or a union with a free
+     * alternative at its root, nor the variant of any name of an aggregate the Manifest does not hold.
      */
     fun declaring(path: QueryPathTemplate): Map<Int, Set<String>> {
         if (declaring.size >= MAX_CACHED_PATHS) declaring.clear()

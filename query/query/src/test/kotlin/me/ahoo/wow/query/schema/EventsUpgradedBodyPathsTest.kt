@@ -184,6 +184,7 @@ class EventsUpgradedBodyPathsTest {
             Row(named, props("m" to free), "body.m.foo", "body.own"),
             Row(named, props("m" to array(free)), "body.m.foo", "body.own"),
             Row(deep, props("m" to props("foo" to free)), "body.m.foo.b", "body.own"),
+            Row(deep, props("m" to keyed(free)), "body.m.foo.b", "body.own"),
             Row(named, props("m" to array(keyed(text))), "body.m.foo", "body.own"),
             Row(several, props("m" to array(keyed(text))), "body.m.foo", "body.own"),
             Row(named, props("m" to mapOf("oneOf" to listOf(keyed(text), text))), "body.m.foo", "body.own"),
