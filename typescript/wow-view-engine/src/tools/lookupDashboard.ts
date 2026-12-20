@@ -18,13 +18,10 @@ import type { FormRegistrationEntry } from './types.js';
 import {
   resolveDashboardFilterLookupModes,
   safeResolveOptionSource,
+  withheldFilterReason,
 } from './lookupModes.js';
 import { searchOptionSourcePage } from './lookupOptions.js';
-import {
-  isFormPathDeclaredSensitive,
-  isSensitiveFieldDefinition,
-  isSensitiveFormField,
-} from './redact.js';
+import { isFormPathDeclaredSensitive, isSensitiveFormField } from './redact.js';
 import {
   formatBoundedList,
   rankClosestNames,
@@ -208,10 +205,11 @@ export async function lookupFromDashboardFilter(
   if (!fieldDef) {
     return buildMissingDashboardFilterError(runtime, engine, filterName);
   }
-  if (isSensitiveFieldDefinition(fieldDef)) {
+  const withheld = withheldFilterReason(fieldDef, runtime);
+  if (withheld !== null) {
     return toolError(
       'forbidden',
-      `Dashboard filter "${filterName}" is sensitive and cannot be queried for lookup values.`,
+      `Dashboard filter "${filterName}" ${withheld} and cannot be queried for lookup values.`,
       {
         hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
       },

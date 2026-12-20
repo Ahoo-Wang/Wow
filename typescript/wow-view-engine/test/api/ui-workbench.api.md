@@ -999,6 +999,11 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     setRefreshInterval(interval: number | null): void;
     showTab(tabId: string | null): void;
     spanFilters(panelId: string): DashboardField[];
+    wiredFields(name: string): readonly {
+        panelId: string;
+        definition: DataViewDefinition;
+        field: FieldDefinition;
+    }[];
     wiredOptions(name: string): FieldOption[] | null;
 }
 

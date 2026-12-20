@@ -27,6 +27,7 @@ import type {
   DashboardViewConfig,
   DataViewConfig,
   DataViewDefinition,
+  FieldDefinition,
   FieldOption,
   FilterTree,
   FilterValue,
@@ -215,6 +216,17 @@ export interface DashboardRuntime
    * (`wiredOptions`); `null` when none declares one.
    */
   wiredOptions(name: string): FieldOption[] | null;
+  /**
+   * The fields a filter is wired to on the applied board, each with the
+   * definition it is of: every field `wiredOptions` and `valueCandidates`
+   * read their values from. One of a panel whose view is not known yet is
+   * left out, as they leave it out.
+   */
+  wiredFields(name: string): readonly {
+    panelId: string;
+    definition: DataViewDefinition;
+    field: FieldDefinition;
+  }[];
   /**
    * A press on one group of a panel whose click sets a filter (D22 I,
    * cross-filtering): the filter takes the group's value — every other

@@ -109,15 +109,35 @@ export function resolveFieldLookupModes(
 }
 
 /**
+ * Why a dashboard filter's values are withheld from a lookup, or `null`. A
+ * filter lists the values of the panels' fields it is wired to, so one wired
+ * to a sensitive or access-masked field is withheld as that field is.
+ */
+export function withheldFilterReason(
+  field: FieldDefinition,
+  runtime: DashboardRuntime,
+): string | null {
+  if (isSensitiveFieldDefinition(field)) return 'is sensitive';
+  const wired = runtime.wiredFields(field.name);
+  if (wired.some(entry => isSensitiveFieldDefinition(entry.field)))
+    return 'is wired to a sensitive field';
+  return wired.some(entry =>
+    isMaskedFieldInDefinition(entry.definition, entry.field.name),
+  )
+    ? 'is wired to a field masked by access policy'
+    : null;
+}
+
+/**
  * Resolves the exact `field_lookup_values` modes actually supported by a dashboard filter.
- * Returns an empty array for plain/non-lookup, unwired remote, or sensitive filters.
+ * Returns an empty array for plain/non-lookup, unwired remote, or withheld filters.
  */
 export function resolveDashboardFilterLookupModes(
   field: FieldDefinition,
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): readonly FieldLookupMode[] {
-  if (isSensitiveFieldDefinition(field)) {
+  if (withheldFilterReason(field, runtime) !== null) {
     return [];
   }
   const modes: FieldLookupMode[] = [];

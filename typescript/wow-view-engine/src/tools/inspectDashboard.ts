@@ -30,7 +30,10 @@ import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
-import { resolveDashboardFilterLookupModes } from './lookupModes.js';
+import {
+  resolveDashboardFilterLookupModes,
+  withheldFilterReason,
+} from './lookupModes.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
@@ -348,9 +351,12 @@ export function buildDashboardInspect({
     const type = filterTypeOf(field.kind) ?? 'text';
     const value = snap.filters.values[field.name] ?? null;
     const fromPanel = snap.filters.from?.[field.name] ?? null;
-    const wired = runtime.wiredOptions(field.name);
-    const options = field.options ?? wired ?? undefined;
     const runtimeField = runtimeFieldsByName.get(field.name) ?? field;
+    // A withheld filter lists no values, its wired fields' options included.
+    const options =
+      withheldFilterReason(runtimeField, runtime) === null
+        ? (field.options ?? runtime.wiredOptions(field.name) ?? undefined)
+        : undefined;
     const lookupModes = resolveDashboardFilterLookupModes(
       runtimeField,
       runtime,

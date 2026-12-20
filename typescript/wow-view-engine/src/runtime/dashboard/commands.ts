@@ -39,7 +39,11 @@ import {
   type NewPanelPlacement,
 } from '../../dashboard/index.js';
 import type { EditStep } from './history.js';
-import type { DashboardRuntimeState, HeldFilters } from './contract.js';
+import type {
+  DashboardRuntime,
+  DashboardRuntimeState,
+  HeldFilters,
+} from './contract.js';
 import type {
   BoardEdits,
   DashboardEditing,
@@ -416,6 +420,9 @@ export abstract class BoardCommands
   }
   wiredOptions(name: string): FieldOption[] | null {
     return this.values.optionsOf(name);
+  }
+  wiredFields(name: string): ReturnType<DashboardRuntime['wiredFields']> {
+    return this.values.fieldsWiredTo(name);
   }
 
   // A press on a panel's group (D22 I): see `PanelPresses`.
