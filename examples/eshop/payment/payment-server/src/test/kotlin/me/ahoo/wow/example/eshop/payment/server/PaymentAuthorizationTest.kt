@@ -27,6 +27,7 @@ import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 import me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified
@@ -58,6 +59,8 @@ class PaymentAuthorizationTest {
         "request" to CommandType.of("eshop-payment.payment.RequestPayment", RequestPayment::class.java),
         "refund" to CommandType.of("eshop-payment.payment.RefundPayment", RefundPayment::class.java),
         "chargeback" to CommandType.of("eshop-payment.payment.ChargebackNotified", ChargebackNotified::class.java),
+        "record-chargeback" to
+            CommandType.of("eshop-payment.payment.RecordChargeback", RecordChargeback::class.java),
         "delete" to CommandType.of(Lifecycle.DELETE_AGGREGATE, DeleteAggregate::class.java),
         "set-schedule" to CommandType.of(Schedules.SET_SCHEDULE, SetSchedule::class.java),
         "enable-job" to CommandType.of(ScheduleJobs.ENABLE_JOB, EnableJob::class.java),
@@ -82,9 +85,10 @@ class PaymentAuthorizationTest {
         allowed().assert().isEqualTo(
             mapOf(
                 "request" to setOf("employee", "service", "anonymous"),
-                "refund" to setOf("employee", "gateway", "service", "anonymous"),
+                "refund" to setOf("employee", "service", "anonymous"),
                 "chargeback" to setOf("gateway", "service", "anonymous"),
-                "delete" to setOf("buyer", "employee", "service", "anonymous"),
+                "record-chargeback" to setOf("gateway", "service", "anonymous"),
+                "delete" to setOf("employee", "service", "anonymous"),
                 "set-schedule" to setOf("buyer", "employee", "service", "anonymous"),
                 "enable-job" to setOf("employee", "service"),
                 "rebuild" to setOf("employee", "service"),

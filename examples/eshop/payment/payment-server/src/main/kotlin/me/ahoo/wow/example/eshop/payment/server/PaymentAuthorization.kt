@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.example.eshop.payment.server
 
+import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 import me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified
@@ -27,7 +29,7 @@ import org.springframework.context.annotation.Configuration
  * Who requests or refunds a payment, or delivers the payment gateway's chargeback callback. A payment belongs to the
  * buyer of its order, so the buyer reads it, while [paymentAuthorizer] keeps the buyer from requesting or refunding one:
  * an employee (a tenant-level caller) or a service does. The callback is the payment gateway's: it signs in as a
- * principal of its own, with the role [PAYMENT_GATEWAY], which lets it do nothing else. In development alone, the
+ * principal of its own, with the role [PAYMENT_GATEWAY], which lets it send nothing else. In development alone, the
  * anonymous caller of a service tried out does all of it. The payment sagas' own commands reach the payment on its
  * command topic, outside admission.
  */
@@ -42,13 +44,14 @@ class PaymentAuthorization {
         CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
-     * A buyer requests and refunds no payment, only the payment gateway reports a chargeback, and the payment gateway
-     * does nothing but report one: the callback, then the refund it becomes, which is authorized again as itself.
+     * A buyer requests, refunds and deletes no payment, only the payment gateway reports a chargeback, and the payment
+     * gateway sends nothing else: the callback, then the command it becomes, which is authorized again as itself.
      */
     @Bean
     fun paymentAuthorizer(development: DevelopmentMode): CommandAuthorizer = CommandAuthorizer { caller, action ->
         val callback = action.commandIs<ChargebackNotified>()
-        val refund = action.commandIs<RefundPayment>()
+        val chargeback = callback || action.commandIs<RecordChargeback>()
+        val shops = action.commandIs<RequestPayment>() || action.commandIs<RefundPayment>()
         val buyer = caller.scope.ownerId != null
         when {
             caller.service -> Authorization.Allowed
@@ -61,19 +64,19 @@ class PaymentAuthorization {
                 }
 
             caller.hasRole(PAYMENT_GATEWAY) ->
-                if (callback || refund) {
+                if (chargeback) {
                     Authorization.Allowed
                 } else {
                     Authorization.Denied.of("The payment gateway reports chargebacks, and may not ${action.type.name}.")
                 }
 
-            callback ->
+            chargeback ->
                 Authorization.Denied.of(
                     "Only the payment gateway sends ${action.type.name}; " +
                         "${caller.subject} may not change ${action.ref.id}."
                 )
 
-            buyer && (refund || action.commandIs<RequestPayment>()) ->
+            buyer && (shops || action.commandIs<DeleteAggregate>()) ->
                 Authorization.Denied.of(
                     "Only an employee or service sends ${action.type.name}; " +
                         "${caller.subject} may not change ${action.ref.id}."

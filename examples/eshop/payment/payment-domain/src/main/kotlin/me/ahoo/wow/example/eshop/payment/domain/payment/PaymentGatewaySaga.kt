@@ -65,7 +65,8 @@ class PaymentGatewaySaga(
 
     /**
      * Returns a refunded payment's money through the gateway, once per refund: the call's `invocationKey` again. What a
-     * dispute refunded, the buyer's bank took back already ([PaymentRefunded.disputeId]): there is nothing to return.
+     * dispute took back is another event, which returns nothing. A refund parked here is retried by an operator, who
+     * skips it when a dispute took the money back meanwhile.
      */
     @OnEvent
     suspend fun onPaymentRefunded(
@@ -73,7 +74,6 @@ class PaymentGatewaySaga(
         context: SagaContext,
     ) {
         val refunded = event.event
-        if (refunded.disputeId != null) return
         val payment = event.state
         val transactionId = checkNotNull(payment.transactionId) { "Only a payment the gateway charged is refunded." }
         gateway.refund(event.ref.id, transactionId, payment.amount, refunded.reason, context.invocationKey)

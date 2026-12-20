@@ -58,10 +58,20 @@ data class FailPayment(
 /**
  * Refunds a confirmed payment, for [reason]. The order-payment saga sends it when the ordering context refuses the
  * payment: the order was cancelled meanwhile, when its grace period passed, say. The gateway saga then returns the
- * money through the gateway, unless [disputeId] names the gateway's dispute that took it back already.
+ * money through the gateway.
  */
 @Summary("Refund a payment")
 data class RefundPayment(
     val reason: String,
-    val disputeId: String? = null,
+)
+
+/**
+ * Records that the buyer's bank took the payment's money back by the gateway's dispute [disputeId], for [reason]. Only
+ * the gateway's chargeback callback becomes it: it is internal, so no client says of a payment that its money is back.
+ */
+@InternalCommand
+@Summary("Record a chargeback")
+data class RecordChargeback(
+    val disputeId: String,
+    val reason: String,
 )

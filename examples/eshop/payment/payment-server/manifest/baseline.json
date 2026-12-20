@@ -13,7 +13,7 @@
       "description" : "The payment of an order through the payment gateway",
       "state" : {
         "schema" : "#/$defs/eshop-payment.payment",
-        "fingerprint" : "023c24b7e46d7376"
+        "fingerprint" : "a4749d740ffd21b1"
       },
       "snapshot" : {
         "enabled" : true
@@ -31,8 +31,8 @@
           "path" : "/eshop-payment/payment/chargeback-notified"
         } ],
         "mounted" : true,
-        "transformsTo" : [ "eshop-payment.payment.RefundPayment" ],
-        "description" : "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it."
+        "transformsTo" : [ "eshop-payment.payment.RecordChargeback" ],
+        "description" : "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RecordChargeback` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute it was."
       }, {
         "name" : "ConfirmPayment",
         "aliases" : [ ],
@@ -57,6 +57,18 @@
         } ],
         "internal" : true,
         "description" : "Fail a payment"
+      }, {
+        "name" : "RecordChargeback",
+        "aliases" : [ ],
+        "schema" : "#/$defs/eshop-payment.payment.RecordChargeback",
+        "creation" : "none",
+        "produces" : [ "PaymentChargedBack" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/eshop-payment/payment/{id}/record-chargeback"
+        } ],
+        "internal" : true,
+        "description" : "Record a chargeback"
       }, {
         "name" : "RefundPayment",
         "aliases" : [ ],
@@ -134,6 +146,12 @@
         "system" : true
       } ],
       "events" : [ {
+        "name" : "PaymentChargedBack",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/eshop-payment.payment.PaymentChargedBack",
+        "description" : "A payment was charged back"
+      }, {
         "name" : "PaymentFailed",
         "aliases" : [ ],
         "revision" : 1,
@@ -543,6 +561,9 @@
           "type" : "number",
           "format" : "decimal"
         },
+        "disputeId" : {
+          "type" : [ "string", "null" ]
+        },
         "orderId" : {
           "type" : "string"
         },
@@ -576,7 +597,7 @@
       },
       "required" : [ "disputeId", "merchantReference", "reason" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified",
-      "description" : "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it."
+      "description" : "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RecordChargeback` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute it was."
     },
     "eshop-payment.payment.ConfirmPayment" : {
       "type" : "object",
@@ -600,6 +621,20 @@
       "title" : "Fail a payment",
       "x-wow-class" : "me.ahoo.wow.example.eshop.payment.api.payment.FailPayment"
     },
+    "eshop-payment.payment.PaymentChargedBack" : {
+      "type" : "object",
+      "properties" : {
+        "disputeId" : {
+          "type" : "string"
+        },
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "disputeId", "reason" ],
+      "title" : "A payment was charged back",
+      "x-wow-class" : "me.ahoo.wow.example.eshop.payment.api.payment.PaymentChargedBack"
+    },
     "eshop-payment.payment.PaymentFailed" : {
       "type" : "object",
       "properties" : {
@@ -614,9 +649,6 @@
     "eshop-payment.payment.PaymentRefunded" : {
       "type" : "object",
       "properties" : {
-        "disputeId" : {
-          "type" : [ "string", "null" ]
-        },
         "reason" : {
           "type" : "string"
         }
@@ -651,12 +683,23 @@
       "title" : "The gateway approved a payment",
       "x-wow-class" : "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded"
     },
-    "eshop-payment.payment.RefundPayment" : {
+    "eshop-payment.payment.RecordChargeback" : {
       "type" : "object",
       "properties" : {
         "disputeId" : {
-          "type" : [ "string", "null" ]
+          "type" : "string"
         },
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "disputeId", "reason" ],
+      "title" : "Record a chargeback",
+      "x-wow-class" : "me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback"
+    },
+    "eshop-payment.payment.RefundPayment" : {
+      "type" : "object",
+      "properties" : {
         "reason" : {
           "type" : "string"
         }
@@ -725,6 +768,16 @@
       },
       "required" : [ "ids" ],
       "x-wow-class" : "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
+    }
+  },
+  "eventTombstones" : {
+    "eshop-payment.payment.PaymentRefunded" : {
+      "revision" : 1,
+      "fields" : {
+        "disputeId" : {
+          "type" : [ "string", "null" ]
+        }
+      }
     }
   }
 }

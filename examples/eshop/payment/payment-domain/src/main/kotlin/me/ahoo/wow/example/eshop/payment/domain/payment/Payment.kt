@@ -20,11 +20,13 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.FailPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentChargedBack
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 
@@ -71,9 +73,20 @@ class Payment(private val state: PaymentState) {
     }
 
     fun onCommand(command: RefundPayment): PaymentRefunded? = when (state.status) {
-        PaymentStatus.SUCCEEDED -> PaymentRefunded(command.reason, command.disputeId)
+        PaymentStatus.SUCCEEDED -> PaymentRefunded(command.reason)
         PaymentStatus.REFUNDED -> null
         else -> wrongStatus("be refunded")
+    }
+
+    /**
+     * A dispute is recorded on a payment the shop refunded too: the buyer has the money twice, which an operator sees
+     * in the payment's history. The same dispute reported again changes nothing.
+     */
+    fun onCommand(command: RecordChargeback): PaymentChargedBack? = when (state.status) {
+        PaymentStatus.SUCCEEDED, PaymentStatus.REFUNDED ->
+            PaymentChargedBack(command.disputeId, command.reason).takeUnless { state.disputeId == command.disputeId }
+
+        else -> wrongStatus("be charged back")
     }
 
     @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
