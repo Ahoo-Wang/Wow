@@ -221,11 +221,12 @@ function findMatchingDataDefinition(
     if (byResolver) return byResolver;
   }
 
+  // Never by the bare aggregate name: two contexts may each have an `order`,
+  // and one's options would name the other's keys. A host whose definitions
+  // are registered otherwise says which one it is (`resolveDefinitionId`).
   const candidates = [
     `${target.context}.${target.name}`,
     `${target.kind}:${target.context}.${target.name}`,
-    target.name,
-    `${target.kind}:${target.name}`,
   ];
   for (const candidate of candidates) {
     const byId = getDataDefinition(engine, candidate);
