@@ -236,21 +236,24 @@ export function reportingStore(
         'setPreferences',
         { definitionId, requestId: context.requestId },
       ),
-    ...(store.changeAudience
-      ? {
-          changeAudience: (id, audience, revision, context) =>
-            watched(
-              () => store.changeAudience!(id, audience, revision, context),
-              'changeAudience',
-              { instanceId: id, requestId: context.requestId },
-            ),
-        }
-      : {}),
+    // Read as it is asked: an app's store is chosen after the engine is made
+    // (`viewAppStore.ts`), and says then whether it can move a view.
+    get changeAudience(): ViewStore['changeAudience'] {
+      if (!store.changeAudience) return undefined;
+      return (id, audience, revision, context) =>
+        watched(
+          () => store.changeAudience!(id, audience, revision, context),
+          'changeAudience',
+          { instanceId: id, requestId: context.requestId },
+        );
+    },
     ...(store.permissions
       ? { permissions: definitionId => store.permissions!(definitionId) }
       : {}),
     // What the store is, passed on as it is: no call to watch.
-    ...(store.local ? { local: true } : {}),
+    get local() {
+      return store.local;
+    },
   };
 }
 

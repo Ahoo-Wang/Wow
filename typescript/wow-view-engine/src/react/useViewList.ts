@@ -240,9 +240,13 @@ export function useViewList(
     };
   }, [engine, definitionId, key]);
 
+  // Asked again once the store has answered: which store an app keeps its
+  // views in may be decided by its first read (`createWowViewApp`).
+  const answered = list.definitionId === definitionId && list.error === null;
   const permissions = useMemo(
     () => engine.permissions(definitionId),
-    [engine, definitionId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `answered`: above
+    [engine, definitionId, answered],
   );
   const reload = useCallback(
     (options?: ViewListRefreshOptions) =>
