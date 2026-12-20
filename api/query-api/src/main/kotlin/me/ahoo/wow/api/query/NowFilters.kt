@@ -14,8 +14,10 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import java.time.Duration
 
+@Poko
 class RecentDaysFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val days: Int,
@@ -38,15 +40,6 @@ class RecentDaysFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): RecentDaysFilter = RecentDaysFilter(field, days, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RecentDaysFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "RecentDaysFilter(field=$field, days=$days, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, days, timeZone)
-
     companion object {
         /** A [RecentDaysFilter] of the given values. */
         @JvmStatic
@@ -59,6 +52,7 @@ class RecentDaysFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class EarlierDaysFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val days: Int,
@@ -80,15 +74,6 @@ class EarlierDaysFilter @InternalWowApi constructor(
         days: Int = this.days,
         timeZone: String? = this.timeZone,
     ): EarlierDaysFilter = EarlierDaysFilter(field, days, timeZone)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EarlierDaysFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "EarlierDaysFilter(field=$field, days=$days, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, days, timeZone)
 
     companion object {
         /** A [EarlierDaysFilter] of the given values. */
@@ -114,6 +99,7 @@ private fun String.requireOffset(operator: FilterOperator): Duration = runCatchi
  *
  * The offset is an ISO-8601 duration added to `now`: `PT0S` (the default) is now itself, `-PT30M` is 30 minutes ago.
  */
+@Poko
 class BeforeNowFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val offset: String = ZERO_OFFSET,
@@ -137,15 +123,6 @@ class BeforeNowFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): BeforeNowFilter = BeforeNowFilter(field, offset, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is BeforeNowFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "BeforeNowFilter(field=$field, offset=$offset, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, offset, timeZone)
-
     companion object {
         /** A [BeforeNowFilter] of the given values. */
         @JvmStatic
@@ -159,6 +136,7 @@ class BeforeNowFilter @InternalWowApi constructor(
 }
 
 /** The field is after `now + offset`; see [BeforeNowFilter]. */
+@Poko
 class AfterNowFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val offset: String = ZERO_OFFSET,
@@ -181,15 +159,6 @@ class AfterNowFilter @InternalWowApi constructor(
         offset: String = this.offset,
         timeZone: String? = this.timeZone,
     ): AfterNowFilter = AfterNowFilter(field, offset, timeZone)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AfterNowFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "AfterNowFilter(field=$field, offset=$offset, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, offset, timeZone)
 
     companion object {
         /** A [AfterNowFilter] of the given values. */

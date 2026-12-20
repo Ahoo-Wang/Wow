@@ -20,6 +20,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.codegen.StateFields
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test

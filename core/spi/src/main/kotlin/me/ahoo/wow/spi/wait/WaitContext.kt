@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.wait
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
@@ -28,20 +29,12 @@ import me.ahoo.wow.api.wire.WaitWire
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Origin @InternalWowApi constructor(val service: String, val node: String) {
     init {
         require(node.isNotBlank()) { "An origin names its node." }
         require(service.isNotBlank()) { "An origin names its service." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Origin && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "Origin(service=$service, node=$node)"
-
-    private fun valueFields(): List<Any?> = listOf(service, node)
 
     /**
      * The wait [waitId] of this origin as a log line names it: the wait, the node and the service. Each is text a
@@ -71,6 +64,7 @@ class Origin @InternalWowApi constructor(val service: String, val node: String) 
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class WaitContext @InternalWowApi constructor(
     val waitId: String,
     val origin: Origin,
@@ -104,16 +98,6 @@ class WaitContext @InternalWowApi constructor(
         remaining: List<Hop> = this.remaining,
         deadline: Long = this.deadline,
     ): WaitContext = WaitContext(waitId, origin, remaining, deadline)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is WaitContext && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "WaitContext(waitId=$waitId, origin=$origin, remaining=$remaining, deadline=$deadline)"
-
-    private fun valueFields(): List<Any?> = listOf(waitId, origin, remaining, deadline)
 
     companion object {
         /** A WaitContext of the given fields; parameters added later come last, with a default. */

@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import dev.drewhamilton.poko.gradle.PokoGradlePlugin
+import dev.drewhamilton.poko.gradle.PokoPluginExtension
 import io.gitlab.arturbosch.detekt.DetektPlugin
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
@@ -45,6 +47,7 @@ plugins {
     alias(libs.plugins.publish)
     alias(libs.plugins.detekt)
     alias(libs.plugins.kotlin)
+    alias(libs.plugins.poko) apply false
     alias(libs.plugins.dokka)
     jacoco
 }
@@ -718,6 +721,38 @@ configure(libraryProjects) {
 
 configure(integrationTestProjects) {
     registerJvmTestLayer(WowTestLayer.INTEGRATION, includeInCheck = false)
+}
+
+// Plain old Kotlin objects whose equals/hashCode/toString are generated at compile time without data-class copy or
+// componentN (decisions D216, D227, D228, D643). Uses Wow's own SOURCE-retention @Poko annotation in :annotations so
+// Poko adds no poko-annotations dependency to any published POM or module metadata.
+val pokoProjects = includedProjects(
+    ":api",
+    ":manifest",
+    ":query-api",
+    ":spi",
+    ":kernel",
+    ":runtime",
+    ":query",
+    ":query-tck",
+    ":postgres",
+    ":mongo",
+    ":kafka",
+    ":clickhouse",
+    ":openapi",
+    ":http",
+    ":client",
+    ":cosec",
+    ":spring-boot",
+    ":models",
+    ":test-dsl",
+    ":test-query",
+)
+configure(pokoProjects) {
+    apply<PokoGradlePlugin>()
+    configure<PokoPluginExtension> {
+        pokoAnnotation.set("me/ahoo/wow/api/annotation/Poko")
+    }
 }
 
 // The modules whose tests hold Wow's codecs run them twice in `check`: on Boot's Jackson (`test`), and on the one a

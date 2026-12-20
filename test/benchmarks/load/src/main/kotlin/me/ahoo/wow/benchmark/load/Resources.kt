@@ -492,7 +492,11 @@ class Resources(
             "edges" to formatEdges(start, endSummary, startedAt),
             "anomalies" to edgeAnomalies(start?.finished, startedAt, expectedContainers - containerFigures.keys),
             "processes" to allProcessNames.associateWith { name ->
-                cleanProcess(name, cpuAfter, allocatedAfter, gcAfter, jmxCpuAfter, serverSpan)
+                cleanProcess(name, cpuAfter, allocatedAfter, gcAfter, jmxCpuAfter, serverSpan) +
+                    // What the process's deltas cover, from the measured clock's start, as a store's do: they begin at
+                    // the start edge, before it.
+                    ("fromSecond" to (cpuBeforeAt - startedAt) / MILLIS_PER_SECOND.toDouble()) +
+                    ("toSecond" to (cpuAfterAt - startedAt) / MILLIS_PER_SECOND.toDouble())
             },
             "loadGenerator" to mapOf(
                 "cpuSeconds" to loadCpu,

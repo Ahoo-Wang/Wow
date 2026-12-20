@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.wait
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.WaitHeader
 import kotlin.time.Duration
@@ -40,6 +41,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class WaitOptions @InternalWowApi constructor(
     val maxTimeout: Duration = DEFAULT_MAX_TIMEOUT,
     val maxHops: Int = DEFAULT_MAX_HOPS,
@@ -72,18 +74,6 @@ class WaitOptions @InternalWowApi constructor(
         unknownContexts: UnknownContexts = this.unknownContexts,
         maxRegistered: Int = this.maxRegistered,
     ): WaitOptions = WaitOptions(maxTimeout, maxHops, defaultTimeout, unknownContexts, maxRegistered)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is WaitOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "WaitOptions(maxTimeout=$maxTimeout, maxHops=$maxHops, " +
-            "defaultTimeout=$defaultTimeout, unknownContexts=$unknownContexts, maxRegistered=$maxRegistered)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(maxTimeout, maxHops, defaultTimeout, unknownContexts, maxRegistered)
 
     companion object {
         val DEFAULT_MAX_TIMEOUT: Duration = 60.seconds

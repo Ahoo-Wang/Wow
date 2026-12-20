@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query.annotation
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import kotlin.reflect.KClass
 
 /**
@@ -144,15 +145,11 @@ fun interface MaskStrategy {
  *
  * Its [toString] names the level only, so a logged value never shows the raw one.
  */
+@Poko
 class SensitiveValue @InternalWowApi constructor(
     val value: String,
     val level: SensitivityLevel,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SensitiveValue && value == other.value && level == other.level
-
-    override fun hashCode(): Int = 31 * value.hashCode() + level.hashCode()
-
     override fun toString(): String = "SensitiveValue(level=$level)"
 
     companion object {

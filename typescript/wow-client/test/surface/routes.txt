@@ -1,8 +1,10 @@
-# @ahoo-wang/wow-client/routes — 5 names, from src/routes.ts.
+# @ahoo-wang/wow-client/routes — 7 names, from src/routes.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  ServiceRouteCall
 type  ServiceRouteNumbers
 type  ServiceRouteOptions
+type  ServiceRoutePreview
 value ServiceRoutes
 type  ServiceRoutesOptions
+value previewRouteRequest

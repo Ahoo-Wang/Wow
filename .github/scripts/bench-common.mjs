@@ -66,6 +66,8 @@ set -uo pipefail
 bench=$1; shift
 mkdir -p "$RUN_DIR"
 log="$RUN_DIR/bench-output.log"; : > "$log"
+# An earlier run's in this directory: its node is gone, and the pid may be another process's by now.
+rm -f "$RUN_DIR/node-restarted.pid"
 handover() {
   for _ in $(seq 1 900); do grep -q ': measure$' "$log" && break; sleep 1; done
   grep -q ': measure$' "$log" || return 0
@@ -143,6 +145,21 @@ export function bench(benchPath, args, props, handover) {
     );
   }
   return result.status ?? -1;
+}
+
+/**
+ * The operations a delta covers that was read from `fromSecond` to `toSecond` of the measured clock ([span]: a store's,
+ * or a server process's), of a run ([result]) that did [operations] in its measured phase. The clean mode reads the start
+ * edge before that phase, so its delta holds the warm-up's last operations too: an open loop sends them at the measured
+ * phase's rate, and none after its end. A span not recorded (a result from before it was) is the measured phase.
+ */
+export function operationsOver(result, span, operations) {
+  const measured = result?.load?.measureSeconds;
+  const { fromSecond: from, toSecond: to } = span ?? {};
+  if (!(measured > 0) || !Number.isFinite(from) || !Number.isFinite(to))
+    return operations;
+  const seconds = Math.min(to, measured) - from;
+  return seconds > 0 ? (operations * seconds) / measured : operations;
 }
 
 export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));

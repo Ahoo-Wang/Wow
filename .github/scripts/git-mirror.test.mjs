@@ -246,7 +246,10 @@ sleep 30
     );
     const exited = new Promise(resolve => child.on('exit', resolve));
     // Wait on the event the signal must come after: ssh started, the key written.
-    for (let tries = 0; !existsSync(log) && tries < 200; tries++) {
+    // The shell makes the log before it writes to it: an empty one is not written yet.
+    const written = () =>
+      existsSync(log) && readFileSync(log, 'utf8').endsWith('\n');
+    for (let tries = 0; !written() && tries < 200; tries++) {
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     const keyFile = readFileSync(log, 'utf8').trim();

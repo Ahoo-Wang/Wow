@@ -2129,6 +2129,17 @@ jobs:
           verbose: true
           disable_search: true
           files: ./coverage/coverage-typescript-wow-view-engine/coverage-final.json
+      - name: Upload typescript-wow-ai-tools
+        if: hashFiles('coverage/coverage-typescript-wow-ai-tools/coverage-final.json') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: typescript-wow-ai-tools
+          name: typescript-wow-ai-tools
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-typescript-wow-ai-tools/coverage-final.json
       - name: Send Codecov's notifications
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:

@@ -28,6 +28,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.context.SmartLifecycle
 import tools.jackson.databind.JsonNode
@@ -42,6 +45,7 @@ import java.time.Duration
  * database. Without `SELECT` on those two tables it checks nothing, and says so once. It reads the server the catalog is
  * connected to, not a cluster's others; with no trusted writer no row is adopted, and there is nothing to check.
  */
+@OptIn(InternalWowApi::class)
 class CatalogInserterWatcher(
     private val client: Client,
     private val databases: List<String>,
@@ -87,11 +91,7 @@ class CatalogInserterWatcher(
     /** By database that has a `wow_catalog`, the accounts that may insert into it and are no trusted writers. */
     private suspend fun others(): Map<String, Map<String, InsertGrants.Access>> {
         val grants = InsertGrants(
-            rows(
-                "SELECT user_name, role_name, database, `table`, column, is_partial_revoke FROM system.grants " +
-                    // A grant of everything is one row, and one whose grant option alone was revoked still gives.
-                    "WHERE access_type IN ('INSERT', 'ALL') AND NOT (is_partial_revoke AND grant_option)",
-            ).map {
+            rows(ClickHouseCatalogProtocol.INSERT_GRANTS_SQL).map {
                 InsertGrants.Grant(
                     user = it.name("user_name"),
                     role = it.name("role_name"),
@@ -101,7 +101,7 @@ class CatalogInserterWatcher(
                     revoked = it["is_partial_revoke"].asInt() != 0,
                 )
             },
-            rows("SELECT user_name, role_name, granted_role_name FROM system.role_grants").map {
+            rows(ClickHouseCatalogProtocol.ROLE_GRANTS_SQL).map {
                 InsertGrants.RoleGrant(
                     it.name("user_name"),
                     it.name("role_name"),
@@ -110,8 +110,7 @@ class CatalogInserterWatcher(
             },
         )
         return rows(
-            "SELECT database FROM system.tables WHERE name = '$TABLE' AND database IN {databases:Array(String)} " +
-                "ORDER BY database",
+            ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL,
             mapOf("databases" to databases),
         ).mapNotNull { it.name("database") }.associateWith { grants.accounts(it, TABLE) - trusted }
     }
@@ -139,7 +138,7 @@ class CatalogInserterWatcher(
         withContext(Dispatchers.IO) {
             val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
             // A profile that cut the list short would leave an account out.
-            ClickHouseWarehouseCatalog.READ.forEach { (name, value) -> settings.serverSetting(name, value) }
+            ClickHouseCatalogProtocol.READ_SETTINGS.forEach { (name, value) -> settings.serverSetting(name, value) }
             client.query(sql, parameters, settings).awaitResponse().use { response ->
                 response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
                     .map { WowJson.mapper.readTree(it) }.toList()
@@ -174,7 +173,7 @@ class CatalogInserterWatcher(
         val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(5)
         private const val ACCESS_DENIED = 497
         private const val MAX_CAUSES = 10
-        private const val TABLE = ClickHouseWarehouseCatalog.CATALOG
+        private const val TABLE = ClickHouseCatalog.TABLE
         private val logger = KotlinLogging.logger {}
     }
 }

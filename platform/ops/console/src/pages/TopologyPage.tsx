@@ -32,8 +32,12 @@ import {
 } from "lucide-react";
 import { CallerGate } from "@/app/CallerGate.tsx";
 import { useServices } from "@/app/services.tsx";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+} from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey, isOperator, type OpsCaller } from "@/services/caller.ts";
 import { TopologyInspector } from "@/topology/TopologyInspector.tsx";

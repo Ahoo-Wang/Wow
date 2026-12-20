@@ -28,6 +28,8 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.moneySchema
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.SchemaWords
 import org.junit.jupiter.api.Test
 
 /**

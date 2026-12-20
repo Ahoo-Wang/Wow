@@ -41,6 +41,25 @@ class ClosedLoopTest {
     }
 
     @Test
+    fun `the saturation point is the best step within the error bound, never one past it`() {
+        fun step(concurrency: Int, ok: Long, failed: Long) = ClosedLoop.Step(
+            concurrency = concurrency,
+            ok = ok,
+            errors = mapOf("http-429" to failed),
+            seconds = 10,
+            latency = Histogram(),
+        )
+        // 20,000/s with 0.2% failed, then 21,000/s with 3% answered by fast refusals.
+        val within = step(1_024, ok = 200_000, failed = 400)
+        val past = step(2_048, ok = 210_000, failed = 6_500)
+        ClosedLoop.saturationPoint(listOf(step(512, ok = 150_000, failed = 0), within, past)).assert().isSameAs(within)
+        // 1% is within it; no step within it, no point.
+        val atBound = step(2_048, ok = 207_900, failed = 2_100)
+        ClosedLoop.saturationPoint(listOf(within, atBound)).assert().isSameAs(atBound)
+        ClosedLoop.saturationPoint(listOf(past)).assert().isNull()
+    }
+
+    @Test
     fun `without a fail-after no step ends early`() {
         ClosedLoop.stopsEarly(seconds = 29, ok = 100, failed = 10_000, best = 1_000.0, failAfterSeconds = null)
             .assert().isFalse()

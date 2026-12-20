@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.snapshot
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
@@ -143,6 +144,7 @@ interface SnapshotRebuildStore {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class SnapshotTable @InternalWowApi constructor(
     val revision: Int,
     val rebuilding: Boolean = false,
@@ -178,17 +180,6 @@ class SnapshotTable @InternalWowApi constructor(
         removed: Boolean = this.removed,
         generation: Int = this.generation,
     ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed, generation)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotTable && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SnapshotTable(revision=$revision, rebuilding=$rebuilding, backfilled=$backfilled, fill=$fill, removed=$removed, " +
-            "generation=$generation)"
-
-    private fun valueFields(): List<Any?> = listOf(revision, rebuilding, backfilled, fill, removed, generation)
 
     companion object {
         /**

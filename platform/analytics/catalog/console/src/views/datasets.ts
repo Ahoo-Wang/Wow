@@ -20,7 +20,7 @@ import type {
   SystemView,
 } from "@ahoo-wang/wow-view-engine";
 import { REFRESH_SECONDS } from "./sources.ts";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The definition's id: what saved views and routes name it by. */
 export const DATASETS = "analytics-catalog-datasets";

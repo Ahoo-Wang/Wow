@@ -211,7 +211,7 @@ class DatasetPolicyValidationTest {
             metrics = listOf(AggregationMetric.Count("_k_count")),
             having = HavingExpression.gt("_k_count", 0L),
         )
-        val reusedPlan = DatasetPolicyEnforcement.enforceKAnonymity(existingQuery, 3)
+        val reusedPlan = enforceKAnonymity(existingQuery, 3)
         reusedPlan.countAlias.assert().isEqualTo("_k_count")
         reusedPlan.stripAlias.assert().isNull()
         reusedPlan.query.metrics.size.assert().isEqualTo(1)
@@ -222,10 +222,10 @@ class DatasetPolicyValidationTest {
             metrics = listOf(AggregationMetric.Count("_k_count", EqualFilter(QueryField("region"), "east"))),
             having = HavingExpression.gt("_k_count", 0L),
         )
-        val addedPlan = DatasetPolicyEnforcement.enforceKAnonymity(filteredCountQuery, 3)
+        val addedPlan = enforceKAnonymity(filteredCountQuery, 3)
         addedPlan.countAlias.assert().isEqualTo("_k_count_1")
         addedPlan.stripAlias.assert().isEqualTo("_k_count_1")
-        DatasetPolicyEnforcement.enforceKAnonymity(existingQuery, 1).countAlias.assert().isNull()
+        enforceKAnonymity(existingQuery, 1).countAlias.assert().isNull()
 
         val ungroupedQuery = AggregationQuery(
             metrics = listOf(
@@ -236,7 +236,7 @@ class DatasetPolicyValidationTest {
                 ),
             ),
         )
-        val ungroupedPlan = DatasetPolicyEnforcement.enforceKAnonymity(ungroupedQuery, 3)
+        val ungroupedPlan = enforceKAnonymity(ungroupedQuery, 3)
         ungroupedPlan.countAlias.assert().isEqualTo("_k_count")
         ungroupedPlan.stripAlias.assert().isEqualTo("_k_count")
         ungroupedPlan.query.having.assert().isNull()
@@ -249,7 +249,7 @@ class DatasetPolicyValidationTest {
             )
         }
         assertThrows<QueryRequestException> {
-            DatasetPolicyEnforcement.enforceKAnonymity(AggregationQuery(metrics = maxMetrics), 3)
+            enforceKAnonymity(AggregationQuery(metrics = maxMetrics), 3)
         }.code.assert().isEqualTo(QueryErrorCodes.INVALID_REQUEST)
     }
 

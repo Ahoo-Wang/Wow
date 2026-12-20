@@ -14,7 +14,9 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
+@Poko
 class CursorPage<out T> @InternalWowApi constructor(
     val list: List<T>,
     val nextCursor: String?,
@@ -26,15 +28,8 @@ class CursorPage<out T> @InternalWowApi constructor(
         nextCursor: String? = this.nextCursor,
     ): CursorPage<T> = CursorPage(list, nextCursor)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CursorPage<*> && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The rows counted and the cursor noted by presence alone: both carry domain values (#7658, #8124).
     override fun toString(): String = "CursorPage(size=${list.size}, hasNext=${nextCursor != null})"
-
-    private fun valueFields(): List<Any?> = listOf(list, nextCursor)
 
     companion object {
         /** A [CursorPage] of the given values. */

@@ -15,10 +15,10 @@ import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { DatasetResources } from "@ahoo-wang/wow-view-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type CatalogCaller } from "./caller.ts";
-import { noRefresh } from "./cosec.ts";
+import { noRefresh } from "@ahoo-wang/wow-console-kit";
 import { SOURCES } from "@/views/sources.ts";
 import { createCatalogServices } from "./catalog.ts";
-import { accessToken } from "./testing.ts";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
 /** The catalog, answering every request with `status` (and `body`). */

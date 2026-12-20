@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.id
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.id.Ids
 import me.ahoo.wow.spi.log.Partitioner
@@ -121,6 +122,7 @@ fun interface AggregateIdGeneratorSource {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class IdGenerators @InternalWowApi constructor(
     val global: GlobalIdGenerator = GlobalIdGenerator.UUID_V7,
     val aggregates: AggregateIdGenerator = AggregateIdGenerator.UUID_V7,
@@ -128,15 +130,6 @@ class IdGenerators @InternalWowApi constructor(
     override fun next(): String = global.next()
 
     override fun next(type: AggregateType): String = aggregates.next(type)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IdGenerators && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "IdGenerators(global=$global, aggregates=$aggregates)"
-
-    private fun valueFields(): List<Any?> = listOf(global, aggregates)
 
     companion object {
         /** UUIDv7 for both. */

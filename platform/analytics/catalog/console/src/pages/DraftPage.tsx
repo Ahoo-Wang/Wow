@@ -22,8 +22,8 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+  Input,
+} from "@ahoo-wang/wow-console-kit/ui";
 import {
   DEFINITION_TEMPLATE,
   definitionText,

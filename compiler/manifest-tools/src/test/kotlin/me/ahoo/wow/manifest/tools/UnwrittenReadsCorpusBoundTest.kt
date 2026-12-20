@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
+import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.provider.Arguments
 

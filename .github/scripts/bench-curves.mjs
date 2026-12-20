@@ -310,25 +310,38 @@ export function curveSection(suites) {
 /**
  * A paired suite's closed-loop samples (`saturations`), the second arm's against the first's: each arm's throughputs in
  * order, the ratio of their medians, and from the lowest second over the highest first to the highest over the lowest.
- * The A/A spread is the larger of the two arms' (spread); a range within it is level (ratioVerdict).
+ * The A/A spread is the larger of the two arms' (spread); a range within it is level (ratioVerdict). A search that
+ * ended at the ceiling (`capped`) is a lower bound, so the range is bounded by the arm that has one, as peakRatio's is.
+ * A search of either arm whose load generator was the bottleneck measured the generator: invalid, with no ratio, as a
+ * curve's step is.
  */
 export function saturationSamples(suite) {
   if (!suite.saturations || suite.arms.length !== 2) return undefined;
   const [a, b] = suite.arms.map(arm => arm.id);
-  const values = id =>
-    (suite.saturations[id] ?? [])
-      .filter(sample => sample.status === 'ok')
-      .map(sample => sample.throughput);
-  const [first, second] = [values(a), values(b)];
+  const [ofFirst, ofSecond] = [a, b].map(id =>
+    (suite.saturations[id] ?? []).filter(sample => sample.status === 'ok'),
+  );
+  const [first, second] = [ofFirst, ofSecond].map(samples =>
+    samples.map(sample => sample.throughput),
+  );
   if (first.length === 0 || second.length === 0) return undefined;
   const noise =
     first.length >= 2 && second.length >= 2
       ? Math.max(spread(first), spread(second))
       : undefined;
+  if (
+    [...ofFirst, ...ofSecond].some(sample =>
+      generatorBound(sample.generatorCores, sample.generatorCpus),
+    )
+  )
+    return { ids: [a, b], first, second, noise, verdict: GENERATOR_BOUND };
+  // The ratio is the second arm's over the first's.
+  const lower = ofSecond.some(sample => sample.capped);
+  const upper = ofFirst.some(sample => sample.capped);
   const range = {
     lo: Math.min(...second) / Math.max(...first),
     hi: Math.max(...second) / Math.min(...first),
-    bound: '',
+    bound: lower && upper ? '~' : lower ? '≥' : upper ? '≤' : '',
   };
   return {
     ids: [a, b],
@@ -368,11 +381,12 @@ export function samplesTable(suites) {
     ...suites.flatMap(suite => {
       const samples = saturationSamples(suite);
       if (!samples) return [];
+      const { range } = samples;
       const [a, b] = samples.ids;
       const list = values => values.map(value => `${num(value)}/s`).join(', ');
       return [
         `| ${labelOf(suite)} | ${b}/${a} | ${list(samples.first)} | ${list(samples.second)} | ${ratioText(samples.median)} | ` +
-          `${ratioText(samples.range.lo)}–${ratioText(samples.range.hi)} | ${Number.isFinite(samples.noise) ? `${num(samples.noise * 100)}%` : '-'} | ${samples.verdict} |`,
+          `${range ? `${range.bound ? `${range.bound} ` : ''}${ratioText(range.lo)}–${ratioText(range.hi)}` : '-'} | ${Number.isFinite(samples.noise) ? `${num(samples.noise * 100)}%` : '-'} | ${samples.verdict} |`,
       ];
     }),
   ];

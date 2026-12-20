@@ -16,6 +16,7 @@ package me.ahoo.wow.api.decide
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.result.WaitPlan
@@ -63,6 +64,7 @@ import me.ahoo.wow.api.schedule.ScheduleContext
  * Fields may be added: admission builds a command, and the test DSL builds one for a test; the
  * constructor is internal to Wow.
  */
+@Poko
 class Command<C : Any> @InternalWowApi constructor(
     val id: String,
     val requestId: String,
@@ -154,18 +156,9 @@ class Command<C : Any> @InternalWowApi constructor(
         decidedAt,
     )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Command<*> && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // A command is logged, so its text leaves out what a log must not hold: the caller, its claims with it, and the
     // body, named by its class alone, since it holds the command's write-only values and the domain's data.
     override fun toString(): String =
         "Command(id=$id, requestId=$requestId, ref=$ref, body=${body.javaClass.name}, expectedVersion=$expectedVersion, " +
             "scope=$scope, headers=$headers, causation=$causation, operator=$operator, wait=$wait, assigned=$assigned)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, wait, caller, assigned, decidedAt
-    )
 }

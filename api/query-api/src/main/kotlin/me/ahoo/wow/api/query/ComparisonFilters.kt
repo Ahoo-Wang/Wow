@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 class EqualFilter @InternalWowApi constructor(override val field: QueryField<*>, value: Any?) : FieldPredicate {
     /** Its value, a list of an array equality, copied: a collection its caller changes later changes neither this filter nor its hash. */
@@ -85,7 +86,11 @@ class NotEqualFilter @InternalWowApi constructor(override val field: QueryField<
     }
 }
 
-class GreaterThanFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
+@Poko
+class GreaterThanFilter @InternalWowApi constructor(
+    override val field: QueryField<*>,
+    val value: Any?
+) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.GT
 
     override fun withField(field: QueryField<*>): GreaterThanFilter = GreaterThanFilter(field, value)
@@ -101,14 +106,7 @@ class GreaterThanFilter @InternalWowApi constructor(override val field: QueryFie
         value: Any? = this.value,
     ): GreaterThanFilter = GreaterThanFilter(field, value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is GreaterThanFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "GreaterThanFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value)
 
     companion object {
         /** A [GreaterThanFilter] of the given values. */
@@ -117,7 +115,11 @@ class GreaterThanFilter @InternalWowApi constructor(override val field: QueryFie
     }
 }
 
-class GreaterThanOrEqualFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
+@Poko
+class GreaterThanOrEqualFilter @InternalWowApi constructor(
+    override val field: QueryField<*>,
+    val value: Any?
+) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.GTE
 
     override fun withField(field: QueryField<*>): GreaterThanOrEqualFilter = GreaterThanOrEqualFilter(field, value)
@@ -133,14 +135,7 @@ class GreaterThanOrEqualFilter @InternalWowApi constructor(override val field: Q
         value: Any? = this.value,
     ): GreaterThanOrEqualFilter = GreaterThanOrEqualFilter(field, value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is GreaterThanOrEqualFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "GreaterThanOrEqualFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value)
 
     companion object {
         /** A [GreaterThanOrEqualFilter] of the given values. */
@@ -149,6 +144,7 @@ class GreaterThanOrEqualFilter @InternalWowApi constructor(override val field: Q
     }
 }
 
+@Poko
 class LessThanFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.LT
 
@@ -165,14 +161,7 @@ class LessThanFilter @InternalWowApi constructor(override val field: QueryField<
         value: Any? = this.value,
     ): LessThanFilter = LessThanFilter(field, value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LessThanFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "LessThanFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value)
 
     companion object {
         /** A [LessThanFilter] of the given values. */
@@ -181,7 +170,11 @@ class LessThanFilter @InternalWowApi constructor(override val field: QueryField<
     }
 }
 
-class LessThanOrEqualFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
+@Poko
+class LessThanOrEqualFilter @InternalWowApi constructor(
+    override val field: QueryField<*>,
+    val value: Any?
+) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.LTE
 
     override fun withField(field: QueryField<*>): LessThanOrEqualFilter = LessThanOrEqualFilter(field, value)
@@ -197,14 +190,7 @@ class LessThanOrEqualFilter @InternalWowApi constructor(override val field: Quer
         value: Any? = this.value,
     ): LessThanOrEqualFilter = LessThanOrEqualFilter(field, value)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LessThanOrEqualFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "LessThanOrEqualFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field, value)
 
     companion object {
         /** A [LessThanOrEqualFilter] of the given values. */
@@ -213,6 +199,7 @@ class LessThanOrEqualFilter @InternalWowApi constructor(override val field: Quer
     }
 }
 
+@Poko
 class BetweenFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val lowerBound: Any?,
@@ -235,14 +222,7 @@ class BetweenFilter @InternalWowApi constructor(
         upperBound: Any? = this.upperBound,
     ): BetweenFilter = BetweenFilter(field, lowerBound, upperBound)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is BetweenFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String = "BetweenFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field, lowerBound, upperBound)
 
     companion object {
         /** A [BetweenFilter] of the given values. */

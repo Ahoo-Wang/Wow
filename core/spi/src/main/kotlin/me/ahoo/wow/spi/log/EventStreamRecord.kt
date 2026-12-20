@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.log
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -32,21 +33,15 @@ import me.ahoo.wow.spi.wait.WaitContext
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class EventRecord @InternalWowApi constructor(val name: String, val revision: Int, val body: String) {
     init {
         require(name.isNotBlank()) { "An event record needs a name." }
         require(revision >= 1) { "An event revision starts at 1." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EventRecord && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The event's name and revision alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String = "EventRecord(name=$name, revision=$revision)"
-
-    private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
     companion object {
         /** An EventRecord of the given fields; parameters added later come last, with a default. */
@@ -88,6 +83,7 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class EventStreamRecord @InternalWowApi constructor(
     val ref: AggregateRef,
     val version: Int,
@@ -145,32 +141,11 @@ class EventStreamRecord @InternalWowApi constructor(
             accessVersion,
         )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EventStreamRecord && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The access attributes by name: their values are the domain's.
     override fun toString(): String =
         "EventStreamRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, scope=$scope, causation=$causation, " +
             "headers=$headers, operator=$operator, access=${access?.keys}, accessVersion=$accessVersion)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        ref,
-        version,
-        commandId,
-        requestId,
-        commandType,
-        commitTime,
-        events,
-        scope,
-        causation,
-        headers,
-        operator,
-        access,
-        accessVersion,
-    )
 
     /**
      * When this stream was actually written (epoch milliseconds): [commitTime], unless its creation command declared
@@ -342,22 +317,13 @@ class LogEntry @InternalWowApi constructor(
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class Transport @InternalWowApi constructor(
     val wait: WaitContext? = null,
     val reservations: List<ReservationKey> = emptyList(),
     val trace: Map<String, String> = emptyMap(),
     val releases: List<ReservationKey> = emptyList(),
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Transport && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "Transport(wait=$wait, reservations=$reservations, trace=$trace, releases=$releases)"
-
-    private fun valueFields(): List<Any?> = listOf(wait, reservations, trace, releases)
-
     companion object {
         /** A Transport of the given fields; parameters added later come last, with a default. */
         @JvmStatic

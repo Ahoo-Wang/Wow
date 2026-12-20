@@ -13,6 +13,7 @@
   "dependencies": {
     "@ahoo-wang/fetcher": "catalog:",
     "@ahoo-wang/wow-client": "workspace:*",
+    "@ahoo-wang/wow-console-kit": "workspace:*",
     "@ahoo-wang/wow-view-engine": "workspace:*",
     "@ahoo-wang/wow-view-store": "workspace:*",
     "@base-ui/react": "catalog:",

@@ -14,6 +14,12 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
+import me.ahoo.wow.manifest.tools.schema.QueryAliasPlaces
+import me.ahoo.wow.manifest.tools.schema.QueryIndexes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.SensitiveLeaves
+import me.ahoo.wow.manifest.tools.schema.UnmaskableSensitives
 import org.junit.jupiter.api.Test
 
 /**

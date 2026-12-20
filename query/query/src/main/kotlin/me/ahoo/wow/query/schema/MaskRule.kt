@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.annotation.KeepMaskStrategy
 import me.ahoo.wow.api.query.annotation.MaskStrategy
@@ -27,19 +28,11 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 sealed interface QueryMask {
+    @Poko
     class Keep @InternalWowApi constructor(val prefix: Int = 0, val suffix: Int = 0) : QueryMask {
         init {
             require(prefix >= 0 && suffix >= 0) { "Mask keepPrefix and keepSuffix must not be negative." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Keep && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Keep(prefix=$prefix, suffix=$suffix)"
-
-        private fun valueFields(): List<Any?> = listOf(prefix, suffix)
 
         companion object {
             /** A [Keep] of the given values. */
@@ -50,19 +43,11 @@ sealed interface QueryMask {
     }
 
     /** A custom strategy, by the binary name of its class; a [MaskStrategyResolver] supplies its instance. */
+    @Poko
     class Strategy @InternalWowApi constructor(val name: String) : QueryMask {
         init {
             require(name.isNotBlank()) { "Mask strategy name must not be blank." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Strategy && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Strategy(name=$name)"
-
-        private fun valueFields(): List<Any?> = listOf(name)
 
         companion object {
             /** A [Strategy] of the given values. */

@@ -19,6 +19,10 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Member
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.UNREADABLE
+import me.ahoo.wow.manifest.tools.compat.TombstoneAlternatives
+import me.ahoo.wow.manifest.tools.compat.asNullableAgainst
+import me.ahoo.wow.manifest.tools.compat.asUnionAgainst
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test

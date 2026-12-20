@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.compareServiceRoute
 import org.junit.jupiter.api.Test
 
 /** A service route's changes ([compareServiceRoute]): its request an input, its response an output. */

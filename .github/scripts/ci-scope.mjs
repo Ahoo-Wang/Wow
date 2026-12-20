@@ -124,18 +124,18 @@ const DEPLOY_KEYS_PATH = /^deploy\/.+\.yaml$/;
 // packages and files the console builds with, and the workflow itself.
 const OPS_CONSOLE = 'opsConsole';
 const OPS_CONSOLE_PATH =
-  /^(?:platform\/(?:ops|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:ops|console-kit|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's catalog-console jobs: the analytics catalog console's lint, types,
 // tests and build, and its end-to-end suite against the catalog server it is
 // served by, as the ops-console jobs do the ops console's. Decided
 // apart from RULES, by CATALOG_CONSOLE_PATH: the console, the catalog service,
-// the shared console relay, the workspace packages and files the console builds with, and the workflow.
+// the shared console kit and relay, the workspace packages and files the console builds with, and the workflow.
 const CATALOG_CONSOLE = 'catalogConsole';
 const CATALOG_CONSOLE_PATH =
-  /^(?:platform\/(?:analytics\/catalog|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:analytics\/catalog|console-kit|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 const INSIGHTS_CONSOLE = 'insightsConsole';
 const INSIGHTS_CONSOLE_PATH =
-  /^(?:platform\/(?:analytics\/insights|console-relay)\/|typescript\/wow-(?:client|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:analytics\/insights|console-kit|console-relay)\/|typescript\/wow-(?:client|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's axon-server job: the unit tests and the distribution of the
 // industry comparison's Axon Framework server (test/benchmarks/axon-server, a
 // Gradle build of its own, outside the repository's and so outside JVM_PATH).
@@ -209,7 +209,7 @@ const RULES = [
   // A library's own tests, goldens and build scripts can't change what another
   // package sees: they rerun that package, not everything built on it.
   [
-    /^typescript\/wow-(?:client|react|generator|view-store)\/(?:test|expected|scripts)\//,
+    /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/(?:test|expected|scripts)\//,
     [TYPESCRIPT, SDK],
   ],
   [/^typescript\/wow-view-engine\/test\//, [TYPESCRIPT, VIEW_ENGINE]],
@@ -231,10 +231,11 @@ const RULES = [
   ],
   [
     /^typescript\/wow-view-engine\//,
-    [TYPESCRIPT, VIEW_ENGINE, STORYBOOK, DOCS],
+    [TYPESCRIPT, SDK, VIEW_ENGINE, STORYBOOK, DOCS],
   ],
   // The site lists the package, and the stories render it.
   [/^typescript\/wow-view-store\//, [TYPESCRIPT, SDK, DOCS, STORYBOOK]],
+  [/^typescript\/wow-ai-tools\//, [TYPESCRIPT, SDK, DOCS]],
   // The example host themes: view-engine's own tests measure them beside
   // the built-in presets (`test/fixtures/themeTokens.ts`).
   [
@@ -408,19 +409,25 @@ const UNIT_PACKAGES = [
   'wow-react',
   'wow-generator',
   'wow-view-store',
+  'wow-ai-tools',
 ];
 const UNIT_RULES = [
   [
-    /^typescript\/(wow-(?:client|react|generator|view-store))\/(?:test|expected|scripts)\//,
+    /^typescript\/(wow-(?:client|react|generator|view-store|ai-tools))\/(?:test|expected|scripts)\//,
     match => [match[1]],
   ],
   [/^typescript\/wow-client\//, () => UNIT_PACKAGES],
+  // wow-ai-tools/view peers on wow-view-engine, so non-test changes rerun wow-ai-tools.
+  [/^typescript\/wow-view-engine\/(?!test\/)/, () => ['wow-ai-tools']],
   // wow-view-store's generated client is held to what the generator writes.
   [
     /^typescript\/wow-generator\/(?!test\/|expected\/|scripts\/)/,
     () => ['wow-generator', 'wow-view-store'],
   ],
-  [/^typescript\/(wow-(?:react|generator|view-store))\//, match => [match[1]]],
+  [
+    /^typescript\/(wow-(?:react|generator|view-store|ai-tools))\//,
+    match => [match[1]],
+  ],
   [
     /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt)$/,
     () => ['wow-client'],

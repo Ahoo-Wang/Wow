@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import kotlin.time.Duration
@@ -78,6 +79,7 @@ fun intakeGroup(service: String, context: String): LeaseGroup = LeaseGroup.of(se
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class ClusterOptions @InternalWowApi constructor(
     val leaseTtl: Duration = 10.seconds,
     val renewInterval: Duration = 3.seconds,
@@ -128,21 +130,4 @@ class ClusterOptions @InternalWowApi constructor(
                 "the lease TTL below $reconcileTimeout."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ClusterOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ClusterOptions(leaseTtl=$leaseTtl, renewInterval=$renewInterval, memberTtl=$memberTtl, " +
-            "heartbeatInterval=$heartbeatInterval, reconcileInterval=$reconcileInterval, " +
-            "routeRefreshInterval=$routeRefreshInterval, forwardTimeout=$forwardTimeout, " +
-            "maxInFlightPerNode=$maxInFlightPerNode, drainTimeout=$drainTimeout, " +
-            "leaseParallelism=$leaseParallelism, reconcileTimeout=$reconcileTimeout)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        leaseTtl, renewInterval, memberTtl, heartbeatInterval, reconcileInterval, routeRefreshInterval,
-        forwardTimeout, maxInFlightPerNode, drainTimeout, leaseParallelism, reconcileTimeout
-    )
 }

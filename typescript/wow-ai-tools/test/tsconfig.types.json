@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "noEmit": true,
+    "rootDir": "..",
+    "types": ["vitest/globals", "node", "react", "react-dom"]
+  },
+  "include": ["../src/**/*", "./**/*.ts", "./**/*.tsx"],
+  "exclude": ["./fixtures/exports.ts", "./publicSurface.test.ts"]
+}

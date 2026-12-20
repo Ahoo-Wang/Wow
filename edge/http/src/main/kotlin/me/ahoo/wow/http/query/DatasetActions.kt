@@ -318,6 +318,17 @@ interface DatasetActionsProvider {
     }
 }
 
+private const val STATUS_NOT_FOUND = 404
+
+/** Refuses a command on [field], which is no reference of [dataset], or none the caller may be told of. */
+internal fun notAReference(field: String, dataset: QueryDataset) = WowProblemException(
+    FrameworkCodes.ROUTE_NOT_FOUND,
+    STATUS_NOT_FOUND,
+    RetryAdvice.NONE,
+    null,
+    "$field is not a reference field of ${dataset.name}.",
+)
+
 private class ManifestDatasetActionsProvider(
     private val manifests: suspend (context: String, caller: Caller?) -> Manifest?,
     private val sendCommand: suspend (type: AggregateType, call: DatasetActionCall) -> CommandResult,
@@ -356,13 +367,7 @@ private class ManifestDatasetActionsProvider(
 
     override suspend fun send(call: DatasetActionCall): CommandResult {
         val ref: DatasetReferenceDeclaration = call.dataset.referenceFields().firstOrNull { it.field == call.field }
-            ?: throw WowProblemException(
-                FrameworkCodes.ROUTE_NOT_FOUND,
-                STATUS_NOT_FOUND,
-                RetryAdvice.NONE,
-                null,
-                "${call.field} is not a reference field of ${call.dataset.name}.",
-            )
+            ?: throw notAReference(call.field, call.dataset)
         val manifest = loadManifest(ref.context, call.caller) ?: throw unhandled(ref.type, call.command)
         val aggregate = aggregateOf(manifest, ref.type) ?: throw unhandled(ref.type, call.command)
         if (aggregate.commands.any { it.name == call.command && it.internal }) {
@@ -407,7 +412,6 @@ private class ManifestDatasetActionsProvider(
 
     private companion object {
         const val STATUS_BAD_REQUEST = 400
-        const val STATUS_NOT_FOUND = 404
         val SCALARS = setOf("string", "number", "integer", "boolean")
         val logger = KotlinLogging.logger {}
 

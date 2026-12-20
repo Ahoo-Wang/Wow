@@ -8,12 +8,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -276,4 +278,57 @@ test("under bench.sh's set -euo pipefail, the guard passes with no lock and with
   );
   assert.equal(helpers.status, 0, helpers.stderr);
   assert.equal(helpers.stdout.trim(), 'done []');
+});
+
+test("component, and inspect without --reuse, refuse while another batch holds the lock: each takes the holder's stores down (#9872)", () => {
+  const lock = fresh();
+  const dir = dirname(lock);
+  const other = spawn('sleep', ['30']);
+  bash(lock, `lock_take batch ${other.pid} ""`);
+  // No JDK at JAVA_HOME and no real docker: a command that passed the guard would end before it starts or stops any.
+  writeFileSync(join(dir, 'docker'), '#!/usr/bin/env bash\nexit 1\n');
+  chmodSync(join(dir, 'docker'), 0o755);
+  const bench = (...args) =>
+    spawnSync(join(dirname(LOCK_SH), 'bench.sh'), args, {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        JAVA_HOME: dir,
+        WOW_BENCH_LOCK: lock,
+        WOW_BENCH_OWNER: '',
+      },
+    });
+  for (const command of ['component', 'inspect']) {
+    const refused = bench(command, `--out=${join(dir, 'out')}`);
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /the harness is held by batch/, command);
+  }
+  const reused = bench('inspect', '--reuse', `--out=${join(dir, 'out')}`);
+  assert.doesNotMatch(reused.stderr, /is held by/, 'it reads a session');
+  other.kill();
+});
+
+test("a lock is its owner's again by its name and its pid: another live batch of the same name is refused, a gone one's is taken over (#9872)", () => {
+  const lock = fresh();
+  const other = spawn('sleep', ['30']);
+  bash(lock, `lock_take nightly ${other.pid} ""`);
+  const second = bash(lock, 'lock_take nightly $$ ""');
+  assert.equal(second.status, 1);
+  assert.match(
+    second.stderr,
+    new RegExp(`held by nightly \\(pid ${other.pid}, `),
+  );
+  // A step of the holder's own, under its pid, takes it again.
+  const own = bash(
+    lock,
+    'rm -rf "$LOCK_DIR"; lock_take nightly $$ ""; bash -c "echo \\$\\$; sleep 1" | { read -r pid; lock_take nightly "$pid" ""; } && echo again',
+  );
+  assert.equal(own.stdout.trim(), 'again', own.stderr);
+  const gone = fresh();
+  bash(gone, `lock_take nightly ${gonePid()} ""`);
+  const over = bash(gone, `lock_take nightly ${other.pid} ""`);
+  assert.equal(over.status, 0);
+  assert.match(holder(gone), new RegExp(`^owner=nightly\npid=${other.pid}\n`));
+  other.kill();
 });

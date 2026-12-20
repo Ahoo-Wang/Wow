@@ -1,0 +1,319 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.postgres.query
+
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.function
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.group
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.metric
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.part
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.region
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.unit
+import me.ahoo.wow.postgres.query.PostgresAggregationCompiler.Companion.zone
+import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.exactHavingOperand
+import me.ahoo.wow.query.error.QueryExecutionException
+import java.math.BigDecimal
+
+/**
+ * Storage-specific hooks plugged into [PostgresAggregationSql] for snapshot JSONB tables ([PostgresAggregationCompiler])
+ * and flat typed dataset tables/views ([PostgresDatasetAggregationCompiler]).
+ */
+internal interface PostgresAggregationTarget {
+    fun prepareFrom() {}
+
+    fun fromAndWhere(present: List<String>): Pair<String, String>
+
+    fun filterSql(filter: FilterExpression): String
+
+    fun computed(expression: AggregationExpression): String
+
+    fun numeric(expression: AggregationExpression): String
+
+    fun termsFieldValue(field: QueryField<*>): String
+
+    fun histogramFieldBucket(field: QueryField<*>, interval: Double, parameters: SqlParameters): String
+
+    /**
+     * Returns the `timestamptz` instant SQL expression for [field] and appends the non-null guard expression to
+     * [present].
+     */
+    fun dateInstant(field: QueryField<*>, present: MutableList<String>): String
+
+    /** Truncates [instant] to [unit] in region time zone [timeZone]. */
+    fun regionDateTrunc(unit: String, instant: String, timeZone: String, parameters: SqlParameters): String
+
+    fun isFloatField(field: QueryField<*>): Boolean = false
+
+    fun distinctFieldValue(field: QueryField<*>): String
+
+    fun anyMetric(metric: AggregationMetric.Any, andClause: String): String
+
+    fun edgeMetric(metric: AggregationMetric.Edge, andClause: String): String
+
+    fun orderColumn(
+        column: String,
+        sort: Sort,
+        metrics: Map<String, AggregationMetric>,
+        groups: Map<String, AggregationGroup>,
+    ): String
+}
+
+/**
+ * Shared three-layer PostgreSQL aggregation SQL compiler used by both [PostgresAggregationCompiler] and
+ * [PostgresDatasetAggregationCompiler].
+ *
+ * Parameter binding follows exact left-to-right SQL order: layer-2 derived metrics first, then layer-1 SELECT
+ * (groups and base metrics), then FROM/WHERE (which may bind access-plan guards and filter parameters), then HAVING,
+ * then LIMIT.
+ */
+internal object PostgresAggregationSql {
+    private const val PERCENT = 100.0
+
+    fun compile(
+        query: AggregationQuery,
+        window: GroupWindow,
+        parameters: SqlParameters,
+        target: PostgresAggregationTarget,
+    ): SqlStatement {
+        val columns = HashMap<String, String>()
+        query.groupBy.forEachIndexed { index, group -> columns[group.alias] = group(index) }
+        query.metrics.forEachIndexed { index, metric -> columns[metric.alias] = metric(index) }
+
+        val derived = query.metrics.mapIndexedNotNull { index, metric ->
+            (metric as? AggregationMetric.Derived)?.let {
+                compileDerived(parameters, query, columns, it.expression, hashSetOf(metric.alias)) +
+                    " AS " + metric(index)
+            }
+        }
+
+        target.prepareFrom()
+
+        val present = ArrayList<String>()
+        val select = ArrayList<String>()
+        query.groupBy.forEachIndexed { index, group ->
+            select += compileGroup(parameters, target, group, present) + " AS " + group(index)
+        }
+        query.metrics.forEachIndexed { index, metric ->
+            if (metric !is AggregationMetric.Derived) {
+                select += compileMetric(parameters, target, metric) + " AS " + metric(index)
+            }
+        }
+
+        val (fromClause, whereClause) = target.fromAndWhere(present)
+        var sql = "SELECT " + select.joinToString(", ") + " FROM " + fromClause + " WHERE " + whereClause
+        if (query.groupBy.isNotEmpty()) sql += " GROUP BY " + (1..query.groupBy.size).joinToString(", ")
+        if (derived.isNotEmpty()) sql = "SELECT a.*, " + derived.joinToString(", ") + " FROM ($sql) AS a"
+
+        val outer = StringBuilder("SELECT * FROM (").append(sql).append(") AS h")
+        query.having?.let { outer.append(" WHERE ").append(compileHaving(parameters, columns, it)) }
+        val order = compileOrder(target, query, columns)
+        if (order.isNotEmpty()) outer.append(" ORDER BY ").append(order.joinToString(", "))
+        if (window is GroupWindow.First) {
+            outer.append(" LIMIT ").append(parameters.bind(SqlParameter.Int8(window.limit.toLong())))
+        }
+        return parameters.statement(outer.toString())
+    }
+
+    fun floatHistogramBucket(value: String, interval: Double, parameters: SqlParameters): String {
+        // Each `?` binds its own value: the interval is bound twice.
+        fun boundInterval() = "${parameters.bind(SqlParameter.Float8(interval))}::float8"
+        return "(floor($value / ${boundInterval()}) * ${boundInterval()})"
+    }
+
+    fun numericHistogramBucket(value: String, interval: Double, parameters: SqlParameters): String {
+        // The value less its floored remainder: `mod` is exact, where `floor(value / step)` rounds the quotient to a
+        // scale first. Each `?` binds its own value: the step is bound three times.
+        fun step() = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(interval)))
+        return "($value - mod(mod($value, ${step()}) + ${step()}, ${step()}))"
+    }
+
+    private fun compileOrder(
+        target: PostgresAggregationTarget,
+        query: AggregationQuery,
+        columns: Map<String, String>,
+    ): List<String> {
+        val metrics = query.metrics.associateBy { it.alias }
+        val groups = query.groupBy.associateBy { it.alias }
+        return query.effectiveSort().map { sort ->
+            val column = "h." + columns.getValue(sort.field.path)
+            PostgresSnapshotSqlCompiler.direction(target.orderColumn(column, sort, metrics, groups), sort.direction)
+        }
+    }
+
+    private fun compileGroup(
+        parameters: SqlParameters,
+        target: PostgresAggregationTarget,
+        group: AggregationGroup,
+        present: MutableList<String>,
+    ): String = when (group) {
+        is AggregationGroup.Terms -> {
+            val expression = group.expression
+            if (expression != null) {
+                target.computed(expression)
+            } else {
+                val field = checkNotNull(group.field) { "A group without an expression reads a field." }
+                val value = target.termsFieldValue(field)
+                group.missingKey?.let { "coalesce($value, ${parameters.bind(SqlParameter.Text(it))})" } ?: value
+            }
+        }
+        is AggregationGroup.Histogram -> {
+            val expression = group.expression
+            if (expression != null) {
+                floatHistogramBucket(target.computed(expression), group.interval, parameters)
+            } else {
+                val field = checkNotNull(group.field) { "A group without an expression reads a field." }
+                target.histogramFieldBucket(field, group.interval, parameters)
+            }
+        }
+        is AggregationGroup.DateHistogram -> {
+            val instant = target.dateInstant(group.field, present)
+            val tz = group.effectiveTimeZone()
+            val unitSql = unit(group.unit)
+            val start = if (region(tz)) {
+                target.regionDateTrunc(unitSql, instant, tz, parameters)
+            } else {
+                val boundZone = zone(parameters, tz)
+                "(date_trunc('$unitSql', $instant AT TIME ZONE $boundZone) AT TIME ZONE ${zone(parameters, tz)})"
+            }
+            "(extract(epoch from $start) * 1000)::bigint"
+        }
+        is AggregationGroup.DatePart -> {
+            val instant = target.dateInstant(group.field, present)
+            val boundZone = zone(parameters, group.effectiveTimeZone())
+            "extract(${part(group.part)} from ($instant AT TIME ZONE $boundZone))::integer"
+        }
+    }
+
+    private fun compileMetric(
+        parameters: SqlParameters,
+        target: PostgresAggregationTarget,
+        metric: AggregationMetric,
+    ): String = when (metric) {
+        is AggregationMetric.Count -> "count(*)" + filterClause(target, metric.filter)
+        is AggregationMetric.Numeric -> when (metric.function) {
+            AggregationFunction.AVG -> compileAverage(target, metric)
+            AggregationFunction.VARIANCE,
+            AggregationFunction.STDDEV,
+            -> "${function(metric.function)}(${target.computed(metric.expression)})" +
+                filterClause(target, metric.filter)
+            else -> "${function(metric.function)}(${target.numeric(metric.expression)})" +
+                filterClause(target, metric.filter)
+        }
+        is AggregationMetric.DistinctCount -> {
+            val expression = metric.expression
+            val value = if (expression is AggregationExpression.Field) {
+                target.distinctFieldValue(expression.field)
+            } else {
+                target.computed(expression)
+            }
+            "count(DISTINCT $value)" + filterClause(target, metric.filter)
+        }
+        is AggregationMetric.Percentile -> {
+            val fraction = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(metric.percentile / PERCENT)))
+            "percentile_disc($fraction::float8) WITHIN GROUP (ORDER BY ${target.computed(metric.expression)})" +
+                filterClause(target, metric.filter)
+        }
+        is AggregationMetric.Any -> target.anyMetric(metric, andClause(target, metric.filter))
+        is AggregationMetric.Edge -> target.edgeMetric(metric, andClause(target, metric.filter))
+        is AggregationMetric.Derived -> throw QueryExecutionException("A derived metric is not a column of the groups.")
+    }
+
+    private fun compileAverage(target: PostgresAggregationTarget, metric: AggregationMetric.Numeric): String {
+        val expr = metric.expression
+        if (expr !is AggregationExpression.Field || target.isFloatField(expr.field)) {
+            return "avg(${target.computed(expr)})${filterClause(target, metric.filter)}"
+        }
+        val value = target.numeric(expr)
+        val sumFilter = filterClause(target, metric.filter)
+        val countFilter = filterClause(target, metric.filter)
+        return exactAverage(value, sumFilter, countFilter)
+    }
+
+    private fun filterClause(target: PostgresAggregationTarget, filter: FilterExpression): String =
+        if (filter === MatchAllFilter) "" else " FILTER (WHERE ${target.filterSql(filter)})"
+
+    private fun andClause(target: PostgresAggregationTarget, filter: FilterExpression): String =
+        if (filter === MatchAllFilter) "" else " AND ${target.filterSql(filter)}"
+
+    private fun compileDerived(
+        parameters: SqlParameters,
+        query: AggregationQuery,
+        columns: Map<String, String>,
+        expression: DerivedExpression,
+        visiting: MutableSet<String>,
+    ): String = when (expression) {
+        is DerivedExpression.MetricRef -> {
+            val named = query.metrics.firstOrNull { it.alias == expression.metric }
+            if (named is AggregationMetric.Derived) {
+                requireExecution(visiting.add(named.alias)) { "Derived metric [${named.alias}] names itself." }
+                compileDerived(parameters, query, columns, named.expression, visiting).also {
+                    visiting.remove(named.alias)
+                }
+            } else {
+                "(a." + columns.getValue(expression.metric) + ")::float8"
+            }
+        }
+        is DerivedExpression.Constant -> "${parameters.bind(SqlParameter.Float8(expression.value))}::float8"
+        is DerivedExpression.Binary -> {
+            val left = compileDerived(parameters, query, columns, expression.left, visiting)
+            val right = compileDerived(parameters, query, columns, expression.right, visiting)
+            when (expression.operator) {
+                AggregationExpressionOperator.ADD -> "($left + $right)"
+                AggregationExpressionOperator.SUBTRACT -> "($left - $right)"
+                AggregationExpressionOperator.MULTIPLY -> "($left * $right)"
+                AggregationExpressionOperator.DIVIDE -> "($left / NULLIF($right, 0))"
+            }
+        }
+        is DerivedExpression.Window -> throw QueryExecutionException("Windows are computed by the core.")
+    }
+
+    private fun compileHaving(
+        parameters: SqlParameters,
+        columns: Map<String, String>,
+        having: HavingExpression,
+    ): String = when (having) {
+        is HavingExpression.And -> having.operands.joinToString(" AND ", "(", ")") {
+            compileHaving(parameters, columns, it)
+        }
+        is HavingExpression.Or -> having.operands.joinToString(" OR ", "(", ")") {
+            compileHaving(parameters, columns, it)
+        }
+        is HavingExpression.IsNull -> "h.${columns.getValue(having.metric)} IS " +
+            if (having.negated) "NOT NULL" else "NULL"
+        is HavingExpression.Condition -> "h.${columns.getValue(having.metric)} " +
+            PostgresFilterCompiler.comparison(having.operator) + " " + havingNumber(parameters, having.value)
+        is HavingExpression.Between -> {
+            val metricCol = "h.${columns.getValue(having.metric)}"
+            "($metricCol >= ${havingNumber(parameters, having.lower)} " +
+                "AND $metricCol <= ${havingNumber(parameters, having.upper)})"
+        }
+        is HavingExpression.In -> "h.${columns.getValue(having.metric)} = ANY(" +
+            parameters.bind(SqlParameter.Array("numeric", having.values.map(BigDecimal::exactHavingOperand))) + ")"
+    }
+
+    private fun havingNumber(parameters: SqlParameters, value: BigDecimal): String =
+        parameters.bind(SqlParameter.Numeric(value.exactHavingOperand()))
+}

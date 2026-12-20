@@ -8,15 +8,16 @@ The packages here (`wow-client`, `wow-react`, `wow-view-engine`, `wow-generator`
 
 ## Packages
 
-| Directory           | Package                                              | Published       | Moved from fetcher                                                       |
-| ------------------- | ---------------------------------------------------- | --------------- | ------------------------------------------------------------------------ |
-| `wow-client/`       | `@ahoo-wang/wow-client`                              | yes             | `@ahoo-wang/fetcher-wow`                                                 |
-| `wow-react/`        | `@ahoo-wang/wow-react`                               | yes             | Wow hooks of `@ahoo-wang/fetcher-react`                                  |
-| `wow-generator/`    | `@ahoo-wang/wow-generator` (CLI `wow-generator`)     | yes             | fetcher's generator                                                      |
-| `wow-view-engine/`  | `@ahoo-wang/wow-view-engine`                         | yes, from 9.2.0 | `@ahoo-wang/fetcher-view-engine`                                         |
-| `wow-view-store/`   | `@ahoo-wang/wow-view-store`                          | yes, from 9.2.0 | — (new: the view engine's `ViewStore` on the `view-store/` server)       |
-| `storybook/`        | `wow-storybook`                                      | never           | fetcher's `.storybook` and the view-engine, shared and Wow query stories |
-| `integration-test/` | `wow-integration-test` (the V10 view store contract) | never           | wow cases of fetcher's `integration-test`                                |
+| Directory           | Package                                              | Published       | Moved from fetcher                                                                      |
+| ------------------- | ---------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------- |
+| `wow-client/`       | `@ahoo-wang/wow-client`                              | yes             | `@ahoo-wang/fetcher-wow`                                                                |
+| `wow-react/`        | `@ahoo-wang/wow-react`                               | yes             | Wow hooks of `@ahoo-wang/fetcher-react`                                                 |
+| `wow-generator/`    | `@ahoo-wang/wow-generator` (CLI `wow-generator`)     | yes             | fetcher's generator                                                                     |
+| `wow-view-engine/`  | `@ahoo-wang/wow-view-engine`                         | yes, from 9.2.0 | `@ahoo-wang/fetcher-view-engine`                                                        |
+| `wow-view-store/`   | `@ahoo-wang/wow-view-store`                          | yes, from 9.2.0 | — (new: the view engine's `ViewStore` on the `view-store/` server)                      |
+| `wow-ai-tools/`     | `@ahoo-wang/wow-ai-tools`                            | yes, from 10.0  | — (extracted from `wow-client/tools` and `wow-view-engine/{tools,tool-registry}`, D644) |
+| `storybook/`        | `wow-storybook`                                      | never           | fetcher's `.storybook` and the view-engine, shared and Wow query stories                |
+| `integration-test/` | `wow-integration-test` (the V10 view store contract) | never           | wow cases of fetcher's `integration-test`                                               |
 
 Each package keeps its own `AGENTS.md` with package-specific rules. Generated code imports `@ahoo-wang/wow-client`.
 
@@ -74,6 +75,8 @@ Size is not a target; function and experience come first. The ceilings only catc
 
 - Strict TypeScript, ES modules, type-only imports (`consistent-type-imports`), and the Apache 2.0 header used across the repository.
 - Before touching shadcn/Base UI components, load the repository skill `.claude/skills/shadcn`. Prefer existing shadcn and Base UI components and tokens over hand-written ones.
+- Do not duplicate authoritative server `:query` validation rules in TypeScript clients: keep client preflight limited to JSON container shapes, safety caps, and confidential/masked/non-comparable field blocking, and rely on authoritative server RFC 9457 `ProblemDetails.violations` for semantic query, aggregation, and descriptor validation and recovery hints.
+- Enforce sensitive/withheld field policies once at the canonical projection boundary (`O(1)` boundary, e.g. `projectForAssistant`) rather than scattering ad hoc redaction patches across `N` downstream tools.
 
 ## Flaky Tests
 

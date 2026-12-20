@@ -50,7 +50,7 @@ const published = Object.fromEntries(
   ]),
 );
 
-test('the repository publishes its five public packages, dependencies first', () => {
+test('the repository publishes its six public packages, dependencies first', () => {
   assert.deepEqual(
     publishPlan().map(({ name }) => name),
     [
@@ -59,6 +59,7 @@ test('the repository publishes its five public packages, dependencies first', ()
       '@ahoo-wang/wow-generator',
       '@ahoo-wang/wow-view-engine',
       '@ahoo-wang/wow-view-store',
+      '@ahoo-wang/wow-ai-tools',
     ],
   );
   assert.deepEqual(HELD_BACK, []);

@@ -56,13 +56,6 @@ const FORBIDDEN: [from: string, source: string][] = [
   ['src/errors.ts', '@ahoo-wang/fetcher'],
   ['src/errors.ts', '@ahoo-wang/fetcher-eventstream'],
   ['src/errors.ts', 'reflect-metadata'],
-  ['src/dsl/probe.ts', '../tools.js'],
-  ['src/probe.ts', './tools/index.js'],
-  ['src/errors.ts', './tools.js'],
-  ['src/tools/probe.ts', 'react'],
-  ['src/tools/probe.ts', 'vitest'],
-  ['src/tools/probe.ts', '@ahoo-wang/fetcher-decorator'],
-  ['src/tools/probe.ts', 'reflect-metadata'],
 ];
 
 const ALLOWED: [from: string, code: string][] = [
@@ -84,12 +77,6 @@ const ALLOWED: [from: string, code: string][] = [
   ['src/testing.ts', "export * from './testing/wire.js';"],
   ['src/errors.ts', "export { WowProblemError } from './problem.js';"],
   ['src/errors.ts', "export type { Violation } from './wire.js';"],
-  ['src/tools/probe.ts', "import { CommandClient } from '../commands.js';"],
-  [
-    'src/tools/probe.ts',
-    "import { aggregation } from '../dsl/aggregation/index.js';",
-  ],
-  ['src/tools.ts', "export { createWowClientTools } from './tools/index.js';"],
 ];
 
 describe('layer boundaries', () => {

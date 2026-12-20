@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.WindowFunction
@@ -41,6 +42,7 @@ enum class SupportMode {
  * with [of].
  */
 @WowSpi
+@Poko
 class PagingSupport @InternalWowApi constructor(
     /** Keyset pages ordered by the cursor sort (cursor queries). */
     val keyset: SupportMode = SupportMode.NATIVE,
@@ -58,16 +60,6 @@ class PagingSupport @InternalWowApi constructor(
         }
         require(maxOffsetWindow == null || maxOffsetWindow >= 1) { "maxOffsetWindow must be greater than 0." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PagingSupport && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "PagingSupport(keyset=$keyset, unboundedStream=$unboundedStream, maxOffsetWindow=$maxOffsetWindow)"
-
-    private fun valueFields(): List<Any?> = listOf(keyset, unboundedStream, maxOffsetWindow)
 
     companion object {
         /** Paging with keyset pages, unbounded streams and an offset window as given; everything native by default. */
@@ -87,6 +79,7 @@ class PagingSupport @InternalWowApi constructor(
  * [of].
  */
 @WowSpi
+@Poko
 class AggregationSupport @InternalWowApi constructor(
     val having: SupportMode = SupportMode.NATIVE,
     /** Ordering groups by a metric before the limit. */
@@ -123,19 +116,6 @@ class AggregationSupport @InternalWowApi constructor(
 
     /** How the storage supports [function]. */
     fun window(function: WindowFunction): SupportMode = windows[function] ?: SupportMode.NONE
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AggregationSupport && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "AggregationSupport(having=$having, topN=$topN, denseFill=$denseFill, percentile=$percentile, " +
-            "distinctCount=$distinctCount, firstLast=$firstLast, windows=$windows, rootGroups=$rootGroups, " +
-            "termsTopN=$termsTopN)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(having, topN, denseFill, percentile, distinctCount, firstLast, windows, rootGroups, termsTopN)
 
     companion object {
         /** Every window computed by the core, which any storage that groups supports. */
@@ -185,6 +165,7 @@ enum class AbsentValues {
  * ([QueryStorageFacts.Builder.storage]); a storage declares it with [of], or takes [NATIVE].
  */
 @WowSpi
+@Poko
 class StorageSupport @InternalWowApi constructor(
     val paging: PagingSupport = PagingSupport(),
     val aggregation: AggregationSupport = AggregationSupport(),
@@ -227,27 +208,6 @@ class StorageSupport @InternalWowApi constructor(
         require(datasetSources != SupportMode.RESIDUAL) { "A dataset's sources have no residual implementation." }
         require(nullElementSort != SupportMode.RESIDUAL) { "A null element's sort has no residual implementation." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is StorageSupport && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "StorageSupport(paging=$paging, aggregation=$aggregation, parallelArraySort=$parallelArraySort, " +
-            "absentValues=$absentValues, arrayEquality=$arrayEquality, datasetAccess=$datasetAccess, " +
-            "nullElementSort=$nullElementSort, datasetSources=$datasetSources)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        paging,
-        aggregation,
-        parallelArraySort,
-        absentValues,
-        arrayEquality,
-        datasetAccess,
-        nullElementSort,
-        datasetSources,
-    )
 
     /** Whether this storage sorts a field holding [value] as the protocol orders it: see [nullElementSort]. */
     @InternalWowApi

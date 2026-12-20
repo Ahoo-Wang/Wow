@@ -1,0 +1,21 @@
+{
+  "$comment": "Regression ceilings in gzipped bytes, checked by scripts/verify-package.mjs through .github/scripts/size-budget.mjs. Size is not a target: each ceiling sits about 15-20% above what was measured when it was set, to catch an accidental blow-up. Raise one on purpose, in the pull request that needs it, and update its reason.",
+  "ceilings": {
+    ".": {
+      "gzip": 18000,
+      "reason": "Set 2026-12-20 on initial extraction of @ahoo-wang/wow-ai-tools (D644): zero-dependency contract, approval runner, error/result formatting, byte-budget helpers, snapshot store, fingerprinting, and redaction core."
+    },
+    "./client": {
+      "gzip": 96000,
+      "reason": "Set 2026-12-20 on initial extraction from @ahoo-wang/wow-client/tools (D644); preserves the previous 96,000 B ceiling before Batch 2 validation consolidation."
+    },
+    "./registry": {
+      "gzip": 14000,
+      "reason": "Set 2026-12-20 on initial extraction from @ahoo-wang/wow-view-engine/tool-registry + React hooks + pendingActionForm bridge (D644)."
+    },
+    "./view": {
+      "gzip": 235000,
+      "reason": "Set 2026-12-20 on initial extraction from @ahoo-wang/wow-view-engine/tools + composeWowTools (D644); preserves ceiling headroom before Batch 2 ProjectedViewSnapshot + ConfirmedTool consolidation."
+    }
+  }
+}
