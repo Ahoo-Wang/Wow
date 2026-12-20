@@ -114,8 +114,23 @@ export function filterCondition(
   return {
     field: field.name,
     operator: filterOperatorOf(field, kinds),
-    value,
+    value: field.oneDay === true ? closedDay(value) : value,
   };
+}
+
+/**
+ * A one-day value whose day is written without its end (`isOneDayValue`
+ * admits it) closed on that same day: an absolute value without `to`
+ * compiles to "from that day on", which a one-day filter never means, and a
+ * board written in code, a host's address or a stored board can carry it
+ * where the control writes `to` itself (#9922).
+ */
+function closedDay(value: FilterValue): FilterValue {
+  if (!isPlainObject(value) || value.type !== 'absolute') return value;
+  const { from, to } = value;
+  return to === undefined && typeof from === 'string' && DAY_ONLY.test(from)
+    ? { ...value, to: from }
+    : value;
 }
 
 /**
