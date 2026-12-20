@@ -102,13 +102,19 @@ data class CatalogEntry(
 /**
  * The `wow_catalog` table of a database: the Sink appends one row per table it keeps
  * once it created or validated them, the warehouse's metadata (`system.tables`, `system.columns`) staying the base of
- * the analytics catalog. A `ReplacingMergeTree(written_at)` ordered by `(database, table, fingerprint)`: a row
- * of the same content replaces the one before it, a changed one is appended beside it, so several rows of one table
- * stand side by side during a rolling upgrade, and the catalog takes the one that matches the table's columns.
+ * the analytics catalog. A `ReplacingMergeTree(written_at)` ordered by `(database, table, fingerprint, writer)`:
+ * a row of the same content by the same account replaces the one before it, a changed one is appended beside it, so
+ * several rows of one table stand side by side during a rolling upgrade, and the catalog takes the one that matches the
+ * table's columns.
  *
- * `writer` is `MATERIALIZED currentUser()`: the account that inserted the row, which no insert can set, and which the
- * catalog trusts or not (`wow.analytics.catalog.trusted-writers`). `table_uuid` is the table's `system.tables.uuid`
- * when the row was written, so a table dropped and created again is not described by its predecessor's row.
+ * `writer` is `MATERIALIZED currentUser()`: the account that inserted the row, and which the catalog trusts or not
+ * (`wow.analytics.catalog.trusted-writers`). [WRITER_CONSTRAINT] refuses a row that says another, whatever settings its
+ * insert runs under; the Sink adds it to an existing table ([addWriterConstraint]). It is in the key, so no account's row takes the
+ * place of another's. ClickHouse does not add an existing column to a table's key: one created before keeps the key
+ * without it and is written as before, and the Sink says once how to create it again ([keyWarningOf]).
+ *
+ * `table_uuid` is the table's `system.tables.uuid` when the row was written, so a table dropped and created again is not
+ * described by its predecessor's row.
  *
  * With `ddl=none` the Sink needs only the INSERT privilege on this table; a failed write is logged and never fails the
  * Sink's writes. The Sink, part of the data plane, only appends here: it never calls the catalog.
@@ -148,6 +154,14 @@ object ClickHouseCatalog {
     /** Canonical JSON IR of the declarative read rule, or empty when delegated/ungoverned. */
     const val ACCESS_POLICY_RULE: String = "access_policy_rule"
 
+    /** The column of the account that inserted a row. */
+    const val WRITER: String = "writer"
+
+    /** The constraint that a row's [WRITER] is the account that inserts it. */
+    const val WRITER_CONSTRAINT: String = "writer_is_the_account"
+
+    private const val WRITER_CHECK = "CONSTRAINT $WRITER_CONSTRAINT CHECK $WRITER = currentUser()"
+
     /** Additive columns introduced within format 1 that [ddl] creates and upgrades add with `ADD COLUMN IF NOT EXISTS`. */
     val ADDITIVE_COLUMNS: List<ClickHouseColumn> = listOf(
         ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
@@ -182,14 +196,36 @@ object ClickHouseCatalog {
         ClickHouseColumn("access", "LowCardinality(String)"),
     ) + ADDITIVE_COLUMNS + listOf(
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
-        ClickHouseColumn("writer", "String MATERIALIZED currentUser()"),
+        ClickHouseColumn(WRITER, "String MATERIALIZED currentUser()"),
     )
 
     /** The statement that creates [database]'s `wow_catalog` when it is missing. */
     fun ddl(database: String): String =
         "CREATE TABLE IF NOT EXISTS ${identifier(database)}.${identifier(TABLE)}\n(\n" +
             COLUMNS.joinToString(",\n") { "    ${identifier(it.name)} ${it.type}" } +
-            "\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint)"
+            ",\n    $WRITER_CHECK\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, $WRITER)"
+
+    /**
+     * What to do about [database]'s `wow_catalog` when [engine] orders it without its `writer`, as a Sink before
+     * 10.0.0 created it; null when its key has it.
+     */
+    fun keyWarningOf(database: String, engine: ClickHouseEngine): String? {
+        if (engine.sortingKey.split(',').any { it.trim().removeSurrounding("`") == WRITER }) return null
+        return "$database.$TABLE is ordered by (${engine.sortingKey}), where this Sink orders a new one by its $WRITER " +
+            "too: until it is, a row another account inserts may replace a service's. ClickHouse does not change the " +
+            "key in place. Once every node of every service runs this version, drop the table and restart the " +
+            "services whose Sink writes to $database: each creates what is missing and appends its rows again."
+    }
+
+    /**
+     * The statement that adds [WRITER_CONSTRAINT] to [database]'s `wow_catalog` in place; to the local table of a
+     * `Distributed` one, on its cluster, as [engine] says. The rows it holds already are not checked.
+     */
+    fun addWriterConstraint(database: String, engine: ClickHouseEngine): String {
+        val table = engine.table ?: "${identifier(database)}.${identifier(TABLE)}"
+        val cluster = engine.cluster?.let { " ON CLUSTER $it" }.orEmpty()
+        return "ALTER TABLE $table$cluster ADD ${WRITER_CHECK.replaceFirst("CONSTRAINT", "CONSTRAINT IF NOT EXISTS")}"
+    }
 
     /** The additive columns of format 1 that [actual] lacks, in canonical order. */
     fun lacking(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {

@@ -45,6 +45,7 @@ class ClickHouseSinks internal constructor(
     private val tables = SinkTables(manifest, options)
     private val ambiguousFormer: Map<String, List<AggregateType>> = FormerTables.ambiguousOf(tables.types)
     private val versionChecked = AtomicBoolean(false)
+    private val catalogGuarded = AtomicBoolean(false)
     private val instances = ConcurrentHashMap<AggregateType, ClickHouseSink>()
 
     init {
@@ -75,6 +76,7 @@ class ClickHouseSinks internal constructor(
                 ambiguousFormer = ambiguousFormer,
                 checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
                 includeClientFacts = options.includeClientFacts,
+                catalogGuarded = catalogGuarded,
             )
         }
     }

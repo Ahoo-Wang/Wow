@@ -98,10 +98,11 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `access_policy_digest` String,
     `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
-    `writer` String MATERIALIZED currentUser()
+    `writer` String MATERIALIZED currentUser(),
+    CONSTRAINT writer_is_the_account CHECK writer = currentUser()
 )
 ENGINE = ReplacingMergeTree(written_at)
-ORDER BY (`database`, `table`, fingerprint);
+ORDER BY (`database`, `table`, fingerprint, writer);
 
 CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
 (
@@ -222,7 +223,7 @@ The sorting key is a row's identity: a row with the same key as an earlier one r
 | `_state_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version)` |
 | `_state` | `ReplacingMergeTree(version)`: the highest version of a key stays | none | `(tenant_id, aggregate_id)` |
 | `_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version, event_index)` |
-| `wow_catalog` | `ReplacingMergeTree(written_at)` | none | `(database, table, fingerprint)` |
+| `wow_catalog` | `ReplacingMergeTree(written_at)` | none | `(database, table, fingerprint, writer)` |
 
 An imported history keeps its original commit times, so its commits land in the months they were made, and one insert of the sink may span many of them: its inserts set `max_partitions_per_insert_block = 0`, so a batch is never refused for the number of months it touches.
 
@@ -518,6 +519,12 @@ Wow 9.x's BI sync also created a table of commands, `<ctx>_<agg>_command`, fille
 ## wow_catalog
 
 The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), its events' revisions, whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's), and the sub-paths the state and event schemas declare inside its JSON document columns (`declared_paths`, `{key}` for a typed map's values; open objects declare no sub-paths below themselves). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read no table whose aggregate has a policy, and bind no sub-path of a Wow table's document column that `declared_paths` does not declare. A failed write to it is logged and never fails the sink.
+
+`writer` is the account that inserted a row: the constraint `writer_is_the_account` refuses a row that says another, and `writer` is part of the table's key, so a row replaces only an earlier one of the same account. A `wow_catalog` created before 10.0.0 has neither. Under `ddl: auto` the sink adds the constraint as a service starts (`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`); under `validate`, or when its account may not, it logs the statement to run. Under `none` it looks at nothing: run it yourself. The key cannot be added: the table keeps working, and the sink warns of it once per node. Until it is created again, its rows are as trustworthy as every account that may insert into it, the rows written before the constraint included. ClickHouse does not change the key of a table in place, and copying the rows would make the copying account their writer, so create it again:
+
+1. Upgrade every node of every service whose sink writes to the database: an older one would create the table with the former key.
+2. `DROP TABLE <db>.wow_catalog` (on a cluster, the local table and the `Distributed` one, `ON CLUSTER`, and create them from the statement above).
+3. Restart those services. Each sink creates the table when it is missing (`ddl: auto`; under `validate` and `none` create it first) and appends its rows as the service starts. Until then the analytics catalog reads no row of the tables it keeps, so do it while nobody drafts sources there.
 
 ## Datasets
 

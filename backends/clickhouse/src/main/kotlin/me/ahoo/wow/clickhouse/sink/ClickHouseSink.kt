@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -98,6 +99,8 @@ class ClickHouseSink internal constructor(
     private val checkServerVersion: suspend () -> Unit = {},
     /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
     private val includeClientFacts: Boolean = false,
+    /** Whether the database's `wow_catalog` was guarded ([guardCatalog]): once a node. */
+    private val catalogGuarded: AtomicBoolean = AtomicBoolean(false),
 ) : Sink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -274,6 +277,7 @@ class ClickHouseSink internal constructor(
             val lineage = if (ddl.creates) create() else lineage()
             validate(lineage)
             describe()
+            guardCatalog()
             checkedAt = clock()
         }
     }
@@ -293,6 +297,52 @@ class ClickHouseSink internal constructor(
             failure: Exception,
         ) {
             logger.debug(failure) { "The tables of ${schema.type} under their former names were not looked for." }
+        }
+    }
+
+    /**
+     * Looks once at who may write what into `wow_catalog`: `auto` adds the constraint that a row says its own account as
+     * its writer to a table without it, and a key without the writer is warned of ([ClickHouseCatalog.keyWarningOf]). A
+     * look that fails, or no table yet, is taken again at the next check; a constraint that cannot be added is warned of
+     * with its statement. Neither fails the write.
+     */
+    private suspend fun guardCatalog() {
+        if (catalogGuarded.get()) {
+            return
+        }
+        val database = schema.database
+        val table = ClickHouseCatalog.TABLE
+        try {
+            val engine = statements.engine(database, table) ?: return
+            val constrained = statements.constrained(database, table, ClickHouseCatalog.WRITER_CONSTRAINT)
+            if (!catalogGuarded.compareAndSet(false, true)) {
+                return
+            }
+            ClickHouseCatalog.keyWarningOf(database, engine)?.let { logger.warn { it } }
+            if (constrained == false) {
+                constrainWriter(ClickHouseCatalog.addWriterConstraint(database, engine))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Looking at the catalog never fails the Sink's writes.
+            failure: Exception,
+        ) {
+            logger.debug(failure) { "Who may write what into $database.$table was not looked at." }
+        }
+    }
+
+    /** Runs [sql], which adds the constraint on a row's writer, as [ddl] lets it, or says to run it. */
+    private suspend fun constrainWriter(sql: String) {
+        val failure = if (ddl.creates) runCatching { statements.execute(sql) }.exceptionOrNull() else null
+        if (failure is CancellationException) {
+            throw failure
+        }
+        if (failure != null || !ddl.creates) {
+            logger.warn(failure) {
+                "${schema.database}.${ClickHouseCatalog.TABLE} does not check that a row's writer is the account that " +
+                    "inserts it. Run: $sql"
+            }
         }
     }
 

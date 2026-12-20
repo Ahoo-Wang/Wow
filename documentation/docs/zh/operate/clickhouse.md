@@ -98,10 +98,11 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `access_policy_digest` String,
     `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
-    `writer` String MATERIALIZED currentUser()
+    `writer` String MATERIALIZED currentUser(),
+    CONSTRAINT writer_is_the_account CHECK writer = currentUser()
 )
 ENGINE = ReplacingMergeTree(written_at)
-ORDER BY (`database`, `table`, fingerprint);
+ORDER BY (`database`, `table`, fingerprint, writer);
 
 CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
 (
@@ -222,7 +223,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `_state_events` | `ReplacingMergeTree` | `commit_time` 所在的月 | `(tenant_id, aggregate_id, version)` |
 | `_state` | `ReplacingMergeTree(version)`：同一个键保留版本最高的行 | 无 | `(tenant_id, aggregate_id)` |
 | `_events` | `ReplacingMergeTree` | `commit_time` 所在的月 | `(tenant_id, aggregate_id, version, event_index)` |
-| `wow_catalog` | `ReplacingMergeTree(written_at)` | 无 | `(database, table, fingerprint)` |
+| `wow_catalog` | `ReplacingMergeTree(written_at)` | 无 | `(database, table, fingerprint, writer)` |
 
 导入的历史保留它原来的提交时间，所以它的提交落在各自发生的月份里，Sink 的一次插入可能跨越其中许多个月：它的插入设置 `max_partitions_per_insert_block = 0`，所以一批数据永远不会因为涉及的月份数量而被拒绝。
 
@@ -518,6 +519,12 @@ Wow 9.x 的 BI 同步还会创建一张命令表 `<ctx>_<agg>_command`，由命�
 ## wow_catalog {#wow-catalog}
 
 Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；分析目录的数据集不读取聚合有策略的表，也不绑定 Wow 表文档列中 `declared_paths` 未声明的子路径。写入它失败只记日志，从不让 Sink 失败。
+
+`writer` 是插入该行的账号：约束 `writer_is_the_account` 拒绝写着别的账号的行，`writer` 又是表的键的一部分，因此一行只替换同一账号先前写入的行。10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。键则无法添加：表照常工作，Sink 每个节点告警一次。重建之前，表中的行（包括加上约束之前写入的行）只与每个能向它插入的账号一样可信。ClickHouse 不能原地改变表的键，复制行又会让执行复制的账号成为它们的 writer，因此请重新创建它：
+
+1. 升级其 Sink 写入该数据库的每个服务的每个节点：旧版本节点会按先前的键创建表。
+2. `DROP TABLE <db>.wow_catalog`（在集群上，用 `ON CLUSTER` 删除本地表与 `Distributed` 表，再按上面的语句创建它们）。
+3. 重启这些服务。每个 Sink 在表缺失时创建它（`ddl: auto`；在 `validate` 与 `none` 下请先创建），并在服务启动时追加自己的行。在此之前，分析目录读不到这些服务所保存的表的任何行，因此请在没有人在那里起草数据源时进行。
 
 ## 数据集 {#datasets}
 

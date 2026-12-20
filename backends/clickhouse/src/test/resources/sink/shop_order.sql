@@ -24,10 +24,11 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `access_policy_digest` String,
     `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
-    `writer` String MATERIALIZED currentUser()
+    `writer` String MATERIALIZED currentUser(),
+    CONSTRAINT writer_is_the_account CHECK writer = currentUser()
 )
 ENGINE = ReplacingMergeTree(written_at)
-ORDER BY (`database`, `table`, fingerprint);
+ORDER BY (`database`, `table`, fingerprint, writer);
 
 CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
 (

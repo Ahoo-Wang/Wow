@@ -441,9 +441,95 @@ class ClickHouseCatalogTest {
             .contains("`writer` String MATERIALIZED currentUser()")
             .contains("`table_uuid` UUID")
             .contains("`access` LowCardinality(String)")
-            .endsWith("ENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint)")
+            .endsWith("ENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, writer)")
         ClickHouseCatalog.columnsHash(listOf(ClickHouseColumn("id", "String"))).assert()
             .isEqualTo(ClickHouseCatalog.sha256("id String"))
+    }
+
+    @Test
+    fun `a wow_catalog whose key lacks the writer is warned of once a node, with what to do about it`(): Unit = runTest {
+        val key = "database, table, fingerprint"
+        fun engine(sortingKey: String) =
+            ClickHouseEngine("ReplacingMergeTree", "written_at", sortingKey, partitionKey = "", ttl = null)
+        ClickHouseCatalog.keyWarningOf("analytics", engine("$key, writer")).assert().isNull()
+        val quoted = engine("`database`, `table`, fingerprint, `writer`")
+        ClickHouseCatalog.keyWarningOf("analytics", quoted).assert().isNull()
+        ClickHouseCatalog.keyWarningOf("analytics", engine(key)).assert()
+            .contains("analytics.wow_catalog is ordered by ($key)").contains("drop the table and restart")
+
+        val guard = Guard(engine(key), constrained = true)
+        // A look that fails never fails the Sink, and is taken again.
+        guard.failure = IllegalStateException("system.tables is not readable")
+        val sinks = ClickHouseSinks(guard, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())
+        val member = CatalogFixtures.MEMBER
+        statements.create(sinks.schemaOf(member))
+        val sink = ClickHouseSink(sinks.schemaOf(member), guard, recheckEvery = 1.milliseconds, clock = ticking())
+        sink.prepare()
+        guard.failure = null
+        repeat(3) { sink.prepare() }
+        guard.looked.assert().isEqualTo(2)
+        statements.executed.filter { "CONSTRAINT IF NOT EXISTS" in it }.assert().isEmpty()
+    }
+
+    @Test
+    fun `auto adds the constraint on a row's writer once a node, validate only says to`(): Unit = runTest {
+        val statement = "ALTER TABLE `default`.`wow_catalog` ADD CONSTRAINT IF NOT EXISTS writer_is_the_account " +
+            "CHECK writer = currentUser()"
+        val engine = ClickHouseEngine("ReplacingMergeTree", "written_at", "writer", partitionKey = "", ttl = null)
+        ClickHouseCatalog.addWriterConstraint("default", engine).assert().isEqualTo(statement)
+        ClickHouseCatalog.addWriterConstraint("default", engine.copy(table = "`l`.`catalog`", cluster = "c")).assert()
+            .startsWith("ALTER TABLE `l`.`catalog` ON CLUSTER c ADD CONSTRAINT IF NOT EXISTS writer_is_the_account ")
+
+        val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
+        statements.create(schema)
+        fun added() = statements.executed.count { it == statement }
+        fun sink(guard: Guard, ddl: Ddl) =
+            ClickHouseSink(schema, guard, ddl, recheckEvery = 1.milliseconds, clock = ticking())
+
+        sink(Guard(engine, constrained = false), Ddl.AUTO).apply { repeat(2) { prepare() } }
+        added().assert().isEqualTo(1)
+        // A table that has it, or that the account does not see, is left alone.
+        sink(Guard(engine, constrained = true), Ddl.AUTO).prepare()
+        sink(Guard(engine, constrained = null), Ddl.AUTO).prepare()
+        sink(Guard(engine, constrained = false), Ddl.VALIDATE).prepare()
+        added().assert().isEqualTo(1)
+        // An account that may not add it: the Sink goes on.
+        val refused = Guard(engine, constrained = false, failAlter = IllegalStateException("Not enough privileges"))
+        sink(refused, Ddl.AUTO).apply { repeat(2) { prepare() } }
+        refused.altered.assert().isEqualTo(1)
+    }
+
+    private fun ticking(): () -> Long {
+        var now = 0L
+        return { now.also { now += 10 } }
+    }
+
+    /** A database whose `wow_catalog` keeps its rows as [engine] says, and has the constraint or not. */
+    private inner class Guard(
+        private val engine: ClickHouseEngine,
+        private val constrained: Boolean?,
+        private val failAlter: Exception? = null,
+    ) : ClickHouseStatements by statements {
+        var looked = 0
+        var altered = 0
+        var failure: Exception? = null
+
+        override suspend fun engine(database: String, name: String): ClickHouseEngine? {
+            if (name != ClickHouseCatalog.TABLE) return statements.engine(database, name)
+            looked++
+            failure?.let { throw it }
+            return engine
+        }
+
+        override suspend fun constrained(database: String, name: String, constraint: String): Boolean? = constrained
+
+        override suspend fun execute(sql: String) {
+            if ("CONSTRAINT IF NOT EXISTS" in sql) {
+                altered++
+                failAlter?.let { throw it }
+            }
+            statements.execute(sql)
+        }
     }
 
     @Test
