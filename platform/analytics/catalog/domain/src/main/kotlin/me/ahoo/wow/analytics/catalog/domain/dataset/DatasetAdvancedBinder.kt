@@ -44,6 +44,7 @@ internal data class BoundUnnest(
 internal data class BoundRollupKey(
     val name: String,
     val ref: DatasetExpression.Ref,
+    val sensitiveRefs: List<String>,
 )
 
 /** One bound aggregated metric of a [BoundRollup]. */
@@ -81,8 +82,17 @@ internal data class BoundRollup(
     fun allRefs(): List<DatasetExpression.Ref> =
         groupBy.map { it.ref } + metrics.mapNotNull { it.ref } + filters.flatMap { it.refs() }
 
-    /** Whether any metric or filter of this rollup reads a sensitive value of its source. */
-    fun readsSensitive(): Boolean = filterSensitiveRefs.isNotEmpty() || metrics.any { it.sensitiveRefs.isNotEmpty() }
+    /** Whether any group key, metric or filter of this rollup reads a sensitive value of its source. */
+    fun readsSensitive(): Boolean = filterSensitiveRefs.isNotEmpty() ||
+        metrics.any { it.sensitiveRefs.isNotEmpty() } || groupBy.any { it.sensitiveRefs.isNotEmpty() }
+
+    /**
+     * Why grouping by a sensitive value takes an approver, whether the dataset shows the key or not: each of its values
+     * is a row of its own. A key of [joinedOn] is named by its join already.
+     */
+    fun keyApprovals(joinedOn: Set<String>): List<String> =
+        groupBy.filter { it.name !in joinedOn && it.sensitiveRefs.isNotEmpty() }
+            .map { "The rollup $alias groupBy ${it.name} reads the sensitive values ${it.sensitiveRefs}." }
 }
 
 /**
@@ -154,7 +164,7 @@ internal object DatasetAdvancedBinder {
                 valid = false
                 null
             } else {
-                BoundRollupKey(key.name, ref)
+                BoundRollupKey(key.name, ref, sensitiveRefs(ref, singleAlias))
             }
         }
         if (!source.state.tenantless) {
@@ -185,9 +195,7 @@ internal object DatasetAdvancedBinder {
                 }
             }
             val sensitivity = ref?.let { DatasetLineage.of(it, singleAlias, keepMask = false) }
-            val sensitiveRefs = ref?.let { r ->
-                DatasetLineage.of(r, singleAlias, keepMask = false)?.level?.let { listOf("$r ($it)") }
-            }.orEmpty()
+            val sensitiveRefs = ref?.let { sensitiveRefs(it, singleAlias) }.orEmpty()
             if (sensitiveRefs.isNotEmpty()) {
                 approvals += "$metricWhat aggregates sensitive values $sensitiveRefs."
             }
@@ -220,9 +228,7 @@ internal object DatasetAdvancedBinder {
                 valid = false
                 return@mapIndexedNotNull null
             }
-            val sens = expr.refs().distinct().mapNotNull { ref ->
-                DatasetLineage.of(ref, singleAlias, keepMask = false)?.level?.let { "$ref ($it)" }
-            }
+            val sens = expr.refs().distinct().flatMap { sensitiveRefs(it, singleAlias) }
             if (sens.isNotEmpty()) {
                 filterSensitive += sens
                 approvals += "$filterWhat reads the sensitive values $sens."
@@ -232,6 +238,10 @@ internal object DatasetAdvancedBinder {
 
         return if (valid) BoundRollup(source, keys, metrics, filters, filterSensitive) else null
     }
+
+    /** [ref] with its level when what it reads is sensitive, else none. */
+    private fun sensitiveRefs(ref: DatasetExpression.Ref, aliases: Map<String, BoundSource>): List<String> =
+        listOfNotNull(DatasetLineage.of(ref, aliases, keepMask = false)?.level?.let { "$ref ($it)" })
 
     private fun checkOutputName(
         name: String,
@@ -288,6 +298,7 @@ internal object DatasetAdvancedBinder {
         aliases: Map<String, BoundSource>,
         rollups: Map<String, BoundRollup>,
         problems: DatasetProblems,
+        approvals: MutableList<String>,
     ): Map<String, BoundUnnest> {
         val bound = linkedMapOf<String, BoundUnnest>()
         unnests.forEach { unnest ->
@@ -298,12 +309,13 @@ internal object DatasetAdvancedBinder {
                     problems += "$what uses the reserved prefix ${DatasetBinder.HIDDEN_ACCESS_PREFIX}."
                 unnest.alias in aliases || unnest.alias in bound ->
                     problems += "The alias ${unnest.alias} names one source or unnest only."
-                else -> bindSingleUnnest(unnest, definition, aliases, rollups, bound, problems)
+                else -> bindSingleUnnest(unnest, definition, aliases, rollups, bound, problems, approvals)
             }
         }
         return bound
     }
 
+    @Suppress("LongParameterList")
     private fun bindSingleUnnest(
         unnest: DatasetUnnest,
         definition: DatasetDefinition,
@@ -311,6 +323,7 @@ internal object DatasetAdvancedBinder {
         rollups: Map<String, BoundRollup>,
         bound: MutableMap<String, BoundUnnest>,
         problems: DatasetProblems,
+        approvals: MutableList<String>,
     ) {
         val what = "The unnest ${unnest.alias}"
         val expr = try {
@@ -356,6 +369,9 @@ internal object DatasetAdvancedBinder {
         DatasetLineage.problem(rootSource.state, canonicalRef)?.let {
             problems.absent("$what reads $expr: $it")
             return
+        }
+        DatasetLineage.arrayLevel(rootSource.state, canonicalRef)?.let { level ->
+            approvals += "$what expands the sensitive values [$canonicalRef ($level)]."
         }
         val parentPath = if (parentUnnest != null) listOf(expr.column) + expr.path else expr.path
         bound[unnest.alias] = BoundUnnest(

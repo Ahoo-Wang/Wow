@@ -170,7 +170,8 @@ internal object DatasetBinder {
             // Every join and reference is read from the subject on: without it, nothing else can be checked.
             return Result.Invalid(problems)
         }
-        val unnests = DatasetAdvancedBinder.bindUnnests(definition.unnests, definition, aliases, rollups, problems)
+        val unnests =
+            DatasetAdvancedBinder.bindUnnests(definition.unnests, definition, aliases, rollups, problems, approvals)
 
         fun parse(text: String, what: String): DatasetExpression? = try {
             DatasetExpression.parse(text)
@@ -321,6 +322,10 @@ internal object DatasetBinder {
             }
             joined += join.alias
             unnests.values.filter { it.rootSourceAlias == join.alias }.forEach { joined += it.alias }
+        }
+        rollups.values.forEach { rollup ->
+            val keys = joins.filter { it.source.alias == rollup.alias }.flatMap { join -> join.on.map { it.second.column } }
+            approvals += rollup.keyApprovals(keys.toSet())
         }
         (definition.sources.map { it.alias } + definition.rollups.map { it.alias })
             .filter { it !in joined }

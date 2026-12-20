@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
@@ -157,7 +158,7 @@ class DatasetExposureTest {
             "The filter 2 reads the sensitive values [o.phone (DISPLAY)].",
         ),
         Stored(
-            "a rollup's metric and filter",
+            "a rollup's metric, filter and group key",
             DEFINITION.copy(
                 rollups = listOf(
                     DatasetRollup(
@@ -165,7 +166,8 @@ class DatasetExposureTest {
                         ORDERS_ID,
                         groupBy = listOf(
                             DatasetRollupKey("tenant", "w.tenant"),
-                            DatasetRollupKey("member", "w.member_id")
+                            DatasetRollupKey("member", "w.member_id"),
+                            DatasetRollupKey("phone", "w.phone"),
                         ),
                         metrics = listOf(DatasetRollupMetric("last", DatasetRollupFunction.MAX, "w.phone")),
                         filters = listOf("w.phone != ''"),
@@ -179,6 +181,12 @@ class DatasetExposureTest {
             ),
             "The rollup w metric last aggregates sensitive values [w.phone (DISPLAY)].",
             "The rollup w filter 1 reads the sensitive values [w.phone (DISPLAY)].",
+            "The rollup w groupBy phone reads the sensitive values [w.phone (DISPLAY)].",
+        ),
+        Stored(
+            "an unnested document",
+            DEFINITION.copy(unnests = listOf(DatasetUnnest("line", "o.phone"))),
+            "The unnest line expands the sensitive values [o.phone (DISPLAY)].",
         ),
         Stored(
             "a join without its policy, which is read as plain text",

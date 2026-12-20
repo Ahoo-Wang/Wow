@@ -19,6 +19,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /** The protection a dataset's value inherits from the sources it reads. */
 internal object DatasetLineage {
@@ -120,6 +121,15 @@ internal object DatasetLineage {
             DatasetSensitivity(level)
         }
     }
+
+    /**
+     * The level of the array [ref] names, or null when only values inside it are sensitive: expanding it shows how many
+     * elements it has, which a mark of the array, or of a value that holds it, protects.
+     */
+    fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = marks(source, ref)
+        .filter { (whole, mark) -> whole && !source.isSyntheticRollup(mark) }
+        .mapNotNull { (_, mark) -> mark.level }
+        .maxByOrNull { SourceSensitivity.rank(it) }
 
     /**
      * The sensitive marks of [source] on the value [ref] reads: a mark of that value or of one that holds it
