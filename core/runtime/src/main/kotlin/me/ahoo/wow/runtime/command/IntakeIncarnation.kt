@@ -111,7 +111,9 @@ internal class IntakeIncarnation(
 
     /**
      * The intake's checkpoints: those its runtime keeps in [group] are kept in the intake's own group, under the
-     * incarnation it reads, or under none for a source that tells none; the incarnations recorded are [store]'s.
+     * incarnation it reads, or under none for a source that tells none; the incarnations recorded are [store]'s. Every
+     * member is forwarded, the leader epoch's too: a command topic's entries carry their leader epochs, and a member
+     * left to its default would drop the epoch and with it the fence a start reads (#9787).
      */
     val checkpoints: CheckpointStore = object : CheckpointStore {
         private suspend fun of(group: CheckpointGroup): CheckpointGroup =
@@ -120,6 +122,9 @@ internal class IntakeIncarnation(
         override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
             store.load(of(group), subscription, partition)
 
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
+            store.loadCheckpoint(of(group), subscription, partition)
+
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> = store.list(of(group))
 
         override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
@@ -127,6 +132,14 @@ internal class IntakeIncarnation(
 
         override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
             store.save(of(group), subscription, partition, position)
+
+        override suspend fun save(
+            group: CheckpointGroup,
+            subscription: String,
+            partition: Int,
+            position: Long,
+            leaderEpoch: Int?,
+        ) = store.save(of(group), subscription, partition, position, leaderEpoch)
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             store.saveAll(of(group), checkpoints)

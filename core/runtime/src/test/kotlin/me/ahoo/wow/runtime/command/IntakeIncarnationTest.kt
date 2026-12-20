@@ -72,6 +72,21 @@ class IntakeIncarnationTest {
         }
 
     @Test
+    fun `the intake's checkpoints keep their leader epoch, and a save at a lower epoch is fenced`(): Unit = runBlocking {
+        val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
+        val log = CheckpointGroup.of(GROUP)
+        intake.checkpoints.saveAll(log, listOf(Checkpoint.of(CommandIntake.NAME, 0, 500, leaderEpoch = 7)))
+        val kept = Checkpoint.of(CommandIntake.NAME, 0, 500, leaderEpoch = 7)
+        intake.checkpoints.loadCheckpoint(log, CommandIntake.NAME, 0).assert().isEqualTo(kept)
+        // A stale replica's offset after an unclean election: ahead, at a lower epoch.
+        intake.checkpoints.save(log, CommandIntake.NAME, 0, 600, leaderEpoch = 6)
+        intake.checkpoints.loadCheckpoint(log, CommandIntake.NAME, 0).assert().isEqualTo(kept)
+        intake.checkpoints.save(log, CommandIntake.NAME, 0, 700, leaderEpoch = 8)
+        val moved = Checkpoint.of(CommandIntake.NAME, 0, 700, leaderEpoch = 8)
+        store.loadCheckpoint(CheckpointGroup.of(INTAKE, A), CommandIntake.NAME, 0).assert().isEqualTo(moved)
+    }
+
+    @Test
     fun `a read of the command topic created again is refused, and one of a source that tells none is not checked`():
         Unit = runBlocking {
         val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
