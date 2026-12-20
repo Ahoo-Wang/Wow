@@ -412,7 +412,9 @@ export function safeViewTitle(
 
 /**
  * Returns a predicate identifying fields that are withheld in `source` but
- * would map onto a non-withheld field in `target`.
+ * would map onto a non-withheld field in `target`. A field whose entries
+ * have fields of their own is such a field where any withheld path under it
+ * would land on a path that is not withheld there.
  */
 export function shownAcross(
   source: DataViewDefinition,
@@ -421,11 +423,18 @@ export function shownAcross(
   const sourceWithholds = withheldPaths(source);
   const targetWithholds = withheldPaths(target);
   const bySource = new Map(source.fields.map(field => [field.name, field]));
+  const paths = new Map<string, FieldDefinition>();
+  collectDefinitionFields(source.fields, '', paths);
   return name => {
-    if (!sourceWithholds(name)) return false;
     const field = bySource.get(name);
     const mapped = field ? targetFieldOf(field, target.fields) : undefined;
-    return mapped !== undefined && !targetWithholds(mapped.name);
+    if (mapped === undefined) return false;
+    return [...paths.keys()].some(
+      path =>
+        (path === name || path.startsWith(`${name}.`)) &&
+        sourceWithholds(path) &&
+        !targetWithholds(`${mapped.name}${path.slice(name.length)}`),
+    );
   };
 }
 
