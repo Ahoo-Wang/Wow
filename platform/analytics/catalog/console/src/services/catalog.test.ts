@@ -183,7 +183,7 @@ describe("the catalog services", () => {
     ).not.toContain("unapproved");
   });
 
-  it("offer everything when the settings cannot be read, and read them again later", async () => {
+  it("show every view when the settings cannot be read, and read them again later", async () => {
     service(404);
     const services = createCatalogServices(
       undefined,

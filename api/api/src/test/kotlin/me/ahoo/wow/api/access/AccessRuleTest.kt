@@ -115,6 +115,51 @@ class AccessRuleTest {
             }
     }
 
+    /** An identity provider that sends `""` for a claim says it has no value: it compares as none, not as `""`. */
+    @Test
+    fun `a blank claim value is no value, by a rule and by a closure alike`() {
+        val declarative = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.ORG startsWith callerClaim("org"))
+            write(DocumentStateAccess.DEPARTMENT isIn callerClaims("departments"))
+        }
+        val closure = accessPolicy<DocumentState> {
+            read { caller -> DocumentStateAccess.ORG startsWith caller.claim("org") }
+            write { caller -> DocumentStateAccess.DEPARTMENT isIn caller.claims("departments") }
+        }
+        val equal = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.ORG eq callerClaim("org"))
+            write { caller -> DocumentStateAccess.ORG eq caller.claim("org") }
+        }
+        val negated = accessPolicy<DocumentState> {
+            read(not(DocumentStateAccess.DEPARTMENT isIn callerClaims("departments")))
+            write { caller -> not(DocumentStateAccess.SHARED_WITH containsAny caller.claims("departments")) }
+        }
+        // Each row: the values a caller's claim holds, and the ones a policy compares.
+        listOf(
+            emptyList<String>() to emptyList(),
+            listOf("") to emptyList(),
+            listOf(" ", "\t") to emptyList(),
+            listOf("", "/acme") to listOf("/acme"),
+            listOf("/acme", "", "/zeta") to listOf("/acme", "/zeta"),
+        ).forEach { (held, compared) ->
+            val caller = Caller.of(subject = "u-1", attributes = mapOf("org" to held, "departments" to held))
+            fun of(attribute: AccessAttribute<*, *>, operator: AccessOperator, values: List<String>) =
+                if (values.isEmpty()) Unknown else Comparison(attribute, operator, values)
+            val prefix = of(DocumentStateAccess.ORG, AccessOperator.STARTS_WITH, compared.take(1))
+            val same = of(DocumentStateAccess.ORG, AccessOperator.EQUAL, compared.take(1))
+            val among = of(DocumentStateAccess.DEPARTMENT, AccessOperator.IN, compared)
+            listOf(declarative, closure).forEach { policy ->
+                policy.read(caller, Ownership.OWNER).assert().describedAs("$held").isEqualTo(prefix)
+                policy.write(caller, Ownership.OWNER).assert().describedAs("$held").isEqualTo(among)
+            }
+            val shared = of(DocumentStateAccess.SHARED_WITH, AccessOperator.CONTAINS_ANY, compared)
+            negated.read(caller, Ownership.OWNER).assert().describedAs("$held").isEqualTo(Not(among))
+            negated.write(caller, Ownership.OWNER).assert().describedAs("$held").isEqualTo(Not(shared))
+            equal.read(caller, Ownership.OWNER).assert().describedAs("$held").isEqualTo(same)
+            equal.write(caller, Ownership.OWNER).assert().describedAs("$held").isEqualTo(same)
+        }
+    }
+
     @Test
     fun `policy using a closure on either side is marked DELEGATED with null digest`() {
         val mixedRead = accessPolicy<DocumentState> {

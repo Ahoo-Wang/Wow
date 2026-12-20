@@ -123,9 +123,9 @@ class QueryViolationTest {
             Row(QueryErrorCodes.STORAGE_UNSUPPORTED, "Storage does not support PERCENTILE."),
         QueryViolation.PreviousUnshiftable(field) to Row(
             QueryErrorCodes.PREVIOUS_UNSHIFTABLE,
-            "PREVIOUS reads the earlier period by shifting the filter's range of [state.name], so the filter must " +
-                "condition the field only in its top-level AND, with instant values, and no element's filter or " +
-                "element match may condition it.",
+            "PREVIOUS reads the earlier period by shifting the range of [state.name] in the filter and in that of " +
+                "each metric it reads, so each must condition the field only in its top-level AND, with instant " +
+                "values, and no element's filter or element match may condition it.",
         ),
     )
 

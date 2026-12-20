@@ -43,9 +43,11 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.policy.AccessRuleJson
@@ -132,6 +134,26 @@ class PublishedDatasetDescriptorsTest {
         queryDataset.storage["deduplicate"].asString().assert().isEqualTo("FINAL")
         queryDataset.scope.space.assert().isEqualTo(QueryField("space_id"))
         queryDataset.declaration.fields.getValue(QueryField("phone")).maskRule.toString().assert().contains("DISPLAY")
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class) // The conversion a subscribing host reads the feed by.
+    fun `a scope's protected column should be one field, sensitive, in the feed and for a host that reads it`() {
+        val space = DatasetField("space_id", sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 1))
+        val sample = sampleArtifact()
+        val descriptor = PublishedDatasetDescriptors.fromArtifact(sample.copy(fields = listOf(space) + sample.fields))
+        descriptor.schema.fields.filterValues { it.sensitive != null }.keys.assert()
+            .containsExactlyInAnyOrder("space_id", "phone")
+        val feed = WowJson.mapper.writeValueAsBytes(descriptor)
+        val host = CatalogDatasetPublications.toQueryDataset(
+            WowJson.mapper.readValue(feed, CatalogDatasetPublications.Descriptor::class.java),
+        )
+        listOf(PublishedDatasetDescriptors.toQueryDataset(descriptor), host).forEach { dataset ->
+            dataset.scope.space.assert().isEqualTo(QueryField("space_id"))
+            val fields = dataset.declaration.fields
+            fields.getValue(QueryField("space_id")).maskRule.toString().assert().contains("DISPLAY")
+            fields.getValue(QueryField("owner_id")).maskRule.toString().assert().doesNotContain("DISPLAY")
+        }
     }
 
     @Test

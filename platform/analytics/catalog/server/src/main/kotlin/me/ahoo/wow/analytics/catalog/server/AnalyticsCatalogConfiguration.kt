@@ -74,7 +74,8 @@ import kotlin.time.toKotlinDuration
  * - The ClickHouse client: one client of `wow.clickhouse.endpoint` and its credentials ([ClickHouseClients]) the
  *   catalog, its datasets' warehouse, and the host's Sink and dataset backend share, closed with the context.
  * - The catalog: the [WarehouseCatalog] of the ClickHouse server that client reaches, over
- *   `wow.analytics.catalog.databases` (`wow.clickhouse.database` when none), or [WarehouseCatalog.NONE] without one; the [TrustedWriters] of `wow.analytics.catalog.trusted-writers`; the
+ *   `wow.analytics.catalog.databases` (`wow.clickhouse.database` when none), or [WarehouseCatalog.NONE] without one; the [TrustedWriters] of `wow.analytics.catalog.trusted-writers`,
+ *   and the [CatalogInserterWatcher] that warns of any other account that may insert into a `wow_catalog`; the
  *   [KnownAggregates] of the sources' snapshots (plus the host's own Manifest aggregates for dataset name checks); the [DatasetSources] a dataset's definition is checked against,
  *   the sources' latest states; and the [CatalogWatcher] that syncs what changed every
  *   `wow.analytics.catalog.refresh-interval`, unless `wow.analytics.catalog.watch.enabled=false`.
@@ -176,6 +177,19 @@ class AnalyticsCatalogConfiguration {
     @Bean
     fun trustedWriters(properties: AnalyticsCatalogProperties): TrustedWriters =
         TrustedWriters.of(properties.trustedWriters)
+
+    /** Warns of the accounts outside the trusted writers that may insert into a database's `wow_catalog`. */
+    @Bean
+    @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
+    fun catalogInserterWatcher(
+        client: ObjectProvider<Client>,
+        catalog: WarehouseCatalog,
+        properties: AnalyticsCatalogProperties,
+    ): CatalogInserterWatcher = CatalogInserterWatcher(
+        client.getObject(),
+        catalog.databases,
+        properties.trustedWriters.filterValues { it.isNotEmpty() }.keys.toSet(),
+    )
 
     @Bean
     fun knownAggregates(

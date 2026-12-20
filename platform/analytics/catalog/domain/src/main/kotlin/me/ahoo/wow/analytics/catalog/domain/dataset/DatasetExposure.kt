@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 
@@ -44,16 +45,28 @@ internal object DatasetExposure {
     /**
      * What [artifact]'s view reads its rows from and scopes them by: its DDL without its name, which holds the version,
      * and without its fields' own lines. A field of one definition reads another way only as its source's type or its
-     * protection changes, and the fields' protections are compared as such.
+     * protection changes, and the fields' protections are compared as such. The scope's columns are held to what they
+     * read, whether one is a field or not and shown by its text or not: both are its protection's.
      */
     private fun readOf(artifact: DatasetArtifact): List<String> {
-        val fields = artifact.fields.map { " AS ${DatasetCompiler.quote(it.name)}" }
+        val fields = artifact.fields.filter { it.name !in DatasetBinder.SCOPE }.map(::ending)
+        val scope = DatasetBinder.SCOPE.map { ending(DatasetField(it)) }
         val lines = artifact.ddl.substringAfter(" AS\n").lines()
         val from = lines.indexOfFirst { it.startsWith("FROM ") }
-        return lines.filterIndexed { index, line ->
-            index >= from || fields.none { line.removeSuffix(",").endsWith(it) }
+        return lines.mapIndexedNotNull { index, line ->
+            val column = line.removeSuffix(",")
+            when {
+                index >= from -> line
+                fields.any(column::endsWith) -> null
+                scope.any(column::endsWith) -> column.replace(SHOWN_BY_TEXT, "$1$2")
+                else -> line
+            }
         }
     }
+
+    private fun ending(field: DatasetField): String = " AS ${DatasetCompiler.quote(field.name)}"
+
+    private val SHOWN_BY_TEXT = Regex("^( *)toString\\((.*)\\)(?= AS `[^`]*`$)")
 
     /**
      * The reasons [today] takes an approver for that [published] did not ([DatasetReason.covers]): one that names fewer
@@ -76,7 +89,9 @@ internal object DatasetExposure {
             if (today.accessSources != published.accessSources) {
                 add("The access policies that decide its rows are others now.")
             }
-            today.fields.filter { it.name in was && loosens(it.sensitivity, was.getValue(it.name).sensitivity) }
+            // A scope's column is a field only while it is protected; any other field published since was not served.
+            today.fields.filter { it.name in was || it.name in DatasetBinder.SCOPE }
+                .filter { loosens(it.sensitivity, was[it.name]?.sensitivity) }
                 .forEach { add("The field ${it.name} is more protected now.") }
         }
     }

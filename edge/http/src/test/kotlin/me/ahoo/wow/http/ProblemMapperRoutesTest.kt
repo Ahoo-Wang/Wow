@@ -26,7 +26,17 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.ops.OpsPaths
+import me.ahoo.wow.http.ops.parkedRoutes
+import me.ahoo.wow.http.ops.queryIndexRoutes
+import me.ahoo.wow.http.ops.scheduleOpsRoutes
+import me.ahoo.wow.http.ops.subscriptionRoutes
 import me.ahoo.wow.http.route.ServiceRoutes
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.ErrorManifest
@@ -37,6 +47,13 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.NodeSampler
+import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.node.ObjectNode
@@ -144,6 +161,59 @@ class ProblemMapperRoutesTest {
                 .header(IDP, says).answer()
             mounted.status.assert().describedAs(says).isEqualTo(known.status)
             mounted.body.assert().describedAs(says).isEqualTo(known.body)
+        }
+    }
+
+    @Test
+    fun `a caller resolver that fails is answered on the operator's routes as on a context's`() {
+        val service = ServiceNode(
+            "shop-service",
+            "node-1",
+            "node-1.internal:9090",
+            listOf(cartModel),
+            manifest,
+            BackendFactory {
+                ContextBackends(
+                    log = InMemoryEventLog(partitions = 2),
+                    checkpoints = InMemoryCheckpointStore(),
+                    leases = InMemoryLeaseStore(),
+                    ledger = InMemoryFailureLedger(),
+                    snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+                )
+            },
+            ClusterChannel { _, _ -> error("A single node forwards nothing.") },
+        )
+        listOf(listOf(upstream), emptyList()).forEach { mappers ->
+            val operator = parkedRoutes(
+                ParkedOps.of(emptyList()),
+                manifest,
+                callerResolver = callers,
+                mappers = mappers,
+            ) { _, _ -> null }
+                .and(subscriptionRoutes(NodeSampler(service), manifest, callerResolver = callers, mappers = mappers))
+                .and(queryIndexRoutes({ null }, manifest, callerResolver = callers, mappers = mappers))
+                .and(scheduleOpsRoutes(service.schedules, manifest, callerResolver = callers, mappers = mappers))
+            val client = WebTestClient.bindToRouterFunction(operator).build()
+            listOf("upstream", "problem").forEach { says ->
+                val known = node(*mappers.toTypedArray()).get("/$CONTEXT/cart/c-1/state", headers = mapOf(IDP to says))
+                val reads = client.get().uri(OpsPaths.SUBSCRIPTIONS)
+                    .header("X-User", "alice").header(IDP, says).answer()
+                val acts = listOf(
+                    "${OpsPaths.PARKED}/${OpsPaths.LIST}",
+                    "${OpsPaths.PARKED}/${OpsPaths.RETRY}",
+                    "${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}",
+                    "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}",
+                    "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}",
+                ).associateWith { path ->
+                    client.post().uri(path).header("X-User", "alice").header(IDP, says)
+                        .header("Content-Type", "application/json").bodyValue("{}").answer()
+                }
+                (acts + (OpsPaths.SUBSCRIPTIONS to reads)).forEach { (path, answer) ->
+                    val row = "$path $says, ${mappers.size} mappers"
+                    answer.status.assert().describedAs(row).isEqualTo(known.status)
+                    answer.body.assert().describedAs(row).isEqualTo(known.body)
+                }
+            }
         }
     }
 

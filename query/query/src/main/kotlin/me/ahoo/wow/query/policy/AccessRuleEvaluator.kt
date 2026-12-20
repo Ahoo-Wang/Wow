@@ -26,7 +26,7 @@ import me.ahoo.wow.api.caller.Caller
  *
  * Evaluation is strictly fail-closed and matches [me.ahoo.wow.api.access.AccessPolicy.read] and
  * [AccessPredicate] three-valued logic:
- * - A missing or empty caller claim, or a claim that cannot be coerced to the target attribute type, evaluates to
+ * - A missing, empty or blank caller claim, or a claim that cannot be coerced to the target attribute type, evaluates to
  *   [AccessPredicate.Unknown] (which denies even under negation).
  * - A missing caller role ([AccessRule.HasRole]) evaluates to [AccessPredicate.Denied].
  * - [AccessRule.OwnerAndSpace] narrows [Caller.scope] by [Ownership] identically to

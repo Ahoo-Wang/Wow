@@ -134,12 +134,7 @@ export function createCatalogServices(
   const viewStoreEnabled = config.viewStore.enabled;
   const viewStoreBasePath = config.viewStore.basePath;
   const store = viewStoreEnabled
-    ? createCatalogViewStore(
-        fetcher,
-        callers.get,
-        settings.settings,
-        viewStoreBasePath,
-      )
+    ? createCatalogViewStore(fetcher, callers.get, viewStoreBasePath)
     : undefined;
   const engine = createCatalogEngine({
     ...sources,

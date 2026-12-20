@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -63,6 +64,7 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.aggregation.PreviousStep
+import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
@@ -175,6 +177,106 @@ class PreviousWindowsTest {
         }
     }
 
+    /** Orders by month, `n` those of [counted], with [others] beside it and the month before of `n`. */
+    private fun counted(counted: FilterExpression, filter: FilterExpression, vararg others: AggregationMetric) =
+        AggregationQuery(
+            filter = filter,
+            groupBy = listOf(month),
+            metrics = listOf(AggregationMetric.Count("n", counted), *others) +
+                AggregationMetric.Derived("mom", DerivedExpression.Previous("n", "month")),
+        )
+
+    private fun reads(query: AggregationQuery): List<AggregationQuery> {
+        val backend = RecordingBackend { emptyFlow() }
+        runTest { backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList() }
+        return backend.aggregations
+    }
+
+    @Test
+    fun `the range in the filter of a metric previous reads moves back with the query's`() {
+        val since = GreaterThanOrEqualFilter(createdAt, FEB_2026)
+        val paid = AndFilter(listOf(since, EqualFilter(QueryField("province"), "zj")))
+        val unread = AggregationMetric.Count("late", since)
+        val (current, earlier) = reads(counted(paid, since, unread))
+        current.metrics[0].filter.assert().isEqualTo(paid)
+        (earlier.filter as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
+        val moved = (earlier.metrics[0].filter as AndFilter).operands
+        (moved[0] as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
+        moved[1].assert().isEqualTo(paid.operands[1])
+        // A metric no window reads is none of the earlier period's concern.
+        earlier.metrics[1].assert().isEqualTo(current.metrics[1])
+        // Without a range of the query's own, the metric's alone asks for another read.
+        val own = reads(counted(since, MatchAllFilter))
+        own.map { it.filter }.assert().hasSize(2).allMatch { it == own[0].filter }
+        (own[1].metrics[0].filter as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
+        reads(counted(EqualFilter(QueryField("province"), "zj"), MatchAllFilter)).assert().hasSize(1)
+        // Each step moves it by its own distance.
+        val twice = counted(since, MatchAllFilter).let {
+            val year = DerivedExpression.Previous("n", "month", period = AggregationDateUnit.YEAR)
+            it.copy(metrics = it.metrics + AggregationMetric.Derived("yoy", year))
+        }
+        reads(twice).map { (it.metrics[0].filter as GreaterThanOrEqualFilter).value.integralLong() }.assert()
+            .containsExactly(FEB_2026, JAN_2026, FEB_2025)
+        // And only the metric it reads: the other step's stays as it is.
+        val apart = twice.copy(
+            metrics = listOf(
+                AggregationMetric.Count("n", since),
+                AggregationMetric.Count("m", since),
+                AggregationMetric.Derived("mom", DerivedExpression.Previous("n", "month")),
+                AggregationMetric.Derived(
+                    "yoy",
+                    DerivedExpression.Previous("m", "month", period = AggregationDateUnit.YEAR)
+                ),
+            ),
+        )
+        reads(apart).map { read ->
+            read.metrics.take(2).map { (it.filter as GreaterThanOrEqualFilter).value.integralLong() }
+        }.assert().containsExactly(
+            listOf(FEB_2026, FEB_2026),
+            listOf(JAN_2026, FEB_2026),
+            listOf(FEB_2026, FEB_2025),
+        )
+    }
+
+    @Test
+    fun `every metric that has a filter keeps its moved range, beside a group of the root too`() {
+        val since = GreaterThanOrEqualFilter(createdAt, FEB_2026)
+        val amount = QueryField("amount")
+        val value = AggregationExpression.Field(amount)
+        val filtered = listOf(
+            AggregationMetric.Count("n", since),
+            AggregationMetric.Any(amount, "n", since),
+            AggregationMetric.Numeric(AggregationFunction.SUM, value, "n", since),
+            AggregationMetric.Percentile(value, 50.0, "n", since),
+            AggregationMetric.DistinctCount(value, "n", since),
+            AggregationMetric.First(amount, "n", createdAt, since),
+            AggregationMetric.Last(amount, "n", createdAt, since),
+        )
+        filtered.forEach { metric ->
+            val moved = metric.withFilter(MatchAllFilter)
+            moved::class.assert().isEqualTo(metric::class)
+            moved.filter.assert().isEqualTo(MatchAllFilter)
+            moved.withFilter(since).assert().isEqualTo(metric)
+        }
+        val derived = AggregationMetric.Derived("mom", DerivedExpression.Previous("n", "month"))
+        derived.withFilter(since).assert().isSameAs(derived)
+        // A group that says it is of the root, where there is no element, names the metric's field.
+        val rooted = counted(since, MatchAllFilter).let {
+            it.copy(groupBy = listOf(month.copy(scope = AggregationGroupScope.ROOT)))
+        }
+        val earlier = reads(rooted).last().metrics.first().filter as GreaterThanOrEqualFilter
+        earlier.value.integralLong().assert().isEqualTo(JAN_2026)
+    }
+
+    @Test
+    fun `a metric previous reads whose own range cannot move is rejected, another metric's is not`() {
+        val either = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), ExistsFilter(QueryField("amount"))))
+        assertThrows<QuerySchemaValidationException> {
+            QueryAdmission.Trusted.aggregate(counted(either, MatchAllFilter), schema)
+        }.violation.assert().isEqualTo(QueryViolation.PreviousUnshiftable(createdAt))
+        reads(counted(MatchAllFilter, MatchAllFilter, AggregationMetric.Count("either", either))).assert().hasSize(1)
+    }
+
     @Test
     fun `a range the filter conditions outside its top-level AND is rejected at admission`() {
         val filter = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), IsNullFilter(createdAt)))
@@ -245,6 +347,11 @@ class PreviousWindowsTest {
         text("2026-01-01T08:00:00").assert().isEqualTo("2025-01-01T08:00:00")
         text("2024-02-29").assert().isEqualTo("2023-02-28")
         text("yesterday").assert().isNull()
+        // The forms admission reads beside those: a metric's operands come as they were sent.
+        text("2026-01-01T00:00Z").assert().isEqualTo("2025-01-01T00:00:00Z")
+        text("2026-01-01t08:00:00+08:00").assert().isEqualTo("2025-01-01T00:00:00Z")
+        (step.shift(EqualFilter(createdAt, Instant.parse("2026-01-01T00:00:00Z")), Temporal.Date) as EqualFilter)
+            .value.assert().isEqualTo("2025-01-01T00:00:00Z")
         val seconds = step.shift(EqualFilter(createdAt, JAN_2026 / 1000), Temporal.Epoch(TimeUnit.SECONDS))
         (seconds as EqualFilter).value.integralLong().assert().isEqualTo(JAN_2025 / 1000)
     }

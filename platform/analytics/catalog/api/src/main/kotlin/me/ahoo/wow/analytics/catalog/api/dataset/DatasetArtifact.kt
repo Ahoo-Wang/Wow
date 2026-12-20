@@ -60,7 +60,8 @@ data class DatasetScope(
  * A column of a dataset's view: its [name] and [title], the [sensitivity] its lineage gives it (null when it is not
  * sensitive), the values it reads ([inputs], each `<source id>/<column>[.<path>]`), whether it is [computed], and the
  * aggregate its value is the id of ([reference]), as the source it is read from says: a row's action
- * on that aggregate goes to the service that owns it.
+ * on that aggregate goes to the service that owns it. A column of the dataset's [scope][DatasetArtifact.scope] is one
+ * only when its source marks it sensitive.
  */
 data class DatasetField(
     val name: String,

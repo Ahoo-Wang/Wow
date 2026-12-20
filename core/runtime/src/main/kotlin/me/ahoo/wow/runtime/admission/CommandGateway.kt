@@ -37,6 +37,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
@@ -189,7 +190,7 @@ class CommandGateway @InternalWowApi constructor(
     private val peers: PeerCommands? = null,
     /** Whether it admits commands from the start; a node's gateway does not until the node is ready to join. */
     started: Boolean = true,
-    /** Sharded jobs per context and their log partition counts, so public job routes address a job by name. */
+    /** The jobs per context, the sharded ones with their log partition counts, so job routes address a job by name. */
     private val shardedJobs: ShardedJobs = ShardedJobs.NONE,
 ) {
     /**
@@ -203,6 +204,13 @@ class CommandGateway @InternalWowApi constructor(
     val decidesOperational: Boolean = authorizer?.decidesOperational == true
 
     private val authorizer: CommandAuthorizer = authorizer ?: CommandAuthorizer.ALLOW_ALL
+
+    /**
+     * Whom the job [job] of [context] runs for, or null for a name none of the context's jobs has: the edge refuses a
+     * command to a job of the whole service from a caller confined to one tenant, before an authorizer is asked.
+     */
+    @InternalWowApi
+    fun jobScopeOf(context: String, job: String): JobScope? = shardedJobs.scopeOf(context, job)
 
     private val creations = CreationIds(ids, committed)
 

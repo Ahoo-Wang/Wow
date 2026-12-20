@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**
@@ -28,15 +29,17 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
 @InternalWowApi
 interface OwnerRestrictions {
     /**
-     * The ownership of the aggregate whose access policy governs [type]: [type]'s own, or a dataset's rows'
-     * aggregate's; null when no policy governs it.
+     * Why [target], a reserved target of another tenant that does not hold the caller to its owner ([restricts]), opens
+     * no [type]: what the policy that governs its rows should say, or where that policy is decided; null when no policy
+     * governs them.
      */
-    fun governedOwnership(type: AggregateType): Ownership?
+    fun refusalOf(type: AggregateType, target: TargetScope): String?
 
     /**
      * Whether [acting]'s reads of [type], an aggregate of [ownership] as the Manifest says, are held to the owner
-     * [ownerId] its target names: by [type]'s policy for [acting], a dataset's by its rows' aggregate's; else by
-     * [ownership].
+     * [ownerId] its target names: by [type]'s policy for [acting]; a dataset's by the policy that decides the owner of
+     * its rows, its governed primary source's or that of the aggregate they are bound to, and not at all when this node
+     * does not know what that policy reads; else by [ownership].
      */
     fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean
 
@@ -45,7 +48,7 @@ interface OwnerRestrictions {
         /** No access policy: a type's ownership alone decides, as the default rule does. */
         @JvmField
         val BY_OWNERSHIP: OwnerRestrictions = object : OwnerRestrictions {
-            override fun governedOwnership(type: AggregateType): Ownership? = null
+            override fun refusalOf(type: AggregateType, target: TargetScope): String? = null
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean =
                 TenantPolicy.restrictsTo(ownerId, ownership, null)

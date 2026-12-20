@@ -63,6 +63,13 @@ class ScheduleJobModelTest {
     private val alice = Operator.of("alice", Caller.DEFAULT_TENANT)
 
     @Test
+    fun `the id of a manual run is its job instance's, any other id its own`() {
+        ScheduleJobModel.jobOf(ScheduleJobModel.manualRunId("nightly", "r-1")).assert().isEqualTo("nightly")
+        ScheduleJobModel.jobOf(ScheduleJobModel.manualRunId("sweep~0~1", "r-1")).assert().isEqualTo("sweep~0~1")
+        listOf("nightly", "sweep~0~1").forEach { ScheduleJobModel.jobOf(it).assert().isEqualTo(it) }
+    }
+
+    @Test
     fun `a job is named plainly, by a rule that runs`() {
         assertThrownBy<IllegalArgumentException> { ScheduleJob("night ly", monthly) }
         assertThrownBy<IllegalArgumentException> { ScheduleJob("x", ScheduleRule.Cron("nonsense")) }
