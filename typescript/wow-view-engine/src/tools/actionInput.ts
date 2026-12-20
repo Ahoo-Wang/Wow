@@ -12,8 +12,15 @@
  */
 
 import type { WowToolErrorCode } from '@ahoo-wang/wow-client/dsl';
-import type { FieldOption, RecordKey, TextResolver } from '../model/index.js';
+import {
+  say,
+  textKeyOf,
+  type FieldOption,
+  type RecordKey,
+  type TextResolver,
+} from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
+import { rowNameOf } from '../record/path.js';
 import {
   choiceOf,
   confirmOf,
@@ -289,22 +296,62 @@ export function rowKeysProblem(
   };
 }
 
-/** The question `action` asks with `input`, in words, as a plan's field. */
+/** `{field}` and friends, as the surface's own words carry them. */
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+/**
+ * A question's words as its dialog says them: a key in the words in force,
+ * its `-one` form for one record where they have one, and each `{name}` said
+ * from `values`; one they do not hold stays as written.
+ */
+function sayAsked(
+  words: string,
+  count: number,
+  values: Readonly<Record<string, string>>,
+  resolver: TextResolver,
+): string {
+  const key = textKeyOf(words);
+  const one = key !== null && count === 1 ? resolver(`${key}-one`) : undefined;
+  return (one ?? say(words, resolver)).replace(
+    PLACEHOLDER,
+    (whole, name: string) =>
+      Object.prototype.hasOwnProperty.call(values, name)
+        ? say(String(values[name]), resolver)
+        : whole,
+  );
+}
+
+/**
+ * The question `action` asks of a press over `rows`, the records it would be
+ * sent for, in words, as a plan's field: what the dialog would say, so the
+ * reader who answers the assistant's prompt is told the same. `rowName` is
+ * the field a record is named by (`RecordCapability.rowName`).
+ */
 export function askedBy(
   action: RecordAction,
-  input: ActionInput,
+  { input, chosen, lane }: PressInput,
+  rows: readonly RecordRow[],
+  rowName: string | undefined,
   resolver: TextResolver,
 ): {
   question?: { title: string; body?: string; tone?: 'default' | 'danger' };
 } {
-  const asked = confirmOf(action, input);
+  const value = chosen?.label ?? lane?.label;
+  const asked = confirmOf(action, input, rows);
   if (!asked) return {};
+  const count = rows.length;
+  const values = {
+    ...asked.values,
+    count: String(count),
+    ...(count === 1 ? { record: rowNameOf(rows[0], rowName) } : {}),
+    ...(value === undefined ? {} : { value }),
+  };
   return {
     question: {
-      title: resolveText(asked.title, resolver),
+      title: sayAsked(asked.title, count, values, resolver),
       ...(asked.body === undefined
         ? {}
-        : { body: resolveText(asked.body, resolver) }),
+        : { body: sayAsked(asked.body, count, values, resolver) }),
       ...(asked.tone === undefined ? {} : { tone: asked.tone }),
     },
   };

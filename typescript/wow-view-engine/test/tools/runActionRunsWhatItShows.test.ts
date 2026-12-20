@@ -27,6 +27,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   actions,
+  text,
   type RecordActions,
   type ViewSource,
 } from '../../src/index.js';
@@ -89,6 +90,7 @@ async function setup(
   actionProvider?: WorkbenchActionProvider,
   allowDanger = false,
   source: ViewSource = memorySource(ROWS),
+  textWords?: Readonly<Record<string, string>>,
 ) {
   const engine = new ViewEngine({
     resources: [{ definition: laneDefinition(), source }],
@@ -113,6 +115,7 @@ async function setup(
     registry,
     policy: { enabled: true, allowedActions: [...allowed], allowDanger },
     now: () => clock,
+    ...(textWords ? { textWords } : {}),
   });
   const ctx = (extra: Partial<ToolCallContext> = {}): ToolCallContext => ({
     signal: new AbortController().signal,
@@ -452,6 +455,69 @@ describe('view_run_action shows everything the run depends on', () => {
     const text = promptText(await t.ask({ actionId: 'ship', rowKeys: ['o1'] }));
     expect(text).toContain('Ship this order?');
     expect(text).toContain('It leaves the warehouse today.');
+  });
+
+  it('says the question as its dialog does: counted, over the records it is for, in their words', async () => {
+    const t = await setup(
+      actions([
+        {
+          id: 'ship',
+          label: 'Ship',
+          on: ['row', 'bulk'],
+          available: row => row.key !== 'o2' || 'Not here.',
+          confirm: (_input, rows = []) => ({
+            title: text('shipTitle'),
+            body: 'From {where}; {unknown} stays.',
+            values: {
+              where: rows
+                .map(row => `${row.key} at ${String(row.data.amount)}`)
+                .join(', '),
+              // The engine's own count is the one said.
+              count: '99',
+            },
+          }),
+          run: () => Promise.resolve(),
+        },
+        {
+          id: 'grade',
+          label: 'Grade',
+          on: ['row'],
+          form: {
+            grade: {
+              label: 'Grade',
+              options: [{ value: 'A', label: text('gradeA') }],
+            },
+          },
+          confirm: { title: 'Grade {record} as {value}?' },
+          run: () => Promise.resolve(),
+        },
+      ]),
+      ['ship', 'grade'],
+      undefined,
+      false,
+      memorySource(ROWS),
+      {
+        shipTitle: 'Ship {count} orders?',
+        'shipTitle-one': 'Ship {count} order, {record}?',
+        gradeA: 'Excellent',
+      },
+    );
+    const one = promptText(await t.ask({ actionId: 'ship', rowKeys: ['o1'] }));
+    expect(one).toContain('Ship 1 order, o1? From o1 at 100; {unknown} stays.');
+    // o2 takes no shipping: neither counted nor named.
+    const many = promptText(
+      await t.ask({
+        actionId: 'ship',
+        place: 'bulk',
+        rowKeys: ['o1', 'o2', 'o3'],
+      }),
+    );
+    expect(many).toContain('Ship 2 orders? From o1 at 100, o3 at 300;');
+    expect(
+      promptText(
+        await t.ask({ actionId: 'grade', rowKeys: ['o1'], choice: 'A' }),
+      ),
+    ).toContain('Grade o1 as Excellent?');
   });
 
   it('draws the prompt in the tone of the question the action asks', async () => {

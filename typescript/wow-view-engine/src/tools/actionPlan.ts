@@ -280,9 +280,12 @@ function evaluateDeclaredActionPlan(params: {
     choiceOf(declaredAction) === null &&
     declaredAction.moves === undefined;
 
+  const rowName = binding.runtime.definition.record?.rowName;
+  let askedRows: readonly RecordRow[];
   if (resolvedRowKeys.length === 1) {
     // Loaded: `rowKeysProblem` held every key to the screen.
     const row = rowByKey.get(resolvedRowKeys[0])!;
+    askedRows = [row];
     const state = actionState(declaredAction, row, { now: nowDate, input });
     if (!state.available) {
       const disabledReason =
@@ -315,6 +318,7 @@ function evaluateDeclaredActionPlan(params: {
         hint: 'Inspect per-row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]) and pass only eligible rowKeys.',
       };
     }
+    askedRows = split.able.map(key => rowByKey.get(key)!);
   }
 
   return {
@@ -333,7 +337,7 @@ function evaluateDeclaredActionPlan(params: {
       ...(moveToLane !== undefined ? { moveToLane } : {}),
       ...(chosen !== undefined ? { choice: chosen } : {}),
       ...(lane !== undefined ? { lane } : {}),
-      ...askedBy(declaredAction, input, resolver),
+      ...askedBy(declaredAction, pressed, askedRows, rowName, resolver),
       input,
       declaredAction,
       rowByKey,
