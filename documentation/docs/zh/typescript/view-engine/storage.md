@@ -210,6 +210,21 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 服务自己的错误码保存在 `detail.code` 里；`WowViewStoreErrorCodes` 列出了视图存储的错误码。引擎会处理所有这些错误；不要包装它们。
 
+## 在 `createWowViewApp` 创建的应用里 {#in-a-view-app}
+
+`createWowViewApp` 从 `store` 选项接收存储，用哪一个只裁定一次。每次读写都等待这个裁定，所以视图不会写进列表不读取的存储：
+
+| `store` | 视图保存在哪里 |
+| --- | --- |
+| `'local'`（默认）、`{ kind: 'local', ... }`、`'auto'` | 当前浏览器；不询问服务端 |
+| `'ephemeral'`、`{ kind: 'ephemeral', seed }` | 内存，离开页面为止 |
+| 一个存储，例如 `WowViewStore` | 就是这个存储，从不换成别的：它的服务端说没有视图存储时，`ready()` 与每次调用都以 `UNAVAILABLE` 失败 |
+| `{ kind: 'auto', remote, fallback }` | `remote`；服务端说没有视图存储时用 `fallback`（`'local'` 或 `'ephemeral'`） |
+
+只有 404、501 或 `available: false` 才表示没有视图存储。超时、服务端错误或拒绝调用方都是失败：`ready()` 被拒绝，列表也一样，而不是用浏览器里的视图代替服务端的。下一次 `ready()` 或下一次读取会重新询问。
+
+存储能回答 `capabilities()` 时，读者能做什么按服务端对每个视图受众的回答决定，并与存储自己的 `permissions` 同时成立。服务端回答之前，不提供任何写操作。
+
 ## 自己实现一个存储 {#a-store-of-your-own}
 
 不适用于 Wow 后端：`WowViewStore` 已经处理了重放、受众移动、系统视图版本和错误码，这些正是手写存储容易出错的地方。只为其他后端写 `ViewStore`：

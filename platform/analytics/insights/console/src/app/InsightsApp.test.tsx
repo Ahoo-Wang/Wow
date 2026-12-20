@@ -176,8 +176,14 @@ function makeInventoryDescriptor(): QueryModelDescriptor {
   ]);
 }
 
-function createMockFetcher(options: { viewStoreAvailable?: boolean } = {}) {
-  const { viewStoreAvailable = false } = options;
+function createMockFetcher(
+  options: {
+    viewStoreAvailable?: boolean;
+    /** How the dataset directory answers, while it is not itself. */
+    directory?: () => Response | null;
+  } = {},
+) {
+  const { viewStoreAvailable = false, directory } = options;
   return new Fetcher({
     baseURL: "http://insights.test",
     fetch: async (input, init) => {
@@ -199,6 +205,8 @@ function createMockFetcher(options: { viewStoreAvailable?: boolean } = {}) {
         });
       }
       if (url.endsWith("/wow/dataset")) {
+        const instead = directory?.();
+        if (instead) return instead;
         return jsonResponse({
           datasets: [
             {
@@ -250,14 +258,16 @@ function renderPortal(
     initialPath?: string;
     locale?: Locale;
     viewStoreAvailable?: boolean;
+    directory?: () => Response | null;
   } = {},
 ) {
   const {
     initialPath = "/plaza",
     locale = "zh-CN",
     viewStoreAvailable = false,
+    directory,
   } = options;
-  const fetcher = createMockFetcher({ viewStoreAvailable });
+  const fetcher = createMockFetcher({ viewStoreAvailable, directory });
   const services = createInsightsServices({
     fetcher,
     config: { viewStore: { enabled: true, basePath: "/view-store" } },
@@ -345,6 +355,35 @@ describe("Wow Insights Portal", () => {
       expect(screen.getByText("Analysis Explorer")).toBeTruthy();
       expect(screen.getByText("Dashboard Space")).toBeTruthy();
       expect(screen.getByText("Embed Center")).toBeTruthy();
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("reads again when the first read failed and the reader asks for another", async () => {
+    const user = userEvent.setup();
+    let down = true;
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+      directory: () =>
+        down ? jsonResponse({ title: "Bad Gateway" }, 502) : null,
+    });
+
+    try {
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "could not be read",
+      );
+      expect(screen.queryByText("订单销售宽表")).toBeNull();
+
+      down = false;
+      await user.click(
+        screen.getByRole("button", { name: "Read the datasets again" }),
+      );
+      await waitFor(() => {
+        expect(screen.getByText("订单销售宽表")).toBeTruthy();
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
     } finally {
       services.dispose();
     }
