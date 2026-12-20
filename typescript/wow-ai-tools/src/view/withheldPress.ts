@@ -103,14 +103,30 @@ function groupsAfter(
 
 /**
  * Refuses a press or brush by a tool on a panel whose group wired to filter
- * `name` is withheld, whatever value the row gives: pressed again, the group
- * a filter holds clears it, so any value would be told whether it is held.
+ * `name` is withheld, or on the panel whose press set a withheld value of
+ * `name`, whatever value the row gives: pressed again, the group a filter
+ * holds clears it, so any value would be told whether it is held.
  */
 export function maskedPressRefusal(
-  runtime: DashboardSurfaceBinding['runtime'],
+  { runtime, engine }: DashboardSurfaceBinding,
   panelId: string,
   name: string | undefined,
 ): ToolJsonObject | undefined {
+  // Pressed again, a group a press of this panel set clears the filter: the
+  // answer would say whether its withheld value is that row's.
+  if (
+    name !== undefined &&
+    runtime.getSnapshot().filters.from?.[name] === panelId &&
+    hidesFilter(name, runtime, engine)
+  ) {
+    return toolError(
+      'forbidden',
+      `Filter "${name}" holds a withheld value a press on panel "${panelId}" set: a press by a tool there would say whether it is that row's.`,
+      {
+        hint: 'Ask the user to press the group in the interface, or clear the filter first.',
+      },
+    );
+  }
   const state = runtime
     .getSnapshot()
     .panels.find(entry => entry.id === panelId);

@@ -306,7 +306,7 @@ async function handleReadAction(
       .getSnapshot()
       .panels.find(entry => entry.id === panelId)?.click;
     const masked = maskedPressRefusal(
-      runtime,
+      binding,
       panelId,
       click?.kind === 'filter' ? click.filter : undefined,
     );
@@ -338,7 +338,7 @@ async function handleReadAction(
         },
       );
     }
-    const masked = maskedPressRefusal(runtime, panelId, filterName);
+    const masked = maskedPressRefusal(binding, panelId, filterName);
     if (masked) return masked;
     return toToolJsonObject({
       ok: true,

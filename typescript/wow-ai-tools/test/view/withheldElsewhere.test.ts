@@ -152,6 +152,44 @@ describe('a withheld value', () => {
     expect(runtime.getSnapshot().filters.values.who).toEqual([PHONE]);
   });
 
+  it('is told by no press of a tool on a shown group of the panel that set it', async () => {
+    const { runtime, call } = await openBoard(
+      board(
+        [
+          panel('p1', { contact: 'who' }),
+          panel(
+            'p3',
+            { warehouse: 'who' },
+            {
+              owned: {
+                definitionId: 'orders',
+                config: analysisConfig({
+                  groups: [{ type: 'terms', field: 'warehouse', alias: 'w' }],
+                } as never),
+              },
+              click: { kind: 'filter', filter: 'who' },
+            },
+          ),
+        ],
+        { fields: [text('who')] },
+      ),
+    );
+    await expect
+      .poll(() => runtime.panelRuntime('p3')?.getSnapshot().query.status, {
+        timeout: 2_000,
+      })
+      .toBe('success');
+    runtime.crossFilter('p3', { w: 'CN', count: 1 });
+    expect(runtime.getSnapshot().filters.from?.who).toBe('p3');
+    const press = await call('dashboard_control', {
+      action: 'cross_filter',
+      panelId: 'p3',
+      row: { w: 'CN', count: 1 },
+    });
+    expect(press).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(runtime.getSnapshot().filters.values.who).toEqual(['CN']);
+  });
+
   it('is carried off the board by no press a tool sets up', async () => {
     const { call } = await openBoard(board([panel('p1', { contact: 'who' })]));
     const set = await call('dashboard_control', {
