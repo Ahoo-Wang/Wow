@@ -152,6 +152,13 @@ export interface WowViewApp {
   readonly datasets: DatasetResources | null;
   readonly entities: readonly EntityBinding[];
   readonly bindings: readonly ViewBinding[];
+  /**
+   * Tells `listener` each time `bindings` changes — a refresh of the
+   * datasets, by `ready`, `refreshDatasets` or the dataset switcher, derived
+   * a route or a detail for one — so a host that drew them earlier reads
+   * them again (`ViewHost`). Answers the way to stop.
+   */
+  subscribeBindings?(listener: () => void): () => void;
   readonly callerKey?: string;
   /** Probes remote capabilities (when configured) and refreshes discovered datasets. */
   ready(options?: ReadOptions): Promise<WowViewAppReady>;
@@ -196,8 +203,12 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
         ? options.datasets
         : null;
 
+  const bindingListeners = new Set<() => void>();
   const datasets = datasetConfig
     ? new DatasetResources(engine, {
+        // Whoever refreshed — `ready`, the switcher — the bindings follow
+        // what the datasets now are (#9948).
+        onRefreshed: refreshed => rebuildBindings(refreshed.datasets),
         catalogs: [
           primaryDatasetCatalog(datasetClient, datasetConfig, entriesById),
           ...(datasetConfig.extraCatalogs ?? []),
@@ -248,15 +259,14 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
       }
     }
     dynamicBindings = [...derived, ...explicitBindings];
+    for (const listener of [...bindingListeners]) listener();
   };
 
   const refreshDatasets = async (
     readOptions: ReadOptions = {},
   ): Promise<DatasetRefresh> => {
     if (!datasets) return { datasets: [], duplicates: [] };
-    const refreshed = await datasets.refresh(readOptions);
-    rebuildBindings(refreshed.datasets);
-    return refreshed;
+    return datasets.refresh(readOptions);
   };
 
   const ready = (readOptions: ReadOptions = {}): Promise<WowViewAppReady> => {
@@ -281,6 +291,10 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
     entities,
     get bindings() {
       return dynamicBindings;
+    },
+    subscribeBindings(listener) {
+      bindingListeners.add(listener);
+      return () => bindingListeners.delete(listener);
     },
     ...(options.callerKey === undefined
       ? {}

@@ -162,6 +162,11 @@ export interface DatasetResourcesOptions {
   /** Told of each duplicate a refresh leaves out (`DatasetRefresh.duplicates`). */
   onDuplicate?(duplicate: DatasetDuplicate): void;
   /**
+   * Told when a refresh has put what it read in force, whoever asked for it:
+   * what the datasets now are, for a host that derives something from them.
+   */
+  onRefreshed?(refresh: DatasetRefresh): void;
+  /**
    * Told when the catalog at `catalog` cannot list its datasets: the ones it
    * served stay as they were, and the refresh goes on with the others. Only
    * when no catalog can list does the refresh fail.
@@ -329,7 +334,9 @@ export class DatasetResources {
     const datasets = [...this.held.values()].sort(
       (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
     );
-    return { datasets, duplicates };
+    const refreshed = { datasets, duplicates };
+    this.options.onRefreshed?.(refreshed);
+    return refreshed;
   }
 
   /** Whether `ticket`'s refresh is still the one in force: not called off, not overtaken. */

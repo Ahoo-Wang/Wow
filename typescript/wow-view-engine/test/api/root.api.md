@@ -1320,6 +1320,7 @@ export interface DatasetResourcesOptions {
     onCatalogError?(catalog: number, error: unknown): void;
     onDuplicate?(duplicate: DatasetDuplicate): void;
     onError?(entry: DatasetDirectoryEntry, error: unknown): void;
+    onRefreshed?(refresh: DatasetRefresh): void;
     onWordingError?(error: unknown): void;
 }
 
