@@ -171,7 +171,10 @@ class DatasetPublicationWatcherTest {
             late.datasets.map { it.name to it.status }.assert()
                 .containsExactly("shop.items" to DatasetStatus.PUBLISHED, "shop.orders" to DatasetStatus.RETIRED)
             // Older than the margin: the next full read's.
-            poll(since = 130_001L).datasets.map { it.name }.assert().containsExactly("shop.items")
+            val beyond = poll(since = 130_001L)
+            beyond.datasets.map { it.name }.assert().containsExactly("shop.items")
+            // The cursor never goes back to the changes answered again.
+            beyond.cursor.assert().isEqualTo(130_001L)
         }
 
     @Test
