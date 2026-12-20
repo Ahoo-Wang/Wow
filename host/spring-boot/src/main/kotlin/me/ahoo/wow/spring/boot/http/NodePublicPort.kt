@@ -58,8 +58,8 @@ import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
-import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.SmartInitializingSingleton
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -321,7 +321,13 @@ internal class NodePublicPort {
         @Qualifier("webFluxApiVersionStrategy") versions: ObjectProvider<ApiVersionStrategy>,
     ): HandlerMapping {
         val fallback = wowFallbackRoutes(manifest, callers, options, mappers.orderedStream().toList())
-        val cors = ConfiguredCors().also { registry -> configurers.orderedStream().forEach { it.addCorsMappings(registry) } }
+        val cors = ConfiguredCors().also { registry ->
+            configurers.orderedStream().forEach {
+                it.addCorsMappings(
+                    registry
+                )
+            }
+        }
         val delegate = RouterFunctionMapping(fallback).apply {
             setMessageReaders(codecConfigurer.getIfAvailable { ServerCodecConfigurer.create() }.readers)
             setCorsConfigurations(cors.configurations())
@@ -371,6 +377,7 @@ internal class NodePublicPort {
         callers: CallerResolver,
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
         if (authorizer?.decidesOperational != true) {
@@ -380,7 +387,8 @@ internal class NodePublicPort {
                     "(CommandAuthorizer.operational, or CoSec's with wow.cosec.authorizer.enabled)."
             }
         }
-        return parkedRoutes(node.parked, manifest, authorizer, callers, options)
+        val own = mappers.orderedStream().toList()
+        return parkedRoutes(node.parked, manifest, authorizer, callers, options, own, node.schedules::jobScopeOf)
     }
 
     /**
@@ -397,10 +405,11 @@ internal class NodePublicPort {
         callers: CallerResolver,
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val served = drops.ifAvailable ?: return RouterFunction { Mono.empty() }
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
-        return queryIndexRoutes(served, manifest, authorizer, callers, options)
+        return queryIndexRoutes(served, manifest, authorizer, callers, options, mappers.orderedStream().toList())
     }
 
     /**
@@ -416,9 +425,17 @@ internal class NodePublicPort {
         callers: CallerResolver,
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
+        mappers: ObjectProvider<ProblemMapper>,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
-        return scheduleOpsRoutes(node.schedules, manifest, authorizer, callers, options)
+        return scheduleOpsRoutes(
+            node.schedules,
+            manifest,
+            authorizer,
+            callers,
+            options,
+            mappers.orderedStream().toList()
+        )
     }
 
     /**

@@ -414,6 +414,26 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
     }
 
     @Test
+    fun `previous moves the range in the filter of the metric it reads`() = blocking {
+        val february = GreaterThanOrEqualFilter(CREATED_AT, "2025-02-01T00:00:00Z")
+        val rows = orders.aggregate(
+            AggregationQuery(
+                filter = AndFilter(listOf(EqualFilter(TENANT_COLUMN, "t1"), EqualFilter(CITY, "Beijing"))),
+                groupBy = listOf(AggregationGroup.DateHistogram(CREATED_AT, "month", AggregationDateUnit.MONTH)),
+                metrics = listOf(
+                    AggregationMetric.Count("orders", february),
+                    AggregationMetric.Derived("previous", DerivedExpression.Previous("orders", "month")),
+                ),
+            ),
+        )
+        // January holds one order, which February's count leaves out and the month before of February counts.
+        rows.map { it.get("orders").asLong() }.assert().containsExactly(0L, 1L)
+        rows.map { it.get("previous").takeUnless { node -> node.isNull }?.asDouble() }.assert()
+            .containsExactly(null, 1.0)
+        Unit
+    }
+
+    @Test
     fun `value metrics skip missing values and an empty input keeps the empty summary`() = blocking {
         val discount = QueryField("discount")
         val discounts = orders.aggregate(

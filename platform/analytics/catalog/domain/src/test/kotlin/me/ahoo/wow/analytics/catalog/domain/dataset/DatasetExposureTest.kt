@@ -63,7 +63,35 @@ class DatasetExposureTest {
     private fun sensitivity(name: String, was: DatasetSensitivity?, now: DatasetSensitivity?, exposes: Boolean) =
         Row(name, phone(was), phone(now), exposes)
 
+    private fun owner(sensitivity: DatasetSensitivity?, read: String = "`o`.`owner`"): DatasetArtifact {
+        val line = "`o`.`owner` AS `owner_id`"
+        check(line in published.ddl)
+        return published.copy(
+            fields = listOfNotNull(sensitivity?.let { DatasetField("owner_id", sensitivity = it) }) + published.fields,
+            ddl = published.ddl.replace(line, "$read AS `owner_id`"),
+        )
+    }
+
+    private val text = "toString(`o`.`owner`)"
+    private val display = DatasetSensitivity(DISPLAY)
+    private val confidential = DatasetSensitivity(CONFIDENTIAL)
+
     private val rows = listOf(
+        Row(
+            "a space and a tenant marked since",
+            published,
+            published.copy(
+                fields = published.fields + listOf("space_id", "tenant_id").map { DatasetField(it, sensitivity = display) }
+            ),
+            true,
+        ),
+        Row("an owner marked since", owner(null), owner(display), true),
+        Row("an owner marked since, shown by its text", owner(null), owner(display, text), true),
+        Row("an owner marked higher", owner(display), owner(confidential), true),
+        Row("an owner marked as before", owner(display), owner(display), false),
+        Row("an owner unmarked", owner(display), owner(null), false),
+        Row("an owner unmarked, shown as it is", owner(display, text), owner(null), false),
+        Row("another owner", owner(display), owner(display, "`o`.`phone`"), true),
         Row("the same", published, published, false),
         Row("another title and another version", published, published.copy(title = "T", version = 2), false),
         Row("another view, the same read", published, published.copy(ddl = "CREATE VIEW v AS\n$read"), false),

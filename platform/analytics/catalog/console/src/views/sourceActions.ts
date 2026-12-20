@@ -22,6 +22,7 @@ import {
   decided,
   firstRefusal,
   holds,
+  saidBy,
   stateOf,
   UNKNOWN_ROLES,
   type CallerRoles,
@@ -46,7 +47,7 @@ export const SOURCE_ACTION_WORDS = {
     "approveLowerConfirm-one":
       "Approve the lower protection of {count} source?",
     approveLowerBody:
-      "The values its wow_catalog row now protects less take the row's protection.",
+      "The values its wow_catalog row now protects less ({pending}) take the row's protection.",
     wowTable: "A Wow table: its wow_catalog row describes it.",
     draft: "A draft: it is reviewed first.",
     notDraft: "Already reviewed.",
@@ -72,7 +73,8 @@ export const SOURCE_ACTION_WORDS = {
     approveLower: "审批降低的保护",
     approveLowerConfirm: "审批 {count} 个数据源降低的保护？",
     "approveLowerConfirm-one": "审批 {count} 个数据源降低的保护？",
-    approveLowerBody: "其 wow_catalog 行现在保护较低的值，采用该行的保护。",
+    approveLowerBody:
+      "其 wow_catalog 行现在保护较低的值（{pending}），采用该行的保护。",
     wowTable: "Wow 表：由其 wow_catalog 行描述。",
     draft: "草稿：须先审查。",
     notDraft: "已经审查。",
@@ -161,11 +163,13 @@ export function sourceActions(
           () => (stateOf(row).kind === "WOW" ? true : t.analystTable),
           () => lowered(row),
         ),
-      confirm: {
+      // It names the values approved: those the row shows, the only ones sent.
+      confirm: (_input, rows) => ({
         title: t.approveLowerConfirm,
         body: t.approveLowerBody,
         tone: "danger",
-      },
+        values: { pending: saidBy(rows, pendingOf, ", ") },
+      }),
       run: (row) =>
         decided(row, (id, seen) =>
           commands.approveSensitivityChange(id, pendingOf(row), seen),

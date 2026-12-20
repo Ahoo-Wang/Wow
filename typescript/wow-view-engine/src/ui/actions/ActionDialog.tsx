@@ -15,7 +15,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { RotateCcwIcon } from 'lucide-react';
 import type { FilterValue, RecordKey } from '../../model/index.js';
 import type { EditorDescriptor } from '../../filter/index.js';
-import type { ActionFormField } from '../../runtime/actions.js';
+import { askedOver, type ActionFormField } from '../../runtime/actions.js';
 import type { PendingAction, PendingFieldOptions } from '../../react/index.js';
 import {
   AlertDialog,
@@ -115,13 +115,14 @@ export function ActionDialog({
   const opening = `${action.id}\u0000${place}\u0000${keys.join('\u0000')}`;
   // A selection's question counts what will be sent: 「跳过 4 条？」 over a
   // selection where 3 can be read as 4 going, the body then saying 3.
-  const sent = place === 'bulk' && able.length > 0 ? able : keys;
+  const sent = askedOver(place, keys, able);
   const count = sent.length;
   // What a record is called: its name where the definition gives rows one.
   const nameOf = (key: RecordKey) => shown.names?.get(key) ?? String(key);
   // One record is named, not counted: the one that will be sent.
   const record = count === 1 ? nameOf(sent[0]) : null;
   const values = {
+    ...confirm?.values,
     count,
     ...(record === null ? {} : { record }),
     ...(shown.value === null ? {} : { value: shown.value }),

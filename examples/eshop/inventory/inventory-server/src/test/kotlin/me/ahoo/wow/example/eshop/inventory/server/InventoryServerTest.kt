@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.client.wait
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.DisableJob
 import me.ahoo.wow.api.schedule.EnableJob
@@ -32,6 +33,7 @@ import me.ahoo.wow.test.server.wowServer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
 
 /** The inventory service as its `application.yaml` configures it, on random ports, driven by its typed clients. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -74,16 +76,23 @@ class InventoryServerTest {
         runBlocking { server.commands(EMPLOYEE).wait(ReceiveStock(3), "cap") }
     }
 
+    /**
+     * The job runs for every tenant, so its commands take a caller that may act across scopes, which no development
+     * caller does: an employee's role is not enough. What the authorizer then asks is [InventoryAuthorizationTest]'s.
+     */
     @Test
-    fun `the scheduled job's commands should be an employee's alone (UI-50)`() {
+    fun `the scheduled job's commands should take a caller that may act across scopes, whatever its role (UI-50)`() {
         val disable = DisableJob().toCommandRequest(RECEIVE_DELIVERIES) { type(JOBS) }
-        for (caller in listOf(Caller.ANONYMOUS, BUYER)) {
-            assertRejected { server.commands(caller).wait(disable) }.error.message.assert()
-                .contains("Only an employee sends wow.schedule.DisableJob")
-        }
-        runBlocking { server.commands(EMPLOYEE).wait(disable) }
         val enable = EnableJob.of(RECEIVE_DELIVERIES).toCommandRequest(RECEIVE_DELIVERIES) { type(JOBS) }
-        runBlocking { server.commands(EMPLOYEE).wait(enable) }
+        for (caller in listOf(Caller.ANONYMOUS, BUYER, EMPLOYEE)) {
+            for (command in listOf(disable, enable)) {
+                val refused = assertThrows<WowProblemException> {
+                    runBlocking { server.commands(caller).wait(command) }
+                }
+                refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.message.assert().contains("it takes a caller that may act across scopes")
+            }
+        }
     }
 
     private companion object {

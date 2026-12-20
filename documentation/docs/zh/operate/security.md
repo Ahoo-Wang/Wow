@@ -73,7 +73,7 @@ CORS 策略只放行你自己页面的来源。Wow 的客户端（包括生成�
 - **按作用域。** 无论授权器怎么说，内核都会拒绝作用于调用方作用域之外的聚合的命令，如同聚合不存在（`404 wow.aggregate.not-found`），查询也只返回调用方可以看的东西（[授权读取](#authorize-reads)）。
 - **按访问策略。** 有自己访问策略（其状态的 `AccessPolicy` Bean）的聚合，只在策略的 `write` 允许调用方修改它时才接受命令，取代作用域。被拒绝的调用方，若策略的 `read` 也对它隐藏该聚合，内核答 `404 wow.aggregate.not-found`，若它能读，答 `403 wow.aggregate.forbidden`；创建，以及改变聚合访问属性的命令，会在它留下的聚合上再检查一次。服务派生的命令和以服务自身身份发送的命令受信任；进程内客户端的默认调用方是匿名的，会被拒绝（[策略在哪里生效](../guide/ownership#where-a-policy-applies)、[哪些是受信的](../guide/ownership#what-is-trusted)）。
 
-运维人员操作停放聚合的路由 `/wow/ops/parked`、删除不再计划的查询索引的 `/wow/ops/query-indexes/drop-unplanned`，以及按需立即触发定时任务与聚合定时器的 `/wow/ops/schedules/run-job` 与 `/wow/ops/schedules/fire-timer` 默认关闭（`wow.http.ops.enabled`）。打开后，它们的动作和读取按系统命令 `wow.ledger.*` 与系统动作 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob`、`wow.schedule.FireTimer`（Wow 的运维命令）授权。除非有授权器决定它们（见下文），它们全部被拒绝（403 `wow.auth.forbidden`），默认从不放行，宿主在启动时发出警告。一个类型的查询索引为所有租户共有，所以删除它们的请求若来自只限于一个租户的调用方，在询问授权器之前就被拒绝。
+运维人员操作停放聚合的路由 `/wow/ops/parked`、删除不再计划的查询索引的 `/wow/ops/query-indexes/drop-unplanned`，以及按需立即触发定时任务与聚合定时器的 `/wow/ops/schedules/run-job` 与 `/wow/ops/schedules/fire-timer` 默认关闭（`wow.http.ops.enabled`）。打开后，它们的动作和读取按系统命令 `wow.ledger.*` 与系统动作 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob`、`wow.schedule.FireTimer`（Wow 的运维命令）授权。除非有授权器决定它们（见下文），它们全部被拒绝（403 `wow.auth.forbidden`），默认从不放行，宿主在启动时发出警告。涉及所有租户的动作若来自只限于一个租户的调用方，无论授权器怎么说都会被拒绝（[见下文](#whole-service-actions)）。
 
 Wow 内置聚合的系统命令在公开端口上遵循同一规则：定时任务的命令（`POST /<context>/schedule/{id}/wow.schedule.enable-job`、`wow.schedule.reschedule-job` 和 `wow.schedule.disable-job`）以及聚合类型的快照重建（`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`）。除非服务的某个授权器决定它们，公开端口对所有调用方（包括匿名调用方）都拒绝它们（403 `wow.auth.forbidden`），宿主在启动时说明这一点。只管别的事、对不认识的命令不提异议的授权器不会放开它们：决定它们的授权器要说明这一点（`CommandAuthorizer.decidesOperational`）。CoSec 的授权器（`wow.cosec.authorizer.enabled`）决定它们，由策略把它们的动作（[见下文](#action-names)）授予运维人员。网关模式的服务没有 CoSec 授权器，用 `CommandAuthorizer.operational` 给出自己的授权器。公开端口拒绝它们，内部端口对经调用发出的调用方请求也同样拒绝：任务自己的命令、Saga 发出的命令，以及服务自己在内部端口上的调用（如 ops 的）照常发送。聚合的生命周期命令（`wow.lifecycle.*`）作用于聚合本身，与它的领域命令一样授权并检查作用域。
 
@@ -101,6 +101,23 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 测试用 `Caller.of(subject = "olivia", roles = listOf("operator"))` 构造带角色的调用方。
 
 客户端永远不该发送的命令，例如由 Saga 记录的支付网关答复，应标注 `@InternalCommand`，而不是只靠策略挡住：漏配一条规则就会失守。公开端口不挂它的路由：无论策略怎样，请求它的应答都与任何未知路径相同：已认证的调用方得到 `404`，没有凭据则是 `401`；CoSec 的路由映射也不含它（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。内部端口照常受理 `wow.callers.<service>.commands` 许可的服务发来的调用，节点的授权器与对任何命令一样裁决它。
+
+### 涉及所有租户的动作 {#whole-service-actions}
+
+运维人员的有些动作涉及整个服务，而不是某一个租户。来自只限于一个租户的调用方时，这些动作在询问授权器之前就被拒绝（403 `wow.auth.forbidden`），错误详情说明它需要可以跨作用域行事的调用方：
+
+| 动作 | 位置 |
+| --- | --- |
+| 运行 `SYSTEM` 或 `SHARDED` 任务而不指明 `tenantId` | `POST /wow/ops/schedules/run-job` |
+| `SYSTEM` 或 `SHARDED` 任务实例的定时器（`aggregate` 为 `schedule`，`key` 为 `tick`） | `POST /wow/ops/schedules/fire-timer` |
+| 发给 `SYSTEM` 或 `SHARDED` 任务的命令：`enable-job`、`reschedule-job`、`disable-job` | 公开端口上的 `POST /<context>/schedule/{id}/wow.schedule.<command>`，以及内部端口上经由调用转来的调用方请求 |
+| 对 `SYSTEM` 或 `SHARDED` 任务实例的停放条目的动作：`retry`、`skip`、`mark-recoverable`、`apply-retry-spec` | `POST /wow/ops/parked/<action>` |
+| 删除不再计划的查询索引 | `POST /wow/ops/query-indexes/drop-unplanned` |
+| 读取节点的订阅 | `GET /wow/ops/subscriptions` |
+
+这些任务的实例位于默认租户 `(0)`，所以该租户的调用方与其他租户的调用方一样，只限于自己的租户。默认租户中若有节点不认识的任务的实例，也按这类任务处理。`TENANT` 任务以及其他所有聚合的定时器只涉及一个租户，该租户的调用方在授权器允许时可以操作它们。只限于一个租户的调用方还可以为自己的 `tenantId` 运行 `SYSTEM` 或 `SHARDED` 任务：处理函数返回的命令中只有发往该租户的会被发送，但处理函数会完整运行，包括它们自己所做的事，并且任务的常规 tick 会等待这次运行。
+
+只有一个租户的部署同样需要这样的调用方。使用 CoSec 时，运维人员是 `(platform)` 中具有 `wow.cosec.cross-scope.roles` 里某个角色的主体（[平台角色](#platform-roles)），任务命令要指明任务所在的租户：`Wow-Scope: tenant="(0)"`；`fire-timer` 和停放条目的动作则从请求体的 `tenantId` 读取。因此，这类任务失败后要恢复，重试或跳过它的停放条目也要由这样的运维人员来做；`(0)` 的调用方仍然可以读取该条目。在 ops 服务中，`(platform)` 的 `ops.operator` 无需跨作用域角色就能操作每个服务的条目，这些条目也在内（[ops 服务与控制台](./ops-console#who-may-do-what)）。不使用 CoSec 时，由应用的 `CallerResolver` 给运维人员设置 `crossScope = true`。宿主的开发调用方从不跨作用域行事，所以在开发 profile 中，表中的每个动作都需要这样的解析器。
 
 ### 动作名称 {#action-names}
 
@@ -508,7 +525,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:orderin
 - **没有豁免。** 只有一个租户的部署把持有这些角色的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中。
 - **开发调用方。** 宿主的开发调用方从不跨作用域行事：`Wow-Roles` 设置角色，其中的平台角色只在 `Wow-Tenant: (platform)` 时有效。
 
-服务也可以保留目标（`ReservedTargets`，`@ExperimentalWowApi`），例如视图存储保留它的所有者 `(shared)` 和 `(platform)` 的系统视图：服务的解析器给出的任何调用方都可以在 `Wow-Scope` 里指明它们。保留目标授予的仅此而已：它不带来到达范围（只有跨作用域的调用方能到达每个租户，在运维路由上也是如此），也不带来别的目标；谁能在那里写入由授权器决定。指明的租户不是调用方自己租户的保留目标，在那里只开放受其所有者限制的聚合，调用方此时处在目标的作用域里。即：不受访问策略约束的 `Ownership.OWNER` 聚合，或其策略要求该所有者的受约束聚合（`ownerAndSpace(caller)`，单独出现、作为 `allOf` 的一项，或出现在 `anyOf` 的每个分支里，视图存储的策略就是如此）。`Ownership.TENANT` 的聚合不检查所有者，只按声明判定的策略也不把调用方限制在任何所有者上，目标会向任何声明被接受的调用方开放那个租户的聚合。对它们的读取和命令一律答 403 `wow.auth.forbidden`，在每个入口都是如此，服务路由的 `call.queries` 与 `call.commands` 也包括在内。策略导致的拒绝会说明怎么改：对 `Ownership.OWNER` 的聚合，在策略里加上 `ownerAndSpace(caller)`，或不要保留该目标；对 `Ownership.TENANT` 的聚合，无论策略怎么写都不检查所有者，应当不保留该目标。数据集列表会略去目标不开放的数据集。只有这样的请求才会做这项检查：没有跨作用域权限的调用方指明了别的租户的保留目标。没有查询引擎的节点不读访问策略：它的状态读取按默认规则限制，目标指明的所有者对其有约束。因此指明租户的保留目标也必须指明所有者：服务保留了指明租户却未指明所有者的目标时不能启动，错误信息会说明要么指明所有者，要么不指明租户。
+服务也可以保留目标（`ReservedTargets`，`@ExperimentalWowApi`），例如视图存储保留它的所有者 `(shared)` 和 `(platform)` 的系统视图：服务的解析器给出的任何调用方都可以在 `Wow-Scope` 里指明它们。保留目标授予的仅此而已：它不带来到达范围（只有跨作用域的调用方能到达每个租户，在运维路由上也是如此），也不带来别的目标；谁能在那里写入由授权器决定。指明的租户不是调用方自己租户的保留目标，在那里只开放受其所有者限制的聚合，调用方此时处在目标的作用域里。即：不受访问策略约束的 `Ownership.OWNER` 聚合，或其策略要求该所有者的受约束聚合（`ownerAndSpace(caller)`，单独出现、作为 `allOf` 的一项，或出现在 `anyOf` 的每个分支里，视图存储的策略就是如此）。`Ownership.TENANT` 的聚合不检查所有者，只按声明判定的策略也不把调用方限制在任何所有者上，目标会向任何声明被接受的调用方开放那个租户的聚合。对它们的读取和命令一律答 403 `wow.auth.forbidden`，在每个入口都是如此，服务路由的 `call.queries` 与 `call.commands` 也包括在内。策略导致的拒绝会说明怎么改：对 `Ownership.OWNER` 的聚合，在策略里加上 `ownerAndSpace(caller)`，或不要保留该目标；对 `Ownership.TENANT` 的聚合，无论策略怎么写都不检查所有者，应当不保留该目标。没有绑定到本服务聚合的数据集，如果它的主表属于带访问策略的聚合，就同样按该策略判断。当这个聚合属于别的服务时，它的策略必须用声明式规则定义读取，由数据集携带该规则；用闭包定义的读取由那个服务决定，该数据集不开放。数据集列表会略去目标不开放的数据集。只有这样的请求才会做这项检查：没有跨作用域权限的调用方指明了别的租户的保留目标。没有查询引擎的节点不读访问策略：它的状态读取按默认规则限制，目标指明的所有者对其有约束。因此指明租户的保留目标也必须指明所有者：服务保留了指明租户却未指明所有者的目标时不能启动，错误信息会说明要么指明所有者，要么不指明租户。
 
 ## 租户 {#tenants}
 

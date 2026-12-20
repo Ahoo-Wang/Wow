@@ -15,6 +15,8 @@ package me.ahoo.wow.query.aggregation
 
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
+import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
@@ -41,6 +43,7 @@ import me.ahoo.wow.api.query.childFilters
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.resolve.DateOperands
 import me.ahoo.wow.query.resolve.integralLong
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.QueryViolation
@@ -62,8 +65,8 @@ import java.time.temporal.IsoFields
 import java.time.temporal.TemporalUnit
 
 /*
- * The earlier periods PREVIOUS windows read: each distinct step moves the bucket keys and the filter's range of its
- * date group back together. A step along the buckets walks the histogram's own sequence of buckets ([DateBuckets]),
+ * The earlier periods PREVIOUS windows read: each distinct step moves the bucket keys and the range of its date group,
+ * in the query's filter and in those of the metrics it reads, back together. A step along the buckets walks the histogram's own sequence of buckets ([DateBuckets]),
  * so across a daylight-saving transition it reaches the bucket before, never its own; a step of a period moves back on
  * the local wall clock (the same hour of the day before).
  */
@@ -117,7 +120,7 @@ internal data class PreviousStep(
     }
 
     /**
-     * [filter], the query's own, with every condition on the date group's field moved back by this step, or `null` when
+     * [filter], the query's own or a metric's, with every condition on the date group's field moved back by this step, or `null` when
      * it cannot be: the field is conditioned outside the top-level AND (inside an `ELEMENT_MATCH` too), or by a value
      * that is not an instant [temporal] encodes or that moved back leaves the instants it can encode. Admission refuses
      * such a query ([QueryViolation.PreviousUnshiftable]). [field] is the group's field as [filter] names it, from the
@@ -128,11 +131,27 @@ internal data class PreviousStep(
         val shifted = operands.map { operand ->
             when {
                 operand is FieldPredicate && operand.field == field -> shift(operand, temporal) ?: return null
+                // An AND within the AND is the same one: the events model holds each body condition in its own.
+                operand is AndFilter -> shift(operand, temporal, field) ?: return null
                 operand.conditions(field) -> return null
                 else -> operand
             }
         }
         return if (filter is AndFilter) AndFilter(shifted) else shifted.single()
+    }
+
+    /**
+     * The own filters of the metrics this step's windows of [query] read, by the metric's alias, each with its conditions
+     * on the date group's field moved back as [shift] moves the query's; `null` when one cannot be. A metric names its
+     * fields as the group does, in the innermost element, or at the root without one; a group of the root beside
+     * elements has a field no metric's filter reaches. Another metric's filter is no concern of the earlier period's.
+     */
+    fun shiftMetrics(query: AggregationQuery, temporal: Temporal?): Map<String, FilterExpression>? {
+        if (along.scope == AggregationGroupScope.ROOT && query.elements.isNotEmpty()) return emptyMap()
+        val read = query.windows.filterIsInstance<DerivedExpression.Previous>().filter { of(query, it) == this }
+            .mapTo(hashSetOf()) { it.metric }
+        return query.metrics.filter { it.alias in read }
+            .associate { it.alias to (shift(it.filter, temporal) ?: return null) }
     }
 
     @Suppress("CyclomaticComplexMethod") // One exhaustive table: each operator either moves its values or keeps none.
@@ -170,8 +189,7 @@ internal data class PreviousStep(
                 val unit = temporal as? Temporal.Epoch ?: EPOCH_MILLIS
                 unit.instantOf(epoch)?.let(::movedBack)?.let(unit::epochOf)
             }
-            value is String -> shiftText(value)
-            else -> null
+            else -> value?.let(DateOperands::textOf)?.let(::shiftText)
         }
     }
 
@@ -179,10 +197,12 @@ internal data class PreviousStep(
      * An ISO-8601 instant, offset date-time, local date-time or date moved back as the instant every reader reads it
      * as ([parseInstant]: one without an offset at UTC), so its spellings of one instant move alike (#6390). It keeps
      * the form it came in: an offset date-time its offset, one without an offset its UTC wall clock, and a date stays
-     * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time.
+     * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time. In a form that only
+     * admission reads ([DateOperands]), it becomes the instant's text at UTC.
      */
     private fun shiftText(text: String): String? {
-        val instant = parseInstant(text) ?: return null
+        // A metric's operands come as they were sent, in the forms admission reads beside those a backend does.
+        val instant = parseInstant(text) ?: return DateOperands.instantOf(text)?.let(::movedBack)?.toString()
         val time = text.indexOf('T')
         return try {
             val moved = back(instant)
@@ -229,6 +249,18 @@ internal fun FilterExpression.conditions(field: QueryField<*>): Boolean = when (
     is ExpressionFilter -> field in expression.fields
     is SearchFilter -> field in fields
     else -> childFilters().any { it.conditions(field) }
+}
+
+/** This metric with [filter] as its own; a derived one has none. */
+internal fun AggregationMetric.withFilter(filter: FilterExpression): AggregationMetric = when (this) {
+    is AggregationMetric.Count -> copy(filter = filter)
+    is AggregationMetric.Any -> copy(filter = filter)
+    is AggregationMetric.Numeric -> copy(filter = filter)
+    is AggregationMetric.Percentile -> copy(filter = filter)
+    is AggregationMetric.DistinctCount -> copy(filter = filter)
+    is AggregationMetric.First -> copy(filter = filter)
+    is AggregationMetric.Last -> copy(filter = filter)
+    is AggregationMetric.Derived -> this
 }
 
 private fun AggregationDateUnit.temporalUnit(): TemporalUnit = when (this) {

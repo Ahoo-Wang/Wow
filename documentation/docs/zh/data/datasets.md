@@ -13,12 +13,12 @@ description: 在分析目录中基于数仓的表定义数据集，审核它的�
 
 数仓所配置的数据库中的每张表和每个视图都是一个源，它的 ID 为 `<connection>:<database>:<table>`。源有两种：
 
-- **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。它只从 `writer` 列为 `MATERIALIZED currentUser()`、引擎为 `ReplacingMergeTree` 的 `wow_catalog` 读取这些行，与 Sink 建表时一样，这样一行才说明是哪个账户插入的；若某个库的 `wow_catalog` 是别的形态，同步该库的源会失败，并指出这张表。
+- **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。它只从 `writer` 列为 `MATERIALIZED currentUser()`、引擎为 `ReplacingMergeTree` 的 `wow_catalog` 读取这些行，与 Sink 建表时一样，这样一行才说明是哪个账户插入的；若某个库的 `wow_catalog` 是别的形态，同步该库的源会失败，并指出这张表。同一内容的行，每个账户的最后一行都会读取，所以一个账户的行不会遮住另一个账户的行；在排序键尚不含写入者时创建的 `wow_catalog` 中，合并仍会永久丢弃其中一行，直到重建这张表（[wow_catalog](../operate/clickhouse#wow-catalog)）。
 - **分析人员的表**从它的列起草（`DraftSource`）并接受审核：声明它的租户、所有者和空间列，以及它对已知聚合的引用（`ReviseSource`），或者把它声明为共享维度（`tenantless`），即没有租户列、任何租户的数据集都可以关联的表，例如地区；记录每个字符串列的保护级别（`ReviewSourceSensitivity`）；最后由审批人把它标记为已审核（`MarkSourceReviewed`）。
 
 对分析人员的源来说，一行若说明表中的行由访问策略决定，则无论由谁写入都会被遵守，因为它只要求更多的保护。分析人员不能起草这样的表；分析人员的源若其表后来有了这样的一行，就既不能标记为已审核，也不能批准，任何数据集都不读取它：原本读取它的数据集转为需要修订，其查询以 409 `wow.query.dataset-unavailable` 回答。每个写入者以最后一行为准；没有说明是否由策略决定的行按有策略处理，除非同一写入者另有说明了的行。因此，其 Sink 为分析目录供数的节点要运行查询引擎：没有查询引擎的 Sink 无法说明，只由这类节点写入的表，任何数据集都不读取（[wow_catalog](../operate/clickhouse#wow-catalog)）。重新创建的表，或没有任何行的 `wow_catalog`，都不会终止拒绝。
 
-用 `SELECT database, table, writer, access FROM <database>.wow_catalog FINAL WHERE access != 'default'` 找出涉及的表。然后，或者由拥有该聚合的服务提供这个数据集（[从服务发布数据集](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），或者让分析目录依据受信任写入者的、与表相符的行把这张表采纳为 Wow 源，再修订数据集。如果这一行已经过时，例如来自不再使用的账户，或这张表已不再是 Wow 表，就删除它，并由审批人再次把源标记为已审核。源在分析目录的监视器下一次查看时被拒绝；设置 `wow.analytics.catalog.watch.enabled: false` 时，已有的源只在审核或批准时被拒绝。一行既按名字、也按表的 uuid 属于它的表，因此后来改名的表也能找到，条件是仍在同一个数据库中，并且还没有使用旧名字的新表写入一行来取代它。在分析目录读取的数据库中，由 `Distributed` 定义相互关联的表持有相同的行：只要其中一张表由受信任的行描述，或有任何一行说明它的行由策略决定，分析人员就不能起草其他几张。其他能给出这些行的表没有任何说明，例如视图，`Merge`、`Buffer` 或 `Dictionary` 表，物化视图的 `TO` 表，或者改名后留存的表，需要审核者自己留意。
+用 `SELECT database, table, writer, argMax(access, written_at) AS says FROM <database>.wow_catalog GROUP BY database, table, writer HAVING says != 'default'` 按每个写入者的最后一行找出涉及的表。然后，或者由拥有该聚合的服务提供这个数据集（[从服务发布数据集](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），或者让分析目录依据受信任写入者的、与表相符的行把这张表采纳为 Wow 源，再修订数据集。如果这一行已经过时，例如来自不再使用的账户，或这张表已不再是 Wow 表，就删除它，并由审批人再次把源标记为已审核。源在分析目录的监视器下一次查看时被拒绝；设置 `wow.analytics.catalog.watch.enabled: false` 时，已有的源只在审核或批准时被拒绝。一行既按名字、也按表的 uuid 属于它的表，因此后来改名的表也能找到，条件是仍在同一个数据库中，并且还没有使用旧名字的新表写入一行来取代它。在分析目录读取的数据库中，由 `Distributed` 定义相互关联的表持有相同的行：只要其中一张表由受信任的行描述，或有任何一行说明它的行由策略决定，分析人员就不能起草其他几张。其他能给出这些行的表没有任何说明，例如视图，`Merge`、`Buffer` 或 `Dictionary` 表，物化视图的 `TO` 表，或者改名后留存的表，需要审核者自己留意。
 
 Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降低了它时，要由审批人接受这个改变（`ApproveSensitivityChange`），数据集才会看到它。
 
@@ -66,7 +66,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 
 - **关联**以租户为键，所以没有哪一行会关联到另一个租户的行，除非被关联的源是审批人审核过的共享维度：各租户共享的正是这种关联。租户关联键始终配对整列（`<alias>.<column>`）；其余关联键可在任意一侧引用整列（`<alias>.<column>`）或 JSON 列内的嵌套子路径（`<alias>.<column>.<path>`），并遵循与列相同的 `wow_catalog.declared_paths` 和敏感血缘校验规则。`kind` 默认为 `INNER`；`LEFT` 关联缺失的一侧为 `null`。
 - **列**取一个源的值 `<alias>.<column>`，或 JSON 列中的值 `<alias>.<column>.<path>`，或一个 `expression`。对于 Wow 表，文档列内的子路径只有在该聚合的 schema 通过 `wow_catalog.declared_paths` 声明时才能绑定（`{key}` 匹配类型化映射的键）：任何未声明的路径——例如运行时子类的属性、开放对象下的嵌套键，或尚未进入已采纳 schema 的新节点字段——都会被拒绝，因为 schema 未描述的值无法确认是安全的。表达式是一门小语言：引用、字面量、算术和比较、`and`、`or`、`not`、`in`、`between`、`is null`，以及对一组固定的 ClickHouse 函数的调用，即对同一行的值做的转换、日期、文本、条件和算术。任何读取其他行、其他表或服务器的东西都不能调用。`filters` 也是表达式，按查询过滤的方式解读。
-- **保护级别**跟随血缘：由敏感值计算出的列，与那个值受到同样的保护；列可以声明自己的保护级别（`sensitivity`），低于其血缘要求的声明需要审批人才能发布。
+- **保护级别**跟随血缘：由敏感值计算出的列，与那个值受到同样的保护；列可以声明自己的保护级别（`sensitivity`），低于其血缘要求的声明需要审批人才能发布。主体的租户、所有者和空间列在数据集中是 `tenant_id`、`owner_id` 和 `space_id`，它们也跟随源：源标记为敏感的列，与其他列一样在结果中脱敏、在比较中受限，而调用方的作用域仍然比较存储的值。`tenant_id` 受保护的数据集按页或以列表读取，不能用游标读取，它的流也不能续传：位置中含有租户。
 - `identity` 指明标识一行的列，`eventTime` 指明相对时间过滤默认读取的列。两者都不能是受保护的列，即血缘所保护的列（除非它的 `sensitivity` 把保护降为无，这需要审批人）或自己声明了保护（带级别的 `sensitivity`）的列：指向这样一列的定义在起草或修订时会被拒绝，与服务的数据集文件相同（[从服务发布数据集](../guide/datasets#protection)）。
 
 分析目录在定义起草或修订（`ReviseDataset`）时对照目录检查它，并拒绝指明未知源或列、跨租户关联，或调用了函数集之外的函数的定义。忽略大小写的文本判断 `containsIgnoreCase`、`startsWithIgnoreCase` 和 `endsWithIgnoreCase` 拿一个值与引号里写出的文本比较，如 `containsIgnoreCase(o.note, 'σ')`，第二个操作数是别的东西即被拒绝：它按 Unicode 的简单大小写折叠比较两者，与查询里忽略大小写的过滤在每个存储上一样，所以 `λόγος` 包含 `σ`、`Maſſe` 以 `mas` 开头，不论 ClickHouse 自己的大小写函数怎么说。

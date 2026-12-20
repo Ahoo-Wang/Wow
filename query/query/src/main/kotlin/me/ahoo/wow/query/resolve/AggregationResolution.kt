@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.inputExpression
 import me.ahoo.wow.query.aggregation.PreviousStep
 import me.ahoo.wow.query.aggregation.conditions
 import me.ahoo.wow.query.aggregation.requireSupported
+import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.resolve.QueryResolver.At
 import me.ahoo.wow.query.resolve.QueryResolver.Companion.ROOT
 import me.ahoo.wow.query.resolve.QueryResolver.Scope
@@ -97,8 +98,9 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
     }
 
     /**
-     * Checks that each PREVIOUS step of [query] reads its earlier period: the steps move the root filter's range back
-     * and nothing else, so no filter of an element, whose array is of [containers], conditions the date group's field.
+     * Checks that each PREVIOUS step of [query] reads its earlier period: the steps move the range of the root filter and
+     * of the filters of the metrics they read, and nothing else, so no filter of an element, whose array is of
+     * [containers], conditions the date group's field.
      */
     private fun requireShiftable(query: AggregationQuery, containers: List<QueryField<*>>) {
         PreviousStep.of(query).forEach { step ->
@@ -107,7 +109,9 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
             val inElement = query.elements.zip(containers).any { (element, container) ->
                 field.relativeTo(container)?.let(element.filter::conditions) == true
             }
-            requireValid(!inElement && step.shift(resolver.clientFilter, resolved.temporal, field) != null) {
+            val movable = !inElement && step.shift(resolver.clientFilter, resolved.temporal, field) != null &&
+                step.shiftMetrics(query, resolved.temporal) != null
+            requireValid(movable) {
                 QueryViolation.PreviousUnshiftable(field)
             }
         }
@@ -215,17 +219,6 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
         is AggregationMetric.Percentile -> expression.fields
         is AggregationMetric.DistinctCount -> expression.fields
         is AggregationMetric.Edge -> listOfNotNull(field, orderBy)
-    }
-
-    private fun AggregationMetric.withFilter(filter: FilterExpression): AggregationMetric = when (this) {
-        is AggregationMetric.Count -> copy(filter = filter)
-        is AggregationMetric.Any -> copy(filter = filter)
-        is AggregationMetric.Numeric -> copy(filter = filter)
-        is AggregationMetric.Percentile -> copy(filter = filter)
-        is AggregationMetric.DistinctCount -> copy(filter = filter)
-        is AggregationMetric.First -> copy(filter = filter)
-        is AggregationMetric.Last -> copy(filter = filter)
-        is AggregationMetric.Derived -> this
     }
 
     /** FIRST / LAST read one single value and order by one single sortable value, neither of them protected. */

@@ -228,6 +228,17 @@ object ScheduleJobModel {
             setOf(job.name)
         }
 
+    /**
+     * The id of the manual run [run] of the job instance [instance]: what a run on demand is recorded under, the entry
+     * it parks included. `@` is in no job's name.
+     */
+    @JvmStatic
+    fun manualRunId(instance: String, run: String): String = "$instance$MANUAL_RUN$run"
+
+    /** The job instance's id [id] is of: what a [manualRunId] is a run of, [id] itself for any other. */
+    @JvmStatic
+    fun jobOf(id: String): String = id.substringBefore(MANUAL_RUN)
+
     /** The partition named by a [JobScope.SHARDED] instance's id `<job>~<partition>~<n>`, or null when [id] is not one. */
     @JvmStatic
     fun shardPartitionOf(job: String, id: String): Int? {
@@ -357,6 +368,9 @@ object ScheduleJobModel {
         val rule = override?.over(job.rule) ?: job.rule
         rule.also { if (fires) ScheduleSlots.requireFires(it) else ScheduleSlots.validate(it) }
     }
+
+    /** What sets a manual run's id apart from its instance's. */
+    private const val MANUAL_RUN = "@manual-"
 
     /** The operator id of the host's own job commands. */
     private val SYNC_OPERATOR = Operator.system(ScheduleJobs.COMPONENT).id

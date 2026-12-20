@@ -335,11 +335,11 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
     /** No aggregate: `write { denyAll() }` for one no caller changes. */
     fun denyAll(): AccessPredicate = AccessPredicate.Denied
 
-    /** The first value of the caller's claim [name], or null when the caller does not hold it. */
-    fun Caller.claim(name: String): String? = attributes[name]?.firstOrNull()
+    /** The first value of the caller's claim [name] that is not blank, or null when the caller holds none. */
+    fun Caller.claim(name: String): String? = claimsOf(this, name).firstOrNull()
 
-    /** The values of the caller's claim [name], none when the caller does not hold it. */
-    fun Caller.claims(name: String): List<String> = attributes[name].orEmpty()
+    /** The values of the caller's claim [name], a blank one left out: none when the caller does not hold it. */
+    fun Caller.claims(name: String): List<String> = claimsOf(this, name)
 
     /**
      * The default rule of [caller] ([ScopeAccess]): the aggregates whose owner is the owner of the scope the caller acts

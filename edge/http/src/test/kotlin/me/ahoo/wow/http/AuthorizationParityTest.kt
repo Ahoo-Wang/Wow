@@ -83,7 +83,7 @@ class AuthorizationParityTest {
                 manifest,
                 CommandAuthorizer.operational { _, _ -> denial },
                 headerCallers,
-            ),
+            ) { _, _ -> null },
         )
         .build()
         .post().uri("${OpsPaths.PARKED}/${OpsPaths.RETRY}")
