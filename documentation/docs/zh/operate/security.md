@@ -100,7 +100,7 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 
 测试用 `Caller.of(subject = "olivia", roles = listOf("operator"))` 构造带角色的调用方。
 
-客户端永远不该发送的命令，例如由 Saga 记录的支付网关答复，应标注 `@InternalCommand`，而不是只靠策略挡住：漏配一条规则就会失守。公开端口不挂它的路由：无论调用方是谁、策略怎样，请求它都答 `404`，与任何未知路径的 problem 相同；CoSec 的路由映射也不含它（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。内部端口照常受理 `wow.callers.<service>.commands` 许可的服务发来的调用，节点的授权器与对任何命令一样裁决它。
+客户端永远不该发送的命令，例如由 Saga 记录的支付网关答复，应标注 `@InternalCommand`，而不是只靠策略挡住：漏配一条规则就会失守。公开端口不挂它的路由：无论策略怎样，请求它的应答都与任何未知路径相同：已认证的调用方得到 `404`，没有凭据则是 `401`；CoSec 的路由映射也不含它（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。内部端口照常受理 `wow.callers.<service>.commands` 许可的服务发来的调用，节点的授权器与对任何命令一样裁决它。
 
 ### 动作名称 {#action-names}
 

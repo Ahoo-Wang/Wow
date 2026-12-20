@@ -48,7 +48,7 @@ outline: deep
 
 上下文自己的服务路由（它的代码声明的处理函数）按 Manifest 列出的样子提供。`wow.http.ops.enabled: true`（默认关闭）还提供运维人员的路由：`/wow/ops/parked` 下的停放条目、读取节点订阅的 `GET /wow/ops/subscriptions`、删除未计划查询索引的 `POST /wow/ops/query-indexes/drop-unplanned`，以及 `/wow/ops/schedules` 下的定时任务与定时器立即触发（`run-job` 与 `fire-timer`；[定时命令](../guide/scheduling#run-on-demand)、[运维控制台](../operate/ops-console)）。
 
-某个上下文路径下的其他任何请求，都是一个 `404` problem。
+某个上下文路径下的其他任何请求，在认证调用方之后都是一个 `404` problem；没有凭据时与存在的路由一样是 `401`。
 
 ## 请求头 {#request-headers}
 
@@ -203,7 +203,7 @@ hop  := "accepted" ["(" context ")"]
 | 响应头 | 用于 | 含义 |
 | --- | --- | --- |
 | `ETag` | 状态读取、描述符 | 应答的版本，强标签（状态读取写的是 `"3-…"`），供 `If-None-Match` 使用，也供命令的 `If-Match` 使用（[实体标签](./protocols#entity-tags)） |
-| `Cache-Control` | 状态读取、描述符，以及它们的 `304`；公开端口上其他没有自己设置它的 `GET` | `private, no-cache`：谁能读到这个应答、读到的是什么（状态读取所在的租户和作用域，调用方能看到的数据集），都取决于调用方。共享缓存不存储它；私有缓存可以保留它，但每次都带 `If-None-Match` 重新询问（[实体标签](./protocols#entity-tags)） |
+| `Cache-Control` | 状态读取、描述符，以及它们的 `304`；Wow 的路由或错误处理所答的、没有自己设置它的其他 `GET` 或 `HEAD`。服务路由不能自己设置它 | `private, no-cache`：谁能读到这个应答、读到的是什么（状态读取所在的租户和作用域，调用方能看到的数据集），都取决于调用方。共享缓存不存储它；私有缓存可以保留它，但每次都带 `If-None-Match` 重新询问（[实体标签](./protocols#entity-tags)） |
 | `Wow-Rebuilding` | 快照查询、描述符 | 聚合类型的快照正在重建或回填时为 `true`：应答可能缺少重建尚未到达的内容 |
 | `Retry-After` | problem | 重试何时可能越过这个 problem，以整秒计 |
 

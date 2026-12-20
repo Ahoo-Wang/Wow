@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.Answer
+import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
@@ -94,13 +95,11 @@ class QueryIndexRoutesTest {
         asked.assert().isEmpty()
     }
 
-    /** What is wrong with the JSON, as the query routes say it, and not which class of the server's read it. */
+    /** Where the JSON is wrong, as the query routes say it: no class of the server's, and none of the body's text. */
     @Test
-    fun `a body that is not JSON is told so without a class name`() {
-        val refused = client().drop("{")
-        refused.status.assert().isEqualTo(400)
-        refused.body!!["detail"].asString().assert().startsWith("The body is not JSON: ")
-            .doesNotContain("Exception").doesNotContain("jackson")
+    fun `a body that is not JSON is told where, without a class name or its own text`() {
+        NOT_JSON.mapValues { (body, _) -> client().drop(body).body!!["detail"].asString().removePrefix("The body ") }
+            .assert().isEqualTo(NOT_JSON)
     }
 
     @Test

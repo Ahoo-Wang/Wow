@@ -100,7 +100,7 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 
 A test names a caller with roles as `Caller.of(subject = "olivia", roles = listOf("operator"))`.
 
-A command no client should ever send, such as a payment gateway's answer that a saga records, is marked `@InternalCommand` instead of being guarded by a policy alone, which one missing rule would undo. The public port serves no route of it: a request to one is answered `404`, the problem of any unknown path, whatever the caller and the policies, and the CoSec route map leaves it out ([Keep a command internal](../guide/aggregates#keep-a-command-internal)). The internal port still takes it from the services `wow.callers.<service>.commands` permits, and the node's authorizers decide it as any command.
+A command no client should ever send, such as a payment gateway's answer that a saga records, is marked `@InternalCommand` instead of being guarded by a policy alone, which one missing rule would undo. The public port serves no route of it: a request to one is answered as any unknown path is, `404` to an authenticated caller and `401` without credentials, whatever the policies, and the CoSec route map leaves it out ([Keep a command internal](../guide/aggregates#keep-a-command-internal)). The internal port still takes it from the services `wow.callers.<service>.commands` permits, and the node's authorizers decide it as any command.
 
 ### Action names {#action-names}
 

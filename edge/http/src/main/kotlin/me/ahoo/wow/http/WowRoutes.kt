@@ -33,7 +33,6 @@ import me.ahoo.wow.http.command.CommandHandler
 import me.ahoo.wow.http.command.CommandTarget
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
-import me.ahoo.wow.http.ops.answering
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
@@ -83,7 +82,7 @@ import java.util.Locale
  *   compiler writes it. The system commands are among them, routed as the Manifest says ([systemTarget]): the
  *   lifecycle commands an aggregate lists, its snapshot rebuild, and the job commands of its context. An internal
  *   command's routes (`@InternalCommand`, `CommandManifest.internal`) are not served here but on the internal port
- *   ([callRoutes]): a request to one is the 404 problem of any unknown path, which does not say the command exists;
+ *   ([callRoutes]): a request to one is answered as any unknown path is, which does not say the command exists;
  * - `GET /{context}/{aggregate}/{id}/state`, `?version=`, `?at=` and `GET …/{id}/state/trace` read [reads], and
  *   `GET /{context}/{aggregate}/state` and `…/state/trace` the caller's own aggregate of one whose id is its owner's,
  * in the tenant the gateway's [tenants][CommandGateway.tenants] decide, as for a command;
@@ -100,7 +99,7 @@ import java.util.Locale
  * - `GET /wow/openapi` answers the OpenAPI 3.1 document of these routes ([openApiOf],.2), the internal commands left
  *   out, unless
  *   [WowHttpOptions.openApiEndpoint] is off;
- * - any other request under a context of the Manifest is a 404 problem.
+ * - any other request under a context of the Manifest is a 404 problem, once its caller is authenticated.
  *
  * Every route is authenticated by [callerResolver] (401 `wow.auth.unauthenticated` when it returns null; 403
  * `wow.auth.forbidden` when it returns a service identity, which the internal port alone takes). Before it,
@@ -199,7 +198,7 @@ fun wowRoutes(
             }
         }
         if (includeFallback) {
-            contextFallback(manifest, parameters, statuses, authenticator)
+            contextFallback(manifest, parameters, problems, authenticator)
         }
     }.filter(PublicRequests.of(statuses, options, parameters))
 }
@@ -210,31 +209,34 @@ fun wowRoutes(
  * `includeFallback = false`, so application `@RestController` routes under a context path match first while genuinely
  * unmatched paths still receive 404 `application/problem+json`. As on every route, the caller is authenticated first,
  * with [callerResolver]: a request without credentials is 401 whether the context has such a route or not, so which
- * commands and queries a service has is told to an authenticated caller alone, as its documents are.
+ * commands and queries a service has is told to an authenticated caller alone, as its documents are. A resolver that
+ * fails is answered as on those routes, by the application's [mappers] for a failure of its own.
  */
 @InternalWowApi
 fun wowFallbackRoutes(
     manifest: Manifest,
     callerResolver: CallerResolver,
     options: WowHttpOptions = WowHttpOptions(),
+    mappers: List<ProblemMapper> = emptyList(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val parameters = RouteParameters()
     val authenticator = Authenticator.public(callerResolver, statuses, options)
-    return wowRouter { contextFallback(manifest, parameters, statuses, authenticator) }
+    val problems = FailureProblems.of(manifest, statuses, mappers)
+    return wowRouter { contextFallback(manifest, parameters, problems, authenticator) }
         .filter(PublicRequests.of(statuses, options, parameters))
 }
 
 private fun WowRouterDsl.contextFallback(
     manifest: Manifest,
     parameters: RouteParameters,
-    statuses: ErrorStatuses,
+    problems: FailureProblems,
     authenticator: Authenticator,
 ) {
     manifest.contexts.map { it.name }.distinct().forEach { context ->
         parameters.noRoute("/$context/**")
         path("/$context/**") { request ->
-            statuses.answering {
+            problems.answering {
                 authenticator.authenticate(request)
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").toResponse()
             }

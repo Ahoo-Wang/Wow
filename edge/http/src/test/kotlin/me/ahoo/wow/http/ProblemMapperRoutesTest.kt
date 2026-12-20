@@ -38,6 +38,7 @@ import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
 import org.junit.jupiter.api.Test
+import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration.Companion.seconds
 
@@ -125,6 +126,25 @@ class ProblemMapperRoutesTest {
         unmapped.status.assert().isEqualTo(500)
         unmapped.body!!.has("code").assert().isFalse()
         unmapped.body.toString().assert().doesNotContain("IdP")
+    }
+
+    @Test
+    fun `a caller resolver that fails is answered on an unknown path as on a known one`() {
+        val node = node(upstream)
+        val fallback = WebTestClient
+            .bindToRouterFunction(wowFallbackRoutes(manifest, callers, mappers = listOf(upstream))).build()
+        mapOf("upstream" to UPSTREAM, "problem" to IDP_DOWN).forEach { (says, code) ->
+            val headers = mapOf(IDP to says)
+            val known = node.get("/$CONTEXT/cart/c-1/state", headers = headers)
+            known.body!!["code"].asString().assert().isEqualTo(code)
+            val unknown = node.get("/$CONTEXT/no-such-route", headers = headers)
+            unknown.status.assert().describedAs(says).isEqualTo(known.status)
+            unknown.body.assert().describedAs(says).isEqualTo(known.body)
+            val mounted = fallback.get().uri("/$CONTEXT/no-such-route").header("X-User", "alice")
+                .header(IDP, says).answer()
+            mounted.status.assert().describedAs(says).isEqualTo(known.status)
+            mounted.body.assert().describedAs(says).isEqualTo(known.body)
+        }
     }
 
     @Test

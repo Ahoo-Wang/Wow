@@ -48,7 +48,7 @@ An internal command (`@InternalCommand`, `"internal": true` in the Manifest) has
 
 A context's own service routes, the handlers its code declares, are served as its Manifest lists them. `wow.http.ops.enabled: true` (off by default) also serves the operator's routes: the parked entries under `/wow/ops/parked`, the read of the node's subscriptions (`GET /wow/ops/subscriptions`), the drop of unplanned query indexes (`POST /wow/ops/query-indexes/drop-unplanned`), and immediate schedule triggers under `/wow/ops/schedules` (`run-job` and `fire-timer`; [Scheduled Commands](../guide/scheduling#run-on-demand), [Ops Console](../operate/ops-console)).
 
-Any other request under a context's path is a `404` problem.
+Any other request under a context's path is a `404` problem, once its caller is authenticated: without credentials it is `401`, as on a route that exists.
 
 ## Request headers
 
@@ -203,7 +203,7 @@ A hop without a context is in the command's context. After a saga's `handled` ho
 | Response header | On | Means |
 | --- | --- | --- |
 | `ETag` | State reads, descriptors | The answer's version as a strong tag (a state read's `"3-…"`), for `If-None-Match`, and for `If-Match` on a command ([Entity tags](./protocols#entity-tags)) |
-| `Cache-Control` | State reads, descriptors, their `304` too, and every other `GET` of the public port that sets none | `private, no-cache`: who may read the answer, and what it reads (the tenant and scope of a state read, the datasets a caller sees), is the caller's. A shared cache stores none of it; a private one keeps it and asks again with `If-None-Match` each time ([Entity tags](./protocols#entity-tags)) |
+| `Cache-Control` | State reads, descriptors, their `304` too, and every other `GET` or `HEAD` that Wow's routes or its error handling answer and that sets none. A service route sets none of its own | `private, no-cache`: who may read the answer, and what it reads (the tenant and scope of a state read, the datasets a caller sees), is the caller's. A shared cache stores none of it; a private one keeps it and asks again with `If-None-Match` each time ([Entity tags](./protocols#entity-tags)) |
 | `Wow-Rebuilding` | Snapshot queries, descriptors | `true` while the aggregate type's snapshots are being rebuilt or backfilled: the answer may lack what the rebuild has not reached yet |
 | `Retry-After` | Problems | When a retry may get past the problem, in whole seconds |
 

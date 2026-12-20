@@ -601,3 +601,21 @@ fun HttpNode.get(path: String, user: String? = "alice", headers: Map<String, Str
         user?.let { http.set("X-User", it) }
         headers.forEach { (name, value) -> http.set(name, value) }
     }.answer()
+
+/**
+ * Bodies that do not read as a request's JSON, and what a route says of each after naming its body: where it goes wrong, never
+ * with the client's own text (#8115) or a name of the JSON library's.
+ */
+val NOT_JSON: Map<String, String> = linkedMapOf(
+    "{" to "is not JSON (line 1, column 2).",
+    "secret12a4" to "is not JSON (line 1, column 1).",
+    """{"a":secret12a4}""" to "is not JSON (line 1, column 6).",
+    "[".repeat(DEEP) to TOO_LARGE,
+    """{"a":${"9".repeat(DEEP)}}""" to TOO_LARGE,
+    """{"secret12a4":1,"secret12a4":2}""" to "gives a property twice (line 1, column 29).",
+)
+
+private const val TOO_LARGE = "nests too deep, or holds a number or a name that is too long."
+
+/** Past what a request's JSON may nest, and past the digits one of its numbers may have. */
+private const val DEEP = 1_001

@@ -14,6 +14,7 @@
 package me.ahoo.wow.http
 
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
@@ -67,6 +68,9 @@ internal object SecurityHeaders {
      * says otherwise (RFC 9111, 4.2.2): one that sets no `Cache-Control` is its caller's, [EntityTags.CACHE_CONTROL].
      */
     fun wrapRead(response: ServerResponse): ServerResponse = SecurityHeadersResponse(response, privateAnswer = true)
+
+    /** Whether [method] is a read's, whose answer a cache may keep: `GET` or `HEAD`. */
+    fun isRead(method: HttpMethod): Boolean = method == HttpMethod.GET || method == HttpMethod.HEAD
 
     /** [applyDefaults], and the `Cache-Control` of a [privateAnswer] that sets none. */
     internal fun applyDefaults(headers: HttpHeaders, privateAnswer: Boolean) {

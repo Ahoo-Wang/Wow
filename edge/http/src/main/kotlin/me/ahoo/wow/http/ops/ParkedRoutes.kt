@@ -36,6 +36,7 @@ import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.http.problem.tooLargeProblem
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
@@ -418,7 +419,7 @@ private class ParkedHandler(
         val node = try {
             HttpJson.failures.requestReader.readTree(bytes)
         } catch (malformed: JacksonException) {
-            throw badRequest("The body is not JSON: ${malformed.originalMessage}")
+            throw badRequest(malformed.describe("The body", bytes))
         }
         if (!node.isObject) {
             throw badRequest("The body is a JSON object.")
