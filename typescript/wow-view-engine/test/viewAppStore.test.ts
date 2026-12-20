@@ -378,6 +378,19 @@ describe('a server that never says what it allows', () => {
   });
 });
 
+describe('an app that was disposed', () => {
+  it('asks its server nothing more, and answers a late call', async () => {
+    const capabilities = says();
+    const { remote } = await server(capabilities);
+    const { app } = appOver(auto(remote));
+    app.dispose();
+    await expect(app.engine.store.list('orders')).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    });
+    expect(capabilities).not.toHaveBeenCalled();
+  });
+});
+
 describe('a store that was given', () => {
   it('is never replaced: one its server has not fails ready() and every call alike', async () => {
     const capabilities = says({ available: false });

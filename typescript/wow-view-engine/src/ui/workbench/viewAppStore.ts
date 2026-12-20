@@ -126,6 +126,8 @@ export function waitedBy<T>(
   return new Promise<T>((resolve, reject) => {
     const leave = () => reject(signal.reason as Error);
     if (signal.aborted) {
+      // Left before it was waited for: its failure is nobody's here.
+      promise.catch(() => {});
       leave();
       return;
     }
@@ -179,7 +181,10 @@ async function capabilitiesOf(
       ),
     );
   const onDispose = () => stop('the application was disposed');
-  if (disposed.aborted) onDispose();
+  if (disposed.aborted) {
+    onDispose();
+    asking.signal.throwIfAborted();
+  }
   disposed.addEventListener('abort', onDispose, { once: true });
   const timer = setTimeout(() => stop('it did not answer'), ASKING_MS);
   try {
