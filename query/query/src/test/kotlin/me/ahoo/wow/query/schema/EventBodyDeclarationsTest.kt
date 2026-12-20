@@ -43,6 +43,7 @@ class EventBodyDeclarationsTest {
                                 schema = Manifest.schemaRef("Tagged"),
                             ),
                             EventManifest("Priced", revision = 2, schema = Manifest.schemaRef("Priced")),
+                            EventManifest("Noted", revision = 2, schema = Manifest.schemaRef("Noted")),
                         ),
                     ),
                 ),
@@ -57,6 +58,7 @@ class EventBodyDeclarationsTest {
                 ),
             ),
             "Priced" to mapOf("type" to "object", "properties" to mapOf("tags" to mapOf("type" to "object"))),
+            "Noted" to mapOf("type" to "object"),
         ),
     )
 
@@ -72,7 +74,10 @@ class EventBodyDeclarationsTest {
     fun `a path is declared by the events whose bodies reach it, by their revision, under their stored names`() {
         val tagged = setOf("shop.cart.Tagged", "Labelled", "shop.cart.Labelled")
         declaring("tags").assert().isEqualTo(mapOf(1 to tagged, 2 to setOf("shop.cart.Priced")))
-        declaring("tags.red").assert().isEqualTo(mapOf(1 to tagged))
+        // A free object declares every path below it (#10159); a body that is one, as an undescribed body is, none.
+        declaring("tags.red").assert().isEqualTo(mapOf(1 to tagged, 2 to setOf("shop.cart.Priced")))
+        declaring("tags.red.deeper").assert().isEqualTo(mapOf(2 to setOf("shop.cart.Priced")))
+        declaring("note").assert().isEmpty()
         declaring("price").assert().isEmpty()
         bodies.events.assert().isEqualTo(QueryField("events"))
     }
@@ -80,8 +85,8 @@ class EventBodyDeclarationsTest {
     @Test
     fun `the keys of a map, past the paths it keeps, are found again`() {
         (0..EventBodyDeclarations.MAX_CACHED_PATHS).forEach { key ->
-            declaring("tags.k$key").keys.assert().containsExactly(1)
+            declaring("tags.k$key").keys.assert().containsExactly(1, 2)
         }
-        declaring("tags.k0").keys.assert().containsExactly(1)
+        declaring("tags.k0").keys.assert().containsExactly(1, 2)
     }
 }
