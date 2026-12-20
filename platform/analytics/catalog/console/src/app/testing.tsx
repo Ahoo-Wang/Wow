@@ -66,6 +66,7 @@ export const SOURCE_ROWS = [
       claimed: [],
       pending: [],
       refusals: [],
+      governedBy: [],
       enrichmentLost: false,
     },
   },
@@ -93,6 +94,9 @@ export const SOURCE_ROWS = [
       claimed: [],
       pending: ["OrderCreated/phone"],
       refusals: [],
+      governedBy: [
+        "The wow_catalog row of moved_sink says the access policy of shop.order decides the rows.",
+      ],
       enrichmentLost: false,
       enrichment: {
         context: "shop",

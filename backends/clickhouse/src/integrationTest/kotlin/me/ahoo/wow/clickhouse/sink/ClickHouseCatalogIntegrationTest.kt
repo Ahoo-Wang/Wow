@@ -27,6 +27,7 @@ import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -190,6 +191,65 @@ class ClickHouseCatalogIntegrationTest {
             .assert().isEqualTo(4)
     }
 
+    /** The writer of a row is its account's name and no other, and no account's row takes the place of another's. */
+    @Test
+    fun `a row says its own account as its writer, and replaces no other account's`(): Unit = runTest {
+        sinks().sinkOf("crm", "member").prepare()
+        fun insertAsOther() = execute(
+            "INSERT INTO $database.wow_catalog ($COPIED, written_at, writer) " +
+                "SELECT $COPIED, now64(3) + INTERVAL 1 DAY, 'another' FROM $database.wow_catalog " +
+                "SETTINGS insert_allow_materialized_columns = 1",
+        )
+        assertThrows<Exception> { insertAsOther() }.stackTraceToString().assert()
+            .contains(ClickHouseCatalog.WRITER_CONSTRAINT)
+
+        // Rows of two accounts in one table, as a table without the constraint could hold them.
+        execute("ALTER TABLE $database.wow_catalog DROP CONSTRAINT ${ClickHouseCatalog.WRITER_CONSTRAINT}")
+        insertAsOther()
+        execute("OPTIMIZE TABLE $database.wow_catalog FINAL")
+        client.queryAll("SELECT writer, count() AS n FROM $database.wow_catalog FINAL GROUP BY writer")
+            .associate { it.getString("writer") to it.getLong("n") }.assert()
+            .isEqualTo(mapOf(me() to 4L, "another" to 4L))
+    }
+
+    /** The steps of `operate/clickhouse.md`: the rows keep their writers, and those no running sink would write again. */
+    @Test
+    fun `an existing wow_catalog is given the constraint in place, and copied into one with the key`(): Unit = runTest {
+        val statements = ClientStatements(client)
+        val ddl = ClickHouseCatalog.ddl(database)
+        val bare = ddl.replace(Regex(",\n +CONSTRAINT .*"), "")
+        suspend fun definition() = statements.definition(database, ClickHouseCatalog.TABLE).orEmpty()
+        suspend fun keyWarning() =
+            ClickHouseCatalog.keyWarningOf(database, statements.engine(database, ClickHouseCatalog.TABLE)!!)
+        execute(bare.replace("fingerprint, writer)", "fingerprint)"))
+        ClickHouseCatalog.isCatalog(definition()).assert().isTrue()
+        ClickHouseCatalog.checksWriter(definition()).assert().isFalse()
+        sinks().sinkOf("crm", "member").prepare()
+        ClickHouseCatalog.checksWriter(definition()).assert().isTrue()
+        execute("ALTER TABLE $database.wow_catalog DROP CONSTRAINT ${ClickHouseCatalog.WRITER_CONSTRAINT}")
+        sinks(Ddl.VALIDATE).sinkOf("crm", "member").prepare()
+        ClickHouseCatalog.checksWriter(definition()).assert().isFalse()
+        keyWarning().assert().contains("is ordered by (database, `table`, fingerprint)")
+
+        execute(bare.replace("`wow_catalog`", "`wow_catalog_new`"))
+        execute("INSERT INTO $database.wow_catalog (`table`, fingerprint) VALUES ('crm_retired_state', 'f')")
+        execute(
+            "INSERT INTO $database.wow_catalog_new ($COPIED, written_at, writer) " +
+                "SELECT $COPIED, written_at, writer FROM $database.wow_catalog FINAL " +
+                "SETTINGS insert_allow_materialized_columns = 1",
+        )
+        execute("EXCHANGE TABLES $database.wow_catalog AND $database.wow_catalog_new")
+        execute("DROP TABLE $database.wow_catalog_new")
+        sinks().sinkOf("crm", "member").prepare()
+        keyWarning().assert().isNull()
+        ClickHouseCatalog.checksWriter(definition()).assert().isTrue()
+        client.queryAll("SELECT count() AS n, uniqExact(writer) AS writers FROM $database.wow_catalog FINAL").single()
+            .let { it.getLong("n") to it.getLong("writers") }.assert().isEqualTo(5L to 1L)
+        statements.definition(database, "absent").assert().isNull()
+    }
+
+    private fun me(): String = client.queryAll("SELECT currentUser() AS me").single().getString("me")
+
     @Test
     fun `without wow_catalog the sink should write its records all the same`(): Unit = runTest {
         sinks().sinkOf("crm", "member").prepare()
@@ -201,6 +261,11 @@ class ClickHouseCatalogIntegrationTest {
 
     private companion object {
         val databases = AtomicInteger()
+
+        /** Every column an insert names, but the time of writing. */
+        val COPIED = ClickHouseCatalog.COLUMNS.map { it.name }
+            .filter { it != ClickHouseCatalog.WRITER && it != "written_at" }.joinToString(", ") { "`$it`" }
+
         val ACCESS_MIGRATION_COLUMNS = setOf(
             ClickHouseCatalog.ACCESS_ATTRIBUTES,
             ClickHouseCatalog.ACCESS_POLICY_MODE,
