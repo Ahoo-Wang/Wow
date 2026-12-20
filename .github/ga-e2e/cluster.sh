@@ -96,11 +96,36 @@ agent() {
   echo "$OTEL_AGENT_SHA256  $jar" | sha256sum -c -
 }
 
+# The base images a Dockerfile builds from, pulled first with a few tries: a registry that resets one connection
+# failed the whole night's build (#10071), where the jars above are fetched with retries. A stage name, an
+# ARG-made reference and `scratch` are left to the build.
+pull_bases() {
+  local file=$1 base attempt
+  for base in $(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; break } }' "$file"); do
+    case "$base" in
+    *'$'* | scratch) continue ;;
+    */* | *:* | *@*) ;;
+    *) continue ;;
+    esac
+    for attempt in 1 2 3; do
+      if docker pull -q "$base" >/dev/null; then
+        break
+      fi
+      if [ "$attempt" = 3 ]; then
+        return 1
+      fi
+      log "pull $base failed (attempt $attempt); trying again"
+      sleep $((attempt * ${PULL_RETRY_SECONDS:-5}))
+    done
+  done
+}
+
 images() {
   local entry image context dockerfile
   for entry in "${IMAGES[@]}"; do
     IFS='|' read -r image context dockerfile <<<"$entry"
     log "image $image from $context"
+    pull_bases "$root/${dockerfile:-$context/Dockerfile}"
     if [ -z "$dockerfile" ]; then
       docker build -q -t "$image" "$root/$context"
     else

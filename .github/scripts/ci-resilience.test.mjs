@@ -11,7 +11,15 @@
  * limitations under the License.
  */
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
@@ -226,4 +234,77 @@ test('GA e2e OTel agent download prefers Google Maven Central mirror with Centra
     /curl\s+-fsS\s+--retry\s+\d+[^\n]*https:\/\/repo1\.maven\.org\/maven2\/me\/ahoo\/wow\/\$pom/,
     'rc-drill Maven Central probe must retry transient 429/5xx responses',
   );
+});
+
+test('GA e2e pulls each base image with a few tries before it builds, and the build itself after (#10071)', () => {
+  const cluster = readFileSync(join(ROOT, '.github/ga-e2e/cluster.sh'), 'utf8');
+  const pullBases = /pull_bases\(\)\s*\{[\s\S]*?\n\}/.exec(cluster)?.[0] ?? '';
+  assert.ok(
+    pullBases,
+    '.github/ga-e2e/cluster.sh has no pull_bases() function',
+  );
+  const imagesFn = /images\(\)\s*\{[\s\S]*?\n\}/.exec(cluster)?.[0] ?? '';
+  assert.ok(
+    imagesFn.indexOf('pull_bases') >= 0 &&
+      imagesFn.indexOf('pull_bases') < imagesFn.indexOf('docker build'),
+    'images() pulls the bases before it builds',
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'pull-bases-'));
+  try {
+    writeFileSync(
+      join(dir, 'Dockerfile'),
+      [
+        'ARG BASE=x',
+        'FROM registry.example/base:1@sha256:abc AS base',
+        'FROM base AS build',
+        'FROM --platform=$BUILDPLATFORM ${BASE}',
+        'FROM scratch',
+        'FROM eclipse-temurin:25',
+        '',
+      ].join('\n'),
+    );
+    // A docker that fails the first `failures` pulls, and records each.
+    writeFileSync(
+      join(dir, 'docker'),
+      '#!/bin/bash\nn=$(cat "$DIR/count" 2>/dev/null || echo 0); echo $((n + 1)) > "$DIR/count"\n' +
+        'echo "$*" >> "$DIR/pulls"\n[ "$n" -ge "$FAILURES" ]\n',
+      { mode: 0o755 },
+    );
+    const run = failures => {
+      rmSync(join(dir, 'count'), { force: true });
+      rmSync(join(dir, 'pulls'), { force: true });
+      const result = spawnSync(
+        'bash',
+        ['-c', `log() { :; }\n${pullBases}\npull_bases "$DIR/Dockerfile"`],
+        {
+          env: {
+            ...process.env,
+            PATH: `${dir}:${process.env.PATH}`,
+            DIR: dir,
+            FAILURES: String(failures),
+            PULL_RETRY_SECONDS: '0',
+          },
+          encoding: 'utf8',
+        },
+      );
+      return {
+        status: result.status,
+        pulls: readFileSync(join(dir, 'pulls'), 'utf8').trim().split('\n'),
+      };
+    };
+    // Two resets, then each real base once: stage names, ARG-made references and scratch are left to the build.
+    assert.deepEqual(run(2), {
+      status: 0,
+      pulls: [
+        'pull -q registry.example/base:1@sha256:abc',
+        'pull -q registry.example/base:1@sha256:abc',
+        'pull -q registry.example/base:1@sha256:abc',
+        'pull -q eclipse-temurin:25',
+      ],
+    });
+    // Three: the build is not tried on a base that never came.
+    assert.equal(run(3).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
