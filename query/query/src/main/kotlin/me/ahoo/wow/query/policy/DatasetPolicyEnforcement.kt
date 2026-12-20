@@ -246,6 +246,14 @@ internal object DatasetPolicyEnforcement {
     private fun QueryDataset.masksStatically(column: String): Boolean =
         declaration.fields[QueryField(column)]?.maskRule is DeclarationValue.Set
 
+    /** The columns [decision] denies, each with those below it, by the column's name or an alias of it. */
+    fun deniedColumns(decision: DatasetPolicyDecision, dataset: QueryDataset): DeniedColumns {
+        val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
+        if (denied.isEmpty()) return DeniedColumns.NONE
+        val aliases = aliasMapOf(dataset)
+        return DeniedColumns { matchesProtected(canonicalize(it, aliases), denied) != null }
+    }
+
     /** Compiles [decision]'s `rowFilter` onto declared dataset logical fields (fail-closed on unknown attributes). */
     fun compileRowFilter(decision: DatasetPolicyDecision, dataset: QueryDataset): FilterExpression {
         if (decision.rowFilter === AccessPredicate.Allowed) return MatchAllFilter
@@ -374,6 +382,7 @@ internal object DatasetPolicyEnforcement {
     ): QueryModelDescriptor {
         if (decision.columnActions.isEmpty() && decision.minGroupCount == null) return descriptor
         val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
+        val deniedColumns = deniedColumns(decision, dataset)
         val hidden = nonComparable(decision, dataset)
         fun String.among(columns: Set<String>) = matchesProtected(this, columns) != null
         fun searchable(search: SearchDescriptor, modes: List<SearchMode>): SearchDescriptor? =
@@ -388,7 +397,8 @@ internal object DatasetPolicyEnforcement {
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.among(hidden) },
                 windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
             ),
-            fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) },
+            fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) }
+                .map { it.copy(semantic = it.semantic?.without(deniedColumns, it.path)) },
             elements = descriptor.elements.filterNot { it.path.among(hidden) }
                 .map { element -> element.copy(search = element.search?.let { searchable(it, it.modes) }) },
             // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
