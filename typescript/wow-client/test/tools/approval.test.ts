@@ -1189,6 +1189,16 @@ describe('a confirmation that throws, or answers nothing', () => {
     },
   );
 
+  it('reads a handler’s `false` as the user’s no', async () => {
+    const result = await runWowToolWithApproval(
+      makeConfirmTool({ withConfirmation: true }),
+      {},
+      makeCtx(),
+      { requestApproval: (() => false) as never },
+    );
+    expect(result).toMatchObject({ refusedBy: 'user', approval: 'declined' });
+  });
+
   it('says aborted where the call was called off while it was asked', async () => {
     const ctx = makeCtx();
     const result = await runWowToolWithApproval(

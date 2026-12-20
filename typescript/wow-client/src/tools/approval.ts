@@ -150,12 +150,13 @@ function normalizeApprovalDecision(decision: ToolApprovalDecision): {
   readonly outcome: 'confirmed' | 'declined' | 'expired';
   readonly reason?: string;
 } {
-  const answer =
-    typeof decision === 'string' ? { outcome: decision } : decision;
-  // A handler of plain JavaScript may answer nothing: that approves nothing.
-  if (!(answer as typeof answer | undefined)?.outcome)
+  // A handler of plain JavaScript may answer `confirm()`'s `false`, or nothing.
+  const answer = decision as ToolApprovalDecision | boolean | null | undefined;
+  if (answer === false) return { outcome: 'declined' };
+  const said = typeof answer === 'string' ? { outcome: answer } : answer;
+  if (said === null || typeof said !== 'object' || !said.outcome)
     throw new TypeError('the approval handler answered no outcome');
-  return answer;
+  return said;
 }
 
 function reasonOrFallback(

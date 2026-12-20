@@ -12,7 +12,18 @@
  */
 
 import type { ToolJsonValue } from '@ahoo-wang/wow-client/dsl';
-import { isSensitiveKey } from './sensitiveKey.js';
+import {
+  credentialPairs,
+  holdsCredentialJson,
+  holdsNamedCredential,
+  isSensitiveKey,
+} from './sensitiveKey.js';
+
+export {
+  credentialPairs,
+  holdsCredentialJson,
+  holdsNamedCredential,
+} from './sensitiveKey.js';
 
 /** Maximum recursion depth permitted during sensitive value redaction. */
 export const MAX_REDACT_DEPTH = 24;
@@ -139,8 +150,11 @@ export function redactValueTree(
   ): ToolJsonValue => {
     if (depth > MAX_REDACT_DEPTH) return '[depth_limit]';
     if (current === null || current === undefined) return null;
-    if (typeof current === 'boolean' || typeof current === 'string') {
-      return current;
+    if (typeof current === 'boolean') return current;
+    if (typeof current === 'string') {
+      if (!holdsCredentialJson(current)) return current;
+      redactedPaths.push([...baseSegments, ...relSegments].join('.'));
+      return placeholder;
     }
     if (typeof current === 'number') {
       return Number.isFinite(current) ? current : null;
@@ -157,9 +171,15 @@ export function redactValueTree(
     ancestors.add(current);
     try {
       if (Array.isArray(current)) {
-        return current.map((item, idx) => {
+        const pairs = credentialPairs(current);
+        return current.map((item: unknown, idx) => {
           const nextRel = [...relSegments, String(idx)];
           const full = [...baseSegments, ...nextRel];
+          if (pairs.has(idx)) {
+            redactedPaths.push(full.join('.'));
+            const [key, entry] = item as readonly [string, unknown];
+            return [key, redactEntry(entry)];
+          }
           if (isNestedPathDeclaredSensitive(full, nextRel, compiled)) {
             redactedPaths.push(full.join('.'));
             return redactEntry(item);
@@ -178,6 +198,7 @@ export function redactValueTree(
         const full = [...baseSegments, ...nextRel];
         if (
           isSensitiveSegmentName(key) ||
+          holdsNamedCredential(current as Record<string, unknown>, key) ||
           isNestedPathDeclaredSensitive(full, nextRel, compiled)
         ) {
           redactedPaths.push(full.join('.'));

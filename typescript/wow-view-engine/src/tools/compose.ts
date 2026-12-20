@@ -112,10 +112,21 @@ const RESOLVE_LABELS_DESCRIPTION: Readonly<Record<'zh-CN' | 'en', string>> = {
  * A host's own tool as its runner reads it: one that writes or carries a risk
  * says it asks the user first, also where its author left that out.
  */
-const asksFirst = (tool: WowTool): WowTool =>
-  asksForApproval(tool) && tool.confirm !== 'user'
-    ? { ...tool, confirm: 'user' }
-    : tool;
+function asksFirst(tool: WowTool): WowTool {
+  if (!asksForApproval(tool) || tool.confirm === 'user') return tool;
+  const { precheck, confirmation, discardConfirmation } = tool;
+  return {
+    ...tool,
+    confirm: 'user',
+    // By name: a tool written as a class holds them on its prototype.
+    execute: (args, ctx) => tool.execute(args, ctx),
+    ...(precheck ? { precheck: precheck.bind(tool) } : {}),
+    ...(confirmation ? { confirmation: confirmation.bind(tool) } : {}),
+    ...(discardConfirmation
+      ? { discardConfirmation: discardConfirmation.bind(tool) }
+      : {}),
+  };
+}
 
 function dedupeToolsByName(tools: readonly WowTool[]): readonly WowTool[] {
   const seen = new Set<string>();

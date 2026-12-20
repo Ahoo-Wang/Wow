@@ -30,6 +30,8 @@ describe('isSensitiveKey', () => {
     'api__key',
     'api:key',
     'private__key',
+    'passCODE',
+    'PassWORD',
     'PASSWORDhash',
     'SECRETkey',
     'dbPASSWORDold',
@@ -47,6 +49,8 @@ describe('isSensitiveKey', () => {
     'boardingPass',
     'inputTokens',
     'TOKEN_COUNT',
+    'TOKENCount',
+    'MAXTokens',
     'secretary',
     'keyCode',
     'capital',
@@ -66,6 +70,24 @@ describe('redactToolValue', () => {
       'an entry under its key',
       { key: 'apiKey', value: { a: 1 } },
       { key: 'apiKey', value: REDACTED_VALUE },
+    ],
+    [
+      'an entry whose name has a space',
+      [{ name: 'API Key', value: 'sk-live' }],
+      [{ name: 'API Key', value: REDACTED_VALUE }],
+    ],
+    [
+      'a change of a credential',
+      { field: 'password', oldValue: 'a', newValue: 'b' },
+      { field: 'password', oldValue: REDACTED_VALUE, newValue: REDACTED_VALUE },
+    ],
+    [
+      'JSON inside a JSON string, and JSON too deep to look through',
+      [
+        JSON.stringify([JSON.stringify({ token: 'x' })]),
+        '['.repeat(2000) + ']'.repeat(2000),
+      ],
+      [REDACTED_VALUE, REDACTED_VALUE],
     ],
     [
       'a map written as pairs',
@@ -89,7 +111,21 @@ describe('redactToolValue', () => {
 
   it.each([
     ['an entry of another name', { name: 'city', value: 'Rome' }],
-    ['a title that only holds the word', { name: 'Password resets', value: 3 }],
+    [
+      'a breakdown one of whose groups reads like a credential',
+      [
+        { name: 'AUTHORIZATION', value: 1234 },
+        { key: 'CONFIDENTIAL', value: 42 },
+        { field: 'password', value: true },
+      ],
+    ],
+    [
+      'the same as pairs',
+      [
+        ['CONFIDENTIAL', 12],
+        ['PUBLIC', 3],
+      ],
+    ],
     ['two words side by side', ['token', 'abc']],
     ['JSON with nothing to withhold', { raw: '{"id":12345678901234567890}' }],
     ['text that only starts like JSON', { raw: '{password} is a placeholder' }],

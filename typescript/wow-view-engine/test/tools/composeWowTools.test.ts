@@ -104,6 +104,38 @@ describe('composeWowTools', () => {
     });
   });
 
+  it('keeps the methods of a host’s tool written as a class', async () => {
+    class Ping {
+      readonly name = 'ping';
+      readonly title = 'Ping';
+      readonly description = 'Pings';
+      readonly parameters = { type: 'object', properties: {} } as const;
+      readonly safety = 'write';
+      private readonly answer = 'pong';
+      precheck() {
+        return this.answer === 'pong';
+      }
+      confirmation() {
+        return Promise.resolve({ title: this.answer, summary: '' });
+      }
+      discardConfirmation() {
+        void this.answer;
+      }
+      execute() {
+        return Promise.resolve({ ok: true, answer: this.answer });
+      }
+    }
+    const [tool] = composeWowTools({
+      extraTools: [new Ping() as unknown as WowTool],
+    });
+    const ctx = { signal: new AbortController().signal };
+    expect(tool.confirm).toBe('user');
+    expect(tool.precheck!({}, ctx)).toBe(true);
+    expect(await tool.confirmation!({}, ctx)).toMatchObject({ title: 'pong' });
+    expect(() => tool.discardConfirmation!({}, ctx)).not.toThrow();
+    expect(await tool.execute({}, ctx)).toEqual({ ok: true, answer: 'pong' });
+  });
+
   it('shares a WowCatalogProvider automatically, disables duplicate catalog_discover, and deduplicates by viewEngine > wowClient > extraTools', async () => {
     const registry = createViewToolRegistry();
     const collidingViewTool = makeCustomTool('view_inspect', 'extra-view');

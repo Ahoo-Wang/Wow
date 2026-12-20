@@ -60,6 +60,10 @@ import {
   isSensitiveFieldName as isToolsSensitiveFieldName,
   redactSensitiveValues as redactToolsSensitiveValues,
 } from '../../src/tools/index.js';
+import {
+  isSensitiveFormField,
+  redactRecordCells,
+} from '../../src/tools/redact.js';
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '../..');
 const MAX_SHELL_ENTRY_GZIP_BYTES = 3 * 1024;
@@ -300,6 +304,36 @@ describe('the names the registry withholds by', () => {
     expect(isSensitiveFieldName(name)).toBe(true);
     const key = name.slice(name.lastIndexOf('.') + 1);
     expect(redactSensitiveValues({ [key]: 'x' })).not.toEqual({ [key]: 'x' });
+  });
+
+  it('withholds a credential by the name beside it, in pairs and in JSON text, on records and forms alike', () => {
+    const held = {
+      headers: [{ name: 'Authorization', value: 'Bearer x' }],
+      pairs: [
+        ['password', 'x'],
+        ['city', 'Rome'],
+      ],
+      raw: '{"password":"hunter2"}',
+      share: [{ name: 'AUTHORIZATION', value: 12 }],
+    };
+    const shown = {
+      headers: [{ name: 'Authorization', value: '[REDACTED]' }],
+      pairs: [
+        ['password', '[REDACTED]'],
+        ['city', 'Rome'],
+      ],
+      raw: '[REDACTED]',
+      share: [{ name: 'AUTHORIZATION', value: 12 }],
+    };
+    expect(redactSensitiveValues(held)).toEqual(shown);
+    expect(redactRecordCells(held, new Map())).toEqual(shown);
+  });
+
+  it('holds back no form for a yes-or-no called confidential', () => {
+    const field = (path: string, type: 'boolean' | 'string') =>
+      isSensitiveFormField({ path, type });
+    expect(field('isConfidential', 'boolean')).toBe(false);
+    expect(field('password', 'string')).toBe(true);
   });
 
   it.each(['secretary', 'maxTokens', 'tokenCount', 'customerName'])(

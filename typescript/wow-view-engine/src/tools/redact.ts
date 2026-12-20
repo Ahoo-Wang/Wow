@@ -19,6 +19,9 @@ import {
   compilePatterns,
   isNestedPathDeclaredSensitive,
   isSensitiveFieldName,
+  credentialPairs,
+  holdsCredentialJson,
+  holdsNamedCredential,
   isSensitiveSegmentName,
   matchesPatternSegments,
   redactValueTree,
@@ -65,14 +68,15 @@ export function isSensitiveFieldDefinition(
 /**
  * Returns `true` when a form field must be redacted during inspection and
  * blocked from prefill/submission. Checks explicit `field.sensitive === true`
- * first, before `type`/`widget` checks and regex field-name heuristics.
+ * first, before `type`/`widget` checks and the field-name heuristics. A
+ * yes-or-no is no secret whatever it is called (`isConfidential`).
  */
 export function isSensitiveFormField(
   field: Pick<FormFieldDescriptor, 'path' | 'type' | 'widget' | 'sensitive'>,
 ): boolean {
   if (field.sensitive === true) return true;
   if (field.type === 'secret' || field.widget === 'password') return true;
-  return isSensitiveKeyName(field.path);
+  return field.type !== 'boolean' && isSensitiveKeyName(field.path);
 }
 
 /**
@@ -297,9 +301,24 @@ function redactAt(
   const field = fieldsByName.get(path) ?? fieldsByName.get(key);
   if (isSensitiveFieldDefinition(field, path)) return maskedOrNull(raw);
   if (Array.isArray(raw)) {
-    return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
+    return redactList(raw, path, fieldsByName, depth);
   }
   return redactInside(raw, path, fieldsByName, depth + 1);
+}
+
+/** A list's items, each at the list's path; a map's pairs by their own key. */
+function redactList(
+  list: readonly unknown[],
+  path: string,
+  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  depth: number,
+): ToolJsonValue {
+  const pairs = credentialPairs(list);
+  return list.map((item, at) =>
+    pairs.has(at)
+      ? [(item as readonly [string, unknown])[0], REDACTED_VALUE]
+      : redactInside(item, path, fieldsByName, depth + 1),
+  );
 }
 
 function redactInside(
@@ -314,13 +333,21 @@ function redactInside(
   // The bound is on going deeper: a leaf at it keeps its value.
   if (nested && depth > MAX_REDACT_DEPTH) return '[depth_limit]';
   if (Array.isArray(raw)) {
-    return raw.map(item => redactInside(item, path, fieldsByName, depth + 1));
+    return redactList(raw, path, fieldsByName, depth);
   }
+  if (typeof raw === 'string' && holdsCredentialJson(raw))
+    return REDACTED_VALUE;
   if (raw !== null && typeof raw === 'object' && !(raw instanceof Date)) {
     const out: Record<string, ToolJsonValue> = {};
     for (const [key, entry] of Object.entries(raw)) {
       const full = path === '' ? key : `${path}.${key}`;
-      setOwnKey(out, key, redactAt(entry, full, key, fieldsByName, depth));
+      setOwnKey(
+        out,
+        key,
+        holdsNamedCredential(raw as Record<string, unknown>, key)
+          ? maskedOrNull(entry)
+          : redactAt(entry, full, key, fieldsByName, depth),
+      );
     }
     return out;
   }
