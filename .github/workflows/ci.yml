@@ -25,6 +25,10 @@
 # main moved, and release admission requires a dispatch run), never on pull
 # requests or routine pushes to main.
 name: CI
+# Names a dispatch that takes new screenshot baselines, so that release
+# admission and the nightly issues do not take it for a full run
+# (.github/scripts/ci-run.mjs); empty, GitHub names the run itself.
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.update-screenshots && 'CI with new screenshot baselines' || '' }}
 on:
   pull_request:
     branches: [main]

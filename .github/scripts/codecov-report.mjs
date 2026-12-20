@@ -36,6 +36,15 @@ export const AFTER_N_BUILDS = {
   'typescript-wow-view-store': 1,
 };
 
+/** The `after_n_builds` of each flag a codecov.yml (`text`) counts sessions for. */
+export function afterNBuilds(text) {
+  return Object.fromEntries(
+    [...text.matchAll(/- name: ([\w-]+)\n\s+after_n_builds: (\d+)/g)].map(
+      ([, flag, builds]) => [flag, Number(builds)],
+    ),
+  );
+}
+
 /** A session's name without Codecov's carry-forward prefix (`CF[2] - `). */
 function sessionName(upload) {
   return (upload.name ?? '').replace(/^CF\[\d+\] - /, '');

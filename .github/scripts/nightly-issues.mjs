@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { pathToFileURL } from 'node:url';
+import { tookNewBaselines } from './ci-run.mjs';
 
 // A failed nightly workflow opens an issue, and its next green run closes it
 // (decision D375). nightly.yml dispatches soak.yml, mongo-cluster.yml,
@@ -149,6 +150,11 @@ export function plan({ run, jobs, issues, repository, reported = new Set() }) {
     return {
       action: 'none',
       reason: `${run.name} run ${run.id} is a ${run.event} run on ${run.head_branch}, not a dispatch on main`,
+    };
+  if (tookNewBaselines(run))
+    return {
+      action: 'none',
+      reason: `${run.name} run ${run.id} took new screenshot baselines: no nightly`,
     };
   if (run.status !== 'completed')
     return {
@@ -400,9 +406,9 @@ export function githubClient({
         await json(
           'GET',
           `/actions/workflows/${workflow}/runs?branch=main&event=workflow_dispatch` +
-            `&status=completed&created=${encodeURIComponent(`>=${since}`)}&per_page=1`,
+            `&status=completed&created=${encodeURIComponent(`>=${since}`)}&per_page=30`,
         )
-      ).workflow_runs[0] ?? null,
+      ).workflow_runs.find(run => !tookNewBaselines(run)) ?? null,
     labelExists: async () => {
       const response = await call('GET', `/labels/${LABEL}`);
       if (response.status === 404) return false;

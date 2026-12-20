@@ -553,18 +553,24 @@ async function getGcpAccessToken() {
   return data.access_token;
 }
 
-/** List currently active ephemeral CI runner VMs (name + profile label) across configured zones. */
+/**
+ * List currently active ephemeral CI runner VMs (name + profile label) across configured zones, each zone to its
+ * last page. The caps are checked against this count, so one that is not whole is none: null when a zone does not
+ * answer, and the caller launches nothing until the next reconcile (fail-closed).
+ */
 async function listActiveRunners(config, gcpToken) {
   const runners = new Map();
-  await Promise.all(
-    config.runnerZones.map(async zone => {
+  const listZone = async zone => {
+    let pageToken = '';
+    do {
       const url =
         `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
-        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}`;
+        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}` +
+        (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${gcpToken}` },
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`${zone}: HTTP ${res.status}`);
       const data = await res.json();
       for (const vm of data.items ?? []) {
         runners.set(vm.name, {
@@ -575,8 +581,17 @@ async function listActiveRunners(config, gcpToken) {
           zone,
         });
       }
-    }),
-  );
+      pageToken = data.nextPageToken || '';
+    } while (pageToken);
+  };
+  try {
+    await Promise.all(config.runnerZones.map(listZone));
+  } catch (err) {
+    console.warn(
+      `The active runners could not be counted (${err.message}); launching none until the next reconcile`,
+    );
+    return null;
+  }
   return runners;
 }
 
@@ -652,38 +667,75 @@ export function selectIdleOrphanCandidates(
   return candidates;
 }
 
-/** List runner names currently assigned to `in_progress` GitHub jobs; returns null on API error (fail-closed). */
-async function listInProgressRunnerNames(config, ghToken) {
-  const ghHeaders = {
-    Authorization: `Bearer ${ghToken}`,
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'wow-gcp-ci-dispatcher',
+const GITHUB_PAGE = 100;
+const JOB_READS_AT_ONCE = 10;
+
+/**
+ * Every workflow run of the repository in one of `statuses`, each with all its jobs, each list read to its last page:
+ * the oldest run is on the last one. Null when any read fails (fail-closed): a run or a job left out would count its
+ * busy VM as idle, or leave a queued job unseen.
+ */
+async function listRunsWithJobs(config, ghToken, statuses) {
+  const base = `https://api.github.com/repos/${config.allowedRepository}/actions/runs`;
+  const readAll = async (url, key) => {
+    const all = [];
+    for (let page = 1; ; page++) {
+      const res = await fetch(`${url}per_page=${GITHUB_PAGE}&page=${page}`, {
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'wow-gcp-ci-dispatcher',
+        },
+      });
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      const items = (await res.json())[key] ?? [];
+      all.push(...items);
+      if (items.length < GITHUB_PAGE) return all;
+    }
   };
   try {
-    const runsRes = await fetch(
-      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=in_progress&per_page=20`,
-      { headers: ghHeaders },
-    );
-    if (!runsRes.ok) return null;
-    const { workflow_runs: runs = [] } = await runsRes.json();
-    const names = new Set();
-    for (const run of runs) {
-      const jobsRes = await fetch(
-        `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${run.id}/jobs?per_page=100`,
-        { headers: ghHeaders },
-      );
-      if (!jobsRes.ok) return null;
-      const { jobs = [] } = await jobsRes.json();
-      for (const job of jobs) {
-        if (job.status === 'in_progress' && job.runner_name) {
-          names.add(job.runner_name);
-        }
+    const runs = new Map();
+    for (const status of statuses) {
+      for (const run of await readAll(
+        `${base}?status=${status}&`,
+        'workflow_runs',
+      )) {
+        runs.set(run.id, run);
       }
     }
-    return names;
-  } catch {
+    const pending = [...runs.values()];
+    const result = [];
+    while (pending.length > 0) {
+      result.push(
+        ...(await Promise.all(
+          pending.splice(0, JOB_READS_AT_ONCE).map(async run => ({
+            run,
+            jobs: await readAll(`${base}/${run.id}/jobs?`, 'jobs'),
+          })),
+        )),
+      );
+    }
+    return result;
+  } catch (err) {
+    console.warn(`The workflow runs could not be read whole: ${err.message}`);
     return null;
   }
+}
+
+/** The runners of the `in_progress` jobs among `runs`. */
+function inProgressRunners(runs) {
+  return new Set(
+    runs
+      .flatMap(({ jobs }) => jobs)
+      .filter(job => job.status === 'in_progress' && job.runner_name)
+      .map(job => job.runner_name),
+  );
+}
+
+/** List runner names currently assigned to `in_progress` GitHub jobs; returns null on API error (fail-closed). */
+async function listInProgressRunnerNames(config, ghToken) {
+  const runs = await listRunsWithJobs(config, ghToken, ['in_progress']);
+  return runs && inProgressRunners(runs);
 }
 
 /**
@@ -694,6 +746,7 @@ async function listInProgressRunnerNames(config, ghToken) {
  */
 async function reapIdleOrphanVms(config, gcpToken, ghToken) {
   const activeRunners = await listActiveRunners(config, gcpToken);
+  if (!activeRunners) return 0;
   const minAgeMs = config.idleOrphanAgeMs || 480_000;
   const preliminary = selectIdleOrphanCandidates(activeRunners, { minAgeMs });
   if (preliminary.length === 0) return 0;
@@ -826,6 +879,7 @@ async function drainQueuedJobs(
   { pendingVms = new Map(), withCapacityLock = fn => fn() } = {},
 ) {
   const initialActive = await listActiveRunners(config, gcpToken);
+  if (!initialActive) return 0;
   const initialEffective = new Set([
     ...initialActive.keys(),
     ...pendingVms.keys(),
@@ -833,47 +887,27 @@ async function drainQueuedJobs(
   const initialSlots = config.maxConcurrentRunners - initialEffective;
   if (initialSlots <= 0) return 0;
 
-  const ghHeaders = {
-    Authorization: `Bearer ${ghToken}`,
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'wow-gcp-ci-dispatcher',
-  };
-  const inProgressRunnerNames = new Set();
-  const queuedJobs = [];
-  const seenRunIds = new Set();
-
   // Include `pending` runs (e.g. concurrency-queued runs like GCP Cache Warm whose
   // job is already `queued` while the run stays `pending` after cancelling a prior run).
-  for (const status of ['in_progress', 'queued', 'pending']) {
-    const runsRes = await fetch(
-      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=${status}&per_page=15`,
-      { headers: ghHeaders },
-    );
-    if (!runsRes.ok) continue;
-    const { workflow_runs: runs = [] } = await runsRes.json();
-    for (const run of runs) {
-      if (seenRunIds.has(run.id)) continue;
-      seenRunIds.add(run.id);
-      const jobsRes = await fetch(
-        `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${run.id}/jobs?per_page=100`,
-        { headers: ghHeaders },
-      );
-      if (!jobsRes.ok) continue;
-      const { jobs = [] } = await jobsRes.json();
-      for (const job of jobs) {
-        if (job.status === 'in_progress' && job.runner_name) {
-          inProgressRunnerNames.add(job.runner_name);
-        } else if (job.status === 'queued') {
-          const selected = selectRunnerProfile(job.labels);
-          if (
-            selected &&
-            authorizeWorkflowRun(run, config.allowedRepository, {
-              cacheWriterOnly: Boolean(selected.profile.cacheWriterOnly),
-            }).allowed
-          ) {
-            queuedJobs.push({ job, run, selected });
-          }
-        }
+  const runs = await listRunsWithJobs(config, ghToken, [
+    'in_progress',
+    'queued',
+    'pending',
+  ]);
+  if (!runs) return 0;
+  const inProgressRunnerNames = inProgressRunners(runs);
+  const queuedJobs = [];
+  for (const { run, jobs } of runs) {
+    for (const job of jobs) {
+      if (job.status !== 'queued') continue;
+      const selected = selectRunnerProfile(job.labels);
+      if (
+        selected &&
+        authorizeWorkflowRun(run, config.allowedRepository, {
+          cacheWriterOnly: Boolean(selected.profile.cacheWriterOnly),
+        }).allowed
+      ) {
+        queuedJobs.push({ job, run, selected });
       }
     }
   }
@@ -927,6 +961,7 @@ async function drainQueuedJobs(
       const name = `${baseName}-${suffix}`.slice(0, 63);
       const reserved = await withCapacityLock(async () => {
         const currentActive = await listActiveRunners(config, gcpToken);
+        if (!currentActive) return 'cap';
         const effectiveSize = new Set([
           ...currentActive.keys(),
           ...pendingVms.keys(),
@@ -1400,6 +1435,7 @@ export function createServer(config = loadConfig()) {
           }
           const reservation = await withCapacityLock(async () => {
             const activeRunners = await listActiveRunners(config, gcpToken);
+            if (!activeRunners) return { reserved: false, reason: 'unknown' };
             const effectiveSize = new Set([
               ...activeRunners.keys(),
               ...pendingVms.keys(),
@@ -1423,6 +1459,10 @@ export function createServer(config = loadConfig()) {
             return { reserved: true, effectiveSize: effectiveSize + 1 };
           });
           if (!reservation.reserved) {
+            if (reservation.reason === 'unknown') {
+              res.writeHead(202).end('queued for drain');
+              return;
+            }
             if (reservation.reason === 'profile_cap') {
               console.log(
                 `Profile cap (${selected.profile.maxActive}) already active for ${selected.label}; deferring ${name}`,

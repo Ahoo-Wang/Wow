@@ -7,6 +7,7 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
   AFTER_N_BUILDS,
+  afterNBuilds,
   codecovClients,
   reportState,
   retryable,
@@ -28,9 +29,11 @@ import {
 // of ci.yml on main at least seven days older whose Codecov report is complete
 // (so an ongoing drop or an unrelated failed job does not age the base). The
 // nightly's own report is read once Codecov holds every flag's sessions
-// (codecov-report.mjs), at most 20 minutes after its uploads. With no
-// week-old nightly, or a flag the older report lacks, there is nothing to
-// compare and the job says so.
+// (codecov-report.mjs), at most 20 minutes after its uploads. The older
+// report is complete by the codecov.yml of its own commit, which asked for as
+// many sessions as that run had shards. With no week-old nightly the job
+// fails: a gate that cannot find its input does not pass on it. A flag the
+// older report lacks is shown and not compared.
 //
 // Each total is read up to three times while Codecov answers a 5xx or 429 or
 // does not answer (codecov-report.mjs's `retrying`). A total still unanswered,
@@ -185,17 +188,48 @@ export async function readTotals({
   };
 }
 
+/** The runs of a page, and the most pages GitHub answers of one query (1,000 runs). */
+const RUNS_PER_PAGE = 100;
+const RUN_PAGES = 10;
+
 /**
- * The completed `workflow_dispatch` runs of `ci.yml` on `main`, read through
- * `retrying` so a transient GitHub 5xx, 429 or timeout does not fail the job.
+ * The completed `workflow_dispatch` runs of `ci.yml` on `main` created by
+ * `before` (a time in ms), newest first, read a page at a time as they are
+ * asked for, through `retrying` so a transient GitHub 5xx, 429 or timeout does
+ * not fail the job.
  */
-export async function readRuns({ repository, api, sleep, log = () => {} }) {
+export async function* readRuns({
+  repository,
+  before,
+  api,
+  sleep,
+  log = () => {},
+}) {
   const read = retrying(api, { sleep, log });
-  return (
-    await read(
-      `https://api.github.com/repos/${repository}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100`,
-    )
-  ).workflow_runs;
+  const created = encodeURIComponent(
+    `<=${new Date(before).toISOString().replace(/\.\d+Z$/, 'Z')}`,
+  );
+  for (let page = 1; page <= RUN_PAGES; page++) {
+    const { workflow_runs: runs } = await read(
+      `https://api.github.com/repos/${repository}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=${created}&per_page=${RUNS_PER_PAGE}&page=${page}`,
+    );
+    yield* runs;
+    if (runs.length < RUNS_PER_PAGE) return;
+  }
+}
+
+/**
+ * The sessions per flag the codecov.yml of commit `sha` asks for: what a
+ * complete report of that commit holds, whatever today's shards are.
+ */
+export async function buildsOf({ repository, sha, api, sleep, log }) {
+  const { content } = await retrying(api, { sleep, log })(
+    `https://api.github.com/repos/${repository}/contents/codecov.yml?ref=${sha}`,
+  );
+  const builds = afterNBuilds(Buffer.from(content, 'base64').toString('utf8'));
+  if (Object.keys(builds).length === 0)
+    throw new Error(`codecov.yml of ${sha} names no flag's after_n_builds`);
+  return builds;
 }
 
 /**
@@ -219,22 +253,18 @@ export async function hasCompleteReport({
 }
 
 /**
- * The newest completed run of `runs` at least a week before `at` whose Codecov
- * report is complete (`hasReport(sha)`), or null. Runs are tried newest first,
- * at most once per commit SHA: a nightly whose conclusion is not `success`
- * (for instance because `coverage-trend` failed on an ongoing drop, or an
- * unrelated job failed) still qualifies once Codecov holds its full report.
+ * The newest completed run of `runs` (newest first, an iterable or an async
+ * one) at least a week before `at` whose Codecov report is complete
+ * (`hasReport(sha)`), or null. Each commit is tried at most once: a nightly
+ * whose conclusion is not `success` (for instance because `coverage-trend`
+ * failed on an ongoing drop, or an unrelated job failed) still qualifies once
+ * Codecov holds its full report.
  */
 export async function weekOld(runs, at, hasReport) {
-  const candidates = runs
-    .filter(
-      run =>
-        (!run.status || run.status === 'completed') &&
-        Date.parse(run.created_at) <= at - WEEK_MS,
-    )
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const seen = new Set();
-  for (const run of candidates) {
+  for await (const run of runs) {
+    if (run.status && run.status !== 'completed') continue;
+    if (!(Date.parse(run.created_at) <= at - WEEK_MS)) continue;
     if (!run.head_sha || seen.has(run.head_sha)) continue;
     seen.add(run.head_sha);
     if (await hasReport(run.head_sha)) return run;
@@ -356,25 +386,34 @@ if (
   });
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const log = message => console.log(message);
-  const runs = await readRuns({
+  const at = Date.now();
+  const runs = readRuns({
     repository: GITHUB_REPOSITORY,
+    before: at - WEEK_MS,
     api,
     sleep,
     log,
   });
   const readUploads = retrying(uploadsOf, { sleep, log });
-  const base = await weekOld(runs, Date.now(), sha =>
+  const base = await weekOld(runs, at, async sha =>
     hasCompleteReport({
       sha,
       uploadsOf: readUploads,
       totalsWithSessionsOf,
+      builds: await buildsOf({
+        repository: GITHUB_REPOSITORY,
+        sha,
+        api,
+        sleep,
+        log,
+      }),
     }),
   );
   if (!base) {
-    console.log(
-      '::notice::no nightly of a week ago with a complete Codecov report to compare with',
+    console.error(
+      '::error::no nightly of a week ago has a complete Codecov report, so nothing can be compared: see why the uploads of the nightlies before it are missing',
     );
-    process.exit(0);
+    process.exit(1);
   }
   const waited = await waitForReport({
     complete: () =>

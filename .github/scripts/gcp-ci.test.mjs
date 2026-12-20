@@ -1284,6 +1284,215 @@ test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued 
   }
 });
 
+/**
+ * A dispatcher over stubbed APIs: `zones` answers a zone's instance list by its page token, `runs` a status's runs and
+ * `jobs` a run's jobs, each by its page (an HTTP status in place of a body fails the read). `launched` is what it
+ * launched; `call` posts to it.
+ */
+async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const launched = [];
+  const realFetch = globalThis.fetch;
+  const answer = body =>
+    typeof body === 'number'
+      ? new Response('{}', { status: body })
+      : new Response(JSON.stringify(body), { status: 200 });
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = new URL(String(url));
+    const page = Number(u.searchParams.get('page'));
+    const listed = (key, items) =>
+      answer(typeof items === 'number' ? items : { [key]: items });
+    if (u.host === 'oauth2.googleapis.com')
+      return answer({
+        email: 'reconcile@wow-ci.iam.gserviceaccount.com',
+        email_verified: 'true',
+      });
+    if (u.host === 'metadata.google.internal')
+      return answer({ access_token: 'gcp' });
+    if (u.pathname.endsWith('/access_tokens')) return answer({ token: 'gh' });
+    if (u.pathname.endsWith('/generate-jitconfig'))
+      return answer({ encoded_jit_config: 'JIT' });
+    const jobsOf = /\/actions\/runs\/(\d+)\/jobs$/.exec(u.pathname);
+    if (jobsOf) return listed('jobs', jobs(Number(jobsOf[1]), page));
+    if (u.pathname.endsWith('/actions/runs'))
+      return listed('workflow_runs', runs(u.searchParams.get('status'), page));
+    if (/\/actions\/runs\/\d+$/.test(u.pathname)) return answer(TRUSTED_RUN(1));
+    if (u.host === 'compute.googleapis.com') {
+      if (opts.method === 'POST') {
+        launched.push(JSON.parse(opts.body).name);
+        return answer({ name: '' });
+      }
+      if (u.searchParams.get('filter')?.includes('status="TERMINATED"'))
+        return answer({ items: [] });
+      const zone = /\/zones\/([^/]+)\//.exec(u.pathname)[1];
+      return answer(zones(zone, u.searchParams.get('pageToken')));
+    }
+    return answer({});
+  };
+  const server = createServer({
+    projectId: 'wow-ci',
+    region: 'us-central1',
+    runnerZones: ['us-central1-a', 'us-central1-b'],
+    subnetwork: 'subnetwork',
+    runnerSaEmail: 'runner@wow-ci.iam.gserviceaccount.com',
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: 'http://10.128.0.10:8080/cache/',
+    cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubAppId: '1',
+    githubAppInstallationId: '2',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    githubWebhookSecret: 'secret',
+    budgetInvokerSaEmail: '',
+    reconcileInvokerSaEmail: 'reconcile@wow-ci.iam.gserviceaccount.com',
+    budgetDisableThreshold: 0.9,
+    maxConcurrentRunners: 4,
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const post = async (path, headers, body) => {
+    const response = await realFetch(
+      `http://127.0.0.1:${server.address().port}${path}`,
+      { method: 'POST', headers, body },
+    );
+    return { status: response.status, text: await response.text() };
+  };
+  return {
+    launched,
+    reconcile: () => post('/reconcile', { authorization: 'Bearer token' }),
+    queued: job => {
+      const body = JSON.stringify({
+        action: 'queued',
+        repository: { full_name: 'Ahoo-Wang/Wow' },
+        workflow_job: job,
+      });
+      return post(
+        '/webhook',
+        {
+          'content-type': 'application/json',
+          'x-github-event': 'workflow_job',
+          'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', 'secret').update(body).digest('hex')}`,
+        },
+        body,
+      );
+    },
+    close: async () => {
+      globalThis.fetch = realFetch;
+      await new Promise(resolve => server.close(resolve));
+    },
+  };
+}
+
+const TRUSTED_RUN = id => ({
+  id,
+  name: 'CI',
+  path: '.github/workflows/ci.yml',
+  event: 'pull_request',
+  head_branch: 'feat/test',
+  created_at: new Date(Date.parse('2026-12-20T00:00:00Z') + id * 1000),
+  repository: { full_name: 'Ahoo-Wang/Wow' },
+  head_repository: { full_name: 'Ahoo-Wang/Wow' },
+});
+const vm = name => ({
+  name,
+  status: 'RUNNING',
+  creationTimestamp: new Date().toISOString(),
+  labels: { 'wow-ci-runner': 'true', 'wow-ci-profile': 'gcp-c3d-16' },
+});
+const queuedJob = id => ({ id, status: 'queued', labels: ['gcp-c3d-16'] });
+
+test('the dispatcher launches nothing while it cannot count its runners, and counts every page of a zone (#9983)', async () => {
+  let failing = true;
+  const dispatcher = await dispatcherOver({
+    // Four in the first zone, over two pages; the second zone answers 429 at first.
+    zones: (zone, token) =>
+      zone === 'us-central1-b'
+        ? failing
+          ? 429
+          : { items: [] }
+        : token
+          ? { items: [vm('wow-ci-job-3'), vm('wow-ci-job-4')] }
+          : {
+              items: [vm('wow-ci-job-1'), vm('wow-ci-job-2')],
+              nextPageToken: 'next',
+            },
+    runs: (status, page) =>
+      status === 'queued' && page === 1 ? [TRUSTED_RUN(1)] : [],
+    jobs: () => [queuedJob(11), queuedJob(12), queuedJob(13), queuedJob(14)],
+  });
+  try {
+    const job = { ...queuedJob(11), run_id: 1, workflow_name: 'CI' };
+    for (const expected of ['unknown', 'cap']) {
+      const answer = await dispatcher.queued(job);
+      assert.deepEqual(
+        answer,
+        { status: 202, text: 'queued for drain' },
+        expected,
+      );
+      const reconciled = await dispatcher.reconcile();
+      assert.equal(reconciled.status, 200, expected);
+      assert.equal(JSON.parse(reconciled.text).drained, 0, expected);
+      assert.deepEqual(dispatcher.launched, [], expected);
+      failing = false;
+    }
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('the drain reads every run and job, the oldest first, and launches nothing on a list cut short (#9983)', async () => {
+  let cut = 0;
+  const dispatcher = await dispatcherOver({
+    zones: zone =>
+      zone === 'us-central1-a'
+        ? { items: [vm('wow-ci-job-1'), vm('wow-ci-job-2')] }
+        : { items: [] },
+    // Two machines are busy with jobs of the oldest run, which is on the second page, its jobs on theirs too.
+    runs: (status, page) => {
+      if (status === 'in_progress')
+        return page === 1
+          ? Array.from({ length: 100 }, (_, i) => TRUSTED_RUN(1000 - i))
+          : cut || [TRUSTED_RUN(1)];
+      return [];
+    },
+    jobs: (run, page) => {
+      if (run === 1000) return [queuedJob(2001)];
+      if (run !== 1) return [];
+      return page === 1
+        ? Array.from({ length: 100 }, (_, i) => ({
+            id: i,
+            status: 'completed',
+            labels: ['ubuntu-latest'],
+          }))
+        : [
+            ...['wow-ci-job-1', 'wow-ci-job-2'].map((runner_name, i) => ({
+              id: 100 + i,
+              status: 'in_progress',
+              runner_name,
+              labels: ['gcp-c3d-16'],
+            })),
+            queuedJob(1001),
+          ];
+    },
+  });
+  try {
+    cut = 502;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 0);
+    assert.deepEqual(dispatcher.launched, []);
+
+    cut = 0;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 2);
+    // Both busy machines are left out of the idle ones, so each queued job gets its own.
+    assert.deepEqual(
+      dispatcher.launched.map(name => name.replace(/-[0-9a-f]{6}$/, '')),
+      ['wow-ci-job-1001', 'wow-ci-job-2001'],
+    );
+  } finally {
+    await dispatcher.close();
+  }
+});
+
 test('isGlobalOrRegionQuotaError distinguishes global/region-wide limits from per-family CPU quotas', () => {
   assert.equal(
     isGlobalOrRegionQuotaError(

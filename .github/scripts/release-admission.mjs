@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { tookNewBaselines } from './ci-run.mjs';
 import { workflowCheckShards, workflowShards } from './integration-shards.mjs';
 import {
   compareVersions,
@@ -200,10 +201,18 @@ export function requireReleaseBranch(branches, sha) {
   );
 }
 
-/** The newest manual dispatch run of a workflow for exactly this commit. */
+/**
+ * The newest manual dispatch run of a workflow for exactly this commit that
+ * ran its tests whole: one that took new screenshot baselines compared none.
+ */
 export function latestRun(runs, sha) {
   return runs
-    .filter(run => run.head_sha === sha && run.event === 'workflow_dispatch')
+    .filter(
+      run =>
+        run.head_sha === sha &&
+        run.event === 'workflow_dispatch' &&
+        !tookNewBaselines(run),
+    )
     .sort((a, b) => b.id - a.id)[0];
 }
 
