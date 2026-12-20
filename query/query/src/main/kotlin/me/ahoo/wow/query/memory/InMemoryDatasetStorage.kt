@@ -110,7 +110,7 @@ class InMemoryDatasetStorage(
         // nor its masked columns: such a dataset's storage declares no dataset access, and its policy fails closed
         // with its reason, where a restriction it cannot evaluate would fail every query (#9819).
         val governed = dataset.scope.accessSources.any { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
-        val adapter = if (governed) InMemoryQueryStorageAdapter else InMemoryDatasetStorageAdapter
+        val adapter = if (governed) InMemoryGovernedDatasetStorageAdapter else InMemoryDatasetStorageAdapter
         return QueryBackendBinding(backend, adapter)
     }
 

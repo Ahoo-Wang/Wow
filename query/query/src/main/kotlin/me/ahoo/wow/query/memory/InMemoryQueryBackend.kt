@@ -294,6 +294,14 @@ internal object InMemoryDatasetStorageAdapter :
     QueryStorageAdapter by InMemoryStorageAdapter(InMemoryStorageAdapter.DATASET_SUPPORT)
 
 /**
+ * The facts of a dataset with governed access sources on [InMemoryDatasetStorage]: [InMemoryQueryStorageAdapter]'s,
+ * with no dataset access. The evaluation reads an aggregate's access record, not a governed source's restrictions per
+ * alias nor its masked columns, so such a dataset's policy fails closed with its reason (#9819).
+ */
+internal object InMemoryGovernedDatasetStorageAdapter :
+    QueryStorageAdapter by InMemoryStorageAdapter(InMemoryStorageAdapter.SUPPORT)
+
+/**
  * The in-memory storage's facts, under [support]; a date string ([Temporal.Date]) compares, sorts and groups as its
  * instant when [dateStrings], and only exists otherwise.
  */

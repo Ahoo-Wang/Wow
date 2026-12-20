@@ -177,7 +177,10 @@ class DatasetAccessSourcesPolicyTest {
             bindings = compiled.bindings,
             fullProjectionAvailable = compiled.fullProjectionAvailable,
             approximateMetrics = compiled.approximateMetrics,
-            storage = StorageSupport.of(datasetAccess = datasetAccessSupport),
+            storage = StorageSupport.of(
+                aggregation = compiled.storage.aggregation,
+                datasetAccess = datasetAccessSupport,
+            ),
             provisional = compiled.provisional,
             profile = compiled.profile,
         )
@@ -193,7 +196,7 @@ class DatasetAccessSourcesPolicyTest {
             val compiled = schemaOf(governed, datasetAccessSupport = null)
             compiled.storage.datasetAccess.assert().isEqualTo(SupportMode.NONE)
             policy.evaluate(queryCaller, contextOf(compiled)).assert().isEqualTo(MatchNoneFilter)
-            // A dataset whose sources are references only keeps the access restriction of its aggregate.
+            // A dataset whose sources are references only keeps the storage's dataset access.
             schemaOf(datasetOf(listOf(refOnlySource)), datasetAccessSupport = null).storage.datasetAccess
                 .assert().isEqualTo(SupportMode.NATIVE)
         }
