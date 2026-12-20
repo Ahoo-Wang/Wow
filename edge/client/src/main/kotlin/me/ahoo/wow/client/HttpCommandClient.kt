@@ -111,18 +111,22 @@ internal class HttpCommandClient(
 
     override suspend fun send(request: CommandRequest<*>): CommandResult {
         val peer = peerRequestOf(sendable(request), WaitPlan.ACCEPTED.within(request.timeout ?: ACCEPT_TIMEOUT))
-        return settled(peer, transport.exchange(peer.http, Exchange.COMMAND))
+        return settled(peer, exchange(peer))
     }
 
     override suspend fun wait(request: CommandRequest<*>): CommandResult {
         val peer = peerRequestOf(request, request.plan)
-        return settled(peer, transport.exchange(peer.http, Exchange.COMMAND))
+        return settled(peer, exchange(peer))
     }
 
     override fun stream(request: CommandRequest<*>): Flow<CommandResult> = flow {
         val peer = peerRequestOf(request, request.plan)
+        peer.refused?.let {
+            emit(it)
+            return@flow
+        }
         if (transport.mode is ClientMode.Service) {
-            emit(resultOf(peer, transport.exchange(peer.http, Exchange.COMMAND)))
+            emit(resultOf(peer, exchange(peer)))
             return@flow
         }
         when (val answer = transport.streamOrWhole(peer.http, Exchange.COMMAND)) {
@@ -133,6 +137,12 @@ internal class HttpCommandClient(
             is Answer.Problem -> emit(answer.problem.result ?: throw answer.problem.exception(peer.what))
         }
     }
+
+    /** The answer to [peer], or the refusal of its id, as its target would answer it, with nothing sent. */
+    private suspend fun exchange(peer: Sent): Answer<ByteArray> = peer.refused?.let { refused ->
+        val error = refused.error!!
+        Answer.Problem(PeerProblem(HttpTransport.BAD_REQUEST, error.code, error.message, refused, RetryAdvice.NONE, null))
+    } ?: transport.exchange(peer.http, Exchange.COMMAND)
 
     /**
      * Reads named stage result events from an SSE [lines] stream for [peer], skipping unnamed (`message`) and unknown
@@ -223,7 +233,12 @@ internal class HttpCommandClient(
     }
 
     /** The HTTP request of a command, with what a problem names it by. */
-    private class Sent(val http: PeerRequest, val what: String)
+    private class Sent(
+        val http: PeerRequest,
+        val what: String,
+        /** The refusal of the command's id, which no path carries; null when it is sent. */
+        val refused: CommandResult? = null,
+    )
 
     private suspend fun peerRequestOf(request: CommandRequest<*>, plan: WaitPlan?): Sent {
         val context = currentCoroutineContext()
@@ -264,7 +279,19 @@ internal class HttpCommandClient(
             // longer, whatever the transport's timeout. wow.peer.timeout bounds what has no wait.
             timeout = plan?.timeout?.let { it + RESPONSE_GRACE },
         )
-        return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}")
+        val refused = id?.takeIf { byId }?.let(HttpTransport::unsendable)?.let { refusal ->
+            val ref = type.ref(targetTenant ?: caller.tenantId, id)
+            val commandId = ids.next()
+            HttpTransport.refusedCommand(
+                commandId,
+                requestId ?: commandId,
+                ref,
+                nameOf(command),
+                refusal,
+                System.currentTimeMillis()
+            )
+        }
+        return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}", refused)
     }
 
     /**

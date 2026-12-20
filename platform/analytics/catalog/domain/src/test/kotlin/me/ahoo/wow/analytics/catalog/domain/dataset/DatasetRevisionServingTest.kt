@@ -18,12 +18,20 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
@@ -87,12 +95,17 @@ class DatasetRevisionServingTest {
         reviewed = reviewed,
     )
 
-    private fun regions(name: SensitivityLevel? = null, tenant: String? = null, reviewed: Boolean = true) =
+    private fun regions(
+        name: SensitivityLevel? = null,
+        code: SensitivityLevel? = null,
+        tenant: String? = null,
+        reviewed: Boolean = true,
+    ) =
         DatasetFixtures.analyst(
             "regions",
             REGIONS.columns,
             tenant = tenant,
-            sensitivity = listOf(FieldSensitivity("code"), FieldSensitivity("name", name)),
+            sensitivity = listOf(FieldSensitivity("code", code), FieldSensitivity("name", name)),
             tenantless = tenant == null,
             reviewed = reviewed,
         )
@@ -131,7 +144,98 @@ class DatasetRevisionServingTest {
         },
     )
 
+    private fun grouped(mode: JoinAccessMode?) = DEFINITION.copy(
+        rollups = listOf(
+            DatasetRollup(
+                "w",
+                REGIONS_ID,
+                groupBy = listOf(DatasetRollupKey("code", "w.code"), DatasetRollupKey("name", "w.name")),
+                metrics = listOf(DatasetRollupMetric("cnt", DatasetRollupFunction.COUNT)),
+            ),
+        ),
+        joins = DEFINITION.joins +
+            DatasetJoin("w", on = listOf(DatasetJoinKey("o.region", "w.code")), accessMode = mode),
+        columns = DEFINITION.columns.filter { it.name != "region" },
+    )
+
+    /** Reads the regions without the policy of their rows, and shows one of their values. */
+    private val exempt = DEFINITION.copy(
+        joins = DEFINITION.joins.map { if (it.alias == "r") it.copy(accessMode = REFERENCE_ONLY) else it },
+    )
+
+    /** Sums the amounts by a document, and by a member under the name of another column, the phone, which is marked. */
+    private val documented = DEFINITION.copy(
+        rollups = listOf(
+            DatasetRollup(
+                "w",
+                ORDERS_ID,
+                groupBy = listOf(
+                    DatasetRollupKey("tenant", "w.tenant"),
+                    DatasetRollupKey("phone", "w.member_id"),
+                    DatasetRollupKey("document", "w.document"),
+                ),
+                metrics = listOf(DatasetRollupMetric("total", DatasetRollupFunction.SUM, "w.amount")),
+            ),
+        ),
+        joins = DEFINITION.joins + DatasetJoin(
+            "w",
+            on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.phone")),
+            accessMode = REFERENCE_ONLY,
+        ),
+    )
+    private val mixed = DatasetColumn("mixed", expression = "concat(o.region, r.name)")
+    private val marked = mapOf(ORDERS_ID to orders(reviewed = false), REGIONS_ID to regions(DISPLAY))
+
     private val rows = listOf(
+        Row("a rollup's group key marked since", false, grouped(null), now = mapOf(REGIONS_ID to regions(DISPLAY))),
+        Row(
+            "an exempt rollup's group key marked, the subject under review",
+            false,
+            grouped(REFERENCE_ONLY),
+            now = marked
+        ),
+        Row("an exempt source's shown value marked, the subject under review", false, exempt, now = marked),
+        Row(
+            "an exempt source's value marked, computed with the subject's under review",
+            false,
+            exempt.copy(columns = DEFINITION.columns.filter { it.name != "region" } + mixed),
+            now = marked,
+        ),
+        Row(
+            "an exempt source's value marked, filtered beside the subject's under review",
+            false,
+            exempt.copy(
+                columns = DEFINITION.columns.filter { it.name != "region" },
+                filters = listOf("o.region != r.name"),
+            ),
+            now = marked,
+        ),
+        Row(
+            "an exempt source's join key marked, the subject under review",
+            false,
+            exempt,
+            now = marked + (REGIONS_ID to regions(code = DISPLAY)),
+        ),
+        Row(
+            "an exempt rollup's group key marked, the value it sums gone",
+            false,
+            documented,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+        ),
+        Row(
+            "the value an exempt rollup sums gone, its join key named as a marked column",
+            true,
+            documented,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders { it != "amount" }),
+        ),
+        Row(
+            "an exempt source's values as before, the subject under review",
+            true,
+            exempt,
+            now = mapOf(ORDERS_ID to orders(reviewed = false)),
+        ),
         Row(
             "a value named by another one's name, marked since",
             false,

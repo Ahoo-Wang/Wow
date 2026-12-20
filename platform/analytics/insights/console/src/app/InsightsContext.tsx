@@ -72,7 +72,9 @@ export function InsightsProvider({
   readonly initialRolePreset?: EmbedRolePreset;
   readonly children: ReactNode;
 }) {
-  const [storeTier, setStoreTier] = useState<WowViewStoreTier>("local");
+  const [storeTier, setStoreTier] = useState<WowViewStoreTier | null>(
+    null,
+  );
   const [ready, setReady] = useState(false);
   const [rolePreset, setRolePreset] =
     useState<EmbedRolePreset>(initialRolePreset);

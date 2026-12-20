@@ -52,7 +52,7 @@ Two switches decide what takes an approver, both off by default:
 
 Some changes take an approver whatever the switches say:
 
-- **A publication that computes from sensitive values or lowers a protection** waits for an approver; the dataset's detail says why it waits.
+- **A publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection,** waits for an approver; the dataset's detail says why it waits.
 - **A lower protection of a Wow table's values**, which its `wow_catalog` row now asks for, applies only once an approver accepts it. A Wow table's protection can otherwise only be tightened.
 - **An analyst's source becomes reviewed** only by an approver (or an admin), once its tenant column, or its being a shared dimension, is declared and every string column's protection reviewed.
 

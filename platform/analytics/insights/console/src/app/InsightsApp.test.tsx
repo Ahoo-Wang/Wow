@@ -176,14 +176,24 @@ function makeInventoryDescriptor(): QueryModelDescriptor {
   ]);
 }
 
-function createMockFetcher(options: { viewStoreAvailable?: boolean } = {}) {
-  const { viewStoreAvailable = false } = options;
+function createMockFetcher(
+  options: {
+    viewStoreAvailable?: boolean;
+    /** How the dataset directory answers, while it is not itself. */
+    directory?: () => Response | null;
+    /** How the view store's capabilities answer, while they are not themselves. */
+    capabilities?: () => Response | null;
+  } = {},
+) {
+  const { viewStoreAvailable = false, directory, capabilities } = options;
   return new Fetcher({
     baseURL: "http://insights.test",
     fetch: async (input, init) => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.endsWith("/view-store/capabilities")) {
+        const instead = capabilities?.();
+        if (instead) return instead;
         if (!viewStoreAvailable) return new Response(null, { status: 501 });
         return jsonResponse({
           available: true,
@@ -199,6 +209,8 @@ function createMockFetcher(options: { viewStoreAvailable?: boolean } = {}) {
         });
       }
       if (url.endsWith("/wow/dataset")) {
+        const instead = directory?.();
+        if (instead) return instead;
         return jsonResponse({
           datasets: [
             {
@@ -250,14 +262,22 @@ function renderPortal(
     initialPath?: string;
     locale?: Locale;
     viewStoreAvailable?: boolean;
+    directory?: () => Response | null;
+    capabilities?: () => Response | null;
   } = {},
 ) {
   const {
     initialPath = "/plaza",
     locale = "zh-CN",
     viewStoreAvailable = false,
+    directory,
+    capabilities,
   } = options;
-  const fetcher = createMockFetcher({ viewStoreAvailable });
+  const fetcher = createMockFetcher({
+    viewStoreAvailable,
+    directory,
+    capabilities,
+  });
   const services = createInsightsServices({
     fetcher,
     config: { viewStore: { enabled: true, basePath: "/view-store" } },
@@ -350,6 +370,35 @@ describe("Wow Insights Portal", () => {
     }
   });
 
+  it("reads again when the first read failed and the reader asks for another", async () => {
+    const user = userEvent.setup();
+    let down = true;
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+      directory: () =>
+        down ? jsonResponse({ title: "Bad Gateway" }, 502) : null,
+    });
+
+    try {
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "could not be read",
+      );
+      expect(screen.queryByText("订单销售宽表")).toBeNull();
+
+      down = false;
+      await user.click(
+        screen.getByRole("button", { name: "Read the datasets again" }),
+      );
+      await waitFor(() => {
+        expect(screen.getByText("订单销售宽表")).toBeTruthy();
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      services.dispose();
+    }
+  });
+
   it("navigates across Analysis Explorer, Dashboard Space (local fallback), and Embed Center", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn(async () => undefined);
@@ -393,6 +442,27 @@ describe("Wow Insights Portal", () => {
           screen.getByRole("heading", { name: "Analysis Explorer" }),
         ).toBeTruthy();
       });
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("says nothing of where boards are kept while the view store has not said", async () => {
+    let asked = 0;
+    const { services } = renderPortal({
+      initialPath: "/dashboards",
+      locale: "en",
+      capabilities: () => {
+        asked += 1;
+        return jsonResponse({ title: "Service Unavailable" }, 503);
+      },
+    });
+
+    try {
+      await waitFor(() => expect(asked).toBeGreaterThan(0));
+      await screen.findByRole("heading", { name: "Dashboard Space" });
+      expect(screen.queryByText("Saved in This Browser")).toBeNull();
+      expect(screen.queryByText("Team Sharing Active")).toBeNull();
     } finally {
       services.dispose();
     }

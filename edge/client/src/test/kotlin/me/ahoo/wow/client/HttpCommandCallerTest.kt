@@ -147,6 +147,24 @@ class HttpCommandCallerTest {
             context.causation.assert().isEqualTo(ROOT)
         }
 
+    @Test
+    fun `an id a proxy resolves away should reject the call as its target does, and send nothing`(): Unit = runBlocking {
+        listOf(".", "..", "a/../b", "..;x").forEach { id ->
+            val call = call(id)
+            val result = caller().call(call)
+            result.status.assert().describedAs(id).isEqualTo(CommandResult.Status.REJECTED)
+            result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            result.hop.assert().isEqualTo(Hop.accepted("mail"))
+            result.function.assert().isEqualTo(FunctionInfo(FunctionKind.COMMAND, "mail", "box", "DeliverItems"))
+            listOf(result.commandId, result.requestId).assert().containsExactly("c-1", "r-1")
+            result.ref.assert().isEqualTo(call.command.ref)
+            // As the target's own refusal: the command's chain, and no version.
+            result.correlationId.assert().isEqualTo("c-1")
+            result.version.assert().isNull()
+        }
+        taken.assert().isEmpty()
+    }
+
     /**
      * #7856: a call carries its inherited wait's origin as `(service, node)` alone, never an internal address.
      */

@@ -63,25 +63,27 @@ export function DashboardsPage() {
           </p>
         </div>
 
-        <span
-          data-store-tier={storeTier}
-          className={[
-            "inline-flex items-center gap-1.5 self-start rounded-full border px-3 py-1 text-xs font-medium sm:self-auto",
-            storeTier === "remote"
-              ? "border-primary/30 bg-accent text-accent-foreground"
-              : "border-border bg-card text-muted-foreground",
-          ].join(" ")}
-        >
-          {storeTier === "remote" ? (
-            <CloudIcon className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <HardDriveIcon className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>{storageLabel}</span>
-        </span>
+        {storeTier !== null && (
+          <span
+            data-store-tier={storeTier}
+            className={[
+              "inline-flex items-center gap-1.5 self-start rounded-full border px-3 py-1 text-xs font-medium sm:self-auto",
+              storeTier === "remote"
+                ? "border-primary/30 bg-accent text-accent-foreground"
+                : "border-border bg-card text-muted-foreground",
+            ].join(" ")}
+          >
+            {storeTier === "remote" ? (
+              <CloudIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <HardDriveIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{storageLabel}</span>
+          </span>
+        )}
       </div>
 
-      {storeTier !== "remote" && (
+      {storeTier !== null && storeTier !== "remote" && (
         <div className="rounded-lg border border-border bg-muted/50 px-3.5 py-2 text-xs text-muted-foreground">
           {messages.dashboards.storageLocalHint}
         </div>

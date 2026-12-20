@@ -19,6 +19,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /** The protection a dataset's value inherits from the sources it reads. */
 internal object DatasetLineage {
@@ -120,6 +121,30 @@ internal object DatasetLineage {
             DatasetSensitivity(level)
         }
     }
+
+    /**
+     * The level at which the number of elements of the array [ref] names is protected, or null when it is not: that of
+     * the array's own mark or of a value that holds it, or `CONFIDENTIAL` when every value its elements declare is, as a
+     * query folds such an array to an empty one ([SensitivityLevel.CONFIDENTIAL]). Any other mark inside says nothing
+     * of the number.
+     */
+    fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? {
+        val array = listOf(ref.column) + ref.path
+        val inside = source.declaredPaths.map { it.split('.') }.filter { it.size > array.size && matches(it, array) }
+        val values = inside.filter { path -> inside.none { it.size > path.size && it.subList(0, path.size) == path } }
+        val folded = values.isNotEmpty() && values.all { path ->
+            // Below the array as the definition names it: a mark may name a map's key too.
+            val value = ref.copy(path = ref.path + path.drop(array.size))
+            levelOf(source, value) == SensitivityLevel.CONFIDENTIAL
+        }
+        return if (folded) SensitivityLevel.CONFIDENTIAL else levelOf(source, ref)
+    }
+
+    /** The highest level of the marks of the value [ref] reads and of those that hold it, or null for none. */
+    private fun levelOf(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = marks(source, ref)
+        .filter { (whole, mark) -> whole && !source.isSyntheticRollup(mark) }
+        .map { (_, mark) -> checkNotNull(mark.level) }
+        .maxOrNull()
 
     /**
      * The sensitive marks of [source] on the value [ref] reads: a mark of that value or of one that holds it
