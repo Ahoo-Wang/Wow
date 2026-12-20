@@ -28,14 +28,8 @@ import {
   normalizeFilterInput,
   normalizeQueryCondition,
 } from './normalizeFilter.js';
-import { NESTS } from './filterInputShape.js';
+import { GROUP_OPS, NESTS } from './filterInputShape.js';
 import { isRecordObject, toolError } from './text.js';
-
-const GROUP_OPS = new Set<string>([
-  FilterOperators.AND,
-  FilterOperators.OR,
-  FilterOperators.NOR,
-]);
 
 /**
  * The operator of a filter group given as input, as Wow spells it, in any

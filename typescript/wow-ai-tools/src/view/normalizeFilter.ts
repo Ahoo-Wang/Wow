@@ -21,11 +21,11 @@ import type {
   FilterTree,
   FilterValue,
 } from '@ahoo-wang/wow-view-engine';
-import { temporalOf } from '@ahoo-wang/wow-view-engine/spi';
 import {
   isFilterGroup,
   isFilterLeaf,
   isPresenceOperator,
+  temporalOf,
 } from '@ahoo-wang/wow-view-engine/spi';
 import {
   CALENDAR_OP_TO_PRESET,
@@ -36,7 +36,7 @@ import {
 } from './normalizeDateValue.js';
 import { nullCondition } from './nullCondition.js';
 import { strictDateBound } from './strictDateBound.js';
-import { lowerGroupOps } from './filterInputShape.js';
+import { GROUP_OPS, lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject } from './text.js';
 
 const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
@@ -49,12 +49,43 @@ const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
   [FilterOperators.SPACE_ID]: 'spaceId',
 };
 
+const NO_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+  FilterOperators.IS_EMPTY,
+  FilterOperators.IS_EMPTY_STRING,
+  FilterOperators.IS_NOT_EMPTY_STRING,
+  FilterOperators.BEFORE_NOW,
+  FilterOperators.AFTER_NOW,
+]);
+
+const LIST_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+  FilterOperators.IN,
+  FilterOperators.NOT_IN,
+  FilterOperators.CONTAINS_ALL,
+]);
+
+const ORDER_OPERATORS: ReadonlySet<string> = new Set([
+  FilterOperators.GT,
+  FilterOperators.GTE,
+  FilterOperators.LT,
+  FilterOperators.LTE,
+]);
+
+const STRING_OPERATORS: ReadonlySet<string> = new Set([
+  FilterOperators.CONTAINS,
+  FilterOperators.STARTS_WITH,
+  FilterOperators.ENDS_WITH,
+]);
+
 function isLogicalOp(op: unknown): op is FilterGroupOperator {
-  return (
-    op === FilterOperators.AND ||
-    op === FilterOperators.OR ||
-    op === FilterOperators.NOR
-  );
+  return typeof op === 'string' && GROUP_OPS.has(op);
+}
+
+function makeLeaf(
+  field: string,
+  operator: FilterOperatorName,
+  value: unknown,
+): FilterLeaf {
+  return { field, operator, value: value as FilterValue };
 }
 
 function extractRawLeafValue(
@@ -62,12 +93,7 @@ function extractRawLeafValue(
   operator: FilterOperatorName,
 ): unknown {
   if (raw.value !== undefined) return raw.value;
-  if (
-    (operator === FilterOperators.IN ||
-      operator === FilterOperators.NOT_IN ||
-      operator === FilterOperators.CONTAINS_ALL) &&
-    'values' in raw
-  ) {
+  if (LIST_VALUE_OPERATORS.has(operator) && 'values' in raw) {
     return raw.values;
   }
   if (
@@ -75,6 +101,30 @@ function extractRawLeafValue(
     ('lowerBound' in raw || 'upperBound' in raw)
   ) {
     return [raw.lowerBound, raw.upperBound];
+  }
+  return null;
+}
+
+/** Converts `recentDays` or a calendar preset operator into a `between` leaf, or `null`. */
+function convertTemporalPreset(
+  fieldName: string,
+  op: string,
+  days: unknown,
+): FilterLeaf | null {
+  const calendarPreset = CALENDAR_OP_TO_PRESET[op];
+  if (calendarPreset !== undefined) {
+    return makeLeaf(fieldName, FilterOperators.BETWEEN, {
+      type: 'preset',
+      preset: calendarPreset,
+    });
+  }
+  if (op === FilterOperators.RECENT_DAYS && typeof days === 'number') {
+    return makeLeaf(fieldName, FilterOperators.BETWEEN, {
+      type: 'relative',
+      amount: days,
+      unit: 'day',
+      direction: 'past',
+    });
   }
   return null;
 }
@@ -88,20 +138,14 @@ function normalizeLeaf(
       }),
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
 ): FilterLeaf | null {
-  const blank = nullCondition(
+  const raw = leaf as unknown as Readonly<Record<string, unknown>>;
+  const blank = nullCondition(leaf.field, leaf.operator, raw);
+  if (blank) return blank;
+  const cleanLeaf = makeLeaf(
     leaf.field,
     leaf.operator,
-    leaf as unknown as Readonly<Record<string, unknown>>,
+    extractRawLeafValue(raw, leaf.operator),
   );
-  if (blank) return blank;
-  const cleanLeaf: FilterLeaf = {
-    field: leaf.field,
-    operator: leaf.operator,
-    value: extractRawLeafValue(
-      leaf as unknown as Readonly<Record<string, unknown>>,
-      leaf.operator,
-    ) as FilterValue,
-  };
   if (
     cleanLeaf.operator === FilterOperators.DELETION &&
     !fieldsByName.has(cleanLeaf.field)
@@ -115,36 +159,23 @@ function normalizeLeaf(
   const field = fieldsByName.get(cleanLeaf.field);
   if (!field) return cleanLeaf;
   if (isDateField(field)) {
-    return {
-      ...cleanLeaf,
-      value: coerceDateTimeValue(
-        cleanLeaf.value,
-        cleanLeaf.operator,
-        field,
-      ) as FilterValue,
-    };
+    return makeLeaf(
+      cleanLeaf.field,
+      cleanLeaf.operator,
+      coerceDateTimeValue(cleanLeaf.value, cleanLeaf.operator, field),
+    );
   }
   if (
     field.kind === 'elementMatch' &&
     cleanLeaf.operator === FilterOperators.ELEMENT_MATCH
   ) {
-    return {
-      ...cleanLeaf,
-      value: normalizeFilterInput(
-        cleanLeaf.value,
-        field.elements ?? [],
-      ) as FilterValue,
-    };
+    return makeLeaf(
+      cleanLeaf.field,
+      cleanLeaf.operator,
+      normalizeFilterInput(cleanLeaf.value, field.elements ?? []),
+    );
   }
   return cleanLeaf;
-}
-
-function makeLeaf(
-  field: string,
-  operator: FilterOperatorName,
-  value: unknown,
-): FilterLeaf {
-  return { field, operator, value: value as FilterValue };
 }
 
 function convertEqualityExpression(
@@ -186,6 +217,40 @@ function convertEqualityExpression(
   return [makeLeaf(fieldName, op, value ?? null)];
 }
 
+function convertOrderExpression(
+  op:
+    | typeof FilterOperators.GT
+    | typeof FilterOperators.GTE
+    | typeof FilterOperators.LT
+    | typeof FilterOperators.LTE,
+  fieldName: string,
+  rawValue: unknown,
+  field: FieldDefinition | undefined,
+): FilterNode[] | null {
+  if (field && isDateField(field)) {
+    const mappedOp =
+      op === FilterOperators.GT || op === FilterOperators.GTE
+        ? FilterOperators.GTE
+        : FilterOperators.LTE;
+    // A date field compares by on-or-before and on-or-after only: a
+    // strict bound keeps its meaning by the adjacent one (#9913).
+    const value = strictDateBound(
+      op,
+      rawValue,
+      field.kind === 'date' && temporalOf(field).type === 'date',
+    );
+    if (value === undefined) return null;
+    return [
+      makeLeaf(
+        fieldName,
+        mappedOp,
+        coerceDateTimeValue(value, mappedOp, field),
+      ),
+    ];
+  }
+  return [makeLeaf(fieldName, op, rawValue ?? null)];
+}
+
 function convertFieldExpression(
   op: string,
   fieldName: string,
@@ -200,33 +265,12 @@ function convertFieldExpression(
   }
   if (
     isPresenceOperator(op as FilterOperatorName) ||
-    op === FilterOperators.IS_EMPTY ||
-    op === FilterOperators.IS_EMPTY_STRING ||
-    op === FilterOperators.IS_NOT_EMPTY_STRING ||
-    op === FilterOperators.BEFORE_NOW ||
-    op === FilterOperators.AFTER_NOW
+    NO_VALUE_OPERATORS.has(op)
   ) {
     return [makeLeaf(fieldName, op as FilterOperatorName, null)];
   }
-  const calendarPreset = CALENDAR_OP_TO_PRESET[op];
-  if (calendarPreset !== undefined) {
-    return [
-      makeLeaf(fieldName, FilterOperators.BETWEEN, {
-        type: 'preset',
-        preset: calendarPreset,
-      }),
-    ];
-  }
-  if (op === FilterOperators.RECENT_DAYS && typeof expr.days === 'number') {
-    return [
-      makeLeaf(fieldName, FilterOperators.BETWEEN, {
-        type: 'relative',
-        amount: expr.days,
-        unit: 'day',
-        direction: 'past',
-      }),
-    ];
-  }
+  const presetLeaf = convertTemporalPreset(fieldName, op, expr.days);
+  if (presetLeaf) return [presetLeaf];
   if (op === FilterOperators.BETWEEN) {
     const tuple = [expr.lowerBound, expr.upperBound];
     const value = field
@@ -234,54 +278,31 @@ function convertFieldExpression(
       : tuple;
     return [makeLeaf(fieldName, FilterOperators.BETWEEN, value)];
   }
-  if (
-    op === FilterOperators.IN ||
-    op === FilterOperators.NOT_IN ||
-    op === FilterOperators.CONTAINS_ALL
-  ) {
+  if (LIST_VALUE_OPERATORS.has(op)) {
     const rawValues = expr.values ?? expr.value;
     const refVal =
       field?.kind === 'reference' ? toReferenceValue(rawValues) : null;
-    return [makeLeaf(fieldName, op, refVal ?? rawValues ?? [])];
+    return [
+      makeLeaf(fieldName, op as FilterOperatorName, refVal ?? rawValues ?? []),
+    ];
   }
   if (op === FilterOperators.EQ || op === FilterOperators.NE) {
     return convertEqualityExpression(op, fieldName, expr.value, field);
   }
-  if (
-    op === FilterOperators.GT ||
-    op === FilterOperators.GTE ||
-    op === FilterOperators.LT ||
-    op === FilterOperators.LTE
-  ) {
-    if (field && isDateField(field)) {
-      const mappedOp =
-        op === FilterOperators.GT || op === FilterOperators.GTE
-          ? FilterOperators.GTE
-          : FilterOperators.LTE;
-      // A date field compares by on-or-before and on-or-after only: a
-      // strict bound keeps its meaning by the adjacent one (#9913).
-      const value = strictDateBound(
-        op,
-        expr.value,
-        field.kind === 'date' && temporalOf(field).type === 'date',
-      );
-      if (value === undefined) return null;
-      return [
-        makeLeaf(
-          fieldName,
-          mappedOp,
-          coerceDateTimeValue(value, mappedOp, field),
-        ),
-      ];
-    }
-    return [makeLeaf(fieldName, op, expr.value ?? null)];
+  if (ORDER_OPERATORS.has(op)) {
+    return convertOrderExpression(
+      op as
+        | typeof FilterOperators.GT
+        | typeof FilterOperators.GTE
+        | typeof FilterOperators.LT
+        | typeof FilterOperators.LTE,
+      fieldName,
+      expr.value,
+      field,
+    );
   }
-  if (
-    op === FilterOperators.CONTAINS ||
-    op === FilterOperators.STARTS_WITH ||
-    op === FilterOperators.ENDS_WITH
-  ) {
-    return [makeLeaf(fieldName, op, expr.value ?? null)];
+  if (STRING_OPERATORS.has(op)) {
+    return [makeLeaf(fieldName, op as FilterOperatorName, expr.value ?? null)];
   }
   return null;
 }
@@ -324,22 +345,12 @@ function convertExpressionNodes(
     );
     if (deletionField) {
       return [
-        {
-          field: deletionField.name,
-          operator: FilterOperators.DELETION,
-          value: expr.state as FilterValue,
-        },
+        makeLeaf(deletionField.name, FilterOperators.DELETION, expr.state),
       ];
     }
     return expr.state === DeletionStates.ACTIVE
       ? []
-      : [
-          {
-            field: 'deleted',
-            operator: FilterOperators.DELETION,
-            value: expr.state as FilterValue,
-          },
-        ];
+      : [makeLeaf('deleted', FilterOperators.DELETION, expr.state)];
   }
 
   if (op === FilterOperators.SEARCH && typeof expr.query === 'string') {
@@ -347,13 +358,7 @@ function convertExpressionNodes(
       f => f.kind === 'search',
     );
     return searchField
-      ? [
-          {
-            field: searchField.name,
-            operator: FilterOperators.SEARCH,
-            value: expr.query,
-          },
-        ]
+      ? [makeLeaf(searchField.name, FilterOperators.SEARCH, expr.query)]
       : null;
   }
 
@@ -362,13 +367,7 @@ function convertExpressionNodes(
     const metaField = [...fieldsByName.values()].find(f => f.kind === metaKind);
     if (!metaField) return null;
     const val = 'values' in expr ? expr.values : expr.value;
-    return [
-      {
-        field: metaField.name,
-        operator: op as FilterOperatorName,
-        value: (val ?? null) as FilterValue,
-      },
-    ];
+    return [makeLeaf(metaField.name, op as FilterOperatorName, val ?? null)];
   }
 
   if (typeof expr.field !== 'string') return null;
@@ -466,38 +465,12 @@ export function normalizeQueryCondition(
   if (typeof item.field === 'string' && typeof item.operator === 'string') {
     const fieldName = item.field;
     const operator = item.operator as FilterOperatorName;
-    if (operator === FilterOperators.RECENT_DAYS) {
-      const days =
-        typeof item.days === 'number'
-          ? item.days
-          : typeof item.value === 'number'
-            ? item.value
-            : null;
-      if (days !== null) {
-        return [
-          {
-            field: fieldName,
-            operator: FilterOperators.BETWEEN,
-            value: {
-              type: 'relative',
-              amount: days,
-              unit: 'day',
-              direction: 'past',
-            },
-          },
-        ];
-      }
-    }
-    const calendarPreset = CALENDAR_OP_TO_PRESET[operator];
-    if (calendarPreset !== undefined) {
-      return [
-        {
-          field: fieldName,
-          operator: FilterOperators.BETWEEN,
-          value: { type: 'preset', preset: calendarPreset },
-        },
-      ];
-    }
+    const presetLeaf = convertTemporalPreset(
+      fieldName,
+      operator,
+      item.days ?? item.value,
+    );
+    if (presetLeaf) return [presetLeaf];
     const rawValue = extractRawLeafValue(item, operator);
     const blank = nullCondition(fieldName, operator, item);
     if (blank) return [blank];
@@ -507,20 +480,17 @@ export function normalizeQueryCondition(
       operator === FilterOperators.ELEMENT_MATCH
     ) {
       return [
-        {
-          field: fieldName,
+        makeLeaf(
+          fieldName,
           operator,
-          value: normalizeFilterInput(
-            rawValue,
-            fieldDef.elements ?? [],
-          ) as FilterValue,
-        },
+          normalizeFilterInput(rawValue, fieldDef.elements ?? []),
+        ),
       ];
     }
     const value = fieldDef
       ? coerceDateTimeValue(rawValue, operator, fieldDef)
       : rawValue;
-    return [{ field: fieldName, operator, value: value as FilterValue }];
+    return [makeLeaf(fieldName, operator, value)];
   }
   if (isFilterGroup(item) || isLogicalGroupLike(item)) {
     const normalized = normalizeFilterInput(item, fields);

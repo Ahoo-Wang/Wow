@@ -14,7 +14,8 @@
 import { FilterOperators } from './wire.js';
 import { isRecordObject } from './text.js';
 
-const GROUP_OPS = new Set<string>([
+/** Lower-case filter group operators (`and`, `or`, `nor`). */
+export const GROUP_OPS: ReadonlySet<string> = new Set<string>([
   FilterOperators.AND,
   FilterOperators.OR,
   FilterOperators.NOR,

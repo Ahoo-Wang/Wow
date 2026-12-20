@@ -7359,6 +7359,7 @@ class ViewEngine {
     constructor(options: ViewEngineOptions);
     abandonWrite(target: WriteTarget): void;
     addToDashboard(dashboardId: string, instanceId: string): Promise<ViewInstance>;
+    get callerEpoch(): number;
     changeAudience(id: string, audience: ViewAudience): Promise<ViewInstance>;
     checkBinding(definitionId: string, actions?: readonly RecordAction[]): boolean;
     close(runtime: ViewRuntime): void;

@@ -229,6 +229,17 @@ function normalizeSortEntries(raw: unknown): unknown {
   });
 }
 
+const COLUMN_PATCH_OPS: readonly (readonly [
+  string,
+  boolean,
+  (col: RecordColumn) => void,
+])[] = [
+  ['show', true, col => delete col.hidden],
+  ['hide', true, col => void (col.hidden = true)],
+  ['pin', true, col => void (col.pinned = true)],
+  ['unpin', false, col => delete col.pinned],
+];
+
 /** Applies a `view_query` `record.columns` patch onto current table columns. */
 export function patchRecordColumns(
   current: readonly RecordColumn[],
@@ -247,52 +258,31 @@ export function patchRecordColumns(
     }
     return col;
   };
-  if (Array.isArray(patch.show)) {
-    for (const field of patch.show) {
+  for (const [key, create, apply] of COLUMN_PATCH_OPS) {
+    const items = patch[key];
+    if (!Array.isArray(items)) continue;
+    for (const field of items) {
       if (typeof field !== 'string') continue;
-      const col = ensure(field);
-      if (col) delete col.hidden;
+      const col = create ? ensure(field) : map.get(field);
+      if (col) apply(col);
     }
   }
-  if (Array.isArray(patch.hide)) {
-    for (const field of patch.hide) {
-      if (typeof field !== 'string') continue;
-      const col = ensure(field);
-      if (col) col.hidden = true;
+  const list = [...map.values()];
+  if (!Array.isArray(patch.order)) return list;
+  const ordered: RecordColumn[] = [];
+  const seen = new Set<string>();
+  for (const field of patch.order) {
+    if (typeof field !== 'string' || seen.has(field)) continue;
+    const col = ensure(field);
+    if (col) {
+      ordered.push(col);
+      seen.add(field);
     }
   }
-  if (Array.isArray(patch.pin)) {
-    for (const field of patch.pin) {
-      if (typeof field !== 'string') continue;
-      const col = ensure(field);
-      if (col) col.pinned = true;
-    }
+  for (const col of list) {
+    if (!seen.has(col.field)) ordered.push(col);
   }
-  if (Array.isArray(patch.unpin)) {
-    for (const field of patch.unpin) {
-      if (typeof field !== 'string') continue;
-      const col = map.get(field);
-      if (col) delete col.pinned;
-    }
-  }
-  let list = [...map.values()];
-  if (Array.isArray(patch.order)) {
-    const ordered: RecordColumn[] = [];
-    const seen = new Set<string>();
-    for (const field of patch.order) {
-      if (typeof field !== 'string' || seen.has(field)) continue;
-      const col = ensure(field);
-      if (col) {
-        ordered.push(col);
-        seen.add(field);
-      }
-    }
-    for (const col of list) {
-      if (!seen.has(col.field)) ordered.push(col);
-    }
-    list = ordered;
-  }
-  return list;
+  return ordered;
 }
 
 /** Applies a `view_query` `record.summaries` patch onto current record summaries. */
@@ -316,23 +306,102 @@ function inferFilterMode(filter: unknown): 'simple' | 'advanced' {
   return isFilterGroup(filter) && !isSimpleTree(filter) ? 'advanced' : 'simple';
 }
 
-function normalizeAnalysisAdHoc(
-  def: DataViewDefinition,
-  limits: RuntimeLimits,
+function normalizeCommonFields(
   rawConfig: Record<string, unknown>,
-): AnalysisViewConfig {
-  const base = defaultAnalysisConfig(def, limits);
+  base: Pick<RecordViewConfig | AnalysisViewConfig, 'filter' | 'refresh'>,
+  fields: DataViewDefinition['fields'],
+) {
   const filter =
     rawConfig.filter === undefined
       ? base.filter
-      : normalizeFilterInput(rawConfig.filter, def.fields);
+      : normalizeFilterInput(rawConfig.filter, fields);
   const filterMode =
     rawConfig.filterMode === undefined
       ? inferFilterMode(filter)
       : rawConfig.filterMode;
   const refresh =
     rawConfig.refresh === undefined ? base.refresh : rawConfig.refresh;
+  return { filter, filterMode, refresh };
+}
 
+function normalizeAnalysisTable(
+  rawTable: unknown,
+  baseTable: AnalysisViewConfig['table'],
+): unknown {
+  if (rawTable === undefined || rawTable === null) return baseTable;
+  if (!isRecordObject(rawTable)) return rawTable;
+  const rawCols = rawTable.columns;
+  return {
+    ...rawTable,
+    columns:
+      rawCols === undefined || rawCols === null
+        ? []
+        : Array.isArray(rawCols)
+          ? rawCols.map((col: unknown) =>
+              typeof col === 'string' ? { alias: col } : col,
+            )
+          : rawCols,
+  };
+}
+
+function normalizeAnalysisChart(
+  rawChart: unknown,
+  baseChart: AnalysisViewConfig['chart'],
+  groups: unknown,
+  metrics: unknown,
+  preliminaryScope: ReturnType<typeof analysisScope> | null,
+): unknown {
+  const aliased =
+    Array.isArray(groups) &&
+    groups.every(
+      (g: unknown) => isRecordObject(g) && typeof g.alias === 'string',
+    ) &&
+    Array.isArray(metrics) &&
+    metrics.every(
+      (m: unknown) => isRecordObject(m) && typeof m.alias === 'string',
+    );
+  const fit = (spec: ChartSpec) =>
+    fitChartSlots(
+      spec,
+      groups as readonly AnalysisGroup[],
+      metrics as readonly AnalysisMetric[],
+      momentMetrics(
+        metrics as readonly AnalysisMetric[],
+        preliminaryScope!.fields,
+      ),
+    );
+
+  if (rawChart === undefined || rawChart === null) {
+    return aliased && preliminaryScope ? fit(baseChart) : baseChart;
+  }
+  if (
+    aliased &&
+    preliminaryScope &&
+    isRecordObject(rawChart) &&
+    typeof rawChart.type === 'string' &&
+    CHART_TYPES.includes(rawChart.type as ChartType)
+  ) {
+    const familyKey = CHART_FAMILY[rawChart.type as ChartType];
+    if (rawChart[familyKey] === undefined || rawChart[familyKey] === null) {
+      const cleanedChart = { ...rawChart };
+      delete cleanedChart[familyKey];
+      return fit(cleanedChart as unknown as ChartSpec);
+    }
+  }
+  return rawChart;
+}
+
+function normalizeAnalysisAdHoc(
+  def: DataViewDefinition,
+  limits: RuntimeLimits,
+  rawConfig: Record<string, unknown>,
+): AnalysisViewConfig {
+  const base = defaultAnalysisConfig(def, limits);
+  const { filter, filterMode, refresh } = normalizeCommonFields(
+    rawConfig,
+    base,
+    def.fields,
+  );
   const rawElements: unknown = rawConfig.elements;
   const preliminaryScope = def.analysis
     ? analysisScope(def, def.analysis, {
@@ -349,19 +418,17 @@ function normalizeAnalysisAdHoc(
 
   const elements: unknown = Array.isArray(rawElements)
     ? rawElements.map((entry: unknown, idx): unknown => {
-        if (isRecordObject(entry) && typeof entry.path === 'string') {
-          if (entry.filter !== undefined) {
-            const elemFields = preliminaryScope?.elements[idx]
-              ? [...preliminaryScope.elements[idx].fields.values()]
-              : [];
-            return {
-              path: entry.path,
-              filter: normalizeFilterInput(entry.filter, elemFields),
-            };
-          }
-          return { path: entry.path };
+        if (!isRecordObject(entry) || typeof entry.path !== 'string') {
+          return entry;
         }
-        return entry;
+        if (entry.filter === undefined) return { path: entry.path };
+        const elemFields = preliminaryScope?.elements[idx]
+          ? [...preliminaryScope.elements[idx].fields.values()]
+          : [];
+        return {
+          path: entry.path,
+          filter: normalizeFilterInput(entry.filter, elemFields),
+        };
       })
     : rawElements;
 
@@ -371,23 +438,20 @@ function normalizeAnalysisAdHoc(
       : Array.isArray(rawConfig.groupBy)
         ? rawConfig.groupBy
         : base.groups;
-
   const metricFilterFields = preliminaryScope
     ? [...preliminaryScope.fields.values()]
     : def.fields;
-
   const rawMetrics: unknown =
     rawConfig.metrics !== undefined ? rawConfig.metrics : base.metrics;
   const metrics: unknown = Array.isArray(rawMetrics)
-    ? rawMetrics.map((entry: unknown): unknown => {
-        if (isRecordObject(entry) && entry.filter !== undefined) {
-          return {
-            ...entry,
-            filter: normalizeFilterInput(entry.filter, metricFilterFields),
-          };
-        }
-        return entry;
-      })
+    ? rawMetrics.map((entry: unknown): unknown =>
+        isRecordObject(entry) && entry.filter !== undefined
+          ? {
+              ...entry,
+              filter: normalizeFilterInput(entry.filter, metricFilterFields),
+            }
+          : entry,
+      )
     : rawMetrics;
 
   const sort =
@@ -398,27 +462,6 @@ function normalizeAnalysisAdHoc(
           rawConfig.metrics === undefined
         ? base.sort
         : [];
-  const limit = rawConfig.limit !== undefined ? rawConfig.limit : base.limit;
-  const layout =
-    rawConfig.layout !== undefined ? rawConfig.layout : base.layout;
-  const rawTable = rawConfig.table;
-  const table =
-    rawTable === undefined || rawTable === null
-      ? base.table
-      : isRecordObject(rawTable)
-        ? {
-            ...rawTable,
-            columns:
-              rawTable.columns === undefined || rawTable.columns === null
-                ? []
-                : Array.isArray(rawTable.columns)
-                  ? rawTable.columns.map((col: unknown) =>
-                      typeof col === 'string' ? { alias: col } : col,
-                    )
-                  : rawTable.columns,
-          }
-        : rawTable;
-
   const merged: Record<string, unknown> = {
     ...rawConfig,
     kind: 'analysis',
@@ -428,70 +471,20 @@ function normalizeAnalysisAdHoc(
     groups,
     metrics,
     sort,
-    limit,
-    layout,
-    table,
+    limit: rawConfig.limit !== undefined ? rawConfig.limit : base.limit,
+    layout: rawConfig.layout !== undefined ? rawConfig.layout : base.layout,
+    table: normalizeAnalysisTable(rawConfig.table, base.table),
+    chart: normalizeAnalysisChart(
+      rawConfig.chart,
+      base.chart,
+      groups,
+      metrics,
+      preliminaryScope,
+    ),
   };
   delete merged.groupBy;
-  if (rawConfig.top === null) {
-    delete merged.top;
-  }
-  if (elements !== undefined) {
-    merged.elements = elements;
-  }
-
-  const groupsAliased =
-    Array.isArray(groups) &&
-    groups.every(
-      (g: unknown) => isRecordObject(g) && typeof g.alias === 'string',
-    );
-  const metricsAliased =
-    Array.isArray(metrics) &&
-    metrics.every(
-      (m: unknown) => isRecordObject(m) && typeof m.alias === 'string',
-    );
-
-  const rawChart = rawConfig.chart;
-  if (rawChart === undefined || rawChart === null) {
-    if (groupsAliased && metricsAliased && preliminaryScope) {
-      const moments = momentMetrics(
-        metrics as readonly AnalysisMetric[],
-        preliminaryScope.fields,
-      );
-      merged.chart = fitChartSlots(
-        base.chart,
-        groups as readonly AnalysisGroup[],
-        metrics as readonly AnalysisMetric[],
-        moments,
-      );
-    } else {
-      merged.chart = base.chart;
-    }
-  } else if (
-    isRecordObject(rawChart) &&
-    typeof rawChart.type === 'string' &&
-    CHART_TYPES.includes(rawChart.type as ChartType) &&
-    (rawChart[CHART_FAMILY[rawChart.type as ChartType]] === undefined ||
-      rawChart[CHART_FAMILY[rawChart.type as ChartType]] === null) &&
-    groupsAliased &&
-    metricsAliased &&
-    preliminaryScope
-  ) {
-    const familyKey = CHART_FAMILY[rawChart.type as ChartType];
-    const cleanedChart = { ...rawChart };
-    delete cleanedChart[familyKey];
-    const moments = momentMetrics(
-      metrics as readonly AnalysisMetric[],
-      preliminaryScope.fields,
-    );
-    merged.chart = fitChartSlots(
-      cleanedChart as unknown as ChartSpec,
-      groups as readonly AnalysisGroup[],
-      metrics as readonly AnalysisMetric[],
-      moments,
-    );
-  }
-
+  if (rawConfig.top === null) delete merged.top;
+  if (elements !== undefined) merged.elements = elements;
   return merged as unknown as AnalysisViewConfig;
 }
 
@@ -501,22 +494,15 @@ function normalizeRecordAdHoc(
   rawConfig: Record<string, unknown>,
 ): RecordViewConfig {
   const base = defaultRecordConfig(def, limits);
-  const filter =
-    rawConfig.filter === undefined
-      ? base.filter
-      : normalizeFilterInput(rawConfig.filter, def.fields);
-  const filterMode =
-    rawConfig.filterMode === undefined
-      ? inferFilterMode(filter)
-      : rawConfig.filterMode;
-  const refresh =
-    rawConfig.refresh === undefined ? base.refresh : rawConfig.refresh;
-
+  const { filter, filterMode, refresh } = normalizeCommonFields(
+    rawConfig,
+    base,
+    def.fields,
+  );
   const sort =
     rawConfig.sort !== undefined
       ? normalizeSortEntries(rawConfig.sort)
       : base.sort;
-
   return {
     ...base,
     ...rawConfig,
