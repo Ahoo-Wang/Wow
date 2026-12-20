@@ -514,6 +514,7 @@ describe('a handed condition taken back', () => {
       runtime.edit({ filter: withHandedFilter(config, handed).filter }),
     );
     act(() => runtime.apply());
+    await nextTask();
     expect(runtime.getSnapshot().applied.filter).toEqual(
       group('and', IN_CN, from, to),
     );
@@ -536,7 +537,7 @@ describe('a handed condition taken back', () => {
     expectOne(runtime, group('and', IN_CN), false);
   });
 
-  it('sheds after the group was edited, where the saved tree no longer comes back', async () => {
+  it('leaves an edit of the group waiting, and without its wrapper', async () => {
     const { runtime } = await opened(EITHER);
     const handed = group('and', OVER_TEN);
     const config = requireRecordConfig(runtime.getSnapshot().draft);
@@ -544,6 +545,7 @@ describe('a handed condition taken back', () => {
       runtime.edit({ filter: withHandedFilter(config, handed).filter }),
     );
     act(() => runtime.apply());
+    await nextTask();
     expect(runtime.getSnapshot().applied.filter).toEqual(
       group('and', EITHER, OVER_TEN),
     );
@@ -566,7 +568,46 @@ describe('a handed condition taken back', () => {
 
     act(() => editor.current.unset([[1]]));
 
+    // Only the condition the badge named is out of force (#9916).
+    expect(runtime.getSnapshot().applied.filter).toEqual(EITHER);
+    expect(waiting(runtime)).toBeGreaterThan(0);
+    act(() => runtime.apply());
     expectOne(runtime, group('or', PAID), true);
+  });
+
+  it('finds the condition of its badge while the rows on screen are older', async () => {
+    const { runtime } = await opened(group('and', IN_CN));
+    const handed = group('and', PAID, OVER_TEN);
+    const config = requireRecordConfig(runtime.getSnapshot().draft);
+    act(() =>
+      runtime.edit({ filter: withHandedFilter(config, handed).filter }),
+    );
+    act(() => runtime.apply());
+    await nextTask();
+    // Taken out and applied, its answer still on the way: the badges are the
+    // older rows', and `amount` is at another place in force by now.
+    act(() => runtime.edit({ filter: group('and', IN_CN, OVER_TEN) }));
+    act(() => runtime.apply());
+    const base = renderHook(() => useFilterEditor(runtime)).result;
+    const editor = renderHook(() =>
+      useHandedRemoval(base.current, {
+        handed: {
+          kind: 'view',
+          definitionId: 'orders',
+          instanceId: 'mine',
+          scopeFilter: null,
+          filter: handed,
+        },
+        runtime,
+      }),
+    ).result;
+
+    act(() => editor.current.unset([[1]]));
+    expect(runtime.getSnapshot().applied.filter).toEqual(
+      group('and', IN_CN, OVER_TEN),
+    );
+    act(() => editor.current.unset([[2]]));
+    expectOne(runtime, group('and', IN_CN), false);
   });
   it('takes a search and a handed condition off in one ✕, the later path first', async () => {
     const { runtime } = await opened(EITHER);
@@ -575,6 +616,7 @@ describe('a handed condition taken back', () => {
       runtime.edit({ filter: group('and', EITHER, search('late'), OVER_TEN) }),
     );
     act(() => runtime.apply());
+    await nextTask();
     const base = renderHook(() => useFilterEditor(runtime)).result;
     const editor = renderHook(() =>
       useHandedRemoval(base.current, {

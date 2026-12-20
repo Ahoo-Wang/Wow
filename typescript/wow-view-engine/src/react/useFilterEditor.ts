@@ -274,7 +274,7 @@ const NOTHING_PENDING: PendingReport = {
  * panels hold the queries, under no condition of the board's but its fixed
  * scope and its filters (D27) — so there is no tree to describe.
  */
-function askedFilter(
+export function askedFilter(
   state: ViewRuntimeState<ViewConfig> | null,
 ): FilterTree | undefined {
   if (!state || state.applied.kind === 'dashboard') return undefined;
@@ -298,11 +298,11 @@ function fixedScope(
 }
 
 /**
- * Where the draft holds the condition that is in force at `path`: there, if
+ * Where `draft` holds the condition another tree holds at `path`: there, if
  * the draft still says the same at that path; else the first place it says
  * the same; `null` where it says it nowhere. See `unset`.
  */
-function draftPathOf(
+export function draftPathOf(
   draft: FilterTree,
   named: FilterNode | null,
   path: FilterPath,

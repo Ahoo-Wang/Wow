@@ -27,6 +27,7 @@ import type {
   ViewKind,
 } from '../../model/index.js';
 import {
+  isFilterGroup,
   isSimpleTree,
   nodeAt,
   type FilterPath,
@@ -45,8 +46,11 @@ import {
   withHandedFilter,
 } from '../../runtime/navigation.js';
 import { listenerSet } from '../../runtime/listeners.js';
-import { lastFirst } from '../filterTree.js';
-import type { FilterEditorController } from '../useFilterEditor.js';
+import {
+  askedFilter,
+  draftPathOf,
+  type FilterEditorController,
+} from '../useFilterEditor.js';
 import type { HeldView } from './heldView.js';
 
 /**
@@ -232,7 +236,9 @@ export interface HandedRemovalOptions {
  *
  * A handed condition is a child of the root "all of" (`withHandedFilter`
  * puts them there) equal to one handed; one the saved view holds as well is
- * the view's own, and cleared as any other. The same controller otherwise.
+ * the view's own, and cleared as any other. The same controller otherwise: a
+ * ✕ on 「正在显示」 takes its own condition out of the draft and of what is in
+ * force, each found by what it says, and runs no edit still waiting (#9916).
  */
 export function useHandedRemoval(
   filter: FilterEditorController,
@@ -241,50 +247,81 @@ export function useHandedRemoval(
   return useMemo(() => {
     const conditions = handedConditions(handed?.filter ?? null);
     if (!runtime || conditions.length === 0) return filter;
+    const data = runtime as ViewRuntime<RecordViewConfig | AnalysisViewConfig>;
+    const savedFilter = (): SavedFilter | null => {
+      const { draft, saved } = runtime.getSnapshot();
+      const own = saved?.config;
+      return !own || own.kind === 'dashboard' || own.kind !== draft.kind
+        ? null
+        : own;
+    };
+    /** The condition at `path` of `tree`, where it is one handed. */
+    const handedAt = (
+      tree: FilterTree,
+      path: FilterPath,
+      own: SavedFilter,
+    ): FilterNode | null => {
+      const node = path.length === 1 ? nodeAt(tree, path) : null;
+      return node &&
+        conditions.some(condition => sameFilterTree(node, condition)) &&
+        !heldBy(own.filter, node)
+        ? node
+        : null;
+    };
+    const takeOffDraft = (path: FilterPath, own: SavedFilter): void => {
+      const rest = removeAt(data.getSnapshot().draft.filter, path);
+      data.edit(
+        backToSaved(rest, own.filter)
+          ? { filter: own.filter, filterMode: own.filterMode }
+          : { filter: unwrapped(rest, own.filter) },
+      );
+    };
     return {
       ...filter,
-      // A view opened on handed conditions takes one out by rewriting its
-      // draft (below), which is not an edit `unset` can make on what is in
-      // force as well: here the ✕ applies the draft, as it always did.
       unset(paths: readonly FilterPath[]) {
-        // The last first: a condition taken out moves the paths after it.
-        for (const path of lastFirst(paths)) this.clearValue(path);
-        filter.submit();
+        const own = savedFilter();
+        const described = askedFilter(runtime.getSnapshot());
+        // Read before anything is taken out: the paths are the badges'.
+        const taken = paths.flatMap(path => {
+          const node = own && described && handedAt(described, path, own);
+          return node ? [{ path, node }] : [];
+        });
+        const others = paths.filter(
+          path => !taken.some(each => each.path === path),
+        );
+        if (others.length > 0) filter.unset(others);
+        if (!own || taken.length === 0) return;
+        let inForce = data.getSnapshot().applied.filter;
+        for (const { path, node } of taken) {
+          const mine = draftPathOf(data.getSnapshot().draft.filter, node, path);
+          if (mine?.length === 1) takeOffDraft(mine, own);
+          const held = draftPathOf(inForce, node, path);
+          if (held?.length !== 1) continue;
+          const rest = removeAt(inForce, held);
+          inForce = backToSaved(rest, own.filter) ? own.filter : rest;
+        }
+        data.apply({ filter: inForce });
       },
       clearValue(path: FilterPath) {
-        const { draft, saved } = runtime.getSnapshot();
-        const own = saved?.config;
+        const own = savedFilter();
+        const { draft } = runtime.getSnapshot();
         if (
-          draft.kind === 'dashboard' ||
-          !own ||
-          own.kind === 'dashboard' ||
-          own.kind !== draft.kind
-        ) {
-          filter.clearValue(path);
-          return;
-        }
-        const node = path.length === 1 ? nodeAt(draft.filter, path) : null;
-        if (
-          !node ||
-          !conditions.some(condition => sameFilterTree(node, condition)) ||
-          heldBy(own.filter, node)
-        ) {
-          filter.clearValue(path);
-          return;
-        }
-        const rest = removeAt(draft.filter, path);
-        const data = runtime as ViewRuntime<
-          RecordViewConfig | AnalysisViewConfig
-        >;
-        data.edit(
-          backToSaved(rest, own.filter)
-            ? { filter: own.filter, filterMode: own.filterMode }
-            : { filter: rest },
-        );
+          own &&
+          draft.kind !== 'dashboard' &&
+          handedAt(draft.filter, path, own)
+        )
+          takeOffDraft(path, own);
+        else filter.clearValue(path);
       },
     };
   }, [filter, handed, runtime]);
 }
+
+/** The saved view's own conditions, and how its editor reads them. */
+type SavedFilter = Pick<
+  RecordViewConfig | AnalysisViewConfig,
+  'filter' | 'filterMode'
+>;
 
 /** Whether a saved tree holds `node` among its root's own conditions. */
 function heldBy(saved: FilterTree, node: FilterNode): boolean {
@@ -307,4 +344,19 @@ function backToSaved(rest: FilterTree, saved: FilterTree): boolean {
     only !== undefined &&
     sameFilterTree(only, saved)
   );
+}
+
+/**
+ * What is left without the "all of" `drillFilter` put around a saved "any
+ * of", where that group, edited since, is all it holds.
+ */
+function unwrapped(rest: FilterTree, saved: FilterTree): FilterTree {
+  const [only] = rest.children;
+  return saved.op === 'or' &&
+    rest.op === 'and' &&
+    rest.children.length === 1 &&
+    isFilterGroup(only) &&
+    only.op === 'or'
+    ? only
+    : rest;
 }
