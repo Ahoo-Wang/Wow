@@ -13,10 +13,10 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
+import me.ahoo.wow.manifest.tools.probe.UnwrittenReads.Writer.COMMAND_BODY
+import me.ahoo.wow.manifest.tools.probe.UnwrittenReads.Writer.WOW_JSON
 
 /**
  * The rows of [UnwrittenReadsModelTest]'s table where `main`'s answer stands: the fixtures on which `main` found

@@ -41,6 +41,9 @@ import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.schema.NeutralSchemaKeys
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.withoutClassNames
 import me.ahoo.wow.openapi.ManifestOpenApi
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi

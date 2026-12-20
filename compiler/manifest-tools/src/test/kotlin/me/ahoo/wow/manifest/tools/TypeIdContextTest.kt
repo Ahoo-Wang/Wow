@@ -20,6 +20,7 @@ import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import com.github.victools.jsonschema.generator.SchemaVersion
 import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.schema.TypeIdContext
 import org.junit.jupiter.api.Test
 
 /** [TypeIdContext] finds a type id where Jackson does, and any other annotation where the generator does (#7299). */

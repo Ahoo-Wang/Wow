@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.compat.Baseline
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

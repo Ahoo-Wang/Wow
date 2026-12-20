@@ -21,6 +21,10 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.DELETE
+import me.ahoo.wow.manifest.tools.codegen.FrameworkText
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.BaselineDifference
+import me.ahoo.wow.manifest.tools.compat.BaselineGate
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

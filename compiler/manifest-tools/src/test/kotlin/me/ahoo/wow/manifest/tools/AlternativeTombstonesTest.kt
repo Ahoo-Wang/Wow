@@ -24,6 +24,8 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.TombstoneAlternatives
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

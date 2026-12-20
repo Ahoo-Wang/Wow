@@ -21,6 +21,8 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
+import me.ahoo.wow.manifest.tools.codegen.StateFields
+import me.ahoo.wow.manifest.tools.schema.StateQueryFields
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

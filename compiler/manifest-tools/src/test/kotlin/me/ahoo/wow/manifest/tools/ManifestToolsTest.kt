@@ -32,6 +32,7 @@ import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.codegen.HelmValues
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import org.junit.jupiter.api.Test

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.schema.QueryKeywords
 import tools.jackson.databind.JsonNode
 
 /**

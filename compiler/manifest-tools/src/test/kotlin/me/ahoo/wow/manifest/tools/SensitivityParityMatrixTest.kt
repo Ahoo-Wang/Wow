@@ -22,6 +22,8 @@ import me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.schema.QueryKeywords
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test

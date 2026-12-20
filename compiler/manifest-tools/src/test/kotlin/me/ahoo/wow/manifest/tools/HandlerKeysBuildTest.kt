@@ -19,6 +19,7 @@ import com.tschuchort.compiletesting.configureKsp
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
