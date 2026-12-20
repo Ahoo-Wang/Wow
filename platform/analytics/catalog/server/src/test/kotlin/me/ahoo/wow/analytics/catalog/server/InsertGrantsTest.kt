@@ -45,6 +45,12 @@ class InsertGrantsTest {
         "everything but the database" to (listOf(grant(null), revoke("db")) to Access.NO),
         "everything but the database, and the table" to
             (listOf(grant(null), revoke("db"), grant("db", "wow_catalog")) to Access.YES),
+        "everything but what may be a wildcard over the table" to
+            (listOf(grant(null), revoke("db", "wow")) to Access.MAYBE),
+        "everything but what may be a wildcard over the database" to
+            (listOf(grant(null), revoke("d")) to Access.MAYBE),
+        "what may be a wildcard, but not the database" to (listOf(grant("d"), revoke("db")) to Access.NO),
+        "the database, but not what may be a wildcard over it" to (listOf(grant("db"), revoke("d")) to Access.YES),
         "everything but a column" to (listOf(grant(null), revoke("db", "wow_catalog", "writer")) to Access.YES),
     )
 

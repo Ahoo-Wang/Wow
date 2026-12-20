@@ -55,15 +55,20 @@ class CatalogInserterIntegrationTest {
                 "column_grant" to "INSERT(a) ON dw.wow_catalog",
                 "server_grant" to "INSERT ON *.*",
                 "wildcard" to "INSERT ON dw.wow*",
+                "option_revoked" to "INSERT ON dw.* TO option_revoked WITH GRANT OPTION",
                 "revoked" to "INSERT ON *.*",
                 "reader" to "SELECT ON dw.*",
                 "elsewhere" to "INSERT ON other.*",
             )
             grants.forEach { (user, grant) ->
-                execute("CREATE USER $user IDENTIFIED BY '$user'", "GRANT $grant TO $user")
+                execute(
+                    "CREATE USER $user IDENTIFIED BY '$user'",
+                    if (" TO " in grant) "GRANT $grant" else "GRANT $grant TO $user"
+                )
             }
             execute(
                 "REVOKE INSERT ON dw.wow_catalog FROM revoked",
+                "REVOKE GRANT OPTION FOR INSERT ON dw.wow_catalog FROM option_revoked",
                 "CREATE ROLE writers",
                 "GRANT INSERT ON dw.* TO writers",
                 "CREATE ROLE team",
@@ -77,8 +82,10 @@ class CatalogInserterIntegrationTest {
                 watcher.look().single().assert().contains("checks nothing")
                 execute("GRANT SELECT ON system.grants TO reader", "GRANT SELECT ON system.role_grants TO reader")
                 watcher.look().single().assert()
-                    .contains("dw.wow_catalog: [column_grant, member, server_grant, table_grant] may insert into it")
-                    .contains("[wildcard] may if")
+                    .contains(
+                        "trusted-writers: [column_grant, member, option_revoked, server_grant, table_grant] may insert into it"
+                    )
+                    .contains("[wildcard] perhaps")
                 watcher.look().assert().isEmpty()
             }
         }

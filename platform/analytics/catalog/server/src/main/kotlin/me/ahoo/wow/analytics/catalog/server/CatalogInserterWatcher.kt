@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -47,9 +48,11 @@ class CatalogInserterWatcher(
     private val trusted: Set<String>,
     private val interval: Duration = DEFAULT_INTERVAL,
 ) : SmartLifecycle {
-    /** What was last warned of each database, and whether it was last said that the grants cannot be read. */
+    /** What was last warned of each database, and why the grants could not be read at the last look, if they were not. */
     private val warned = HashMap<String, Map<String, InsertGrants.Access>>()
-    private var unread = false
+    private var unread: Unread? = null
+
+    private enum class Unread { DENIED, FAILED }
     private var scope: CoroutineScope? = null
     private var job: Job? = null
 
@@ -60,18 +63,21 @@ class CatalogInserterWatcher(
             others().mapNotNull { (database, accounts) ->
                 val before = warned.put(database, accounts) ?: emptyMap()
                 if (accounts.isEmpty() || accounts == before) null else warning(database, accounts)
-            }.also { unread = false }
+            }.also { unread = null }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
             failure: Exception,
         ) {
-            if (unread) return emptyList()
-            unread = true
+            val why = if (denied(failure)) Unread.DENIED else Unread.FAILED
+            if (unread == why) return emptyList()
+            unread = why
+            val needs = "its ClickHouse account needs SELECT on system.grants and system.role_grants"
+            val reason = if (why == Unread.DENIED) needs else "the server did not answer, and it looks again in $interval"
             listOf(
-                "The analytics catalog cannot check who may insert into $TABLE, and checks nothing: its ClickHouse account " +
-                    "needs SELECT on system.grants, system.role_grants and system.tables (${failure.message}).",
+                "The analytics catalog cannot check who may insert into $TABLE, and checks nothing: $reason " +
+                    "(${failure.message}).",
             )
         }
         said.forEach { logger.warn { it } }
@@ -83,7 +89,8 @@ class CatalogInserterWatcher(
         val grants = InsertGrants(
             rows(
                 "SELECT user_name, role_name, database, `table`, column, is_partial_revoke FROM system.grants " +
-                    "WHERE access_type = 'INSERT'",
+                    // A grant of everything is one row, and one whose grant option alone was revoked still gives.
+                    "WHERE access_type IN ('INSERT', 'ALL') AND NOT (is_partial_revoke AND grant_option)",
             ).map {
                 InsertGrants.Grant(
                     user = it.name("user_name"),
@@ -109,16 +116,23 @@ class CatalogInserterWatcher(
         ).mapNotNull { it.name("database") }.associateWith { grants.accounts(it, TABLE) - trusted }
     }
 
+    /** Whether the server refused [failure]'s read for want of a privilege. */
+    private fun denied(failure: Throwable): Boolean =
+        generateSequence(
+            failure
+        ) { it.cause }.take(MAX_CAUSES).any { it is ServerException && it.code == ACCESS_DENIED }
+
     private fun warning(database: String, accounts: Map<String, InsertGrants.Access>): String {
         fun of(access: InsertGrants.Access) = accounts.filterValues { it == access }.keys
         val says = listOfNotNull(
             of(InsertGrants.Access.YES).takeIf { it.isNotEmpty() }?.let { "$it may insert into it" },
             of(InsertGrants.Access.MAYBE).takeIf { it.isNotEmpty() }
-                ?.let { "$it may if their grant on a name that this one begins with is a wildcard" },
+                ?.let { "$it perhaps, which a grant or a revoke on a shorter name decides if it is a wildcard" },
         ).joinToString(", and ")
-        return "Accounts that are no trusted writers hold INSERT on $database.$TABLE: $says. The catalog trusts its rows " +
-            "by the account that wrote them, so whoever may insert is trusted as a writer: grant INSERT on it to the " +
-            "accounts of the Sinks alone, and name those in wow.analytics.catalog.trusted-writers."
+        return "$database.$TABLE is open to accounts outside wow.analytics.catalog.trusted-writers: $says. The catalog " +
+            "trusts a row by the account that wrote it, so each of them is as trusted as a writer. Revoke INSERT on the " +
+            "table from every account that is no Sink's, an administrator's included; a Sink's own belongs in " +
+            "trusted-writers."
     }
 
     private suspend fun rows(sql: String, parameters: Map<String, Any> = emptyMap()): List<JsonNode> =
@@ -156,6 +170,8 @@ class CatalogInserterWatcher(
         /** How often the grants are read. */
         @JvmField
         val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(5)
+        private const val ACCESS_DENIED = 497
+        private const val MAX_CAUSES = 10
         private const val TABLE = ClickHouseWarehouseCatalog.CATALOG
         private val logger = KotlinLogging.logger {}
     }

@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
 import io.mockk.every
@@ -66,10 +67,13 @@ class CatalogInserterWatcherTest {
         watcher.look().assert().isEmpty()
         grants = listOf(grant("sink"), grant("etl"), grant("wide", "d")).joinToString("\n")
         watcher.look().single().assert()
-            .contains("db.wow_catalog: [etl] may insert into it, and [wide] may if").doesNotContain("[sink")
+            .contains(
+                "db.wow_catalog is open to accounts outside wow.analytics.catalog.trusted-writers: [etl] may " +
+                    "insert into it, and [wide] perhaps"
+            ).doesNotContain("[sink")
         watcher.look().assert().isEmpty()
         grants = listOf(grant("sink"), grant("wide", "d")).joinToString("\n")
-        watcher.look().single().assert().contains("db.wow_catalog: [wide] may if")
+        watcher.look().single().assert().contains("[wide] perhaps")
         // Nobody else now, and the same account again later: a warning of its own.
         grants = grant("sink")
         watcher.look().assert().isEmpty()
@@ -87,20 +91,25 @@ class CatalogInserterWatcherTest {
         ).joinToString("\n")
         roles = """{"user_name":"member","role_name":null,"granted_role_name":"writers"}"""
         CatalogInserterWatcher(client, listOf("db"), setOf("sink")).look().single().assert()
-            .contains("db.wow_catalog: [member] may insert into it.")
+            .contains("trusted-writers: [member] may insert into it.")
     }
 
     @Test
     fun `it should say once that it may not read the grants, and look again`(): Unit = runBlocking {
         val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"))
-        refused = IllegalStateException("Not enough privileges")
+        refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
         watcher.look().single().assert().contains("checks nothing").contains("system.role_grants")
-            .contains("Not enough privileges")
+        watcher.look().assert().isEmpty()
+        // The server gone is another reason, and a refusal after it one again.
+        refused = IllegalStateException("Connection refused")
+        watcher.look().single().assert().contains("did not answer").contains("Connection refused")
+        refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
+        watcher.look().single().assert().contains("system.role_grants")
         watcher.look().assert().isEmpty()
         refused = null
         grants = grant("etl")
         watcher.look().single().assert().contains("[etl]")
-        refused = IllegalStateException("Not enough privileges")
+        refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
         watcher.look().single().assert().contains("checks nothing")
         // A look cancelled says nothing of the grants.
         refused = CancellationException("stopped")

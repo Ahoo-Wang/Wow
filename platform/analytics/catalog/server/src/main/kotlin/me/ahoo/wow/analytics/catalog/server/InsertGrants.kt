@@ -14,7 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 /**
- * Who may insert into a table of a ClickHouse server, as `system.grants` ([grants], those of `INSERT`) and
+ * Who may insert into a table of a ClickHouse server, as `system.grants` ([grants], those of `INSERT` and of `ALL`) and
  * `system.role_grants` ([roles]) say.
  */
 internal class InsertGrants(private val grants: List<Grant>, private val roles: List<RoleGrant>) {
@@ -30,12 +30,13 @@ internal class InsertGrants(private val grants: List<Grant>, private val roles: 
         val column: String? = null,
         val revoked: Boolean = false,
     ) {
-        /** Whether it gives a name that [database]'s [table], or the database when it names no table, begins with. */
-        fun begins(database: String, table: String): Boolean = !revoked && when {
-            this.table != null -> this.database == database && this.table != table && table.startsWith(this.table)
-            this.database != null -> this.database != database && database.startsWith(this.database)
-            else -> false
-        }
+        /** Whether it names the table by a name that [database]'s [table] begins with, as a wildcard is listed. */
+        fun beginsTable(database: String, table: String): Boolean =
+            this.database == database && this.table != null && this.table != table && table.startsWith(this.table)
+
+        /** Whether it names, for every table, a database that [database] begins with, as a wildcard is listed. */
+        fun beginsDatabase(database: String): Boolean =
+            this.table == null && this.database != null && this.database != database && database.startsWith(this.database)
     }
 
     /** The role [granted] to a [user] or to a [role]. */
@@ -59,19 +60,32 @@ internal class InsertGrants(private val grants: List<Grant>, private val roles: 
         }.filterValues { it != Access.NO }
     }
 
-    /** What the grants [of] one user or one role give: the one nearest to the table decides. */
+    /**
+     * What the grants [of] one user or one role give: the nearest to the table decides, the table's own name before a
+     * wildcard over it, then the database's before a wildcard over it, then one on everything.
+     */
     private fun access(of: List<Grant>, database: String, table: String): Access {
         // A column taken out of a grant leaves the others, and an insert may name those alone.
         val counted = of.filterNot { it.revoked && it.column != null }
-        val nearest = listOf(
-            counted.filter { it.database == database && it.table == table },
-            counted.filter { it.database == database && it.table == null },
-            counted.filter { it.database == null },
-        ).firstOrNull { it.isNotEmpty() }.orEmpty()
-        return when {
-            nearest.any { !it.revoked } -> Access.YES
-            nearest.none { it.table == table } && counted.any { it.begins(database, table) } -> Access.MAYBE
-            else -> Access.NO
+        val levels = listOf<Pair<Boolean, (Grant) -> Boolean>>(
+            true to { it.database == database && it.table == table },
+            false to { it.beginsTable(database, table) },
+            true to { it.database == database && it.table == null },
+            false to { it.beginsDatabase(database) },
+            true to { it.database == null },
+        )
+        var doubted = false
+        levels.forEach { (exact, names) ->
+            val level = counted.filter(names)
+            val given = level.any { !it.revoked }
+            when {
+                level.isEmpty() -> Unit
+                // Whether one listed by a shorter name is a wildcard is not known: it may give, or take away.
+                !exact -> if (given) return Access.MAYBE else doubted = true
+                given -> return if (doubted) Access.MAYBE else Access.YES
+                else -> return Access.NO
+            }
         }
+        return Access.NO
     }
 }
