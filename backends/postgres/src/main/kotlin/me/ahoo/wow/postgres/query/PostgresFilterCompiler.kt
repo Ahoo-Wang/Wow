@@ -16,10 +16,8 @@ package me.ahoo.wow.postgres.query
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
-import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
-import me.ahoo.wow.api.query.CaseFolding
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
@@ -60,13 +58,11 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.schema.QueryCardinality
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
-import java.util.concurrent.TimeUnit
 
 /**
  * Compiles the admitted filters and expressions of one statement to SQL over a query table, with the canonical
@@ -123,7 +119,7 @@ internal class PostgresFilterCompiler(
         MatchNoneFilter -> FALSE
         is AndFilter -> and(filter)
         is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { filter(it) }
-        is NorFilter -> "NOT coalesce(" + filter.operands.joinToString(" OR ", "(", ")") { filter(it) } + ", false)"
+        is NorFilter -> norSql(filter.operands, ::filter)
         is IdFilter -> system(filter, filter.value)
         is IdsFilter -> systemIn(filter, filter.values)
         is AggregateIdFilter -> system(filter, filter.value)
@@ -133,8 +129,12 @@ internal class PostgresFilterCompiler(
         is SpaceIdFilter -> system(filter, filter.value)
         is DeletionFilter -> deletion(filter)
         is ElementMatchFilter -> elementMatch(filter)
-        is ExpressionFilter -> "(${computed(filter.expression)} ${comparison(filter.comparison)} " +
-            parameters.bind(SqlParameter.Float8(filter.value)) + "::float8)"
+        is ExpressionFilter -> expressionFilterSql(
+            computed(filter.expression),
+            filter.comparison,
+            filter.value,
+            parameters,
+        )
         is FieldPredicate -> predicate(filter)
         else -> throw QueryExecutionException("Filter [${filter.operator}] does not reach a PostgreSQL backend.")
     }
@@ -222,46 +222,17 @@ internal class PostgresFilterCompiler(
      * as no equality would, a membership drops it, and a range compares with what precedes the first NUL (`< "a\u0000b"`
      * is `<= "a"`, `> "a\u0000b"` is `> "a"`). `null` where no operand holds a NUL.
      */
-    @Suppress("CyclomaticComplexMethod")
-    private fun nulPredicate(field: ResolvedField, filter: FieldPredicate): String? = when (filter) {
-        is EqualFilter -> FALSE.takeIf { filter.value.json().holdsNul() }
-        is NotEqualFilter -> TRUE.takeIf { filter.value.json().holdsNul() }
-        is InFilter -> heldMembers(filter.values)?.let { held ->
-            if (held.isEmpty()) FALSE else member(field, held)
-        }
-        is NotInFilter -> heldMembers(filter.values)?.let { held ->
-            if (held.isEmpty()) TRUE else "(${member(field, held)}) IS NOT TRUE"
-        }
-        is ContainsAllFilter -> FALSE.takeIf { filter.values.any { it.json().holdsNul() } }
-        is GreaterThanFilter -> nulRange(field, ">", filter.value)
-        is GreaterThanOrEqualFilter -> nulRange(field, ">", filter.value)
-        is LessThanFilter -> nulRange(field, "<=", filter.value)
-        is LessThanOrEqualFilter -> nulRange(field, "<=", filter.value)
-        is BetweenFilter -> if (filter.lowerBound.json().holdsNul() || filter.upperBound.json().holdsNul()) {
-            "(" + (nulRange(field, ">", filter.lowerBound) ?: range(field, ">=", filter.lowerBound.json())) +
-                " AND " + (nulRange(field, "<=", filter.upperBound) ?: range(field, "<=", filter.upperBound.json())) +
-                ")"
-        } else {
-            null
-        }
-        is ContainsFilter -> FALSE.takeIf { filter.value.holdsNul() }
-        is StartsWithFilter -> FALSE.takeIf { filter.value.holdsNul() }
-        is EndsWithFilter -> FALSE.takeIf { filter.value.holdsNul() }
-        else -> null
-    }
-
-    /** The operands of a membership without those holding a NUL, or `null` where none holds one. */
-    private fun heldMembers(values: List<Any?>): List<JsonNode>? {
-        val operands = values.map { it.json() }
-        return operands.filterNot { it.holdsNul() }.takeIf { it.size != operands.size }
-    }
-
-    /** A range on a text [operand] holding a NUL, as [operator] on what precedes the NUL; `null` for any other. */
-    private fun nulRange(field: ResolvedField, operator: String, operand: Any?): String? {
-        val node = operand.json()
-        if (!node.isString || !node.holdsNul()) return null
-        return range(field, operator, nodes.stringNode(node.stringValue().substringBefore(NUL)))
-    }
+    private fun nulPredicate(field: ResolvedField, filter: FieldPredicate): String? = compileNulPredicate(
+        filter = filter,
+        toOperand = { it.json() },
+        hasNul = { it.holdsNul() },
+        nulTextPrefix = { node ->
+            if (node.isString && node.holdsNul()) node.stringValue().substringBefore(POSTGRES_NUL) else null
+        },
+        compileIn = { held -> member(field, held) },
+        compileRange = { operator, operand -> range(field, operator, operand) },
+        compilePrefixRange = { operator, prefix -> range(field, operator, nodes.stringNode(prefix)) },
+    )
 
     /** Admission lowers an `EQ` or `NE` of `null` to `IS_NULL` / `IS_NOT_NULL`, so [operand] is never null here. */
     private fun equal(field: ResolvedField, operand: JsonNode): String = when {
@@ -302,10 +273,7 @@ internal class PostgresFilterCompiler(
         anyValue(field) { value, type -> "$value $operator ${scalar(type, operand)}" }
 
     /**
-     * A literal match of [operand], after anything when [leading], before anything when [trailing]. Case-sensitive, a
-     * `LIKE`. Ignoring case, the regular expression of the texts that fold equal to it ([CaseFolding.pattern]),
-     * matched case-sensitively (`~`): no `lower()`, whose answer is the database's collation's, so a database of the
-     * `C` locale lowers ASCII only and a Turkish one lowers `I` to `ı`. Neither form uses an index.
+     * A literal match of [operand], after anything when [leading], before anything when [trailing] ([literalMatchSql]).
      */
     private fun literal(
         field: ResolvedField,
@@ -314,21 +282,7 @@ internal class PostgresFilterCompiler(
         leading: Boolean,
         trailing: Boolean,
     ): String = anyValue(field) { value, _ ->
-        if (comparison == StringComparison.CASE_INSENSITIVE) {
-            val pattern = (if (leading) "" else "^") + CaseFolding.pattern(operand) + (if (trailing) "" else "$")
-            val bytes = pattern.toByteArray(Charsets.UTF_8).size
-            if (bytes > MAX_PATTERN_BYTES) {
-                throw QueryViolation.StorageUnsupported(
-                    "an ignore-case match of a ${operand.length}-character operand, whose regular expression of " +
-                        "$bytes bytes passes the $MAX_PATTERN_BYTES PostgreSQL is sent",
-                    field.logicalField,
-                ).rejection()
-            }
-            "$value ~ ${parameters.bind(SqlParameter.Text(pattern))}"
-        } else {
-            val pattern = (if (leading) "%" else "") + operand.escapeLike() + (if (trailing) "%" else "")
-            "$value LIKE ${parameters.bind(SqlParameter.Text(pattern))} ESCAPE '\\'"
-        }
+        literalMatchSql(value, field.logicalField, operand, comparison, leading, trailing, parameters)
     }
 
     /**
@@ -396,38 +350,19 @@ internal class PostgresFilterCompiler(
      * double (`float8`), as `AggregationExpression` computes on every backend, a field read as one and a constant bound
      * as one; `NULL` where a field holds no number or a divisor is 0.
      */
-    fun computed(expression: AggregationExpression): String = when (expression) {
-        is AggregationExpression.Field -> "(${numeric(expression)})::float8"
-        is AggregationExpression.Constant -> "${parameters.bind(SqlParameter.Float8(expression.value))}::float8"
-        is AggregationExpression.Binary -> {
-            val left = computed(expression.left)
-            val right = computed(expression.right)
-            when (expression.operator) {
-                AggregationExpressionOperator.ADD -> "($left + $right)"
-                AggregationExpressionOperator.SUBTRACT -> "($left - $right)"
-                AggregationExpressionOperator.MULTIPLY -> "($left * $right)"
-                AggregationExpressionOperator.DIVIDE -> "($left / NULLIF($right, 0))"
-            }
-        }
-        is AggregationExpression.DateDiff -> {
-            val from = epochMillis(expression.from)
-            val to = epochMillis(expression.to)
-            "((($to - $from))::float8 / ${expression.unit.millis})"
-        }
-    }
+    fun computed(expression: AggregationExpression): String = compileComputedExpression(
+        parameters = parameters,
+        expression = expression,
+        fieldAsFloat8 = { "(${numeric(AggregationExpression.Field(it))})::float8" },
+        epochMillis = ::epochMillis,
+    )
 
     /** The instant [reference] holds, in epoch milliseconds; admission granted it a temporal capability, an epoch. */
     fun epochMillis(reference: QueryField<*>): String {
         val field = query.field(reference)
         val value = typed(field).first
         // Admission grants temporal operations only to an epoch: this storage does not support date strings.
-        val unit = (field.temporal as Temporal.Epoch).timeUnit
-        val perUnit = unit.toNanos(1)
-        return when {
-            unit == TimeUnit.MILLISECONDS -> value
-            perUnit > NANOS_PER_MILLI -> "($value * ${perUnit / NANOS_PER_MILLI})"
-            else -> "floor($value / ${NANOS_PER_MILLI / perUnit}.0)"
-        }
+        return epochMillisSql(value, (field.temporal as Temporal.Epoch).timeUnit)
     }
 
     private fun scalar(type: PostgresQueryType, operand: JsonNode): String = parameters.bind(
@@ -469,7 +404,6 @@ internal class PostgresFilterCompiler(
         const val TRUE = "TRUE"
         const val FALSE = "FALSE"
         private const val TEXT_ARRAY = "text"
-        private const val NANOS_PER_MILLI = 1_000_000L
         val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
         fun comparison(operator: ComparisonOperator): String = when (operator) {
@@ -481,11 +415,8 @@ internal class PostgresFilterCompiler(
             ComparisonOperator.LTE -> "<="
         }
 
-        /** The character PostgreSQL's `text` and `jsonb` refuse (#7594). */
-        private const val NUL = '\u0000'
-
         /** Whether this text holds a NUL. */
-        fun String.holdsNul(): Boolean = indexOf(NUL) >= 0
+        fun String.holdsNul(): Boolean = indexOf(POSTGRES_NUL) >= 0
 
         /** Whether this operand holds a NUL, in a text or in an element of an array. */
         fun JsonNode.holdsNul(): Boolean = when {

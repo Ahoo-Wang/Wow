@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.log
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 
@@ -24,21 +25,12 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class CommittedRequest @InternalWowApi constructor(
     val version: Int,
     val requestId: String,
     val commandType: String,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommittedRequest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "CommittedRequest(version=$version, requestId=$requestId, commandType=$commandType)"
-
-    private fun valueFields(): List<Any> = listOf(version, requestId, commandType)
-
     companion object {
         /** A CommittedRequest of the given fields; parameters added later come last, with a default. */
         @JvmStatic

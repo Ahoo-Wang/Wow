@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const GRADLE_VERSION = /^version=(.*)$/m;
 const EXTRA_PACKAGES = [
+  'platform/console-kit',
   'platform/ops/console',
   'platform/analytics/catalog/console',
   'platform/analytics/insights/console',

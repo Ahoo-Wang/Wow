@@ -17,14 +17,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
@@ -33,16 +31,11 @@ import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.cluster.PartitionWork
 import me.ahoo.wow.runtime.health.NodeFatals
-import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TimerTriggerResult
-import me.ahoo.wow.runtime.node.TriggerStatus
-import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
-import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
-import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -128,10 +121,10 @@ class TimerRunner(
     val context: String,
     internal val store: TimerStore,
     internal val ledger: FailureLedger,
-    private val firer: TimerFirer,
+    internal val firer: TimerFirer,
     private val loop: TimerLoop,
     /** The reasons a failed send parks its target with, and the timer records as its outcome: the node's. */
-    private val classification: FailureClassification = RuntimeFailures.DEFAULT,
+    internal val classification: FailureClassification = RuntimeFailures.DEFAULT,
     private val timeSource: TimeSource = loop.timeSource,
 ) : PartitionWork {
     internal val options: TimerOptions get() = loop.options
@@ -143,6 +136,9 @@ class TimerRunner(
 
     /** What this runner works out from a timer's rule before the claim, and logs when it cannot read the rule. */
     internal val ruleReading = TimerRuleReading(loop)
+
+    /** Synchronous operator actions (`fireNow`, parked `retry` and `skip`) sharing this runner's partition tracking. */
+    private val operatorActions = TimerOperatorActions(this)
 
     /** What the ledger parks this context's targets under: its [TimerOptions.PARKED_SUBSCRIPTION]. */
     val parkedSubscription: SubscriptionId = SubscriptionId(context, TimerOptions.PARKED_SUBSCRIPTION)
@@ -177,141 +173,8 @@ class TimerRunner(
      * full execution outcome. Uses the same conditional [TimerStore.settle] claim and local partition tracking as the
      * firing loop so [TimerLoop] never fires the same slot concurrently or again.
      */
-    @Suppress("TooGenericExceptionCaught") // Non-fatal failures release the claim and report FAILED to the caller.
-    internal suspend fun fireNow(owner: AggregateRef, key: String, now: Instant? = null): TimerTriggerResult {
-        val realNow = loop.clock.millis()
-        val effectiveInstant = now ?: Instant.ofEpochMilli(realNow)
-        val loaded = store.find(owner, key) ?: return TimerTriggerResult(
-            status = TriggerStatus.NOT_FOUND,
-            owner = owner,
-            key = key,
-            now = effectiveInstant,
-            reason = "No schedule '$key' exists for $owner.",
-        )
-        notPendingResult(owner, key, effectiveInstant, loaded, realNow)?.let { return it }
-        val probe = probeNextSlot(loaded, realNow).getOrElse { failure ->
-            return TimerTriggerResult(
-                status = TriggerStatus.FAILED,
-                owner = owner,
-                key = key,
-                now = effectiveInstant,
-                timerId = loaded.id,
-                timerStatus = loaded.status,
-                reason = "The rule of schedule '$key' on $owner cannot be read: ${classification.reasonOf(failure)}",
-            )
-        }
-        val part = parts[loaded.partition]
-        if (part != null && !reserveLocal(part, loaded.id)) {
-            return TimerTriggerResult(
-                status = TriggerStatus.IN_PROGRESS,
-                owner = owner,
-                key = key,
-                now = effectiveInstant,
-                timerId = loaded.id,
-                timerStatus = TimerStatus.FIRING,
-                reason = "The schedule '$key' of $owner is currently firing.",
-            )
-        }
-        return executeClaimedFire(owner, key, loaded, probe, part, now, realNow, effectiveInstant)
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun probeNextSlot(loaded: Timer, realNow: Long): Result<Timer?> = try {
-        Result.success(ScheduleSlots.afterFired(loaded, realNow))
-    } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
-        Result.failure(failure)
-    }
-
-    @Suppress("LongParameterList", "TooGenericExceptionCaught")
-    private suspend fun executeClaimedFire(
-        owner: AggregateRef,
-        key: String,
-        loaded: Timer,
-        probe: Timer?,
-        part: Part?,
-        now: Instant?,
-        realNow: Long,
-        effectiveInstant: Instant,
-    ): TimerTriggerResult {
-        var claimed: Timer? = null
-        var sent: TimerFireResult? = null
-        val restored = restoredPending(loaded)
-        try {
-            val claim = claimOf(loaded, realNow)
-            if (!store.settle(listOf(TimerChange(loaded, claim))).single()) {
-                return raceLostResult(owner, key, effectiveInstant, store.find(owner, key), realNow)
-            }
-            claimed = claim
-            val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow).also { sent = it }
-            if (firedResult.failed != null) {
-                val failed = putBack(claim, restored, reasonOf(firedResult))
-                claimed = null
-                offer(failed)
-                return TimerTriggerResult(
-                    status = TriggerStatus.FAILED,
-                    owner = owner,
-                    key = key,
-                    now = effectiveInstant,
-                    timerId = loaded.id,
-                    timerStatus = failed.status,
-                    commands = listOf(firedResult.command),
-                    reason = failed.outcome,
-                )
-            }
-            val next = fired(claim, checkNotNull(firedResult.outcome).value, loop.clock.millis(), probe)
-            store.settle(listOf(TimerChange(claim, next)))
-            claimed = null
-            offer(next)
-            return TimerTriggerResult(
-                status = TriggerStatus.EXECUTED,
-                owner = owner,
-                key = key,
-                now = effectiveInstant,
-                timerId = loaded.id,
-                timerStatus = next.status,
-                commands = listOf(firedResult.command),
-            )
-        } catch (cancelled: CancellationException) {
-            claimed?.let { runCatching { putBack(it, restored, classification.reasonOf(cancelled)) } }
-            throw cancelled
-        } catch (failure: Exception) {
-            claimed?.let { runCatching { putBack(it, restored, classification.reasonOf(failure)) } }
-            return TimerTriggerResult(
-                status = TriggerStatus.FAILED,
-                owner = owner,
-                key = key,
-                now = effectiveInstant,
-                timerId = loaded.id,
-                timerStatus = restored.status,
-                commands = sent?.let { listOf(it.command) }.orEmpty(),
-                reason = classification.reasonOf(failure),
-            )
-        } finally {
-            part?.sending?.remove(loaded.id)
-        }
-    }
-
-    private fun claimOf(loaded: Timer, realNow: Long): Timer = loaded.copyWith(
-        status = TimerStatus.FIRING,
-        dueAt = realNow + options.claimTtl.inWholeMilliseconds,
-    )
-
-    /**
-     * Puts [claimed] back as [restored] after a fire that failed for [reason], which it records: the send's outcome may
-     * be unknown, so a manual run of the slot waits for the slot's own tick (#9014). Never cut by the fire's
-     * cancellation (its caller gone), which may come after its send reached the target.
-     */
-    private suspend fun putBack(claimed: Timer, restored: Timer, reason: String): Timer =
-        restored.copyWith(outcome = reason).also {
-            withContext(NonCancellable) { store.settle(listOf(TimerChange(claimed, it))) }
-        }
-
-    /** Why a fire failed: its command's error, else its failure as the node classifies it. */
-    private fun reasonOf(fired: TimerFireResult): String =
-        fired.command.error?.message ?: classification.reasonOf(checkNotNull(fired.failed))
+    internal suspend fun fireNow(owner: AggregateRef, key: String, now: Instant? = null): TimerTriggerResult =
+        operatorActions.fireNow(owner, key, now)
 
     /** The partition [partition] this runner sends, or null when it does not own it. */
     internal fun partOf(partition: Int): Part? = parts[partition]
@@ -333,189 +196,31 @@ class TimerRunner(
         )
     }
 
-    private fun notPendingResult(
-        owner: AggregateRef,
-        key: String,
-        effectiveInstant: Instant,
-        loaded: Timer,
-        realNow: Long,
-    ): TimerTriggerResult? = when (loaded.status) {
-        TimerStatus.CANCELLED -> TimerTriggerResult(
-            status = TriggerStatus.NOT_FOUND,
-            owner = owner,
-            key = key,
-            now = effectiveInstant,
-            timerId = loaded.id,
-            timerStatus = loaded.status,
-            reason = "The schedule '$key' of $owner is already cancelled.",
-        )
-
-        TimerStatus.FIRED -> TimerTriggerResult(
-            status = TriggerStatus.NOT_FOUND,
-            owner = owner,
-            key = key,
-            now = effectiveInstant,
-            timerId = loaded.id,
-            timerStatus = loaded.status,
-            reason = "The schedule '$key' of $owner has already fired.",
-        )
-
-        TimerStatus.PARKED -> TimerTriggerResult(
-            status = TriggerStatus.PARKED,
-            owner = owner,
-            key = key,
-            now = effectiveInstant,
-            timerId = loaded.id,
-            timerStatus = loaded.status,
-            reason = "The schedule '$key' of $owner is parked (${loaded.outcome.orEmpty()}); retry or skip it under /wow/ops/parked.",
-        )
-
-        TimerStatus.FIRING -> if (loaded.dueAt > realNow) {
-            TimerTriggerResult(
-                status = TriggerStatus.IN_PROGRESS,
-                owner = owner,
-                key = key,
-                now = effectiveInstant,
-                timerId = loaded.id,
-                timerStatus = loaded.status,
-                reason = "The schedule '$key' of $owner is currently firing.",
-            )
-        } else {
-            null
-        }
-
-        TimerStatus.PENDING -> null
-    }
-
-    private fun raceLostResult(
-        owner: AggregateRef,
-        key: String,
-        effectiveInstant: Instant,
-        current: Timer?,
-        realNow: Long,
-    ): TimerTriggerResult {
-        if (current == null) {
-            return TimerTriggerResult(
-                status = TriggerStatus.NOT_FOUND,
-                owner = owner,
-                key = key,
-                now = effectiveInstant,
-                reason = "No schedule '$key' exists for $owner.",
-            )
-        }
-        return notPendingResult(owner, key, effectiveInstant, current, realNow) ?: TimerTriggerResult(
-            status = TriggerStatus.IN_PROGRESS,
-            owner = owner,
-            key = key,
-            now = effectiveInstant,
-            timerId = current.id,
-            timerStatus = current.status,
-            reason = "The schedule '$key' of $owner changed concurrently before it could be claimed.",
-        )
-    }
-
-    private suspend fun fireDetailed(timer: Timer, effectiveNow: Long?, realNow: Long): TimerFireResult {
-        val detailed = firer as? DetailedTimerFirer
-        if (detailed != null) {
-            return detailed.fireDetailed(timer, effectiveNow, realNow)
-        }
-        val outcome = firer.fire(timer)
-        val observed = ObservedOutcome.entries.firstOrNull { it.value == outcome } ?: ObservedOutcome.COMMITTED
-        val status = when (observed) {
-            ObservedOutcome.REJECTED -> CommandOutcomeStatus.REJECTED
-            ObservedOutcome.DUPLICATE -> CommandOutcomeStatus.DUPLICATE
-            ObservedOutcome.UNCHANGED -> CommandOutcomeStatus.UNCHANGED
-            ObservedOutcome.SENT -> CommandOutcomeStatus.SENT
-            else -> CommandOutcomeStatus.COMMITTED
-        }
-        return TimerFireResult(
-            outcome = observed,
-            command = TriggeredCommand(timer.requestId, timer.commandType, timer.target, status),
-        )
-    }
-
     /**
      * Makes the PARKED timers of [target] due again now, their attempts reset, and resolves its ledger entry: an
-     * operator's retry ([resolve]). Any node may call it; the owner of the timers' partition attempts them: a timer
-     * whose rule it cannot read is retried and parked again, one it reads is sent, or coalesced as its rule's misfire
-     * says.
+     * operator's retry. Any node may call it; the owner of the timers' partition attempts them: a timer whose rule it
+     * cannot read is retried and parked again, one it reads is sent, or coalesced as its rule's misfire says.
      *
      * @return how many timers were retried.
      */
-    suspend fun retry(target: AggregateRef): Int = retryFor(target, null)!!
+    suspend fun retry(target: AggregateRef): Int = operatorActions.retryFor(target, null)!!
 
     /**
      * Like [retry], fenced to the parking at [failedAt] when given (#8996): returns null when the target's entry is
      * not that parking (resolved since, or resolved and parked again).
      */
-    internal suspend fun retry(target: AggregateRef, failedAt: Long?): Int? = retryFor(target, failedAt)
-
-    private suspend fun retryFor(target: AggregateRef, failedAt: Long?): Int? {
-        val now = loop.clock.millis()
-        return actOnParked(target, failedAt, now) {
-            it.copyWith(status = TimerStatus.PENDING, attempts = 0, outcome = null, dueAt = now)
-        }
-    }
+    internal suspend fun retry(target: AggregateRef, failedAt: Long?): Int? = operatorActions.retryFor(target, failedAt)
 
     /**
      * Cancels the PARKED timers of [target] with the outcome `SKIPPED` and resolves its ledger entry: an operator's
-     * skip ([resolve]). One that names the parking at [failedAt] reads the PARKED timers before checking the ledger
-     * entry, settles only those loaded rows (whose `dueAt` records their parking time, #8949), and resolves the ledger
-     * entry conditionally on [failedAt], so a concurrent retry and re-park never has its new parking cancelled or
-     * resolved (#7422, #8949).
+     * skip. One that names the parking at [failedAt] reads the PARKED timers before checking the ledger entry, settles
+     * only those loaded rows (whose `dueAt` records their parking time, #8949), and resolves the ledger entry
+     * conditionally on [failedAt], so a concurrent retry and re-park never has its new parking cancelled or resolved
+     * (#7422, #8949).
      *
      * @return how many timers were skipped; null when the entry is not the parking at [failedAt].
      */
-    suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? =
-        actOnParked(target, failedAt, loop.clock.millis()) {
-            it.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.SKIPPED, expireFrom = null)
-        }
-
-    /**
-     * Settles the PARKED timers of [target] with [transition] and resolves its ledger entry. When [failedAt] is named,
-     * reads the PARKED timers before checking the ledger so a timer parked anew after the check is never loaded into
-     * the cancel/retry batch, relies on [TimerStore.settle]'s conditional match (with [park] setting `dueAt = now` on
-     * PARKED rows) to reject rows replaced after the read, and conditionally resolves [failedAt] in the ledger
-     * (#8949, #8996).
-     */
-    private suspend fun actOnParked(
-        target: AggregateRef,
-        failedAt: Long?,
-        now: Long,
-        transition: (Timer) -> Timer,
-    ): Int? {
-        if (failedAt == null) {
-            val settled = store.settle(store.parked(target).map { TimerChange(it, transition(it)) }).count { it }
-            resolve(target, now, null)
-            return settled
-        }
-        val parked = store.parked(target)
-        if (ledger.parked(parkedSubscription, target)?.failedAt != failedAt) {
-            return null
-        }
-        val settled = store.settle(parked.map { TimerChange(it, transition(it)) }).count { it }
-        val removed = resolve(target, now, failedAt)
-        return if (removed != null || settled > 0) settled else null
-    }
-
-    /**
-     * Resolves [target]'s ledger entry once an operator's retry or skip settled the PARKED timers it read, then records
-     * it again for a timer of [target] still PARKED: one parked meanwhile, on any node, that the operator's call never
-     * read. A parking writes its timer PARKED and then records its entry again ([park]); this resolves the entry and
-     * then reads the PARKED timers. Whichever of the two comes last finds the other's write, so a PARKED timer keeps
-     * its entry, with no lock across the nodes.
-     */
-    private suspend fun resolve(target: AggregateRef, now: Long, parking: Long? = null): ParkedAggregate? {
-        val removed = ledger.resolveAnywhere(parkedSubscription, target, parking)
-        if (removed != null || parking == null) {
-            store.parked(target).firstOrNull()?.let { ledger.park(entryOf(it, it.outcome.orEmpty(), now)) }
-        }
-        return removed
-    }
-
-    /** The ledger entry of [timer]'s target, parked with [reason] at [now]. */
-    private fun entryOf(timer: Timer, reason: String, now: Long) =
-        ParkedAggregate(parkedSubscription, timer.target, timer.partition, 1, "${timer.id}: $reason", now)
+    suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? = operatorActions.skip(target, failedAt)
 
     /** Takes [due], the timers the loop just read, into the wheel of each partition, but those being sent. */
     internal fun load(due: List<Timer>) {
@@ -728,7 +433,7 @@ class TimerRunner(
      * PENDING ([TimerRuleReading.nextOf]); a rule due once, or one with no next time, is done, due when its slot was ([Timer.slotDueAt]),
      * however many attempts or claims it took.
      */
-    private fun fired(timer: Timer, outcome: String, now: Long, probe: Timer?): Timer =
+    internal fun fired(timer: Timer, outcome: String, now: Long, probe: Timer?): Timer =
         ruleReading.nextOf(timer, now, probe)?.copyWith(outcome = outcome) ?: timer.copyWith(
             status = TimerStatus.FIRED,
             attempts = timer.attempts + 1,
@@ -737,7 +442,7 @@ class TimerRunner(
             expireFrom = null,
         )
 
-    private fun settle(part: Part, loaded: Timer, next: Timer) {
+    internal fun settle(part: Part, loaded: Timer, next: Timer) {
         settling += Settling(part, TimerChange(loaded, next))
         loop.wakeUp()
     }
@@ -804,44 +509,7 @@ class TimerRunner(
         } else {
             ruleReading.parking(timer, unreadable, attempts)
         }
-        park(part, timer, attempts, reason, now)
-    }
-
-    /**
-     * Parks [timer], claimed, its [attempts] spent: its target is recorded in the failure ledger, then the timer is
-     * written PARKED, then the target recorded again. The ledger entry comes first, so a parked timer always has the
-     * entry an operator retries or skips it by. A parking cut short leaves at most an entry whose timers are not
-     * parked, which a retry or a skip resolves finding none; the timer, still claimed, is attempted again once the
-     * claim lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store
-     * answered that the write did not take: an operator's retry or skip of the target may have resolved it meanwhile,
-     * having read its PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so
-     * it records too.
-     */
-    private suspend fun park(part: Part, timer: Timer, attempts: Int, reason: String, now: Long) {
-        val entry = entryOf(timer, reason, now)
-        if (quietly("record the parked target of the timer ${timer.id}") { ledger.park(entry) } == null) {
-            // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
-            val backoff = options.retry.backoff(attempts)
-            logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
-            settle(
-                part,
-                timer,
-                timer.copyWith(
-                    status = TimerStatus.PENDING,
-                    outcome = reason,
-                    dueAt = now + backoff.inWholeMilliseconds
-                ),
-            )
-            return
-        }
-        val parked = TimerChange(
-            timer,
-            timer.copyWith(status = TimerStatus.PARKED, attempts = attempts, outcome = reason, dueAt = now),
-        )
-        if (quietly("park the timer ${timer.id}") { store.settle(listOf(parked)).single() } != false) {
-            quietly("record the parked target of the timer ${timer.id} again") { ledger.park(entry) }
-        }
-        part.sending.remove(timer.id)
+        operatorActions.park(part, timer, attempts, reason, now)
     }
 
     @Suppress("TooGenericExceptionCaught") // A failed write is retried by the next poll.
@@ -904,27 +572,3 @@ class TimerRunner(
         const val NANOS_PER_SECOND = 1_000_000_000.0
     }
 }
-
-/**
- * Sends a due timer's command and returns its outcome ([TimerOutcomes]): committed, already
- * committed, unchanged, rejected, or sent to another context. A technical failure throws.
- */
-@InternalWowApi
-fun interface TimerFirer {
-    suspend fun fire(timer: Timer): String
-}
-
-/**
- * Extended [TimerFirer] returning full [TimerFireResult] details and accepting an optional single-call decision time
- * override for manual operational timer triggers.
- */
-internal interface DetailedTimerFirer : TimerFirer {
-    suspend fun fireDetailed(timer: Timer, effectiveNow: Long? = null, realNow: Long): TimerFireResult
-}
-
-/** Result of firing a single timer synchronously through [DetailedTimerFirer]. */
-internal class TimerFireResult(
-    val outcome: ObservedOutcome? = null,
-    val command: TriggeredCommand,
-    val failed: Throwable? = null,
-)

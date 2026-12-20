@@ -39,7 +39,7 @@ A backend implements the ports of `:spi`, and its correctness is the contract, n
 - The documentation's checks run with Node from the repository root: `node .github/scripts/docs-samples.mjs`, which holds every sample to its source, `docs-layout.mjs`, `docs-consistency.mjs` and `repo-hygiene.mjs`.
 - `cd documentation && pnpm docs:build` builds the site and fails on a dead link.
 - `pnpm --filter 'documentation^...' build`, then `pnpm test` in `documentation/`, builds the site and Storybook and runs the site's tests (`test/*.test.mjs`), which compile the TypeScript samples, among others.
-- `pnpm test:ci-scripts` tests the CI scripts themselves.
+- `pnpm test:ci-scripts` tests the CI scripts themselves, and what they hold of the workflows, the labels and the release configuration; it runs on every pull request, as the `ci-scripts` job of `ci.yml`.
 - `pnpm docs:reference` regenerates the reference pages that come from the code, and a change to configuration metadata, error codes or annotations commits its output.
 
 ## The CI gates

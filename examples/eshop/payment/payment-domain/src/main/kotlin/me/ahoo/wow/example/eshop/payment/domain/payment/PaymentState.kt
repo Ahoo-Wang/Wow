@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.example.eshop.payment.domain.payment
 
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentChargedBack
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested
@@ -42,6 +43,10 @@ class PaymentState {
     var reason: String? = null
         private set
 
+    /** The dispute by which the buyer's bank took the payment back; null otherwise. */
+    var disputeId: String? = null
+        private set
+
     fun onSourcing(event: PaymentRequested) {
         orderId = event.orderId
         amount = event.amount
@@ -56,6 +61,12 @@ class PaymentState {
     fun onSourcing(event: PaymentFailed) {
         reason = event.reason
         status = PaymentStatus.FAILED
+    }
+
+    fun onSourcing(event: PaymentChargedBack) {
+        disputeId = event.disputeId
+        reason = event.reason
+        status = PaymentStatus.REFUNDED
     }
 
     fun onSourcing(event: PaymentRefunded) {

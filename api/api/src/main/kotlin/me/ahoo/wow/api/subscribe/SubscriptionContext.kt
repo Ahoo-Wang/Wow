@@ -15,6 +15,7 @@ package me.ahoo.wow.api.subscribe
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.id.Ids
@@ -35,6 +36,7 @@ import me.ahoo.wow.api.schedule.SetSchedule
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ExecutionId @InternalWowApi constructor(
     val context: String,
     val subscription: String,
@@ -49,11 +51,6 @@ class ExecutionId @InternalWowApi constructor(
         require(version >= 1) { "A committed version starts at 1." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ExecutionId && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     /**
      * `context.subscription:ref@version`, such as `example.cart-projection.onEvent:example.cart/tenant/c-1@3`: the
      * context, which holds no `.`, `:` or `%`, the subscription with its `%` and `:` percent-escaped and the ref as its
@@ -61,8 +58,6 @@ class ExecutionId @InternalWowApi constructor(
      * name.
      */
     override fun toString(): String = "$context.${Escapes.escaped(subscription, "%:")}:$ref@$version"
-
-    private fun valueFields(): List<Any?> = listOf(context, subscription, ref, version)
 
     /** This ExecutionId with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

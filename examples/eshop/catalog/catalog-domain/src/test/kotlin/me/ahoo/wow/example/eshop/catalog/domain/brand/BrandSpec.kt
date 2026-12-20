@@ -14,10 +14,13 @@
 package me.ahoo.wow.example.eshop.catalog.domain.brand
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.lifecycle.AggregateRestored
 import me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated
 import me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed
 import me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand
+import me.ahoo.wow.example.eshop.catalog.api.brand.RemoveBrand
 import me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand
+import me.ahoo.wow.example.eshop.catalog.api.brand.RestoreBrand
 import me.ahoo.wow.example.eshop.catalog.domain.CatalogNames
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -48,5 +51,22 @@ class BrandSpec {
             }
             holds(CatalogNames.BRAND_NAMES, "fabrikam").assert().isTrue()
             holds(CatalogNames.BRAND_NAMES, "contoso").assert().isFalse()
+        }
+
+    @Test
+    fun `a removed brand should give its name up, and take it back when it is restored while the name is free`() =
+        aggregateSpec(model, id = "contoso") {
+            givenCommands(CreateBrand("Contoso"))
+            whenCommand(RestoreBrand) { expectUnchanged() }
+            whenCommand(RemoveBrand) { expectDeleted() }
+            holds(CatalogNames.BRAND_NAMES, "contoso").assert().isFalse()
+            fork("the name is free") {
+                whenCommand(RestoreBrand) { expectEvents(AggregateRestored()) }
+                holds(CatalogNames.BRAND_NAMES, "contoso").assert().isTrue()
+            }
+            fork("another brand took the name") {
+                givenReservation(CatalogNames.BRAND_NAMES, "contoso")
+                whenCommand(RestoreBrand) { expectRejected(Brand.Rejections.NAME_TAKEN) }
+            }
         }
 }

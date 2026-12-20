@@ -1,0 +1,264 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { ToolJsonObject } from '../core/contract.js';
+import type {
+  DataViewDefinition,
+  FieldDefinition,
+  ViewDefinition,
+} from '@ahoo-wang/wow-view-engine';
+import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
+import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
+import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import type { ViewToolRegistry } from './types.js';
+import { resolveFieldLookupModes } from './lookupModes.js';
+import { maskExpression, withheldPaths } from './withheldConditions.js';
+import {
+  formatBoundedList,
+  resolveText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
+
+/** Summarizes a view or dashboard definition for `catalog_discover(action="list")`. */
+export function summarizeDefinition(
+  def: ViewDefinition,
+  words?: TextWords,
+  hostWords?: TextWords,
+  engine?: ViewEngine,
+): ToolJsonObject {
+  const title = resolveText(def.title, words, hostWords, engine);
+  if (def.kind === 'dashboard') {
+    return toToolJsonObject({
+      id: def.id,
+      kind: 'dashboard',
+      title,
+      systemViewCount: def.views?.length ?? 0,
+    });
+  }
+  return toToolJsonObject({
+    id: def.id,
+    kind: 'data',
+    title,
+    recordNoun: def.recordNoun
+      ? resolveText(def.recordNoun, words, hostWords, engine)
+      : null,
+    supportsRecord: def.record !== undefined,
+    supportsAnalysis: def.analysis !== undefined,
+    fieldCount: def.fields.length,
+    metricCount: def.metrics?.length ?? 0,
+    hasAccessPolicy: def.access !== undefined,
+    systemViewCount: def.views?.length ?? 0,
+  });
+}
+
+function describeField(
+  field: FieldDefinition,
+  definition: DataViewDefinition,
+  engine: ViewEngine,
+  words?: TextWords,
+  hostWords?: TextWords,
+): ToolJsonObject {
+  const kind = engine.kinds.get(field.kind);
+  const lookupModes = resolveFieldLookupModes(field, definition, { engine });
+  return toToolJsonObject({
+    name: field.name,
+    label: resolveText(field.label, words, hostWords, engine),
+    description: field.description
+      ? resolveText(field.description, words, hostWords, engine)
+      : undefined,
+    kind: field.kind,
+    operators: kind ? operatorsOf(field, kind) : [],
+    sortable: field.sortable === true,
+    searchable: field.kind === 'reference' && Boolean(field.remote),
+    remote: field.remote,
+    options: field.options?.map(option => ({
+      value: option.value,
+      label: resolveText(option.label, words, hostWords, engine),
+    })),
+    ...(lookupModes.length > 0 ? { lookupModes } : {}),
+    reference: field.reference,
+    duration: field.duration,
+    sensitivity: field.sensitivity,
+    exactNumbers: field.exactNumbers,
+    summary: field.summary,
+  });
+}
+
+/** Describes full schema, metrics, access, and limits of a `DataViewDefinition`. */
+export function describeDataDefinition(
+  def: DataViewDefinition,
+  engine: ViewEngine,
+  words?: TextWords,
+  hostWords?: TextWords,
+): ToolJsonObject {
+  const permissions = engine.permissions(def.id);
+  return toToolJsonObject({
+    ok: true,
+    id: def.id,
+    kind: 'data',
+    title: resolveText(def.title, words, hostWords, engine),
+    recordNoun: def.recordNoun
+      ? resolveText(def.recordNoun, words, hostWords, engine)
+      : null,
+    timeField: def.timeField ?? null,
+    permissions,
+    record: def.record
+      ? {
+          rowKey: def.record.rowKey,
+          rowName: def.record.rowName ?? null,
+          paging: def.record.paging,
+          layouts: def.record.layouts,
+          requiresFilter: def.record.requiresFilter ?? false,
+          maxWindow: def.record.maxWindow ?? null,
+        }
+      : null,
+    analysis: def.analysis
+      ? {
+          count: def.analysis.count,
+          expressions: def.analysis.expressions ?? false,
+          having: def.analysis.having ?? false,
+          metricSort: def.analysis.metricSort ?? true,
+          dense: def.analysis.dense ?? true,
+          rootGroups: def.analysis.rootGroups ?? false,
+          windows: def.analysis.windows ?? [],
+          dateDiffUnits: def.analysis.dateDiffUnits ?? [],
+          limits: def.analysis.limits ?? {},
+          fields: def.analysis.fields,
+          elements: def.analysis.elements ?? [],
+        }
+      : null,
+    metrics: maskExpression(def.metrics ?? [], withheldPaths(def)),
+    access: def.access ?? null,
+    fields: def.fields.map(field =>
+      describeField(field, def, engine, words, hostWords),
+    ),
+    systemViews: (def.views ?? []).map(view => ({
+      id: `system:${def.id}:${view.id}`,
+      title: resolveText(view.title, words, hostWords, engine),
+      kind: view.config.kind,
+    })),
+    limits: {
+      maxExportRows: engine.limits.maxExportRows,
+      maxListedViews: engine.limits.maxListedViews,
+    },
+  });
+}
+
+/**
+ * Builds a self-correcting `not_found` error when `catalog_discover(action="view_schema")`
+ * receives an unknown `definitionId` (including saved view `instanceId`s or surface IDs).
+ */
+export function buildMissingViewDefinitionError(
+  requestedId: string,
+  engine: ViewEngine,
+  registry: ViewToolRegistry,
+): ToolJsonObject {
+  const availableDefinitionIds = [...engine.definitions.keys()];
+  let matchedDefId: string | undefined = availableDefinitionIds.find(id =>
+    requestedId.startsWith(`system:${id}:`),
+  );
+  if (!matchedDefId) {
+    for (const surface of registry.getSnapshot().surfaces) {
+      if (
+        surface.targetId === requestedId ||
+        surface.binding.runtime.getSnapshot().saved?.id === requestedId
+      ) {
+        matchedDefId = surface.binding.runtime.definition.id;
+        break;
+      }
+    }
+  }
+  if (!matchedDefId) {
+    for (const def of engine.definitions.values()) {
+      if (def.views?.some(view => view.id === requestedId)) {
+        matchedDefId = def.id;
+        break;
+      }
+    }
+  }
+  const hint = matchedDefId
+    ? `"${requestedId}" is a saved view or surface ID, not a definitionId. Call catalog_discover(action: "view_schema", definitionId: "${matchedDefId}") instead.`
+    : availableDefinitionIds.length > 0
+      ? `view_schema expects a definitionId (not a view instanceId or targetId). Choose definitionId from availableDefinitionIds: ${formatBoundedList(availableDefinitionIds)}.`
+      : 'No view definitions are registered in ViewEngine.';
+  return toolError(
+    'not_found',
+    `View definition "${requestedId}" was not found.`,
+    {
+      availableDefinitions: availableDefinitionIds,
+      availableDefinitionIds,
+      ...(matchedDefId ? { suggestedDefinitionId: matchedDefId } : {}),
+      hint,
+    },
+  );
+}
+
+/** Handles `catalog_discover(action="view_schema")` with self-correcting missing-definition hints. */
+export function describeViewSchemaPayload(
+  definitionId: string | undefined,
+  engine: ViewEngine | undefined,
+  registry: ViewToolRegistry,
+  textWords?: TextWords,
+  hostWords?: TextWords,
+):
+  | { readonly ok: true; readonly payload: ToolJsonObject }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  if (!definitionId) {
+    return {
+      ok: false,
+      error: toolError(
+        'invalid_arguments',
+        'action="view_schema" requires definitionId.',
+        {
+          hint: 'Call catalog_discover(action: "list", scope: "definitions") and pass one definition id as definitionId.',
+        },
+      ),
+    };
+  }
+  if (!engine) {
+    return {
+      ok: false,
+      error: toolError(
+        'not_found',
+        'No ViewEngine is registered in ViewToolRegistry.',
+        {
+          hint: 'No ViewEngine is active; use action="model_descriptor" or "command_schema" for protocol models.',
+        },
+      ),
+    };
+  }
+  const def = engine.definitions.get(definitionId);
+  if (!def) {
+    return {
+      ok: false,
+      error: buildMissingViewDefinitionError(definitionId, engine, registry),
+    };
+  }
+  const payload =
+    def.kind === 'data'
+      ? describeDataDefinition(def, engine, textWords, hostWords)
+      : toToolJsonObject({
+          ok: true,
+          id: def.id,
+          kind: 'dashboard',
+          title: resolveText(def.title, textWords, hostWords, engine),
+          permissions: engine.permissions(def.id),
+          systemViews: (def.views ?? []).map(view => ({
+            id: `system:${def.id}:${view.id}`,
+            title: resolveText(view.title, textWords, hostWords, engine),
+            kind: view.config.kind,
+          })),
+        });
+  return { ok: true, payload };
+}

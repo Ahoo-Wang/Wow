@@ -32,6 +32,11 @@ function workspace(version = '9.1.5', overrides = {}) {
       version,
       private: true,
     },
+    'platform/console-kit': {
+      name: '@ahoo-wang/wow-console-kit',
+      private: true,
+      version,
+    },
     'platform/ops/console': { name: 'wow-ops-console', private: true, version },
     'platform/analytics/catalog/console': {
       name: 'wow-analytics-catalog-console',
@@ -76,6 +81,7 @@ test('versioned files are the typescript packages, the two consoles and document
   assert.deepEqual(versionedPackageFiles(workspace()), [
     'typescript/integration-test/package.json',
     'typescript/wow-client/package.json',
+    'platform/console-kit/package.json',
     'platform/ops/console/package.json',
     'platform/analytics/catalog/console/package.json',
     'platform/analytics/insights/console/package.json',
@@ -99,7 +105,7 @@ test('set writes gradle.properties and every package.json, keeping layout', () =
   const before = readFileSync(join(root, 'documentation/package.json'), 'utf8');
   const chart = readFileSync(join(root, CHARTS[0]), 'utf8');
   const changed = setProjectVersion('9.2.0', root);
-  assert.equal(changed.length, 8);
+  assert.equal(changed.length, 9);
   assert.ok(changed.includes(CHARTS[0]));
   assert.equal(
     readFileSync(join(root, CHARTS[0]), 'utf8'),

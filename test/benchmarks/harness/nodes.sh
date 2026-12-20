@@ -15,6 +15,8 @@
 # that does not stop is killed, and a session does not start while a node of an earlier one still listens. A node
 # left running past `down` writes into the next session's new stores: a membership heartbeat's upsert created
 # MongoDB's wow_lease_member with no format record, and the next node rightly refused it (L4 run 44055712763).
+# A pid read from a file is signalled only while it is still the node the file recorded, by its start and its command:
+# the file outlives the nodes (a crash, a reboot), and the machine is shared.
 # Every helper answers rather than fails: bench.sh runs under `set -euo pipefail`.
 
 # How long a node has to end after TERM before it is killed; WOW_BENCH_NODE_STOP_SECONDS replaces it (a test's own).
@@ -36,18 +38,79 @@ node_alive() {
   case "$(ps -o stat= -p "$1" 2>/dev/null || true)" in Z* | *Z*) return 1 ;; esac
 }
 
+# When process $1 started, in one word: what tells it from a later process that was given the same pid. Empty when it is
+# gone. On Linux the kernel's own count since that boot (ps reckons its time from the clock, and moves with it).
+node_start() {
+  if [ -r "/proc/$1/stat" ]; then
+    # The 22nd field; the second, the name in brackets, may hold spaces.
+    echo "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true):$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null |
+      cut -d' ' -f20 || true)"
+  else
+    LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | awk '{ $1 = $1; gsub(/ /, "_"); print }' || true
+  fi
+}
+
+# The command line of process $1, on one line.
+node_command() {
+  LC_ALL=C ps -ww -o command= -p "$1" 2>/dev/null | LC_ALL=C tr -s '[:space:]' ' ' | LC_ALL=C sed 's/ $//' || true
+}
+
+# The record of node pid $1 for a file another command signals it from: its pid, its start and its command, taken once
+# the node answers, since its launcher execs java.
+node_record() { echo "$1 $(node_start "$1") $(node_command "$1")"; }
+
+# Whether pid $1 still runs and is the process that started at $2 with the command $3 (any, when $3 is empty).
+node_same() {
+  node_alive "$1" && [ -n "$2" ] && [ "$(node_start "$1")" = "$2" ] &&
+    { [ -z "$3" ] || [ "$(node_command "$1")" = "$3" ]; }
+}
+
+# Of the records on the standard input (node_record, one a line), the pids that are still their nodes, one a line. Any
+# other is dropped, saying so: the record outlived its node, and the pid may be another program's by now.
+same_nodes() {
+  local pid start command
+  while read -r pid start command; do
+    [ -n "$pid" ] || continue
+    if node_same "$pid" "$start" "$command"; then
+      echo "$pid"
+    else
+      log "the recorded node pid $pid is gone, or the pid is another process's now: entry dropped, nothing signalled"
+    fi
+  done
+}
+
+# The starts of the nodes this shell started, "<pid> <start>" a line (start_node).
+NODE_STARTS=""
+
+# Whether pid $1 is not the node this shell started under it: one it started has ended, and the pid is another's.
+node_replaced() {
+  local started
+  started=$(echo "$NODE_STARTS" | awk -v pid="$1" '$1 == pid { start = $2 } END { print start }')
+  [ -n "$started" ] && [ "$(node_start "$1")" != "$started" ]
+}
+
 # Stops the node pids $@: TERM, up to NODE_STOP_SECONDS for each to end, then KILL for any still alive and up to 10 s
-# more. A pid this shell started is reaped; one it did not start is waited for until it is gone.
+# more. A pid this shell started is reaped; one it did not start is waited for until it is gone. A pid that is no
+# longer its node's, before the TERM or while it is waited for, gets no signal.
 stop_nodes() {
-  local pid _
+  local pid start starts=() index=0 _
   [ "$#" -gt 0 ] || return 0
-  for pid in "$@"; do kill "$pid" 2>/dev/null || true; done
   for pid in "$@"; do
-    for _ in $(seq 1 $((NODE_STOP_SECONDS * 5))); do node_alive "$pid" || break; sleep 0.2; done
-    if node_alive "$pid"; then
+    start=""
+    if ! node_replaced "$pid"; then
+      start=$(node_start "$pid")
+      kill "$pid" 2>/dev/null || true
+    fi
+    starts+=("$start")
+  done
+  for pid in "$@"; do
+    start=${starts[$index]}
+    index=$((index + 1))
+    for _ in $(seq 1 $((NODE_STOP_SECONDS * 5))); do node_same "$pid" "$start" "" || break; sleep 0.2; done
+    if node_same "$pid" "$start" ""; then
       log "node pid $pid did not stop in ${NODE_STOP_SECONDS}s: killing it"
       kill -KILL "$pid" 2>/dev/null || true
-      for _ in $(seq 1 50); do node_alive "$pid" || break; sleep 0.2; done
+      for _ in $(seq 1 50); do node_same "$pid" "$start" "" || break; sleep 0.2; done
     fi
     wait "$pid" 2>/dev/null || true
   done

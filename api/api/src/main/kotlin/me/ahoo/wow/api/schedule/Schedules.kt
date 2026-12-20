@@ -16,6 +16,7 @@ package me.ahoo.wow.api.schedule
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.query.annotation.QueryDuration
 import me.ahoo.wow.api.query.annotation.QueryTemporal
@@ -54,20 +55,12 @@ sealed interface ScheduleRule {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class At @InternalWowApi constructor(
         @get:QueryTemporal(unit = TimeUnit.MILLISECONDS)
         val epochMillis: Long,
     ) : ScheduleRule {
         override fun firstDue(commitTime: Long): Long = epochMillis
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is At && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "At(epochMillis=$epochMillis)"
-
-        private fun valueFields(): List<Any?> = listOf(epochMillis)
 
         companion object {
             /** An At of the given fields; parameters added later come last, with a default. */
@@ -81,6 +74,7 @@ sealed interface ScheduleRule {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class After @InternalWowApi constructor(
         @get:QueryDuration(TimeUnit.MILLISECONDS)
         val millis: Long,
@@ -91,15 +85,6 @@ sealed interface ScheduleRule {
 
         override fun firstDue(commitTime: Long): Long =
             if (commitTime > Long.MAX_VALUE - millis) Long.MAX_VALUE else commitTime + millis
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is After && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "After(millis=$millis)"
-
-        private fun valueFields(): List<Any?> = listOf(millis)
 
         companion object {
             /** An After of the given fields; parameters added later come last, with a default. */
@@ -116,6 +101,7 @@ sealed interface ScheduleRule {
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
+    @Poko
     class Cron @InternalWowApi constructor(
         val expression: String,
         /**
@@ -141,15 +127,6 @@ sealed interface ScheduleRule {
             timeZone: String = this.timeZone,
             misfire: Misfire = this.misfire,
         ): Cron = Cron(expression, timeZone, misfire)
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Cron && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Cron(expression=$expression, timeZone=$timeZone, misfire=$misfire)"
-
-        private fun valueFields(): List<Any?> = listOf(expression, timeZone, misfire)
 
         companion object {
             /** A Cron of the given fields; parameters added later come last, with a default. */
@@ -243,6 +220,7 @@ enum class Misfire {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class SetSchedule @InternalWowApi constructor(
     val key: String,
     val rule: ScheduleRule,
@@ -254,15 +232,8 @@ class SetSchedule @InternalWowApi constructor(
         requireUse(commandType.isNotBlank()) { "A schedule names the type of its command." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SetSchedule && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its command's type alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String = "SetSchedule(key=$key, rule=$rule, commandType=$commandType)"
-
-    private fun valueFields(): List<Any?> = listOf(key, rule, commandType, command)
 
     companion object {
         /** A SetSchedule of the given fields; parameters added later come last, with a default. */
@@ -277,19 +248,11 @@ class SetSchedule @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class CancelSchedule @InternalWowApi constructor(val key: String) {
     init {
         requireUse(key.isNotBlank()) { "A schedule needs a key." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CancelSchedule && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "CancelSchedule(key=$key)"
-
-    private fun valueFields(): List<Any?> = listOf(key)
 
     companion object {
         /** A CancelSchedule of the given fields; parameters added later come last, with a default. */
@@ -305,6 +268,7 @@ class CancelSchedule @InternalWowApi constructor(val key: String) {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ScheduleSet @InternalWowApi constructor(
     val key: String,
     val rule: ScheduleRule,
@@ -317,15 +281,8 @@ class ScheduleSet @InternalWowApi constructor(
         requireUse(commandType.isNotBlank()) { "A schedule names the type of its command." }
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ScheduleSet && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its command's type alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String = "ScheduleSet(key=$key, rule=$rule, target=$target, commandType=$commandType)"
-
-    private fun valueFields(): List<Any?> = listOf(key, rule, target, commandType, command)
 
     companion object {
         /** A ScheduleSet of the given fields; parameters added later come last, with a default. */
@@ -345,19 +302,11 @@ class ScheduleSet @InternalWowApi constructor(
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ScheduleCancelled @InternalWowApi constructor(val key: String) {
     init {
         requireUse(key.isNotBlank()) { "A schedule needs a key." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ScheduleCancelled && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ScheduleCancelled(key=$key)"
-
-    private fun valueFields(): List<Any?> = listOf(key)
 
     companion object {
         /** A ScheduleCancelled of the given fields; parameters added later come last, with a default. */
@@ -375,6 +324,7 @@ class ScheduleCancelled @InternalWowApi constructor(val key: String) {
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class ScheduleContext @InternalWowApi constructor(
     val timer: String,
     val key: String,
@@ -409,15 +359,6 @@ class ScheduleContext @InternalWowApi constructor(
         due: Long = this.due,
         skipped: Long = this.skipped,
     ): ScheduleContext = ScheduleContext(timer, key, slot, due, skipped)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ScheduleContext && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ScheduleContext(timer=$timer, key=$key, slot=$slot, due=$due, skipped=$skipped)"
-
-    private fun valueFields(): List<Any?> = listOf(timer, key, slot, due, skipped)
 
     companion object {
         const val TIMER: String = "wow.schedule.timer"

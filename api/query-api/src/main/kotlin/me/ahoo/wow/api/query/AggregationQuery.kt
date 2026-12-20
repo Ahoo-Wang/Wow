@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import java.math.BigDecimal
 import java.time.ZoneId
 
@@ -486,6 +487,7 @@ class AggregationQuery @InternalWowApi constructor(
     private fun valueFields(): List<kotlin.Any?> = listOf(filter, elements, groupBy, metrics, sort, limit, having)
 }
 
+@Poko
 class AggregationElement @InternalWowApi constructor(
     val path: QueryField<*>,
     val filter: FilterExpression = MatchAllFilter,
@@ -495,15 +497,6 @@ class AggregationElement @InternalWowApi constructor(
             "Aggregation element filter cannot contain root filters."
         }
     }
-
-    override fun equals(other: kotlin.Any?): Boolean =
-        this === other || other is AggregationElement && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "AggregationElement(path=$path, filter=$filter)"
-
-    private fun valueFields(): List<kotlin.Any?> = listOf(path, filter)
 
     companion object {
         /** A [AggregationElement] of the given values. */

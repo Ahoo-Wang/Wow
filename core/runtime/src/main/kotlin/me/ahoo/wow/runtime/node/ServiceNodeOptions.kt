@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.kernel.KernelOptions
@@ -95,6 +96,7 @@ enum class Routing {
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class ServiceNodeOptions @InternalWowApi constructor(
     val cluster: ClusterOptions = ClusterOptions(),
     val routing: Routing = Routing.PARTITIONED,
@@ -177,22 +179,6 @@ class ServiceNodeOptions @InternalWowApi constructor(
         access,
         logReadTimeout,
     )
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ServiceNodeOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "ServiceNodeOptions(cluster=$cluster, routing=$routing, wait=$wait, subscription=$subscription, " +
-            "appendQueue=$appendQueue, executor=$executor, stateCache=$stateCache, sharedStates=$sharedStates, " +
-            "timers=$timers, schedules=$schedules, topicRouted=$topicRouted, ledger=$ledger, snapshots=$snapshots, " +
-            "handoff=$handoff, access=$access, logReadTimeout=$logReadTimeout)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        cluster, routing, wait, subscription, appendQueue, executor, stateCache, sharedStates, timers, schedules,
-        topicRouted, ledger, snapshots, handoff, access, logReadTimeout,
-    )
 }
 
 /**
@@ -243,6 +229,7 @@ data class AdmissionPlugins(
  *   [ddl] says, through [admin], which any [ddl] but [Ddl.NONE] needs.
  */
 @WowSpi
+@Poko
 class SourceTopics @InternalWowApi constructor(
     val source: PartitionedSource,
     val prefix: String = "",
@@ -280,18 +267,6 @@ class SourceTopics @InternalWowApi constructor(
         ddl: Ddl = this.ddl,
         partitionRefreshInterval: Duration = this.partitionRefreshInterval,
     ): SourceTopics = SourceTopics(source, prefix, producer, intake, admin, ddl, partitionRefreshInterval)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SourceTopics && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "SourceTopics(" +
-        "source=$source, prefix=$prefix, producer=$producer, intake=$intake, admin=$admin, ddl=$ddl, " +
-        "partitionRefreshInterval=$partitionRefreshInterval)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(source, prefix, producer, intake, admin, ddl, partitionRefreshInterval)
 
     companion object {
         /** A SourceTopics of the given fields; parameters added later come last, with a default. */

@@ -14,20 +14,13 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
+@Poko
 class IsEmptyFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.IS_EMPTY
 
     override fun withField(field: QueryField<*>): IsEmptyFilter = IsEmptyFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IsEmptyFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "IsEmptyFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [IsEmptyFilter] of the given values. */
@@ -36,19 +29,11 @@ class IsEmptyFilter @InternalWowApi constructor(override val field: QueryField<*
     }
 }
 
+@Poko
 class IsEmptyStringFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.IS_EMPTY_STRING
 
     override fun withField(field: QueryField<*>): IsEmptyStringFilter = IsEmptyStringFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IsEmptyStringFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "IsEmptyStringFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [IsEmptyStringFilter] of the given values. */
@@ -57,19 +42,11 @@ class IsEmptyStringFilter @InternalWowApi constructor(override val field: QueryF
     }
 }
 
+@Poko
 class IsNotEmptyStringFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.IS_NOT_EMPTY_STRING
 
     override fun withField(field: QueryField<*>): IsNotEmptyStringFilter = IsNotEmptyStringFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IsNotEmptyStringFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "IsNotEmptyStringFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [IsNotEmptyStringFilter] of the given values. */
@@ -78,19 +55,11 @@ class IsNotEmptyStringFilter @InternalWowApi constructor(override val field: Que
     }
 }
 
+@Poko
 class IsNullFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.IS_NULL
 
     override fun withField(field: QueryField<*>): IsNullFilter = IsNullFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IsNullFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "IsNullFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [IsNullFilter] of the given values. */
@@ -99,19 +68,11 @@ class IsNullFilter @InternalWowApi constructor(override val field: QueryField<*>
     }
 }
 
+@Poko
 class IsNotNullFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.IS_NOT_NULL
 
     override fun withField(field: QueryField<*>): IsNotNullFilter = IsNotNullFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is IsNotNullFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "IsNotNullFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [IsNotNullFilter] of the given values. */
@@ -120,19 +81,11 @@ class IsNotNullFilter @InternalWowApi constructor(override val field: QueryField
     }
 }
 
+@Poko
 class ExistsFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.EXISTS
 
     override fun withField(field: QueryField<*>): ExistsFilter = ExistsFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ExistsFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "ExistsFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [ExistsFilter] of the given values. */
@@ -141,19 +94,11 @@ class ExistsFilter @InternalWowApi constructor(override val field: QueryField<*>
     }
 }
 
+@Poko
 class NotExistsFilter @InternalWowApi constructor(override val field: QueryField<*>) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.NOT_EXISTS
 
     override fun withField(field: QueryField<*>): NotExistsFilter = NotExistsFilter(field)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is NotExistsFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "NotExistsFilter(field=$field)"
-
-    private fun valueFields(): List<Any?> = listOf(field)
 
     companion object {
         /** A [NotExistsFilter] of the given values. */

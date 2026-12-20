@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A sorting criterion of query results: the field they are ordered by, and the direction.
@@ -26,6 +27,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * val sortByDate = Sort.of(QueryField("createdDate"), Sort.Direction.DESC)
  * ```
  */
+@Poko
 class Sort @InternalWowApi constructor(
     val field: QueryField<*>,
     val direction: Direction
@@ -66,15 +68,6 @@ class Sort @InternalWowApi constructor(
         field: QueryField<*> = this.field,
         direction: Direction = this.direction,
     ): Sort = Sort(field, direction)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Sort && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "Sort(field=$field, direction=$direction)"
-
-    private fun valueFields(): List<Any?> = listOf(field, direction)
 }
 
 /**
@@ -89,6 +82,7 @@ class Sort @InternalWowApi constructor(
  * val secondPage = Pagination.of(index = 2, size = 20) // Items 21-40
  * ```
  */
+@Poko
 class Pagination @InternalWowApi constructor(
     val index: Int = 1,
     val size: Int = 10,
@@ -128,15 +122,6 @@ class Pagination @InternalWowApi constructor(
      * @return The offset value for database queries.
      */
     fun offset(): Long = offset(index, size)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Pagination && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "Pagination(index=$index, size=$size)"
-
-    private fun valueFields(): List<Any?> = listOf(index, size)
 }
 
 /**

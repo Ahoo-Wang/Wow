@@ -51,13 +51,13 @@ class PaymentNode(vararg sources: Class<*>, topics: InMemoryTopics? = null) : Au
     val context: ConfigurableApplicationContext get() = server.context
 
     /**
-     * Over HTTP: the gateway's chargeback callback [body], as [user] (no caller when null). The callback is a mounted
+     * Over HTTP: the gateway's chargeback callback [body], as [user] with the gateway's role. The callback is a mounted
      * command, the gateway's own shape on its route, which no client of the payment's contract sends.
      */
-    fun chargeback(body: String, user: String? = null): Answer = server.http.post(
+    fun chargeback(body: String, user: String = "acme-pay"): Answer = server.http.post(
         "/eshop-payment/payment/chargeback-notified",
         body,
-        caller = user?.let { Caller.of(subject = it) },
+        caller = Caller.of(subject = user, roles = listOf(PaymentAuthorization.PAYMENT_GATEWAY)),
     )
 
     fun chargebackAs(body: String, caller: Caller): Answer = server.http.post(
@@ -99,7 +99,7 @@ class PaymentNode(vararg sources: Class<*>, topics: InMemoryTopics? = null) : Au
 /**
  * Command transformation through the running payment service (decision D182): the gateway's chargeback callback,
  * [me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified], is mounted under the payment and adapted by
- * [Chargebacks] into the payment's refund.
+ * [Chargebacks] into the command that records the dispute.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PaymentTransformationTest {
@@ -111,7 +111,7 @@ class PaymentTransformationTest {
     }
 
     @Test
-    fun `a chargeback callback should refund the payment it names, its stream naming the callback and the dispute`() {
+    fun `a chargeback callback should be recorded on the payment it names, its stream naming the callback and the dispute`() {
         payment.succeeded("order-disputed")
 
         // The gateway knows the payment by its reference only: the callback goes to the route without an id.
@@ -123,14 +123,17 @@ class PaymentTransformationTest {
         result.transformedFrom!!.command.assert().isEqualTo(CHARGEBACK)
         payment.payment("order-disputed")!!.let { state ->
             state.status.assert().isEqualTo(PaymentStatus.REFUNDED)
-            state.reason.assert().isEqualTo("Chargeback dispute-7: Not received")
+            state.reason.assert().isEqualTo("Not received")
+            state.disputeId.assert().isEqualTo("dispute-7")
         }
-        val refund = payment.streams("order-disputed").last()
-        refund.commandType.assert().isEqualTo("eshop-payment.payment.RefundPayment")
-        refund.headers.assert().containsEntry(Chargebacks.DISPUTE_ID, "dispute-7")
+        val recorded = payment.streams("order-disputed").last()
+        recorded.commandType.assert().isEqualTo("eshop-payment.payment.RecordChargeback")
+        // No refund: the bank took the money back, and the gateway saga returns none.
+        recorded.events.map { it.name }.assert().containsExactly("eshop-payment.payment.PaymentChargedBack")
+        recorded.headers.assert().containsEntry(Chargebacks.DISPUTE_ID, "dispute-7")
             .containsEntry(CommandTransformer.TRANSFORMED_FROM, CHARGEBACK)
 
-        // The same callback delivered again refunds nothing more: the refunded payment takes it as done.
+        // The same callback delivered again records nothing more.
         payment.chargeback(callback).problem.assert().isNull()
         payment.streams("order-disputed").size.assert().isEqualTo(3)
     }
@@ -145,12 +148,17 @@ class PaymentTransformationTest {
     }
 
     @Test
-    fun `a buyer should be refused chargeback callbacks and refunds`() {
+    fun `a buyer should be refused chargeback callbacks and refunds, and an employee the callback`() {
         payment.succeeded("order-buyer-guarded")
         val alice = Caller.owner("alice")
         val callback = """{"merchantReference":"order-buyer-guarded","disputeId":"dispute-10","reason":"Fraud"}"""
 
         payment.chargebackAs(callback, alice).problem!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        payment.chargebackAs(callback, Caller.of(subject = "emma")).problem!!.code.assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        val gateway = Caller.of(subject = "acme-pay", roles = listOf(PaymentAuthorization.PAYMENT_GATEWAY))
+        payment.refundAs("order-buyer-guarded", "No dispute", gateway).problem!!.code.assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         payment.refundAs("order-buyer-guarded", "Free refund", alice).problem!!.code.assert()
             .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         payment.payment("order-buyer-guarded")!!.status.assert().isEqualTo(PaymentStatus.SUCCEEDED)
@@ -177,13 +185,13 @@ class PaymentTransformationTest {
 }
 
 /**
- * The command a transformer makes is authorized again (decision D182), on a payment service whose authorizer lets only
- * the gateway refund a payment: the callback route is anyone's to call, as a webhook's is, and the refund it becomes is
- * still the gateway's alone, so a mounted command cannot widen the caller's rights.
+ * The command a transformer makes is authorized again (decision D182), on a payment service with an authorizer that lets
+ * one gateway alone record a chargeback: another gateway's callback is taken, and the command it becomes is refused, so
+ * a mounted command cannot widen the caller's rights.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PaymentTransformationAuthorizationTest {
-    private val payment = PaymentNode(RefundsOnlyFromTheGateway::class.java)
+    private val payment = PaymentNode(ChargebacksOnlyFromOneGateway::class.java)
 
     @AfterAll
     fun close() {
@@ -191,13 +199,13 @@ class PaymentTransformationAuthorizationTest {
     }
 
     @Test
-    fun `the refund a chargeback becomes should be authorized again, so only the gateway refunds through it`() {
+    fun `the command a chargeback becomes should be authorized again, so only its gateway records one`() {
         payment.succeeded("order-guarded")
         val callback = """{"merchantReference":"order-guarded","disputeId":"dispute-9","reason":"Fraud"}"""
 
         val refused = payment.chargeback(callback, "mallory").problem!!
         refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        refused.result!!.function.name.assert().isEqualTo("RefundPayment")
+        refused.result!!.function.name.assert().isEqualTo("RecordChargeback")
         refused.result!!.transformedFrom!!.command.assert().isEqualTo(PaymentTransformationTest.CHARGEBACK)
         payment.payment("order-guarded")!!.status.assert().isEqualTo(PaymentStatus.SUCCEEDED)
 
@@ -205,12 +213,12 @@ class PaymentTransformationAuthorizationTest {
         payment.payment("order-guarded")!!.status.assert().isEqualTo(PaymentStatus.REFUNDED)
     }
 
-    /** An authorizer that lets only the [GATEWAY] refund a payment. No `@Configuration`: only the test that names it. */
-    class RefundsOnlyFromTheGateway {
+    /** An authorizer that lets only the [GATEWAY] record a chargeback. No `@Configuration`: only the test that names it. */
+    class ChargebacksOnlyFromOneGateway {
         @Bean
-        fun refundsOnlyFromTheGateway(): CommandAuthorizer = CommandAuthorizer { caller, action ->
-            if (action.type.name == "eshop-payment.payment.RefundPayment" && caller.subject != GATEWAY) {
-                Authorization.Denied.of("Only the payment gateway refunds a payment.")
+        fun chargebacksOnlyFromOneGateway(): CommandAuthorizer = CommandAuthorizer { caller, action ->
+            if (action.type.name == "eshop-payment.payment.RecordChargeback" && caller.subject != GATEWAY) {
+                Authorization.Denied.of("Only this payment gateway records a chargeback.")
             } else {
                 Authorization.Allowed
             }

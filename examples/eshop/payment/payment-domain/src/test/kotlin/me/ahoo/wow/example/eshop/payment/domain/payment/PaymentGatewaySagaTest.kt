@@ -24,8 +24,12 @@ import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
 import me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.EshopPaymentContract
 import me.ahoo.wow.example.eshop.payment.api.payment.FailPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentChargedBack
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
+import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.test.DEFAULT_TENANT
@@ -113,6 +117,74 @@ class PaymentGatewaySagaTest {
             // A technical failure, not a decline: the runtime's budget retries it before it parks.
             expectRetried().assert().isInstanceOf(PaymentGatewayUnreachableException::class.java)
                 .hasMessageContaining("unreachable")
+            expectParked(attempt = HandlerRetry.DEFAULT_MAX_ATTEMPTS)
+        }
+    }
+
+    /** A gateway that records what it is asked to return. */
+    private class Refunds : PaymentGateway {
+        val made = mutableListOf<List<Any>>()
+
+        override suspend fun charge(
+            paymentId: String,
+            amount: BigDecimal,
+            description: String,
+            idempotencyKey: String,
+        ): GatewayOutcome = error("charged $paymentId")
+
+        override suspend fun refund(
+            paymentId: String,
+            transactionId: String,
+            amount: BigDecimal,
+            reason: String,
+            idempotencyKey: String,
+        ) {
+            made += listOf(paymentId, transactionId, amount, reason, idempotencyKey)
+        }
+    }
+
+    private fun ProcessorSpec.succeeded() = givenAggregate(
+        paymentModel(),
+        ORDER,
+        PaymentRequested(ORDER, BigDecimal("10.00")),
+        PaymentSucceeded("transaction-1"),
+    )
+
+    private fun ProcessorSpec.refunded(then: ProcessorExpectations.() -> Unit) {
+        succeeded()
+        whenEvent(PaymentRefunded("Cancelled."), by = RefundPayment::class, expect = then)
+    }
+
+    @Test
+    fun `a refunded payment should have its money returned through the gateway, once however often it is handled`() {
+        val gateway = Refunds()
+        sagaSpec(paymentGatewaySagaHandlers(gateway = gateway, orders = orders)) {
+            refunded {
+                expectNoCommand()
+                expectDeterministic()
+            }
+        }
+        val refund = gateway.made.distinct().single()
+        refund.dropLast(1).assert().containsExactly(ORDER, "transaction-1", BigDecimal("10.00"), "Cancelled.")
+        refund.last().toString().assert().contains("PaymentGatewaySaga.onPaymentRefunded")
+    }
+
+    @Test
+    fun `what a dispute took back should not be returned again`() {
+        val gateway = Refunds()
+        sagaSpec(paymentGatewaySagaHandlers(gateway = gateway, orders = orders)) {
+            succeeded()
+            whenEvent(PaymentChargedBack("dispute-7", "Fraud"), by = RecordChargeback::class) { expectNoCommand() }
+        }
+        gateway.made.assert().isEmpty()
+    }
+
+    @Test
+    fun `a refund the gateway does not make should be retried, then park the payment`() = sagaSpec(
+        paymentGatewaySagaHandlers(gateway = SimulatedPaymentGateway(BigDecimal("100.00")) { true }, orders = orders),
+    ) {
+        refunded {
+            expectRetried().assert().isInstanceOf(PaymentGatewayUnreachableException::class.java)
             expectParked(attempt = HandlerRetry.DEFAULT_MAX_ATTEMPTS)
         }
     }

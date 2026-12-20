@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -32,7 +31,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
@@ -56,8 +54,6 @@ import java.time.Clock
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Runs commands and waits for their chains.
@@ -147,9 +143,22 @@ class WaitCoordinator(
     /** The sends of the commands a command topic takes, within their waits' deadlines. */
     private val relayed = RelayedSends(clock, executions, registry, options.maxRegistered, observer)
 
-    /** The commands that inherit a wait instead of starting one, run in [executions]. */
+    /** The commands that inherit a wait instead of starting one, run in `executions`. */
     private val inherited =
         InheritedWaits(router, local, signals, directory, deadlines, options, clock, observer, executions)
+
+    /** Fast path for local COMMITTED-only waits and detached ACCEPTED executions. */
+    private val committedFastPath = CommittedWaitFastPath(
+        registry,
+        router,
+        options,
+        clock,
+        observer,
+        deadlines,
+        executions,
+        origin,
+        ::executeHere,
+    )
 
     /**
      * The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not; of the
@@ -189,7 +198,7 @@ class WaitCoordinator(
         if (relay == null) {
             val checked = checkPlan(command)
             if (checked is WaitChain && checked.isCommittedOnly) {
-                return@withContext runCommittedOnly(model, command, function, checked)
+                return@withContext committedFastPath.runCommittedOnly(model, command, function, checked)
             }
             var last: CommandResult? = null
             runChecked(model, command, function, null, null, checked) { last = it }
@@ -302,7 +311,7 @@ class WaitCoordinator(
     ) {
         val checked = checkPlan(command)
         if (isDirectCommitted(relay, streamed, checked)) {
-            results(runCommittedOnly(checkNotNull(model), command, function, checked as WaitChain))
+            results(committedFastPath.runCommittedOnly(checkNotNull(model), command, function, checked as WaitChain))
             return
         }
         runChecked(model, command, function, relay, streamed, checked, results)
@@ -411,26 +420,9 @@ class WaitCoordinator(
      * reached ([timedOut]). Whether or not the wait had ended, its [deadline passes][Waiting.deadlinePassed].
      */
     private fun expireAt(deadline: Long, waiting: Waiting): Future<*> =
-        deadlines.schedule((deadline - clock.millis()).coerceAtLeast(0)) { waiting.expire(clock.millis(), ::timedOut) }
-
-    /**
-     * The message of a wait that timed out at [hop]: the command's outcome is known once it reached COMMITTED, however
-     * the wait learned it (its own settlement, or a signal of the node that ran it); before, it is not.
-     */
-    private fun timedOut(hop: Hop): String = if (hop.stage >= Stage.COMMITTED) {
-        "The wait timed out after reaching $hop."
-    } else {
-        "The wait timed out at $hop, before the command's outcome was known."
-    }
-
-    /**
-     * Whether [settlement] is a command withdrawn because its wait's deadline passed before it ran
-     * or before it was forwarded: FAILED with [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing
-     * committed.
-     */
-    private fun withdrawn(settlement: Settlement): Boolean =
-        settlement.committed.status == CommandResult.Status.FAILED &&
-            settlement.committed.error?.code == ResultCodes.WAIT_TIMEOUT
+        deadlines.schedule((deadline - clock.millis()).coerceAtLeast(0)) {
+            waiting.expire(clock.millis(), ::waitTimedOutMessage)
+        }
 
     /**
      * Accepts [command], whose wait plan has only an ACCEPTED hop ([isAcceptedOnly], a chain that is always valid),
@@ -449,34 +441,12 @@ class WaitCoordinator(
         val topic = topicRouter?.takeIf { it.routes(command.ref.type) }
         if (topic == null) {
             // In the admission's trace, which the detached execution continues.
-            scope.launch(currentCoroutineContext().traceContext) { runDetached(model, command) }
+            scope.launch(currentCoroutineContext().traceContext) { committedFastPath.runDetached(model, command) }
             return reachedResult(command, function, hop, clock.millis())
         }
         val deadline = clock.millis() + minOf(command.wait.timeout, options.maxTimeout).inWholeMilliseconds
         return relayed.sendThrough(topic.relayOf(model), command, function, null, deadline)
             ?: reachedResult(command, function, hop, clock.millis())
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Nobody waits for a detached command: whatever fails is logged.
-    private suspend fun runDetached(model: AggregateModel<*>, command: Command<*>) {
-        try {
-            val settlement = router.route(model, command, null) { executeHere(model, command, null) }
-            val committed = settlement.committed
-            when (committed.status) {
-                CommandResult.Status.SUCCEEDED -> Unit
-                // A business rejection is an outcome, not an incident.
-                CommandResult.Status.REJECTED ->
-                    logger.debug { "Detached command ${command.id} on ${command.ref} was rejected: ${committed.error}" }
-
-                else -> logger.info {
-                    "Detached command ${command.id} on ${command.ref} ended ${committed.status}: ${committed.error}"
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Detached command ${command.id} on ${command.ref} failed." }
-        }
     }
 
     /** As [settled], for an event stream: an execution that throws ends it ([StreamedWait]), a fatal one fails it. */
@@ -503,10 +473,10 @@ class WaitCoordinator(
 
     /** Hands [settlement] to [waiting]: the hops reached at once, then its commit; the deadline's end if withdrawn. */
     private fun settled(settlement: Settlement, waiting: Waiting) {
-        if (withdrawn(settlement)) {
+        if (isWithdrawn(settlement)) {
             // Withdrawn because the deadline passed: the wait ends as the deadline ends it,
             // whichever of the lane's timer and the deadline thread fired first.
-            waiting.expire(clock.millis(), ::timedOut)
+            waiting.expire(clock.millis(), ::waitTimedOutMessage)
             return
         }
         // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
@@ -561,7 +531,7 @@ class WaitCoordinator(
     ): Settlement {
         val settlement = try {
             if (wait.deadline <= clock.millis()) {
-                notStarted(model, command)
+                committedFastPath.notStarted(model, command)
             } else {
                 router.route(model, command, wait) { executeHere(model, command, wait) }
             }
@@ -581,27 +551,6 @@ class WaitCoordinator(
             }
         }
         return settlement
-    }
-
-    /**
-     * The settlement of [command], whose wait's deadline passed before its execution was handed off: FAILED with
-     * [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed, as that of a command withdrawn from its lane's queue.
-     */
-    private fun notStarted(model: AggregateModel<*>, command: Command<*>): Settlement {
-        logger.debug {
-            "Command ${command.id} on ${command.ref} was not started: its wait ended before its execution was " +
-                "handed off. It is withdrawn."
-        }
-        observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_TIMEOUT))
-        val function = commandFunction(model, command)
-        val hop = Hop.committed(command.ref.type.context)
-        return Settlement(
-            reachedResult(command, function, hop, clock.millis()).failed(
-                ResultCodes.WAIT_TIMEOUT,
-                "The wait timed out before command ${command.id} on ${command.ref} started; it was withdrawn, not " +
-                    "executed.",
-            ),
-        )
     }
 
     /**
@@ -626,193 +575,11 @@ class WaitCoordinator(
     /** Signals [result] to the node that waits on [wait], best effort ([InheritedWaits.signal]). */
     suspend fun signal(wait: WaitContext, result: CommandResult) = inherited.signal(wait, result)
 
-    /**
-     * Fast path for a local non-streamed wait whose only hop is COMMITTED: no subscription ever signals it, so it
-     * reserves a slot in [registry] without a map entry, channel, [Grace], UUID generation, or `select {}` block,
-     * while preserving exact [WaitOptions.maxRegistered], deadline, withdrawal, detached-execution, and observation
-     * semantics.
-     */
-    private suspend fun runCommittedOnly(
-        model: AggregateModel<*>,
-        command: Command<*>,
-        function: FunctionInfo,
-        chain: WaitChain,
-    ): CommandResult {
-        val context = command.ref.type.context
-        if (!registry.tryReserve(options.maxRegistered)) {
-            observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.BUSY))
-            return reachedResult(command, function, Hop.accepted(context), clock.millis()).failed(
-                ResultCodes.BUSY,
-                "The node holds the ${options.maxRegistered} waits it allows at once; the command was not run. " +
-                    "Retry it later.",
-            )
-        }
-        val settlement = try {
-            val timeout = minOf(command.wait.timeout, options.maxTimeout)
-            val deadline = clock.millis() + timeout.inWholeMilliseconds
-            val wait = WaitContext(COMMITTED_WAIT_ID, origin, chain.hops, deadline)
-            settleCommittedOnly(model, command, wait, deadline)
-        } finally {
-            registry.releaseReservation()
-        }
-        if (settlement == null || withdrawn(settlement)) {
-            val hop = Hop.accepted(context)
-            observer.observed(ObservedEvent.WaitTimedOut(command.ref.type, hop.stage))
-            return reachedResult(command, function, hop, clock.millis()).failed(ResultCodes.WAIT_TIMEOUT, timedOut(hop))
-        }
-        return settlement.committed
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Whatever the execution throws is the waiter's, or logged once it has gone.
-    private suspend fun settleCommittedOnly(
-        model: AggregateModel<*>,
-        command: Command<*>,
-        wait: WaitContext,
-        deadline: Long,
-    ): Settlement? {
-        val state = CommittedState()
-        val expiry = deadlines.schedule((deadline - clock.millis()).coerceAtLeast(0)) {
-            state.complete(COMMITTED_TIMED_OUT)
-        }
-        try {
-            val job = executions.launch(currentCoroutineContext().traceContext) {
-                val settlement = try {
-                    if (wait.deadline <= clock.millis()) {
-                        notStarted(model, command)
-                    } else {
-                        router.route(model, command, wait) { executeHere(model, command, wait) }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    if (!state.complete(CommittedFailure(failure))) {
-                        logLateCommittedFailure(command, failure)
-                    }
-                    return@launch
-                } catch (failure: Throwable) {
-                    if (!state.complete(CommittedFailure(failure))) {
-                        throw failure
-                    }
-                    return@launch
-                }
-                if (!state.complete(settlement)) {
-                    logLateCommittedSettlement(command, settlement)
-                }
-            }
-            job.invokeOnCompletion { cause ->
-                if (cause != null) {
-                    state.complete(CommittedFailure(cause))
-                }
-            }
-            return suspendCancellableCoroutine { cont ->
-                state.await(cont) { late -> handleLateCommitted(command, late) }
-            }
-        } finally {
-            expiry.cancel(false)
-        }
-    }
-
-    internal fun handleLateCommitted(command: Command<*>, late: Any) {
-        when (late) {
-            is Settlement -> logLateCommittedSettlement(command, late)
-            is CommittedFailure -> when (val cause = late.cause) {
-                is CancellationException -> Unit
-                is Exception -> logLateCommittedFailure(command, cause)
-                else -> throw cause
-            }
-        }
-    }
-
-    private fun logLateCommittedFailure(command: Command<*>, failure: Exception) {
-        logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after its waiter had gone." }
-    }
-
-    private fun logLateCommittedSettlement(command: Command<*>, settlement: Settlement) {
-        val committed = settlement.committed
-        logger.info {
-            "Command ${command.id} on ${command.ref} settled ${committed.status} after its waiter had gone: " +
-                (committed.error?.toString() ?: "version ${committed.version}")
-        }
-    }
-
-    internal class CommittedFailure(val cause: Throwable)
-
-    /**
-     * Single-use rendezvous between a `COMMITTED`-only execution, its deadline timer, and its waiting continuation.
-     * Guarded by its own uncontended monitor so cancellation, completion, and timeout transitions are atomic.
-     */
-    internal class CommittedState {
-        private var cont: CancellableContinuation<Settlement?>? = null
-        private var result: Any? = null
-        private var closed = false
-
-        fun await(cont: CancellableContinuation<Settlement?>, onLate: (Any) -> Unit) {
-            val immediate = synchronized(this) {
-                if (!cont.isActive) {
-                    closed = true
-                    return@synchronized result.also { result = null }
-                }
-                val existing = result
-                if (existing != null) {
-                    closed = true
-                    result = null
-                    return@synchronized existing
-                }
-                this.cont = cont
-                null
-            }
-            if (immediate == null) {
-                cont.invokeOnCancellation {
-                    synchronized(this) {
-                        if (this.cont === cont) {
-                            this.cont = null
-                            closed = true
-                        }
-                    }
-                }
-                return
-            }
-            if (!cont.isActive) {
-                onLate(immediate)
-                return
-            }
-            resume(cont, immediate)
-        }
-
-        fun complete(outcome: Any): Boolean {
-            val waiter = synchronized(this) {
-                if (closed || result != null) return false
-                val waiting = cont
-                if (waiting == null) {
-                    result = outcome
-                    return true
-                }
-                cont = null
-                closed = true
-                waiting
-            }
-            if (!waiter.isActive) {
-                return false
-            }
-            resume(waiter, outcome)
-            return outcome === COMMITTED_TIMED_OUT ||
-                outcome is CommittedFailure && outcome.cause is CancellationException ||
-                !waiter.isCancelled
-        }
-
-        private fun resume(cont: CancellableContinuation<Settlement?>, outcome: Any) {
-            when (outcome) {
-                COMMITTED_TIMED_OUT -> cont.resume(null)
-                is CommittedFailure -> cont.resumeWithException(outcome.cause)
-                is Settlement -> cont.resume(outcome)
-            }
-        }
-    }
+    internal fun handleLateCommitted(command: Command<*>, late: Any) =
+        committedFastPath.handleLateCommitted(command, late)
 
     private companion object {
         val logger = KotlinLogging.logger {}
-        const val COMMITTED_WAIT_ID = "committed"
-        val COMMITTED_TIMED_OUT = Any()
     }
 }
 

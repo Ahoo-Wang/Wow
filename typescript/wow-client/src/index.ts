@@ -25,9 +25,11 @@ export {
   type CommandClientOptions,
   type CommandOptions,
   type CommandRequest,
+  type CommandRequestPreview,
   type CreateCommandOptions,
   type LifecycleCommand,
   LifecycleCommands,
+  previewCommandRequest,
   type TransferOwner,
   type TransferSpace,
 } from './commands.js';

@@ -95,10 +95,10 @@ export function drillConditions(
 
 /**
  * Why a group of this result, which can be named, cannot be followed to the
- * records behind it (D38): its counting unit is an element of an element,
- * and a condition over root documents reaches one level of an array only.
+ * records behind it: its counting unit is an element of an element, and a
+ * condition over root documents reaches one level of an array only.
  */
-type DrillGap = 'nested-elements';
+export type DrillGap = 'nested-elements';
 
 export function drillGap(
   config: Pick<AnalysisViewConfig, 'elements'>,
@@ -250,6 +250,7 @@ export function drillGroups(
  * spans time: without a date dimension the two are two groups, not a
  * stretch, and a menu over them would ask a question nobody pressed.
  */
+/** Resolves the time span covered by a drilled analysis bucket. */
 export function drillSpan(
   config: AnalysisViewConfig,
   fields: readonly FieldDefinition[],
@@ -481,6 +482,7 @@ export function focusOn(
   };
 }
 
+/** Splits an analysis query by `field` for breakdown exploration. */
 export function splitBy(
   config: AnalysisViewConfig,
   conditions: readonly FilterNode[],
@@ -659,6 +661,7 @@ function matchTargetField(
   return byName ? { field: byName, by: 'name' } : null;
 }
 
+/** Builds a default analysis group specification for `field`. */
 export function groupFor(
   field: FieldDefinition,
   offered: {

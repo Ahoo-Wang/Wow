@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { aaSpread, peakRatio } from './bench.mjs';
+import { operationsOver } from './bench-common.mjs';
 import { ratioVerdict } from './bench-curves.mjs';
 
 // The figures the documentation quotes (docs-performance.mjs), read from the reports' own data so that no figure
@@ -729,16 +730,18 @@ export function windowVerdicts(path) {
 }
 
 /**
- * The store's counters per command of a run's measured window, from its result.json (`resources.stores.<store>.delta`
- * over `results.ok`): PostgreSQL's commits (`xact_commit`) and WAL bytes (`wal_bytes`), MongoDB's committed
+ * The store's counters per command of a run, from its result.json (`resources.stores.<store>.delta` over the commands
+ * answered in the seconds it was read over, operationsOver): PostgreSQL's commits (`xact_commit`) and WAL bytes (`wal_bytes`), MongoDB's committed
  * transactions (`transactions_committed`; MongoDB counts no journal bytes).
  */
 export function storeCountersPerCommand(result, store) {
   const ok = result?.results?.ok;
-  const delta = result?.resources?.stores?.[store]?.delta;
+  const read = result?.resources?.stores?.[store];
+  const delta = read?.delta;
   if (!(ok > 0) || !delta) return {};
+  const commands = operationsOver(result, read, ok);
   const per = key =>
-    Number.isFinite(delta[key]) ? round(delta[key] / ok, 2) : null;
+    Number.isFinite(delta[key]) ? round(delta[key] / commands, 2) : null;
   return store === 'postgres'
     ? { commits: per('xact_commit'), walBytes: per('wal_bytes') }
     : { commits: per('transactions_committed'), walBytes: null };

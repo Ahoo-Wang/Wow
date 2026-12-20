@@ -19,6 +19,7 @@ import me.ahoo.cosec.webflux.ServerWebExchanges.securityContextOrNull
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallerResolver
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -42,6 +43,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * to Wow.
  */
 @ExperimentalWowApi
+@Poko
 class CoSecCallerOptions @InternalWowApi constructor(
     val defaultTenant: String = Caller.DEFAULT_TENANT,
     val crossScopeRoles: Set<String> = emptySet(),
@@ -50,16 +52,6 @@ class CoSecCallerOptions @InternalWowApi constructor(
     init {
         require(defaultTenant.isNotBlank()) { "The default tenant is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CoSecCallerOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "CoSecCallerOptions(defaultTenant=$defaultTenant, crossScopeRoles=$crossScopeRoles, tenantRoles=$tenantRoles)"
-
-    private fun valueFields(): List<Any?> = listOf(defaultTenant, crossScopeRoles, tenantRoles)
 }
 
 /**

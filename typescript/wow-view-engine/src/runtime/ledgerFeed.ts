@@ -179,8 +179,12 @@ export const callerChanged = (): ViewCommandError =>
 
 /** Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). */
 export function callerStays(
-  engine: Parameters<typeof ledgerOf>[0],
+  engine: Parameters<typeof ledgerOf>[0] & { readonly callerEpoch?: number },
 ): () => boolean {
+  if (typeof engine.callerEpoch === 'number') {
+    const epoch = engine.callerEpoch;
+    return () => engine.callerEpoch === epoch;
+  }
   const ledger = ledgerOf(engine);
   const caller = ledger?.caller();
   return () => ledger?.caller() === caller;
@@ -191,7 +195,9 @@ export function callerStays(
  * behind another, or one that opens a view first: the check it makes just
  * before, refused once another is asking.
  */
-export function sameCaller(engine: Parameters<typeof ledgerOf>[0]): () => void {
+export function sameCaller(
+  engine: Parameters<typeof callerStays>[0],
+): () => void {
   const stays = callerStays(engine);
   return () => {
     if (!stays()) throw callerChanged();

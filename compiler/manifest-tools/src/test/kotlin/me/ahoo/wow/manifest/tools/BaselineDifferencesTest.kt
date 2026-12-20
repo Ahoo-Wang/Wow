@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CONTEXT
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.TRANSFER_SPACE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.compat.BaselineDifferences
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

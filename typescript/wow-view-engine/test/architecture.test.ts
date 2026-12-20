@@ -46,8 +46,6 @@ const LAYERS = [
   'capabilities',
   'runtime',
   'store',
-  'tools',
-  'tool-registry',
   'react',
   'ui',
   'testing',
@@ -73,22 +71,6 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'store',
   ],
   store: ['model'],
-  tools: [
-    'model',
-    'filter',
-    'record',
-    'analysis',
-    'dashboard',
-    'capabilities',
-    'runtime',
-    'store',
-    'tool-registry',
-  ],
-  // Lightweight entry for root-shell registry wiring, form/detail bridge hooks,
-  // and pure security/fingerprint primitives (#9655): only type-imports from
-  // `model/index` and `tools/types`, never runtime code from `ViewEngine`, UI,
-  // `/react`, or tool builders.
-  'tool-registry': ['model', 'tools'],
   react: [
     'model',
     'filter',
@@ -97,8 +79,6 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'dashboard',
     'runtime',
     'store',
-    'tools',
-    'tool-registry',
   ],
   // Everything but the router adapter, whose peer `/ui` must never load.
   ui: LAYERS.filter(layer => layer !== 'react-router'),
@@ -125,9 +105,6 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
  */
 const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
   runtime: { store: 'store/ViewStore' },
-  tools: { 'tool-registry': 'tool-registry/security' },
-  'tool-registry': { model: 'model/index', tools: 'tools/types' },
-  react: { tools: 'tools/types' },
   testing: { runtime: 'runtime/source' },
   'react-router': { runtime: 'runtime/routes' },
 };
@@ -138,16 +115,11 @@ const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
  * (host-integration.md 6), `resolveNavigation` the engine's own
  * routing of a way off (host-integration.md 4), and `actionHarness` the
  * engine's own reading of declared actions (host-integration.md 5, 6), so a
- * host's tests run the runtime's own and never a copy of it. Headless
- * `tools` may import only the pure zero-React `tool-registry/registry` and
- * `tool-registry/security` modules from `tool-registry`.
+ * host's tests run the runtime's own and never a copy of it.
  */
 const VALUE_PORTS: Partial<
   Record<Location, Partial<Record<Layer, readonly string[]>>>
 > = {
-  tools: {
-    'tool-registry': ['tool-registry/registry', 'tool-registry/security'],
-  },
   testing: {
     runtime: ['runtime/admission', 'runtime/routes', 'runtime/actions'],
   },
@@ -164,7 +136,6 @@ const HEADLESS: readonly Location[] = [
   'capabilities',
   'runtime',
   'store',
-  'tools',
 ];
 
 /**
@@ -307,8 +278,6 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
     'analysis',
     'capabilities',
     'runtime',
-    'tools',
-    'tool-registry',
     'react',
     'ui',
     'testing',
@@ -316,13 +285,10 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
   culori: ['analysis', 'ui'],
   dayjs: ['filter', 'record', 'analysis', 'runtime', 'ui', 'testing'],
   dequal: ['runtime'],
-  // The panel renderer's own CommonMark parser, so a tool checks the links
-  // a markdown panel draws.
-  'mdast-util-from-markdown': ['tools'],
   // MongoDB's query semantics, which the in-memory source answers with.
   mingo: ['testing'],
   // The adapter is a hook: React, and the router it adapts, there alone.
-  react: ['react', 'ui', 'react-router', 'tool-registry'],
+  react: ['react', 'ui', 'react-router'],
   'react-dom': ['react', 'ui'],
   'react-router': ['react-router'],
 };
@@ -514,8 +480,7 @@ function importsOf(file: ts.SourceFile): Import[] {
 const SELF_ENTRIES: Record<string, string> = {
   '.': 'index.ts',
   './react': 'react',
-  './tools': 'tools',
-  './tool-registry': 'tool-registry',
+  './spi': 'spi.ts',
   './ui': 'ui',
   './ui/embed': 'ui',
   './ui/workbench': 'ui',
@@ -670,13 +635,12 @@ describe('architecture', () => {
   it('names every export of an entry, with no export *', () => {
     const entries = [
       'index.ts',
+      'spi.ts',
       join('ui', 'index.ts'),
       join('ui', 'embed.ts'),
       join('ui', 'workbench.ts'),
       join('ui', 'dashboard.ts'),
       join('react', 'index.ts'),
-      join('tools', 'index.ts'),
-      join('tool-registry', 'index.ts'),
       join('testing', 'index.ts'),
       join('react-router', 'index.ts'),
     ];
@@ -1068,8 +1032,6 @@ describe('architecture', () => {
       //   capabilities probe, auto-state detail, `createWowViewApp`, and
       //   `QuickAnalysis` / `useQuickDataset`: use the L0 `DatasetClient` /
       //   `DatasetActionsClient` contracts from `@ahoo-wang/wow-client`.
-      // - `tools/compose.ts`: composes view-engine tools with
-      //   `@ahoo-wang/wow-client/tools` (`#9718`).
       const allowedRootFiles = new Set([
         join('runtime', 'datasetActions.ts'),
         join('runtime', 'datasetCatalogCache.ts'),
@@ -1089,10 +1051,6 @@ describe('architecture', () => {
         allowedRootFiles.has(relative(src, file.path)) &&
         entry.specifier === WOW &&
         !entry.namespace;
-      const toolsComposition = (file: SourceFile, entry: Import) =>
-        relative(src, file.path) === join('tools', 'compose.ts') &&
-        entry.specifier === `${WOW}/tools` &&
-        !entry.namespace;
       const violations = files.flatMap(file =>
         file.imports
           .filter(
@@ -1100,8 +1058,7 @@ describe('architecture', () => {
               entry.specifier.startsWith(WOW) &&
               entry.specifier !== `${WOW}/dsl` &&
               !requestIds(file, entry) &&
-              !datasetIntegration(file, entry) &&
-              !toolsComposition(file, entry),
+              !datasetIntegration(file, entry),
           )
           .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
       );
@@ -1172,17 +1129,6 @@ describe('architecture', () => {
           ),
         )
         .map(describePath);
-      expect(violations).toEqual([]);
-    });
-
-    it('keeps tool-registry free of runtime Wow imports (type-only DSL imports only)', () => {
-      const violations = at('tool-registry').flatMap(file =>
-        file.imports
-          .filter(
-            ({ specifier, typeOnly }) => specifier.startsWith(WOW) && !typeOnly,
-          )
-          .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
-      );
       expect(violations).toEqual([]);
     });
   });

@@ -92,7 +92,7 @@ internal object ValueSemantics {
     private val unsafe: Any = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe")
         .apply { isAccessible = true }.get(null)
     private val allocate = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
-    private const val MAX_DEPTH = 6
+    private const val MAX_DEPTH = 16
 
     /** Whether the exclusion [key] names [field] (`binary.Class#field`): exactly, or by `package.*#field`. */
     fun matches(key: String, field: String): Boolean {
@@ -291,15 +291,27 @@ internal object ValueSemantics {
         collection(type, generic, seed, depth, building)?.let { return it }
         boxed(type, seed)?.let { return it }
         if (type.isSealed) {
-            val permitted = type.permittedSubclasses
-            val chosen = permitted[(seed - 1) % permitted.size]
-            return valueOf(chosen, chosen, seed, depth + 1, building)
+            return sealedValue(type, seed, depth, building)
         }
         if (type.isInterface) {
             return proxyOf(type, seed)
         }
         runCatching { type.getDeclaredField("INSTANCE").get(null) }.getOrNull()?.let { return it }
         return filled(type, seed, depth, building)
+    }
+
+    /** A value of sealed [type], preferring non-recursive permitted subclasses so non-null fields stay populated. */
+    private fun sealedValue(type: Class<*>, seed: Int, depth: Int, building: Set<Class<*>>): Any? {
+        val nonCyclic = type.permittedSubclasses.filterNot { it in building }
+        val candidates = nonCyclic
+            .filterNot { cls -> fieldsOf(cls).any { it.type == type } }
+            .ifEmpty { nonCyclic }
+        if (candidates.isEmpty()) return Unbuildable
+        val start = (seed - 1) % candidates.size
+        return candidates.indices.firstNotNullOfOrNull { offset ->
+            val chosen = candidates[(start + offset) % candidates.size]
+            valueOf(chosen, chosen, seed, depth + 1, building).takeUnless { it === Unbuildable }
+        } ?: Unbuildable
     }
 
     /** The JDK's, Kotlin's and Jackson's types a field may hold, built directly. */

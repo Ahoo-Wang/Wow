@@ -59,7 +59,9 @@ enum class ColumnAction(val severity: Int) {
  *   (tighten-only, never loosening source restrictions).
  * - [columnActions]: dynamic per-column actions (`ALLOW`/`MASK`/`REDACT`/`DENY`); never weakens static
  *   [SensitivityLevel.CONFIDENTIAL] lineage to plaintext.
- * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`) for `AGGREGATION` and `COUNT`.
+ * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`) for `AGGREGATION` and `COUNT`. Above
+ *   1 it also refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), which are computed from every group,
+ *   the hidden ones among them.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */

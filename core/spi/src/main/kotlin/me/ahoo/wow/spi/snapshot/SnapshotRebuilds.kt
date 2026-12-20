@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.snapshot
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The system command `wow.snapshot.RebuildSnapshot`: rebuilds from the log the snapshots of the aggregates
@@ -27,21 +28,13 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class RebuildSnapshot @InternalWowApi constructor(val ids: List<String>) {
     init {
         require(ids.isNotEmpty()) { "A rebuild names the aggregates whose snapshots it rebuilds." }
         require(ids.size <= SnapshotRebuilds.MAX_IDS) { "A rebuild names at most ${SnapshotRebuilds.MAX_IDS} ids." }
         require(ids.none { it.isBlank() }) { "An aggregate id is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RebuildSnapshot && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "RebuildSnapshot(ids=$ids)"
-
-    private fun valueFields(): List<Any?> = listOf(ids)
 
     companion object {
         /** A RebuildSnapshot of the given fields; parameters added later come last, with a default. */
@@ -56,16 +49,8 @@ class RebuildSnapshot @InternalWowApi constructor(val ids: List<String>) {
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @InternalWowApi
+@Poko
 class SnapshotRebuildRequested @InternalWowApi constructor(val ids: List<String>) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotRebuildRequested && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "SnapshotRebuildRequested(ids=$ids)"
-
-    private fun valueFields(): List<Any?> = listOf(ids)
-
     @InternalWowApi
     companion object {
         /** A SnapshotRebuildRequested of the given fields; parameters added later come last, with a default. */

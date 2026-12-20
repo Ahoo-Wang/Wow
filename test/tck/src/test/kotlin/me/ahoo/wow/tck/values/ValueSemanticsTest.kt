@@ -27,6 +27,29 @@ class ValueSemanticsTest {
         object Dot : Shape
     }
 
+    sealed interface Expr {
+        class Binary(val left: Expr, val right: Expr) : Expr {
+            override fun equals(other: Any?): Boolean =
+                this === other || other is Binary && left == other.left && right == other.right
+
+            override fun hashCode(): Int = 31 * left.hashCode() + right.hashCode()
+        }
+
+        class Leaf(val name: String) : Expr {
+            override fun equals(other: Any?): Boolean = this === other || other is Leaf && name == other.name
+
+            override fun hashCode(): Int = name.hashCode()
+        }
+    }
+
+    sealed interface OnlyLoop {
+        class Loop(val next: OnlyLoop?) : OnlyLoop {
+            override fun equals(other: Any?): Boolean = this === other || other is Loop && next == other.next
+
+            override fun hashCode(): Int = next.hashCode()
+        }
+    }
+
     class Complete(
         val name: String,
         val count: Int,
@@ -136,6 +159,12 @@ class ValueSemanticsTest {
         val failure = runCatching { ValueSemantics.check(Forgetful::class.java, emptyMap()) }.exceptionOrNull()
         failure!!.message.assert().contains("equals does not compare tags")
         ValueSemantics.check(Forgetful::class.java, mapOf("${Forgetful::class.java.name}#tags" to "a test"))
+    }
+
+    @Test
+    fun `a recursive sealed hierarchy chooses non-recursive leaves so non-null fields stay populated`() {
+        ValueSemantics.check(Expr.Binary::class.java, emptyMap())
+        ValueSemantics.check(OnlyLoop.Loop::class.java, emptyMap())
     }
 
     @Test

@@ -20,7 +20,7 @@ import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Origin
 
 /** Kotlin 2.4 compiles a no-target annotation on a `val`/`var` primary constructor parameter onto the field too. */
-internal val KOTLIN_2_4 = KotlinVersion(2, 4)
+private val KOTLIN_2_4 = KotlinVersion(2, 4)
 
 /**
  * The backing-field annotation site of this property: itself, or [FieldMarks] when [parameter] is its primary

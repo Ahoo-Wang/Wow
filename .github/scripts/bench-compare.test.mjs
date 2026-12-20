@@ -61,6 +61,18 @@ test('a run gives its costs and its store counters per operation', () => {
   assert.equal(metrics['postgres xact_commit'], 1);
 });
 
+test("a clean run's costs are per operation of the seconds each was read over (#9871)", () => {
+  // Read from 6 s before the 60 s phase: each delta holds 1,100 operations' work.
+  const clean = result({ cpuSeconds: 0.55, fetched: 3300 });
+  clean.load = { measureSeconds: 60 };
+  const span = { fromSecond: -6, toSecond: 60.5 };
+  Object.assign(clean.resources.processes['node-1'], span);
+  Object.assign(clean.resources.stores.postgres, span);
+  const metrics = runMetrics(clean);
+  assert.equal(metrics['node-1 CPU ms'], 0.5);
+  assert.equal(metrics['postgres tup_fetched'], 3);
+});
+
 test('a sweep whose peak is its top step is a lower bound', () => {
   const steps = [
     { concurrency: 1, throughput: 100 },

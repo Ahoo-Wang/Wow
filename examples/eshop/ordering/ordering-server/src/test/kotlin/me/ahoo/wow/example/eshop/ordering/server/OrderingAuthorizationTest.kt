@@ -29,6 +29,7 @@ import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation
 import me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock
+import me.ahoo.wow.example.eshop.ordering.api.order.PayOrder
 import me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder
 import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
 import me.ahoo.wow.kernel.CommandType
@@ -37,13 +38,14 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
+import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.junit.jupiter.api.Test
 
 /** The ordering's authorizer: who ships an order, and who sends Wow's operational commands. */
 class OrderingAuthorizationTest {
     /** The service's authorizers as its node asks them: the operational one, then the domain one. */
-    private val authorizer: CommandAuthorizer = OrderingAuthorization().run {
-        CommandAuthorizer.allOf(listOf(orderingOperators(), orderingAuthorizer()))
+    private fun authorizer(development: DevelopmentMode): CommandAuthorizer = OrderingAuthorization().run {
+        CommandAuthorizer.allOf(listOf(orderingOperators(), orderingAuthorizer(development)))
     }
     private val type = AggregateType("eshop-ordering", "order")
 
@@ -62,6 +64,7 @@ class OrderingAuthorizationTest {
             CommandType.of("eshop-ordering.order.AwaitStockValidation", AwaitStockValidation::class.java),
         "confirm-order-stock" to
             CommandType.of("eshop-ordering.order.ConfirmOrderStock", ConfirmOrderStock::class.java),
+        "pay" to CommandType.of("eshop-ordering.order.PayOrder", PayOrder::class.java),
         "ship" to CommandType.of("eshop-ordering.order.ShipOrder", ShipOrder::class.java),
         "delete" to CommandType.of(Lifecycle.DELETE_AGGREGATE, DeleteAggregate::class.java),
         "set-schedule" to CommandType.of(Schedules.SET_SCHEDULE, SetSchedule::class.java),
@@ -73,11 +76,14 @@ class OrderingAuthorizationTest {
     )
 
     /** Who is allowed each command: every caller acting in its own scope, on an aggregate of its tenant. */
-    private fun allowed(): Map<String, Set<String>> = commands.mapValues { (_, command) ->
-        callers.filter { (_, caller) ->
-            val action = CommandAction.of(command, type.ref("acme", "a-1"), caller.scope, Creation.NONE)
-            runBlocking { authorizer.authorize(caller, action) } is Authorization.Allowed
-        }.keys
+    private fun allowed(development: DevelopmentMode = DEVELOPMENT): Map<String, Set<String>> {
+        val authorizer = authorizer(development)
+        return commands.mapValues { (_, command) ->
+            callers.filter { (_, caller) ->
+                val action = CommandAction.of(command, type.ref("acme", "a-1"), caller.scope, Creation.NONE)
+                runBlocking { authorizer.authorize(caller, action) } is Authorization.Allowed
+            }.keys
+        }
     }
 
     @Test
@@ -87,6 +93,7 @@ class OrderingAuthorizationTest {
                 "submit" to setOf("buyer", "employee", "service", "anonymous"),
                 "await-stock-validation" to setOf("employee", "service", "anonymous"),
                 "confirm-order-stock" to setOf("employee", "service", "anonymous"),
+                "pay" to setOf("employee", "service", "anonymous"),
                 "ship" to setOf("employee", "service", "anonymous"),
                 "delete" to setOf("buyer", "employee", "service", "anonymous"),
                 "set-schedule" to setOf("buyer", "employee", "service", "anonymous"),
@@ -97,5 +104,15 @@ class OrderingAuthorizationTest {
                 "ledger-read" to setOf("employee", "service"),
             ),
         )
+    }
+
+    /** Behind CoSec, say: a request no credential proved is no caller, and one that reaches the service changes nothing. */
+    @Test
+    fun `outside development an anonymous caller is refused every command, and everyone else as in development`() {
+        allowed(DevelopmentMode(reason = null)).assert().isEqualTo(allowed().mapValues { it.value - "anonymous" })
+    }
+
+    private companion object {
+        val DEVELOPMENT = DevelopmentMode("the profile dev", listOf("dev"))
     }
 }

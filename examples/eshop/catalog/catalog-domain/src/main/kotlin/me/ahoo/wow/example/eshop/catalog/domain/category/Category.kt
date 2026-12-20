@@ -17,12 +17,18 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.ErrorCode
+import me.ahoo.wow.api.annotation.OnCommand
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.reject
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
+import me.ahoo.wow.api.lifecycle.AggregateRestored
+import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated
 import me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed
 import me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory
+import me.ahoo.wow.example.eshop.catalog.api.category.RemoveCategory
 import me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory
+import me.ahoo.wow.example.eshop.catalog.api.category.RestoreCategory
 import me.ahoo.wow.example.eshop.catalog.domain.CatalogNames
 
 /** The state of a [Category]. */
@@ -44,9 +50,12 @@ class CategoryState {
  * ignoring case and surrounding blanks: the category reserves it (`DecideScope.reserve`) as it takes it. A rename releases the old name (`DecideScope.release`)
  * once it commits, so another category may take it then.
  *
+ * Its own delete and restore are its only ones: a built-in `DeleteAggregate` would keep the name reserved for good, and
+ * a built-in `RestoreAggregate` would bring the category back without its name.
+ *
  * Like a product, a category belongs to its tenant (`Ownership.TENANT`): every shopper reads it.
  */
-@AggregateRoot(ownership = Ownership.TENANT)
+@AggregateRoot(ownership = Ownership.TENANT, lifecycle = [TransferSpace::class])
 @Description("A category of the catalog's products")
 class Category(private val state: CategoryState) {
     suspend fun onCommand(command: CreateCategory, scope: DecideScope): CategoryCreated {
@@ -62,6 +71,21 @@ class Category(private val state: CategoryState) {
             scope.release(CatalogNames.CATEGORY_NAMES, CatalogNames.key(state.name))
         }
         return CategoryRenamed(command.name.trim())
+    }
+
+    /** Deletes the category and gives its name up. */
+    @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
+    fun onCommand(command: RemoveCategory, scope: DecideScope): AggregateDeleted {
+        scope.release(CatalogNames.CATEGORY_NAMES, CatalogNames.key(state.name))
+        return AggregateDeleted()
+    }
+
+    /** Restores the category with its name, or rejects the command when another category holds it by now. */
+    @OnCommand(onDeleted = true)
+    @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
+    suspend fun onCommand(command: RestoreCategory, scope: DecideScope): AggregateRestored {
+        take(state.name, scope)
+        return AggregateRestored()
     }
 
     /** Takes [name] for this category, or rejects the command when another category holds it. */

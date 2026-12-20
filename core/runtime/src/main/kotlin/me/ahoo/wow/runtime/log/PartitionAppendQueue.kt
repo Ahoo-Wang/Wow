@@ -29,6 +29,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.spi.Fatals
@@ -59,6 +60,7 @@ import kotlin.coroutines.CoroutineContext
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class AppendQueueOptions @InternalWowApi constructor(
     val maxBatch: Int = DEFAULT_MAX_BATCH,
     val mergers: Int = DEFAULT_MERGERS,
@@ -82,17 +84,6 @@ class AppendQueueOptions @InternalWowApi constructor(
             "Catch-up committers ($catchUpMergers) cannot be fewer than steady committers ($mergers)."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AppendQueueOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "AppendQueueOptions(maxBatch=$maxBatch, mergers=$mergers, mergeMax=$mergeMax, shareFloor=$shareFloor, " +
-            "catchUpMergers=$catchUpMergers)"
-
-    private fun valueFields(): List<Any?> = listOf(maxBatch, mergers, mergeMax, shareFloor, catchUpMergers)
 
     companion object {
         const val DEFAULT_MAX_BATCH: Int = 64

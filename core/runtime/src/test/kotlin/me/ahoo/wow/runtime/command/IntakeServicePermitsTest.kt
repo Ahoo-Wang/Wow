@@ -317,6 +317,26 @@ class IntakeServicePermitsTest {
                 .isEqualTo("c-bare" to FrameworkCodes.CALL_COMMAND_FORBIDDEN)
         }
 
+    /** Only a caller's request is relayed, and a service acting as itself is none: no node writes such a record. */
+    @Test
+    fun `a record marked relayed whose caller is a service is malformed, whatever the permits say`(): Unit =
+        runBlocking {
+            // Permitted, not permitted, and the service itself, which no permit holds.
+            stockNode(reserveOnlyForSales)
+            val commands = listOf<Triple<String, Any, String>>(
+                Triple("c-permitted", Reserve(1), SALES_SERVICE),
+                Triple("c-system", DeleteAggregate(), SALES_SERVICE),
+                Triple("c-own", Reserve(1), STOCK_SERVICE),
+            )
+            commands.forEach { (id, body, service) ->
+                val type = if (body is Reserve) "stock.item.Reserve" else Lifecycle.DELETE_AGGREGATE
+                sendWire(type, id, body, Caller.ofService(service, TENANT), relayed = true)
+            }
+            eventually { receipts().size == commands.size }
+            receipts().forEach { it.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED) }
+            decided.assert().isEmpty()
+        }
+
     private companion object {
         const val PARTITIONS = 4
         const val COMMANDS = PREFIX + "wow.stock.commands"

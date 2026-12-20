@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.snapshot
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 
@@ -23,6 +24,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * its state reads read, and, when its queries read another, that store's [copy], written by a subscription of its own.
  */
 @InternalWowApi
+@Poko
 class SnapshotPlacement(
     val store: String,
     val copy: String? = null,
@@ -50,16 +52,6 @@ class SnapshotPlacement(
 
     /** The store the type's snapshot queries read: its copy when it has one, else its own. */
     val query: String get() = copy ?: store
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotPlacement && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "SnapshotPlacement(store=$store, copy=$copy, generation=$generation, copyGeneration=$copyGeneration)"
-
-    private fun valueFields(): List<Any?> = listOf(store, copy, generation, copyGeneration)
 }
 
 /**

@@ -6,6 +6,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -15,7 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { jvmShards, scopes, unitPackages } from './ci-scope.mjs';
+import { fileURLToPath } from 'node:url';
+import { jvmShards, scopes, union, unitPackages } from './ci-scope.mjs';
 
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
@@ -73,7 +77,7 @@ test('a run with no base turns every scope on, the JVM jobs included', () => {
   assert.match(source, /: \['\*'\];/);
 });
 
-test("a Node script under scripts/ runs the static checks, whose Quality job runs the scripts' tests", () => {
+test('a Node script under scripts/ runs the static checks', () => {
   for (const path of [
     'scripts/patch-coverage-local.mjs',
     'scripts/patch-coverage-local.test.mjs',
@@ -209,21 +213,23 @@ test('view-engine and what it builds on run its suite, the stories and the site'
   ])
     assert.deepEqual(
       on([path]),
-      ['typescript', 'docs', 'viewEngine', 'storybook'],
+      ['typescript', 'sdk', 'docs', 'viewEngine', 'storybook'],
       path,
     );
 });
 
-test('the other packages unit-test only when a package outside view-engine changes', () => {
+test('the other packages unit-test only when a package or view-engine source changes', () => {
   for (const path of [
     'typescript/wow-client/src/index.ts',
     'typescript/wow-react/src/index.ts',
     'typescript/wow-generator/src/cli.ts',
+    'typescript/wow-ai-tools/src/index.ts',
+    'typescript/wow-view-engine/src/index.ts',
     'typescript/new-package/src/index.ts',
   ])
     assert.ok(scopes([path]).sdk, path);
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
+    'typescript/wow-view-engine/test/setup.ts',
     'typescript/storybook/stories/view-engine/Home.stories.tsx',
     'examples/eshop/web/src/generated/basket/index.ts',
     'gradle.properties',
@@ -372,6 +378,7 @@ test('Markdown next to code keeps everything the code runs', () => {
   // changed file and the view-engine suite includes test:docs.
   assert.deepEqual(on([docs, 'typescript/wow-view-engine/src/index.ts']), [
     'typescript',
+    'sdk',
     'docs',
     'viewEngine',
     'storybook',
@@ -607,6 +614,7 @@ test('the view store client, what its suites import, the service and its modules
 
 test('the ops console, the ops service and what the console builds with run the ops-console jobs', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/ops/console/src/main.tsx',
     'platform/ops/console/package.json',
     'platform/ops/ops-server/src/main/resources/application.yaml',
@@ -641,6 +649,7 @@ test('the ops console, the ops service and what the console builds with run the 
 
 test('the catalog console, the catalog service and what the console builds with run the catalog-console jobs', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/analytics/catalog/console/src/main.tsx',
     'platform/analytics/catalog/console/package.json',
     'platform/analytics/catalog/server/src/main/resources/application.yaml',
@@ -670,6 +679,7 @@ test('the catalog console, the catalog service and what the console builds with 
 
 test('the insights console, the insights server and what the console builds with run the insights-console job', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/analytics/insights/console/src/main.tsx',
     'platform/analytics/insights/console/package.json',
     'platform/analytics/insights/server/src/main/resources/application.yaml',
@@ -887,7 +897,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `helm=${value}\n` +
       `deployKeys=${value}\n` +
       `skills=${value}\n` +
-      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n` +
+      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store","wow-ai-tools"]' : '[]'}\n` +
       `checkShards=${value ? '["host","apps","runtime","gradle-plugin","compiler","manifest-tools","rest"]' : '[]'}\n` +
       `integrationShards=${value ? '["eshop","host","platform","kafka-elasticsearch-clickhouse","mongo-postgres"]' : '[]'}\n`;
     assert.equal(run({ BASE_SHA: base, HEAD_SHA: head }), output(false));
@@ -897,6 +907,165 @@ test('the command reads the diff and runs everything without a base', () => {
     );
     assert.equal(run({}), output(true));
     assert.throws(() => run({ BASE_SHA: 'missing-revision', HEAD_SHA: head }));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the tests of the CI scripts run on every pull request, whatever its scope', () => {
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  const job = /^ {2}ci-scripts:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
+  assert.match(job, /run: npm run --silent test:ci-scripts$/m);
+  assert.doesNotMatch(job, /^ +(?:if|needs|ref|continue-on-error):/m);
+  assert.equal(
+    JSON.parse(
+      readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+    ).scripts['test:ci-scripts'],
+    'node --test .github/scripts/*.test.mjs scripts/*.test.mjs',
+  );
+  // Nor do the triggers leave a change out.
+  assert.doesNotMatch(
+    /^on:\n((?: .*\n)+)/m.exec(ci)[1],
+    /^ +(?:paths|paths-ignore|types):/m,
+  );
+  assert.match(
+    /^ {2}ci-gate:\n[\s\S]*?needs:\s*\[([^\]]+)\]/m.exec(ci)[1],
+    /\bci-scripts,/,
+  );
+  // Only there: no other job runs the whole suite a second time.
+  assert.equal(ci.match(/test:ci-scripts/g).length, 1);
+});
+
+test('a pull request is scoped by the rules of its base commit, its own only adding to them', () => {
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  const scope = /^ {2}scope:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
+  assert.doesNotMatch(scope, /continue-on-error/);
+  assert.match(
+    scope,
+    /if: github\.event_name == 'pull_request'\n +env:\n +BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n +run: git worktree add/,
+  );
+  assert.match(
+    scope,
+    /HEAD_ROOT: \$\{\{ github\.event_name == 'pull_request' && github\.workspace \|\| '' \}\}\n/,
+  );
+  assert.match(
+    ci,
+    /run: git worktree add --quiet --detach "\$RUNNER_TEMP\/base" "\$BASE_SHA"\n/,
+  );
+  assert.match(
+    ci,
+    /node "\$RULES\/\.github\/scripts\/ci-scope\.mjs"\n +grep -q '\^jvm=' "\$GITHUB_OUTPUT"\n/,
+  );
+  assert.match(
+    ci,
+    /RULES: \$\{\{ github\.event_name == 'pull_request' && format\('\{0\}\/base', runner\.temp\) \|\| github\.workspace \}\}/,
+  );
+
+  assert.deepEqual(
+    union(
+      { docs: true, sdk: false, jvm: false, checkShards: ['host', 'rest'] },
+      { docs: false, sdk: true, jvm: false, checkShards: ['rest', 'new'] },
+    ),
+    { docs: true, sdk: true, jvm: false, checkShards: ['host', 'rest', 'new'] },
+  );
+
+  const directory = mkdtempSync(join(tmpdir(), 'ci-scope-base-'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const base = join(directory, 'base');
+  const head = join(directory, 'head');
+  const scriptOf = tree => join(tree, '.github/scripts/ci-scope.mjs');
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: head, encoding: 'utf8' }).trim();
+  try {
+    for (const tree of [base, head]) {
+      mkdirSync(join(tree, '.github/workflows'), { recursive: true });
+      cpSync(join(root, '.github/scripts'), join(tree, '.github/scripts'), {
+        recursive: true,
+      });
+      for (const file of [
+        '.github/workflows/ci.yml',
+        'settings.gradle.kts',
+        'build.gradle.kts',
+      ])
+        cpSync(join(root, file), join(tree, file));
+    }
+    // The pull request's rules: nothing for a change to the scripts or the
+    // site, and the stories for one to the licence.
+    const rules = readFileSync(scriptOf(head), 'utf8');
+    writeFileSync(
+      scriptOf(head),
+      rules.replace(
+        'const RULES = [\n',
+        'const RULES = [\n  [/^(?:\\.github\\/scripts|documentation)\\//, []],\n  [/^LICENSE$/, [STORYBOOK]],\n',
+      ),
+    );
+    assert.notEqual(readFileSync(scriptOf(head), 'utf8'), rules);
+    // And a module of its own, which the base's tree does not have.
+    appendFileSync(
+      join(head, 'settings.gradle.kts'),
+      '\ninclude(":brand-new")\nproject(":brand-new").projectDir = file("core/brand-new")\n',
+    );
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const before = git('rev-parse', 'HEAD');
+    const scoped = path => {
+      git('checkout', '-q', '--detach', before);
+      mkdirSync(join(head, path, '..'), { recursive: true });
+      appendFileSync(join(head, path), '\n// Changed.\n');
+      git('add', path);
+      git('commit', '-qm', path);
+      const output = join(directory, 'output');
+      rmSync(output, { force: true });
+      execFileSync(process.execPath, [scriptOf(base)], {
+        cwd: head,
+        env: {
+          ...process.env,
+          BASE_SHA: before,
+          HEAD_SHA: git('rev-parse', 'HEAD'),
+          EVENT_NAME: 'pull_request',
+          HEAD_ROOT: head,
+          GITHUB_OUTPUT: output,
+        },
+      });
+      return Object.fromEntries(
+        readFileSync(output, 'utf8')
+          .trimEnd()
+          .split('\n')
+          .map(line => line.split('=')),
+      );
+    };
+    // What its own rules turn off stays on.
+    const script = scoped('.github/scripts/ci-scope.mjs');
+    assert.ok(
+      ['typescript', 'docs', 'jvm', 'workflows'].every(
+        key => script[key] === 'true',
+      ),
+      JSON.stringify(script),
+    );
+    assert.equal(scoped('documentation/docs/en/index.md').docs, 'true');
+    // The shards are those of the pull request's modules, by the base's rules.
+    assert.deepEqual(
+      JSON.parse(
+        scoped('core/brand-new/src/test/kotlin/NewTest.kt').checkShards,
+      ),
+      ['rest'],
+    );
+    assert.ok(JSON.parse(script.checkShards).includes('host'));
+    // What they turn on is on, and nothing else.
+    const licence = scoped('LICENSE');
+    assert.deepEqual(
+      Object.keys(licence).filter(key => licence[key] === 'true'),
+      ['storybook'],
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -927,11 +1096,17 @@ test("a library's own tests, goldens and scripts rerun only that package", () =>
 });
 
 test('the unit matrix reruns a package and the packages built on it', () => {
-  const every = ['wow-client', 'wow-react', 'wow-generator', 'wow-view-store'];
-  // The client's sources reach the hooks, the generator and the view store,
-  // which import its dist; the generator's reach the view store too, whose
-  // generated client is held to what it writes; the others' reach only
-  // themselves.
+  const every = [
+    'wow-client',
+    'wow-react',
+    'wow-generator',
+    'wow-view-store',
+    'wow-ai-tools',
+  ];
+  // The client's sources reach the hooks, the generator, the view store and
+  // ai-tools, which import its dist; the generator's reach the view store too,
+  // whose generated client is held to what it writes; view-engine sources reach
+  // ai-tools; the others' reach only themselves.
   assert.deepEqual(unitPackages(['typescript/wow-client/src/index.ts']), every);
   assert.deepEqual(unitPackages(['typescript/wow-client/package.json']), every);
   assert.deepEqual(unitPackages(['typescript/wow-react/src/index.ts']), [
@@ -945,6 +1120,12 @@ test('the unit matrix reruns a package and the packages built on it', () => {
     unitPackages(['typescript/wow-view-store/src/wowViewStore.ts']),
     ['wow-view-store'],
   );
+  assert.deepEqual(unitPackages(['typescript/wow-ai-tools/src/index.ts']), [
+    'wow-ai-tools',
+  ]);
+  assert.deepEqual(unitPackages(['typescript/wow-view-engine/src/index.ts']), [
+    'wow-ai-tools',
+  ]);
   // A library's own tests, goldens and scripts rerun only that library.
   assert.deepEqual(
     unitPackages(['typescript/wow-client/test/dsl/filter.test.ts']),
@@ -1014,7 +1195,7 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   // No package without the sdk scope, and a package whenever it is on: the
   // matrix is never empty for a job that runs.
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
+    'typescript/wow-view-engine/test/setup.ts',
     'typescript/wow-react/README.md',
     'typescript/storybook/stories/view-engine/Home.stories.tsx',
     'core/kernel/src/main/kotlin/A.kt',
@@ -1029,11 +1210,10 @@ test('the unit matrix reruns a package and the packages built on it', () => {
 
 test('a path inside a published package runs the Package job without the unit matrix', () => {
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
-    'typescript/wow-view-engine/package.json',
     'typescript/wow-view-engine/README.md',
     'typescript/wow-view-engine/test/setup.ts',
     'typescript/wow-react/README.md',
+    'typescript/wow-ai-tools/README.md',
   ]) {
     assert.ok(scopes([path]).package, path);
     assert.ok(!scopes([path]).sdk, path);

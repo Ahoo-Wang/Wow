@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { Locale } from "@/views/words.ts";
+import type { Locale } from "@ahoo-wang/wow-console-kit";
 
 export interface TopologyWords {
   title: string;

@@ -18,6 +18,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spring.boot.Answer
 import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
+import me.ahoo.wow.spring.boot.NO_DEVELOPMENT
+import me.ahoo.wow.spring.boot.answer
 import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.FactoryBean
@@ -28,7 +30,9 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Scope
 import org.springframework.core.Ordered
+import org.springframework.http.MediaType
 import org.springframework.http.server.reactive.HttpHandler
+import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.HandlerAdapter
 import org.springframework.web.reactive.HandlerMapping
 import org.springframework.web.reactive.HandlerResult
@@ -49,6 +53,7 @@ import org.springframework.web.server.WebHandler
 import org.springframework.web.server.adapter.WebHttpHandlerBuilder
 import org.springframework.web.server.handler.ResponseStatusExceptionHandler
 import reactor.core.publisher.Mono
+import java.time.Duration
 
 /**
  * The direct path of the public port's commands is taken only where nothing of the application's own acts on a command
@@ -120,6 +125,34 @@ class DirectIngressGuardTest {
         startHost("wow.http.direct-ingress.enabled" to "false").use { host ->
             host.isDirect().assert().isFalse()
             host.command().status.assert().isEqualTo(200)
+        }
+    }
+
+    /**
+     * A management server of its own serves the application's routes too, through a chain of its own that the guard does
+     * not judge, so it must not take the direct path. The caller resolver tells the two ways apart: it turns the direct
+     * one off as that reaches it.
+     */
+    @Test
+    fun `a command sent to a separate management port goes through WebFlux`() {
+        startHost(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            "management.server.port" to "0",
+            "management.server.address" to "127.0.0.1",
+            sources = listOf(HostTestApp::class.java, FastCommandIngressTest.ExchangeRequiringCallers::class.java),
+        ).use { host ->
+            val management = host.context.environment.getRequiredProperty("local.management.port").toInt()
+            management.assert().isNotEqualTo(host.publicPort)
+            val command = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:$management")
+                .responseTimeout(Duration.ofSeconds(30)).build()
+                .post().uri("/bank/account/open-account").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""{"owner":"seen"}""").answer()
+            command.status.assert().isEqualTo(200)
+            host.isDirect().assert().isTrue()
+
+            host.command().status.assert().isEqualTo(200)
+            host.isDirect().assert().isFalse()
         }
     }
 
