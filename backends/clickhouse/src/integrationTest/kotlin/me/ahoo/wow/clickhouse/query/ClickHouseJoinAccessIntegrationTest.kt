@@ -445,6 +445,53 @@ class ClickHouseJoinAccessIntegrationTest {
             totalGmv["gmv"].asLong().assert().isEqualTo(600L)
         }
 
+    /** Rows bound to an order whose policy grants a department, and no governed source that says so. */
+    @Test
+    fun `a dataset bound to an aggregate is read under its policy beside its sources`(): Unit = runBlocking {
+        val orders = AccessPolicies.of(
+            manifest = Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        name = "shop",
+                        aggregates = listOf(
+                            AggregateManifest(
+                                name = "order",
+                                state = StateManifest(Manifest.schemaRef("Order")),
+                                ownership = Ownership.OWNER,
+                                access = listOf(
+                                    AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            contexts = setOf("shop"),
+            policies = listOf(orderPolicy),
+            aggregatesOf = { listOf(orderType) },
+        )
+        val sources = leftMaskDataset().scope.accessSources
+        mapOf(
+            "bound_masked" to sources.filter { it.mode == DatasetJoinAccessMode.MASK_COLUMNS },
+            "bound_references" to sources.filter { it.mode == DatasetJoinAccessMode.REFERENCE_ONLY },
+            "bound_both" to sources,
+        ).forEach { (name, declared) ->
+            val dataset = QueryDataset.of(AggregateType("bi", name)) {
+                tenant("tenant_id")
+                access("shop.order", "order_id")
+                identity("order_id")
+                lineage(QueryDatasetLineage.DECLARED)
+                storage(WowJson.mapper.createObjectNode().put("table", "$db.ds_left_orders"))
+                declared.forEach(::accessSource)
+                baseOrderFields(includeExtra = true)
+            }
+            val rows = gatewayFor(dataset, orders).list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
+            // o4 is the finance department's.
+            rows.map { it["order_id"].asString() }.assert().describedAs(name).containsExactly("o1", "o2", "o3")
+            rows[1]["vip_level"].isNull.assert().describedAs(name).isEqualTo(name != "bound_references")
+        }
+    }
+
     @Test
     fun `LEFT JOIN MASK_COLUMNS blocks probing on WHERE, NOT_EQUAL, GROUP BY, and right-side denial`(): Unit =
         runBlocking {

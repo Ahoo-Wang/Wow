@@ -354,7 +354,8 @@ internal class QueryResolver(
         requireValid(at.trusted && !at.metric && at.scope === ROOT && recognized) {
             QueryViolation.UnknownField(expression.field)
         }
-        requireValid(schema.storage.datasetAccess != SupportMode.NONE) {
+        val support = if (alias == null) schema.storage.datasetAccess else schema.storage.datasetSources
+        requireValid(support != SupportMode.NONE) {
             QueryViolation.StorageUnsupported("the access attributes of a dataset's aggregate")
         }
         return ElementMatchFilter(expression.field, DatasetAccess.requireComparisons(expression.predicate))

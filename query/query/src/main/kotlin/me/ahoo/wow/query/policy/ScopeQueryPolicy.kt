@@ -126,8 +126,10 @@ class ScopeQueryPolicy(
         val dataset = (context.schema.profile as? DatasetQueryModelProfile)?.dataset
         val bound = dataset?.scope?.access?.aggregate
         bound?.let(access::requireReadable)
+        // A governed primary source's policy decides its own rows' owner and space, never another aggregate's.
         val primaryGoverned = dataset?.scope?.accessSources?.any {
-            it.role == DatasetAccessSourceRole.PRIMARY && it.mode != DatasetJoinAccessMode.REFERENCE_ONLY
+            it.role == DatasetAccessSourceRole.PRIMARY && it.mode != DatasetJoinAccessMode.REFERENCE_ONLY &&
+                (bound == null || it.aggregate == bound)
         } == true
         // An access policy of the aggregate's own decides its owner and space instead; so it does for a dataset of
         // the rows of an aggregate it governs. Without a policy, a bound dataset follows its aggregate's ownership.

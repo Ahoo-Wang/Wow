@@ -224,7 +224,9 @@ class PostgresDatasetAccessPlanTest {
             ),
         )
         val schema = schemaOf(dataset)
-        schema.storage.datasetAccess.assert().isEqualTo(SupportMode.NATIVE)
+        schema.storage.datasetSources.assert().isEqualTo(SupportMode.NATIVE)
+        // The current access record of an aggregate the rows are bound to is not read.
+        schema.storage.datasetAccess.assert().isEqualTo(SupportMode.NONE)
         schema.field(QueryField("vip_level"))!!.capabilities.assert()
             .doesNotContain(QueryCapability.CURSOR_SORT)
             .contains(QueryCapability.PRESENCE)

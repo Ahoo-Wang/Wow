@@ -319,16 +319,10 @@ class AccessQueryPolicy @JvmOverloads constructor(
         }
         val profile = context.schema.profile
         if (profile is DatasetQueryModelProfile) {
-            if (profile.dataset.scope.accessSources.isNotEmpty()) {
-                return datasetSources(profile.dataset, acting, context.queryType, context.schema.storage)
-            }
-            val bound = profile.dataset.scope.access?.aggregate ?: return MatchAllFilter
-            val policy = access.of(bound) ?: return MatchAllFilter
-            return dataset(
-                profile.dataset,
-                bound,
-                policy.read(acting, access.ownershipOf(bound)),
-                context.schema.storage
+            val storage = context.schema.storage
+            return both(
+                datasetSources(profile.dataset, acting, context.queryType, storage),
+                boundAggregate(profile.dataset, acting, storage),
             )
         }
         val type = context.aggregateType
@@ -349,6 +343,21 @@ class AccessQueryPolicy @JvmOverloads constructor(
             MatchAllFilter -> recorded
             else -> AndFilter(listOf(recorded, filter))
         }
+    }
+
+    /** The rows both restrictions of a dataset grant: that of its governed sources and that of its aggregate. */
+    private fun both(sources: FilterExpression, bound: FilterExpression): FilterExpression = when {
+        sources === MatchNoneFilter || bound === MatchNoneFilter -> MatchNoneFilter
+        sources === MatchAllFilter -> bound
+        bound === MatchAllFilter -> sources
+        else -> AndFilter(listOf(sources, bound))
+    }
+
+    /** The restriction of the aggregate [dataset]'s rows are bound to; none without one, or without a policy of it. */
+    private fun boundAggregate(dataset: QueryDataset, caller: Caller, storage: StorageSupport): FilterExpression {
+        val bound = dataset.scope.access?.aggregate ?: return MatchAllFilter
+        val policy = access.of(bound) ?: return MatchAllFilter
+        return dataset(dataset, bound, policy.read(caller, access.ownershipOf(bound)), storage)
     }
 
     /**
@@ -391,7 +400,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
     ): FilterExpression {
         val active = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
         if (active.isEmpty()) return MatchAllFilter
-        if (storage.datasetAccess == SupportMode.NONE) {
+        if (storage.datasetSources == SupportMode.NONE) {
             if (unrestricted.add(dataset.name)) {
                 logger.warn {
                     "The storage of dataset ${dataset.name} cannot read inlined access attributes of its governed " +
