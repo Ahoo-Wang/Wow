@@ -3549,6 +3549,7 @@ class ViewEngine {
     dispose(): void;
     // (undocumented)
     readonly environment: RuntimeEnvironment;
+    forgetCaller(): void;
     instance(id: string, options?: ReadOptions): Promise<ViewInstanceSummary>;
     invalidateLabels(remote?: string, ids?: Iterable<string | number>): void;
     // (undocumented)
