@@ -212,6 +212,10 @@ describe('shapeChart: a split past the palette', () => {
     expect(other(98765432109.87)).toBe(98764432109.87);
     expect(other('98765432109.87')).toBe(98764432109.87);
     expect(other('9876543210987.65')).toBe(9876542210987.65);
+    // A rest below a billionth of the whole is a rest all the same: only a
+    // double sum's residue is nothing.
+    expect(other(1000000.0001)).toBe(0.0001);
+    expect(other('1000000.0001')).toBe(0.0001);
   });
 
   it('draws no 「其他」 where the parts make up the whole, float residue and all', () => {

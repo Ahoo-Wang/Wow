@@ -266,8 +266,9 @@ export function foldOther(
  * relative to the numbers it came from: three parts that make up
  * ¥1,234,567.89 left -3.49e-11, and the recommended bar chart drew
  * 「-¥0.0000000000349」 with its axis pushed below zero (the second review,
- * R2-19). A rest within a billionth of the largest number in the sum is
- * nothing.
+ * R2-19). A rest within that residue — a few units in the last place of
+ * the largest number in the sum — is nothing; fifty under 98,765,432,109.87
+ * is fifty.
  */
 function remainder(
   total: number | `${number}`,
@@ -283,7 +284,12 @@ function remainder(
     exact === null
       ? parts.reduce((left, part) => left - part, whole)
       : Number(exact);
-  // A whole a double sum gave carries that sum's residue all the same.
+  // A whole the row holds as exact text carries no residue. One a double
+  // sum gave carries that sum's: a few units in the last place of the
+  // largest number in it, never a rest anyone measured (#9906).
+  if (typeof total === 'string') return rest;
   const scale = Math.max(Math.abs(whole), ...parts.map(Math.abs));
-  return Math.abs(rest) <= scale * 1e-9 ? 0 : rest;
+  return Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
+    ? 0
+    : rest;
 }
