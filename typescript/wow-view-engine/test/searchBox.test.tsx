@@ -27,7 +27,12 @@ import {
   type FilterNode,
   type FilterTree,
 } from '../src/index.js';
-import { rootSearch, withRootSearch } from '../src/filter/search.js';
+import {
+  besideRootSearch,
+  rootSearch,
+  withRootSearch,
+  withoutSearchLeaf,
+} from '../src/filter/search.js';
 import { DataWorkbench, type WorkbenchFeatures } from '../src/ui/index.js';
 import {
   ROWS,
@@ -85,6 +90,22 @@ describe('the root search', () => {
       ],
     });
     expect(rootSearch(nested, 'keyword')).toBe('');
+  });
+});
+
+describe('the root search over a stored tree with a malformed child (#9926)', () => {
+  // Left as it is for admission to report (`filter.node.invalid`); reading
+  // the search off it must not throw first, from a render.
+  const malformed = {
+    op: 'and',
+    children: [null, 7, { field: 'keyword', operator: 'EQ', value: 'late' }],
+  } as unknown as FilterTree;
+
+  it('reads and writes past it, rather than throwing', () => {
+    expect(rootSearch(malformed, 'keyword')).toBe('late');
+    expect(() => withRootSearch(malformed, 'keyword', 'early')).not.toThrow();
+    expect(() => withoutSearchLeaf(malformed, 'keyword')).not.toThrow();
+    expect(() => besideRootSearch(malformed, 'keyword')).not.toThrow();
   });
 });
 
