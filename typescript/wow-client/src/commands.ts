@@ -139,9 +139,11 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
   /** The version the aggregate must be at (`If-Match`). */
   readonly expectedVersion?: number;
   /**
-   * When `true`, a command result with status `failed`
-   * ({@link CommandResultStatus.FAILED}) rejects with {@link CommandFailedError}
-   * instead of resolving normally. Defaults to `false`.
+   * How a failed command ({@link CommandResultStatus.FAILED}) rejects. The
+   * service answers a failed result as a problem (`wow.command.failed`,
+   * 500) carrying the result, so it never resolves: when `true` the call
+   * rejects with {@link CommandFailedError}; when `false` (the default)
+   * with a {@link WowProblemError} whose `result` is the failed one.
    */
   readonly throwOnFailed?: boolean;
 }
@@ -471,6 +473,18 @@ export class CommandClient {
           error.result.error != null
         ) {
           throw new CommandRejectedError(error.result, {
+            problem: error.problem,
+            cause: error,
+          });
+        }
+        // The service answers a failed result as a problem, never a 2xx
+        // (#9882): that is where the flag is read.
+        if (
+          request.throwOnFailed === true &&
+          error instanceof WowProblemError &&
+          error.result?.status === CommandResultStatus.FAILED
+        ) {
+          throw new CommandFailedError(error.result, {
             problem: error.problem,
             cause: error,
           });
