@@ -324,6 +324,25 @@ describe('an edit of a tool on a filter that holds a withheld value', () => {
     });
   });
 
+  it.each<[string, ToolJsonObject]>([
+    ['given the type it has', filter('retype', { type: 'text' })],
+    ['bound to a field the panel lacks', bind('p1', 'nope')],
+    ['bound to a field of another type', bind('p1', 'amount')],
+  ])(
+    'is not refused for a filter %s, which the engine leaves as it is',
+    async (_, args) => {
+      const { runtime, call } = await openBoard(
+        board([panel('p1', { contact: 'who' })]),
+      );
+      const before = runtime.getSnapshot().draft;
+      expect(await call('dashboard_control', args)).not.toMatchObject({
+        code: 'forbidden',
+      });
+      expect(runtime.wiredFields('who')).toHaveLength(1);
+      expect(runtime.getSnapshot().draft.panels).toEqual(before.panels);
+    },
+  );
+
   it('leaves the next filter of its name nothing it held', async () => {
     const { runtime, call } = await openBoard(
       board([panel('p1', { contact: 'filter-1', warehouse: 'where' })], {

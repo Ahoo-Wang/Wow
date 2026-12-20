@@ -29,6 +29,7 @@ import {
   filterTypeOf,
   filtersOf,
   isViewPanel,
+  panelsOf,
   panelTab,
   withTimeBindings,
   type PanelTime,
@@ -133,6 +134,7 @@ export function predictEdit(
   if (action === 'update_panel' && typeof spec?.instanceId !== 'string') {
     return draft;
   }
+  if (leftAsItIs(draft, action, args, definitionOf)) return draft;
   const next = predictNextDraft(draft, action, args);
   if (next === null) return 'unknown';
   // The time filter's own wires, read again as the engine reads every board
@@ -140,6 +142,36 @@ export function predictEdit(
   return next === draft
     ? draft
     : withTimeBindings(next, timeOfPanel(definitionOf));
+}
+
+/**
+ * Whether the engine leaves the board as it is for this filter edit
+ * (`retypeFilter`, `bindPanel`): a filter given the type it has, or bound to
+ * a field its panel's data lacks or holds in another type.
+ */
+function leftAsItIs(
+  draft: DashboardViewConfig,
+  action: string,
+  args: ToolJsonObject,
+  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
+): boolean {
+  const spec = isRecordObject(args.filterSpec) ? args.filterSpec : null;
+  if (action !== 'manage_filter' || !spec) return false;
+  const filter = filtersOf(draft).find(field => field.name === spec.name);
+  if (!filter) return false;
+  if (spec.op === 'retype') return filterTypeOf(filter.kind) === spec.type;
+  if (spec.op !== 'bind') return false;
+  const panel = panelsOf(draft).find(entry => entry.id === spec.panelId);
+  const definition = panel && isViewPanel(panel) ? definitionOf(panel) : null;
+  if (!definition) return false;
+  const target = definition.fields.find(
+    field => field.name === spec.panelField,
+  );
+  if (!target) return true;
+  const type = filterTypeOf(filter.kind);
+  return type === null
+    ? filter.kind !== target.kind
+    : type !== filterTypeOf(target.kind);
 }
 
 /**
