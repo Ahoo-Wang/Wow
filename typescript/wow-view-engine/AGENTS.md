@@ -440,6 +440,7 @@ src/
   tools/                      — Headless AI tool registry and framework-neutral view/form tools (`/tools`); free of React and DOM
     actionInput.ts            — What `view_run_action`'s arguments name: the row keys and place; what a declared action runs with (`pressInput`: a move by its lane alone, an option of its field or of its own form where the field declares none; a choice by one of its declared options, `chooseOption`; an argument the action does not run with refused), what a host's action takes (`hostPressInput`: no choice, a move's lane held to its field); `rowKeysProblem`: every row key a record loaded on screen, each once; `askedBy`: the question the declared action asks, which the confirmation shows
     actionPlan.ts             — Policy validation, target row resolution, and availability checks preparing execution plans for `view_run_action`
+    boardScope.ts             — What a board holds that is not its reader's (a held filter, its fixed scope) and how it narrows an ad hoc question (`boardHolds`, `boardScopeOnto`)
     budget.ts                 — Soft UTF-8 byte budget helper and progressive shrink truncation for read tool responses
     catalog.ts                — `catalog_discover` tool unifying engine definitions, datasets, dashboards, saved views, and optional protocol catalog provider
     catalogSchema.ts          — View and field definition schema summarizers delegated by `catalog_discover`
@@ -500,6 +501,7 @@ src/
     titles.ts                 — Built-in `en` / `zh-CN` tool titles, `textWords` locale derivation, custom `toolTitles` overrides, and localized confirmation prompt copy
     types.ts                  — Headless tool registry, surface binding, form handle, policy, and options type contracts
     wait.ts                   — Runtime query settlement waiter supporting quiet kanban lane loading and surface lookup errors
+    withheldFilters.ts        — A board's withheld filters: their values masked, and an edit that would show one taken back (`keepingWithheld`)
   testing/                    — The `/testing` entry (D65): an in-memory `ViewSource` with Wow's query semantics, `admit` (host-integration.md 6), `resolveNavigation` (host-integration.md 4) and `actionHarness` (host-integration.md 6), for a host's tests — imports `model`, the `runtime/source` type, `runtime/admission`, `runtime/routes` and `runtime/actions`
     index.ts                  — Entry — `memorySource`, `matches`, `MemorySourceOptions`, each named
     actions.ts                — `actionHarness`: a host's declared actions read by the engine's own rules without a screen — where each is offered, a record's state and reason, a selection's split, what a press asks, the form, when a record flips, and `run` as the engine sends it

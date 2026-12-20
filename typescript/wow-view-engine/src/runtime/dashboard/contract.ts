@@ -229,6 +229,11 @@ export interface DashboardRuntime
     field: FieldDefinition | null;
   }[];
   /**
+   * The definition of the view a panel of the applied board shows, its tab
+   * shown yet or not; `null` for a content panel, and for a view not known.
+   */
+  panelDefinition(panelId: string): DataViewDefinition | null;
+  /**
    * A press on one group of a panel whose click sets a filter (D22 I,
    * cross-filtering): the filter takes the group's value — every other
    * panel wired to it runs under it, this one does not and marks the group

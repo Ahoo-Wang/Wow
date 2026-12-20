@@ -1052,6 +1052,7 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     holdFilters(held: HeldFilters | null): Issue[];
     holdsFilter?(name: string): boolean;
     holdsTimeGrouping?(): boolean;
+    panelDefinition(panelId: string): DataViewDefinition | null;
     panelRuntime(panelId: string): ViewRuntime<DataViewConfig> | null;
     preload(instanceId: string): Promise<void>;
     pressed(panelId: string, row: RecordData): boolean;

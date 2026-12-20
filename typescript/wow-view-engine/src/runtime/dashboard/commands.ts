@@ -29,6 +29,7 @@ import type {
   RecordData,
   RuntimeLimits,
   ViewInstance,
+  DataViewDefinition,
 } from '../../model/index.js';
 import { refreshIntervalOf } from '../refreshTimer.js';
 import {
@@ -423,6 +424,10 @@ export abstract class BoardCommands
   }
   wiredFields(name: string): ReturnType<DashboardRuntime['wiredFields']> {
     return this.values.fieldsWiredTo(name);
+  }
+
+  panelDefinition(panelId: string): DataViewDefinition | null {
+    return this.values.definitionOf(panelId);
   }
 
   // A press on a panel's group (D22 I): see `PanelPresses`.

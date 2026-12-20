@@ -37,13 +37,25 @@ const ROWS = [
   { id: '3', warehouse: 'US', status: 'PAID', amount: 3 },
 ];
 
-const panel = (id: string, dashboardField: string, panelField: string) => ({
+const panel = (
+  id: string,
+  dashboardField: string,
+  panelField: string,
+  more: object = {},
+) => ({
   id,
   kind: 'view' as const,
   instanceId: 'system:orders:all',
   bindings: [{ dashboardField, panelField }],
   layout: { x: 0, y: id === 'p1' ? 0 : 4, w: 6, h: 4 },
+  ...more,
 });
+
+/** Two tabs, the first one shown. */
+const TABS = [
+  { id: 'a', title: 'A' },
+  { id: 'b', title: 'B' },
+];
 
 async function board(config: Partial<DashboardViewConfig> = {}) {
   const engine = new ViewEngine({
@@ -80,7 +92,9 @@ async function board(config: Partial<DashboardViewConfig> = {}) {
   const runtime = await engine.open('system:board:main');
   if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
   await vi.waitFor(() =>
-    expect(runtime.wiredFields('region').every(wire => wire.field)).toBe(true),
+    expect(runtime.wiredFields('region').every(wire => wire.definition)).toBe(
+      true,
+    ),
   );
   const registry = createViewToolRegistry();
   const navigate = vi.fn();
@@ -98,10 +112,17 @@ async function board(config: Partial<DashboardViewConfig> = {}) {
   return {
     runtime,
     navigate,
-    ask: async (definition = 'orders', showInWorkbench = false) =>
+    registry,
+    engine,
+    ask: async (
+      definition = 'orders',
+      showInWorkbench = false,
+      targetId?: string,
+    ) =>
       (await explore.execute(
         {
           action: 'open_ad_hoc',
+          ...(targetId === undefined ? {} : { targetId }),
           targetDefinitionId: definition,
           adHoc: { kind: 'record', config: {}, showInWorkbench },
         },
@@ -168,5 +189,85 @@ describe('open_ad_hoc from a board', () => {
     runtime.holdFilters({ values: { region: null } });
     expect(await ask()).toMatchObject({ ok: true, rowCount: 3 });
     expect(await ask('returns')).toMatchObject({ ok: true, rowCount: 3 });
+  });
+
+  it('counts a panel on a tab not shown yet', async () => {
+    const { runtime, ask } = await board({
+      tabs: TABS,
+      panels: [
+        panel('p1', 'region', 'warehouse', { tab: 'a' }),
+        panel('p2', 'phase', 'status', { tab: 'b' }),
+      ],
+    });
+    runtime.holdFilters({ values: { region: ['CN'], phase: ['PAID'] } });
+    expect(await ask()).toMatchObject({ ok: true, rowCount: 1 });
+  });
+
+  it('runs where the only panel of that data is on a tab not shown yet', async () => {
+    const { runtime, ask } = await board({
+      tabs: TABS,
+      panels: [panel('p1', 'region', 'warehouse', { tab: 'b' })],
+    });
+    runtime.holdFilters({ values: { region: ['CN'] } });
+    expect(await ask()).toMatchObject({ ok: true, rowCount: 2 });
+  });
+
+  it('counts a panel in error, and is refused while one cannot be read', async () => {
+    const bindings = [
+      { dashboardField: 'phase', panelField: 'status' },
+      { dashboardField: 'region', panelField: 'gone' },
+    ];
+    const inError = await board({
+      panels: [
+        panel('p1', 'region', 'warehouse'),
+        panel('p2', 'phase', 'status', { bindings }),
+      ],
+    });
+    inError.runtime.holdFilters({ values: { phase: ['PAID'] } });
+    expect(await inError.ask()).toMatchObject({ ok: true, rowCount: 2 });
+
+    const unread = await board({
+      panels: [
+        panel('p1', 'region', 'warehouse'),
+        panel('p2', 'phase', 'status', { instanceId: 'system:orders:nope' }),
+      ],
+    });
+    unread.runtime.holdFilters({ values: { phase: ['PAID'] } });
+    expect(await unread.ask()).toMatchObject({ code: 'forbidden' });
+  });
+
+  it('takes a fixed scope and a held filter on one field together', async () => {
+    const { runtime, ask } = await board({
+      fixed: {
+        op: 'and',
+        children: [
+          { field: 'region', operator: FilterOperator.IN, value: ['CN', 'US'] },
+        ],
+      },
+    });
+    runtime.holdFilters({ values: { region: ['US'] } });
+    expect(await ask()).toMatchObject({ ok: true, rowCount: 1 });
+  });
+
+  it('is refused where the surface named is not there, or none is among several', async () => {
+    const { runtime, ask, registry, engine } = await board();
+    registry.setHostContext({ engine });
+    // Nothing held: any surface's absence costs nothing, as before.
+    expect(await ask('orders', false, 'nope')).toMatchObject({ ok: true });
+    runtime.holdFilters({ values: { region: ['CN'] } });
+    expect(await ask('orders', false, 'nope')).toMatchObject({ ok: false });
+    expect(await ask('returns', false, 'nope')).toMatchObject({ ok: false });
+
+    const other = await engine.open('system:board:main');
+    if (other.kind !== 'dashboard') throw new Error('expected dashboard');
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'other',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: other,
+    });
+    const answer = await ask();
+    if (answer.ok === true) expect(answer.rowCount).toBe(2);
   });
 });

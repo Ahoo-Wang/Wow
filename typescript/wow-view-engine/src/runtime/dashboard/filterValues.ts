@@ -20,6 +20,7 @@ import {
   type FieldOption,
   type FilterValue,
   type Issue,
+  type DataViewDefinition,
 } from '../../model/index.js';
 import {
   admitFilters,
@@ -399,6 +400,14 @@ export class FilterValues {
       name,
       panel => this.host.viewOf(panel)?.definition.fields ?? null,
     );
+  }
+
+  /** See `DashboardRuntime.panelDefinition`. */
+  definitionOf(panelId: string): DataViewDefinition | null {
+    const panel = panelsOf(this.host.applied())
+      .filter(isViewPanel)
+      .find(each => each.id === panelId);
+    return (panel && this.host.viewOf(panel)?.definition) ?? null;
   }
 
   /** See `DashboardRuntime.wiredFields`. */
