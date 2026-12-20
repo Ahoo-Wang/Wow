@@ -33,6 +33,14 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+const VALID_GROUP_TYPES: ReadonlySet<string> = new Set<string>(
+  Object.values(AggregationGroupType),
+);
+
+const VALID_METRIC_TYPES: ReadonlySet<string> = new Set<string>(
+  Object.values(AggregationMetricType),
+);
+
 /** Result of minimal client-side shape validation for `wow_aggregate` inputs. */
 export type AggregateInputValidationResult =
   | {
@@ -168,6 +176,13 @@ export function validateAggregationInputs(
           hintSet.add(
             'Use lowercase kebab-case groupBy[].type (e.g. "terms", "date-histogram", "histogram").',
           );
+        } else if (!VALID_GROUP_TYPES.has(entry.type)) {
+          issues.push(
+            `groupBy[${i}].type "${entry.type}" is not a supported group type.`,
+          );
+          hintSet.add(
+            `Supported groupBy[].type values: ${[...VALID_GROUP_TYPES].join(', ')}.`,
+          );
         }
       }
     }
@@ -192,6 +207,13 @@ export function validateAggregationInputs(
       );
       hintSet.add(
         'Use lowercase kebab-case metrics[].type (e.g. "count", "numeric", "distinct-count", "derived").',
+      );
+    } else if (!VALID_METRIC_TYPES.has(entry.type)) {
+      issues.push(
+        `metrics[${i}].type "${entry.type}" is not a supported metric type.`,
+      );
+      hintSet.add(
+        `Supported metrics[].type values: ${[...VALID_METRIC_TYPES].join(', ')}.`,
       );
     } else if (!isNonEmptyString(entry.alias)) {
       issues.push(`metrics[${i}] is missing a non-empty string "alias".`);
@@ -405,7 +427,6 @@ export function validateAggregationAgainstDescriptor(
           descriptor,
           lookup,
           innerScope,
-          'metric-filter',
         ),
       );
     }

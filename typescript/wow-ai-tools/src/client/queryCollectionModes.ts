@@ -78,8 +78,12 @@ export async function executeModelQueryMode(params: {
     maxBytes,
     signal,
   } = params;
-  const ctx = { signal };
   const requestOptions = { signal };
+  const targetJson: ToolJsonObject = {
+    kind: target.kind,
+    context: target.context,
+    name: target.name,
+  };
   const sortParsed = { sort };
   const projParsed = { projection };
 
@@ -98,7 +102,7 @@ export async function executeModelQueryMode(params: {
       {
         ok: true,
         service: serviceName,
-        target,
+        target: targetJson,
         mode: queryMode,
         data: toToolJsonValue(countRes),
         outputTruncated: false,
@@ -188,7 +192,7 @@ export async function executeModelQueryMode(params: {
         return {
           ok: true,
           service: serviceName,
-          target,
+          target: targetJson,
           mode: queryMode,
           data: {
             index,
@@ -257,7 +261,7 @@ export async function executeModelQueryMode(params: {
         return {
           ok: true,
           service: serviceName,
-          target,
+          target: targetJson,
           mode: queryMode,
           data: {
             size,
@@ -305,7 +309,7 @@ export async function executeModelQueryMode(params: {
       return {
         ok: true,
         service: serviceName,
-        target: { ...target, kind: effectiveKind },
+        target: { ...targetJson, kind: effectiveKind },
         mode: queryMode,
         data: {
           limit,

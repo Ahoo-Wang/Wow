@@ -271,7 +271,6 @@ export function createWowAggregateTool(
               descriptor,
               lookup,
               elem.path,
-              'aggregation-element',
             );
             if (elemFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);
@@ -303,7 +302,6 @@ export function createWowAggregateTool(
               descriptor,
               lookup,
               innerScope,
-              'metric-filter',
             );
             if (metricFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);

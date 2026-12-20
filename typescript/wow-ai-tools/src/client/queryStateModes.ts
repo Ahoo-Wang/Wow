@@ -12,9 +12,9 @@
  */
 
 import {
-  type ClientOptions,
   OwnStateClient,
   StateClient,
+  type WowClientOptions,
 } from '@ahoo-wang/wow-client';
 import {
   jsonByteLength,
@@ -166,7 +166,7 @@ export async function executeDirectStateMode(params: {
   readonly queryMode: WowQueryMode;
   readonly args: ToolJsonObject;
   readonly stateOptsRaw: ToolJsonObject | undefined;
-  readonly clientOpts: ClientOptions;
+  readonly clientOpts: WowClientOptions;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly defaultSize: number;
@@ -187,6 +187,11 @@ export async function executeDirectStateMode(params: {
     maxTraceCommits,
   } = params;
   const ctx = { signal };
+  const targetJson: ToolJsonObject = {
+    kind: target.kind,
+    context: target.context,
+    name: target.name,
+  };
   const type = { context: model.context, name: model.name };
   const confidential = await loadConfidentialPaths(
     registry,
@@ -318,7 +323,7 @@ export async function executeDirectStateMode(params: {
       return {
         ok: true,
         service: serviceName,
-        target,
+        target: targetJson,
         mode: queryMode,
         data: {
           ref: toToolJsonValue(trace.ref),

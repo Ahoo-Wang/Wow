@@ -22,11 +22,11 @@ import {
   isNotFoundProblem,
   isWowProblemError,
   problemOf,
-  type QueryModelDescriptor,
   requestIdOf,
   type ServiceRouteManifest,
   violationsMessage,
 } from '@ahoo-wang/wow-client';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
 import type {
   ToolJsonObject,

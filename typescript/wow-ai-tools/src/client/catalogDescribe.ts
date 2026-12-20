@@ -11,13 +11,13 @@
  * limitations under the License.
  */
 
+import { toToolJsonValue, truncateListToBudget } from '../core/budget.js';
 import type {
+  ToolJsonObject,
   WowCatalogDescribeCommandInput,
   WowCatalogDescribeModelInput,
   WowCatalogListRoutesInput,
-} from '@ahoo-wang/wow-client/dsl';
-import { toToolJsonValue, truncateListToBudget } from '../core/budget.js';
-import type { ToolJsonObject } from '../core/contract.js';
+} from '../core/contract.js';
 import {
   commandAccessSubject,
   exactNumberPathsFromSchema,

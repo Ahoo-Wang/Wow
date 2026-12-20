@@ -11,14 +11,12 @@
  * limitations under the License.
  */
 
-import type {
-  WowCatalogProvider,
-  WowCatalogScope,
-} from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
 import type {
   ToolJsonValue,
   ToolSchemaObject,
+  WowCatalogProvider,
+  WowCatalogScope,
   WowTool,
 } from '../core/contract.js';
 import { VALID_CATALOG_SCOPES } from './catalogHelpers.js';

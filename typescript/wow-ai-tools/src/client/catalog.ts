@@ -12,17 +12,18 @@
  */
 
 import { DatasetActionsClient, type Manifest } from '@ahoo-wang/wow-client';
-import type {
-  WowCatalogListInput,
-  WowCatalogProvider,
-  WowCatalogScope,
-} from '@ahoo-wang/wow-client/dsl';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   jsonByteLength,
   toToolJsonValue,
 } from '../core/budget.js';
-import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  WowCatalogListInput,
+  WowCatalogProvider,
+  WowCatalogScope,
+} from '../core/contract.js';
 import {
   describeCatalogCommand,
   describeCatalogModel,

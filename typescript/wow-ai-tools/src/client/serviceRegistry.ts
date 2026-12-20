@@ -19,10 +19,10 @@ import {
   httpStatusOf,
   type Manifest,
   type QueryModelClient,
-  type QueryModelDescriptor,
   SnapshotQueryClient,
   type WowClientOptions,
 } from '@ahoo-wang/wow-client';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { WowCatalogModelKind } from '../core/contract.js';
 import {
   buildMissingModelError,

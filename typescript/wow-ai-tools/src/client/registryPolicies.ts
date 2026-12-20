@@ -15,9 +15,9 @@ import {
   type CommandManifest,
   LifecycleCommands,
   type Manifest,
-  type QueryModelDescriptor,
   type ServiceRouteManifest,
 } from '@ahoo-wang/wow-client';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
 import type {
   ToolJsonObject,

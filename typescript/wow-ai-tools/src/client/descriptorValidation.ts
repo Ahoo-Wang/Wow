@@ -82,10 +82,6 @@ export function foldDeletionFilter(
   return filterBuilders.and([base, deletionExpr]);
 }
 
-/** Scope context controlling nested filter walks. */
-export type FilterScopeKind =
-  'element-match' | 'aggregation-element' | 'metric-filter';
-
 function checkFilterableField(
   fieldPath: string,
   lookup: FieldLookup,
@@ -138,17 +134,17 @@ export function validateFilterExpression(
   descriptor: QueryModelDescriptor,
   lookup: FieldLookup,
   initialScope?: string,
-  _scopeKind?: FilterScopeKind,
 ): string[] {
   const issues: string[] = [];
+  const maxNodes = descriptor.limits.maxFilterNodes;
   let nodeCount = 0;
 
   function visit(node: unknown, scope: string | undefined): void {
     nodeCount += 1;
-    if (nodeCount > descriptor.limits.maxFilterNodes) {
-      if (nodeCount === descriptor.limits.maxFilterNodes + 1) {
+    if (maxNodes !== null && nodeCount > maxNodes) {
+      if (nodeCount === maxNodes + 1) {
         issues.push(
-          `Filter exceeds descriptor maxFilterNodes limit (${descriptor.limits.maxFilterNodes}).`,
+          `Filter exceeds descriptor maxFilterNodes limit (${maxNodes}).`,
         );
       }
       return;
@@ -172,7 +168,7 @@ export function validateFilterExpression(
       for (const child of node.operands) visit(child, scope);
       return;
     }
-    if (op === FilterOperator.NOT) {
+    if (op === 'not') {
       const inner = node.operand ?? node.filter;
       if (!isPlainObject(inner)) {
         issues.push('Filter "not" requires an "operand" filter object.');
@@ -239,7 +235,6 @@ export function validateSortList(
   raw: unknown,
   descriptor: QueryModelDescriptor,
   lookup: FieldLookup,
-  _isCursor: boolean,
 ):
   | { readonly ok: true; readonly sort: readonly FieldSort[] | undefined }
   | { readonly ok: false; readonly issues: readonly string[] } {

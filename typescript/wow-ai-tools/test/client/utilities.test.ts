@@ -313,7 +313,6 @@ describe('tools/descriptorValidation', () => {
         [{ field: 'state.dynamicExtra', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(true);
 
@@ -343,9 +342,7 @@ describe('tools/descriptorValidation', () => {
   });
 
   it('validates sort lists, projections, and model targets', () => {
-    expect(validateSortList('bad', TEST_DESCRIPTOR, lookup, false).ok).toBe(
-      false,
-    );
+    expect(validateSortList('bad', TEST_DESCRIPTOR, lookup).ok).toBe(false);
     expect(
       validateSortList(
         [
@@ -356,7 +353,6 @@ describe('tools/descriptorValidation', () => {
         ],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(false);
     expect(
@@ -368,7 +364,6 @@ describe('tools/descriptorValidation', () => {
         ],
         TEST_DESCRIPTOR,
         lookup,
-        true,
       ).ok,
     ).toBe(false);
     expect(
@@ -376,7 +371,6 @@ describe('tools/descriptorValidation', () => {
         [{ field: 'state.ssn', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(false);
 

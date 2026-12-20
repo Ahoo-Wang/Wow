@@ -806,7 +806,7 @@ describe('wow_query', () => {
 
 describe('wow_aggregate', () => {
   it('executes V10 aggregations with exact numbers, chart suggestions, elements, and full descriptor/admit validation', async () => {
-    let customDescriptor = TEST_DESCRIPTOR;
+    const customDescriptor = TEST_DESCRIPTOR;
     stubFetch(req => {
       if (req.url.includes('/crm/profile/')) {
         return new Response(null, { status: 500 });

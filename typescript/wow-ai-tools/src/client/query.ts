@@ -273,12 +273,7 @@ export function createWowQueryTool(
         );
 
         const isCursor = queryMode === 'cursor';
-        const sortParsed = validateSortList(
-          args.sort,
-          descriptor,
-          lookup,
-          isCursor,
-        );
+        const sortParsed = validateSortList(args.sort, descriptor, lookup);
         if (!sortParsed.ok) {
           const sortable = sampleSortableFields(descriptor, isCursor);
           return toToolJsonValue(

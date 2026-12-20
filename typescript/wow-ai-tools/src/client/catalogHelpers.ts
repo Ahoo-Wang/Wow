@@ -11,13 +11,16 @@
  * limitations under the License.
  */
 
-import type { WowCatalogScope } from '@ahoo-wang/wow-client/dsl';
 import {
   jsonByteLength,
   toToolJsonValue,
   truncateTextToBudget,
 } from '../core/budget.js';
-import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  WowCatalogScope,
+} from '../core/contract.js';
 import type { ServiceRegistry } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject } from './types.js';
 

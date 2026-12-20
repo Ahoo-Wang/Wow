@@ -122,7 +122,6 @@ describe('wow-client tools self-audit hardening', () => {
         [{ field: 'state.taxId', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(false);
     expect(
@@ -130,7 +129,6 @@ describe('wow-client tools self-audit hardening', () => {
         [{ field: 'state.ssn', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
-        false,
       ).ok,
     ).toBe(false);
 
