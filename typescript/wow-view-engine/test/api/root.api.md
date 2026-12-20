@@ -1316,6 +1316,7 @@ export interface DatasetResource {
 // @public
 export class DatasetResources {
     constructor(engine: DatasetRegistrar, init: DatasetResourcesOptions);
+    forgetCaller(): void;
     refresh(options?: ReadOptions): Promise<DatasetRefresh>;
     get resources(): readonly DatasetResource[];
 }
@@ -3027,6 +3028,7 @@ export interface RecordCardField {
     kind?: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     // (undocumented)
@@ -3074,6 +3076,7 @@ export interface RecordColumnView {
     kind: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -3789,6 +3792,7 @@ export class ViewEngine {
     dispose(): void;
     // (undocumented)
     readonly environment: RuntimeEnvironment;
+    forgetCaller(): void;
     instance(id: string, options?: ReadOptions): Promise<ViewInstanceSummary>;
     invalidateLabels(remote?: string, ids?: Iterable<string | number>): void;
     // (undocumented)

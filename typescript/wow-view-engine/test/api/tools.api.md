@@ -2770,6 +2770,7 @@ interface RecordCardField {
     kind?: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     // (undocumented)
@@ -2817,6 +2818,7 @@ interface RecordColumnView {
     kind: string;
     // (undocumented)
     label: string;
+    masked?: true;
     // (undocumented)
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -3555,6 +3557,7 @@ class ViewEngine {
     dispose(): void;
     // (undocumented)
     readonly environment: RuntimeEnvironment;
+    forgetCaller(): void;
     instance(id: string, options?: ReadOptions): Promise<ViewInstanceSummary>;
     invalidateLabels(remote?: string, ids?: Iterable<string | number>): void;
     // (undocumented)

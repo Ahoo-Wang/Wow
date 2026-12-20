@@ -12,7 +12,9 @@
  */
 
 import {
+  isMaskedField,
   labelRemoteOf,
+  type DataViewDefinition,
   readsAsNames,
   type FieldDefinition,
   type FilterLeaf,
@@ -81,11 +83,15 @@ export function idsOf(
 
 /**
  * Every reference field of a definition that names a remote, by its path:
- * what a record read whole (`fetchRecord`) shows of it.
+ * what a record read whole (`fetchRecord`) shows of it; none whose values
+ * come masked.
  */
-export function fieldHolders(fields: readonly FieldDefinition[]): Holder[] {
+export function fieldHolders({
+  fields,
+  access,
+}: Pick<DataViewDefinition, 'fields' | 'access'>): Holder[] {
   return fields.flatMap(field => {
-    const { remote } = labelRemoteOf(field);
+    const { remote } = labelRemoteOf(field, access);
     return remote ? [{ remote, path: field.name }] : [];
   });
 }
@@ -98,14 +104,20 @@ export function fieldHolders(fields: readonly FieldDefinition[]): Holder[] {
  * holds only its id, and shows an id the page may never show.
  */
 export function filterIds(
-  fields: readonly Pick<FieldDefinition, 'name' | 'kind' | 'remote'>[],
+  fields: readonly Pick<
+    FieldDefinition,
+    'name' | 'kind' | 'remote' | 'sensitivity'
+  >[],
   leaves: Iterable<Pick<FilterLeaf, 'field' | 'value'>>,
   byRemote = new Map<string, Set<ReferenceId>>(),
+  access?: DataViewDefinition['access'],
 ): Map<string, Set<ReferenceId>> {
   const byName = new Map(fields.map(field => [field.name, field]));
   for (const { field: name, value } of leaves) {
     const field = byName.get(name);
     if (!field?.remote || !readsAsNames(field)) continue;
+    // A group's masked key, followed into its records, is no id either.
+    if (isMaskedField(field, access)) continue;
     if (!isReferenceFilterValue(value)) continue;
     let ids = byRemote.get(field.remote);
     if (!ids) byRemote.set(field.remote, (ids = new Set()));
@@ -131,7 +143,7 @@ export function* leavesOf(tree: unknown): Generator<FilterLeaf> {
 export function askLabels(
   view: {
     readonly labels: ReferenceLabels;
-    readonly fields: readonly FieldDefinition[];
+    readonly definition: Pick<DataViewDefinition, 'fields' | 'access'>;
   },
   result: {
     readonly data: ProjectedView;
@@ -140,7 +152,8 @@ export function askLabels(
   previous?: AbortController,
 ): AbortController {
   const shown = labelIds(result.data);
-  const ids = filterIds(view.fields, leavesOf(result.config.filter), shown);
+  const { fields, access } = view.definition;
+  const ids = filterIds(fields, leavesOf(result.config.filter), shown, access);
   return wantAll(view.labels, ids, previous);
 }
 

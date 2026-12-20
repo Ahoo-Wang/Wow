@@ -331,6 +331,8 @@ export const viewMessages = {
     'Someone else saved first, and their version could not be read.',
   'view.write.not-a-conflict': 'That write is {kind}, not a conflict.',
   'view.write.not-pending': 'That write is already settled.',
+  'view.write.caller-changed':
+    'Who is signed in changed before this was sent, so nothing was written.',
   'view.write.in-flight':
     'This view is already being saved; wait for that to finish.',
   'view.write.unknown-pending':

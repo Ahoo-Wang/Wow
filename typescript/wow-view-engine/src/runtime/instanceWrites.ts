@@ -63,10 +63,11 @@ export class InstanceWrites {
   constructor(private readonly host: InstanceWritesHost) {}
 
   async rename(id: string, title: string): Promise<ViewInstance> {
+    const dispatch = this.host.ledger.begin();
     title = requireTitle(title);
     const { revision, runtime } = await this.locate(id, 'rename');
     const payload: WritePayload = { action: 'rename', id, revision, title };
-    return (await this.host.ledger.dispatch(payload, runtime)) as ViewInstance;
+    return (await dispatch(payload, runtime)) as ViewInstance;
   }
 
   async changeAudience(
@@ -74,6 +75,7 @@ export class InstanceWrites {
     audience: ViewAudience,
   ): Promise<ViewInstance> {
     const { store, ledger } = this.host;
+    const dispatch = ledger.begin();
     if (!store.changeAudience)
       throw new ViewCommandError(issue('view.changeAudience.unsupported', []));
     const { revision, scope, runtime } = await this.locate(
@@ -88,10 +90,11 @@ export class InstanceWrites {
       revision,
       audience,
     };
-    return (await ledger.dispatch(payload, runtime)) as ViewInstance;
+    return (await dispatch(payload, runtime)) as ViewInstance;
   }
 
   async delete(id: string): Promise<void> {
+    const dispatch = this.host.ledger.begin();
     const { definitionId, revision, runtime } = await this.locate(id, 'delete');
     const payload: WritePayload = {
       action: 'delete',
@@ -99,7 +102,7 @@ export class InstanceWrites {
       definitionId,
       revision,
     };
-    await this.host.ledger.dispatch(payload, runtime);
+    await dispatch(payload, runtime);
   }
 
   /**
@@ -111,6 +114,7 @@ export class InstanceWrites {
     instanceId: string,
   ): Promise<ViewInstance> {
     const { store, ledger, maxDashboardPanels: max } = this.host;
+    const dispatch = ledger.begin();
     const { revision, definitionId, scope, runtime } = await this.locate(
       boardId,
       'save',
@@ -138,7 +142,7 @@ export class InstanceWrites {
     // What an open board takes from the board saved is the ledger's to do
     // (`applyWriteEffect`), so a retry does it too: as it now is, or the
     // panel carried onto edits its reader made while this was out.
-    return (await ledger.dispatch(
+    return (await dispatch(
       {
         action: 'save',
         id: boardId,

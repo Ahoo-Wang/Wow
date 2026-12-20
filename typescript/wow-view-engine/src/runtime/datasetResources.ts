@@ -237,6 +237,8 @@ export class DatasetResources {
     }
   >();
   private readonly options: DatasetResourcesOptions;
+  /** For whom this reads: another object once `forgetCaller` was called. */
+  private calls: object = {};
 
   constructor(
     private readonly engine: DatasetRegistrar,
@@ -257,6 +259,24 @@ export class DatasetResources {
   }
 
   /**
+   * Forgets what was read for the caller so far, beside
+   * `ViewEngine.forgetCaller`: the datasets and their stored wording are what
+   * one caller may read. Every dataset registered is removed from the engine,
+   * and a refresh or a wording save still on its way lands in nothing, the
+   * refresh rejecting as one called off does; the next `refresh` registers what the next caller's catalogs list.
+   */
+  forgetCaller(): void {
+    this.calls = {};
+    this.generations.supersede(REFRESH);
+    this.inForceRun = Promise.resolve({ datasets: [], duplicates: [] });
+    for (const id of this.held.keys()) this.engine.unregister(id);
+    this.held.clear();
+    this.worded.clear();
+    this.derived.clear();
+    this.stored = new Map();
+  }
+
+  /**
    * Reads every catalog and brings the engine in step with what they list;
    * answers the datasets served and the ones left out as duplicates.
    *
@@ -269,6 +289,7 @@ export class DatasetResources {
    * abort.
    */
   async refresh(options: ReadOptions = {}): Promise<DatasetRefresh> {
+    const { calls } = this;
     try {
       return await this.generations.run(REFRESH, ticket => {
         const running = this.refreshAs(options, ticket);
@@ -276,8 +297,10 @@ export class DatasetResources {
         return running;
       });
     } catch (error) {
-      if (error instanceof Overtaken) return this.inForceRun;
-      throw error;
+      if (!(error instanceof Overtaken)) throw error;
+      if (this.calls !== calls)
+        throw new DOMException('The caller changed.', 'AbortError');
+      return this.inForceRun;
     }
   }
 
@@ -480,12 +503,14 @@ export class DatasetResources {
       save: async (wording, context) => {
         const store = this.catalogs[catalog].wordings;
         if (!store) return;
+        const { calls } = this;
         const revision = await store.set(
           id,
           wording,
           current.revision,
           context,
         );
+        if (this.calls !== calls) return;
         // A refresh's read of the wording that was out is older now.
         this.generations.confirm(wordingKey(catalog, id));
         const stored = new Map(this.stored);

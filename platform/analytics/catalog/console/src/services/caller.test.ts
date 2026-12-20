@@ -16,6 +16,7 @@ import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callerHeaders,
+  forgetOnChange,
   CallerStore,
   DEFAULT_TENANT,
   hasRole,
@@ -206,6 +207,48 @@ describe("the CoSec sign-in", () => {
     expect(listener).toHaveBeenCalledTimes(3);
   });
 
+  it("follows the token another tab signs in with, or out of", async () => {
+    const store = new CallerStore(localStorage, new TokenStorage());
+    const listener = vi.fn();
+    store.subscribe(listener);
+    // Another tab of this browser: its own token storage over the same key.
+    const otherTab = new TokenStorage();
+    otherTab.signIn({
+      accessToken: accessToken({ sub: "bob" }),
+      refreshToken: accessToken({ sub: "bob" }),
+    });
+    await vi.waitFor(() =>
+      expect(store.get()).toMatchObject({ user: "bob", via: "cosec" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(1);
+    otherTab.signOut();
+    await vi.waitFor(() => expect(store.get()).toBeNull());
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("names nobody once a token another tab took over with is signed out", async () => {
+    const store = new CallerStore(localStorage, new TokenStorage());
+    store.set(ALICE);
+    const otherTab = new TokenStorage();
+    const token = accessToken({ sub: "bob" });
+    otherTab.signIn({ accessToken: token, refreshToken: token });
+    await vi.waitFor(() => expect(store.get()).toMatchObject({ user: "bob" }));
+    otherTab.signOut();
+    await vi.waitFor(() => expect(store.get()?.user).not.toBe("bob"));
+    expect(store.get()).toBeNull();
+  });
+
+  it("keeps no caller of headers where a token is in force at the start", async () => {
+    new CallerStore(localStorage).set(ALICE);
+    const token = accessToken({ sub: "bob" });
+    new TokenStorage().signIn({ accessToken: token, refreshToken: token });
+    expect(new CallerStore(localStorage, new TokenStorage()).get()).toMatchObject(
+      { user: "bob" },
+    );
+    new TokenStorage().signOut();
+    expect(new CallerStore(localStorage, new TokenStorage()).get()).toBeNull();
+  });
+
   it("refuses a token that is not one, or has expired, and keeps the caller", () => {
     const store = new CallerStore(null, new TokenStorage());
     store.set(ALICE);
@@ -218,5 +261,24 @@ describe("the CoSec sign-in", () => {
       false,
     );
     expect(new CallerStore(null).signsIn).toBe(false);
+  });
+});
+
+describe("an engine kept over a change of caller", () => {
+  it("forgets once another is in force, or none, and not for the same one again", () => {
+    const callers = new CallerStore(null);
+    const engine = { forgetCaller: vi.fn() };
+    const alice: CatalogCaller = { user: "alice", tenant: "(platform)", roles: ["a"] };
+    callers.set(alice);
+    const stop = forgetOnChange(callers, engine);
+    callers.set({ ...alice });
+    expect(engine.forgetCaller).not.toHaveBeenCalled();
+    callers.set({ ...alice, user: "bob" });
+    expect(engine.forgetCaller).toHaveBeenCalledTimes(1);
+    callers.set(null);
+    expect(engine.forgetCaller).toHaveBeenCalledTimes(2);
+    stop();
+    callers.set(alice);
+    expect(engine.forgetCaller).toHaveBeenCalledTimes(2);
   });
 });

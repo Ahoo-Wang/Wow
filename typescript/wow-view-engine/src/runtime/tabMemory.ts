@@ -17,7 +17,7 @@ import type {
   ViewPreferences,
 } from '../model/index.js';
 import { tabsOf } from '../dashboard/index.js';
-import { Generations, type Ticket } from './generations.js';
+import { Generations } from './generations.js';
 import { isViewWriteError, type WriteHandle } from './write.js';
 
 /** What the memory borrows of the engine: the preferences and their writes. */
@@ -51,7 +51,7 @@ interface TabMemoryHost {
  */
 export class TabMemory {
   /** Which switch of each board is the last one made (`Generations.latest`). */
-  private readonly switches = new Generations<string>();
+  private switches = new Generations<string>();
   /** Each board's last switch in hand, so the next waits for it: one write at a time. */
   private readonly turns = new Map<string, Promise<void>>();
 
@@ -63,16 +63,26 @@ export class TabMemory {
     tabId: string,
   ): Promise<void> {
     const key = `${definitionId}\u0000${instanceId}`;
+    const { switches } = this;
     const before = this.turns.get(key) ?? Promise.resolve();
     // The ticket is issued now, at the switch, so a later switch made while
     // this one waits its turn is the later one.
-    const turn = this.switches.run(key, async ticket => {
+    const turn = switches.run(key, async ticket => {
       await before;
-      await this.write(ticket, definitionId, instanceId, tabId);
+      // Still the last one made, and by who is reading now (`forget`).
+      const latest = () =>
+        this.switches === switches && switches.latest(ticket);
+      await this.write(latest, definitionId, instanceId, tabId);
       if (this.turns.get(key) === turn) this.turns.delete(key);
     });
     this.turns.set(key, turn);
     return turn;
+  }
+
+  /** Leaves every switch not yet written unwritten: it was another reader's. */
+  forget(): void {
+    this.switches = new Generations();
+    this.turns.clear();
   }
 
   /**
@@ -82,16 +92,15 @@ export class TabMemory {
    * remembered ended the burst and took the later switch with it (#5508).
    */
   private async write(
-    ticket: Ticket<string>,
+    latest: () => boolean,
     definitionId: string,
     instanceId: string,
     tabId: string,
   ): Promise<void> {
     try {
-      if (!this.switches.latest(ticket)) return;
+      if (!latest()) return;
       await this.host.update(definitionId, current =>
-        !this.switches.latest(ticket) ||
-        current.lastTabs?.[instanceId] === tabId
+        !latest() || current.lastTabs?.[instanceId] === tabId
           ? null
           : {
               ...current,

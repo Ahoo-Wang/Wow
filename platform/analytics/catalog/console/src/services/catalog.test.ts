@@ -12,6 +12,7 @@
  */
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import { DatasetResources } from "@ahoo-wang/wow-view-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type CatalogCaller } from "./caller.ts";
 import { noRefresh } from "./cosec.ts";
@@ -54,6 +55,17 @@ function sent(fetch: ReturnType<typeof service>): Record<string, string> {
 const VIEWER: CatalogCaller = { user: "victor", tenant: "(0)", roles: [] };
 
 describe("the catalog services", () => {
+  it("has the engine and the datasets forget one caller's reads and writes when another signs in", () => {
+    const datasets = vi.spyOn(DatasetResources.prototype, "forgetCaller");
+    const callers = new CallerStore(null);
+    const { engine } = createCatalogServices(new TokenStorage(), callers);
+    const forget = vi.spyOn(engine, "forgetCaller");
+    callers.set({ user: "alice", tenant: "(0)", roles: [] });
+    callers.set({ user: "bob", tenant: "(0)", roles: [] });
+    expect(forget).toHaveBeenCalledTimes(2);
+    expect(datasets).toHaveBeenCalledTimes(2);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

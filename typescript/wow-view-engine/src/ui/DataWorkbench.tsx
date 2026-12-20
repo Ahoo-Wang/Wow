@@ -323,7 +323,10 @@ function useBoundRecord(
               const field = definition.fields.find(
                 entry => entry.name === cell.column.field,
               );
-              if (field?.reference) {
+              // A masked value is no id: there is nothing to look up or link.
+              // The column says so as the definition it ran on did, which
+              // the source's description may have narrowed.
+              if (field?.reference && !cell.column.masked) {
                 const key = `${field.reference.contextName}.${field.reference.aggregateName}`;
                 const entity = entities.get(key);
                 if (entity?.renderChip) {

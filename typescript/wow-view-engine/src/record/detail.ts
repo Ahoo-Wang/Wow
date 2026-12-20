@@ -39,7 +39,7 @@ export interface DetailSection {
  * way to filter, and has no value to show.
  */
 export function detailSections(
-  definition: Pick<DataViewDefinition, 'fields' | 'fieldGroups'>,
+  definition: Pick<DataViewDefinition, 'fields' | 'fieldGroups' | 'access'>,
 ): DetailSection[] {
   const valued = definition.fields.filter(
     field => !isFieldlessKind(field.kind),
@@ -52,13 +52,17 @@ export function detailSections(
       const field = byName.get(name);
       if (!field || placed.has(name)) return [];
       placed.add(name);
-      return [cardField(field)];
+      return [cardField(field, definition.access)];
     });
     if (fields.length > 0)
       sections.push({ id: group.id, label: group.label, fields });
   }
   const rest = valued.filter(field => !placed.has(field.name));
   if (rest.length > 0)
-    sections.push({ id: null, label: null, fields: rest.map(cardField) });
+    sections.push({
+      id: null,
+      label: null,
+      fields: rest.map(field => cardField(field, definition.access)),
+    });
   return sections;
 }

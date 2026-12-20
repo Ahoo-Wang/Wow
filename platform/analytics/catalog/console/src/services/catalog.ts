@@ -38,7 +38,7 @@ import {
   type ReferenceActions,
   type ReferenceSend,
 } from "@/views/referenceActions.ts";
-import { CallerStore, callerHeaders } from "./caller.ts";
+import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
 import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
 import { withCoSec } from "./cosec.ts";
 import { settingsStore, type SettingsStore } from "./settings.ts";
@@ -154,6 +154,46 @@ export function createCatalogServices(
       })
     : undefined;
   const serving = new ServingStore();
+  const datasets = new DatasetResources(engine, {
+    catalogs: {
+      ...directory,
+      ...(wordings ? { wordings } : {}),
+      // A node without a dataset query backend lists none, and the rows
+      // page says so, rather than the web server's 404.
+      list: (options) =>
+        directory.list(options).then(
+          (entries) => {
+            serving.set(true);
+            return entries;
+          },
+          (error: unknown) => {
+            if (!unrouted(error)) throw error;
+            serving.set(false);
+            return [];
+          },
+        ),
+    },
+    onError: (entry, error) =>
+      console.warn(
+        `[datasets] ${entry.context}.${entry.dataset} is not served`,
+        error,
+      ),
+    ...(wordings
+      ? {
+          onWordingError: (error: unknown) =>
+            console.warn(
+              "[datasets] dataset wordings could not be read",
+              error,
+            ),
+        }
+      : {}),
+  });
+  forgetOnChange(callers, {
+    forgetCaller() {
+      engine.forgetCaller();
+      datasets.forgetCaller();
+    },
+  });
   return {
     callers,
     fetcher,
@@ -161,40 +201,7 @@ export function createCatalogServices(
     engine,
     settings,
     serving,
-    datasets: new DatasetResources(engine, {
-      catalogs: {
-        ...directory,
-        ...(wordings ? { wordings } : {}),
-        // A node without a dataset query backend lists none, and the rows
-        // page says so, rather than the web server's 404.
-        list: (options) =>
-          directory.list(options).then(
-            (entries) => {
-              serving.set(true);
-              return entries;
-            },
-            (error: unknown) => {
-              if (!unrouted(error)) throw error;
-              serving.set(false);
-              return [];
-            },
-          ),
-      },
-      onError: (entry, error) =>
-        console.warn(
-          `[datasets] ${entry.context}.${entry.dataset} is not served`,
-          error,
-        ),
-      ...(wordings
-        ? {
-            onWordingError: (error: unknown) =>
-              console.warn(
-                "[datasets] dataset wordings could not be read",
-                error,
-              ),
-          }
-        : {}),
-    }),
+    datasets,
     references: referenceRoutes(fetcher),
   };
 }

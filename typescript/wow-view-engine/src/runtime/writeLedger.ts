@@ -22,7 +22,11 @@ import {
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
 import { storeCodeWord } from './failure/issues.js';
-import { LedgerFeed, type SettledWriteOutcome } from './ledgerFeed.js';
+import {
+  callerChanged,
+  LedgerFeed,
+  type SettledWriteOutcome,
+} from './ledgerFeed.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -123,11 +127,14 @@ export class WriteLedger {
    */
   private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
+  /** Whose writes these are: another object once `forget` was called. */
+  private calls: object = {};
   /** What the UI follows of `writes`; see `ledgerFeed.ts`. */
   private readonly feed = new LedgerFeed(
     this.writes,
     this.settled,
     this.owners,
+    () => this.calls,
   );
 
   constructor(host: WriteLedgerHost) {
@@ -141,7 +148,23 @@ export class WriteLedger {
   }
 
   /**
-   * A new logical write: a fresh `requestId`, then the one path out.
+   * The way out for a command that begins now. A command reads before it
+   * writes — the revision to write against, the preferences to write over, a
+   * query to wait for — and what it then sends is this caller's, so it asks
+   * for this before its first wait: once another is asking (`forget`), it is
+   * refused (`view.write.caller-changed`) and nothing is sent in their name.
+   */
+  begin(): WriteLedger['dispatch'] {
+    const { calls } = this;
+    return async (payload, runtime, options) => {
+      this.requireCalling(calls);
+      return this.dispatch(payload, runtime, options);
+    };
+  }
+
+  /**
+   * A new logical write: a fresh `requestId`, then the one path out. Called
+   * directly only by a command that waited for nothing (`begin`).
    * `target` is a runtime the write's effect acts on that is not the one it
    * goes out through — the board a panel's view is saved from, whose own
    * writes this one must not wait behind (`applyWriteEffect`). `scope` is
@@ -175,6 +198,25 @@ export class WriteLedger {
             requireSystemPanels(into.config, this.host.referenceOf, into.scope)
         : undefined,
     );
+  }
+
+  /**
+   * Forgets every outcome, held or settled, and leaves a write in flight to
+   * its caller alone: it lands in the store or not, and nothing is held of it,
+   * retried, or put in a cache for whoever calls next.
+   */
+  forget(): void {
+    this.calls = {};
+    for (const [requestId, owner] of this.owners)
+      if (owner.getSnapshot().write?.requestId === requestId)
+        owner.setWrite(null);
+    this.writes.clear();
+    this.settled.clear();
+    this.inFlight.clear();
+    this.owners.clear();
+    this.targets.clear();
+    this.scopes.clear();
+    this.feed.changed();
   }
 
   /** Replays the original intent under its original `requestId`. */
@@ -266,9 +308,13 @@ export class WriteLedger {
       );
     this.requireNoUnknownWrite(key, retryId);
     this.inFlight.add(key);
+    const { calls } = this;
 
     try {
-      if (before) await before();
+      if (before) {
+        await before();
+        this.requireCalling(calls);
+      }
       const requestId = retryId ?? this.nextRequestId();
       const context: WriteOptions = { requestId };
       if (runtime) this.owners.set(requestId, runtime);
@@ -278,20 +324,32 @@ export class WriteLedger {
       try {
         result = await this.send(payload, context);
       } catch (error) {
-        const state = await this.toWriteState(error, requestId, payload);
+        const state = await this.toWriteState(
+          error,
+          requestId,
+          payload,
+          this.calls === calls,
+        );
+        if (this.calls !== calls) throw new ViewWriteError(state);
+        // A delete that conflicts is answered by confirming again (§7.4), so
+        // the summary the user confirms against is the one the store now
+        // holds rather than the title and revision they asked to delete.
+        if (payload.action === 'delete' && state.kind === 'conflict')
+          this.host.noteInstance(state.remote as ViewInstance);
         this.writes.set(requestId, state);
         this.feed.changed();
         if (runtime && this.mayShow(runtime, payload, requestId))
           runtime.setWrite(state);
         throw new ViewWriteError(state);
       }
+      if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
       applyWriteEffect(this.host, payload, result, runtime, target);
       this.settle(requestId, 'landed');
       return result;
     } finally {
-      this.inFlight.delete(key);
+      if (this.calls === calls) this.inFlight.delete(key);
     }
   }
 
@@ -315,6 +373,11 @@ export class WriteLedger {
       shown.requestId === requestId ||
       !this.writes.has(shown.requestId)
     );
+  }
+
+  /** Refuses a command whose caller is no longer the one asking. */
+  private requireCalling(calls: object): void {
+    if (this.calls !== calls) throw callerChanged();
   }
 
   /** Each action against its own method on the port. */
@@ -365,6 +428,8 @@ export class WriteLedger {
     error: unknown,
     requestId: string,
     payload: WritePayload,
+    /** Whether its caller is still asking: what the store holds is read for no other. */
+    asking: boolean,
   ): Promise<WriteState> {
     if (!isViewStoreError(error))
       // Anything that does not speak the port's language is treated as an
@@ -412,7 +477,8 @@ export class WriteLedger {
         const remote =
           (payload.action === 'preferences'
             ? error.preferences
-            : error.instance) ?? (await this.fetchRemote(payload));
+            : error.instance) ??
+          (asking ? await this.fetchRemote(payload) : null);
         if (!remote)
           return {
             kind: 'rejected',
@@ -420,11 +486,6 @@ export class WriteLedger {
             payload,
             issue: issue('view.write.conflict-unreadable', []),
           };
-        // A delete that conflicts is answered by confirming again (§7.4), so
-        // the summary the user confirms against is the one the store now
-        // holds rather than the title and revision they asked to delete.
-        if (payload.action === 'delete')
-          this.host.noteInstance(remote as ViewInstance);
         return { kind: 'conflict', remote, requestId, payload };
       }
       default:
