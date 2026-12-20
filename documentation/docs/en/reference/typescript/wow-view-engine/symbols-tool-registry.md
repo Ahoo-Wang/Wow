@@ -51,7 +51,7 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 58 — with it
 | `SurfaceToolBinding` | type | Union of all view surface bindings registered in `ViewToolRegistry`. | — |
 | `ToolHostContext` | interface | Host-level context attached to `ViewToolRegistry` for blank-page discovery and routing. | — |
 | `ToolRegistryContext` | const | Context cascading an active `ViewToolRegistry` from `ViewHost` or a host shell to nested surfaces. | — |
-| `ToolSurfaceScope` | function | Scopes `ToolRegistryContext` so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state. | — |
+| `ToolSurfaceScope` | function | Scopes `ToolRegistryContext` so inactive KeepAlive or multi-tab subtrees unregister surfaces and forms without unmounting state, also those given a registry of their own. | — |
 | `ToolSurfaceScopeProps` | interface | Props for `ToolSurfaceScope`. | — |
 | `ViewToolRegistry` | interface | Registry tracking active view surfaces and open command/action forms. | — |
 | `WorkbenchActionDescriptor` | interface | Normalized descriptor of a record surface action, including its disabled reason. | — |
@@ -72,6 +72,6 @@ Every name `@ahoo-wang/wow-view-engine/tool-registry` exports — 58 — with it
 | `useRegisterForm` | function | Registers a mounted command or action form handle into the active `ViewToolRegistry`. | — |
 | `useReportRecordDetail` | function | Synchronizes a custom host detail drawer's live state into a `ReportRecordDetail` callback and automatically resets it to idle on unmount. | — |
 | `useScopedToolRegistry` | function | Returns the nearest `ToolRegistryContext` registry while `active` is true, or `null` when inactive. | — |
-| `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry. | — |
+| `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` registry; `null` inside an inactive `ToolSurfaceScope`, an explicit one included. | — |
 
 :::
