@@ -353,7 +353,13 @@ export async function handleRecordQuery(
       args.clearFilter === true,
       filterArg,
       def.fields,
+      runtime.kinds,
     );
+    if (next.refused) {
+      return toolError('invalid_arguments', next.refused, {
+        hint: 'Use op "and", "or" or "nor" for a filter group.',
+      });
+    }
     filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,

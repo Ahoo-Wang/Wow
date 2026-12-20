@@ -12,13 +12,23 @@
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type { DataViewConfig, TextResolver } from '../model/index.js';
+import type {
+  DataViewConfig,
+  DataViewDefinition,
+  FilterTree,
+  TextResolver,
+} from '../model/index.js';
 import { validateDataConfig } from '../runtime/execute.js';
 import type { ViewEngine, ViewRuntime } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
+import { blankConditionRefusal } from './filterShape.js';
+import {
+  entryFiltersShapeRefusal,
+  filterShapeRefusal,
+} from './filterInputShape.js';
 import {
   buildAdHocValidationError,
   validateAdHocKindMatch,
@@ -28,6 +38,13 @@ import {
   WORKBENCH_RESOLVE_LABELS_WARNING,
 } from './resolveLabels.js';
 import { toolError, toToolJsonObject } from './text.js';
+import { mapFilterAcross } from '../analysis/mapAcross.js';
+import {
+  admittedOn,
+  carriedScopeRefusal,
+  refusedFor,
+  scopeNotCarried,
+} from './carriedScope.js';
 import { isSensitiveKanban } from './inspectRecord.js';
 import { qualifiedFields } from './redact.js';
 import { waitForRuntimeQuery } from './wait.js';
@@ -79,6 +96,10 @@ export async function handleOpenAdHoc(
   const rawConfig = adHoc.config as Record<string, unknown>;
   const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);
   if (kindError) return kindError;
+  const shape =
+    filterShapeRefusal(rawConfig.filter) ??
+    entryFiltersShapeRefusal(rawConfig.elements, rawConfig.metrics);
+  if (shape) return toolError('invalid_arguments', shape);
   const config = normalizeAdHocConfig(
     def,
     engine.limits,
@@ -90,6 +111,17 @@ export async function handleOpenAdHoc(
     config,
   ).filter(found => found.severity === 'error');
   if (errors.length > 0) return buildAdHocValidationError(def, errors);
+  const blank = [
+    config.filter,
+    ...(config.kind === 'analysis'
+      ? config.metrics.map(metric =>
+          'filter' in metric ? metric.filter : undefined,
+        )
+      : []),
+  ]
+    .map(filter => blankConditionRefusal(filter, def.fields, engine.kinds))
+    .find(found => found !== undefined);
+  if (blank) return toolError('invalid_arguments', blank);
   if (
     config.kind === 'record' &&
     isSensitiveKanban(config, qualifiedFields(def.fields))
@@ -102,6 +134,11 @@ export async function handleOpenAdHoc(
       },
     );
   }
+
+  // The active view's scope travels with an ad-hoc question (#9914): as it
+  // is within its dataset, carried whole onto another, or refused.
+  const scoped = scopeCarriedOnto(entry, def, config, engine);
+  if ('error' in scoped) return scoped.error;
 
   const title =
     typeof adHoc.title === 'string' && adHoc.title.trim() !== ''
@@ -141,7 +178,7 @@ export async function handleOpenAdHoc(
         definitionId: defId,
         title,
         config,
-        scopeFilter: null,
+        scopeFilter: scoped.scope,
       });
       return workbenchResponse();
     }
@@ -157,7 +194,13 @@ export async function handleOpenAdHoc(
       );
     }
   }
-  const runtime = engine.create(defId, { title, audience: 'personal', config });
+  // The scope is in force from the first query, not set after it.
+  const runtime = engine.create(defId, {
+    title,
+    audience: 'personal',
+    config,
+    scopeFilter: scoped.scope,
+  });
   try {
     const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
     const settled = await waitForRuntimeQuery(
@@ -194,4 +237,52 @@ export async function handleOpenAdHoc(
   } finally {
     engine.close(runtime);
   }
+}
+
+/**
+ * The active surface's scope as an ad-hoc view of `def` running `config`
+ * takes it: as it is within the same dataset, carried whole onto another,
+ * and admitted with `config` as the runtime admits it (which runs
+ * un-narrowed where it refuses a scope), or an error where any of it cannot
+ * be; none where no record or analysis surface is active.
+ */
+function scopeCarriedOnto(
+  entry: SurfaceRegistrationEntry | null,
+  def: DataViewDefinition,
+  config: DataViewConfig,
+  engine: ViewEngine,
+): { readonly scope: FilterTree | null } | { readonly error: ToolJsonObject } {
+  if (
+    !entry ||
+    (entry.binding.kind !== 'record' && entry.binding.kind !== 'analysis')
+  ) {
+    return { scope: null };
+  }
+  const source = entry.binding.runtime;
+  const scope = source.scopeFilter;
+  if (!scope) return { scope: null };
+  const carried =
+    source.definition.id === def.id
+      ? { filter: scope, unmapped: [] }
+      : mapFilterAcross(
+          scope,
+          source.definition.fields,
+          def.fields,
+          admittedOn(def.fields, engine.kinds),
+        );
+  if (carried.unmapped.length > 0) {
+    return {
+      error: scopeNotCarried(
+        def.id,
+        carried.unmapped.map(
+          field => `${field} has no field there that admits it`,
+        ),
+      ),
+    };
+  }
+  if (!carried.filter) return { scope: null };
+  const refused = carriedScopeRefusal(def, config, carried.filter, engine);
+  if (refused.length > 0)
+    return { error: scopeNotCarried(def.id, refusedFor(refused)) };
+  return { scope: carried.filter };
 }

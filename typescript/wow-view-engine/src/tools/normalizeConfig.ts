@@ -33,7 +33,12 @@ import {
   type RuntimeLimits,
   type SummaryFunction,
 } from '../model/index.js';
-import { isFilterGroup, isFilterLeaf, isSimpleTree } from '../filter/index.js';
+import {
+  isFilterGroup,
+  isFilterLeaf,
+  isSimpleTree,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import {
   analysisScope,
   defaultAnalysisConfig,
@@ -41,10 +46,14 @@ import {
   momentMetrics,
 } from '../analysis/index.js';
 import { defaultRecordConfig } from '../record/index.js';
+import { normalizeFilterInput } from './normalizeFilter.js';
 import {
-  normalizeFilterInput,
-  normalizeQueryCondition,
-} from './normalizeFilter.js';
+  blankConditionRefusal,
+  groupOperatorOf,
+  readFilterNodes,
+  unknownGroupOp,
+} from './filterShape.js';
+import { filterShapeRefusal, lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject, normalizeSortDirection } from './text.js';
 
 const LOWER_BOUNDS: ReadonlySet<string> = new Set([
@@ -136,6 +145,7 @@ function formatReplacedFieldsWarning(
 export interface NextFilterResult {
   readonly filter: FilterTree;
   readonly warnings: readonly string[];
+  readonly refused?: string; // a group operator not and, or, nor
 }
 
 /**
@@ -150,37 +160,32 @@ export function buildNextFilterWithWarnings(
   clearFilter: boolean,
   filterArg: Record<string, unknown> | null,
   fields: readonly FieldDefinition[] = [],
+  kinds?: FieldKindRegistry,
 ): NextFilterResult {
   const base: FilterTree = clearFilter
     ? { op: FilterOperators.AND, children: [] }
     : current;
   if (!filterArg) return { filter: base, warnings: [] };
-  const rawOp = filterArg.op ?? filterArg.logic;
-  const op =
-    rawOp === FilterOperators.OR ? FilterOperators.OR : FilterOperators.AND;
-
-  let nodes: FilterNode[];
-  if (Array.isArray(filterArg.conditions)) {
-    nodes = filterArg.conditions
-      .filter(isRecordObject)
-      .flatMap(item => normalizeQueryCondition(item, fields));
-  } else if (
-    filterArg.conditions === undefined &&
-    typeof filterArg.field === 'string' &&
-    typeof filterArg.operator === 'string'
-  ) {
-    nodes = normalizeQueryCondition(filterArg, fields);
-  } else if (
-    filterArg.conditions === undefined &&
-    (Array.isArray(filterArg.children) ||
-      Array.isArray(filterArg.operands) ||
-      typeof filterArg.field === 'string')
-  ) {
-    const normalized = normalizeFilterInput(filterArg, fields);
-    nodes = isFilterGroup(normalized) ? normalized.children : [];
-  } else {
-    nodes = [];
-  }
+  // A group keeps its operator, at any depth and in any case, and a part
+  // that cannot be read refuses the filter (#9912).
+  const shape = filterShapeRefusal(filterArg);
+  if (shape) return { filter: base, warnings: [], refused: shape };
+  const input = lowerGroupOps(filterArg) as Record<string, unknown>;
+  const op = groupOperatorOf(input);
+  if (!op)
+    return { filter: base, warnings: [], refused: unknownGroupOp(input) };
+  const read = readFilterNodes(input, fields);
+  if (typeof read === 'string')
+    return { filter: base, warnings: [], refused: read };
+  const nodes: FilterNode[] = read;
+  const blank =
+    kinds &&
+    blankConditionRefusal(
+      { op: FilterOperators.AND, children: nodes },
+      fields,
+      kinds,
+    );
+  if (blank) return { filter: base, warnings: [], refused: blank };
 
   if (filterArg.mode === 'merge') {
     if (base.children.length === 0) {

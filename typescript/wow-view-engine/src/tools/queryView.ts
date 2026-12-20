@@ -70,12 +70,12 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'object',
       additionalProperties: false,
       description:
-        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or", conditions: [{ field, operator, value }] }. In "merge" mode, conditions on a field already in the current group replace the existing condition instead of duplicating it. Also accepts FilterTree / Wow FilterExpression shapes.',
+        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value }] }. "nor" matches what none of the conditions match. In "merge" mode, conditions on a field already in the current group replace the existing condition instead of duplicating it. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read as written is refused and nothing changes.',
       properties: {
         mode: { type: 'string', enum: ['merge', 'replace'] },
         op: {
           type: 'string',
-          enum: [FilterOperators.AND, FilterOperators.OR],
+          enum: [FilterOperators.AND, FilterOperators.OR, FilterOperators.NOR],
         },
         conditions: {
           type: 'array',

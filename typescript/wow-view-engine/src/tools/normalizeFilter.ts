@@ -21,6 +21,7 @@ import {
   type FilterOperatorName,
   type FilterTree,
   type FilterValue,
+  temporalOf,
 } from '../model/index.js';
 import {
   isFilterGroup,
@@ -34,6 +35,9 @@ import {
   isDateField,
   toReferenceValue,
 } from './normalizeDateValue.js';
+import { nullCondition } from './nullCondition.js';
+import { strictDateBound } from './strictDateBound.js';
+import { lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject } from './text.js';
 
 const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
@@ -85,6 +89,12 @@ function normalizeLeaf(
       }),
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
 ): FilterLeaf | null {
+  const blank = nullCondition(
+    leaf.field,
+    leaf.operator,
+    leaf as unknown as Readonly<Record<string, unknown>>,
+  );
+  if (blank) return blank;
   const cleanLeaf: FilterLeaf = {
     field: leaf.field,
     operator: leaf.operator,
@@ -230,7 +240,7 @@ function convertFieldExpression(
     op === FilterOperators.NOT_IN ||
     op === FilterOperators.CONTAINS_ALL
   ) {
-    const rawValues = expr.values;
+    const rawValues = expr.values ?? expr.value;
     const refVal =
       field?.kind === 'reference' ? toReferenceValue(rawValues) : null;
     return [makeLeaf(fieldName, op, refVal ?? rawValues ?? [])];
@@ -249,11 +259,19 @@ function convertFieldExpression(
         op === FilterOperators.GT || op === FilterOperators.GTE
           ? FilterOperators.GTE
           : FilterOperators.LTE;
+      // A date field compares by on-or-before and on-or-after only: a
+      // strict bound keeps its meaning by the adjacent one (#9913).
+      const value = strictDateBound(
+        op,
+        expr.value,
+        field.kind === 'date' && temporalOf(field).type === 'date',
+      );
+      if (value === undefined) return null;
       return [
         makeLeaf(
           fieldName,
           mappedOp,
-          coerceDateTimeValue(expr.value, mappedOp, field),
+          coerceDateTimeValue(value, mappedOp, field),
         ),
       ];
     }
@@ -386,24 +404,29 @@ function isLooseFilterLeaf(raw: unknown): raw is Record<string, unknown> & {
 /**
  * Normalizes either a `FilterTree` (coercing date/datetime leaf values,
  * `values`/`lowerBound`/`upperBound` aliases, and fieldless deletion leaves)
- * or a Wow DSL `FilterExpression` into a `FilterTree`.
+ * or a Wow DSL `FilterExpression` into a `FilterTree`, its group operators
+ * read in any case.
  */
 export function normalizeFilterInput(
   raw: unknown,
   fields: readonly FieldDefinition[],
 ): unknown {
+  return normalizeTree(lowerGroupOps(raw), fields);
+}
+
+function normalizeTree(
+  raw: unknown,
+  fields: readonly FieldDefinition[],
+): unknown {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
   if (isLogicalGroupLike(raw)) {
-    return normalizeFilterInput(
-      { op: raw.logic, children: raw.children },
-      fields,
-    );
+    return normalizeTree({ op: raw.logic, children: raw.children }, fields);
   }
   if (isFilterGroup(raw)) {
     const children: FilterNode[] = [];
     for (const child of raw.children) {
       if (isFilterGroup(child) || isLogicalGroupLike(child)) {
-        children.push(normalizeFilterInput(child, fields) as FilterNode);
+        children.push(normalizeTree(child, fields) as FilterNode);
       } else if (isFilterLeaf(child) || isLooseFilterLeaf(child)) {
         const normalized = normalizeLeaf(child, fieldsByName);
         if (normalized !== null) children.push(normalized);
@@ -439,7 +462,7 @@ export function normalizeFilterInput(
 export function normalizeQueryCondition(
   item: Record<string, unknown>,
   fields: readonly FieldDefinition[],
-): FilterNode[] {
+): FilterNode[] | null {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
   if (typeof item.field === 'string' && typeof item.operator === 'string') {
     const fieldName = item.field;
@@ -477,6 +500,8 @@ export function normalizeQueryCondition(
       ];
     }
     const rawValue = extractRawLeafValue(item, operator);
+    const blank = nullCondition(fieldName, operator, item);
+    if (blank) return [blank];
     const fieldDef = fieldsByName.get(fieldName);
     if (
       fieldDef?.kind === 'elementMatch' &&
@@ -500,11 +525,10 @@ export function normalizeQueryCondition(
   }
   if (isFilterGroup(item) || isLogicalGroupLike(item)) {
     const normalized = normalizeFilterInput(item, fields);
-    return isFilterGroup(normalized) ? [normalized] : [];
+    return isFilterGroup(normalized) ? [normalized] : null;
   }
   if (typeof item.op === 'string') {
-    const converted = convertExpressionNodes(item, fieldsByName);
-    if (converted !== null) return converted;
+    return convertExpressionNodes(item, fieldsByName);
   }
-  return [];
+  return null;
 }

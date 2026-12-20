@@ -651,7 +651,8 @@ describe('#9659: partial config defaults, date normalization in open_ad_hoc & vi
       (qRecUnknown.issues as { code: string; hint?: string }[])[0].hint,
     ).toContain('view_inspect');
 
-    // view_query (record) with malformed direct FilterExpression in args.filter falls back safely
+    // view_query (record) refuses a malformed direct FilterExpression and changes nothing
+    const beforeBadExpr = recRt.getSnapshot().draft.filter;
     const qRecBadExpr = (await query.execute(
       {
         targetId: 'rec-dates',
@@ -659,8 +660,8 @@ describe('#9659: partial config defaults, date normalization in open_ad_hoc & vi
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(qRecBadExpr.ok).toBe(true);
-    expect(qRecBadExpr.filterConditionCount).toBe(0);
+    expect(qRecBadExpr.code).toBe('invalid_arguments');
+    expect(recRt.getSnapshot().draft.filter).toEqual(beforeBadExpr);
 
     // open_ad_hoc strips stray capability metadata (e.g. aggregations) from elements[0]
     const strippedElemRes = (await explore.execute(

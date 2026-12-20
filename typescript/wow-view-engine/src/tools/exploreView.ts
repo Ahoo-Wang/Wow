@@ -329,6 +329,18 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           );
         }
         const resolvedSurface = deps.registry.resolveSurface(targetId);
+        // A surface's scope is not left behind by naming a surface that is
+        // not there, or none among several (#9914): asked which, instead.
+        const others =
+          resolvedSurface.status === 'not_found'
+            ? resolvedSurface.available
+            : resolvedSurface.status === 'ambiguous'
+              ? resolvedSurface.candidates
+              : [];
+        if (others.some(holdsScope)) {
+          const unresolved = resolveSurfaceOrError(deps.registry, targetId);
+          if (!unresolved.ok) return unresolved.error;
+        }
         const entry =
           resolvedSurface.status === 'ok' ? resolvedSurface.entry : null;
         const engine = entry?.binding.engine ?? hostCtx.engine;
@@ -477,4 +489,12 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
       );
     },
   };
+}
+
+/** Whether a surface's view runs within a host's scope. */
+function holdsScope(entry: SurfaceRegistrationEntry): boolean {
+  return (
+    (entry.binding.kind === 'record' || entry.binding.kind === 'analysis') &&
+    entry.binding.runtime.scopeFilter !== null
+  );
 }

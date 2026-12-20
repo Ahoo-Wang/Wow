@@ -52,6 +52,9 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { entryFiltersShapeRefusal } from './filterInputShape.js';
+import { blankConditionRefusal } from './filterShape.js';
+import type { FieldKindRegistry } from '../filter/index.js';
 import { waitForRuntimeQuery } from './wait.js';
 
 function hasAliasedObjects(
@@ -99,6 +102,7 @@ function patchAnalysisFields(
   current: AnalysisViewConfig,
   analysisArg: Record<string, unknown>,
   def: AnalysisSurfaceBinding['runtime']['definition'],
+  kinds: FieldKindRegistry,
 ):
   | {
       readonly ok: true;
@@ -107,6 +111,11 @@ function patchAnalysisFields(
       readonly questionChanged: boolean;
     }
   | { readonly ok: false; readonly error: ToolJsonObject } {
+  const shape = entryFiltersShapeRefusal(
+    analysisArg.elements,
+    analysisArg.metrics,
+  );
+  if (shape) return { ok: false, error: toolError('invalid_arguments', shape) };
   let nextConfig = current;
   let configChanged = false;
   let questionChanged = false;
@@ -163,6 +172,13 @@ function patchAnalysisFields(
         ? { ...entry, filter: normalizeFilterInput(entry.filter, metricFields) }
         : entry,
     );
+    for (const entry of normalizedMetrics) {
+      const blank = isRecordObject(entry)
+        ? blankConditionRefusal(entry.filter, metricFields, kinds)
+        : undefined;
+      if (blank)
+        return { ok: false, error: toolError('invalid_arguments', blank) };
+    }
     nextConfig = {
       ...nextConfig,
       metrics: normalizedMetrics as unknown as [
@@ -325,7 +341,13 @@ export async function handleAnalysisQuery(
       args.clearFilter === true,
       filterArg,
       def.fields,
+      runtime.kinds,
     );
+    if (next.refused) {
+      return toolError('invalid_arguments', next.refused, {
+        hint: 'Use op "and", "or" or "nor" for a filter group.',
+      });
+    }
     filterWarnings = next.warnings;
     nextConfig = {
       ...nextConfig,
@@ -345,7 +367,12 @@ export async function handleAnalysisQuery(
   }
 
   if (analysisArg) {
-    const patched = patchAnalysisFields(nextConfig, analysisArg, def);
+    const patched = patchAnalysisFields(
+      nextConfig,
+      analysisArg,
+      def,
+      runtime.kinds,
+    );
     if (!patched.ok) return patched.error;
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;
