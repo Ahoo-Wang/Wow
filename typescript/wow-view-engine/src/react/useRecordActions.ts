@@ -17,6 +17,7 @@ import type { RecordRow } from '../record/index.js';
 import {
   type ActionInputError,
   actionState,
+  askedOver,
   asksFirst,
   choiceOf,
   confirmOf,
@@ -49,6 +50,7 @@ import {
   type PendingFieldOptions,
 } from './actionFieldOptions.js';
 import {
+  answerValues,
   namesOf,
   pressedRowOf,
   rowsHeld,
@@ -431,7 +433,11 @@ function buildPendingAction(
     place,
     keys,
     input,
-    confirm: confirmOf(action, input),
+    confirm: confirmOf(
+      action,
+      input,
+      rowsHeld(askedOver(place, keys, split.able), rowOf),
+    ),
     form: action.form !== undefined && choice === null,
     able: split.able,
     refused: refusalsByReason(split.refused),
@@ -522,13 +528,17 @@ export function useKeyedRecordActions({
   const execute = useCallback(
     (
       pressed: Pressed,
+      /** The question as it was answered, or the one that was not asked. */
+      confirm: ActionConfirm | null,
+      /** The records it counted. */
+      answered: readonly RecordKey[],
       resolvedOptions?: Readonly<Record<string, PendingFieldOptions>>,
     ) => {
       const { action, place, keys, input } = pressed;
-      const confirm = confirmOf(action, input);
-      const value = valueOf(action, input, resolvedOptions);
       const pressedOf = pressedRowOf(pressed.rows);
       const names = namesOf(keys, pressedOf, rowName);
+      const value = valueOf(action, input, resolvedOptions);
+      const values = answerValues(confirm, answered, names, value);
       // The records whose input the source refused, which the form comes
       // back over once the run has settled — the runner's refresh.
       const refusals = new Map<RecordKey, ActionInputError>();
@@ -545,7 +555,7 @@ export function useKeyedRecordActions({
         },
         {
           title: confirm?.action ?? action.label,
-          ...(value === null ? {} : { values: { value } }),
+          ...(Object.keys(values).length > 0 ? { values } : {}),
           operation: action.id,
           ...(action.timeout === undefined ? {} : { timeout: action.timeout }),
           ...(action.done === undefined ? {} : { done: action.done }),
@@ -590,8 +600,8 @@ export function useKeyedRecordActions({
       };
       if (target.keys.length === 0) return;
       setNow(clock.now());
-      if (asksFirst(action, place, input)) setPressed(target);
-      else execute(target);
+      if (asksFirst(action, place, input, target.rows)) setPressed(target);
+      else execute(target, confirmOf(action, input, target.rows), target.keys);
     },
     [actions, busy, selection, selectedRows, rowOf, execute, clock, setNow],
   );
@@ -640,7 +650,12 @@ export function useKeyedRecordActions({
     )
       return;
     setPressed(null);
-    execute(pressed, pending.fieldOptions);
+    execute(
+      pressed,
+      pending.confirm,
+      askedOver(pending.place, pending.keys, pending.able),
+      pending.fieldOptions,
+    );
   }, [pressed, pending, execute]);
 
   const cancel = useCallback(() => setPressed(null), []);

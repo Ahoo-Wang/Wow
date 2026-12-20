@@ -24,6 +24,7 @@
 import { types } from 'node:util';
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -129,6 +130,30 @@ describe('in a development build', () => {
     // whole record, so the shipped order is still refused.
     expect(shipButton('o-2').getAttribute('aria-disabled')).toBe('true');
     expect(shipButton('o-1').getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('tells of a field only the question reads', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const { told } = await open([
+      {
+        id: 'hold',
+        label: 'Hold',
+        primary: true,
+        confirm: (_input, rows = []) => ({
+          title: 'Hold {was}?',
+          values: { was: String(rows[0]?.data.status) },
+        }),
+        run: () => Promise.resolve(),
+      },
+    ]);
+    expect(told()).toEqual([]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Hold' })[0]!);
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(told()).toHaveLength(1));
+    expect(told()[0]?.params).toMatchObject({
+      action: 'hold',
+      field: 'status',
+    });
   });
 
   it('tells of one field once for the view, whichever action reads it and however often', async () => {

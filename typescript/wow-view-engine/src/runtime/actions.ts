@@ -129,11 +129,20 @@ export type ActionForm = Readonly<Record<string, ActionFormField>>;
 /**
  * The question an action asks before it runs. Words are keys or text;
  * `{count}` is how many records it is for (with a `-one` form where a
- * language says one apart), `{value}` the option a choice picked.
+ * language says one apart), `{value}` the option a choice picked, and any
+ * other `{name}` what `values` holds for it.
  */
 export interface ActionConfirm {
   title: string;
   body?: string;
+  /**
+   * Words of the question's own, by name: what the records it was asked over
+   * say, which no key can (`{where}` in 'Skip {count} entries of {where}?').
+   * Each is words or a key, said first; what is neither text nor a number is
+   * left out, its `{name}` staying as written. Where the engine has a `{count}`,
+   * `{value}` or `{record}` of its own, that one is said.
+   */
+  values?: Readonly<Record<string, string>>;
   /**
    * The confirming button, and the run's name on the outcome line; the
    * action's label by default.
@@ -178,11 +187,20 @@ export interface RecordAction {
    */
   changesAt?(row: RecordRow, context: ActionContext): Date | null | undefined;
   /**
-   * Ask first; a function of the input, where the words depend on it. Its
-   * words are said with `{count}` (how many records), `{value}` (a choice's
-   * option) and `{record}` (the record's key, when it is one record).
+   * Ask first; a function of the input and the records, where the words
+   * depend on them. Its words are said with `{count}` (how many records),
+   * `{value}` (a choice's option), `{record}` (the record's key, when it is
+   * one record) and the question's own `values`.
+   *
+   * `rows` are the records the question counts, as they were pressed: over a
+   * selection the ones that take the action, or all of them while none does;
+   * a record the view does not hold is counted and not among them.
+   * The engine always hands them; they are optional for a caller of the
+   * host's own that has none.
    */
-  readonly confirm?: ActionConfirm | ((input: ActionInput) => ActionConfirm);
+  readonly confirm?:
+    | ActionConfirm
+    | ((input: ActionInput, rows?: readonly RecordRow[]) => ActionConfirm);
   /**
    * What the command needs besides the record. A form of one field with
    * options is a choice: its options are offered in the menu, and the one
@@ -421,25 +439,46 @@ export function invalidInput(
 }
 
 /**
- * The question an action asks with this input, or `null`. A question the
- * host computes and that throws is the host's bug: the action is asked by
- * its name rather than sent unasked or taking the surface down.
+ * A question whose `values` are words, whatever the host's code put there —
+ * a column read as text that holds `null` — so every place that says it says
+ * the same, and none is taken down by it.
+ */
+function worded(asked: ActionConfirm): ActionConfirm {
+  if (asked.values === undefined) return asked;
+  const values: Record<string, string> = {};
+  for (const [name, value] of Object.entries(
+    (asked.values ?? {}) as Readonly<Record<string, unknown>>,
+  ))
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'bigint'
+    )
+      values[name] = String(value);
+  return { ...asked, values };
+}
+
+/**
+ * The question an action asks with this input over these records, or `null`.
+ * A question the host computes and that throws is the host's bug: the action
+ * is asked by its name rather than sent unasked or taking the surface down.
  */
 export function confirmOf(
   action: RecordAction,
   input: ActionInput,
+  rows?: readonly RecordRow[],
 ): ActionConfirm | null {
   const confirm = action.confirm;
   if (!confirm) return null;
-  if (typeof confirm !== 'function') return confirm;
+  if (typeof confirm !== 'function') return worded(confirm);
   try {
-    const asked: unknown = confirm(input);
+    const asked: unknown = confirm(input, rows);
     if (
       typeof asked === 'object' &&
       asked !== null &&
       typeof (asked as ActionConfirm).title === 'string'
     )
-      return asked as ActionConfirm;
+      return worded(asked as ActionConfirm);
   } catch {
     // Asked by name, below.
   }
@@ -456,10 +495,11 @@ export function asksFirst(
   action: RecordAction,
   place: ActionPlace,
   input: ActionInput,
+  rows?: readonly RecordRow[],
 ): boolean {
   if (place === 'bulk') return true;
   if (action.form && !choiceOf(action)) return true;
-  const confirm = confirmOf(action, input);
+  const confirm = confirmOf(action, input, rows);
   return confirm !== null && confirm.ask !== 'bulk';
 }
 
@@ -522,6 +562,19 @@ export function splitFor(
     else refused.push({ key, reason: state.reason ?? UNAVAILABLE });
   }
   return { able, refused };
+}
+
+/**
+ * The records a question is asked over, which its `{count}` counts: over a
+ * selection the ones that take the action, or all of them while none does;
+ * at a record, that record.
+ */
+export function askedOver(
+  place: ActionPlace,
+  keys: readonly RecordKey[],
+  able: readonly RecordKey[],
+): readonly RecordKey[] {
+  return place === 'bulk' && able.length > 0 ? able : keys;
 }
 
 /** The refused, by reason, the commonest first; ties keep their order. */

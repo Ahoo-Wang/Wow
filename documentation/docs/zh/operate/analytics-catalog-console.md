@@ -19,7 +19,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 [`deploy/analytics-catalog`](https://github.com/Ahoo-Wang/Wow/tree/main/deploy/analytics-catalog) 里是它用于 Wow chart 的 values，两个节点，基于 MongoDB（或用 `values-postgres.yaml` 改用 PostgreSQL），沿用与 eShop 服务相同的选择（[Kubernetes](./kubernetes)）：
 
 1. 先构建控制台，再构建服务端的发行包（它会把控制台的构建复制进 `ui/` 文件夹），然后构建镜像。
-2. 提供 MongoDB，以及各服务的 Sink 写入的 ClickHouse 仓库。目录不在 ClickHouse 中建表；它的账户需要在数据集的库 `wow_datasets` 上拥有 `CREATE DATABASE`、`CREATE VIEW` 与 `DROP VIEW` 权限，以及对视图读取的源表的 `SELECT` 权限。在它读取的每个库中，能建表或改表的账户可以造一张 `wow_catalog`，让其中的行写上任何写入者：目录会拒绝 `writer` 不是 `MATERIALIZED currentUser()`、引擎不是 `ReplacingMergeTree` 的 `wow_catalog`，但一次 `ALTER` 可以把普通的 `writer` 改成物化列，而已插入的行保持原值。只把这些库上的 `CREATE TABLE` 和 `ALTER` 权限授予你当作写入者信任的账户（`wow.analytics.catalog.trusted-writers`）。
+2. 提供 MongoDB，以及各服务的 Sink 写入的 ClickHouse 仓库。目录不在 ClickHouse 中建表；它的账户需要在数据集的库 `wow_datasets` 上拥有 `CREATE DATABASE`、`CREATE VIEW` 与 `DROP VIEW` 权限，以及对视图读取的源表的 `SELECT` 权限。在它读取的每个库中，能建表或改表的账户可以造一张 `wow_catalog`，让其中的行写上任何写入者：目录会拒绝 `writer` 不是 `MATERIALIZED currentUser()`、引擎不是 `ReplacingMergeTree` 的 `wow_catalog`，但一次 `ALTER` 可以把普通的 `writer` 改成物化列，而已插入的行保持原值。只把这些库上的 `CREATE TABLE` 和 `ALTER` 权限授予你当作写入者信任的账户（`wow.analytics.catalog.trusted-writers`）。`wow_catalog` 上的 `INSERT` 权限同样意味着信任，只属于各 Sink 的账户。目录在启动时以及此后每五分钟读取一次服务器的授权，若有 `trusted-writers` 之外的账户持有这张表的 `INSERT` 权限（经由角色持有的也算），就在日志中警告并列出这些账户；它不会因此拒绝任何东西，设置 `wow.analytics.catalog.watch.enabled: false` 时也照常查看。管理员账户的这项权限也应收回：`REVOKE INSERT ON <db>.wow_catalog FROM <account>`。为此它的账户需要 `system.grants` 与 `system.role_grants` 的 `SELECT` 权限（`GRANT SELECT ON system.grants TO <account>` 与 `GRANT SELECT ON system.role_grants TO <account>`）：没有这些权限时**什么都不检查**，日志会说明一次。若授权或收回所用的名字是这张表或其所在库名字的开头部分，它可能是通配授权，而服务器的列表看不出来：这样的账户会单独列出。在集群上只读取目录所连接的那台服务器；没有受信任的写入者时，没有什么需要检查。
 3. 以 `cosec` profile 运行节点，放在 CoSec 网关之后：网关验证每个数据负责人的访问令牌，并转发它验证过的身份（`CoSec-Identity`），服务读取这个身份，自己不持有任何密钥。服务信任这个请求头，所以只有网关能到达它的 HTTP 端口；清单中的网络策略就是这样设置的（[保护部署](./security#put-the-gateway-in-front)）。
 
 控制台使用 hash 路由（`/#/sources`、`/#/datasets`），所以服务端不需要为它的页面设置回退。
@@ -56,7 +56,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 - **Wow 表的值降低保护**（其 `wow_catalog` 行现在要求如此）只有在审批者接受后才生效。除此之外，Wow 表的保护只能收紧。
 - **分析师的数据源变为已审查**只能由审批者（或管理员）完成，前提是已声明它的租户列（或它是共享维度），并且每个字符串列的保护都已审查。
 
-**决定只对读到的那条记录有效。** 对数据源或数据集的每个操作和每次编辑都带着作出决定时那条记录的版本；审批降低的保护时，只点名那条记录当时待审批的值。记录在此期间变了（编辑者请求发布另一份定义，数仓又降低了另一个值），目录以冲突拒绝该命令，控制台重新读取记录：查看后再作决定。
+**决定只对读到的那条记录有效。** 对数据源或数据集的每个操作和每次编辑都带着作出决定时那条记录的版本；审批降低的保护时，只点名那条记录当时待审批的值。记录在此期间变了（编辑者请求发布另一份定义，数仓又降低了另一个值），目录以冲突拒绝该命令，控制台重新读取记录：查看后再作决定。确认框说明决定的是什么：审批降低保护的是哪些值，以及请求的发布为什么需要审批。
 
 等待中的发布在「待审批」里，审批者批准它（这会编译并发布它）或拒绝它。被拒绝或等待中的发布不会改变查询读取的内容：正在提供的版本继续提供。
 

@@ -74,7 +74,8 @@ holds one is refused on every request (Operate › Security, Platform roles).
 Swagger UI: http://localhost:8087/swagger-ui.html
 
 `wow.analytics.catalog.*`: `connection` (`default`), `databases` (`wow.clickhouse.database` when empty),
-`trusted-writers.<account>` (the contexts it is trusted for), `refresh-interval` (30s), `watch.enabled` (on).
+`trusted-writers.<account>` (the contexts it is trusted for; the catalog warns of any other account that holds `INSERT` on a
+`wow_catalog`, when its own may `SELECT` from `system.grants` and `system.role_grants`), `refresh-interval` (30s), `watch.enabled` (on).
 `wow.analytics.catalog.datasets.*`: `database` (`wow_datasets`; the account needs `CREATE DATABASE`, `CREATE VIEW` and
 `DROP VIEW` there), `retention` (7d), `serving.enabled` (on), `refresh-interval` (5s), `reconcile-interval` (5m). The approval switches,
 `require-source-approval` and `require-publication-approval`, are off by default. A node that serves

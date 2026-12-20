@@ -67,7 +67,7 @@ function summarizeDeclaredRowActions(
         available: state.available,
         disabledReason:
           state.reason === null ? null : resolveText(state.reason, resolver),
-        asksFirst: asksFirst(action, 'row', {}),
+        asksFirst: asksFirst(action, 'row', {}, [row]),
         hasForm,
         ...(action.moves ? { movesField: action.moves } : {}),
         ...choiceSummary(action, resolver),

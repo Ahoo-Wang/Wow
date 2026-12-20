@@ -96,6 +96,7 @@ function inputFor(action: RecordAction, option: FieldOption): ActionInput {
 function ActionItem({
   action,
   place,
+  rows,
   input,
   disabled,
   onClick,
@@ -103,6 +104,8 @@ function ActionItem({
 }: {
   action: RecordAction;
   place: ActionPlace;
+  /** The record it is for; a selection always asks, whatever it holds. */
+  rows?: readonly RecordRow[] | undefined;
   /** What the press gives: a choice's option; nothing else. */
   input?: ActionInput;
   disabled: boolean;
@@ -113,10 +116,12 @@ function ActionItem({
   // question, a form — and so leaves it there when the menu closes
   // (`DialogMenuItem`): the press's own rule, asked with the input it will
   // be asked with, so the item and the press never disagree.
-  const opens = asksFirst(action, place, {
-    ...initialInput(action),
-    ...input,
-  });
+  const opens = asksFirst(
+    action,
+    place,
+    { ...initialInput(action), ...input },
+    rows,
+  );
   const Item = opens ? DialogMenuItem : DropdownMenuItem;
   const danger = action.tone === 'danger';
   return (
@@ -137,6 +142,7 @@ function ActionItem({
 function ChoiceItems({
   action,
   place,
+  rows,
   choices,
   disabled,
   onStart,
@@ -144,6 +150,7 @@ function ChoiceItems({
 }: {
   action: RecordAction;
   place: ActionPlace;
+  rows?: readonly RecordRow[];
   choices: readonly { option: FieldOption; available: boolean }[];
   disabled: boolean;
   onStart: Start;
@@ -164,6 +171,7 @@ function ChoiceItems({
             key={String(option.value)}
             action={action}
             place={place}
+            rows={rows}
             input={input}
             disabled={disabled || !available}
             onClick={() => onStart(action, input, opener.current)}
@@ -332,6 +340,7 @@ export function RowActionButtons({
                     key={view.action.id}
                     action={view.action}
                     place={place}
+                    rows={[row]}
                     disabled={busy || !view.available}
                     onClick={() => onStart(view.action, {}, more.current)}
                   >
@@ -348,6 +357,7 @@ export function RowActionButtons({
                 <ChoiceItems
                   action={view.action}
                   place={place}
+                  rows={[row]}
                   choices={view.choices ?? []}
                   disabled={busy || !view.available}
                   onStart={onStart}
