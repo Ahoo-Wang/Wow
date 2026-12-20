@@ -237,7 +237,7 @@ internal class PostgresDatasetAggregationCompiler(
         val value = filters.numeric(expr)
         val sumFilter = filterClause(filters, metric.filter)
         val countFilter = filterClause(filters, metric.filter)
-        return "trim_scale(sum($value)$sumFilter / NULLIF(count($value)$countFilter * $DECIMAL128_UNIT, 0))"
+        return exactAverage(value, sumFilter, countFilter)
     }
 
     private fun tieColumns(filters: PostgresDatasetFilterCompiler): List<String> =
@@ -307,6 +307,5 @@ internal class PostgresDatasetAggregationCompiler(
 
     private companion object {
         const val PERCENT = 100.0
-        const val DECIMAL128_UNIT = "1.0000000000000000000000000000000000"
     }
 }
