@@ -32,6 +32,13 @@
 name: Helm Chart Deploy
 on:
   workflow_call:
+    # Each secret it reads, passed by name: a called workflow gets no other
+    # (package-deploy.yml, #8453).
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
 
 permissions: {}
 

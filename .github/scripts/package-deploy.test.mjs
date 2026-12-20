@@ -74,9 +74,13 @@ test('the job that signs installs nothing from npm, before or while it signs', (
 });
 
 test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-deploy's pinned npm", () => {
+  // `chart` and `images` pass the registries' credentials to the workflows
+  // they call, and run no step of their own here.
   assert.deepEqual(holders.sort(), [
     'central-deploy',
+    'chart',
     'github-deploy',
+    'images',
     'npm-deploy',
     'preflight',
   ]);
@@ -684,4 +688,69 @@ test('what a release publishes is admitted once: only package-deploy.yml starts 
         upstream(name).has('admission'),
         `${name} does not wait for admission`,
       );
+});
+
+test('a called workflow is given by name the secrets it reads, and no other: no workflow passes them all', () => {
+  const text = file =>
+    readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+  // The secrets a workflow reads, `secrets.X` or `secrets['X']`, but the job's
+  // own token, which every job has.
+  const reads = file =>
+    [
+      ...new Set(
+        [
+          ...text(file).matchAll(
+            /secrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])/g,
+          ),
+        ].map(([, dotted, quoted]) => dotted ?? quoted),
+      ),
+    ]
+      .filter(name => name !== 'GITHUB_TOKEN')
+      .sort();
+  for (const file of WORKFLOWS)
+    assert.doesNotMatch(
+      text(file),
+      /^[ \t]*secrets:[ \t]*inherit\b/m,
+      `${file} passes every secret to the workflow it calls`,
+    );
+  const called = WORKFLOWS.filter(file =>
+    triggersOf(file).includes('workflow_call'),
+  );
+  assert.deepEqual(called, ['chart-deploy.yml', 'image-deploy.yml']);
+  for (const file of called) {
+    // What its workflow_call declares, each required.
+    const on = /^on:\n((?:(?: .*)?\n)+)/m.exec(text(file))?.[1] ?? '';
+    const declared = /^ {4}secrets:\n((?: {6,}.*\n)+)/m.exec(on)?.[1] ?? '';
+    const names = [...declared.matchAll(/^ {6}([A-Za-z_]\w*):/gm)].map(
+      ([, name]) => name,
+    );
+    assert.deepEqual([...names].sort(), reads(file), `${file} declares`);
+    for (const name of names)
+      assert.match(
+        declared,
+        new RegExp(`^ {6}${name}:\\n {8}required: true$`, 'm'),
+        `${file} requires ${name}`,
+      );
+    // What the job of package-deploy.yml that calls it passes: each by its
+    // own name, and nothing else.
+    const [, { body }] = Object.entries(jobs).find(([, job]) =>
+      new RegExp(
+        `^ {4}uses: \\./\\.github/workflows/${file.replace('.', '\\.')}$`,
+        'm',
+      ).test(job.body),
+    );
+    const passed = /^ {4}secrets:\n((?: {6}.*\n)+)/m.exec(body)?.[1] ?? '';
+    assert.deepEqual(
+      [...passed.matchAll(/^ {6}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gm)].map(
+        ([, to, from]) => `${to}=${from}`,
+      ),
+      names.map(name => `${name}=${name}`),
+      `package-deploy.yml passes ${file}`,
+    );
+    assert.equal(
+      passed.split('\n').filter(Boolean).length,
+      names.length,
+      `package-deploy.yml passes ${file} only these`,
+    );
+  }
 });
