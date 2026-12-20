@@ -54,7 +54,7 @@ class ClickHouseSinkEngineTest {
         sinks(Ddl.VALIDATE, 30.days).sinkOf("shop", "order").prepare()
         val schema = sinks().schemaOf(ORDER)
         ClientStatements(client).engine(database, schema.state).assert()
-            .isEqualTo(ClickHouseEngine("ReplacingMergeTree", "version", "tenant_id, aggregate_id", "", null))
+            .isEqualTo(ClickHouseEngine("ReplacingMergeTree", "replacing_order", "tenant_id, aggregate_id", "", null))
     }
 
     @Test
@@ -69,6 +69,39 @@ class ClickHouseSinkEngineTest {
                 "shop__order__state is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)",
             )
         }
+    }
+
+    /** The tables a pre-release made, whose `_state` kept the highest version alone (#9825), and the stated way out. */
+    @Test
+    fun `an earlier _state is refused, and filled again once it and its view are dropped`(): Unit = runTest {
+        val schema = sinks().schemaOf(ORDER)
+        val added = listOf("access_as_of", "access_is_stamp", "replacing_order").map { "    `$it`" }
+        schema.ddl.map { ddl ->
+            ddl.lines().filterNot { line -> added.any(line::startsWith) }.joinToString("\n")
+                .replace(", access_as_of\nFROM", "\nFROM").replace("(replacing_order)", "(version)")
+                // The base table's columns ended with the one left out.
+                .replace("CODEC(ZSTD(1)),\n)", "CODEC(ZSTD(1))\n)")
+        }.forEach(::execute)
+        execute(
+            "INSERT INTO $database.${schema.stateEvents} (id, tenant_id, aggregate_id, version, access) " +
+                "VALUES ('order-9', 'tenant-1', 'order-9', 1, '{}')",
+        )
+        listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+            refusal(ddl).assert().contains(
+                "shop__order__state is a ReplacingMergeTree(version), where the Sink makes a " +
+                    "ReplacingMergeTree(replacing_order)",
+                "raise the Sink's generation",
+            )
+        }
+
+        execute("DROP VIEW $database.${schema.stateView}")
+        execute("DROP TABLE $database.${schema.state}")
+        sinks().sinkOf("shop", "order").write(listOf(recordOf()))
+        sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
+        val statements = ClientStatements(client)
+        statements.columns(database, schema.stateEvents).map { it.name }.assert().contains("access_as_of")
+        statements.stateRows(database, schema.state, listOf(recordOf().ref)).single()
+            .get("access_as_of").intValue().assert().isEqualTo(1)
     }
 
     @Test

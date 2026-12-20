@@ -105,10 +105,12 @@ data class ClickHouseObject(
  * - `<ctx>__<agg>__state_events`, the base table the Sink inserts into: a ReplacingMergeTree partitioned by the month
  *   of `commit_time`, ordered by `(tenant_id, aggregate_id, version)`, one row per commit ([ClickHouseRows]); with a TTL
  *   on `commit_time` when [AggregateSinkOptions.historyTtl] is set.
- * - `<ctx>__<agg>__state`, a ReplacingMergeTree(version) ordered by `(tenant_id, aggregate_id)`, the current state:
+ * - `<ctx>__<agg>__state`, a ReplacingMergeTree(replacing_order) ordered by `(tenant_id, aggregate_id)`, the current
+ *   state: the newest commit's row stays, and of one commit's rows the one whose access attributes are of the newest
+ *   version, an access stamp's over the commit's own ([ReplacingOrder]), whatever order they were inserted in. It is
  *   filled by the materialized view `<ctx>__<agg>__state_mv` from the base table, with the base table's columns but
  *   the events and the headers, which the history keeps ([STATE_COLUMNS]); and the columns ClickHouse computes from
- *   them when a row is inserted ([computed]): an access column per access attribute ([accessColumns]), then a
+ *   them when a row is inserted ([computed]): its replacing order, an access column per access attribute ([accessColumns]), then a
  *   flat column per top-level scalar of the state ([flatColumns]), each with its fingerprint in its comment.
  * - `<ctx>__<agg>__events`, a ReplacingMergeTree ordered by `(tenant_id, aggregate_id, version, event_index)`, one row
  *   per event: filled by `<ctx>__<agg>__events_mv`, which `ARRAY JOIN`s the
@@ -141,8 +143,9 @@ class ClickHouseSinkSchema(
     /** The access columns of `_state`: the built-in `owner` and `space`, then one per declared attribute ([AccessColumns]). */
     val accessColumns: List<ComputedColumn> = emptyList(),
 ) {
-    /** The columns `_state` computes, in its order: the access columns, then the flat ones. */
-    val computed: List<ComputedColumn> = accessColumns + flatColumns.map(ComputedColumn::of)
+    /** The columns `_state` computes, in its order: the replacing order, the access columns, then the flat ones. */
+    val computed: List<ComputedColumn> =
+        listOf(ReplacingOrder.COLUMN) + accessColumns + flatColumns.map(ComputedColumn::of)
 
     val stateEvents: String = nameOf(type, STATE_EVENTS)
     val state: String = stateOf(type)
@@ -170,7 +173,7 @@ class ClickHouseSinkSchema(
                 createTable(
                     state,
                     STATE_COLUMNS,
-                    "$REPLACING(version)\nORDER BY (tenant_id, aggregate_id)\n" + settings(),
+                    "$REPLACING(${ReplacingOrder.NAME})\nORDER BY (tenant_id, aggregate_id)\n" + settings(),
                     computed,
                 )
             )
@@ -181,9 +184,9 @@ class ClickHouseSinkSchema(
             }
         }
 
-    /** The `SELECT` query of [stateView] reading from [source]. */
+    /** The `SELECT` query of [stateView] reading from [source]: a commit's row of `_state` is no stamp ([STATE_ONLY]). */
     internal fun stateViewSelect(source: String = qualified(stateEvents)): String =
-        "SELECT ${STATE_COLUMNS.joinToString(", ") { it.name }}\nFROM $source"
+        "SELECT ${(STATE_COLUMNS - STATE_ONLY).joinToString(", ") { it.name }}\nFROM $source"
 
     /** The `SELECT` query of [eventsView] reading from [source]. */
     internal fun eventsViewSelect(source: String = qualified(stateEvents)): String =
@@ -360,6 +363,9 @@ class ClickHouseSinkSchema(
             ClickHouseColumn("state", "String"),
             ClickHouseColumn("schema_fingerprint", "String"),
             ClickHouseColumn("state_numbers", "Map(String, String)"),
+            // The version the access attributes are of; 0 for a row of a Sink that did not record it, and for one
+            // without attributes. No access attribute's column takes the name: an attribute's has no `_`.
+            ClickHouseColumn("access_as_of", "UInt32", added = "0"),
         )
 
         /**
@@ -374,21 +380,25 @@ class ClickHouseSinkSchema(
                 "causation_id", "headers", "operator_id", "operator_tenant_id", "schema_fingerprint", "state_numbers",
                 "state", "events", "body",
             ).forEach { put(it, "ZSTD(1)") }
-            listOf("version", "commit_time").forEach { put(it, "Delta, ZSTD(1)") }
+            listOf("version", "commit_time", "access_as_of").forEach { put(it, "Delta, ZSTD(1)") }
         }
 
         /** The definition the Sink creates a stored [column] with: its name, its type and its codec, if it has one. */
         internal fun definitionOf(column: ClickHouseColumn): String =
             "${identifier(column.name)} ${column.type}" + CODECS[column.name]?.let { " CODEC($it)" }.orEmpty()
 
+        /** Whether the row is an access stamp's ([ClickHouseAccessStamps]) rather than its commit's. */
+        private val STATE_ONLY: ClickHouseColumn = ClickHouseColumn("access_is_stamp", "Bool", added = "false")
+
         /** The columns only the history keeps: `_state` has the others. */
         private val HISTORY_ONLY = setOf("headers", "events")
 
         /**
          * The columns of `_state`, the current state: the base table's, but the events and the headers, which only the
-         * history needs. The Sink inserts these alone when it keeps no history.
+         * history needs; then whether an access stamp wrote the row ([STATE_ONLY]). The Sink inserts these alone when
+         * it keeps no history.
          */
-        val STATE_COLUMNS: List<ClickHouseColumn> = BASE_COLUMNS.filterNot { it.name in HISTORY_ONLY }
+        val STATE_COLUMNS: List<ClickHouseColumn> = BASE_COLUMNS.filterNot { it.name in HISTORY_ONLY } + STATE_ONLY
 
         /** The columns of `_events`, one row per event. */
         val EVENT_COLUMNS: List<ClickHouseColumn> = listOf(
@@ -418,8 +428,8 @@ class ClickHouseSinkSchema(
         private const val REPLACING = "ReplacingMergeTree"
         private const val HISTORY_PARTITION = "toYYYYMM(commit_time)"
 
-        /** How `_state` keeps its rows: the latest version of each aggregate. */
-        private val STATE_ENGINE = ClickHouseEngine(REPLACING, "version", "tenant_id, aggregate_id", "", null)
+        /** How `_state` keeps its rows: the latest of each aggregate ([ReplacingOrder]). */
+        private val STATE_ENGINE = ClickHouseEngine(REPLACING, ReplacingOrder.NAME, "tenant_id, aggregate_id", "", null)
 
         private const val BASE_ORDER = "tenant_id, aggregate_id, version"
         private const val EVENT_ORDER = "tenant_id, aggregate_id, version, event_index"
