@@ -36,7 +36,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
-import me.ahoo.wow.query.error.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
@@ -101,7 +101,7 @@ class PostgresSqlPredicatesTest {
             filter = filter,
             toOperand = { it as? String },
             hasNul = { it?.holdsNul() == true },
-            nulTextPrefix = { it?.takeIf(String::holdsNul)?.substringBefore(POSTGRES_NUL) },
+            nulTextPrefix = { it?.takeIf { s -> s.holdsNul() }?.substringBefore(POSTGRES_NUL) },
             compileIn = { held -> "IN(${held.joinToString(",")})" },
             compileRange = { op, value -> "col $op '$value'" },
             compilePrefixRange = { op, prefix -> "col $op '$prefix'" },

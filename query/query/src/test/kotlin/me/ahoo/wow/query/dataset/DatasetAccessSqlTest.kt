@@ -21,7 +21,7 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.query.error.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import org.junit.jupiter.api.Test
 
 class DatasetAccessSqlTest {

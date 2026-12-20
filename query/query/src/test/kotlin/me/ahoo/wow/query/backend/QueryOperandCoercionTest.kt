@@ -15,7 +15,7 @@ package me.ahoo.wow.query.backend
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.query.error.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
