@@ -19,15 +19,17 @@ import me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.commandIs
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
 /**
- * Who requests or refunds a payment, or delivers a gateway chargeback callback. A payment belongs to the buyer of its
- * order so the buyer reads it, while [paymentAuthorizer] keeps a buyer from requesting payments, triggering refunds
- * ([RefundPayment]), or forging gateway callbacks ([ChargebackNotified]). Only an employee (a tenant-level caller), a
- * service, or the anonymous caller of a service tried out in development may send those commands over HTTP; the
- * payment sagas' own commands reach the payment on its command topic, outside admission.
+ * Who requests or refunds a payment, or delivers the payment gateway's chargeback callback. A payment belongs to the
+ * buyer of its order, so the buyer reads it, while [paymentAuthorizer] keeps the buyer from requesting or refunding one:
+ * an employee (a tenant-level caller) or a service does. The callback is the payment gateway's: it signs in as a
+ * principal of its own, with the role [PAYMENT_GATEWAY], which lets it do nothing else. In development alone, the
+ * anonymous caller of a service tried out does all of it. The payment sagas' own commands reach the payment on its
+ * command topic, outside admission.
  */
 @Configuration(proxyBeanMethods = false)
 class PaymentAuthorization {
@@ -40,21 +42,49 @@ class PaymentAuthorization {
         CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
-     * A buyer may not request a payment, refund one, or post a gateway chargeback callback.
+     * A buyer requests and refunds no payment, only the payment gateway reports a chargeback, and the payment gateway
+     * does nothing but report one: the callback, then the refund it becomes, which is authorized again as itself.
      */
     @Bean
-    fun paymentAuthorizer(): CommandAuthorizer = CommandAuthorizer { caller, action ->
-        val buyer = !caller.service && caller.scope.ownerId != null
-        val restricted = action.commandIs<RequestPayment>() ||
-            action.commandIs<RefundPayment>() ||
-            action.commandIs<ChargebackNotified>()
-        if (buyer && restricted) {
-            Authorization.Denied.of(
-                "Only an employee or service sends ${action.type.name}; " +
-                    "${caller.subject} may not change ${action.ref.id}."
-            )
-        } else {
-            Authorization.Allowed
+    fun paymentAuthorizer(development: DevelopmentMode): CommandAuthorizer = CommandAuthorizer { caller, action ->
+        val callback = action.commandIs<ChargebackNotified>()
+        val refund = action.commandIs<RefundPayment>()
+        val buyer = caller.scope.ownerId != null
+        when {
+            caller.service -> Authorization.Allowed
+
+            caller.subject == null ->
+                if (development.active) {
+                    Authorization.Allowed
+                } else {
+                    Authorization.Denied.of("Sign in to ${action.type.name}.")
+                }
+
+            caller.hasRole(PAYMENT_GATEWAY) ->
+                if (callback || refund) {
+                    Authorization.Allowed
+                } else {
+                    Authorization.Denied.of("The payment gateway reports chargebacks, and may not ${action.type.name}.")
+                }
+
+            callback ->
+                Authorization.Denied.of(
+                    "Only the payment gateway sends ${action.type.name}; " +
+                        "${caller.subject} may not change ${action.ref.id}."
+                )
+
+            buyer && (refund || action.commandIs<RequestPayment>()) ->
+                Authorization.Denied.of(
+                    "Only an employee or service sends ${action.type.name}; " +
+                        "${caller.subject} may not change ${action.ref.id}."
+                )
+
+            else -> Authorization.Allowed
         }
+    }
+
+    companion object {
+        /** The role of the principal the payment gateway calls back as. */
+        const val PAYMENT_GATEWAY: String = "payment-gateway"
     }
 }

@@ -187,11 +187,15 @@ class OrderingServerTest {
     }
 
     @Test
-    fun `only an employee should ship a paid order, not its buyer (UI-49)`() {
+    fun `only an employee should say an order is paid and ship it, not its buyer (UI-49)`() {
         val alice = buyer("alice-ships")
         submit("order-shipped", alice)
         confirm("order-shipped", "mug", "cap", caller = EMPLOYEE)
-        runBlocking { orders(alice).wait(PayOrder("p-2", BigDecimal("29.00")), "order-shipped") }
+        val pay = PayOrder("p-2", BigDecimal("29.00"))
+        assertRejected { orders(alice).wait(pay, "order-shipped") }
+            .code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        order("order-shipped").status.assert().isEqualTo(OrderStatus.STOCK_CONFIRMED)
+        runBlocking { orders(EMPLOYEE).wait(pay, "order-shipped") }
         val refused = assertRejected { orders(alice).wait(ShipOrder, "order-shipped") }
         refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         refused.error.message.assert().contains("Only an employee ships an order")

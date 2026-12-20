@@ -15,6 +15,7 @@ package me.ahoo.wow.example.eshop.inventory.server
 
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
@@ -38,13 +39,16 @@ class InventoryAuthorization {
         CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
-     * Only an employee, a service, or the anonymous caller of a service tried out, changes the stock: a buyer reads
-     * it. Wow's operational commands (a scheduled job's, the snapshot rebuild, an operator's action on a parked entry)
-     * are [inventoryOperators]'.
+     * Only an employee or a service changes the stock, or, in [development] alone, the anonymous caller of a service
+     * tried out: a buyer reads it. Wow's operational commands (a scheduled job's, the snapshot rebuild, an operator's
+     * action on a parked entry) are [inventoryOperators]'.
      */
     @Bean
-    fun inventoryAuthorizer(): CommandAuthorizer = CommandAuthorizer { caller, action ->
+    fun inventoryAuthorizer(development: DevelopmentMode): CommandAuthorizer = CommandAuthorizer { caller, action ->
         when {
+            caller.subject == null && !development.active ->
+                Authorization.Denied.of("Only an employee changes the stock; sign in to ${action.type.name}.")
+
             caller.service || caller.scope.ownerId == null -> Authorization.Allowed
             else -> Authorization.Denied.of(
                 "Only an employee changes the stock; ${caller.subject} may not ${action.type.name}."

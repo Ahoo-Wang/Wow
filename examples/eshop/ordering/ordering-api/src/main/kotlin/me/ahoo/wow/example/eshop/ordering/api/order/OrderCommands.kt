@@ -54,7 +54,7 @@ data class ConfirmOrderStock(
 
 /**
  * Pays [amount] of the order with the payment [paymentId]. The payment context sends it once its gateway approves the
- * order's payment; a client may send it too.
+ * order's payment; an employee may send it too, never the buyer, whose word that it paid is no payment.
  */
 @Summary("Pay the order")
 data class PayOrder(

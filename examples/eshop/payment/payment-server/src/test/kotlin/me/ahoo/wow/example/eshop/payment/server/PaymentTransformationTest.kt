@@ -51,13 +51,13 @@ class PaymentNode(vararg sources: Class<*>, topics: InMemoryTopics? = null) : Au
     val context: ConfigurableApplicationContext get() = server.context
 
     /**
-     * Over HTTP: the gateway's chargeback callback [body], as [user] (no caller when null). The callback is a mounted
+     * Over HTTP: the gateway's chargeback callback [body], as [user] with the gateway's role. The callback is a mounted
      * command, the gateway's own shape on its route, which no client of the payment's contract sends.
      */
-    fun chargeback(body: String, user: String? = null): Answer = server.http.post(
+    fun chargeback(body: String, user: String = "acme-pay"): Answer = server.http.post(
         "/eshop-payment/payment/chargeback-notified",
         body,
-        caller = user?.let { Caller.of(subject = it) },
+        caller = Caller.of(subject = user, roles = listOf(PaymentAuthorization.PAYMENT_GATEWAY)),
     )
 
     fun chargebackAs(body: String, caller: Caller): Answer = server.http.post(
@@ -145,12 +145,14 @@ class PaymentTransformationTest {
     }
 
     @Test
-    fun `a buyer should be refused chargeback callbacks and refunds`() {
+    fun `a buyer should be refused chargeback callbacks and refunds, and an employee the callback`() {
         payment.succeeded("order-buyer-guarded")
         val alice = Caller.owner("alice")
         val callback = """{"merchantReference":"order-buyer-guarded","disputeId":"dispute-10","reason":"Fraud"}"""
 
         payment.chargebackAs(callback, alice).problem!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        payment.chargebackAs(callback, Caller.of(subject = "emma")).problem!!.code.assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         payment.refundAs("order-buyer-guarded", "Free refund", alice).problem!!.code.assert()
             .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         payment.payment("order-buyer-guarded")!!.status.assert().isEqualTo(PaymentStatus.SUCCEEDED)
@@ -177,9 +179,9 @@ class PaymentTransformationTest {
 }
 
 /**
- * The command a transformer makes is authorized again (decision D182), on a payment service whose authorizer lets only
- * the gateway refund a payment: the callback route is anyone's to call, as a webhook's is, and the refund it becomes is
- * still the gateway's alone, so a mounted command cannot widen the caller's rights.
+ * The command a transformer makes is authorized again (decision D182), on a payment service with an authorizer that lets
+ * one gateway alone refund a payment: another gateway's callback is taken, and the refund it becomes is refused, so a
+ * mounted command cannot widen the caller's rights.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PaymentTransformationAuthorizationTest {
