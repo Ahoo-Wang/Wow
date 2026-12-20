@@ -68,4 +68,50 @@ class CatalogFeedPublicationsTest {
             subscriber.refused.assert().isEmpty()
         }
     }
+
+    @Test
+    fun `a null in a map, a list that is none, a retirement and a name served before are each read as they say`(
+        @TempDir tempDir: Path,
+    ) {
+        val orders = AggregateType("shop", "orders")
+        val lines = AggregateType("shop", "lines")
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
+        val responseEtag = AtomicReference("\"e1\"")
+        withCatalogServer(responseBody, responseEtag, mutableListOf()) { port ->
+            val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = HostDatasetCatalogSubscriber(datasets, options)
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isNull()
+
+            // A null among the fields: the name served before is served unavailable, with what protected it.
+            val nullField = descriptorJson("orders", 2).replace(""""fields":{""", """"fields":{"x":null,""")
+            responseBody.set(
+                feedJson(1001L, datasetsJson = listOf(nullField, descriptorJson("lines", 1)).joinToString(","))
+            )
+            responseEtag.set("\"e2\"")
+            subscriber.sync()
+            subscriber.degraded.assert().isNull()
+            datasets[orders]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+            datasets[orders]!!.title.assert().isEqualTo("Orders v1")
+            subscriber.refused.keys.assert().containsExactly(orders)
+
+            // A feed whose list of datasets is none fails the sync, and every dataset stays as it was.
+            responseBody.set("""{"channel":"stable","cursor":1002,"datasets":{}}""")
+            responseEtag.set("\"e3\"")
+            runCatching { subscriber.sync() }.isFailure.assert().isTrue()
+            datasets[lines].assert().isNotNull()
+
+            // A retirement is taken though the rest of it does not read.
+            val retired = """{"name":"shop.lines","context":"shop","dataset":"lines","status":"RETIRED","catalogVersion":"x"}"""
+            responseBody.set(
+                feedJson(1003L, datasetsJson = listOf(descriptorJson("orders", 3), retired).joinToString(","))
+            )
+            responseEtag.set("\"e4\"")
+            subscriber.sync()
+            datasets[lines].assert().isNull()
+            datasets[orders]!!.title.assert().isEqualTo("Orders v3")
+            subscriber.refused.assert().isEmpty()
+        }
+    }
 }

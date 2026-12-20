@@ -50,11 +50,15 @@ internal object CatalogFeedReading {
         val root = WowJson.mapper.readTree(body)
         check(root is ObjectNode) { "The analytics catalog's publication feed is no JSON object." }
         val publications = root.get(DATASETS)
+        // A feed whose list is no list says nothing of its datasets: the sync fails, as before, and nothing is removed.
+        check(
+            publications == null || publications.isArray
+        ) { "The analytics catalog's feed holds no list of datasets." }
         val envelope = root.deepCopy().apply { remove(DATASETS) }
         val feed = WowJson.mapper.treeToValue(envelope, CatalogDatasetPublications.Feed::class.java)
         val readable = ArrayList<CatalogDatasetPublications.Descriptor>()
         val unread = ArrayList<UnreadPublication>()
-        publications?.takeIf { it.isArray }?.forEach { publication ->
+        publications?.forEach { publication ->
             val name = nameOf(publication)
             if (name == null) {
                 logger.warn { "A publication of the analytics catalog's feed names no dataset; it is left out." }
@@ -62,7 +66,17 @@ internal object CatalogFeedReading {
             }
             when (val read = descriptorOf(publication)) {
                 is CatalogDatasetPublications.Descriptor -> readable += read
-                else -> unread += UnreadPublication(name, read.toString())
+                // A retirement is taken whatever else it holds: the name leaves the node.
+                else -> if (publication.get("status")?.stringValue() == CatalogDatasetPublications.STATUS_RETIRED) {
+                    readable += CatalogDatasetPublications.Descriptor(
+                        "${name.context}.${name.name}",
+                        name.context,
+                        name.name,
+                        status = CatalogDatasetPublications.STATUS_RETIRED,
+                    )
+                } else {
+                    unread += UnreadPublication(name, read.toString())
+                }
             }
         }
         return Read(feed.copy(datasets = readable), unread)

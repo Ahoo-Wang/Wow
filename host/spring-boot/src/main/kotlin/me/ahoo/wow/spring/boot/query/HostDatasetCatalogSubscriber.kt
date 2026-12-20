@@ -387,6 +387,9 @@ class HostDatasetCatalogSubscriber internal constructor(
             return refuse(name, refused)
         } catch (refused: IllegalStateException) {
             return refuse(name, refused)
+        } catch (@Suppress("TooGenericExceptionCaught") unread: NullPointerException) {
+            // A value it needs is null, which no descriptor's type says: it does not read (#10158).
+            return refuseUnread(UnreadPublication(name, "a value it needs is null"))
         }
         applied[name] = descriptor
         withheld.remove(name)
@@ -403,6 +406,8 @@ class HostDatasetCatalogSubscriber internal constructor(
      */
     private fun refuseUnread(publication: UnreadPublication): Boolean {
         val name = publication.name
+        // Under file-first the file's dataset is served and the catalog's publication skipped, read or not.
+        if (name in fileDatasets && options.precedence == DatasetPrecedence.FILE_FIRST) return false
         refuse(name, IllegalArgumentException("its publication does not read: ${publication.reason}"))
         if (name in fileDatasets && options.precedence != DatasetPrecedence.CATALOG_FIRST) return false
         applied.remove(name)
@@ -472,7 +477,8 @@ class HostDatasetCatalogSubscriber internal constructor(
 
     private fun removeCatalogDataset(name: AggregateType): Boolean {
         withheld.remove(name)
-        if (applied.remove(name) == null && !unreadable.remove(name)) {
+        val wasUnreadable = unreadable.remove(name)
+        if (applied.remove(name) == null && !wasUnreadable) {
             if (refusedByName.remove(name) != null) publishRefused()
             return false
         }
