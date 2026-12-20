@@ -20,10 +20,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.spi.config.peerContextKey
@@ -599,7 +606,58 @@ internal class HttpTransport(
             else -> false
         }
 
-        /** A path segment, percent-encoded. */
-        fun encode(segment: String): String = URLEncoder.encode(segment, Charsets.UTF_8).replace("+", "%20")
+        /** [value] percent-encoded. A name a path carries as a segment is [segmentOf]'s. */
+        fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+
+        /**
+         * [value], a name of a read's path, as one segment of it, percent-encoded. One [unsendable] is refused here,
+         * 400 `wow.query.malformed`, and nothing is sent.
+         */
+        fun segmentOf(value: String): String {
+            val refusal = unsendable(value) ?: return encode(value)
+            throw WowProblemException(FrameworkCodes.QUERY_MALFORMED, BAD_REQUEST, RetryAdvice.NONE, null, refusal)
+        }
+
+        /**
+         * Why no path carries [value] as a segment, or null when one does: a proxy that normalizes the path would send
+         * the request to another route or another aggregate. Those are an empty one, `.` and `..`, which no encoding
+         * marks; one that holds such a part between separators (`a/../b`, `..;x`), which a proxy that decodes the path
+         * first resolves; and one with an unpaired surrogate, which is encoded as `?`. The service refuses each as an
+         * aggregate's id.
+         */
+        fun unsendable(value: String): String? = when {
+            value.isEmpty() -> "An empty name is no path segment: a proxy may resolve it away."
+            value.split('/', '\\').any { part -> part.substringBefore(';').let { it == "." || it == ".." } } ->
+                "'$value' is or holds a relative path segment, which a proxy may resolve away: no path names it."
+            !Charsets.UTF_8.newEncoder().canEncode(value) ->
+                "The name holds an unpaired UTF-16 surrogate, which no path carries."
+            else -> null
+        }
+
+        /**
+         * The result of the command [commandId] of the type [function] names to [ref], refused for its id
+         * ([unsendable]) before anything is sent: as the admission of its target refuses the id, so that a caller and
+         * a saga see one refusal, whoever made it.
+         */
+        fun refusedCommand(
+            commandId: String,
+            requestId: String,
+            ref: AggregateRef,
+            name: String,
+            refusal: String,
+            now: Long,
+        ): CommandResult = CommandResult.rejected(
+            commandId = commandId,
+            requestId = requestId,
+            correlationId = commandId,
+            ref = ref,
+            hop = Hop.accepted(ref.type.context),
+            function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, name),
+            version = null,
+            error = ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, refusal),
+            signalTime = now,
+        )
+
+        const val BAD_REQUEST: Int = 400
     }
 }

@@ -16,13 +16,17 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.result.FrameworkCodes
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -49,7 +53,7 @@ class HttpQueryDatasetPathEncodingTest {
         val cases = listOf(
             PathCase("normal segments", "shop", "sales_v1", "/wow/dataset/shop/sales_v1/query"),
             PathCase("spaces in both segments", "my shop", "q1 sales", "/wow/dataset/my%20shop/q1%20sales/query"),
-            PathCase("path traversal slash", "shop", "../admin", "/wow/dataset/shop/..%2Fadmin/query"),
+            PathCase("a slash", "shop", "x/admin", "/wow/dataset/shop/x%2Fadmin/query"),
             PathCase("slash in context", "shop/eu", "sales", "/wow/dataset/shop%2Feu/sales/query"),
             PathCase(
                 "query and fragment delimiters",
@@ -66,6 +70,24 @@ class HttpQueryDatasetPathEncodingTest {
                 .describedAs(case.label)
                 .isEqualTo(case.expectedRawPath)
         }
+    }
+
+    @Test
+    fun `a name or an id a proxy resolves away is refused, and nothing is sent`() {
+        listOf("shop" to "..", "." to "sales", "shop" to "", "shop" to "../admin").forEach { (context, dataset) ->
+            assertThrows<WowProblemException>("$context/$dataset") { HttpQueryApi.datasetPath(context, dataset) }
+                .code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
+        }
+        val box = AggregateType("shop", "box")
+        val boxes = WowClient.service(
+            "reader-service",
+            EndpointResolver.of(mapOf("shop" to peer.base), mapOf("shop" to peer.base)),
+        ).queries.of(Caller.of(tenantId = "t1")).snapshots(box)
+        listOf(".", "..", "a/../b", "..;x", "\\..\\b").forEach { id ->
+            assertThrows<WowProblemException>(id) { runBlocking { boxes.state(id) } }
+                .code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
+        }
+        peer.taken.assert().isEmpty()
     }
 
     @Test

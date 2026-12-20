@@ -574,18 +574,22 @@ internal class HttpQueryApi(
         private const val NEXT_CURSOR = "nextCursor"
         private const val MIN_VERSION = "minVersion"
 
-        private fun encode(segment: String): String = HttpTransport.encode(segment)
-
         private fun queryPath(type: AggregateType, model: String) =
-            "/${encode(type.context)}/${encode(type.name)}/$model/${QueryRoutes.SEGMENT}"
+            "/${HttpTransport.segmentOf(
+                type.context
+            )}/${HttpTransport.segmentOf(type.name)}/$model/${QueryRoutes.SEGMENT}"
 
         private fun statePath(type: AggregateType, id: String, query: String) =
-            "/${encode(type.context)}/${encode(type.name)}/${encode(id)}/state$query"
+            "/${HttpTransport.segmentOf(
+                type.context
+            )}/${HttpTransport.segmentOf(type.name)}/${HttpTransport.segmentOf(id)}/state$query"
 
         internal fun datasetPath(name: DatasetName): String = datasetPath(name.context, name.name)
 
         internal fun datasetPath(context: String, dataset: String): String =
-            "/wow/dataset/${encode(context)}/${encode(dataset)}/${QueryRoutes.SEGMENT}"
+            "/wow/dataset/${HttpTransport.segmentOf(
+                context
+            )}/${HttpTransport.segmentOf(dataset)}/${QueryRoutes.SEGMENT}"
 
         private fun tree(body: ByteArray): JsonNode = ClientJson.mapper.readTree(body)
 
