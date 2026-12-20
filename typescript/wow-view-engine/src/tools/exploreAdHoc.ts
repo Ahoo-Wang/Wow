@@ -49,8 +49,9 @@ import {
 import { isSensitiveKanban } from './inspectRecord.js';
 import { qualifiedFields } from './redact.js';
 import {
-  carriedFields,
+  admitsUnshown,
   titledByTool,
+  whyNotCarried,
   withheldPaths,
 } from './shownConditions.js';
 import { shownMaskRefusal } from './shownMask.js';
@@ -276,16 +277,23 @@ function scopeCarriedOnto(
         ? { filter: source.scopeFilter, unmapped: [] }
         : mapFilterAcross(
             source.scopeFilter,
-            carriedFields(source.definition, def),
+            source.definition.fields,
             def.fields,
-            admittedOn(def.fields, engine.kinds),
+            admitsUnshown(
+              admittedOn(def.fields, engine.kinds),
+              source.definition,
+              def,
+            ),
           );
     if (carried.unmapped.length > 0) {
       return {
         error: scopeNotCarried(
           def.id,
-          carried.unmapped.map(
-            field => `${field} has no field there that admits it`,
+          whyNotCarried(
+            carried.unmapped,
+            source.scopeFilter,
+            source.definition,
+            def,
           ),
         ),
       };

@@ -49,9 +49,11 @@ import {
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from './budget.js';
 import {
-  carriedFields,
+  admitsUnshown,
+  shownAcross,
   shownTitle,
   titledByTool,
+  whyNotCarried,
   withheldPaths,
 } from './shownConditions.js';
 import { maskedGroupRefusal } from './shownMask.js';
@@ -110,9 +112,17 @@ function handleCrossDatasetDrill(
     );
   }
   const snap = analysisRuntime.getSnapshot();
+  const isShown = shownAcross(analysisRuntime.definition, targetDef);
   const mapped = crossDatasetDrillConditions(
     snap.applied,
-    carriedFields(analysisRuntime.definition, targetDef),
+    // A group with no value says only that: it is carried as it is.
+    analysisRuntime.definition.fields.filter(
+      field =>
+        !isShown(field.name) ||
+        snap.applied.groups.every(
+          group => group.field !== field.name || row[group.alias] == null,
+        ),
+    ),
     targetDef.fields,
     analysisRuntime.kinds,
     row,
@@ -215,8 +225,13 @@ export function carryFilterAndScope(
       readonly warnings: readonly string[];
     }
   | { readonly error: ToolJsonObject } {
-  const sourceFields = carriedFields(runtime.definition, target);
-  const admits = admittedOn(target.fields, runtime.kinds);
+  const source = runtime.definition;
+  const sourceFields = source.fields;
+  const admits = admitsUnshown(
+    admittedOn(target.fields, runtime.kinds),
+    source,
+    target,
+  );
   const scope = mapFilterAcross(
     runtime.scopeFilter,
     sourceFields,
@@ -227,9 +242,7 @@ export function carryFilterAndScope(
     return {
       error: scopeNotCarried(
         target.id,
-        scope.unmapped.map(
-          field => `${field} has no field there that admits it`,
-        ),
+        whyNotCarried(scope.unmapped, runtime.scopeFilter, source, target),
       ),
     };
   }

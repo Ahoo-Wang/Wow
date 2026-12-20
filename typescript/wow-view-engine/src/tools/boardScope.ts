@@ -65,7 +65,7 @@ export function boardScopeOnto(
     const shownThere = shownOffBoard(board, engine, id, handed.scopeFilter);
     if (shownThere.length > 0)
       return refused(
-        `the value held on ${shownThere.join(', ')} is withheld on the dashboard, and would be shown there`,
+        `the value held on ${shownThere.join(', ')} is withheld on the dashboard and would be shown in "${def.id}"; only the user can open it, in the interface`,
       );
     conditions.push(...(handed.scopeFilter?.children ?? []));
   }

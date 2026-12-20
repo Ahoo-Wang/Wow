@@ -93,7 +93,7 @@ export function openedPanelRefusal(
     ? undefined
     : toolError(
         'forbidden',
-        `Panel "${panelId}" runs under a withheld dashboard filter on ${formatBoundedList(shown)}, whose value the opened view would show.`,
+        `Panel "${panelId}" runs under a withheld dashboard filter on ${formatBoundedList(shown)}, whose value the opened view of "${runtime.panelDefinition(panelId)?.id ?? ''}" would show.`,
         {
           hint: 'Ask the user to open the panel in the interface, or clear the filter first.',
         },

@@ -462,8 +462,12 @@ describe('a withheld condition given another value', () => {
 
 describe('a view of other data a tool opens', () => {
   const other = { ...orders({}), id: 'other', title: 'Other' };
-  const from = async (filter: FilterTree, scopeFilter: FilterTree | null) => {
-    const engine = engineOf(orders({ sensitivity: pii }), undefined, [other]);
+  const from = async (
+    filter: FilterTree,
+    scopeFilter: FilterTree | null,
+    target: DataViewDefinition = other,
+  ) => {
+    const engine = engineOf(orders({ sensitivity: pii }), undefined, [target]);
     const runtime = engine.create('orders', {
       title: 'Amounts',
       audience: 'personal',
@@ -507,9 +511,34 @@ describe('a view of other data a tool opens', () => {
     ]) {
       const refused = await call('view_explore', args);
       expect(refused).toMatchObject({ ok: false, code: 'forbidden' });
+      expect(refused.error ?? refused.message).toContain(
+        'contact is withheld in "orders" and would be shown in "other"',
+      );
+      expect(refused.error ?? refused.message).toContain('only the user');
       expect(JSON.stringify(refused)).not.toContain(PHONE);
     }
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'holds one that is withheld there too',
+      is('contact', PHONE),
+      { ...orders({ sensitivity: pii }), id: 'other', title: 'Other' },
+    ],
+    [
+      'asks only whether there is a value',
+      tree({ field: 'contact', operator: 'is-null' }),
+      other,
+    ],
+  ])('is opened where the scope %s', async (_what, scope, target) => {
+    const { navigate, call } = await from(tree(), scope, target);
+    const drilled = await call('view_explore', drill);
+    expect(drilled).toMatchObject({ ok: true });
+    expect(JSON.stringify(drilled)).not.toContain(PHONE);
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeFilter: scope }),
+    );
   });
 
   it('goes by the name it was opened under by a tool', async () => {

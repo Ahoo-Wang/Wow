@@ -146,20 +146,56 @@ export function shownOffBoard(
 }
 
 /**
- * The fields of `source` whose conditions a tool may carry onto `target`: a
- * withheld one only onto a field withheld there too, or its value would be
- * shown there.
+ * The fields withheld in `source` that a tool would carry onto a field shown
+ * in `target`: a value held on one stays where it is. A condition that holds
+ * none (「为空」) tells what it tells here, and is carried.
  */
-export function carriedFields(
+export function shownAcross(
   source: DataViewDefinition,
   target: DataViewDefinition,
-): readonly FieldDefinition[] {
-  if (source.id === target.id) return source.fields;
-  return source.fields.filter(field => {
-    if (!isWithheldIn(source, field)) return true;
-    const onto = targetFieldOf(field, target.fields);
-    return onto === undefined || isWithheldIn(target, onto);
-  });
+): WithholdsPath {
+  if (source.id === target.id) return () => false;
+  const shown = new Set(
+    source.fields
+      .filter(field => {
+        const onto = targetFieldOf(field, target.fields);
+        return (
+          onto !== undefined &&
+          isWithheldIn(source, field) &&
+          !isWithheldIn(target, onto)
+        );
+      })
+      .map(field => field.name),
+  );
+  return name => shown.has(name);
+}
+
+/** `admits`, for conditions that carry no withheld value where it is shown. */
+export function admitsUnshown(
+  admits: (leaf: FilterLeaf) => boolean,
+  source: DataViewDefinition,
+  target: DataViewDefinition,
+): (carried: FilterLeaf, leaf: FilterLeaf) => boolean {
+  const isShown = shownAcross(source, target);
+  return (carried, leaf) =>
+    admits(carried) && (holdsNothing(leaf.value) || !isShown(leaf.field));
+}
+
+/** Why the fields a scope could not be carried on refuse it, one a line. */
+export function whyNotCarried(
+  unmapped: readonly string[],
+  scope: FilterTree | null,
+  source: DataViewDefinition,
+  target: DataViewDefinition,
+): string[] {
+  const held = new Set(
+    leavesIn(scope, shownAcross(source, target)).map(leaf => leaf.field),
+  );
+  return unmapped.map(field =>
+    held.has(field)
+      ? `the value held on ${field} is withheld in "${source.id}" and would be shown in "${target.id}"; only the user can open it, in the interface`
+      : `${field} has no field there that admits it`,
+  );
 }
 
 /** Whether a condition holds nothing to mask. */

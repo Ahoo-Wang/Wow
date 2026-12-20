@@ -65,7 +65,7 @@ export function mapFilterAcross(
   filter: FilterTree | null,
   sourceFields: readonly FieldDefinition[],
   targetFields: readonly FieldDefinition[],
-  admits: (leaf: FilterLeaf) => boolean = () => true,
+  admits: (carried: FilterLeaf, leaf: FilterLeaf) => boolean = () => true,
 ): MappedFilter {
   if (!filter) return { filter: null, unmapped: [] };
   const bySource = new Map(sourceFields.map(field => [field.name, field]));
@@ -75,7 +75,7 @@ export function mapFilterAcross(
     const target = source ? targetFieldOf(source, targetFields) : undefined;
     if (!target) return null;
     const carried = { ...leaf, field: target.name };
-    return admits(carried) ? carried : null;
+    return admits(carried, leaf) ? carried : null;
   };
   const carry = (node: FilterNode): FilterNode | null => {
     if (isFilterLeaf(node)) {
