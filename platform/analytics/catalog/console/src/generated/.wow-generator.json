@@ -4,7 +4,7 @@
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
     "analytics-catalog/contract.ts": "bf2e4c1433e8137fa867b7625b7dd632dc293395bd8e95300a99c391a5f968b0",
     "analytics-catalog/dataset/aggregate.ts": "2a6ec59d149dee996d9b380d0712440ab98d0e6d629e82298823bf649cbcb7e6",
-    "analytics-catalog/dataset/commandClient.ts": "8c0d7f8c9b4743e7fc1ecb1f9de7a9b624f1646a805f3735dfbd017fe725cecf",
+    "analytics-catalog/dataset/commandClient.ts": "df8d7894bb505287c8835beaf49d14ea3933f40da45e790ff873ae5ace54d6b0",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
     "analytics-catalog/enums.ts": "4a397fc52abbd4d17e1c48e9a100bba62b0063e9c73305937a59d799f5a86f75",

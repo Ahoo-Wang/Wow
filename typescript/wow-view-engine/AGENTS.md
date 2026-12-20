@@ -538,6 +538,7 @@ src/
     useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
     pendingActionForm.ts      — Internal `FormToolHandle` factory bridging `RecordActionsController.pending` forms, dynamic `optionsFor`, validation, prefill (through `fillInput`, never over the reader's `edited` fields), and confirmation
+    pressedRecords.ts         — The records of a pressed action: as they were pressed (what `run` is handed), and the newest read of each, asked again at its turn (`useNewestRecords`, #9963)
     readerInput.ts            — The dialog's `setInput` (the reader's entry, counted in `edited`) and `fillInput` (a fill for the reader, never over an edited field)
     toolRegistry.ts           — React context and StrictMode-safe hooks registering mounted workbenches, dashboards, surfaces, and pending action forms into a `ViewToolRegistry`
     detailBridge.ts           — Host detail-drawer bridge hooks (`useRecordDetailBridge`, `useReportRecordDetail`) and declarative surface capability overlay hook (`useAttachSurfaceCapabilities`)

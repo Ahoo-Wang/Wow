@@ -28,6 +28,7 @@ import {
   ViewEngine,
   actions,
   type RecordActions,
+  type ViewSource,
 } from '../../src/index.js';
 import type { RecordViewRuntime } from '../../src/runtime/index.js';
 import { memorySource } from '../../src/testing/index.js';
@@ -87,9 +88,10 @@ async function setup(
   allowed: readonly string[],
   actionProvider?: WorkbenchActionProvider,
   allowDanger = false,
+  source: ViewSource = memorySource(ROWS),
 ) {
   const engine = new ViewEngine({
-    resources: [{ definition: laneDefinition(), source: memorySource(ROWS) }],
+    resources: [{ definition: laneDefinition(), source }],
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
@@ -845,5 +847,96 @@ describe("view_run_action, the reader's third round", () => {
     t.runtime.select(['o1', 'o2']);
     expect((await t.run(args, null)).code).toBe('stale_confirmation');
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('view_run_action runs on the records its prompt was shown over', () => {
+  const asked = async (changed: Record<string, unknown>) => {
+    // Each read answers from the rows as they are then.
+    let rows: readonly Record<string, unknown>[] = ROWS;
+    const source: ViewSource = {
+      ...memorySource(ROWS),
+      paged: (...query) => memorySource(rows).paged!(...query),
+    };
+    const run = vi.fn(() => Promise.resolve());
+    const declared = actions([
+      {
+        id: 'ship',
+        label: 'Ship',
+        available: row =>
+          (row.data as { amount?: number }).amount === 0
+            ? 'Already done.'
+            : true,
+        run,
+      },
+    ]);
+    const t = await setup(declared, ['ship'], undefined, false, source);
+    const args = { actionId: 'ship', place: 'bulk', rowKeys: ['o1', 'o2'] };
+    await t.ask(args);
+    rows = ROWS.map(row => (row.id === 'o1' ? { ...row, ...changed } : row));
+    await waitForRuntimeQuery(t.runtime, () => t.runtime.refresh(), {
+      signal: new AbortController().signal,
+    });
+    const read = t.runtime.getSnapshot().result?.data;
+    if (read?.kind !== 'record') throw new Error('not read');
+    expect(read.view.rows.find(row => row.key === 'o1')?.data).toMatchObject(
+      changed,
+    );
+    return { result: await t.run(args), run };
+  };
+  const amounts = (run: ReturnType<typeof vi.fn>) =>
+    run.mock.calls.map(
+      ([row]) => (row as { data: { amount: number } }).data.amount,
+    );
+
+  it('hands run the record confirmed, not the one read since', async () => {
+    const { result, run } = await asked({ amount: 999 });
+    expect(result).toMatchObject({ ok: true, succeededKeys: ['o1', 'o2'] });
+    expect(amounts(run)).toEqual([100, 200]);
+  });
+
+  it('refuses a record whose newest read no longer takes it', async () => {
+    const { result, run } = await asked({ amount: 0 });
+    expect(result).toMatchObject({
+      succeededKeys: ['o2'],
+      failed: [{ key: 'o1', reason: 'Already done.' }],
+    });
+    expect(amounts(run)).toEqual([200]);
+  });
+
+  it('asks a record again at its turn, of what was read during the run', async () => {
+    let rows: readonly Record<string, unknown>[] = ROWS;
+    const source: ViewSource = {
+      ...memorySource(ROWS),
+      paged: (...query) => memorySource(rows).paged!(...query),
+    };
+    const sent: unknown[] = [];
+    const declared = actions([
+      {
+        id: 'ship',
+        label: 'Ship',
+        available: row =>
+          (row.data as { amount?: number }).amount === 0
+            ? 'Already done.'
+            : true,
+        run: async row => {
+          sent.push(row.key);
+          rows = ROWS.map(each =>
+            each.id === 'o2' ? { ...each, amount: 0 } : each,
+          );
+          await waitForRuntimeQuery(t.runtime, () => t.runtime.refresh(), {
+            signal: new AbortController().signal,
+          });
+        },
+      },
+    ]);
+    const t = await setup(declared, ['ship'], undefined, false, source);
+    const args = { actionId: 'ship', place: 'bulk', rowKeys: ['o1', 'o2'] };
+    await t.ask(args);
+    expect(await t.run(args)).toMatchObject({
+      succeededKeys: ['o1'],
+      failed: [{ key: 'o2', reason: 'Already done.' }],
+    });
+    expect(sent).toEqual(['o1']);
   });
 });

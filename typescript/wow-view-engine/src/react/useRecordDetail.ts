@@ -202,7 +202,9 @@ export function useRecordDetail(
       ? null
       : (current?.whole ??
         onPage ??
-        (seed && sameRecord(seed, runtime, key) ? seed.row : null) ??
+        (seed && sameRecord(seed, runtime, key) && holdsFields(seed.row)
+          ? seed.row
+          : null) ??
         null);
   const reading =
     current === null ||
@@ -227,6 +229,14 @@ export function useRecordDetail(
     close,
     reload,
   };
+}
+
+/**
+ * Whether a row opened with holds anything: one opened by its key with no
+ * row is nothing to draw, nor to act on, before it is read.
+ */
+function holdsFields(row: RecordData): boolean {
+  return Object.keys(row).length > 0;
 }
 
 /** Whether what was read or seeded is this view's record of this key. */

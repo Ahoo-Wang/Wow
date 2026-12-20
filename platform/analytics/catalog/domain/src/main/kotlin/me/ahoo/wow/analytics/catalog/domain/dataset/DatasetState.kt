@@ -187,3 +187,7 @@ class DatasetState {
         status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing
     }
 }
+
+/** The versions [distribution]'s channels and app overrides give. */
+internal fun pinnedVersions(distribution: DatasetDistribution): Set<Int> =
+    (distribution.channels.values + distribution.appOverrides.values).toSet()

@@ -69,7 +69,8 @@ data object DropDatasetViews
  * Compiles the dataset's published definition again against the catalog as it is now, because a source it reads
  * changed (-2): what compiles the same changes nothing; what compiles otherwise (a source's values
  * now more protected, say) is published as the next version; what no longer compiles marks the dataset
- * `NEEDS_REVISION`. The catalog sends it when a source changes, and nothing else does: internal.
+ * `NEEDS_REVISION`. A channel or an application pinned to a version whose sources protect it more now is moved to the
+ * version the dataset serves. The catalog sends it when a source changes, and nothing else does: internal.
  */
 @InternalCommand
 @Summary("Compile a published dataset again after a source changed")
@@ -89,14 +90,16 @@ data class RefuseDatasetPublication(val reason: String)
 /**
  * Configures how a dataset is distributed across subscribing applications and channels without recompiling its
  * warehouse view. Every version referenced by [distribution]'s channels or app overrides must be an already-compiled
- * version of the dataset.
+ * version of the dataset; one a channel or an application is newly pinned to, other than the current one, must be as a
+ * publication of its definition would be today, its values and its rows no less protected.
  */
 @Summary("Configure a dataset's distribution policy")
 data class ConfigureDatasetDistribution(val distribution: DatasetDistribution)
 
 /**
  * Points distribution [channel] (such as `stable` or `canary`) to compiled dataset [version] without recompiling its
- * warehouse view, enabling zero-conflict canary rollout and instant rollback.
+ * warehouse view, enabling zero-conflict canary rollout and instant rollback. Another version than the current one
+ * must be as a publication of its definition would be today, its values and its rows no less protected.
  */
 @Summary("Promote a compiled dataset version to a distribution channel")
 data class PromoteDatasetChannel(val channel: String, val version: Int)
