@@ -854,6 +854,28 @@ describe('useViewManager', () => {
     });
   });
 
+  it('puts a conflicted move again over that order though the list is not read yet', async () => {
+    const { engine, store } = engineWith();
+    const { result } = await managed(engine);
+    const ids = result.current.list.items.map(item => item.id);
+    const theirs = [ids[0], ids[2], ids[1]];
+    await act(async () => {
+      await store.setPreferences(
+        'orders',
+        { order: theirs, defaultInstanceId: null, revision: '0' },
+        { requestId: 'other' },
+      );
+      await result.current.manager.moveTo(ids[1], 1);
+      await result.current.manager.moveTo(ids[2], 0);
+      await result.current.manager.resolveConflict(PREFERENCES_KEY, 'reload');
+      // Pressed at once, before React has drawn the list read again.
+      await result.current.manager.resubmit(PREFERENCES_KEY);
+    });
+    await expect(store.getPreferences('orders')).resolves.toMatchObject({
+      order: theirs,
+    });
+  });
+
   it('has nothing to put again where no intent was kept', async () => {
     const { engine, store } = engineWith();
     const { result } = await managed(engine);

@@ -160,6 +160,8 @@ function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
     return unanswered(`the filter operator "${expr.op}"`);
   const raw = readPath(row, expr.field);
   const candidates = Array.isArray(raw) ? raw : [raw];
+  // No value is neither below nor above one.
+  const ranged = candidates.filter(item => (item ?? null) !== null);
   switch (expr.op) {
     case FilterOperators.EQ:
       return candidates.some(item => item === expr.value);
@@ -174,15 +176,15 @@ function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
         item => !(expr.values as readonly unknown[]).includes(item),
       );
     case FilterOperators.GT:
-      return candidates.some(item => compareScalar(item, expr.value) > 0);
+      return ranged.some(item => compareScalar(item, expr.value) > 0);
     case FilterOperators.GTE:
-      return candidates.some(item => compareScalar(item, expr.value) >= 0);
+      return ranged.some(item => compareScalar(item, expr.value) >= 0);
     case FilterOperators.LT:
-      return candidates.some(item => compareScalar(item, expr.value) < 0);
+      return ranged.some(item => compareScalar(item, expr.value) < 0);
     case FilterOperators.LTE:
-      return candidates.some(item => compareScalar(item, expr.value) <= 0);
+      return ranged.some(item => compareScalar(item, expr.value) <= 0);
     case FilterOperators.BETWEEN:
-      return candidates.some(
+      return ranged.some(
         item =>
           compareScalar(item, expr.lowerBound) >= 0 &&
           compareScalar(item, expr.upperBound) <= 0,
@@ -245,9 +247,9 @@ function compareScalar(left: unknown, right: unknown): number {
   if (left === right) return 0;
   if (left === null || left === undefined) return -1;
   if (right === null || right === undefined) return 1;
-  if (typeof left === 'number' && typeof right === 'number') {
-    return left - right;
-  }
+  // A number may be kept as exact text: `'12.50'` is above 5.
+  if (isNumericValue(left) && isNumericValue(right))
+    return compareNumbers(left, right);
   return scalarText(left).localeCompare(scalarText(right));
 }
 
@@ -311,8 +313,8 @@ function admitAggregate(query: AggregationQuery): void {
   for (const group of query.groupBy ?? []) {
     if (group.type !== AggregationGroupTypes.TERMS)
       unanswered(`a group of type "${group.type}"`);
-    else if (group.missingKey !== undefined)
-      unanswered('a group with a key for what is missing');
+    if (!('field' in group) || typeof group.field !== 'string')
+      unanswered('a group by a computed value');
   }
   for (const metric of query.metrics) {
     if (!ANSWERED_METRICS.has(metric.type))
@@ -364,7 +366,9 @@ export function runAggregate(
       const rawField: unknown = 'field' in group ? group.field : undefined;
       const field = typeof rawField === 'string' ? rawField : '';
       const alias = group.alias ?? field;
-      const val = field ? (readPath(row, field) ?? null) : null;
+      // A record that has no value is in the group of the key for it.
+      const missing = 'missingKey' in group ? group.missingKey : undefined;
+      const val = readPath(row, field) ?? missing ?? null;
       keys[alias] = val;
       parts.push(JSON.stringify(val));
     }
@@ -423,13 +427,6 @@ function isNumericValue(value: unknown): value is number | `${number}` {
   return typeof value === 'number' || isExactNumberText(value);
 }
 
-function compareMetricValue(left: unknown, right: unknown): number {
-  if (isNumericValue(left) && isNumericValue(right)) {
-    return compareNumbers(left, right);
-  }
-  return compareScalar(left, right);
-}
-
 /** `rows` in the order a first or last value is taken by, where it names one. */
 function inOrder(
   rows: readonly RecordData[],
@@ -485,11 +482,11 @@ function computeMetric(
         : nums.reduce((acc, n) => acc + n, 0) / nums.length;
     case AggregationFunctions.MIN:
       return values.reduce((best, cur) =>
-        compareMetricValue(cur, best) < 0 ? cur : best,
+        compareScalar(cur, best) < 0 ? cur : best,
       );
     case AggregationFunctions.MAX:
       return values.reduce((best, cur) =>
-        compareMetricValue(cur, best) > 0 ? cur : best,
+        compareScalar(cur, best) > 0 ? cur : best,
       );
     default:
       return null;

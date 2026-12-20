@@ -238,6 +238,7 @@ function describeLocal(
  * last values. What it does not work out (a duration condition, a date or
  * number band, a having, a percentile, a computed or derived value, an
  * expansion of elements) it refuses, so a `descriptor` should not offer it.
+ * A first or last value that names no order is taken in the records' own.
  */
 export function localSource<T extends RecordData = RecordData>(
   load:
@@ -264,20 +265,23 @@ export function localSource<T extends RecordData = RecordData>(
     if (cache && cached !== null) return cached;
     if (!pending) {
       const currentGen = generation;
+      // One let go may end after the next has begun, and is none of its.
       const over = () => {
-        if (currentGen === generation) pending = null;
+        if (pending === own) pending = null;
       };
-      pending = sharedRead(async signal => {
+      const own: SharedRead<readonly T[]> = sharedRead(async signal => {
         // After a turn, so that one that answers at once is shared too.
         await Promise.resolve();
         try {
           const rows = await loader({ ...callOptions, signal });
-          if (cache && currentGen === generation) cached = rows;
+          if (cache && currentGen === generation && pending === own)
+            cached = rows;
           return rows;
         } finally {
           over();
         }
       }, over);
+      pending = own;
     }
     return pending.join(callOptions?.signal);
   };
