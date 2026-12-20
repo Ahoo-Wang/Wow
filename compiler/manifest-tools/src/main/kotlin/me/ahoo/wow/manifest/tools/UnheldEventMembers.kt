@@ -18,6 +18,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Member
@@ -25,6 +26,7 @@ import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.javaSetter
@@ -134,6 +136,9 @@ internal object UnheldEventMembers {
             val isWritten = names.any { it in written }
             val isRead = names.any { it in read }
             val unpairedAnyGetter = unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true
+            val wireNames = definitions.filter { it.internalName in names || it in ownDefinitions }
+                .mapTo(HashSet()) { it.name }.ifEmpty { names }
+            val holderWhy = UnheldStateMembers.holderUnheldWhy(owner, wireNames, isWritten)
             val explicitlyIgnored = isExplicitlyIgnored(
                 member = member,
                 ownDefinitions = ownDefinitions,
@@ -143,19 +148,34 @@ internal object UnheldEventMembers {
                 memberIgnoredNames = memberIgnoredNames,
                 classIgnoredNames = classIgnoredNames,
             )
-            when {
+            val why = when {
                 isWritten && isRead -> null
-                unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
-                isRead || bridging || entriesHeld -> null
-                // Written and never read back, as its own mark says: a replay reads the event without it (#9839).
-                isWritten -> Triple(member.declaring, member.name, Why.UNREAD)
-                    .takeIf { isReadOnlyMarked(reading, writes, reads, names, member.accessors) }
-                explicitlyIgnored -> Triple(member.declaring, member.name, Why.IGNORED)
-                member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
+                unpairedAnyGetter -> Why.UNREAD
+                isRead -> null
+                holderWhy != null -> holderWhy
+                // Written and never read back, as its own mark or its class's ignorals say: a replay reads the event
+                // without it (#9839, #10025).
+                isWritten -> Why.UNREAD.takeIf {
+                    explicitlyIgnored || isReadOnlyMarked(reading, writes, reads, names, member.accessors)
+                }
+                explicitlyIgnored -> Why.IGNORED
+                member.transientField -> Why.TRANSIENT
                 else -> null
             }
+            // A bridge or an any-setter may read any member back: lost only where a round trip shows it (#10024).
+            val mayBeRead = (bridging || entriesHeld) && why != holderWhy && !unpairedAnyGetter
+            why?.takeUnless { mayBeRead && !isLostGiven(type, member) }
+                ?.let { Triple(member.declaring, member.name, it) }
         }
     }
+
+    /**
+     * Whether a round trip shows that [member], given to the constructor of [type] itself, is not read back. One
+     * assigned after construction is the state check's to probe ([UnheldStateMembers.unheldOf]).
+     */
+    private fun isLostGiven(type: JavaType, member: Carried): Boolean = member.read != null &&
+        member.declaring == type.rawClass &&
+        StateSnapshotProbe.roundTripsGiven(type, member.name, member.read) == false
 
     @Suppress("LongParameterList")
     private fun isExplicitlyIgnored(
@@ -235,12 +255,13 @@ internal object UnheldEventMembers {
         }
     }
 
-    /** A member carrying a value given at construction or assigned after it. */
+    /** A member carrying a value given at construction or assigned after it; [read] reads a Kotlin `val`'s value. */
     private class Carried(
         val declaring: Class<*>,
         val name: String,
         val accessors: List<Member>,
         val transientField: Boolean = false,
+        val read: ((Any) -> Any?)? = null,
     )
 
     private fun carriedOf(type: Class<*>): List<Carried> {
@@ -269,7 +290,10 @@ internal object UnheldEventMembers {
                 val setter = (property as? KMutableProperty<*>)?.let { attempt { it.javaSetter } }
                 val accessors = listOfNotNull(field, getter, setter)
                 val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
-                Carried(level, property.name, accessors, jvmFieldTransient)
+                val read = property.takeIf { it !is KMutableProperty<*> }?.let { given ->
+                    { target: Any -> given.apply { isAccessible = true }.getter.call(target) }
+                }
+                Carried(level, property.name, accessors, jvmFieldTransient, read)
             }
     }
 

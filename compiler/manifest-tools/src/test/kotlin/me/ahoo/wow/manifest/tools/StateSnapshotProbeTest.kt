@@ -728,8 +728,10 @@ class StateSnapshotProbeTest {
         // No property of Jackson's reaches it: a snapshot loses it, though the probe cannot build the state (#9838).
         found["unseen"].assert().isEqualTo(Why.UNPROBED)
 
+        // Its class's ignorals write it and do not read it back (#10025).
         UnheldStateMembers.problems("s", StaticAllowGettersState::class.java, WrittenModels())
-            .assert().isEmpty()
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("allowed" to Why.UNREAD))
         UnheldStateMembers.problems("s", StaticExcludedState::class.java, WrittenModels())
             .associate { it.name to it.why }
             .assert().isEqualTo(mapOf("dropped" to Why.EXCLUDED))

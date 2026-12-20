@@ -229,7 +229,7 @@ internal object UnheldStateMembers {
      * [owner]'s position (#9195), bypassing [StateSnapshotProbe], which round-trips [owner]'s class at the root without
      * the holder's annotations.
      */
-    private fun holderUnheldWhy(owner: Node.Object, wireNames: Set<String>, isWritten: Boolean): Why? = when {
+    fun holderUnheldWhy(owner: Node.Object, wireNames: Set<String>, isWritten: Boolean): Why? = when {
         owner.holderIncluded != null && wireNames.none { it in owner.holderIncluded } -> Why.EXCLUDED
         wireNames.any { it in owner.holderReadIgnored || it in owner.holderWriteIgnored } ->
             if (isWritten) Why.UNREAD else Why.IGNORED
@@ -320,7 +320,7 @@ internal object UnheldStateMembers {
         hasBridge -> null
         ignoredType -> Why.IGNORED_TYPE
         excluded -> Why.EXCLUDED
-        isWritten && readOnlyMarked -> Why.UNREAD
+        isWritten && (readOnlyMarked || explicitlyIgnored) -> Why.UNREAD
         !isWritten && explicitlyIgnored -> Why.IGNORED
         transientField -> Why.TRANSIENT
         // Nothing Jackson writes or reads reaches it, whatever value the class holds: lost, probed or not. One written
