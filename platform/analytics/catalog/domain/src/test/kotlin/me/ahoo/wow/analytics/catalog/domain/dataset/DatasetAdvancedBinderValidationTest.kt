@@ -29,8 +29,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -44,7 +46,7 @@ class DatasetAdvancedBinderValidationTest {
     private val orderId = DatasetFixtures.id("shop__order__state")
     private val paymentId = DatasetFixtures.id("shop__payment__state")
 
-    private fun orderSource(): SourceState = SourceState().apply {
+    private fun orderSource(vararg marks: FieldSensitivity): SourceState = SourceState().apply {
         val cols = listOf(
             SourceColumn("tenant_id", "String"),
             SourceColumn("aggregate_id", "String"),
@@ -52,7 +54,8 @@ class DatasetAdvancedBinderValidationTest {
             SourceColumn("amount", "Decimal(18, 2)"),
             SourceColumn("status", "String"),
         )
-        val sens = listOf(FieldSensitivity("state.items.phone", SensitivityLevel.DISPLAY, keepPrefix = 3))
+        val sens = (listOf(FieldSensitivity("state.items.phone", SensitivityLevel.DISPLAY, keepPrefix = 3)) + marks)
+            .associateBy { it.path }.values.toList()
         onSourcing(
             WowEnrichmentAdopted(
                 connection = FakeCatalog.CONNECTION,
@@ -66,7 +69,16 @@ class DatasetAdvancedBinderValidationTest {
                 tenantColumn = "tenant_id",
                 sensitivity = SourceSensitivity.claimed(sens, cols),
                 claimed = SourceSensitivity.claimed(sens, cols),
-                declaredPaths = listOf("state.items", "state.items.sku", "state.items.phone"),
+                declaredPaths = listOf(
+                    "state.items",
+                    "state.items.sku",
+                    "state.items.phone",
+                    "state.items.tags",
+                    "state.wallets",
+                    "state.wallets.{key}",
+                    "state.wallets.{key}.cards",
+                    "state.wallets.{key}.cards.number",
+                ),
             ),
         )
     }
@@ -352,7 +364,7 @@ class DatasetAdvancedBinderValidationTest {
                 DatasetJoin(
                     alias = "p",
                     kind = DatasetJoinKind.LEFT,
-                    accessMode = me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY,
+                    accessMode = JoinAccessMode.REFERENCE_ONLY,
                     on = listOf(
                         DatasetJoinKey("o.tenant_id", "p.tenant_id"),
                         DatasetJoinKey("o.aggregate_id", "p.order_id"),
@@ -364,6 +376,150 @@ class DatasetAdvancedBinderValidationTest {
         val result = DatasetCompiler.compile(definition, sources, "shop", "bad_sens_ref_only", 1)
             as DatasetCompilation.Invalid
         result.problems.any { "cannot read sensitive values" in it }.assert().isTrue()
+    }
+
+    private fun rolledUp(keys: List<DatasetRollupKey>, on: List<DatasetJoinKey>, mode: JoinAccessMode? = null) =
+        DatasetDefinition(
+            sources = listOf(DatasetSource("o", orderId)),
+            subject = "o",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "p",
+                    sourceId = paymentId,
+                    groupBy = keys,
+                    metrics = listOf(DatasetRollupMetric("paid", DatasetRollupFunction.SUM, from = "p.paid_amount")),
+                ),
+            ),
+            joins = listOf(DatasetJoin(alias = "p", kind = DatasetJoinKind.LEFT, accessMode = mode, on = on)),
+            columns = listOf(
+                DatasetColumn("order_id", from = "o.aggregate_id"),
+                DatasetColumn("paid", from = "p.paid")
+            ),
+        )
+
+    private val tenantKey = DatasetRollupKey("tenant_id", "p.tenant_id")
+    private val cardKey = DatasetRollupKey("card", "p.card")
+    private val onTenant = DatasetJoinKey("o.tenant_id", "p.tenant_id")
+
+    private fun compile(definition: DatasetDefinition, orders: SourceState = orderSource()) = DatasetCompiler.compile(
+        definition,
+        mapOf(orderId to orders, paymentId to paymentSource()),
+        "shop",
+        "reasons",
+        1,
+    )
+
+    private fun reasons(definition: DatasetDefinition, orders: SourceState = orderSource()): List<String> =
+        (compile(definition, orders) as DatasetCompilation.Compiled).artifact.approvals
+
+    @Test
+    fun `a rollup's sensitive group key should take an approver once, shown or not`() {
+        val joined = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.order_id"))
+        val order = DatasetRollupKey("order_id", "p.order_id")
+        reasons(rolledUp(listOf(tenantKey, order), joined)).assert().isEmpty()
+        reasons(rolledUp(listOf(tenantKey, order, cardKey), joined)).assert()
+            .containsExactly("The rollup p groupBy card reads the sensitive values [p.card (DISPLAY)].")
+        // A key its join names already is not named twice; another key of the same value is.
+        val onCard = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.card"))
+        val join = "The join of p keys on the sensitive values [p.card (DISPLAY)]."
+        reasons(rolledUp(listOf(tenantKey, cardKey), onCard)).assert().containsExactly(join)
+        reasons(rolledUp(listOf(tenantKey, cardKey, DatasetRollupKey("again", "p.card")), onCard)).assert()
+            .containsExactly(join, "The rollup p groupBy again reads the sensitive values [p.card (DISPLAY)].")
+        // A key named otherwise than its value: its join names the key alone.
+        val renamed = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.k"))
+        reasons(rolledUp(listOf(tenantKey, DatasetRollupKey("k", "p.card")), renamed)).assert().containsExactly(
+            "The join of p keys on the sensitive values [p.k (DISPLAY)].",
+            "The rollup p groupBy k reads the sensitive values [p.card (DISPLAY)].",
+        )
+        // Each rollup's keys are those of its own join.
+        val one = rolledUp(listOf(tenantKey, cardKey), onCard)
+        val two = one.copy(
+            rollups = one.rollups + one.rollups.single().copy(
+                alias = "q",
+                groupBy = listOf("tenant_id", "order_id", "card").map { DatasetRollupKey(it, "q.$it") },
+                metrics = listOf(DatasetRollupMetric("cnt", DatasetRollupFunction.COUNT)),
+            ),
+            joins = one.joins + DatasetJoin(
+                alias = "q",
+                kind = DatasetJoinKind.LEFT,
+                on = listOf(
+                    DatasetJoinKey("o.tenant_id", "q.tenant_id"),
+                    DatasetJoinKey("o.aggregate_id", "q.order_id")
+                ),
+            ),
+        )
+        reasons(two).assert()
+            .containsExactly(join, "The rollup q groupBy card reads the sensitive values [q.card (DISPLAY)].")
+    }
+
+    @Test
+    fun `a REFERENCE_ONLY join of a rollup with a sensitive group key should be refused`() {
+        val keys = listOf(tenantKey, DatasetRollupKey("order_id", "p.order_id"))
+        val joined = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.order_id"))
+        val exempt = JoinAccessMode.REFERENCE_ONLY
+        compile(rolledUp(keys, joined, exempt)).assert().isInstanceOf(DatasetCompilation.Compiled::class.java)
+        (compile(rolledUp(keys + cardKey, joined, exempt)) as DatasetCompilation.Invalid).problems.assert()
+            .containsExactly("The join of p uses REFERENCE_ONLY and its rollup cannot read sensitive values.")
+    }
+
+    @Test
+    fun `expanding a sensitive array should take an approver, and one with sensitive values inside should not`() {
+        val expanded = DatasetDefinition(
+            sources = listOf(DatasetSource("o", orderId)),
+            subject = "o",
+            unnests = listOf(DatasetUnnest("item", "o.state.items"), DatasetUnnest("tag", "item.tags")),
+            columns = listOf(DatasetColumn("order_id", from = "o.aggregate_id")),
+        )
+        reasons(expanded).assert().isEmpty()
+        val confidential = SensitivityLevel.CONFIDENTIAL
+        reasons(expanded, orderSource(FieldSensitivity("state.items.tags", confidential))).assert()
+            .containsExactly("The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].")
+        val both = listOf(
+            "The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].",
+            "The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].",
+        )
+        reasons(expanded, orderSource(FieldSensitivity("state.items", confidential))).assert().isEqualTo(both)
+        val reviewed = orderSource().apply {
+            onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("state", confidential))))
+        }
+        reasons(expanded, reviewed).assert().isEqualTo(both)
+        // The highest of the marks that hold it.
+        val display = SensitivityLevel.DISPLAY
+        val marks =
+            arrayOf(FieldSensitivity("state.items", display), FieldSensitivity("state.items.tags", confidential))
+        reasons(expanded, orderSource(*marks)).assert().containsExactly(
+            "The unnest item expands the sensitive values [o.state.items (DISPLAY)].",
+            "The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].",
+        )
+        // Every value of its elements confidential: a query folds the array, so that its length does not show.
+        val values = listOf("sku", "phone", "tags").map { FieldSensitivity("state.items.$it", confidential) }
+        val folded = orderSource(*values.toTypedArray())
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), folded).assert()
+            .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*values.drop(1).toTypedArray())).assert()
+            .isEmpty()
+        val shown = values.drop(1).toTypedArray() + FieldSensitivity("state.items.sku", display)
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*shown)).assert().isEmpty()
+        // The length of an array marked lower is protected as its values are.
+        val lower = values.toTypedArray() + FieldSensitivity("state.items", display)
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*lower)).assert()
+            .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
+        // Under a map's key, whose name the definition gives.
+        val keyed = expanded.copy(unnests = listOf(DatasetUnnest("card", "o.state.wallets.main.cards")))
+        reasons(keyed, orderSource(FieldSensitivity("state.wallets.{key}.cards.number", confidential))).assert()
+            .containsExactly(
+                "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
+            )
+        val main = FieldSensitivity("state.wallets.main.cards.number", confidential)
+        reasons(keyed, orderSource(main)).assert()
+            .containsExactly(
+                "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
+            )
+        // The whole document, whose mark is that of the values inside it until a reviewer marks the document.
+        val documents = expanded.copy(unnests = listOf(DatasetUnnest("part", "o.state")))
+        reasons(documents).assert().isEmpty()
+        reasons(documents, reviewed).assert()
+            .containsExactly("The unnest part expands the sensitive values [o.state (CONFIDENTIAL)].")
     }
 
     @Test

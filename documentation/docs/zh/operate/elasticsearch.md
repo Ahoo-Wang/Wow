@@ -106,6 +106,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 状态和事件 body 中的字符串字段映射为带 `ignore_above: 8191` 的 `keyword`，以免超过 Lucene 32,766 字节词项上限的值导致写入失败。超过 8,191 个字符的字符串仍保存在 `_source` 中，快照加载和列表行均可原样读回，根层级的 `exists` 与 `isNull` 过滤也仍通过 `_ignored` 识别它；但它不会被索引，也没有 doc value：等值、范围、字面匹配、排序、`TERMS` 分组、表达式以及基于 doc value 的 `ANY`、`FIRST` 和 `LAST` 聚合都会跳过它。
 
+状态和事件 body 中的日期字符串映射为 `date`，它保留到毫秒。过滤不受影响，因为查询在每种存储上都按毫秒比较日期。排序会受影响：同一毫秒内的两个时刻视为相等，只有排序的下一个字段能区分先后。Wow 不使用能保留其余小数位的 `date_nanos`，因为它只能表示大约 1970 年到 2262 年的日期。其他日期（例如 1965 年的生日，或用 9999 年表示的无限期）会留在 `_source` 中而没有索引（`index.mapping.ignore_malformed`），过滤和排序会漏掉它们，且不报错。
+
 ### 读到自己的写入 {#reading-your-own-write}
 
 命令的 `snapshot` 等待从不覆盖副本：聚合自己的快照存储包含该提交时它就结束。它的 `queryable` 等待则在副本的订阅 `wow.snapshot:<store>` 写入该提交后结束（[等待](../concepts/waits)）。在默认的 `refresh: none` 下，检索在这次写入之后、索引的刷新间隔内才能看到该提交，所以提交命令后重新加载列表的页面仍可能看不到它。

@@ -453,6 +453,11 @@ internal class ElasticsearchStateMappings(
             if (text) keyword.putObject("fields").set(TEXT_FIELD, typed("text"))
         }
 
+        /**
+         * A `date`, which keeps milliseconds: a filter compares a date at its millisecond on every store, and a sort
+         * takes two instants within one as equal. Not a `date_nanos`, which holds about 1970 to 2262 only: any other
+         * date would lose its index without an error, as the indices ignore what a field cannot hold.
+         */
         private fun date(): ObjectNode = typed("date").put("format", "strict_date_optional_time||epoch_millis")
 
         private fun flattened(): ObjectNode = typed(

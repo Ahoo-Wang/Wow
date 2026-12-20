@@ -209,14 +209,7 @@ export class PermissionGuard {
       : answered;
     if (this.store.changeAudience) return permissions;
     return {
-      createPersonal: permissions.createPersonal,
-      createShared: permissions.createShared,
-      reorder: permissions.reorder,
-      setDefault: permissions.setDefault,
-      ...(permissions.local === undefined ? {} : { local: permissions.local }),
-      ...(permissions.editSystem === undefined
-        ? {}
-        : { editSystem: permissions.editSystem }),
+      ...permissions,
       instance: id => ({
         ...permissions.instance(id),
         changeAudience: false,

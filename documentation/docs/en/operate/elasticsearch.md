@@ -106,6 +106,8 @@ Inside an aggregation's `elements` scope (evaluated over nested documents that h
 
 State and event body string fields are mapped as `keyword` with `ignore_above: 8191` so values past Lucene's 32,766-byte term limit do not fail writes. A string longer than 8,191 characters is stored in `_source` and returned intact by snapshot loads and list rows, and root-level `exists` and `isNull` filters still recognize it through `_ignored`, but it is not indexed and has no doc value: equality, range, literal matches, sorts, `TERMS` groups, expressions, and doc-value-backed `ANY`, `FIRST` and `LAST` aggregations skip it.
 
+A date string of the state or of an event body is mapped as `date`, which keeps milliseconds. Filters lose nothing by it, since a query compares a date at its millisecond on every store. A sort does: two instants within one millisecond count as equal, so only the sort's next field tells them apart. Wow does not map `date_nanos`, which would keep the rest of the fraction, because it holds dates from about 1970 to 2262 only. Any other date, such as a birthday in 1965 or an open end in 9999, would stay in `_source` without an index (`index.mapping.ignore_malformed`), and filters and sorts would miss it without an error.
+
 ### Reading your own write {#reading-your-own-write}
 
 A command's `snapshot` wait never covers the copy: it ends once the aggregate's own snapshot store has the commit. Its `queryable` wait ends once the copy's subscription, `wow.snapshot:<store>`, has written it ([Waiting](../concepts/waits)). With the default `refresh: none`, a search sees the commit within the index's refresh interval after that write, so a page that submits a command and then reloads a list can still miss it.

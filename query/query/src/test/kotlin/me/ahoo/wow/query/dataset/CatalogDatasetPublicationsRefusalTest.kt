@@ -17,13 +17,17 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.AccessSource
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Descriptor
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Field
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Scope
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Sensitivity
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.UnreadableProtectionException
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import org.junit.jupiter.api.Test
@@ -67,7 +71,7 @@ class CatalogDatasetPublicationsRefusalTest {
             .declaration.fields.getValue(QueryField("phone")).maskRule
 
     private fun refusal(descriptor: Descriptor): String =
-        assertThrows<IllegalArgumentException> { CatalogDatasetPublications.toQueryDataset(descriptor) }.message!!
+        assertThrows<UnreadableProtectionException> { CatalogDatasetPublications.toQueryDataset(descriptor) }.message!!
 
     @Test
     fun `an access source without its alias, context or aggregate is refused, not dropped`() {
@@ -98,6 +102,44 @@ class CatalogDatasetPublicationsRefusalTest {
             .assert().contains("names one and is tenantless")
         CatalogDatasetPublications.toQueryDataset(descriptor(scope = Scope(tenantless = true)))
             .scope.tenantless.assert().isTrue()
+        // A blank name is none.
+        CatalogDatasetPublications.toQueryDataset(
+            descriptor(scope = Scope(" ", owner = " ", space = "", tenantless = true))
+        )
+            .scope.fields.assert().isEmpty()
+    }
+
+    @Test
+    fun `a rule, a scope's column, a key or a mask this node cannot apply is refused for the protection`() {
+        val declarative = source.copy(policyMode = "declarative", policyRule = """{"type":"new-in-10.9"}""")
+        refusal(descriptor(sources = listOf(declarative))).assert().contains("new-in-10.9")
+        refusal(descriptor(sources = listOf(source, source))).assert().contains("unique aliases")
+        refusal(descriptor(scope = Scope(tenant = "tenant_id", owner = "owner_id"))).assert().contains("[owner_id]")
+        refusal(descriptor(sensitivity = Sensitivity("display", keepPrefix = -1))).assert().isNotBlank()
+        val marked = descriptor(sensitivity = Sensitivity("display"))
+        listOf(marked.copy(identity = "phone"), marked.copy(eventTime = "phone"), marked.copy(identity = "phone.area"))
+            .forEach { refusal(it).assert().contains("is sensitive") }
+    }
+
+    @Test
+    fun `a publication this node cannot read for another reason is refused as such`() {
+        assertThrows<IllegalArgumentException> {
+            CatalogDatasetPublications.toQueryDataset(descriptor().copy(identity = "undeclared"))
+        }.assert().isNotInstanceOf(UnreadableProtectionException::class.java)
+    }
+
+    @Test
+    fun `the unavailable dataset of a publication should hold its name and its storage alone`() {
+        val dataset = CatalogDatasetPublications.toUnavailableDataset(descriptor().copy(title = "Orders"), "why")
+        dataset.name.toString().assert().isEqualTo("analytics.orders")
+        // Every caller sees it, whoever its publication's scope would show it to.
+        dataset.title.assert().isNull()
+        dataset.unavailable.assert().isEqualTo("why")
+        dataset.backend.assert().isEqualTo("clickhouse")
+        dataset.declaration.fields.keys.map { it.path }.assert().containsExactly("tenant_id", "owner_id", "space_id")
+        // Whoever could see the dataset is told that it is unavailable, not that there is none.
+        val scoped = Caller.of("acme", me.ahoo.wow.api.aggregate.Scope("alice", "sp-1"))
+        DatasetVisibility.DEFAULT.visible(dataset, QueryCaller(scoped, QueryEntry.HTTP)).assert().isTrue()
     }
 
     /** A level added within 10.x protects no more than masking, so it is read as the strongest this node enforces. */
