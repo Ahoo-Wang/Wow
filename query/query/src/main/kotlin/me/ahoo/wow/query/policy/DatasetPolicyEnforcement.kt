@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.IdsFilter
@@ -42,6 +43,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.SearchFilter
+import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.SortCapable
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
@@ -49,6 +51,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.FieldFilterDescriptor
 import me.ahoo.wow.query.descriptor.FieldSortDescriptor
@@ -63,6 +66,7 @@ import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.versionOf
 import me.ahoo.wow.spi.auth.Authorization
@@ -117,9 +121,7 @@ internal object DatasetPolicyEnforcement {
         suspend fun decide(caller: Caller, action: ReadAction) {
             val decided = evaluate(resolver, dataset, caller, action)
             query?.let { validateQuery(it, decided, dataset) }
-            if (positions) {
-                protectedPosition(decided, dataset)?.let { throw positionDenied(it, dataset) }
-            }
+            if (positions && protectsPosition(decided, dataset)) throw positionDenied(dataset)
             rowFilter = compileRowFilter(decided, dataset)
             decision = decided
         }
@@ -138,7 +140,11 @@ internal object DatasetPolicyEnforcement {
      */
     internal fun after(authorizer: ReadAuthorizer): ReadAuthorizer = ReadAuthorizer { caller, read ->
         val verdict = authorizer.authorize(caller, read)
-        if (verdict !is Authorization.Denied) coroutineContext[Operation]?.decide(caller, read)
+        if (verdict !is Authorization.Denied) {
+            // Every read of the gateway sets its own: one that does not must not run without its policy.
+            checkNotNull(coroutineContext[Operation]) { "A read of [${read.type}] runs outside its dataset policy." }
+                .decide(caller, read)
+        }
         verdict
     }
 
@@ -215,18 +221,18 @@ internal object DatasetPolicyEnforcement {
     }
 
     /**
-     * The column of [dataset]'s unique key [decision] protects, or `null`: a cursor's token and a streamed record's
+     * Whether [decision] protects a column of [dataset]'s unique key: a cursor's token and a streamed record's
      * position hold the last row's tenant and identity as they are stored, readable by whoever holds them.
      */
-    fun protectedPosition(decision: DatasetPolicyDecision, dataset: QueryDataset): String? {
+    fun protectsPosition(decision: DatasetPolicyDecision, dataset: QueryDataset): Boolean {
         val protected = nonComparable(decision, dataset)
         return listOfNotNull(dataset.scope.tenant, dataset.identity)
-            .firstNotNullOfOrNull { matchesProtected(it.path, protected) }
+            .any { matchesProtected(it.path, protected) != null }
     }
 
-    private fun positionDenied(column: String, dataset: QueryDataset) = ReadDeniedException(
+    private fun positionDenied(dataset: QueryDataset) = ReadDeniedException(
         FrameworkCodes.AUTH_FORBIDDEN,
-        "Dataset [${dataset.name}] cannot be read by cursor while column [$column] is protected by dataset policy: " +
+        "Dataset [${dataset.name}] cannot be read by cursor while dataset policy protects a column of its unique key: " +
             "a position holds its value. Read it by page.",
     )
 
@@ -282,6 +288,11 @@ internal object DatasetPolicyEnforcement {
         fun addValue(field: QueryField<*>, scope: String?) {
             values += add(field, scope)
         }
+
+        /** The first of these that is one of [protected], below one, or, read whole, above one; `null` for none. */
+        fun named(protected: Set<String>): String? =
+            columns.firstNotNullOfOrNull { matchesProtected(it, protected) }
+                ?: values.firstOrNull { value -> protected.any { it.startsWith("$value.") } }
     }
 
     /**
@@ -309,16 +320,13 @@ internal object DatasetPolicyEnforcement {
                 }
         }
         val refs = referencedColumns(query, dataset)
-        fun referenced(protected: Set<String>): String? =
-            refs.columns.firstNotNullOfOrNull { matchesProtected(it, protected) }
-                ?: refs.values.firstNotNullOfOrNull { value -> protected.firstOrNull { it.startsWith("$value.") } }
-        referenced(denied)?.let { col ->
+        refs.named(denied)?.let { col ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
                 "Column [$col] of dataset [${dataset.name}] is denied by dataset policy.",
             )
         }
-        referenced(nonComparable)?.let { col ->
+        refs.named(nonComparable)?.let { col ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
                 "Column [$col] of dataset [${dataset.name}] is protected by dataset policy and cannot be filtered, sorted, searched, or aggregated.",
@@ -379,45 +387,55 @@ internal object DatasetPolicyEnforcement {
     ): QueryModelDescriptor {
         if (decision.columnActions.isEmpty() && decision.minGroupCount == null) return descriptor
         val denied = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
-        // A column's action is that of every column below it, the strictest where several hold.
-        val actions = descriptor.fields.mapNotNull { field ->
-            decision.columnActions.filterKeys { field.path == it || field.path.startsWith("$it.") }.values
-                .reduceOrNull(ColumnAction::stricterOf)?.let { field.path to it }
-        }.toMap()
-        val fields = descriptor.fields.mapNotNull { fieldUnder(actions[it.path], it) }
-        val unsearchable = LinkedHashSet<String>(denied)
-        descriptor.fields.forEach { field ->
-            val action = actions[field.path]
-            if (action == ColumnAction.REDACT || (action == ColumnAction.MASK && field.sensitivity == null)) {
-                unsearchable += field.path
-            }
-        }
-        fun searchable(existing: SearchDescriptor): SearchDescriptor? {
-            val kept = existing.fields.filterNot { matchesProtected(it, unsearchable) != null }
-            return if (kept.isEmpty()) null else SearchDescriptor(existing.modes, kept)
-        }
-        val search = descriptor.record.search?.let(::searchable)
-        val elements = descriptor.elements.filterNot { matchesProtected(it.path, denied) != null }
-            .map { it.copy(search = it.search?.let(::searchable)) }
-        // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
         val hidden = nonComparable(decision, dataset)
+        fun String.among(columns: Set<String>) = matchesProtected(this, columns) != null
+        fun searchable(search: SearchDescriptor, modes: List<SearchMode>): SearchDescriptor? =
+            search.fields.filterNot { it.among(hidden) }.takeIf { it.isNotEmpty() }?.let { SearchDescriptor(modes, it) }
+        // A search that names no field is refused as soon as one column is protected.
+        val modes = descriptor.record.search?.modes.orEmpty().takeIf { hidden.isEmpty() }.orEmpty()
+        val record = recordUnder(decision, dataset, descriptor.record)
         val updated = descriptor.copy(
             version = "",
-            record = recordUnder(decision, dataset, descriptor.record).copy(search = search),
-            fields = fields,
-            elements = elements,
-            dynamic = descriptor.dynamic.filterNot { matchesProtected(it.pattern, hidden) != null },
+            record = record.copy(search = record.search?.let { searchable(it, modes) }),
+            analysis = descriptor.analysis.copy(
+                firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.among(hidden) },
+            ),
+            fields = descriptor.fields.mapNotNull { fieldUnder(decision, it, it.path.among(hidden)) },
+            elements = descriptor.elements.filterNot { it.path.among(hidden) }
+                .map { element -> element.copy(search = element.search?.let { searchable(it, it.modes) }) },
+            // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
+            dynamic = descriptor.dynamic.filterNot { it.pattern.among(hidden) },
+            constraints = descriptor.constraints.filterNot {
+                it.type == ConstraintDescriptor.CURSOR_UNIQUE_SORT && PagingMode.CURSOR !in record.paging
+            }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it.among(denied) }) },
+            metrics = descriptor.metrics?.filterNot { metric ->
+                val refs = QueryReferences(dataset).also { collectMetric(metric.metric, it, null) }
+                refs.named(hidden) != null
+            },
+            access = descriptor.access?.let { access ->
+                access.copy(maskedColumns = access.maskedColumns?.filterNot { it.among(denied) })
+            },
         )
         return updated.copy(version = versionOf(updated, policyFingerprint(decision)))
     }
 
-    /** [field] as a caller under [action] sees it, or `null` when the caller does not. */
-    private fun fieldUnder(action: ColumnAction?, field: FieldDescriptor): FieldDescriptor? {
-        val level = when (action) {
-            ColumnAction.DENY -> return null
-            ColumnAction.REDACT -> SensitivityLevel.CONFIDENTIAL
-            ColumnAction.MASK -> if (field.sensitivity == null) SensitivityLevel.DISPLAY else return field
-            ColumnAction.ALLOW, null -> return field
+    /**
+     * [field] as a caller under [decision] sees it, or `null` when the caller does not: a column's action is that of
+     * every column below it, the strictest where several hold. [hidden] says whether no query may compare it.
+     */
+    private fun fieldUnder(
+        decision: DatasetPolicyDecision,
+        field: FieldDescriptor,
+        hidden: Boolean,
+    ): FieldDescriptor? {
+        val action = decision.columnActions.filterKeys { matchesProtected(field.path, setOf(it)) != null }.values
+            .reduceOrNull(ColumnAction::stricterOf)
+        if (action == ColumnAction.DENY) return null
+        if (!hidden) return field
+        val level = if (action == ColumnAction.REDACT) {
+            SensitivityLevel.CONFIDENTIAL
+        } else {
+            field.sensitivity?.level ?: SensitivityLevel.DISPLAY
         }
         return field.copy(
             enum = null,
@@ -428,16 +446,32 @@ internal object DatasetPolicyEnforcement {
         )
     }
 
-    /** [record] without a cursor and a resumable stream where a position would hold a protected column's value. */
+    /** [record] without what its caller is refused: positions that would hold a protected value, system filters on one. */
     private fun recordUnder(
         decision: DatasetPolicyDecision,
         dataset: QueryDataset,
         record: RecordDescriptor,
-    ): RecordDescriptor = if (protectedPosition(decision, dataset) == null) {
-        record
-    } else {
-        record.copy(paging = record.paging - PagingMode.CURSOR, stream = StreamDescriptor(resumable = false))
+    ): RecordDescriptor {
+        val hidden = nonComparable(decision, dataset)
+        val refused = SYSTEM_OPERATORS.filterValues { column ->
+            column(dataset)?.let { matchesProtected(it.path, hidden) } != null
+        }.keys
+        val offered = record.copy(rootOperators = record.rootOperators - refused)
+        return if (protectsPosition(decision, dataset)) {
+            offered.copy(paging = record.paging - PagingMode.CURSOR, stream = StreamDescriptor(resumable = false))
+        } else {
+            offered
+        }
     }
+
+    /** The column each system field's filter compares. */
+    private val SYSTEM_OPERATORS: Map<FilterOperator, (QueryDataset) -> QueryField<*>?> = mapOf(
+        FilterOperator.ID to { it.identity },
+        FilterOperator.IDS to { it.identity },
+        FilterOperator.TENANT_ID to { it.scope.tenant },
+        FilterOperator.OWNER_ID to { it.scope.owner },
+        FilterOperator.SPACE_ID to { it.scope.space },
+    )
 
     /**
      * Enforces k-anonymity (`minGroupCount > 1`) on [query]: reuses an existing unfiltered `COUNT` metric when
@@ -500,12 +534,19 @@ internal object DatasetPolicyEnforcement {
         decision.minGroupCount?.let { append("minGroupCount=").append(it) }
     }
 
+    /** Every alias [dataset] declares, at any depth, and the column it names. */
     private fun aliasMapOf(dataset: QueryDataset): Map<String, String> = buildMap {
-        dataset.declaration.fields.forEach { (field, decl) ->
-            val aliases = (decl.aliases as? DeclarationValue.Set<Set<QueryField<*>>>)?.value.orEmpty()
-            aliases.forEach { alias -> put(alias.path, field.path) }
-        }
+        dataset.declaration.fields.forEach { (field, declaration) -> putAliases(field.path, declaration) }
     }
+
+    private fun MutableMap<String, String>.putAliases(path: String, declaration: QueryFieldDeclaration) {
+        declaration.aliases.orNull().orEmpty().forEach { alias -> put(alias.path, path) }
+        declaration.properties.orNull().orEmpty().forEach { (name, property) -> putAliases("$path.$name", property) }
+        declaration.items.orNull()?.let { putAliases(path, it) }
+        declaration.alternatives.orNull().orEmpty().forEach { putAliases(path, it) }
+    }
+
+    private fun <T> DeclarationValue<T>.orNull(): T? = (this as? DeclarationValue.Set)?.value
 
     /** [path] with the alias it is, or starts with, replaced by the column it names: `addr.city` → `address.city`. */
     private fun canonicalize(path: String, aliases: Map<String, String>): String {
@@ -559,7 +600,8 @@ internal object DatasetPolicyEnforcement {
             is AggregationMetric.Any -> refs.addValue(metric.field, scope)
             is AggregationMetric.Edge -> {
                 refs.addValue(metric.field, scope)
-                metric.orderBy?.let { refs.addValue(it, scope) }
+                // At the record level one that names no order takes the dataset's event time.
+                (metric.orderBy ?: refs.dataset.eventTime.takeIf { scope == null })?.let { refs.addValue(it, scope) }
             }
             is AggregationMetric.Count, is AggregationMetric.Derived -> Unit
         }

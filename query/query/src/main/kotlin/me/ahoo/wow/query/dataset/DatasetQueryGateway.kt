@@ -166,7 +166,7 @@ class DefaultDatasetQueryGateway private constructor(
     /** Never while the policy protects a column of the unique key, whose value every position holds. */
     override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = under(query) { operation ->
         delegate.resumes(query, caller) &&
-            DatasetPolicyEnforcement.protectedPosition(operation.decision, dataset) == null
+            !DatasetPolicyEnforcement.protectsPosition(operation.decision, dataset)
     }
 
     override fun stream(
@@ -224,15 +224,10 @@ class DefaultDatasetQueryGateway private constructor(
             DatasetPolicyEnforcement.applyDescriptor(base, operation.decision, dataset)
         }
 
-    override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
-        if (!delegate.allowsDescribe(caller)) return false
-        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return true
-        return try {
-            DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
-            true
-        } catch (_: ReadDeniedException) {
-            false
-        }
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = try {
+        under(null) { delegate.allowsDescribe(caller) }
+    } catch (_: ReadDeniedException) {
+        false
     }
 }
 

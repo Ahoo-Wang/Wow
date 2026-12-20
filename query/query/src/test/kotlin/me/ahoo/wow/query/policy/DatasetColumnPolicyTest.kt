@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -46,6 +47,8 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.descriptor.ConstraintDescriptor
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
@@ -62,35 +65,55 @@ import tools.jackson.databind.node.ObjectNode
 class DatasetColumnPolicyTest {
     private val name = AggregateType("sales", "orders_deep")
 
+    private val dataset = QueryDataset.of(name) {
+        tenant("tenant_id")
+        owner("owner_id")
+        identity("order_id")
+        eventTime("placed_at")
+        lineage(QueryDatasetLineage.NONE)
+        storage(InMemoryDatasetStorage.binding("orders_deep"))
+        listOf("tenant_id", "owner_id", "order_id", "region").forEach { field(it) { types(QueryValueType.STRING) } }
+        val lasting = AggregationMetric.Last(QueryField("region"), alias = "lasting")
+        metric(SemanticMetricDescriptor.of("lasting", lasting))
+        metric(
+            SemanticMetricDescriptor.of(
+                "spread",
+                AggregationMetric.DistinctCount(AggregationExpression.Field(QueryField("address.zip")), "spread"),
+            ),
+        )
+        field("placed_at") {
+            types(QueryValueType.INTEGER)
+            temporalEpoch()
+        }
+        field("address") {
+            aliases("addr")
+            property("city") {
+                types(QueryValueType.STRING)
+                aliases("town")
+            }
+            property("zip") { types(QueryValueType.STRING) }
+        }
+        field("lines") {
+            items {
+                property("sku") { types(QueryValueType.STRING) }
+                property("price") {
+                    types(QueryValueType.INTEGER)
+                    aliases("lines.cost")
+                }
+            }
+        }
+    }
+
     private fun gateway(
         actions: Map<String, ColumnAction>,
         minGroupCount: Int? = null,
         asked: MutableList<String> = mutableListOf(),
         refuse: Set<String> = emptySet(),
     ): DatasetQueryGateway {
-        val dataset = QueryDataset.of(name) {
-            tenant("tenant_id")
-            owner("owner_id")
-            identity("order_id")
-            lineage(QueryDatasetLineage.NONE)
-            storage(InMemoryDatasetStorage.binding("orders_deep"))
-            listOf("tenant_id", "owner_id", "order_id", "region").forEach { field(it) { types(QueryValueType.STRING) } }
-            field("address") {
-                aliases("addr")
-                property("city") { types(QueryValueType.STRING) }
-                property("zip") { types(QueryValueType.STRING) }
-            }
-            field("lines") {
-                items {
-                    property("sku") { types(QueryValueType.STRING) }
-                    property("price") { types(QueryValueType.INTEGER) }
-                }
-            }
-        }
         val storage = InMemoryDatasetStorage().apply {
             val rows = listOf("o1" to "Lyon", "o2" to "Nice").map { (id, city) ->
                 WowJson.mapper.readTree(
-                    """{"tenant_id":"t1","owner_id":"w1","order_id":"$id","region":"east",""" +
+                    """{"tenant_id":"t1","owner_id":"w1","order_id":"$id","region":"east","placed_at":1,""" +
                         """"address":{"city":"$city","zip":"1"},"lines":[{"sku":"a","price":7},{"sku":"b","price":9}]}""",
                 ) as ObjectNode
             }
@@ -128,7 +151,7 @@ class DatasetColumnPolicyTest {
             mapOf(
                 "address.city" to ColumnAction.DENY,
                 "addr.zip" to ColumnAction.REDACT,
-                "lines.price" to ColumnAction.DENY,
+                "lines.cost" to ColumnAction.DENY,
                 "lines.sku" to ColumnAction.MASK,
             ),
         )
@@ -170,10 +193,17 @@ class DatasetColumnPolicyTest {
         suspend fun refused(read: suspend () -> Any?) =
             runCatching { read() }.exceptionOrNull().assert().isInstanceOf(ReadDeniedException::class.java)
         refused { gateway.count(CountQuery(EqualFilter(city, "Lyon")), ann) }
+        refused { gateway.count(CountQuery(EqualFilter(QueryField("town"), "Lyon")), ann) }
         refused { gateway.single(SingleQuery(MatchAllFilter, Projection(include = listOf(city))), ann) }
         refused { gateway.list(ListQuery(MatchAllFilter, sort = listOf(Sort(city, Sort.Direction.ASC))), ann).toList() }
         listOf(
             AggregationQuery(groupBy = listOf(AggregationGroup.Terms.of(city, "c")), metrics = count),
+            AggregationQuery(groupBy = listOf(AggregationGroup.Terms.of(QueryField("town"), "c")), metrics = count),
+            AggregationQuery(
+                elements = lines,
+                groupBy = listOf(AggregationGroup.Terms.of(QueryField("cost"), "p")),
+                metrics = count,
+            ),
             // Inside an expanded element a field is written relative to it.
             AggregationQuery(elements = lines, metrics = listOf(sum)),
             AggregationQuery(
@@ -205,6 +235,48 @@ class DatasetColumnPolicyTest {
         ).toList().assert().hasSize(2)
     }
 
+    @Test
+    fun `an order a metric takes from the dataset's event time is a comparison of that column`(): Unit = runTest {
+        val last = AggregationQuery(metrics = listOf(AggregationMetric.Last(QueryField("region"), alias = "l")))
+        gateway(mapOf("order_id" to ColumnAction.DENY)).aggregate(last, ann).toList().assert().hasSize(1)
+        val gateway = gateway(mapOf("placed_at" to ColumnAction.DENY))
+        assertThrows<ReadDeniedException> { gateway.aggregate(last, ann).toList() }
+        gateway.describe(QueryEntry.HTTP, ann).analysis.firstLastOrderBy.assert().isNull()
+    }
+
+    @Test
+    fun `the descriptor offers nothing the policy refuses`(): Unit = runTest {
+        val whole = gateway(emptyMap()).describe(QueryEntry.HTTP, ann)
+        val system = listOf(FilterOperator.ID, FilterOperator.IDS, FilterOperator.TENANT_ID, FilterOperator.OWNER_ID)
+        whole.record.rootOperators.assert().containsAll(system)
+        whole.constraints.map { it.type }.assert().contains(ConstraintDescriptor.CURSOR_UNIQUE_SORT)
+        whole.elements.map { it.path }.assert().containsExactly("lines")
+        whole.metrics!!.map { it.name }.assert().containsExactly("lasting", "spread")
+
+        val described = gateway(
+            mapOf(
+                "order_id" to ColumnAction.DENY,
+                "owner_id" to ColumnAction.REDACT,
+                "lines" to ColumnAction.REDACT,
+                "region" to ColumnAction.MASK,
+            ),
+        ).describe(QueryEntry.HTTP, ann)
+        described.record.rootOperators.assert().contains(FilterOperator.TENANT_ID)
+            .doesNotContain(FilterOperator.ID, FilterOperator.IDS, FilterOperator.OWNER_ID)
+        described.constraints.map { it.type }.assert().doesNotContain(ConstraintDescriptor.CURSOR_UNIQUE_SORT)
+        described.elements.assert().isEmpty()
+        described.metrics!!.map { it.name }.assert().containsExactly("spread")
+        described.fields.filter { it.path.startsWith("lines") || it.path in setOf("region", "owner_id") }
+            .forEach { field ->
+                field.filter.operators.assert().describedAs(field.path).isEmpty()
+                field.sensitivity!!.comparable.assert().isFalse()
+            }
+        gateway(mapOf("region" to ColumnAction.DENY), refuse = setOf("sam")).let {
+            it.allowsDescribe(ann).assert().isTrue()
+            it.allowsDescribe(QueryCaller.of(Caller.of(subject = "sam", tenantId = "t1"))).assert().isFalse()
+        }
+    }
+
     /** A cursor's token and a streamed record's position hold the tenant and the identity of the last record. */
     @Test
     fun `no position is given while the policy protects a column of the unique key`(): Unit = runTest {
@@ -213,7 +285,7 @@ class DatasetColumnPolicyTest {
                 val gateway = gateway(mapOf(action))
                 val query = ListQuery(MatchAllFilter)
                 assertThrows<ReadDeniedException> { gateway.cursor(CursorQuery(MatchAllFilter, size = 1), ann) }
-                    .message.assert().contains("[${action.first}]").contains("by page")
+                    .message.assert().contains("unique key").contains("by page").doesNotContain(action.first)
                 assertThrows<ReadDeniedException> { gateway.stream(query, ann).toList() }
                 gateway.resumes(query, ann).assert().describedAs(action.toString()).isFalse()
                 gateway.list(query, ann).toList().assert().hasSize(2)
