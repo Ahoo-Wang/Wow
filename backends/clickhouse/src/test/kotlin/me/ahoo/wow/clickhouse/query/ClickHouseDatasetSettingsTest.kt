@@ -77,6 +77,21 @@ class ClickHouseDatasetSettingsTest {
         ClickHouseDatasetOptions(settings = settings).settings.assert().isEqualTo(settings)
     }
 
+    /** A default written another way leaves the answer alone, so it starts too. */
+    @Test
+    fun `a setting that changes what a query answers starts at its default however it is written`() {
+        val settings = mapOf(
+            "limit" to "00",
+            "offset" to "+0",
+            "skip_unavailable_shards" to "OFF",
+            "additional_table_filters" to "{ }",
+            "distributed_group_by_no_merge" to "0",
+            "transform_null_in" to "False",
+        )
+        ClickHouseDatasetOptions(settings = settings).settings.assert().isEqualTo(settings)
+        refusal("limit", "0.5").assert().contains("[limit]")
+    }
+
     @Test
     fun `limits that fail a query, and the overflow modes that fail it, stay the host's`() {
         val settings = mapOf(

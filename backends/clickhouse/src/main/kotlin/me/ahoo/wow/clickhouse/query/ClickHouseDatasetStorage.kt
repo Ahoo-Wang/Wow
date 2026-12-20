@@ -115,7 +115,7 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
                     "the result as if it were all of it: set it to [$THROW] or leave it out, so the query fails " +
                     "instead."
             }
-            require(ANSWER_SETTINGS[name]?.contains(value.trim().lowercase()) ?: true) {
+            require(ANSWER_SETTINGS[name]?.invoke(value.trim().lowercase()) ?: true) {
                 // Its value is not shown, as above (#7640).
                 "ClickHouse setting [$name] changes what a dataset query answers, which would then be answered as " +
                     "if it were the whole of it: leave it out or at its default."
@@ -142,16 +142,20 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
         private const val OVERFLOW_MODE = "_overflow_mode"
         private const val THROW = "throw"
 
-        private val OFF = setOf("0", "false")
+        private val ZERO: (String) -> Boolean = { it.toLongOrNull() == 0L }
+        private val OFF: (String) -> Boolean = { ZERO(it) || it == "false" || it == "off" }
 
-        /** The settings that change what a statement answers, each with the values that leave its answer alone. */
-        private val ANSWER_SETTINGS: Map<String, Set<String>> = mapOf(
-            "limit" to setOf("0"),
-            "offset" to setOf("0"),
+        /**
+         * The settings that change what a statement answers, each with what tells a value (trimmed, lower-cased) that
+         * leaves its answer alone: its default, however it is written.
+         */
+        private val ANSWER_SETTINGS: Map<String, (String) -> Boolean> = mapOf(
+            "limit" to ZERO,
+            "offset" to ZERO,
             "skip_unavailable_shards" to OFF,
-            "additional_table_filters" to setOf("", "{}"),
-            "additional_result_filter" to setOf(""),
-            "distributed_group_by_no_merge" to setOf("0"),
+            "additional_table_filters" to { it.filterNot(Char::isWhitespace).let { map -> map.isEmpty() || map == "{}" } },
+            "additional_result_filter" to { it.isEmpty() },
+            "distributed_group_by_no_merge" to ZERO,
             "transform_null_in" to OFF,
         )
     }
