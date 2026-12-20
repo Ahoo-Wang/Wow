@@ -119,7 +119,7 @@ object DatasetCompiler {
             select = select,
             title = title,
             scope = scope.value,
-            fields = dataset.columns.map { column ->
+            fields = scope.protected + dataset.columns.map { column ->
                 DatasetField(
                     name = column.name,
                     title = column.title,
@@ -163,7 +163,10 @@ object DatasetCompiler {
         }
         return buildString {
             append("SELECT\n")
-            val columns = scope.columns.map { (column, ref) -> "${expression(ref, dataset)} AS ${quote(column)}" } +
+            val sensitive = scope.protected.mapTo(HashSet()) { it.name }
+            val columns = scope.columns.map { (name, ref) ->
+                "${shown(ref, name in sensitive, dataset)} AS ${quote(name)}"
+            } +
                 dataset.columns.map { "${column(it, dataset)} AS ${quote(it.name)}" } +
                 hiddenAccess
             append(columns.joinToString(",\n") { "    $it" })
@@ -202,9 +205,17 @@ object DatasetCompiler {
         }
     }
 
-    private class Scope(val value: DatasetScope, val columns: List<Pair<String, DatasetExpression.Ref>>)
+    private class Scope(
+        val value: DatasetScope,
+        val columns: List<Pair<String, DatasetExpression.Ref>>,
+        /** The columns the subject's source marks sensitive, as fields protected as any column read from them is. */
+        val protected: List<DatasetField>,
+    )
 
-    /** The subject's scope: its tenant, owner and space columns, as `tenant_id`, `owner_id`, `space_id`. */
+    /**
+     * The subject's scope: its tenant, owner and space columns, as `tenant_id`, `owner_id`, `space_id`. A caller's scope
+     * compares them as they are stored; what a query returns of one, or compares it with, follows its source's mark.
+     */
     private fun scopeOf(dataset: BoundDataset): Scope {
         val subject = dataset.subject
         val state = subject.state
@@ -222,6 +233,11 @@ object DatasetCompiler {
                 tenantless = dataset.tenantless,
             ),
             columns,
+            columns.mapNotNull { (name, ref) ->
+                DatasetLineage.of(ref, mapOf(subject.alias to subject), keepMask = true)?.let {
+                    DatasetField(name = name, sensitivity = it, inputs = listOf(inputOf(ref, dataset)))
+                }
+            },
         )
     }
 
@@ -436,9 +452,12 @@ object DatasetCompiler {
      * [column]'s value in the view: a sensitive value is masked as text, so one that is not text already (a number, a
      * date, a value computed or inside a `JSON` column) is shown by its text, `toString(...)`.
      */
-    private fun column(column: BoundColumn, dataset: BoundDataset): String {
-        val sql = expression(column.expression, dataset)
-        return if (column.sensitivity == null || text(column.expression, dataset)) sql else "toString($sql)"
+    private fun column(column: BoundColumn, dataset: BoundDataset): String =
+        shown(column.expression, column.sensitivity != null, dataset)
+
+    private fun shown(expression: DatasetExpression, sensitive: Boolean, dataset: BoundDataset): String {
+        val sql = expression(expression, dataset)
+        return if (!sensitive || text(expression, dataset)) sql else "toString($sql)"
     }
 
     /** Whether [expression] is text already: a column of a text type, or a value read out of JSON text. */

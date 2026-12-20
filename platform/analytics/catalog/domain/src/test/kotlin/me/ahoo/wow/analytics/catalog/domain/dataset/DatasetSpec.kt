@@ -31,6 +31,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews
+import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication
@@ -359,6 +360,64 @@ class DatasetSpec {
                 expectState { status.assert().isEqualTo(DatasetStatus.PUBLISHED) }
             }
         }
+
+    @Test
+    fun `a version published with a scope's column in clear should give way to one that protects it as its source does`() {
+        catalog[ORDERS_ID] = ownedOrders(SensitivityLevel.CONFIDENTIAL)
+        val orders = DEFINITION.copy(
+            sources = DEFINITION.sources.take(1),
+            joins = emptyList(),
+            columns = DEFINITION.columns.take(2),
+            identity = null,
+            eventTime = null,
+        )
+        val compiled = DatasetCompiler.compile(orders, SOURCES, "shop", "orders", 1, "bi")
+        // What an earlier release published of the same sources: the owner no field of its own.
+        val clear = (compiled as DatasetCompilation.Compiled).artifact.copy(columns = MemoryDatasetWarehouse.COLUMNS)
+        warehouse.created["bi.${clear.view}"] = clear
+        val before = arrayOf(
+            DatasetDrafted("shop", "orders", orders, listOf(ORDERS_ID)),
+            DatasetPublished(clear, orders),
+        )
+        fun DatasetState.protected() =
+            serving()!!.fields.first { it.name == "owner_id" }.sensitivity!!.level == SensitivityLevel.CONFIDENTIAL
+        spec {
+            given(*before)
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { protected().assert().isTrue() }
+            }
+            // The earlier version is not served again as it is, by a channel or as the current one.
+            whenCommand(PromoteDatasetChannel("canary", 1)) {
+                expectRejected(DatasetRejections.DEFINITION_INVALID)
+            }
+            whenCommand(RollbackDataset(1)) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { protected().assert().isTrue() }
+            }
+        }
+        spec("shop.others") {
+            given(*before)
+            whenCommand(PublishDataset) { expectEventTypes(DatasetPublished::class) }
+        }
+        // Not served either while it cannot be published again.
+        warehouse.described = null
+        spec("shop.kept") {
+            given(*before)
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState { serving().assert().isNull() }
+            }
+        }
+    }
+
+    private fun ownedOrders(owner: SensitivityLevel): SourceState = DatasetFixtures.analyst(
+        "orders",
+        DatasetFixtures.ORDERS.columns,
+        tenant = "tenant",
+        owner = "owner",
+        sensitivity = DatasetFixtures.ORDERS.sensitivity.map { if (it.path == "owner") it.copy(level = owner) else it },
+    )
 
     @Test
     fun `a recompilation should keep the published title instead of publishing an unpublished draft title`() = spec {
