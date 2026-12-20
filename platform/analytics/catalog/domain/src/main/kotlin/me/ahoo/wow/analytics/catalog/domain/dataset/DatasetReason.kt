@@ -19,6 +19,10 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 /**
  * A reason a publication takes an approver for ([DatasetBinder]), read back from its sentence, so that a reason approved
  * before is told from one that asks for more ([covers]). A sentence of no form this knows covers itself alone.
+ *
+ * These sentences are stored with every published version ([me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact]):
+ * one reworded in the binder no longer covers the one a version was approved with, and ends its serving, unless this
+ * reads the former wording too.
  */
 internal sealed interface DatasetReason {
     /** Whether an approver of this reason approved [other] too: the same, or the same of less. */
