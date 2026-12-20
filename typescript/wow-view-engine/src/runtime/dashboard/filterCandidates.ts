@@ -17,6 +17,7 @@ import type {
   ValueCandidateSource,
   ValueCandidateSources,
 } from '../valueCandidates.js';
+import { isViewCommandError } from '../write.js';
 
 /**
  * One field a filter is wired to, as a candidate source is asked about it:
@@ -77,7 +78,14 @@ export class FilterCandidates {
       const at = `${target.panelId}\u0000${target.definition.id}`;
       let sources = this.panels.get(at);
       if (!sources) {
-        sources = make(target.definition, target.scope);
+        try {
+          sources = make(target.definition, target.scope);
+        } catch (error) {
+          // A definition the engine will not build a source for offers no
+          // values; the panel itself says why (#9890).
+          if (!isViewCommandError(error)) throw error;
+          return [];
+        }
         this.panels.set(at, sources);
       }
       const source = sources.of(target.field);

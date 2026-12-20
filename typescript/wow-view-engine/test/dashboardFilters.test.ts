@@ -51,7 +51,11 @@ import {
   panelFilterTree,
 } from '../src/dashboard/filters.js';
 import { type PanelReference } from '../src/dashboard/validate.js';
-import { dashboardConfig, panelReference } from './fixtures.js';
+import {
+  dashboardConfig,
+  ordersDefinition,
+  panelReference,
+} from './fixtures.js';
 
 const kinds = builtinFieldKindRegistry;
 
@@ -307,6 +311,71 @@ describe('the condition one panel runs under', () => {
       ],
     });
     expect(panelFilterTree(board, filters, [], kinds)).toBeNull();
+  });
+
+  it('narrows one panel field by every filter wired to it, each its own conjunct (#9924)', () => {
+    const SHIPPED = { ...CREATED, name: 'shipped', label: 'Shipped' };
+    const twice = dashboardConfig({
+      fields: [
+        { ...REGION, default: ['CN'] },
+        {
+          ...REGION,
+          name: 'area',
+          label: 'Area',
+          multiple: true,
+          default: ['CN', 'JP'],
+        },
+        { ...CREATED, default: LAST_WEEK },
+        { ...SHIPPED, default: LAST_WEEK },
+      ],
+      panels: [
+        viewPanel({
+          bindings: [
+            { dashboardField: 'region', panelField: 'warehouse' },
+            { dashboardField: 'area', panelField: 'warehouse' },
+            { dashboardField: 'created', panelField: 'createdAt' },
+            { dashboardField: 'shipped', panelField: 'createdAt' },
+          ],
+        }),
+      ],
+    });
+
+    const timed = panelReference(
+      {},
+      {
+        fields: [
+          ...ordersDefinition().fields,
+          { name: 'createdAt', label: 'Created', kind: 'datetime' },
+        ],
+      },
+    );
+    expect(validate(twice, { pending: timed })).toEqual([]);
+    expect(
+      panelFilterTree(
+        twice,
+        defaultFilters(twice),
+        [
+          { dashboardField: 'region', panelField: 'warehouse' },
+          { dashboardField: 'area', panelField: 'warehouse' },
+        ],
+        kinds,
+      ),
+    ).toEqual({
+      op: 'and',
+      children: [
+        { field: 'warehouse', operator: FilterOperator.IN, value: ['CN'] },
+        {
+          op: 'and',
+          children: [
+            {
+              field: 'warehouse',
+              operator: FilterOperator.IN,
+              value: ['CN', 'JP'],
+            },
+          ],
+        },
+      ],
+    });
   });
 });
 

@@ -29,6 +29,7 @@ import { DragHandle, type HandleMove } from '../kit/DragHandle.js';
 import { withoutOptimisticSorting } from '../kit/dragPlugins.js';
 import { IconButton, IconTooltip } from '../kit/IconButton.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
+import { shortcut } from './history.js';
 import { gateTouchStart, type TouchGate } from './touchGate.js';
 
 /*
@@ -159,6 +160,14 @@ export function PanelHandle({ title, onStep, onCancel }: PanelHandleProps) {
             event.preventDefault();
             event.stopPropagation();
             end(false);
+            return;
+          }
+          if (shortcut(event)) {
+            // The board's undo and redo would change the history under the
+            // steps this arranging counted, and Escape would then take back
+            // an edit that was never part of it (#9941): while arranging,
+            // the history keys are the handle's and do nothing.
+            event.preventDefault();
             return;
           }
           const step = (event.shiftKey ? SIZE_KEYS : MOVE_KEYS)[event.key];

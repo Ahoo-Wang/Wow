@@ -26,7 +26,9 @@ import {
   type DashboardViewConfig,
   type FilterTree,
   type Issue,
+  ViewCommandError,
 } from '../src/index.js';
+import { issue } from '../src/filter/fieldKind.js';
 import { type PanelReference } from '../src/dashboard/validate.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import { dataViewRuntime } from '../src/runtime/recordRuntime.js';
@@ -173,5 +175,98 @@ describe('DashboardViewRuntime child refusal', () => {
       'filter.field.unknown',
     );
     expect(source.paged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a panel child the engine will not build (#9890)', () => {
+  const invalid = () =>
+    new ViewCommandError(
+      issue('view.definition.invalid', [], { definition: 'orders' }),
+    );
+
+  /**
+   * A board whose child of the saved view `pending` cannot be built: its
+   * definition contradicted by the descriptor the source answers now, which
+   * the engine's factory throws. The child of any other view builds.
+   */
+  function refusing(config: DashboardViewConfig) {
+    const clock = testEnvironment();
+    const source = testSource();
+    let built = 0;
+    const runtime = new DashboardViewRuntime({
+      id: 'dashboard-1',
+      definition: overviewDefinition(),
+      config,
+      title: 'Overview',
+      scope: 'personal',
+      kinds: builtinFieldKindRegistry,
+      limits: DEFAULT_RUNTIME_LIMITS,
+      environment: clock.environment,
+      labels: testLabels(),
+      resolve: id => Promise.resolve(panelReference({ id })),
+      definitions: () => null,
+      createPanelRuntime: (found, scopeFilter) => {
+        built += 1;
+        if (found.instance?.id === 'pending') throw invalid();
+        return dataViewRuntime({
+          id: `child-${built}`,
+          definition: ordersDefinition(),
+          config: found.config as never,
+          title: found.title,
+          scope: found.scope,
+          saved: found.instance,
+          kinds: builtinFieldKindRegistry,
+          limits: DEFAULT_RUNTIME_LIMITS,
+          environment: clock.environment,
+          source: recordSource(source),
+          runner: new RequestRunner(),
+          labels: testLabels(),
+          scopeFilter,
+          autoRefresh: false,
+        });
+      },
+      candidateSources: () => {
+        throw invalid();
+      },
+    });
+    return { runtime, source };
+  }
+
+  const board = dashboardConfig({
+    fields: [REGION_FIELD],
+    panels: [
+      panel({
+        bindings: [{ dashboardField: 'region', panelField: 'warehouse' }],
+      }),
+      panel({
+        id: 'other',
+        instanceId: 'other',
+        layout: { x: 6, y: 0, w: 6, h: 4 },
+      }),
+    ],
+  });
+
+  it("is that panel's issue, and the board's other panels run", async () => {
+    const { runtime, source } = refusing(board);
+    await runtime.ready();
+    runtime.apply();
+    await nextTask();
+
+    const [refused, other] = runtime.getSnapshot().panels;
+    expect(refused.runtime).toBeNull();
+    expect(refused.issues).toMatchObject([
+      { code: 'view.definition.invalid', path: ['panels', 0] },
+    ]);
+    expect(other.runtime).not.toBeNull();
+    expect(source.paged).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no values from it to a filter wired to it, rather than throwing', async () => {
+    const { runtime } = refusing(board);
+    await runtime.ready();
+    runtime.apply();
+    await nextTask();
+
+    expect(runtime.valueCandidates('region')).toBeNull();
   });
 });
