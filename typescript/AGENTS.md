@@ -75,6 +75,8 @@ Size is not a target; function and experience come first. The ceilings only catc
 
 - Strict TypeScript, ES modules, type-only imports (`consistent-type-imports`), and the Apache 2.0 header used across the repository.
 - Before touching shadcn/Base UI components, load the repository skill `.claude/skills/shadcn`. Prefer existing shadcn and Base UI components and tokens over hand-written ones.
+- Do not duplicate authoritative server `:query` validation rules in TypeScript clients: keep client preflight limited to JSON container shapes, safety caps, and confidential/masked/non-comparable field blocking, and rely on authoritative server RFC 9457 `ProblemDetails.violations` for semantic query, aggregation, and descriptor validation and recovery hints.
+- Enforce sensitive/withheld field policies once at the canonical projection boundary (`O(1)` boundary, e.g. `projectForAssistant`) rather than scattering ad hoc redaction patches across `N` downstream tools.
 
 ## Flaky Tests
 
