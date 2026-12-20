@@ -283,8 +283,8 @@ class FastCommandHandlerTest {
             directCaller = { callerHolder.get() }
         )
             .use { harness ->
-                // Invalid Wow-Scope syntax is 400 BEFORE auth (even when unauthenticated)
-                assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.SCOPE to "not-valid!!!"), 400)
+                // Invalid Wow-Scope syntax is told once the caller is known: 401 when unauthenticated
+                assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.SCOPE to "not-valid!!!"), 401)
                 // Multi-tenant Wow-Scope is 401 when unauthenticated
                 assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.SCOPE to """tenant=("t1" "t2")"""), 401)
                 // 403 service identity, reserved subject, platform role, space mismatch
@@ -298,8 +298,9 @@ class FastCommandHandlerTest {
                     Caller.of(tenantId = TENANT, scope = Scope(ownerId = "alice", spaceId = "s1"), subject = "alice")
                 )
                 assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.SPACE to "s2"), 403)
-                // Multi-tenant Wow-Scope after auth -> 400; invalid Wow-Wait -> 400 wow.wait.invalid
+                // Wow-Scope after auth, one that does not parse or is multi-tenant -> 400; invalid Wow-Wait -> 400 wow.wait.invalid
                 assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.SCOPE to """tenant=("t1" "t2")"""), 400)
+                assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.SCOPE to "not-valid!!!"), 400)
                 val badWait = assertParityWithHeaders(harness, webFlux, mapOf(WowHeaders.WAIT to "not-a-stage"), 400)
                 badWait.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.WAIT_INVALID)
                 harness.webFluxHits.get().assert().isEqualTo(0)

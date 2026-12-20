@@ -1,0 +1,166 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.policy
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.DerivedExpression.Constant
+import me.ahoo.wow.api.query.DerivedExpression.MetricRef
+import me.ahoo.wow.api.query.DerivedExpression.Previous
+import me.ahoo.wow.api.query.DerivedExpression.Rank
+import me.ahoo.wow.api.query.DerivedExpression.Running
+import me.ahoo.wow.api.query.DerivedExpression.Total
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.dataset.DatasetQueryGateway
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
+
+/** What a policy's minimum group count hides is in no row that is left. */
+class DatasetMinimumGroupTest {
+    private val name = AggregateType("sales", "daily")
+    private val day = AggregationGroup.DateHistogram(QueryField("placed_at"), "day", AggregationDateUnit.DAY)
+    private val amount = AggregationMetric.Numeric(
+        AggregationFunction.SUM,
+        AggregationExpression.Field(QueryField("amount")),
+        "amount",
+    )
+    private val byDay = Sort(QueryField("day"), Sort.Direction.ASC)
+
+    private val dataset = QueryDataset.of(name) {
+        tenant("tenant_id")
+        identity("order_id")
+        eventTime("placed_at")
+        lineage(QueryDatasetLineage.NONE)
+        storage(InMemoryDatasetStorage.binding("daily"))
+        listOf("tenant_id", "order_id").forEach { field(it) { types(QueryValueType.STRING) } }
+        field("amount") { types(QueryValueType.INTEGER) }
+        field("placed_at") {
+            types(QueryValueType.INTEGER)
+            temporalEpoch()
+        }
+        metric(SemanticMetricDescriptor.of("amount", amount))
+        metric(SemanticMetricDescriptor.of("doubled", derived(MetricRef("amount").multiply(Constant(2.0)))))
+        metric(SemanticMetricDescriptor.of("share", derived(MetricRef("amount").divide(Total("amount")), "share")))
+        // Computed from a metric that has a window, so from the window too.
+        metric(SemanticMetricDescriptor.of("percent", derived(MetricRef("share").multiply(Constant(100.0)), "percent")))
+    }
+
+    private fun derived(expression: DerivedExpression, alias: String = "derived") =
+        AggregationMetric.Derived(alias, expression)
+
+    /** One record of 900 on the first day, two of 10 on the second. */
+    private fun gateway(minGroupCount: Int?): DatasetQueryGateway =
+        gateway { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }
+
+    private fun gateway(policy: DatasetPolicyResolver): DatasetQueryGateway {
+        val storage = InMemoryDatasetStorage().apply {
+            val rows = listOf(0L to 900, DAY to 10, DAY to 10).mapIndexed { index, (at, amount) ->
+                WowJson.mapper.readTree(
+                    """{"tenant_id":"t1","order_id":"o$index","placed_at":$at,"amount":$amount}""",
+                ) as ObjectNode
+            }
+            put("daily", rows)
+        }
+        return QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(dataset)), storage)
+            .datasetPolicyResolvers(listOf(policy))
+            .build().datasets[name]!!
+    }
+
+    private fun query(expression: DerivedExpression) =
+        AggregationQuery(groupBy = listOf(day), metrics = listOf(amount, derived(expression)), sort = listOf(byDay))
+
+    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"))
+
+    @Test
+    fun `a window is refused while small groups are hidden, since a row left would hold their values`(): Unit = runTest {
+        val windows = listOf(
+            Previous("amount", along = "day"),
+            Total("amount"),
+            Running("amount", byDay),
+            Rank("amount"),
+            MetricRef("amount").subtract(Constant(1.0).multiply(Previous("amount", along = "day"))),
+        )
+        windows.forEach { window ->
+            val refused = assertThrows<ReadDeniedException>(window.toString()) {
+                gateway(minGroupCount = 2).aggregate(query(window), ann).toList()
+            }
+            refused.message.assert().contains("window")
+            // A minimum of 1 hides no group, as none at all.
+            listOf(1, null).forEach { min ->
+                gateway(min).aggregate(query(window), ann).toList().assert().describedAs("$window").hasSize(2)
+            }
+        }
+        // What is computed from the row's own metrics holds no other group's.
+        gateway(minGroupCount = 2).aggregate(query(MetricRef("amount").multiply(Constant(2.0))), ann).toList()
+            .map { it["derived"].asInt() }.assert().containsExactly(40)
+    }
+
+    @Test
+    fun `policies composed hide by the larger minimum, and a service or trusted code is hidden nothing`(): Unit =
+        runTest {
+            val composed = DatasetPolicyResolver.allOf(
+                listOf(1, 2).map { min ->
+                    DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = min) }
+                },
+            )
+            val total = query(Total("amount"))
+            assertThrows<ReadDeniedException> { gateway(composed).aggregate(total, ann).toList() }
+            listOf(QueryCaller.of(Caller.ofService("reports", "t1")), QueryCaller.of(null)).forEach { caller ->
+                gateway(composed).aggregate(total, caller).toList().assert().hasSize(2)
+                gateway(composed).describe(QueryEntry.HTTP, caller).analysis.windows.assert().isNotEmpty()
+            }
+        }
+
+    @Test
+    fun `the descriptor offers no window, and no declared metric that has one, while small groups are hidden`(): Unit =
+        runTest {
+            val hiding = gateway(minGroupCount = 2).describe(QueryEntry.HTTP, ann)
+            hiding.analysis.windows.assert().isEmpty()
+            hiding.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled")
+            listOf(1, null).forEach { min ->
+                val whole = gateway(min).describe(QueryEntry.HTTP, ann)
+                whole.analysis.windows.assert().containsAll(WindowFunction.entries)
+                whole.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled", "share", "percent")
+            }
+        }
+
+    private companion object {
+        const val DAY = 86_400_000L
+    }
+}
