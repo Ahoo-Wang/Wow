@@ -26,4 +26,5 @@ export const embedZhCN = {
     '数据源不再支持的条件在这里已去掉；保存的视图没有改。',
   'label.embed.locked-name': '{filter}（由页面设定）',
   'label.embed.any': '不限',
+  'label.embed.scope-waiting': '等待页面给出：{fields}',
 } satisfies Record<keyof typeof embedMessages, string>;

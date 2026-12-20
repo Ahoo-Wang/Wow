@@ -22,7 +22,11 @@ import { Unopenable } from './workbench/Unopenable.js';
 import { EmbeddedView } from './EmbeddedView.js';
 import type { QuickDatasetProps } from './QuickAnalysis.js';
 import { resolveEmbedColorMode } from './embed/options.js';
-import { normalizeScopeFilter } from './embed/scopeFilter.js';
+import { ScopeWaiting } from './embed/ScopeWaiting.js';
+import {
+  normalizeScopeFilter,
+  unknownScopeFields,
+} from './embed/scopeFilter.js';
 import { useQuickDataset } from './embed/useQuickDataset.js';
 
 /**
@@ -74,8 +78,9 @@ export function QuickTable({
     config,
   });
   const surfaceMode = resolveEmbedColorMode(rest.colorMode);
+  const unknown = unknownScopeFields(scopeFilter);
 
-  if (quick.status === 'loading') {
+  if (quick.status === 'loading' || (quick.engine && unknown.length > 0)) {
     return (
       <ViewSurface
         colorMode={surfaceMode}
@@ -88,9 +93,13 @@ export function QuickTable({
         data-embed-size={rest.size ?? 'content'}
         data-kind="record"
       >
-        <div data-slot="embed-opening" aria-busy="true">
-          <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
-        </div>
+        {quick.engine && unknown.length > 0 ? (
+          <ScopeWaiting engine={quick.engine} fields={unknown} />
+        ) : (
+          <div data-slot="embed-opening" aria-busy="true">
+            <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
+          </div>
+        )}
       </ViewSurface>
     );
   }
