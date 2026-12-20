@@ -128,14 +128,15 @@ internal object DatasetLineage {
      * query folds such an array to an empty one ([SensitivityLevel.CONFIDENTIAL]). Any other mark inside says nothing
      * of the number.
      */
-    fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = levelOf(source, ref)
-        ?: SensitivityLevel.CONFIDENTIAL.takeIf { confidential ->
-            val array = (listOf(ref.column) + ref.path).joinToString(".")
-            val inside = source.declaredPaths.filter { it.startsWith("$array.") }
-            val values = inside.filter { path -> inside.none { it.startsWith("$path.") } }
-            values.isNotEmpty() && values.map { it.split('.') }
-                .all { levelOf(source, DatasetExpression.Ref(ref.alias, it.first(), it.drop(1))) == confidential }
+    fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? {
+        val array = listOf(ref.column) + ref.path
+        val inside = source.declaredPaths.map { it.split('.') }.filter { it.size > array.size && matches(it, array) }
+        val values = inside.filter { path -> inside.none { it.size > path.size && it.subList(0, path.size) == path } }
+        val folded = values.isNotEmpty() && values.all { path ->
+            levelOf(source, DatasetExpression.Ref(ref.alias, path.first(), path.drop(1))) == SensitivityLevel.CONFIDENTIAL
         }
+        return if (folded) SensitivityLevel.CONFIDENTIAL else levelOf(source, ref)
+    }
 
     /** The highest level of the marks of the value [ref] reads and of those that hold it, or null for none. */
     private fun levelOf(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? = marks(source, ref)

@@ -69,7 +69,16 @@ class DatasetAdvancedBinderValidationTest {
                 tenantColumn = "tenant_id",
                 sensitivity = SourceSensitivity.claimed(sens, cols),
                 claimed = SourceSensitivity.claimed(sens, cols),
-                declaredPaths = listOf("state.items", "state.items.sku", "state.items.phone", "state.items.tags"),
+                declaredPaths = listOf(
+                    "state.items",
+                    "state.items.sku",
+                    "state.items.phone",
+                    "state.items.tags",
+                    "state.wallets",
+                    "state.wallets.{key}",
+                    "state.wallets.{key}.cards",
+                    "state.wallets.{key}.cards.number",
+                ),
             ),
         )
     }
@@ -489,6 +498,18 @@ class DatasetAdvancedBinderValidationTest {
             .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
         reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*values.drop(1).toTypedArray())).assert()
             .isEmpty()
+        val shown = values.drop(1).toTypedArray() + FieldSensitivity("state.items.sku", display)
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*shown)).assert().isEmpty()
+        // The length of an array marked lower is protected as its values are.
+        val lower = values.toTypedArray() + FieldSensitivity("state.items", display)
+        reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*lower)).assert()
+            .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
+        // Under a map's key, whose name the definition gives.
+        val keyed = expanded.copy(unnests = listOf(DatasetUnnest("card", "o.state.wallets.main.cards")))
+        reasons(keyed, orderSource(FieldSensitivity("state.wallets.{key}.cards.number", confidential))).assert()
+            .containsExactly(
+                "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
+            )
         // The whole document, whose mark is that of the values inside it until a reviewer marks the document.
         val documents = expanded.copy(unnests = listOf(DatasetUnnest("part", "o.state")))
         reasons(documents).assert().isEmpty()

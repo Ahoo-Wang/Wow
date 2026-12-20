@@ -95,12 +95,17 @@ class DatasetRevisionServingTest {
         reviewed = reviewed,
     )
 
-    private fun regions(name: SensitivityLevel? = null, tenant: String? = null, reviewed: Boolean = true) =
+    private fun regions(
+        name: SensitivityLevel? = null,
+        code: SensitivityLevel? = null,
+        tenant: String? = null,
+        reviewed: Boolean = true,
+    ) =
         DatasetFixtures.analyst(
             "regions",
             REGIONS.columns,
             tenant = tenant,
-            sensitivity = listOf(FieldSensitivity("code"), FieldSensitivity("name", name)),
+            sensitivity = listOf(FieldSensitivity("code", code), FieldSensitivity("name", name)),
             tenantless = tenant == null,
             reviewed = reviewed,
         )
@@ -157,6 +162,7 @@ class DatasetRevisionServingTest {
     private val exempt = DEFINITION.copy(
         joins = DEFINITION.joins.map { if (it.alias == "r") it.copy(accessMode = REFERENCE_ONLY) else it },
     )
+    private val mixed = DatasetColumn("mixed", expression = "concat(o.region, r.name)")
     private val marked = mapOf(ORDERS_ID to orders(reviewed = false), REGIONS_ID to regions(DISPLAY))
 
     private val rows = listOf(
@@ -168,6 +174,27 @@ class DatasetRevisionServingTest {
             now = marked
         ),
         Row("an exempt source's shown value marked, the subject under review", false, exempt, now = marked),
+        Row(
+            "an exempt source's value marked, computed with the subject's under review",
+            false,
+            exempt.copy(columns = DEFINITION.columns.filter { it.name != "region" } + mixed),
+            now = marked,
+        ),
+        Row(
+            "an exempt source's value marked, filtered beside the subject's under review",
+            false,
+            exempt.copy(
+                columns = DEFINITION.columns.filter { it.name != "region" },
+                filters = listOf("o.region != r.name"),
+            ),
+            now = marked,
+        ),
+        Row(
+            "an exempt source's join key marked, the subject under review",
+            false,
+            exempt,
+            now = marked + (REGIONS_ID to regions(code = DISPLAY)),
+        ),
         Row(
             "an exempt source's values as before, the subject under review",
             true,

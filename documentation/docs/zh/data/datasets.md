@@ -87,7 +87,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 | `ConfigureDatasetDistribution`、`PromoteDatasetChannel` | 把一个已发布的版本固定到某个通道（`stable`、`canary`）或某个应用。固定当前版本以外的版本时，要求它的定义今天能够编译、读取源的方式与当时相同，并且不会比该版本更严格地保护任何值 |
 | `RetireDataset` | 停止查询；视图在保留期（默认 7 天）之后删除，在此之前再次发布会让数据集恢复 |
 
-当发布由敏感值计算、在过滤条件或关联键中读取敏感值、以敏感值为汇总分组、展开元素数量受保护的数组（数组或包含它的值被标记，或其元素的每个值都是 `CONFIDENTIAL`），或降低了保护级别时，需要审批人；设置 `wow.analytics.catalog.require-publication-approval` 后，每次发布都需要审批人；`require-source-approval` 让每个源都要等到 `ApproveSource` 之后，数据集才能读取它。两个开关默认都关闭。以 `REFERENCE_ONLY` 关联的源不能向列、过滤条件或它自己的关联键提供敏感值，以此关联的汇总也不能读取敏感值：这样的定义会被拒绝。
+当发布由敏感值计算、在过滤条件或关联键中读取敏感值、以敏感值为汇总分组、展开元素数量受保护的数组（数组或包含它的值被标记，或其元素的每个值都是 `CONFIDENTIAL`），或降低了保护级别时，需要审批人；设置 `wow.analytics.catalog.require-publication-approval` 后，每次发布都需要审批人；`require-source-approval` 让每个源都要等到 `ApproveSource` 之后，数据集才能读取它。两个开关默认都关闭。以 `REFERENCE_ONLY` 关联也总是需要审批人，它的源不能向列、过滤条件或它自己的关联键提供敏感值，以此关联的汇总也不能读取敏感值：这样的定义会被拒绝。
 
 ## 源改变时 {#when-a-source-changes}
 

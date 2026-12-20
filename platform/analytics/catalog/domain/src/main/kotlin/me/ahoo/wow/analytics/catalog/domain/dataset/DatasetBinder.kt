@@ -232,7 +232,8 @@ internal object DatasetBinder {
                         resolved = false
                     }
 
-                    source == null -> resolved = false
+                    // A source or a rollup that did not bind says itself why; a rollup's names are not its source's.
+                    source == null || definition.rollups.any { it.alias == ref.alias } -> resolved = false
                     ref.alias !in scope -> {
                         problems += "$what reads $ref before ${ref.alias} is joined."
                         resolved = false
@@ -245,6 +246,23 @@ internal object DatasetBinder {
                 }
             }
             return expression.takeIf { resolved }
+        }
+
+        val referenceOnlyAliases = definition.joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
+            .mapTo(HashSet()) { it.alias }
+
+        /**
+         * The references of [expression] to a source joined without its access policy, those that name a value of it:
+         * what it protects now is known, whatever is not there of the other sources beside it.
+         */
+        fun exempt(expression: DatasetExpression): List<DatasetExpression.Ref> = expression.refs().filter { ref ->
+            val unnest = unnests[ref.alias]
+            val rollup = rollups[ref.alias]
+            rootAlias(ref.alias, unnests) in referenceOnlyAliases && when {
+                unnest != null -> DatasetLineage.problem(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref)) == null
+                definition.rollups.any { it.alias == ref.alias } -> rollup != null && ref.column in rollup.outputNames
+                else -> aliases[ref.alias]?.let { DatasetLineage.problem(it.state, ref) == null } == true
+            }
         }
 
         fun ref(
@@ -336,8 +354,6 @@ internal object DatasetBinder {
             .distinct()
             .forEach { problems += "The source $it is never joined." }
 
-        val referenceOnlyAliases = definition.joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
-            .mapTo(HashSet()) { it.alias }
         // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
         checkHiddenAccessCollisions(subject, joins, problems)
 
@@ -358,15 +374,23 @@ internal object DatasetBinder {
                 if (it.keepPrefix < 0 || it.keepSuffix < 0) problems += "$what keeps no negative number of characters."
             }
             DatasetAdvancedBinder.validateColumnMetadata(column, problems)
+            val read = mutableListOf<DatasetExpression>()
             val expression = when {
                 (column.from == null) == (column.expression == null) -> {
                     problems += "$what is either from a source's value or an expression."
                     null
                 }
 
-                column.from != null -> ref(column.from!!, joined, what)
-                else -> parse(column.expression!!, what)?.let { resolve(it, joined, what) }
-            } ?: return@forEach
+                column.from != null -> ref(column.from!!, joined, what)?.also { read += it }
+                else -> parse(column.expression!!, what)?.also { read += it }?.let { resolve(it, joined, what) }
+            }
+            val exempt = read.flatMap(::exempt)
+            if (exempt.isNotEmpty() &&
+                (column.sensitivity?.level != null || sensitiveRefs(exempt, aliases, unnests, rollups).isNotEmpty())
+            ) {
+                problems += "$what reads a REFERENCE_ONLY source and cannot project sensitive value ${column.name}."
+            }
+            expression ?: return@forEach
             val computed = column.from == null
             val lineage = DatasetLineage.of(
                 expression,
@@ -376,16 +400,6 @@ internal object DatasetBinder {
                 rollups = rollups
             )
             val sensitive = sensitiveRefs(expression.refs(), aliases, unnests, rollups)
-            val refOnlySensitive = expression.refs().filter { rootAlias(it.alias, unnests) in referenceOnlyAliases }
-                .filter { DatasetLineage.of(it, aliases, keepMask = false, unnests = unnests, rollups = rollups) != null }
-            if (refOnlySensitive.isNotEmpty() ||
-                (
-                    column.sensitivity?.level != null &&
-                        expression.refs().any { rootAlias(it.alias, unnests) in referenceOnlyAliases }
-                    )
-            ) {
-                problems += "$what reads a REFERENCE_ONLY source and cannot project sensitive value ${column.name}."
-            }
             if (computed && sensitive.isNotEmpty()) {
                 approvals += "$what computes from the sensitive values $sensitive."
             }
@@ -445,12 +459,13 @@ internal object DatasetBinder {
         // The filters every row passes; one reading a sensitive value asks an approver, as a computed column does.
         val filters = definition.filters.mapIndexedNotNull { index, filter ->
             val what = "The filter ${index + 1}"
-            parse(filter, what)?.let { resolve(it, joined, what) }?.also { expression ->
-                val refOnlySensitive = expression.refs().filter { rootAlias(it.alias, unnests) in referenceOnlyAliases }
-                    .filter { DatasetLineage.of(it, aliases, keepMask = false, unnests = unnests, rollups = rollups) != null }
-                if (refOnlySensitive.isNotEmpty()) {
-                    problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $refOnlySensitive."
-                }
+            val parsed = parse(filter, what) ?: return@mapIndexedNotNull null
+            val exempt = exempt(parsed)
+                .filter { DatasetLineage.of(it, aliases, keepMask = false, unnests = unnests, rollups = rollups) != null }
+            if (exempt.isNotEmpty()) {
+                problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $exempt."
+            }
+            resolve(parsed, joined, what)?.also { expression ->
                 val sensitive = sensitiveRefs(expression.refs(), aliases, unnests, rollups)
                 if (sensitive.isNotEmpty()) {
                     approvals += "$what reads the sensitive values $sensitive."
