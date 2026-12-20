@@ -303,7 +303,9 @@ sealed interface QueryViolation {
     }
 
     @Poko
-    class TemporalRepresentationRequired @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
+    class TemporalRepresentationRequired @InternalWowApi constructor(
+        override val field: QueryField<*>
+    ) : QueryViolation {
         override val code: String
             get() = QueryErrorCodes.TEMPORAL_REPRESENTATION_REQUIRED
 

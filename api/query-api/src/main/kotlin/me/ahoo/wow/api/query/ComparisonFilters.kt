@@ -87,7 +87,10 @@ class NotEqualFilter @InternalWowApi constructor(override val field: QueryField<
 }
 
 @Poko
-class GreaterThanFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
+class GreaterThanFilter @InternalWowApi constructor(
+    override val field: QueryField<*>,
+    val value: Any?
+) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.GT
 
     override fun withField(field: QueryField<*>): GreaterThanFilter = GreaterThanFilter(field, value)
@@ -113,7 +116,10 @@ class GreaterThanFilter @InternalWowApi constructor(override val field: QueryFie
 }
 
 @Poko
-class GreaterThanOrEqualFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
+class GreaterThanOrEqualFilter @InternalWowApi constructor(
+    override val field: QueryField<*>,
+    val value: Any?
+) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.GTE
 
     override fun withField(field: QueryField<*>): GreaterThanOrEqualFilter = GreaterThanOrEqualFilter(field, value)
@@ -165,7 +171,10 @@ class LessThanFilter @InternalWowApi constructor(override val field: QueryField<
 }
 
 @Poko
-class LessThanOrEqualFilter @InternalWowApi constructor(override val field: QueryField<*>, val value: Any?) : FieldPredicate {
+class LessThanOrEqualFilter @InternalWowApi constructor(
+    override val field: QueryField<*>,
+    val value: Any?
+) : FieldPredicate {
     override val operator: FilterOperator = FilterOperator.LTE
 
     override fun withField(field: QueryField<*>): LessThanOrEqualFilter = LessThanOrEqualFilter(field, value)
