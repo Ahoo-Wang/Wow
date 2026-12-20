@@ -18,7 +18,7 @@
 
 1. **产物确定**：同一份文档、同一份配置，不论在哪台机器、哪个目录、哪种 locale 生成，字节都相同。
 2. **产物能编译**：写出的每个文件，名字都有声明或导入，没有重复声明；`finalize/verification.ts` 在落盘前检查。
-3. **只删未手改的陈旧文件**：清单 `.wow-generator.json` 记下写过的文件和哈希；本次运行生成的文件会覆盖同路径的已有文件，旧文件只在没被手改过时才删，既不在本次生成路径也不在清单中的文件从不碰；中断的运行不改清单。
+3. **只删未手改的陈旧文件**：清单 `.wow-generator.json` 记下写过的文件和哈希；本次运行生成的文件会覆盖同路径的已有文件，旧文件只在没被手改过时才删，既不在本次生成路径也不在清单中的文件从不碰；写任何文件之前先在清单的 `pending` 记下本次要写的文件，所以中断或失败的运行写下的文件，下一次运行仍认作生成器的：再生成就覆盖，不再生成且仍是所记哈希就删，`--check` 也会报出；被截断的文件哪个哈希都不符，按手改保留。
 4. **Wow 约定只作用于 Wow 文档**：聚合、命令、事件、状态、查询字段、`tenantId`/`ownerId` 这些规则只从 Wow 的元数据推出，全部在 `wow/conventions.ts`。
 5. **失败说得清**：用户能处理的失败是 `GeneratorError`，按类别映射到退出码；生成器自己的缺陷才落到 `internal`。
 
@@ -123,7 +123,7 @@ sequenceDiagram
 - **`GenerationModel`**（`analysis/model.ts`）：`contexts`、`models`、`aggregates`、`apiClients`，只含名字、文件、schema 与种类，不含 ts-morph 节点和原始 `Operation`。body 分 `json`（带可省字段）、`formData`、`urlEncoded`、`text`、`binary`；返回分 `json`（`wildcard` 时解析成 `string` 的按文本）、`eventStream`（数组项的引用，及是否取 `ServerSentEvent` 的 `data`）、`text`、`response`。模型「写成 interface、enum 还是 type alias」由发射器按 schema 判断，它和类型解析交织，不另建镜像。
 - **类型解析**（`types/typeResolver.ts`）：`(schema, scope) → { text, imports }` 的纯函数；调用方在下一次解析前把 `imports` 交给 `ImportRegistry.apply`，所以后一个引用看到的别名和逐条添加时相同。
 - **`ModuleBuilder` / `ModuleSet`**（`emit/moduleBuilder.ts`）：发射器往里加 ts-morph 结构，每个文件最后只插入一次，打印器和逐条添加时相同；空行、枚举尾逗号、索引签名位置三处对齐逐条添加的打印结果（附录 B4 记录）。
-- **`OutputStore`**（`output/outputStore.ts`）：`open`（读清单并兼容旧名，把上次清单里的文件和上一个 store 的文件移出 project）、`claim`（防越界、登记所有权、首次领取清空）、`forgetStale`、`commit`（落盘 → 删未改动的陈旧文件 → 写清单 → 删旧清单）、`differences`（只读：`commit` 会改变的文件，即内容不同或缺失的要写文件、上次清单记录而本次不再写且仍在盘上的文件、内容不同的清单；清单没记录的文件从不比较）。`CodeGenerator` 持有上一次运行的 store，同一个实例重跑时由它带走草稿。
+- **`OutputStore`**（`output/outputStore.ts`）：`open`（读清单并兼容旧名，把上次清单里的文件和上一个 store 的文件移出 project）、`claim`（防越界、登记所有权、首次领取清空）、`forgetStale`、`commit`（先写意图清单：上次的 `files` 加本次要写的 `pending`，本次所写都已记录时不写 → 落盘 → 删未改动的陈旧文件 → 写完整清单，不含 `pending` → 删旧清单；两次写清单都先写到 `.wow-generator.json.partial` 再移过去，写坏也不留半截清单）、`differences`（只读：`commit` 会改变的文件，即内容不同或缺失的要写文件、上次清单记录而本次不再写且仍在盘上的文件、内容不同的清单；清单没记录的文件从不比较）。`CodeGenerator` 持有上一次运行的 store，同一个实例重跑时由它带走草稿。
 - **接缝**（`pipeline/seams.ts`）：`PROJECT_SEAM` 让测试交入 ts-morph 项目；`SIGNAL_SEAM` 让 CLI 交入中断信号；`CHECK_SEAM` 是 `generate --check`：运行照常生成，最后不 `commit`，而把 `differences` 放进 CLI 交入的列表。三者都是包不导出的 symbol，不属于公开选项。
 
 ### 2.5 失败、警告与中断
@@ -132,18 +132,18 @@ sequenceDiagram
 - `--check` 发现输出目录与本次运行要写的不同时退出码 6，逐个列出相对输出目录的路径，什么也不写；它先于 `--strict` 的 4 判定。
 - 命令行本身不合法（缺少必填选项或选项的值、未知选项或命令、没有给出命令）时，commander 输出它的提示，`runCLI`（`cli/program.ts`）经 `exitOverride()` 把 `CommanderError` 映射为 `input`（2），和 `--timeout abc` 这类非法选项值同一类；`--help`、`help`、`--version` 仍以 0 退出。退出码 1 只留给生成器的缺陷。
 - 警告由读配置、Wow 模型、分析、index 文件四处返回，流水线按到达顺序记日志并计数：配置的警告排在最前。
-- Ctrl-C：`generateAction` abort 一个信号，不再 `process.exit`。流水线在每个 await 之后检查，远程读取把它和超时合成一个；一旦开始写，就写完已开始的文件，之后不删陈旧文件、不写清单，退出码 130。再按一次 Ctrl-C 按默认行为立即结束进程。
+- Ctrl-C：`generateAction` abort 一个信号，不再 `process.exit`。流水线在每个 await 之后检查，远程读取把它和超时合成一个；一旦开始写，就写完已开始的文件，之后不删陈旧文件、不写完整清单（清单停在意图清单：上次的 `files` 加本次的 `pending`），退出码 130。再按一次 Ctrl-C 按默认行为立即结束进程。
 
 ## 3. 公开面
 
 公开面包括程序化 API、CLI、配置与清单格式，以及**生成代码本身**。首发前按附录 §4 收窄：`test/surface/root.txt` 逐名记下根入口的导出，`scripts/verify-package.mjs` 在构建时让产物与清单一致、公开声明不引用 ts-morph 和 OpenAPI 模型、构建产物不在运行时加载任何 `@ahoo-wang` 包。生成代码的每个字节由第 4 节的 golden 守着，有意的改动单独成批并列出差异（附录 B1）。
 
-**清单格式（`.wow-generator.json`，版本 1）**：`{ "version": 1, "files": { "<相对输出目录的 / 路径>.ts": "<SHA-256 小写十六进制>" } }`，记下上一次完整运行写出的每个文件及其哈希；`outputStore.ts` 的 `MANIFEST_VERSION` 是读写的版本。清单随产物提交，所以不同版本的生成器会读到彼此写的清单，演进规则如下：
+**清单格式（`.wow-generator.json`，版本 1）**：`{ "version": 1, "files": { "<相对输出目录的 / 路径>.ts": "<SHA-256 小写十六进制>" }, "pending"?: { "<同上路径>": ["<SHA-256>", …] } }`。`files` 记下上一次完整运行写出的每个文件及其哈希；`pending` 只出现在写入中途的意图清单里，记下正在写的每个文件可能持有的哈希（连同此前中断的运行留下、尚未了结的），完整运行写出的清单不含它。文件以 BOM 开头时，只对 `pending` 的哈希去掉 BOM 再比较，`files` 只认原样的哈希。版本 1 的旧读者忽略 `pending`，照字面读 `files` 不会误删，所以它留在版本 1；`outputStore.ts` 的 `MANIFEST_VERSION` 是读写的版本。清单随产物提交，所以不同版本的生成器会读到彼此写的清单，演进规则如下：
 
 - **版本号表示「读者能不能照字面理解」**。任何让版本 1 的读者误读的改动都必须升版本：改 `files` 的键或值的含义（路径基准、哈希算法、换行处理）、删字段或改名、加一个读者必须理解才能安全删除文件的字段。只有读者可以忽略、忽略后不会误删或漏记所有权的新字段才可以留在版本 1；读者今天就忽略未知字段。
 - **读者遇到比自己新的版本就停**：以 `output`（5）失败，说「由更新的 wow-generator 写出（清单版本 N），请升级 wow-generator」，不猜、不覆盖。覆盖会丢掉新版本记下的所有权，旧生成器也无从判断哪些文件可删。
 - **读者读得懂所有旧版本**：新版本的生成器继续读版本 1，写回时写自己的版本；降级只能靠从版本库恢复旧清单。
-- **读不懂的清单说清怎么办**：不是 JSON（多半是合并冲突）时说「解决冲突，或删掉它；删掉后本次运行无法清理上一次的陈旧文件」；形状不对（没有版本、版本不是比当前新的整数、`files` 不是对象）时说「从版本库恢复，或删掉它」。三种都在写入任何文件之前失败。
+- **读不懂的清单说清怎么办**：不是 JSON（多半是合并冲突）时说「解决冲突，或删掉它；删掉后本次运行无法清理上一次的陈旧文件」；形状不对（没有版本、版本不是比当前新的整数、`files` 不是对象、`pending` 存在却不是对象）时说「从版本库恢复，或删掉它」。三种都在写入任何文件之前失败。
 
 ### 生成代码的名字（2026-09-25 定）
 
