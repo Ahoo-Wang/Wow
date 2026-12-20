@@ -666,14 +666,26 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
             inner.load(group, subscription, partition)
 
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int) =
+            inner.loadCheckpoint(group, subscription, partition)
+
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> = inner.list(group)
 
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
+            save(group, subscription, partition, position, leaderEpoch = null)
+
+        override suspend fun save(
+            group: CheckpointGroup,
+            subscription: String,
+            partition: Int,
+            position: Long,
+            leaderEpoch: Int?,
+        ) {
             if (subscription == CommandIntake.NAME) asked += position
             when {
                 lost -> return
                 down && position > 0L -> error("The checkpoint store is unreachable.")
-                else -> inner.save(group, subscription, partition, position)
+                else -> inner.save(group, subscription, partition, position, leaderEpoch)
             }
         }
 

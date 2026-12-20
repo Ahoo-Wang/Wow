@@ -1963,9 +1963,9 @@ public abstract interface class me/ahoo/wow/spi/subscription/CheckpointStore {
 	public fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun load (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun loadCheckpoint (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun loadCheckpoint (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun recordIncarnation (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLjava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLjava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveAll (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

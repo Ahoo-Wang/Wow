@@ -42,11 +42,11 @@ interface CheckpointStore {
 
     /**
      * The checkpoint of [subscription] in [group] for [partition], including its [Checkpoint.leaderEpoch] when
-     * recorded, or null when it has none yet. A backend overrides this to read position and leader epoch in one
-     * lookup; this default wraps [load] with no leader epoch.
+     * recorded, or null when it has none yet: position and leader epoch in one lookup. No default: a store that
+     * dropped the epoch here would let a start admit an entry of a lower epoch with no sign (#9787); a store
+     * that keeps no epoch answers its position with none, and a wrapper forwards it.
      */
-    suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
-        load(group, subscription, partition)?.let { Checkpoint.of(subscription, partition, it) }
+    suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint?
 
     /**
      * Every checkpoint of [group], of each subscription and partition, in no order: the subscriptions of the group
@@ -70,8 +70,8 @@ interface CheckpointStore {
 
     /**
      * Moves the checkpoint to [position] with [leaderEpoch] (when known) if it moves forward and does not regress
-     * below the stored [Checkpoint.leaderEpoch]; otherwise does nothing. A backend overrides this to persist
-     * [leaderEpoch] and enforce the epoch fence; this default delegates to [save] without an epoch.
+     * below the stored [Checkpoint.leaderEpoch] ([Checkpoint.advance]); otherwise does nothing. No default: the store
+     * persists [leaderEpoch] and enforces the epoch fence, and a wrapper forwards it (#9787).
      */
     suspend fun save(
         group: CheckpointGroup,
@@ -79,9 +79,7 @@ interface CheckpointStore {
         partition: Int,
         position: Long,
         leaderEpoch: Int?,
-    ) {
-        save(group, subscription, partition, position)
-    }
+    )
 
     /**
      * [save]s each of [checkpoints] in [group]: what a subscription runtime's periodic save stores at once, one per

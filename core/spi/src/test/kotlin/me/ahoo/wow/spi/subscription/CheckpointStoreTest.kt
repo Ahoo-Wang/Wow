@@ -18,21 +18,37 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import org.junit.jupiter.api.Test
 
-/** The defaults a backend gets when it overrides only what a [CheckpointStore] must have. */
+/**
+ * The defaults a backend gets when it overrides only what a [CheckpointStore] must have, the leader epoch's two
+ * members among them (#9787).
+ */
 class CheckpointStoreTest {
-    /** A store of the required methods alone, its checkpoints in a list. */
+    /** A store of the required members alone, its checkpoints in a list. */
     private val store = object : CheckpointStore {
         val saved = mutableListOf<Pair<CheckpointGroup, Checkpoint>>()
 
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? = saved
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
+            loadCheckpoint(group, subscription, partition)?.position
+
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int) = saved
             .lastOrNull { (of, it) -> of == group && it.subscription == subscription && it.partition == partition }
-            ?.second?.position
+            ?.second
 
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
             saved.filter { it.first == group }.map { it.second }
 
         override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
             saved += group to Checkpoint.of(subscription, partition, position)
+        }
+
+        override suspend fun save(
+            group: CheckpointGroup,
+            subscription: String,
+            partition: Int,
+            position: Long,
+            leaderEpoch: Int?,
+        ) {
+            saved += group to Checkpoint.of(subscription, partition, position, leaderEpoch)
         }
 
         override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
@@ -53,12 +69,13 @@ class CheckpointStoreTest {
     }
 
     @Test
-    fun `default loadCheckpoint and save with leaderEpoch delegate to load and save`(): Unit = runBlocking {
-        store.loadCheckpoint(g, "saga", 0).assert().isNull()
-        store.save(g, "saga", 0, 12L, leaderEpoch = 4)
-        store.loadCheckpoint(g, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 12L))
-        assertThrownBy<IllegalArgumentException> { Checkpoint.of("saga", 0, 1L, leaderEpoch = -1) }
-    }
+    fun `saveAll saves a checkpoint with a leader epoch with its epoch, and one with none without`(): Unit =
+        runBlocking {
+            store.saveAll(g, listOf(Checkpoint.of("saga", 0, 12L, leaderEpoch = 4), Checkpoint.of("saga", 1, 3L)))
+            store.loadCheckpoint(g, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 12L, leaderEpoch = 4))
+            store.loadCheckpoint(g, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 3L))
+            assertThrownBy<IllegalArgumentException> { Checkpoint.of("saga", 0, 1L, leaderEpoch = -1) }
+        }
 
     @Test
     fun `Checkpoint advance enforces monotonic position and leader epoch fence`() {

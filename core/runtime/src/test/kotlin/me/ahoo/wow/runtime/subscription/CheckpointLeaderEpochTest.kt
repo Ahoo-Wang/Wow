@@ -28,8 +28,10 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.command.CommandMessages
+import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.source.TopicEntries
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -188,6 +190,46 @@ class CheckpointLeaderEpochTest {
         }
 
     @Test
+    fun `the command intake's start rejects a lower leader epoch than its checkpoint holds (#9787)`(): Unit =
+        runBlocking {
+            // The intake's runtime keys its checkpoints by its log group; its wrapper keeps them in its own group. The
+            // source is this file's stand-in, with a topic as the intake's own (`MessageEntries.commands`) has: the
+            // start reads its checkpoint through `loadCheckpoint` as the intake's does (`WorkerStarts`).
+            val log = LeaseGroup.of("shop-service", "shop")
+            val topics = InMemoryTopics(1).also { it.create(INTAKE_TOPIC, 1) }
+            val told = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = "inc-1"
+            }
+            val intake = IntakeIncarnation(told, INTAKE_TOPIC, log, checkpoints)
+            val own = CheckpointGroup.of(LeaseGroup.of("shop-service", "intake:shop"), "inc-1")
+            checkpoints.save(own, "intake", 0, 5L, leaderEpoch = 4)
+            val handled = CopyOnWriteArrayList<Long>()
+            val regressed = AtomicReference<LeaderEpochRegressionException?>(null)
+            val runtime = SubscriptionRuntime(
+                group = CheckpointGroup.of(log),
+                source = sourceOf(
+                    entries = { listOf(entry(6L, "diverged", leaderEpoch = 3)) },
+                    onError = { if (it is LeaderEpochRegressionException) regressed.compareAndSet(null, it) },
+                ),
+                checkpoints = intake.checkpoints,
+                ledger = ledger,
+                subscriptions = listOf(
+                    Subscription("intake", SubscriptionFilter("shop")) { handled += it.position!!.sequence },
+                ),
+                options = testOptions(checkpointInterval = 5.milliseconds),
+            )
+            try {
+                runtime.start(setOf(0))
+                eventually { regressed.get() != null }
+                checkNotNull(regressed.get()).expected.assert().isEqualTo(4)
+                handled.assert().isEmpty()
+                checkpoints.loadCheckpoint(own, "intake", 0).assert().isEqualTo(Checkpoint.of("intake", 0, 5L, 4))
+            } finally {
+                runtime.stop()
+            }
+        }
+
+    @Test
     fun `catch-up read of an added subscription enforces persisted leader epoch`(): Unit = runBlocking {
         checkpoints.save(group, "fast", 0, 10L, leaderEpoch = 5)
         checkpoints.save(group, "late", 0, 5L, leaderEpoch = 4)
@@ -328,5 +370,9 @@ class CheckpointLeaderEpochTest {
         override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
             messages.filter { it.offset >= from }.forEach { emit(it) }
         }
+    }
+
+    private companion object {
+        const val INTAKE_TOPIC = "wow.shop.commands"
     }
 }
