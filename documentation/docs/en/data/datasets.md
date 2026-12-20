@@ -80,7 +80,7 @@ The catalog checks a definition against the catalog when it is drafted or revise
 | Command | Does |
 | --- | --- |
 | `PublishDataset` | Publishes the definition as the next version |
-| `ApproveDatasetPublication`, `RefuseDatasetPublication` | Decide a publication that needs an approver |
+| `ApproveDatasetPublication`, `RefuseDatasetPublication` | Decide a publication that needs an approver. An approval is refused when, since the request, the publication came to need one for a reason the request did not give; publishing again, or switching back again when that asked for it, requests it with that reason |
 | `RollbackDataset` | Serves an earlier version again when its definition compiles today as it was published, its view created again if it was dropped; otherwise publishes that definition as the next version, or asks an approver as a publication would. A definition that no longer compiles is refused |
 | `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | Pin a published version to a channel (`stable`, `canary`) or to one application. Another version than the current one is pinned only when its definition compiles today, reads its sources as it did, and protects no value more than the version does |
 | `RetireDataset` | Stops the queries; the views are dropped after the retention, 7 days by default, and publishing again before then brings the dataset back |
