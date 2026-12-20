@@ -11,9 +11,15 @@
  * limitations under the License.
  */
 
-import { useEffect, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import type { ViewKind } from '../../model/index.js';
 import type { AnyViewRuntime, ViewEngine } from '../../runtime/index.js';
+import { isScopeRefusedQuery } from '../../runtime/failure/queryFailure.js';
 import type { OpenViewState } from '../../react/index.js';
 import { kindMismatch } from '../../react/issues.js';
 import { retryableOpen } from '../../react/useOpenView.js';
@@ -74,6 +80,7 @@ export function EmbedFrame({
   const wrongKind = kindMismatch(runtime, kinds);
   const unopenable = opened.error ?? wrongKind;
   const kind = kinds.length === 1 ? kinds[0] : undefined;
+  const isHeld = useHeldForScope(runtime);
   // The host's word on the view's own timer, followed as it changes. Set
   // once the view is open; a timer is seconds long, so nothing fires first.
   useEffect(() => {
@@ -113,13 +120,12 @@ export function EmbedFrame({
           />
         )}
         {/*
-          A refused narrowing leaves the wider result running, which is the
-          one outcome this must never show in silence: the page asked for one
-          customer's shipments and would otherwise quietly list everyone's.
-          It reads the same on the first open as on any later one — what was
-          refused is the page's own condition, and the page is who can change
-          it; the view below is whatever its author saved, and still worth
-          showing (D17-5).
+          A refused narrowing is never shown in silence: the page asked for
+          one customer's shipments. What was refused is the page's own
+          condition, and the page is who can change it. On the first open
+          nothing was asked, and this stands in the place of the result; later,
+          it stands over the result of the narrowing before it (D17-5 as
+          amended).
         */}
         {opened.scopeFilterIssues.length > 0 && (
           <Alert variant="destructive">
@@ -141,7 +147,7 @@ export function EmbedFrame({
             <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
           </div>
         )}
-        {runtime && !wrongKind && (
+        {runtime && !wrongKind && !isHeld && (
           <FailureSink environment={engine.environment} runtime={runtime}>
             <RenderBoundary
               name="result"
@@ -155,4 +161,21 @@ export function EmbedFrame({
       </SurfaceKind.Provider>
     </ViewSurface>
   );
+}
+
+/** Whether `runtime` asks nothing, the scope it opened on being refused. */
+function useHeldForScope(runtime: AnyViewRuntime | null): boolean {
+  const read = () => {
+    const state = runtime?.getSnapshot();
+    return (
+      state !== undefined &&
+      'query' in state &&
+      isScopeRefusedQuery(state.query.error)
+    );
+  };
+  const subscribe = useCallback(
+    (listener: () => void) => runtime?.subscribe(listener) ?? (() => {}),
+    [runtime],
+  );
+  return useSyncExternalStore(subscribe, read, read);
 }

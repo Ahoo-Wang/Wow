@@ -253,8 +253,8 @@ export async function handleOpenAdHoc(
 /**
  * The active surface's scope as an ad-hoc view of `def` running `config`
  * takes it: as it is within the same dataset, carried whole onto another,
- * and admitted with `config` as the runtime admits it (which runs
- * un-narrowed where it refuses a scope), or an error where any of it cannot
+ * and admitted with `config` as the runtime admits it (which asks
+ * nothing where it refuses a scope), or an error where any of it cannot
  * be; none where no surface is active.
  */
 function scopeCarriedOnto(

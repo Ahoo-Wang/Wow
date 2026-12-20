@@ -17,6 +17,7 @@ import type { Issue } from '../../model/index.js';
 import {
   isDatasetUnavailableQuery,
   isForbiddenQuery,
+  isScopeRefusedQuery,
 } from '../../runtime/failure/queryFailure.js';
 import { LineAlert, type AlertTone } from './alerts.js';
 import { AlertAction, AlertTitle } from '../components/alert.js';
@@ -271,7 +272,8 @@ export function QueryStrip({
       className={className}
       action={
         onRetry &&
-        !forbidden && (
+        !forbidden &&
+        !isScopeRefusedQuery(error) && (
           // No colour of its own: `outline` names no text colour, so the
           // button reads in the tone of the alert around it — which is what
           // the `text-current` this used to carry was spelling out by hand.

@@ -573,6 +573,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.too-many-nodes` | These conditions make a query of {count} parts; the source takes at most {max}. Remove some conditions. |
 | `runtime.query.too-many-values` | One condition lists {count} values; the source takes at most {max} in one condition. |
 | `runtime.query.unreachable` | Could not load the data: the server could not be reached. |
+| `runtime.scope.refused` | Nothing was loaded: this page narrows the view by {fields}, which the view cannot take. |
 | `runtime.source.unresolved` | No source is registered for {source}. |
 | `runtime.summary.page-only` | The totals query failed, so the summary adds up only the rows on this page. |
 

@@ -1,4 +1,4 @@
-# Issue codes — 539.
+# Issue codes — 540.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -470,6 +470,7 @@ runtime.query.queue-full
 runtime.query.too-many-nodes
 runtime.query.too-many-values
 runtime.query.unreachable
+runtime.scope.refused
 runtime.source.unresolved
 runtime.summary.page-only
 view.abandon.failed
