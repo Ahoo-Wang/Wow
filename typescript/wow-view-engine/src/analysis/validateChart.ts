@@ -32,7 +32,7 @@ import {
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import type { ChartContext } from './chartRefs.js';
-import { chartFamilyOf } from './chartSkeleton.js';
+import { chartFamilyOf, chartSkeletonIssues } from './chartSkeleton.js';
 import { FAMILY_RULES } from './familyRules.js';
 
 /**
@@ -136,6 +136,13 @@ export function validateChart(
   if (!family) return [issue('chart.type.unknown', [...path, 'type'])];
   if (chart[family] === undefined)
     return [issue('chart.family.missing', path, { type: chart.type, family })];
+  // The family's own lists are walked only by the rules of a chart that is
+  // drawn, so their skeleton is checked here, past `chartUnfit`: a chart
+  // drawn as its table, or kept beside it, is not refused for it (#9909).
+  const skeleton = chartSkeletonIssues(
+    chart as unknown as Record<string, unknown>,
+  );
+  if (skeleton.length > 0) return skeleton;
 
   const context: ChartContext = {
     groups: new Set(config.groups.map(group => group.alias)),

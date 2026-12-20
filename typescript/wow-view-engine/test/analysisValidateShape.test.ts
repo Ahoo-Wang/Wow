@@ -40,6 +40,7 @@ import {
   type AnalysisViewConfig,
   DEFAULT_RUNTIME_LIMITS,
 } from '../src/index.js';
+import { validateChart } from '../src/analysis/validateChart.js';
 import {
   analysisContext as context,
   analysisDefinition as definition,
@@ -344,12 +345,43 @@ describe('a display name', () => {
 });
 
 describe('a stored chart whose family object is malformed (#9909)', () => {
+  // The chart's own rules, which admission asks of a chart that is drawn.
   const chartOf = (chart: unknown) =>
+    validateChart(config({ chart: chart as AnalysisViewConfig['chart'] }));
+  const admitted = (overrides: Partial<AnalysisViewConfig>, chart: unknown) =>
     validateAnalysis(
       definition(),
-      config({ chart: chart as AnalysisViewConfig['chart'] }),
+      config({ ...overrides, chart: chart as AnalysisViewConfig['chart'] }),
       builtinFieldKindRegistry,
     );
+
+  it('is refused by admission while the chart is drawn', () => {
+    expect(
+      admitted({}, { type: 'bar', cartesian: { x: 'wh' } }),
+    ).toContainEqual(
+      expect.objectContaining({
+        code: 'analysis.config.malformed',
+        path: ['chart', 'cartesian', 'series'],
+      }),
+    );
+  });
+
+  it('is left alone, as on main, while the chart is drawn as its table or kept beside it', () => {
+    const malformed = { type: 'bar', cartesian: { x: 'wh' } };
+    expect(codes(admitted({ layout: 'table' }, malformed))).toEqual([]);
+    // Three dimensions: no bar chart draws them, so the table is drawn.
+    const three = admitted(
+      {
+        groups: [
+          { type: AggregationGroupType.TERMS, field: 'warehouse', alias: 'wh' },
+          { type: AggregationGroupType.TERMS, field: 'status', alias: 'st' },
+          { type: AggregationGroupType.TERMS, field: 'channel', alias: 'ch' },
+        ],
+      },
+      malformed,
+    );
+    expect(codes(three)).not.toContain('analysis.config.malformed');
+  });
 
   it.each([
     [
