@@ -2655,6 +2655,7 @@ export const WowHeaders: {
     readonly ETAG: "ETag";
     readonly RETRY_AFTER: "Retry-After";
     readonly LAST_EVENT_ID: "Last-Event-ID";
+    readonly REBUILDING: "Wow-Rebuilding";
 };
 
 // @public

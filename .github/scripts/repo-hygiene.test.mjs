@@ -17,6 +17,7 @@ import {
   fileSizeRatchetProblems,
   foreignBranches,
   hygieneProblems,
+  inconsistentActionPins,
   isRatchetedSource,
   lineCount,
   missingLicenseHeaders,
@@ -514,4 +515,21 @@ test('buildFileSizeRatchet produces a sorted passing ratchet and hygieneProblems
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('inconsistentActionPins flags actions pinned to multiple SHAs across workflows', () => {
+  const shaA = 'a'.repeat(40);
+  const shaB = 'b'.repeat(40);
+  const workflows = {
+    '.github/workflows/a.yml': `steps:\n  - uses: actions/download-artifact@${shaA}\n  - uses: actions/checkout@${shaA}\n`,
+    '.github/workflows/b.yml': `steps:\n  - uses: actions/download-artifact@${shaB}\n  - uses: actions/checkout@${shaA}\n`,
+  };
+  assert.deepEqual(
+    inconsistentActionPins(Object.keys(workflows), f => workflows[f]),
+    [{ action: 'actions/download-artifact', pins: [shaA, shaB] }],
+  );
+  assert.deepEqual(
+    inconsistentActionPins(['.github/workflows/a.yml'], f => workflows[f]),
+    [],
+  );
 });

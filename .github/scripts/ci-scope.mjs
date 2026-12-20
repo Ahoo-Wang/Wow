@@ -212,6 +212,11 @@ const RULES = [
     /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/(?:test|expected|scripts)\//,
     [TYPESCRIPT, SDK],
   ],
+  // wow-ai-tools' selfAuditQueryAndNormalize.test.ts checks view-engine's issue surface.
+  [
+    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
+    [TYPESCRIPT, SDK, VIEW_ENGINE],
+  ],
   [/^typescript\/wow-view-engine\/test\//, [TYPESCRIPT, VIEW_ENGINE]],
   // View-engine and the stories build on the client and the React hooks; the
   // site compiles its samples against the client and the generator.
@@ -255,9 +260,10 @@ const RULES = [
   ],
   // Reference pages that a package's own unit tests pin (#7614):
   // - wow-client's exactNumbers.test.ts and aggregationNumbers.test.ts read
-  //   json-values.md;
+  //   json-values.md, and metricNumbers.test.ts reads typescript/queries.md;
   // - wow-generator's documentedCli.test.ts reads programmatic-api.md.
   [/^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/, [DOCS, SDK]],
+  [/^documentation\/docs\/(?:en|zh)\/typescript\/queries\.md$/, [DOCS, SDK]],
   [
     /^documentation\/docs\/(?:en|zh)\/reference\/typescript\/wow-generator\/programmatic-api\.md$/,
     [DOCS, SDK],
@@ -321,6 +327,22 @@ const RULES = [
     /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
     [SDK],
   ],
+  // Kotlin sources read directly by TypeScript contract tests:
+  // - wow-generator's manifestNameRules.test.ts reads ContractSources.kt;
+  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt.
+  [
+    /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
+    [SDK],
+  ],
+  [
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    [SDK],
+  ],
+  // Metrics snapshot and catalog server config read by documentation/test/observability-names.test.mjs.
+  [
+    /^(?:edge\/observability\/src\/test\/resources\/metrics\.json|platform\/analytics\/catalog\/server\/src\/main\/kotlin\/me\/ahoo\/wow\/analytics\/catalog\/server\/AnalyticsCatalogConfiguration\.kt)$/,
+    [DOCS],
+  ],
   // The single version source: quality checks every package.json against it.
   [/^gradle\.properties$/, [TYPESCRIPT]],
   // The Gradle build: the JVM jobs (JVM_PATH).
@@ -347,6 +369,8 @@ const RULES = [
       WORKFLOWS,
     ],
   ],
+  // documentation/test/last-updated.test.mjs reads documentation-deploy.yml.
+  [/^\.github\/workflows\/documentation-deploy\.yml$/, [DOCS, WORKFLOWS]],
   // The nightly Firefox and WebKit run never runs on a pull request; Prettier
   // still checks the file.
   [
@@ -457,7 +481,19 @@ const UNIT_RULES = [
     () => ['wow-generator'],
   ],
   [
-    /^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/,
+    /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
+    () => ['wow-generator'],
+  ],
+  [
+    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
+    () => ['wow-ai-tools'],
+  ],
+  [
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    () => ['wow-client'],
+  ],
+  [
+    /^documentation\/docs\/(?:en|zh)\/(?:reference\/json-values|typescript\/queries)\.md$/,
     () => ['wow-client'],
   ],
   [

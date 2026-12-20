@@ -841,7 +841,7 @@ jobs:
       # test:type checks the package against its built dependencies.
       - name: Build dependencies
         run: pnpm --filter '@ahoo-wang/wow-view-engine^...' build
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: view-engine-blob-*
           merge-multiple: true
@@ -1929,7 +1929,7 @@ jobs:
       # merge into `coverage/<artifact>/`: a run with a single artifact gets the
       # same layout as one with many, which download-artifact otherwise
       # unpacks into the path itself.
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-*
           path: coverage
