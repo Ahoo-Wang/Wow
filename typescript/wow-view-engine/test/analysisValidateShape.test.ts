@@ -40,6 +40,7 @@ import {
   type AnalysisViewConfig,
   DEFAULT_RUNTIME_LIMITS,
 } from '../src/index.js';
+import { validateChart } from '../src/analysis/validateChart.js';
 import {
   analysisContext as context,
   analysisDefinition as definition,
@@ -340,5 +341,144 @@ describe('a display name', () => {
         ],
       }),
     ).toContain('analysis.config.malformed');
+  });
+});
+
+describe('a stored chart whose family object is malformed (#9909)', () => {
+  // The chart's own rules, which admission asks of a chart that is drawn.
+  const chartOf = (chart: unknown) =>
+    validateChart(config({ chart: chart as AnalysisViewConfig['chart'] }));
+  const admitted = (overrides: Partial<AnalysisViewConfig>, chart: unknown) =>
+    validateAnalysis(
+      definition(),
+      config({ ...overrides, chart: chart as AnalysisViewConfig['chart'] }),
+      builtinFieldKindRegistry,
+    );
+
+  it('is refused by admission while the chart is drawn', () => {
+    expect(
+      admitted({}, { type: 'bar', cartesian: { x: 'wh' } }),
+    ).toContainEqual(
+      expect.objectContaining({
+        code: 'analysis.config.malformed',
+        path: ['chart', 'cartesian', 'series'],
+      }),
+    );
+  });
+
+  it('is left alone, as on main, while the chart is drawn as its table or kept beside it', () => {
+    const malformed = { type: 'bar', cartesian: { x: 'wh' } };
+    expect(codes(admitted({ layout: 'table' }, malformed))).toEqual([]);
+    // Three dimensions: no bar chart draws them, so the table is drawn.
+    const three = admitted(
+      {
+        groups: [
+          { type: AggregationGroupType.TERMS, field: 'warehouse', alias: 'wh' },
+          { type: AggregationGroupType.TERMS, field: 'status', alias: 'st' },
+          { type: AggregationGroupType.TERMS, field: 'channel', alias: 'ch' },
+        ],
+      },
+      malformed,
+    );
+    expect(codes(three)).not.toContain('analysis.config.malformed');
+  });
+
+  it.each([
+    [
+      'a cartesian with no series',
+      { type: 'bar', cartesian: { x: 'wh' } },
+      ['chart', 'cartesian', 'series'],
+    ],
+    [
+      'a cartesian whose series is no list',
+      { type: 'line', cartesian: { x: 'wh', series: 'orders' } },
+      ['chart', 'cartesian', 'series'],
+    ],
+    [
+      'a cartesian series that is no object',
+      { type: 'bar', cartesian: { x: 'wh', series: [null] } },
+      ['chart', 'cartesian', 'series', 0],
+    ],
+    [
+      'a cartesian whose reference lines are no list',
+      {
+        type: 'bar',
+        cartesian: {
+          x: 'wh',
+          series: [{ metric: 'orders' }],
+          referenceLines: {},
+        },
+      },
+      ['chart', 'cartesian', 'referenceLines'],
+    ],
+    [
+      'a family that is no object',
+      { type: 'bar', cartesian: 'wh' },
+      ['chart', 'cartesian'],
+    ],
+    [
+      'a radar with no metrics',
+      { type: 'radar', radar: { x: 'wh' } },
+      ['chart', 'radar', 'metrics'],
+    ],
+    [
+      'a parallel with no metrics',
+      { type: 'parallel', parallel: { x: 'wh' } },
+      ['chart', 'parallel', 'metrics'],
+    ],
+    [
+      'a sunburst with no levels',
+      { type: 'sunburst', sunburst: { value: 'orders' } },
+      ['chart', 'sunburst', 'levels'],
+    ],
+    [
+      'a tree with no levels',
+      { type: 'tree', tree: { value: 'orders' } },
+      ['chart', 'tree', 'levels'],
+    ],
+    [
+      'a sankey with no levels',
+      { type: 'sankey', sankey: { value: 'orders' } },
+      ['chart', 'sankey', 'levels'],
+    ],
+    [
+      'a funnel with no stages',
+      { type: 'funnel', funnel: {} },
+      ['chart', 'funnel', 'stages'],
+    ],
+    [
+      'a funnel of a group with no order',
+      {
+        type: 'funnel',
+        funnel: { stages: { from: 'group', category: 'wh', value: 'orders' } },
+      },
+      ['chart', 'funnel', 'stages', 'order'],
+    ],
+    [
+      'a funnel of metrics with no items',
+      { type: 'funnel', funnel: { stages: { from: 'metrics' } } },
+      ['chart', 'funnel', 'stages', 'items'],
+    ],
+    [
+      'a funnel whose stages come from nowhere known',
+      { type: 'funnel', funnel: { stages: { from: 'elsewhere' } } },
+      ['chart', 'funnel', 'stages', 'from'],
+    ],
+    [
+      'a metric card whose comparison is no object',
+      { type: 'metric', metric: { metric: 'orders', compare: 'orders' } },
+      ['chart', 'metric', 'compare'],
+    ],
+  ])('refuses %s at its path, rather than throwing', (_name, chart, path) => {
+    const found = chartOf(chart);
+    expect(found).toContainEqual(
+      expect.objectContaining({ code: 'analysis.config.malformed', path }),
+    );
+  });
+
+  it("reads a type that only an object's prototype has as unknown", () => {
+    expect(codes(chartOf({ type: 'constructor', cartesian: {} }))).toContain(
+      'chart.type.unknown',
+    );
   });
 });

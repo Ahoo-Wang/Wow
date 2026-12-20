@@ -280,7 +280,8 @@ src/
     queryFilter.ts            — A filter in metric or element position, and the scope it may name
     validate.ts               — validateAnalysis — the one entry every per-rule file below is read through
     validateAliases.ts        — Alias syntax, the reserved prefix, duplicates
-    validateChart.ts          — Chart rules: a known type, its family's sub-object, its colours, then the family's rules (`FAMILY_RULES`); groups must all be consumed
+    chartSkeleton.ts          — `chartFamilyOf` (a type's family by an own key, so `constructor` is no family) and `chartSkeletonIssues` (a drawn chart's family object: its lists arrays, a funnel's stages one of two shapes, each wrong piece `analysis.config.malformed` at its path, #9909); internal, not re-exported
+    validateChart.ts          — Chart rules: a known type, its family's sub-object and its skeleton (`chartSkeleton.ts`), its colours, then the family's rules (`FAMILY_RULES`); groups must all be consumed
     validateFamilies.ts       — The rules of each family `validateLevels.ts` does not hold: a cartesian chart's series, splits, stacks and axes, a pie's, a heatmap's, a scatter's, a funnel's stages, a card's trend, a waterfall's, a treemap's, a boxplot's five numbers, a gauge's scale, a radar's or parallel axes' metrics
     additive.ts               — `isAdditiveMetric` (a count or a sum, what may be added across rows) and `readsOffSums` (that, or a ratio of such, D38); a leaf the shapers, the slots and the validators read
     validateLevels.ts         — The rules of the D41 charts of levels and time: a sunburst's, a tree's and a sankey's two to four levels and a size that adds up; a calendar's day dimension; a theme river's date, split and a width that adds up; a map's region dimension (`TERMS`) and its map's name; a candlestick's date dimension and four numbers of one field (N1)

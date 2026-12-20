@@ -285,6 +285,38 @@ export function drillSpan(
 }
 
 /**
+ * The bucket a date histogram's key names, on the group's clock: its start
+ * and end, and the zone they were read in. A wall-clock key ('2026-01-10',
+ * '2026-01-10T00:00') names a moment in that zone, not UTC midnight (#8061):
+ * it is read on that zone's clock as `timeAxis` does, rather than at UTC
+ * where west-of-UTC zones roll back to the previous day. A press on one
+ * bucket and a brushed span read their keys here alike (#9907).
+ */
+function bucketOf(
+  group: Extract<
+    AnalysisGroup,
+    { type: typeof AggregationGroupType.DATE_HISTOGRAM }
+  >,
+  value: unknown,
+  context: DrillContext,
+): { from: number; to: number; timeZone: string } | null {
+  const instant = readInstant(value);
+  if (!instant) return null;
+  const timeZone = group.timeZone ?? context.timeZone;
+  const start = instant.wallClock
+    ? Date.parse(
+        resolveDateTimeRange(
+          { type: 'absolute', from: String(value).trim(), timeZone },
+          new Date(0),
+          timeZone,
+        ).from,
+      )
+    : instant.ms;
+  const range = bucketRange(group.unit, start, timeZone);
+  return { from: range.from, to: range.to, timeZone };
+}
+
+/**
  * One date dimension from the earlier of two buckets to the later, as the
  * one range a press on a single bucket already is — the same `BETWEEN`,
  * closed a millisecond before the later bucket's end (K1).
@@ -298,15 +330,17 @@ function spanOf(
   b: unknown,
   context: DrillContext,
 ): DrilledGroup | null {
-  const one = readInstant(a)?.ms;
-  const other = readInstant(b)?.ms;
-  if (one === undefined || other === undefined) return null;
-  const start = Math.min(one, other);
-  const timeZone = group.timeZone ?? context.timeZone;
-  const end = bucketRange(group.unit, Math.max(one, other), timeZone).to;
+  // Each key read as the bucket it names on the group's clock, as a press
+  // on one bucket reads it (#9907).
+  const one = bucketOf(group, a, context);
+  const other = bucketOf(group, b, context);
+  if (!one || !other) return null;
+  const start = Math.min(one.from, other.from);
+  const end = Math.max(one.to, other.to);
+  const timeZone = one.timeZone;
   return {
     group,
-    value: start === one ? a : b,
+    value: start === one.from ? a : b,
     conditions: [
       {
         field: group.field,
@@ -361,23 +395,9 @@ function conditionsOf(
       ];
     }
     case AggregationGroupTypes.DATE_HISTOGRAM: {
-      const instant = readInstant(value);
-      if (!instant) return null;
-      const timeZone = group.timeZone ?? context.timeZone;
-      // A wall-clock bucket key ('2026-01-10', '2026-01-10T00:00') names a
-      // moment in `timeZone`, not UTC midnight (#8061): read it on that
-      // zone's clock as `timeAxis` does, rather than at UTC where west-of-UTC
-      // zones roll back to the previous day.
-      const start = instant.wallClock
-        ? Date.parse(
-            resolveDateTimeRange(
-              { type: 'absolute', from: String(value).trim(), timeZone },
-              new Date(0),
-              timeZone,
-            ).from,
-          )
-        : instant.ms;
-      const range = bucketRange(group.unit, start, timeZone);
+      const range = bucketOf(group, value, context);
+      if (!range) return null;
+      const { timeZone } = range;
       // `BETWEEN` closes both ends and the bucket is half-open, so the upper
       // bound is the last millisecond inside it (K1). A `LT` on a datetime
       // would say it exactly, but that operator would reach every date
