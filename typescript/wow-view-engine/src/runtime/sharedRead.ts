@@ -56,16 +56,8 @@ export function sharedRead<T>(
         }
         signal?.addEventListener('abort', leave, { once: true });
         const done = () => signal?.removeEventListener('abort', leave);
-        answer.then(
-          value => {
-            done();
-            resolve(value);
-          },
-          (error: unknown) => {
-            done();
-            reject(error);
-          },
-        );
+        answer.then(done, done);
+        answer.then(resolve, reject);
       });
     },
   };
