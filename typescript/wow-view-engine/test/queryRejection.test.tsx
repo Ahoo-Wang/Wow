@@ -176,6 +176,23 @@ describe('sourceFailure', () => {
     });
   });
 
+  it('never shows the message of an exchange that got no response, which names its URL (#9903)', async () => {
+    const timedOut = Object.assign(
+      new Error(
+        'Request timeout of 30000ms exceeded for POST https://example.test/orders/query?tenant=t-1',
+      ),
+      { exchange: { response: undefined, extractResult: vi.fn() } },
+    );
+
+    const failure = await sourceFailure(timedOut);
+
+    expect(failure.reason).not.toContain('example.test');
+    expect(failure.unreachable).toBe(true);
+    expect(queryFailureIssue(failure, withItems(), FILTER).code).toBe(
+      'runtime.query.unreachable',
+    );
+  });
+
   it('has no violation where the service named no rule', async () => {
     // A budget rejection: text only. So is a binding error without a code.
     const budget = rejected(
@@ -251,6 +268,33 @@ describe('queryFailureIssue', () => {
     expect(formatIssue(zhCN, found)).toBe(
       '服务端不认识字段「Status」。视图可能比数据新；去掉用到它的条件、列或维度。',
     );
+  });
+
+  it("keeps the service's reason for a 409 whose code is not a dataset updating (#9901)", async () => {
+    const unsettled = (code: string | undefined) =>
+      new WowProblemError({
+        type: `urn:wow:error:${code ?? 'conflict'}`,
+        title: 'Conflict',
+        status: 409,
+        ...(code ? { code } : {}),
+        detail: 'Planned index [orders_by_status] does not stand.',
+      });
+    const issueOf = async (code: string | undefined) =>
+      queryFailureIssue(
+        await sourceFailure(unsettled(code)),
+        withItems(),
+        FILTER,
+      );
+
+    expect(await issueOf('wow.query.indexes-unsettled')).toMatchObject({
+      code: 'runtime.query.failed',
+      params: { reason: 'Planned index [orders_by_status] does not stand.' },
+    });
+    expect((await issueOf('wow.query.dataset-unavailable')).code).toBe(
+      'runtime.dataset.unavailable',
+    );
+    // A 409 with no code of Wow's is still taken for a dataset updating.
+    expect((await issueOf(undefined)).code).toBe('runtime.dataset.unavailable');
   });
 
   it('points an element field at the element-match on its array', async () => {

@@ -17,7 +17,11 @@ import {
   type Issue,
   type ViewStoreError,
 } from '../../model/index.js';
-import { sourceReason } from './sourceReason.js';
+import {
+  isForbiddenFailure,
+  sourceFailure,
+  sourceReason,
+} from './sourceReason.js';
 import { isViewCommandError, isViewWriteError } from '../write.js';
 
 /**
@@ -101,19 +105,17 @@ function messageIssue(error: unknown, code: string): Issue {
 export async function recordReadIssue(error: unknown): Promise<Issue> {
   return sourceIssue(
     error,
-    refused(error) ? 'record.detail.forbidden' : 'record.detail.failed',
+    (await refused(error)) ? 'record.detail.forbidden' : 'record.detail.failed',
   );
 }
 
-/** Whether a source's rejection is an HTTP refusal of the reader. */
-function refused(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('exchange' in error))
-    return false;
-  const { exchange } = error as { exchange?: { response?: unknown } };
-  const response = exchange?.response;
-  const status =
-    typeof response === 'object' && response !== null && 'status' in response
-      ? response.status
-      : undefined;
-  return status === 401 || status === 403;
+/**
+ * Whether a source's rejection is a refusal of the reader: read as the query
+ * path reads it (`sourceFailure`, `isForbiddenFailure`), whatever carries the
+ * status — the fetcher's exchange, or a `WowProblemError`'s own (#9900) —
+ * and a 401 too, which a reader cannot fix by trying again either.
+ */
+async function refused(error: unknown): Promise<boolean> {
+  const failure = await sourceFailure(error);
+  return failure.status === 401 || isForbiddenFailure(failure);
 }
