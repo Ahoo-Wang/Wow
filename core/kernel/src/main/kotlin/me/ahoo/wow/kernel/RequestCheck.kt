@@ -61,6 +61,9 @@ internal class RequestCheck(
     val reach: CommandReach,
     private val commandType: CommandType,
     private val codec: EventCodec,
+    /** Where the state before a transferring stream is replayed from, at most [maxReplay] streams ([stateBefore]). */
+    private val history: StateHistory,
+    private val maxReplay: Int,
 ) {
     /** Whether the decide function and its after hooks do no I/O ([DecideFunction.Sync], [AfterFunction.Sync]). */
     val pure = decider is DecideFunction.Sync &&
@@ -183,11 +186,14 @@ internal class RequestCheck(
      * The answer to the command when [existing] committed its request: a duplicate, or a refusal. A retry of a stream
      * that transferred its aggregate ([transferred]) reads the one before it, whose scope is what its caller is checked
      * on; a read that fails with a non-fatal failure other than [StorageUnavailableException] answers
-     * [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when non-null.
+     * [CommandOutcome.Unknown], as a failed lookup does, with [suppress] attached when non-null. Under an access
+     * policy, a caller that check answers must also read the state before such a stream, replayed ([stateBefore]);
+     * one it refuses is refused before any replay.
      */
     suspend fun duplicateOf(existing: EventStreamRecord, suppress: Throwable? = null): CommandOutcome {
         // A creation leaves its aggregate within its creator's reach, transferred or not ([leaves]): its scope after it.
-        val before = if (reach.trusted || existing.version == 1 || !transferred(existing)) {
+        val moved = !reach.trusted && existing.version > 1 && transferred(existing)
+        val before = if (!moved) {
             existing.scope
         } else {
             try {
@@ -204,7 +210,39 @@ internal class RequestCheck(
                 return unknownLookup(readFailure, suppress)
             }
         }
-        return duplicate(existing, before, command, commandType, reach, codec)
+        if (!reach.retries(existing, before, codec)) return notFound(command)
+        val replayed = if (moved && reach.governed) stateBefore(existing) else null
+        return duplicate(existing, command, commandType, reach, replayed)
+    }
+
+    /**
+     * The state [existing]'s aggregate had before it, replayed from the log, at most [maxReplay] streams. A later stamp
+     * of the stream before rewrites the attributes it records, so they are no account of that state; the replay is.
+     * Null, with a warning, when it cannot be replayed: further than [maxReplay], a history the log does not hold
+     * whole, an event it cannot read or evolve, a store that fails or does not answer within the log's timeout. The
+     * check of the stream itself, which has just read the stream before it, then decides alone, as before this one was
+     * added: the retry is answered as it was, never left unknown or unavailable for good. Only a fatal error is thrown.
+     */
+    private suspend fun stateBefore(existing: EventStreamRecord): CachedState? {
+        @Suppress("UNCHECKED_CAST") // The model of [existing]'s aggregate type, whatever its state class.
+        val typed = model as AggregateModel<Any>
+        val version = existing.version - 1
+        val before = try {
+            history.stateAt(typed, existing.ref, version, snapshot = null, maxReplay)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever stops the replay, the stream's own check still holds.
+            failure: Throwable,
+        ) {
+            if (isFatal(failure)) throw failure
+            logger.warn(failure) { "${existing.ref}@$version was not replayed; the retry is checked on its stream." }
+            return null
+        }
+        if (before == null) {
+            logger.warn { "${existing.ref}@$version was not replayed whole; the retry is checked on its stream." }
+        }
+        return before
     }
 
     /**
@@ -342,10 +380,11 @@ internal class RequestCheck(
 internal class RequestChecks(
     private val log: EventLog,
     private val states: StateCache,
-    /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up after each load. */
-    private val recentRequests: Int,
+    /** Its [KernelOptions.recentRequests] and [KernelOptions.maxReplay]. */
+    private val options: KernelOptions,
     private val policies: WritePolicies,
     private val codec: EventCodec,
+    private val history: StateHistory,
 ) {
     /** The check of [command], of [commandType], which [decider] of [model] decides, run under [lease]. */
     fun of(
@@ -357,7 +396,7 @@ internal class RequestChecks(
     ): RequestCheck = RequestCheck(
         log,
         states,
-        recentRequests,
+        options.recentRequests,
         model,
         decider,
         command,
@@ -365,6 +404,8 @@ internal class RequestChecks(
         CommandReach(model, policies.of(model.type), command),
         commandType,
         codec,
+        history,
+        options.maxReplay,
     )
 }
 
