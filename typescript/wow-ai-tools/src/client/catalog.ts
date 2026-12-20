@@ -12,14 +12,41 @@
  */
 
 import { DatasetActionsClient, type Manifest } from '@ahoo-wang/wow-client';
-import type { WowCatalogListInput, WowCatalogProvider, WowCatalogScope } from '@ahoo-wang/wow-client/dsl';
-import { DEFAULT_MAX_OUTPUT_BYTES, jsonByteLength, toToolJsonValue } from '../core/budget.js';
+import type {
+  WowCatalogListInput,
+  WowCatalogProvider,
+  WowCatalogScope,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  jsonByteLength,
+  toToolJsonValue,
+} from '../core/budget.js';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { describeCatalogCommand, describeCatalogModel, listCatalogRoutes } from './catalogDescribe.js';
-import { clampLimit, commandAccessSubject, matchesKeyword, resolveCatalogServices } from './catalogHelpers.js';
+import {
+  describeCatalogCommand,
+  describeCatalogModel,
+  listCatalogRoutes,
+} from './catalogDescribe.js';
+import {
+  clampLimit,
+  commandAccessSubject,
+  matchesKeyword,
+  resolveCatalogServices,
+} from './catalogHelpers.js';
 import { formatClientError } from './registryErrors.js';
-import { buildDegradedItem, classifyCommand, isAccessAllowed, isCommandAllowed, isRouteAllowed, type ServiceRegistry } from './serviceRegistry.js';
-import type { WowCatalogDegradedItem, WowCatalogProviderOptions } from './types.js';
+import {
+  buildDegradedItem,
+  classifyCommand,
+  isAccessAllowed,
+  isCommandAllowed,
+  isRouteAllowed,
+  type ServiceRegistry,
+} from './serviceRegistry.js';
+import type {
+  WowCatalogDegradedItem,
+  WowCatalogProviderOptions,
+} from './types.js';
 
 export { createCatalogDiscoverTool } from './catalogDiscoverTool.js';
 

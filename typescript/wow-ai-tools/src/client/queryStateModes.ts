@@ -11,15 +11,33 @@
  * limitations under the License.
  */
 
-import { type ClientOptions, OwnStateClient, StateClient } from '@ahoo-wang/wow-client';
-import { jsonByteLength, toToolJsonValue, truncateListToBudget, truncateTextToBudget } from '../core/budget.js';
+import {
+  type ClientOptions,
+  OwnStateClient,
+  StateClient,
+} from '@ahoo-wang/wow-client';
+import {
+  jsonByteLength,
+  toToolJsonValue,
+  truncateListToBudget,
+  truncateTextToBudget,
+} from '../core/budget.js';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { setOwnKey } from '../core/ownKeys.js';
 import { buildQueryWarnings, containsRedactedMarker } from './errorHints.js';
 import { isPlainObject } from './fieldLookup.js';
 import { buildStateReadOptions, clampSize } from './querySchema.js';
-import { confidentialPathsOf, REDACTED_VALUE, redactToolValue } from './redact.js';
-import { type ListedModel, type ServiceRegistry, toolError, withUncheckedWarning } from './serviceRegistry.js';
+import {
+  confidentialPathsOf,
+  REDACTED_VALUE,
+  redactToolValue,
+} from './redact.js';
+import {
+  type ListedModel,
+  type ServiceRegistry,
+  toolError,
+  withUncheckedWarning,
+} from './serviceRegistry.js';
 import type { WowModelTarget, WowQueryMode } from './types.js';
 
 export function fitSinglePayload(
@@ -176,144 +194,144 @@ export async function executeDirectStateMode(params: {
     model,
     ctx.signal,
   );
-          if (queryMode === 'own_state') {
-            const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
-            if (!readOpts.ok) {
-              return toToolJsonValue(
-                toolError('validation_failed', readOpts.message, {
-                  hints: [
-                    'Specify at most one selector in stateOptions: version, at, or minVersion.',
-                  ],
-                }),
-              );
-            }
-            const client = new OwnStateClient(type, clientOpts);
-            const snapshot = await client.findOwn(readOpts.options);
-            const redacted =
-              snapshot === undefined
-                ? null
-                : redactToolValue(toToolJsonValue(snapshot), confidential);
-            return withUncheckedWarning(
-              fitSinglePayload(
-                { service: serviceName, target, mode: queryMode },
-                redacted,
-                maxBytes,
-                containsRedactedMarker(redacted, REDACTED_VALUE),
-              ),
-              model,
-            );
-          }
+  if (queryMode === 'own_state') {
+    const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
+    if (!readOpts.ok) {
+      return toToolJsonValue(
+        toolError('validation_failed', readOpts.message, {
+          hints: [
+            'Specify at most one selector in stateOptions: version, at, or minVersion.',
+          ],
+        }),
+      );
+    }
+    const client = new OwnStateClient(type, clientOpts);
+    const snapshot = await client.findOwn(readOpts.options);
+    const redacted =
+      snapshot === undefined
+        ? null
+        : redactToolValue(toToolJsonValue(snapshot), confidential);
+    return withUncheckedWarning(
+      fitSinglePayload(
+        { service: serviceName, target, mode: queryMode },
+        redacted,
+        maxBytes,
+        containsRedactedMarker(redacted, REDACTED_VALUE),
+      ),
+      model,
+    );
+  }
 
-          const aggregateId = args.aggregateId;
-          if (
-            typeof aggregateId !== 'string' ||
-            aggregateId.trim() === '' ||
-            aggregateId === '.' ||
-            aggregateId === '..'
-          ) {
-            return toToolJsonValue(
-              toolError(
-                'invalid_arguments',
-                `mode="${queryMode}" requires a valid non-empty "aggregateId" (cannot be "." or "..").`,
-                {
-                  hints: [
-                    'Provide aggregateId (discover existing IDs first with wow_query(mode: "list" or "paged")).',
-                  ],
-                },
-              ),
-            );
-          }
-          const client = new StateClient(type, clientOpts);
+  const aggregateId = args.aggregateId;
+  if (
+    typeof aggregateId !== 'string' ||
+    aggregateId.trim() === '' ||
+    aggregateId === '.' ||
+    aggregateId === '..'
+  ) {
+    return toToolJsonValue(
+      toolError(
+        'invalid_arguments',
+        `mode="${queryMode}" requires a valid non-empty "aggregateId" (cannot be "." or "..").`,
+        {
+          hints: [
+            'Provide aggregateId (discover existing IDs first with wow_query(mode: "list" or "paged")).',
+          ],
+        },
+      ),
+    );
+  }
+  const client = new StateClient(type, clientOpts);
 
-          if (queryMode === 'state') {
-            const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
-            if (!readOpts.ok) {
-              return toToolJsonValue(
-                toolError('validation_failed', readOpts.message, {
-                  hints: [
-                    'Specify at most one selector in stateOptions: version, at, or minVersion.',
-                  ],
-                }),
-              );
-            }
-            const snapshot = await client.find(aggregateId, readOpts.options);
-            const redacted =
-              snapshot === undefined
-                ? null
-                : redactToolValue(toToolJsonValue(snapshot), confidential);
-            return withUncheckedWarning(
-              fitSinglePayload(
-                { service: serviceName, target, mode: queryMode },
-                redacted,
-                maxBytes,
-                containsRedactedMarker(redacted, REDACTED_VALUE),
-              ),
-              model,
-            );
-          }
+  if (queryMode === 'state') {
+    const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
+    if (!readOpts.ok) {
+      return toToolJsonValue(
+        toolError('validation_failed', readOpts.message, {
+          hints: [
+            'Specify at most one selector in stateOptions: version, at, or minVersion.',
+          ],
+        }),
+      );
+    }
+    const snapshot = await client.find(aggregateId, readOpts.options);
+    const redacted =
+      snapshot === undefined
+        ? null
+        : redactToolValue(toToolJsonValue(snapshot), confidential);
+    return withUncheckedWarning(
+      fitSinglePayload(
+        { service: serviceName, target, mode: queryMode },
+        redacted,
+        maxBytes,
+        containsRedactedMarker(redacted, REDACTED_VALUE),
+      ),
+      model,
+    );
+  }
 
-          const eventConfidential = await loadConfidentialPaths(
-            registry,
-            serviceName,
-            { ...model, kind: 'events' },
-            ctx.signal,
-          );
-          const traceConfidential = buildTraceConfidentialPaths(
-            confidential,
-            eventConfidential,
-          );
-          const includeState =
-            typeof args.includeState === 'boolean'
-              ? args.includeState
-              : typeof stateOptsRaw?.includeState === 'boolean'
-                ? stateOptsRaw.includeState
-                : false;
-          const traceLimit = clampSize(
-            stateOptsRaw?.limit,
-            Math.min(defaultSize, maxTraceCommits),
-            maxTraceCommits,
-            null,
-          );
-          const trace = await client.trace(aggregateId, {
-            signal: ctx.signal,
-            ...(typeof stateOptsRaw?.fromVersion === 'number'
-              ? { from: stateOptsRaw.fromVersion }
-              : {}),
-            ...(typeof stateOptsRaw?.toVersion === 'number'
-              ? { to: stateOptsRaw.toVersion }
-              : {}),
-            limit: traceLimit,
-          });
-          const commits = trace.commits.map(c => {
-            const raw = toToolJsonValue(c);
-            const shaped = includeState ? raw : stripCommitState(raw);
-            return redactToolValue(shaped, traceConfidential);
-          });
-          const { payload } = truncateListToBudget(
-            commits,
-            (sliced, outputTruncated) => {
-              const warnings = buildQueryWarnings({
-                outputTruncated,
-                traceOmittedState: !includeState && commits.length > 0,
-                redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
-              });
-              return {
-                ok: true,
-                service: serviceName,
-                target,
-                mode: queryMode,
-                data: {
-                  ref: toToolJsonValue(trace.ref),
-                  next: trace.next,
-                  includeState,
-                  commitCount: commits.length,
-                  commits: sliced,
-                },
-                ...(warnings.length > 0 ? { warnings } : {}),
-                outputTruncated,
-              };
-            },
-            maxBytes,
-          );
-          return withUncheckedWarning(payload, model);
-        }
+  const eventConfidential = await loadConfidentialPaths(
+    registry,
+    serviceName,
+    { ...model, kind: 'events' },
+    ctx.signal,
+  );
+  const traceConfidential = buildTraceConfidentialPaths(
+    confidential,
+    eventConfidential,
+  );
+  const includeState =
+    typeof args.includeState === 'boolean'
+      ? args.includeState
+      : typeof stateOptsRaw?.includeState === 'boolean'
+        ? stateOptsRaw.includeState
+        : false;
+  const traceLimit = clampSize(
+    stateOptsRaw?.limit,
+    Math.min(defaultSize, maxTraceCommits),
+    maxTraceCommits,
+    null,
+  );
+  const trace = await client.trace(aggregateId, {
+    signal: ctx.signal,
+    ...(typeof stateOptsRaw?.fromVersion === 'number'
+      ? { from: stateOptsRaw.fromVersion }
+      : {}),
+    ...(typeof stateOptsRaw?.toVersion === 'number'
+      ? { to: stateOptsRaw.toVersion }
+      : {}),
+    limit: traceLimit,
+  });
+  const commits = trace.commits.map(c => {
+    const raw = toToolJsonValue(c);
+    const shaped = includeState ? raw : stripCommitState(raw);
+    return redactToolValue(shaped, traceConfidential);
+  });
+  const { payload } = truncateListToBudget(
+    commits,
+    (sliced, outputTruncated) => {
+      const warnings = buildQueryWarnings({
+        outputTruncated,
+        traceOmittedState: !includeState && commits.length > 0,
+        redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+      });
+      return {
+        ok: true,
+        service: serviceName,
+        target,
+        mode: queryMode,
+        data: {
+          ref: toToolJsonValue(trace.ref),
+          next: trace.next,
+          includeState,
+          commitCount: commits.length,
+          commits: sliced,
+        },
+        ...(warnings.length > 0 ? { warnings } : {}),
+        outputTruncated,
+      };
+    },
+    maxBytes,
+  );
+  return withUncheckedWarning(payload, model);
+}

@@ -11,9 +11,16 @@
  * limitations under the License.
  */
 
-import type { WowCatalogProvider, WowCatalogScope } from '@ahoo-wang/wow-client/dsl';
+import type {
+  WowCatalogProvider,
+  WowCatalogScope,
+} from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
-import type { ToolJsonValue, ToolSchemaObject, WowTool } from '../core/contract.js';
+import type {
+  ToolJsonValue,
+  ToolSchemaObject,
+  WowTool,
+} from '../core/contract.js';
 import { VALID_CATALOG_SCOPES } from './catalogHelpers.js';
 import { parseModelTarget } from './descriptorValidation.js';
 import { isPlainObject } from './fieldLookup.js';

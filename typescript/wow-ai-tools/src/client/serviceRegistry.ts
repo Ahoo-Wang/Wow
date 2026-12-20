@@ -11,10 +11,38 @@
  * limitations under the License.
  */
 
-import { DatasetClient, type DatasetEntry, EventQueryClient, fetchManifest, httpStatusOf, type Manifest, type QueryModelClient, type QueryModelDescriptor, SnapshotQueryClient, type WowClientOptions } from '@ahoo-wang/wow-client';
+import {
+  DatasetClient,
+  type DatasetEntry,
+  EventQueryClient,
+  fetchManifest,
+  httpStatusOf,
+  type Manifest,
+  type QueryModelClient,
+  type QueryModelDescriptor,
+  SnapshotQueryClient,
+  type WowClientOptions,
+} from '@ahoo-wang/wow-client';
 import type { WowCatalogModelKind } from '../core/contract.js';
-import { buildMissingModelError, type DatasetListCacheEntry, type DescriptorCacheEntry, type FindCommandResult, formatClientError, LASTING_LOOKUP_REFUSALS, type ListedModel, normalizeModelName, type ResolvedManifestRoute, toolError, type UncheckedLookup } from './registryErrors.js';
-import { findManifestCommand, findManifestRoute } from './registryPolicies.js';
+import {
+  buildMissingModelError,
+  type DatasetListCacheEntry,
+  type DescriptorCacheEntry,
+  type FindCommandResult,
+  formatClientError,
+  LASTING_LOOKUP_REFUSALS,
+  type ListedModel,
+  normalizeModelName,
+  type ResolvedManifestRoute,
+  toolError,
+  type UncheckedLookup,
+} from './registryErrors.js';
+import {
+  descriptorKey,
+  findManifestCommand,
+  findManifestRoute,
+  listedAggregate,
+} from './registryPolicies.js';
 import type { WowServiceEndpoint, WowToolErrorOutput } from './types.js';
 
 export {

@@ -14,16 +14,42 @@
 import { CommandClient, newRequestId } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
-import type { ToolConfirmationPrompt, ToolConfirmDecision, ToolJsonObject, ToolJsonValue, WowTool } from '../core/contract.js';
-import { ConfirmationSnapshotStore, snapshotKeyOf, stableFingerprint } from '../core/snapshots.js';
-import { type CommandConfirmationSnapshot, type CommandResolvedMode, commandSnapshotKey, normalizeConfirmDecision, resolveWaitPlan, WOW_COMMAND_PARAMETERS } from './commandSchema.js';
+import type {
+  ToolConfirmationPrompt,
+  ToolConfirmDecision,
+  ToolJsonObject,
+  ToolJsonValue,
+  WowTool,
+} from '../core/contract.js';
+import {
+  ConfirmationSnapshotStore,
+  snapshotKeyOf,
+  stableFingerprint,
+} from '../core/snapshots.js';
+import {
+  type CommandConfirmationSnapshot,
+  type CommandResolvedMode,
+  commandSnapshotKey,
+  normalizeConfirmDecision,
+  resolveWaitPlan,
+  WOW_COMMAND_PARAMETERS,
+} from './commandSchema.js';
 import { validateAndResolveCommand } from './commandValidation.js';
 import { shownRequest } from './confirmationContent.js';
 import { containsRedactedMarker, enrichClientError } from './errorHints.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import { rejectForbiddenArgs } from './registryErrors.js';
-import { formatClientError, type ResolvedManifestCommand, type ServiceRegistry, toolError } from './serviceRegistry.js';
-import { buildCommandConfirmationPrompt, buildCommandUnavailablePrompt, type ToolLocale } from './titles.js';
+import {
+  formatClientError,
+  type ResolvedManifestCommand,
+  type ServiceRegistry,
+  toolError,
+} from './serviceRegistry.js';
+import {
+  buildCommandConfirmationPrompt,
+  buildCommandUnavailablePrompt,
+  type ToolLocale,
+} from './titles.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
 
 /**
@@ -67,7 +93,6 @@ export function createWowCommandTool(
       }),
     );
   };
-
 
   const validateAndResolve = (args: ToolJsonObject, signal?: AbortSignal) =>
     validateAndResolveCommand(

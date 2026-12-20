@@ -11,7 +11,17 @@
  * limitations under the License.
  */
 
-import { DeletionState, type FieldDescriptor, type FilterExpression, FilterOperator, QueryFieldRoles, type QueryModelDescriptor, QuerySemanticTypes, StringComparison, TimeUnit } from '@ahoo-wang/wow-client/dsl';
+import {
+  DeletionState,
+  type FieldDescriptor,
+  type FilterExpression,
+  FilterOperator,
+  QueryFieldRoles,
+  type QueryModelDescriptor,
+  QuerySemanticTypes,
+  StringComparison,
+  TimeUnit,
+} from '@ahoo-wang/wow-client/dsl';
 import { ownValue } from '../core/ownKeys.js';
 import type { FieldLookup } from './descriptorValidation.js';
 

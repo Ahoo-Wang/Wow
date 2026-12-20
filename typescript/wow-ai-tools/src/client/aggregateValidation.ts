@@ -11,9 +11,23 @@
  * limitations under the License.
  */
 
-import { type AggregationElement, type AggregationExpression, AggregationGroupType, AggregationMetricType, type AggregationQuery, type QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import {
+  type AggregationElement,
+  type AggregationExpression,
+  AggregationGroupType,
+  AggregationMetricType,
+  type AggregationQuery,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import { isSensitiveKey } from '../core/sensitiveKey.js';
-import { checkAggregatableField, collectExpressionFields, type FieldLookup, isPlainObject, supportsMissingKey, validateFilterExpression } from './descriptorValidation.js';
+import {
+  checkAggregatableField,
+  collectExpressionFields,
+  type FieldLookup,
+  isPlainObject,
+  supportsMissingKey,
+  validateFilterExpression,
+} from './descriptorValidation.js';
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -61,9 +75,7 @@ function normalizeNumericMetrics(
       return rawMetric;
     }
     if (!isNonEmptyString(rawMetric.field)) {
-      issues.push(
-        `metrics[${i}].field must be a non-empty string field path.`,
-      );
+      issues.push(`metrics[${i}].field must be a non-empty string field path.`);
       hints.add(
         'Example numeric metric: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }.',
       );
@@ -106,7 +118,9 @@ export function validateAggregationInputs(
   if (rawElements !== undefined) {
     if (!Array.isArray(rawElements)) {
       issues.push('"elements" must be an array of { path, filter? } objects.');
-      hintSet.add('Pass elements as [{ "path": "<arrayField>", "filter"?: ... }].');
+      hintSet.add(
+        'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }].',
+      );
     } else {
       elements = [];
       for (let i = 0; i < rawElements.length; i += 1) {
@@ -117,6 +131,18 @@ export function validateAggregationInputs(
           );
           hintSet.add(
             'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }].',
+          );
+          continue;
+        }
+        const extraKeys = Object.keys(entry).filter(
+          key => key !== 'path' && key !== 'filter',
+        );
+        if (extraKeys.length > 0) {
+          issues.push(
+            `elements[${i}] contains unsupported property "${extraKeys.join('", "')}". Only "path" and "filter" are allowed.`,
+          );
+          hintSet.add(
+            'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }] (allowed keys: path, filter).',
           );
           continue;
         }

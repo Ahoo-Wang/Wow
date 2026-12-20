@@ -11,10 +11,19 @@
  * limitations under the License.
  */
 
-import { type QueryModelDescriptor, SensitivityLevel } from '@ahoo-wang/wow-client/dsl';
+import {
+  type QueryModelDescriptor,
+  SensitivityLevel,
+} from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../core/contract.js';
 import { hasOwnKey } from '../core/ownKeys.js';
-import { formatAllowedOperators, formatBoundedList, PROBLEM_CODE_HINTS, suggestClosestNames, VIOLATION_HINTS } from './errorHintCatalog.js';
+import {
+  formatAllowedOperators,
+  formatBoundedList,
+  PROBLEM_CODE_HINTS,
+  suggestClosestNames,
+  VIOLATION_HINTS,
+} from './errorHintCatalog.js';
 import type { WowToolErrorOutput } from './types.js';
 
 export { formatAllowedOperators, formatBoundedList, suggestClosestNames };
@@ -27,7 +36,9 @@ interface ErrorViolationLike {
 
 function detailsObject(error: WowToolErrorOutput): ToolJsonObject | undefined {
   const details = error.details;
-  return details !== null && typeof details === 'object' && !Array.isArray(details)
+  return details !== null &&
+    typeof details === 'object' &&
+    !Array.isArray(details)
     ? (details as ToolJsonObject)
     : undefined;
 }

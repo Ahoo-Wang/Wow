@@ -11,12 +11,33 @@
  * limitations under the License.
  */
 
-import { type CommandManifest, LifecycleCommands, type Manifest, type QueryModelDescriptor, type ServiceRouteManifest } from '@ahoo-wang/wow-client';
+import {
+  type CommandManifest,
+  LifecycleCommands,
+  type Manifest,
+  type QueryModelDescriptor,
+  type ServiceRouteManifest,
+} from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
-import type { ToolJsonObject, ToolJsonValue, WowCatalogModelKind } from '../core/contract.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  WowCatalogModelKind,
+} from '../core/contract.js';
 import { ownValue, setOwnKey } from '../core/ownKeys.js';
-import { type CommandSafetyClass, type FindCommandResult, normalizeModelName, type ResolvedManifestCommand, type ResolvedManifestRoute } from './registryErrors.js';
-import type { WowCatalogAccessSubject, WowCommandPolicy, WowModelTarget, WowRoutePolicy } from './types.js';
+import {
+  type CommandSafetyClass,
+  type FindCommandResult,
+  normalizeModelName,
+  type ResolvedManifestCommand,
+  type ResolvedManifestRoute,
+} from './registryErrors.js';
+import type {
+  WowCatalogAccessSubject,
+  WowCommandPolicy,
+  WowModelTarget,
+  WowRoutePolicy,
+} from './types.js';
 
 const LIFECYCLE_COMMAND_SET: ReadonlySet<string> = new Set(
   Object.values(LifecycleCommands),

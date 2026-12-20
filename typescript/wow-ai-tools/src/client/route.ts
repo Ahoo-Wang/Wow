@@ -13,17 +13,56 @@
 
 import { type Manifest, newRequestId } from '@ahoo-wang/wow-client';
 import { ServiceRoutes } from '@ahoo-wang/wow-client/routes';
-import { DEFAULT_MAX_OUTPUT_BYTES, jsonByteLength, toToolJsonValue, truncateTextToBudget } from '../core/budget.js';
-import type { ToolConfirmationPrompt, ToolConfirmDecision, ToolJsonObject, ToolJsonValue, WowTool } from '../core/contract.js';
+import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  jsonByteLength,
+  toToolJsonValue,
+  truncateTextToBudget,
+} from '../core/budget.js';
+import type {
+  ToolConfirmationPrompt,
+  ToolConfirmDecision,
+  ToolJsonObject,
+  ToolJsonValue,
+  WowTool,
+} from '../core/contract.js';
 import { ownValue } from '../core/ownKeys.js';
-import { ConfirmationSnapshotStore, snapshotKeyOf, stableFingerprint } from '../core/snapshots.js';
-import { confirmationBodyBound, routeSent, shownRequest } from './confirmationContent.js';
+import {
+  ConfirmationSnapshotStore,
+  snapshotKeyOf,
+  stableFingerprint,
+} from '../core/snapshots.js';
+import {
+  confirmationBodyBound,
+  routeSent,
+  shownRequest,
+} from './confirmationContent.js';
 import { isPlainObject } from './descriptorValidation.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
 import { redactToolValue } from './redact.js';
-import { failRoute, normalizeRouteName, parseScalarRecord, type RouteConfirmationSnapshot, ROUTES_DISCOVER_HINT, routeSnapshotKey, undeclaredKeys, WOW_ROUTE_PARAMETERS } from './routeHelpers.js';
-import { formatClientError, isAccessAllowed, rejectForbiddenArgs, type ResolvedManifestRoute, type ServiceRegistry, toolError } from './serviceRegistry.js';
-import { buildRouteConfirmationPrompt, buildRouteUnavailablePrompt, type ToolLocale } from './titles.js';
+import {
+  failRoute,
+  normalizeRouteName,
+  parseScalarRecord,
+  type RouteConfirmationSnapshot,
+  ROUTES_DISCOVER_HINT,
+  routeSnapshotKey,
+  undeclaredKeys,
+  WOW_ROUTE_PARAMETERS,
+} from './routeHelpers.js';
+import {
+  formatClientError,
+  isAccessAllowed,
+  rejectForbiddenArgs,
+  type ResolvedManifestRoute,
+  type ServiceRegistry,
+  toolError,
+} from './serviceRegistry.js';
+import {
+  buildRouteConfirmationPrompt,
+  buildRouteUnavailablePrompt,
+  type ToolLocale,
+} from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
 
 export function createWowServiceRouteTool(

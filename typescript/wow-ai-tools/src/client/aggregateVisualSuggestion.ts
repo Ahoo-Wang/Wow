@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { type AggregationGroup, AggregationGroupType, type AggregationMetric, type AggregationQuery, type QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import {
+  type AggregationGroup,
+  AggregationGroupType,
+  type AggregationMetric,
+  type AggregationQuery,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
 import { isSimpleFilterTree, toFilterTree } from './aggregateVisualFilter.js';

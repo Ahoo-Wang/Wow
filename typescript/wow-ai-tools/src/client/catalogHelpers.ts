@@ -12,7 +12,11 @@
  */
 
 import type { WowCatalogScope } from '@ahoo-wang/wow-client/dsl';
-import { jsonByteLength, toToolJsonValue, truncateTextToBudget } from '../core/budget.js';
+import {
+  jsonByteLength,
+  toToolJsonValue,
+  truncateTextToBudget,
+} from '../core/budget.js';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import type { ServiceRegistry } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject } from './types.js';
@@ -33,14 +37,15 @@ export function commandAccessSubject(
   };
 }
 
-export const VALID_CATALOG_SCOPES: ReadonlySet<string> = new Set<WowCatalogScope>([
-  'contexts',
-  'aggregates',
-  'commands',
-  'datasets',
-  'routes',
-  'all',
-]);
+export const VALID_CATALOG_SCOPES: ReadonlySet<string> =
+  new Set<WowCatalogScope>([
+    'contexts',
+    'aggregates',
+    'commands',
+    'datasets',
+    'routes',
+    'all',
+  ]);
 
 export const DEFAULT_LIST_LIMIT = 30;
 export const MAX_LIST_LIMIT = 100;
@@ -151,7 +156,6 @@ export function fitCommandSchemaPayload(
     outputTruncated: true,
   };
 }
-
 
 /** Resolves the target service name(s) for a catalog query. */
 export function resolveCatalogServices(

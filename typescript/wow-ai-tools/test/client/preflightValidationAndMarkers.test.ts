@@ -348,7 +348,6 @@ describe('catalog_discover(model_descriptor) compact capability markers', () => 
   });
 });
 
-
 describe('wow_aggregate preflight & server ProblemDetails: missing-key-requires-string & metric-filter-array-field', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -538,7 +537,6 @@ describe('wow_aggregate preflight & server ProblemDetails: missing-key-requires-
     expect(strRes.warnings).toBeUndefined();
   });
 });
-
 
 describe('wow_query server ProblemDetails: not-projectable enrichment', () => {
   afterEach(() => vi.unstubAllGlobals());

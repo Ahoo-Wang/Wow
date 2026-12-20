@@ -11,8 +11,23 @@
  * limitations under the License.
  */
 
-import { DeletionState, type FieldDescriptor, type FieldSort, filter as filterBuilders, type FilterExpression, FilterOperator, type QueryModelDescriptor, SensitivityLevel, type SortDirection } from '@ahoo-wang/wow-client/dsl';
-import { collectExpressionFields, type FieldLookup, isNonBlankString, isPlainObject } from './fieldLookup.js';
+import {
+  DeletionState,
+  type FieldDescriptor,
+  type FieldSort,
+  filter as filterBuilders,
+  type FilterExpression,
+  FilterOperator,
+  type QueryModelDescriptor,
+  SensitivityLevel,
+  type SortDirection,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  collectExpressionFields,
+  type FieldLookup,
+  isNonBlankString,
+  isPlainObject,
+} from './fieldLookup.js';
 
 export {
   buildFieldLookup,
@@ -69,9 +84,7 @@ export function foldDeletionFilter(
 
 /** Scope context controlling nested filter walks. */
 export type FilterScopeKind =
-  | 'element-match'
-  | 'aggregation-element'
-  | 'metric-filter';
+  'element-match' | 'aggregation-element' | 'metric-filter';
 
 function checkFilterableField(
   fieldPath: string,
@@ -170,7 +183,9 @@ export function validateFilterExpression(
     }
     if (op === FilterOperator.ELEMENT_MATCH) {
       if (!isNonBlankString(node.field)) {
-        issues.push('Filter "element-match" requires a non-empty "field" path.');
+        issues.push(
+          'Filter "element-match" requires a non-empty "field" path.',
+        );
         return;
       }
       checkFilterableField(node.field, lookup, scope, issues);

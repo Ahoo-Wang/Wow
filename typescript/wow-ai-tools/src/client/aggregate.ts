@@ -11,16 +11,66 @@
  * limitations under the License.
  */
 
-import { aggregation, type AggregationGroup, type AggregationMetric, type AggregationQuery, type FieldSort, type FilterExpression, type HavingExpression, type QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
-import { DEFAULT_MAX_OUTPUT_BYTES, toToolJsonValue, truncateListToBudget } from '../core/budget.js';
-import type { ToolJsonObject, ToolJsonValue, WowTool } from '../core/contract.js';
-import { DEFAULT_AGGREGATE_LIMIT, HARD_AGGREGATE_LIMIT, WOW_AGGREGATE_PARAMETERS } from './aggregateSchema.js';
-import { buildEffectiveConfidentialPaths, normalizeGroupByMissingKeys, validateAggregationAgainstDescriptor, validateAggregationInputs } from './aggregateValidation.js';
+import {
+  aggregation,
+  type AggregationGroup,
+  type AggregationMetric,
+  type AggregationQuery,
+  type FieldSort,
+  type FilterExpression,
+  type HavingExpression,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  toToolJsonValue,
+  truncateListToBudget,
+} from '../core/budget.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  WowTool,
+} from '../core/contract.js';
+import {
+  DEFAULT_AGGREGATE_LIMIT,
+  HARD_AGGREGATE_LIMIT,
+  WOW_AGGREGATE_PARAMETERS,
+} from './aggregateSchema.js';
+import {
+  buildEffectiveConfidentialPaths,
+  normalizeGroupByMissingKeys,
+  validateAggregationAgainstDescriptor,
+  validateAggregationInputs,
+} from './aggregateValidation.js';
 import { buildVisualSuggestion } from './aggregateVisualSuggestion.js';
-import { buildFieldLookup, buildFilterValidationFeedback, foldDeletionFilter, parseDeletionState, parseModelTarget, validateFilterExpression } from './descriptorValidation.js';
-import { containsRedactedMarker, enrichClientError, formatBoundedList } from './errorHints.js';
-import { confidentialPathsOf, REDACTED_VALUE, redactToolValue } from './redact.js';
-import { formatClientError, isAccessAllowed, type ListedModel, modelAccessSubject, rejectForbiddenArgs, type ServiceRegistry, toolError, withUncheckedWarning } from './serviceRegistry.js';
+import {
+  buildFieldLookup,
+  buildFilterValidationFeedback,
+  foldDeletionFilter,
+  parseDeletionState,
+  parseModelTarget,
+  validateFilterExpression,
+} from './descriptorValidation.js';
+import {
+  containsRedactedMarker,
+  enrichClientError,
+  formatBoundedList,
+} from './errorHints.js';
+import {
+  confidentialPathsOf,
+  REDACTED_VALUE,
+  redactToolValue,
+} from './redact.js';
+import {
+  formatClientError,
+  isAccessAllowed,
+  type ListedModel,
+  modelAccessSubject,
+  rejectForbiddenArgs,
+  type ServiceRegistry,
+  toolError,
+  withUncheckedWarning,
+} from './serviceRegistry.js';
 import type { WowCatalogAccessSubject, WowModelTarget } from './types.js';
 
 /**

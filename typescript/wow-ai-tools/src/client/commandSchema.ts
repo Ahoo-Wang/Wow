@@ -12,7 +12,11 @@
  */
 
 import { WaitPlan } from '@ahoo-wang/wow-client';
-import type { ToolConfirmDecision, ToolJsonValue, ToolSchemaObject } from '../core/contract.js';
+import type {
+  ToolConfirmDecision,
+  ToolJsonValue,
+  ToolSchemaObject,
+} from '../core/contract.js';
 import { hasOwnKey, ownValue } from '../core/ownKeys.js';
 import { snapshotKeyOf } from '../core/snapshots.js';
 import { isPlainObject } from './descriptorValidation.js';

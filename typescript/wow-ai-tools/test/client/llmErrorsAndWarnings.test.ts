@@ -234,7 +234,6 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     );
   });
 
-
   it('descriptorValidation sample fields and feedback filter out confidential fields', () => {
     const customDescriptor: QueryModelDescriptor = {
       ...TEST_DESCRIPTOR,
@@ -447,7 +446,6 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     expect((http403.hints as string[])[0]).toContain('Do not retry');
   });
 
-
   it('wow_command_execute & catalog_discover emit 1-step hints, closest command names, and warnings', async () => {
     let commandStatus: 'duplicate_redacted' | 'conflict' = 'duplicate_redacted';
     stubFetch(req => {
@@ -650,7 +648,6 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     );
   });
 
-
   it('suggestClosestNames boosts same parent-prefix siblings and longest matching dot-prefixes', () => {
     // Prajna real-world scenario: state.items.quantity on a large order aggregate
     const orderFields = [
@@ -721,7 +718,6 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
       'other.qty',
     ]);
   });
-
 
   it('enrichClientError provides actionable 1-step hints for element-scope-required violations and messages', async () => {
     const elemDescriptor: QueryModelDescriptor = {
@@ -903,7 +899,6 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     );
   });
 
-
   it('enrichClientError covers backend .time, .predicate, metric scope, numeric, and sort-alias 400s', () => {
     const timeErr = enrichClientError(
       toolError(
@@ -924,13 +919,13 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     expect(predErr.hints?.join(' ')).toContain('element-match');
 
     const metricScopeErr = enrichClientError(
-      toolError(
-        'validation_failed',
-        'Unknown property "scope" at metrics[0]',
-        { details: { status: 400 } },
-      ),
+      toolError('validation_failed', 'Unknown property "scope" at metrics[0]', {
+        details: { status: 400 },
+      }),
     );
-    expect(metricScopeErr.hints?.join(' ')).toContain('only supported on groupBy');
+    expect(metricScopeErr.hints?.join(' ')).toContain(
+      'only supported on groupBy',
+    );
 
     const numErr = enrichClientError(
       toolError(
@@ -948,6 +943,8 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
         { details: { status: 400 } },
       ),
     );
-    expect(sortAliasErr.hints?.join(' ')).toContain('declared groupBy or metric alias');
+    expect(sortAliasErr.hints?.join(' ')).toContain(
+      'declared groupBy or metric alias',
+    );
   });
 });

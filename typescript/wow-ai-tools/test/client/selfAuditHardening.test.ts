@@ -56,7 +56,6 @@ function problemResponse(
 describe('wow-client tools self-audit hardening', () => {
   const lookup = buildFieldLookup(TEST_DESCRIPTOR);
 
-
   it('enforces essential JSON shape, node caps, and confidential/masked field preflight', () => {
     // Filter shape, logical operands, not, element-match, search, expression, confidential/masked
     expect(
@@ -67,7 +66,11 @@ describe('wow-client tools self-audit hardening', () => {
       ),
     ).toEqual([]);
     expect(
-      validateFilterExpression({ op: 'not', operand: 'bad' }, TEST_DESCRIPTOR, lookup),
+      validateFilterExpression(
+        { op: 'not', operand: 'bad' },
+        TEST_DESCRIPTOR,
+        lookup,
+      ),
     ).toHaveLength(1);
     expect(
       validateFilterExpression(
@@ -78,7 +81,11 @@ describe('wow-client tools self-audit hardening', () => {
     ).toHaveLength(1);
     expect(
       validateFilterExpression(
-        { op: FilterOperator.ELEMENT_MATCH, field: 'state.items', predicate: 'bad' },
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          predicate: 'bad',
+        },
         TEST_DESCRIPTOR,
         lookup,
       ),
@@ -105,29 +112,81 @@ describe('wow-client tools self-audit hardening', () => {
       )[0],
     ).toContain('masked');
     expect(
-      buildFilterValidationFeedback(TEST_DESCRIPTOR).sampleFilterableFields?.length,
+      buildFilterValidationFeedback(TEST_DESCRIPTOR).sampleFilterableFields
+        ?.length,
     ).toBeGreaterThan(0);
 
     // Sort shape & masked/confidential blocking
     expect(
-      validateSortList([{ field: 'state.taxId', direction: 'asc' }], TEST_DESCRIPTOR, lookup, false).ok,
+      validateSortList(
+        [{ field: 'state.taxId', direction: 'asc' }],
+        TEST_DESCRIPTOR,
+        lookup,
+        false,
+      ).ok,
     ).toBe(false);
     expect(
-      validateSortList([{ field: 'state.ssn', direction: 'asc' }], TEST_DESCRIPTOR, lookup, false).ok,
+      validateSortList(
+        [{ field: 'state.ssn', direction: 'asc' }],
+        TEST_DESCRIPTOR,
+        lookup,
+        false,
+      ).ok,
     ).toBe(false);
 
     // Projection unknown key & masked/confidential stripping
-    expect(validateProjection({ fields: ['state.name'] }, lookup).ok).toBe(false);
-    expect(validateProjection({ include: ['state.taxId'] }, lookup).ok).toBe(false);
+    expect(validateProjection({ fields: ['state.name'] }, lookup).ok).toBe(
+      false,
+    );
+    expect(validateProjection({ include: ['state.taxId'] }, lookup).ok).toBe(
+      false,
+    );
 
     // Aggregation container shape & numeric normalization
-    expect(validateAggregationInputs('bad', undefined, [{ type: 'count', alias: 'c' }]).ok).toBe(false);
-    expect(validateAggregationInputs([{ path: 'state.items', filter: 'bad' }], undefined, [{ type: 'count', alias: 'c' }]).ok).toBe(false);
-    expect(validateAggregationInputs(undefined, 'bad', [{ type: 'count', alias: 'c' }]).ok).toBe(false);
+    expect(
+      validateAggregationInputs('bad', undefined, [
+        { type: 'count', alias: 'c' },
+      ]).ok,
+    ).toBe(false);
+    expect(
+      validateAggregationInputs(
+        [{ path: 'state.items', filter: 'bad' }],
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAggregationInputs(undefined, 'bad', [
+        { type: 'count', alias: 'c' },
+      ]).ok,
+    ).toBe(false);
     expect(validateAggregationInputs(undefined, undefined, []).ok).toBe(false);
-    expect(validateAggregationInputs(undefined, undefined, [{ type: 'count', alias: 'c' }], 'bad-having').ok).toBe(false);
-    expect(validateAggregationInputs(undefined, undefined, [{ type: 'count', alias: 'c' }], undefined, 'bad-sort').ok).toBe(false);
-    expect(validateAggregationInputs(undefined, undefined, [{ type: 'count', alias: 'c' }], undefined, [{ field: '' }]).ok).toBe(false);
+    expect(
+      validateAggregationInputs(
+        undefined,
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+        'bad-having',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAggregationInputs(
+        undefined,
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+        undefined,
+        'bad-sort',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAggregationInputs(
+        undefined,
+        undefined,
+        [{ type: 'count', alias: 'c' }],
+        undefined,
+        [{ field: '' }],
+      ).ok,
+    ).toBe(false);
   });
 
   it('enriches all high-frequency backend QueryErrorCodes, wow.* problem codes, and HTTP statuses', () => {

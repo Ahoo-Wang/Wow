@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { type FieldDescriptor, type QueryModelDescriptor, QueryValueKind, QueryValueTypes, SensitivityLevel } from '@ahoo-wang/wow-client/dsl';
+import {
+  type FieldDescriptor,
+  type QueryModelDescriptor,
+  QueryValueKind,
+  QueryValueTypes,
+  SensitivityLevel,
+} from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../core/contract.js';
 
 /** Checks whether a value is a non-empty, non-whitespace string. */

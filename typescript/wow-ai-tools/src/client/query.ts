@@ -11,18 +11,56 @@
  * limitations under the License.
  */
 
-import type { FilterExpression, QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import type {
+  FilterExpression,
+  QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import { DEFAULT_MAX_OUTPUT_BYTES, toToolJsonValue } from '../core/budget.js';
-import type { ToolJsonObject, ToolJsonValue, WowTool } from '../core/contract.js';
-import { buildFieldLookup, buildFilterValidationFeedback, foldDeletionFilter, parseDeletionState, parseModelTarget, sampleProjectableFields, sampleSortableFields, validateFilterExpression, validateProjection, validateSortList } from './descriptorValidation.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  WowTool,
+} from '../core/contract.js';
+import {
+  buildFieldLookup,
+  buildFilterValidationFeedback,
+  foldDeletionFilter,
+  parseDeletionState,
+  parseModelTarget,
+  sampleProjectableFields,
+  sampleSortableFields,
+  validateFilterExpression,
+  validateProjection,
+  validateSortList,
+} from './descriptorValidation.js';
 import { enrichClientError } from './errorHints.js';
 import { executeModelQueryMode } from './queryCollectionModes.js';
-import { DEFAULT_MAX_PAGE_SIZE, DEFAULT_MAX_TRACE_COMMITS, DEFAULT_PAGE_SIZE, VALID_MODES, validatePaginationInput, validateStateOptionsInput, WOW_QUERY_PARAMETERS } from './querySchema.js';
+import {
+  DEFAULT_MAX_PAGE_SIZE,
+  DEFAULT_MAX_TRACE_COMMITS,
+  DEFAULT_PAGE_SIZE,
+  VALID_MODES,
+  validatePaginationInput,
+  validateStateOptionsInput,
+  WOW_QUERY_PARAMETERS,
+} from './querySchema.js';
 import { executeDirectStateMode } from './queryStateModes.js';
 import { confidentialPathsOf } from './redact.js';
 import { withUncheckedWarning } from './registryErrors.js';
-import { formatClientError, isAccessAllowed, type ListedModel, modelAccessSubject, rejectForbiddenArgs, type ServiceRegistry, toolError } from './serviceRegistry.js';
-import type { WowCatalogAccessSubject, WowQueryLimits, WowQueryMode } from './types.js';
+import {
+  formatClientError,
+  isAccessAllowed,
+  type ListedModel,
+  modelAccessSubject,
+  rejectForbiddenArgs,
+  type ServiceRegistry,
+  toolError,
+} from './serviceRegistry.js';
+import type {
+  WowCatalogAccessSubject,
+  WowQueryLimits,
+  WowQueryMode,
+} from './types.js';
 
 export function createWowQueryTool(
   registry: ServiceRegistry,
