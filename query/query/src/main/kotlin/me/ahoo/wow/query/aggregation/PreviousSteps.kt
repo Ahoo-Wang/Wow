@@ -43,6 +43,7 @@ import me.ahoo.wow.api.query.childFilters
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.resolve.DateOperands
 import me.ahoo.wow.query.resolve.integralLong
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.QueryViolation
@@ -64,8 +65,8 @@ import java.time.temporal.IsoFields
 import java.time.temporal.TemporalUnit
 
 /*
- * The earlier periods PREVIOUS windows read: each distinct step moves the bucket keys and the range of its date group, in
- * the query's filter and in those of the metrics it reads, back together. A step along the buckets walks the histogram's own sequence of buckets ([DateBuckets]),
+ * The earlier periods PREVIOUS windows read: each distinct step moves the bucket keys and the range of its date group,
+ * in the query's filter and in those of the metrics it reads, back together. A step along the buckets walks the histogram's own sequence of buckets ([DateBuckets]),
  * so across a daylight-saving transition it reaches the bucket before, never its own; a step of a period moves back on
  * the local wall clock (the same hour of the day before).
  */
@@ -119,7 +120,7 @@ internal data class PreviousStep(
     }
 
     /**
-     * [filter], the query's own, with every condition on the date group's field moved back by this step, or `null` when
+     * [filter], the query's own or a metric's, with every condition on the date group's field moved back by this step, or `null` when
      * it cannot be: the field is conditioned outside the top-level AND (inside an `ELEMENT_MATCH` too), or by a value
      * that is not an instant [temporal] encodes or that moved back leaves the instants it can encode. Admission refuses
      * such a query ([QueryViolation.PreviousUnshiftable]). [field] is the group's field as [filter] names it, from the
@@ -130,6 +131,8 @@ internal data class PreviousStep(
         val shifted = operands.map { operand ->
             when {
                 operand is FieldPredicate && operand.field == field -> shift(operand, temporal) ?: return null
+                // An AND within the AND is the same one: the events model holds each body condition of a metric in its own.
+                operand is AndFilter -> shift(operand, temporal, field) ?: return null
                 operand.conditions(field) -> return null
                 else -> operand
             }
@@ -186,8 +189,7 @@ internal data class PreviousStep(
                 val unit = temporal as? Temporal.Epoch ?: EPOCH_MILLIS
                 unit.instantOf(epoch)?.let(::movedBack)?.let(unit::epochOf)
             }
-            value is String -> shiftText(value)
-            else -> null
+            else -> value?.let(DateOperands::textOf)?.let(::shiftText)
         }
     }
 
@@ -198,7 +200,8 @@ internal data class PreviousStep(
      * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time.
      */
     private fun shiftText(text: String): String? {
-        val instant = parseInstant(text) ?: return null
+        // A metric's operands come as they were sent, in the forms admission reads beside those a backend does.
+        val instant = parseInstant(text) ?: return DateOperands.instantOf(text)?.let(::movedBack)?.toString()
         val time = text.indexOf('T')
         return try {
             val moved = back(instant)

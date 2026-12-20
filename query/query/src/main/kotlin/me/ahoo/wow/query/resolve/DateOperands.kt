@@ -73,7 +73,7 @@ internal object DateOperands {
      * in one of the forms; on any other field, any.
      */
     fun accepts(temporal: Temporal?, values: Iterable<Any?>): Boolean = temporal != Temporal.Date ||
-        values.all { value -> value == null || value.textOrNull()?.let(::instantOf) != null }
+        values.all { value -> value == null || textOf(value)?.let(::instantOf) != null }
 
     /** [expression], a comparison on a date field, as a range at its operands' millisecond. */
     fun lower(expression: FilterExpression): FilterExpression = equality(expression) ?: bound(expression) ?: expression
@@ -123,10 +123,11 @@ internal object DateOperands {
 
     private fun text(at: Instant): String = DateTimeFormatter.ISO_INSTANT.format(at)
 
-    private fun Any?.instant(): Instant? = this?.textOrNull()?.let(::instantOf)
+    private fun Any?.instant(): Instant? = this?.let(::textOf)?.let(::instantOf)
 
     private fun List<Any?>.instants(): List<Instant>? = map { it.instant() ?: return null }
 
-    private fun Any.textOrNull(): String? =
-        this as? String ?: jsonValueOrNull()?.takeIf { it.isString }?.stringValue()
+    /** The text [value] is, or that its JSON form is; null when it is none. */
+    fun textOf(value: Any): String? =
+        value as? String ?: value.jsonValueOrNull()?.takeIf { it.isString }?.stringValue()
 }

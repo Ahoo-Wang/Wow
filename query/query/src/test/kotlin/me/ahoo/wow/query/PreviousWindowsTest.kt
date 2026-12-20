@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -63,6 +64,7 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.aggregation.PreviousStep
+import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
@@ -208,6 +210,43 @@ class PreviousWindowsTest {
         own.map { it.filter }.assert().hasSize(2).allMatch { it == own[0].filter }
         (own[1].metrics[0].filter as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2026)
         reads(counted(EqualFilter(QueryField("province"), "zj"), MatchAllFilter)).assert().hasSize(1)
+        // Each step moves it by its own distance.
+        val twice = counted(since, MatchAllFilter).let {
+            val year = DerivedExpression.Previous("n", "month", period = AggregationDateUnit.YEAR)
+            it.copy(metrics = it.metrics + AggregationMetric.Derived("yoy", year))
+        }
+        reads(twice).map { (it.metrics[0].filter as GreaterThanOrEqualFilter).value.integralLong() }.assert()
+            .containsExactly(FEB_2026, JAN_2026, FEB_2025)
+    }
+
+    @Test
+    fun `every metric that has a filter keeps its moved range, beside a group of the root too`() {
+        val since = GreaterThanOrEqualFilter(createdAt, FEB_2026)
+        val amount = QueryField("amount")
+        val value = AggregationExpression.Field(amount)
+        val filtered = listOf(
+            AggregationMetric.Count("n", since),
+            AggregationMetric.Any(amount, "n", since),
+            AggregationMetric.Numeric(AggregationFunction.SUM, value, "n", since),
+            AggregationMetric.Percentile(value, 50.0, "n", since),
+            AggregationMetric.DistinctCount(value, "n", since),
+            AggregationMetric.First(amount, "n", createdAt, since),
+            AggregationMetric.Last(amount, "n", createdAt, since),
+        )
+        filtered.forEach { metric ->
+            val moved = metric.withFilter(MatchAllFilter)
+            moved::class.assert().isEqualTo(metric::class)
+            moved.filter.assert().isEqualTo(MatchAllFilter)
+            moved.withFilter(since).assert().isEqualTo(metric)
+        }
+        val derived = AggregationMetric.Derived("mom", DerivedExpression.Previous("n", "month"))
+        derived.withFilter(since).assert().isSameAs(derived)
+        // A group that says it is of the root, where there is no element, names the metric's field.
+        val rooted = counted(since, MatchAllFilter).let {
+            it.copy(groupBy = listOf(month.copy(scope = AggregationGroupScope.ROOT)))
+        }
+        val earlier = reads(rooted).last().metrics.first().filter as GreaterThanOrEqualFilter
+        earlier.value.integralLong().assert().isEqualTo(JAN_2026)
     }
 
     @Test
@@ -289,6 +328,11 @@ class PreviousWindowsTest {
         text("2026-01-01T08:00:00").assert().isEqualTo("2025-01-01T08:00:00")
         text("2024-02-29").assert().isEqualTo("2023-02-28")
         text("yesterday").assert().isNull()
+        // The forms admission reads beside those: a metric's operands come as they were sent.
+        text("2026-01-01T00:00Z").assert().isEqualTo("2025-01-01T00:00:00Z")
+        text("2026-01-01t08:00:00+08:00").assert().isEqualTo("2025-01-01T00:00:00Z")
+        (step.shift(EqualFilter(createdAt, Instant.parse("2026-01-01T00:00:00Z")), Temporal.Date) as EqualFilter)
+            .value.assert().isEqualTo("2025-01-01T00:00:00Z")
         val seconds = step.shift(EqualFilter(createdAt, JAN_2026 / 1000), Temporal.Epoch(TimeUnit.SECONDS))
         (seconds as EqualFilter).value.integralLong().assert().isEqualTo(JAN_2025 / 1000)
     }

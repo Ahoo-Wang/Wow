@@ -656,7 +656,8 @@ sealed interface QueryViolation {
 
     /**
      * A PREVIOUS window steps along the date group on [field], but the query conditions the field where its range
-     * cannot be shifted: outside the root filter's top-level AND (an element's filter and an ELEMENT_MATCH included),
+     * cannot be shifted: outside the top-level AND of the root filter or of the filter of a metric the window reads (an
+     * element's filter and an ELEMENT_MATCH included),
      * or with a value that is not an instant.
      */
     class PreviousUnshiftable @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
