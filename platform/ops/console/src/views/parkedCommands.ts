@@ -14,6 +14,8 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
+  FrameworkErrorCodes,
+  requestIdOf,
   type CommandOptions,
   type Violation,
   WaitPlan,
@@ -70,22 +72,69 @@ function actionOf(
   return { ...reasonOf(reason), ...parkingOf(failedAt) };
 }
 
-/** The actions over the ops service's generated client. */
+/** Whether `error` leaves a command's outcome unknown (`wow.command.unknown`). */
+export function isUnknownOutcome(error: unknown): boolean {
+  return (
+    error instanceof WowProblemError &&
+    error.code === FrameworkErrorCodes.COMMAND_UNKNOWN
+  );
+}
+
+/**
+ * The actions over the ops service's generated client. A command whose
+ * outcome is unknown (its answer was lost) keeps its request id: the next
+ * press of the same action on the same parking sends it again under that
+ * id, which the service answers as the first if that one committed, rather
+ * than as a second request.
+ */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
+  const unknown = new Map<string, string>();
+  const send = async <T>(
+    key: readonly [string, string, string | undefined],
+    command: (options: CommandOptions) => Promise<T>,
+  ): Promise<T> => {
+    const sameAs = JSON.stringify(key);
+    const requestId = unknown.get(sameAs);
+    try {
+      const result = await command(
+        requestId === undefined ? OPTIONS : { ...OPTIONS, requestId },
+      );
+      unknown.delete(sameAs);
+      return result;
+    } catch (error) {
+      const sent = requestIdOf(error);
+      if (isUnknownOutcome(error) && sent !== undefined)
+        unknown.set(sameAs, sent);
+      else unknown.delete(sameAs);
+      throw error;
+    }
+  };
   return {
     retry: (id, reason, failedAt) =>
-      client.retry(id, actionOf(reason, failedAt), OPTIONS),
+      send(["retry", id, failedAt], (options) =>
+        client.retry(id, actionOf(reason, failedAt), options),
+      ),
     skip: (id, reason, failedAt) =>
-      client.skip(id, { ...reasonOf(reason), failedAt }, OPTIONS),
+      send(["skip", id, failedAt], (options) =>
+        client.skip(id, { ...reasonOf(reason), failedAt }, options),
+      ),
     markRecoverable: (id, recoverable, failedAt) =>
-      client.markRecoverable(
-        id,
-        { recoverable, ...parkingOf(failedAt) },
-        OPTIONS,
+      send(["markRecoverable", id, failedAt], (options) =>
+        client.markRecoverable(
+          id,
+          { recoverable, ...parkingOf(failedAt) },
+          options,
+        ),
       ),
     applyRetrySpec: (id, spec, failedAt) =>
-      client.applyRetrySpec(id, { ...spec, ...parkingOf(failedAt) }, OPTIONS),
+      send(["applyRetrySpec", id, failedAt], (options) =>
+        client.applyRetrySpec(
+          id,
+          { ...spec, ...parkingOf(failedAt) },
+          options,
+        ),
+      ),
   };
 }
 
