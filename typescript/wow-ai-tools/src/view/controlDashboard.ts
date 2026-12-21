@@ -19,6 +19,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
+import { maskedPressRefusal, withheldClickRefusal } from './withheldPress.js';
 import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
 import { handleDraftEdit } from './controlDashboardDraft.js';
 import { discardRefusal, isSurfaceDirty, leaveRefusal } from './unsavedWork.js';
@@ -40,7 +41,6 @@ import {
   lostWireRefusal,
   maskBoardFilterValues,
   maskCrossFilterOutcome,
-  maskedPressRefusal,
   openedPanelRefusal,
   withheldOnBoard,
 } from './withheldBoard.js';
@@ -306,10 +306,9 @@ async function handleReadAction(
       .getSnapshot()
       .panels.find(entry => entry.id === panelId)?.click;
     const masked = maskedPressRefusal(
-      runtime,
+      binding,
       panelId,
       click?.kind === 'filter' ? click.filter : undefined,
-      row,
     );
     if (masked) return masked;
     return toToolJsonObject({
@@ -339,13 +338,7 @@ async function handleReadAction(
         },
       );
     }
-    const masked = maskedPressRefusal(
-      runtime,
-      panelId,
-      filterName,
-      row,
-      throughRow,
-    );
+    const masked = maskedPressRefusal(binding, panelId, filterName);
     if (masked) return masked;
     return toToolJsonObject({
       ok: true,
@@ -473,7 +466,9 @@ export function createDashboardControlTool(
           hidesFilter(name, binding.runtime, binding.engine),
         );
         if (masked) return masked;
-        const lost = lostWireRefusal(binding, action, args);
+        const lost =
+          lostWireRefusal(binding, action, args) ??
+          withheldClickRefusal(binding, action, args);
         if (lost) return lost;
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,

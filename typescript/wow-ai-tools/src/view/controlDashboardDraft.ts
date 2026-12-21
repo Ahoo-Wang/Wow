@@ -91,7 +91,7 @@ function handlePanelDraftEdit(
         'action="update_panel" requires panelId and panelSpec.',
       );
     }
-    const existing = draft.panels.find(entry => entry.id === panelId);
+    const existing = draft.panels.find(entry => entry?.id === panelId);
     if (!existing) {
       return toolError(
         'not_found',
@@ -180,7 +180,7 @@ function handlePanelDraftEdit(
         'invalid_arguments',
         'action="remove_panel" requires panelId.',
       );
-    if (!draft.panels.some(entry => entry.id === panelId)) {
+    if (!draft.panels.some(entry => entry?.id === panelId)) {
       return toolError(
         'not_found',
         `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
@@ -367,7 +367,7 @@ function handleFilterDraftEdit(
       `filterSpec.op="${spec.op}" requires filterSpec.name.`,
     );
   }
-  if (!draft.fields.some(field => field.name === name)) {
+  if (!draft.fields.some(field => field?.name === name)) {
     return toolError(
       'not_found',
       `Dashboard filter "${name}" was not found on dashboard "${binding.targetId}".`,
@@ -420,7 +420,7 @@ function handleFilterDraftEdit(
         'filterSpec.op="bind" requires non-empty string "panelId" and "panelField".',
       );
     }
-    const targetPanel = draft.panels.find(entry => entry.id === spec.panelId);
+    const targetPanel = draft.panels.find(entry => entry?.id === spec.panelId);
     if (!targetPanel) {
       return toolError(
         'not_found',
@@ -448,7 +448,7 @@ function handleFilterDraftEdit(
         'filterSpec.op="unbind" requires a non-empty string "panelId".',
       );
     }
-    if (!draft.panels.some(entry => entry.id === spec.panelId)) {
+    if (!draft.panels.some(entry => entry?.id === spec.panelId)) {
       return toolError(
         'not_found',
         `Panel "${spec.panelId}" was not found on dashboard "${binding.targetId}".`,

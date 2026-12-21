@@ -502,7 +502,9 @@ class QueryResolverTest {
         )
         aggregate(previous(GreaterThanFilter(at, 1_000L))).query.filter.assert()
             .isInstanceOf(GreaterThanFilter::class.java)
-        rejection { aggregate(previous(OrFilter(listOf(GreaterThanFilter(at, 1_000L), LessThanFilter(at, 0L))))) }
+        // An OR that holds another field beside the date group's.
+        val other = GreaterThanFilter(QueryField("count"), 1)
+        rejection { aggregate(previous(OrFilter(listOf(GreaterThanFilter(at, 1_000L), other)))) }
             .assert().isEqualTo(QueryViolation.PreviousUnshiftable(at))
     }
 

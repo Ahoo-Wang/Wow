@@ -298,7 +298,13 @@ export async function buildCsvExport(
         () => recordRuntime.exportRows({ signal }),
         panelId === undefined
           ? { view: recordRuntime }
-          : { boardOf: entry.binding.engine },
+          : {
+              boardOf: entry.binding.engine,
+              ...(entry.binding.kind === 'dashboard'
+                ? { board: entry.binding.runtime }
+                : {}),
+              panel: recordRuntime,
+            },
         signal,
       );
       if ('error' in read) return read.error;

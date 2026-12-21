@@ -53,6 +53,7 @@ import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
@@ -279,7 +280,7 @@ class PreviousWindowsTest {
 
     @Test
     fun `a range the filter conditions outside its top-level AND is rejected at admission`() {
-        val filter = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), IsNullFilter(createdAt)))
+        val filter = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), EqualFilter(paid, 1)))
         assertThrows<QuerySchemaValidationException> { QueryAdmission.Trusted.aggregate(yoy(filter), schema) }
             .violation.assert().isEqualTo(QueryViolation.PreviousUnshiftable(createdAt))
         val step = PreviousStep(month, 1, null)
@@ -297,6 +298,8 @@ class PreviousWindowsTest {
         ).assert().isNull()
     }
 
+    private val paid = QueryField("amount")
+
     @Test
     fun `every comparison on the date field moves back and presence stays`() {
         val step = PreviousStep(month, 1, AggregationDateUnit.YEAR)
@@ -311,6 +314,13 @@ class PreviousWindowsTest {
             InFilter(createdAt, listOf(JAN_2026)) to InFilter(createdAt, listOf(JAN_2025)),
             NotInFilter(createdAt, listOf(JAN_2026)) to NotInFilter(createdAt, listOf(JAN_2025)),
             BetweenFilter(createdAt, JAN_2026, MAR_2026) to BetweenFilter(createdAt, JAN_2025, MAR_2025),
+            // A date's `in`, `ne` and `not-in`, as admission lowers them to its milliseconds' ranges (#10166).
+            OrFilter(listOf(EqualFilter(createdAt, JAN_2026), EqualFilter(createdAt, MAR_2026))) to
+                OrFilter(listOf(EqualFilter(createdAt, JAN_2025), EqualFilter(createdAt, MAR_2025))),
+            NorFilter(listOf(BetweenFilter(createdAt, JAN_2026, MAR_2026))) to
+                NorFilter(listOf(BetweenFilter(createdAt, JAN_2025, MAR_2025))),
+            AndFilter(listOf(ExistsFilter(paid), OrFilter(listOf(EqualFilter(createdAt, JAN_2026))))) to
+                AndFilter(listOf(ExistsFilter(paid), OrFilter(listOf(EqualFilter(createdAt, JAN_2025))))),
         ).forEach { (before, expected) -> step.shift(before, millis).assert().isEqualTo(expected) }
         listOf(ExistsFilter(createdAt), NotExistsFilter(createdAt), IsNullFilter(createdAt), IsNotNullFilter(createdAt))
             .forEach { step.shift(it, millis).assert().isEqualTo(it) }
@@ -330,7 +340,11 @@ class PreviousWindowsTest {
             ElementMatchFilter(QueryField("createdAt"), ExistsFilter(QueryField("x"))),
             ExpressionFilter(AggregationExpression.Field(createdAt), ComparisonOperator.GT, 1.0),
             SearchFilter("2026", setOf(createdAt)),
-            AndFilter(listOf(ExistsFilter(QueryField("amount")), OrFilter(listOf(EqualFilter(createdAt, JAN_2026))))),
+            // An OR that holds another field beside it.
+            AndFilter(
+                listOf(ExistsFilter(paid), OrFilter(listOf(EqualFilter(createdAt, JAN_2026), ExistsFilter(paid))))
+            ),
+            NorFilter(listOf(EqualFilter(createdAt, JAN_2026), ExistsFilter(paid))),
         ).forEach { step.shift(it, null).assert().isNull() }
         // Its presence holds in every period alike, wherever it is asked.
         listOf(ExistsFilter(QueryField("amount")), OrFilter(listOf(ExistsFilter(createdAt), IsNullFilter(createdAt))))
@@ -561,7 +575,7 @@ class PreviousWindowsTest {
         val caller = QueryCaller.IN_PROCESS.withScope(
             QueryScope.of(authenticated = GreaterThanOrEqualFilter(createdAt, FEB_2025)),
         )
-        val unshiftable = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), IsNullFilter(createdAt)))
+        val unshiftable = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), EqualFilter(paid, 1)))
         assertThrows<QuerySchemaValidationException> {
             gateway.aggregate(yoy(unshiftable), caller).toList()
         }.violation.assert().isEqualTo(QueryViolation.PreviousUnshiftable(createdAt))
