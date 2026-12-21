@@ -260,7 +260,8 @@ export function useHandedRemoval(
       path: FilterPath,
       own: SavedFilter,
     ): FilterNode | null => {
-      const node = path.length === 1 ? nodeAt(tree, path) : null;
+      const node =
+        tree.op === 'and' && path.length === 1 ? nodeAt(tree, path) : null;
       return node &&
         conditions.some(condition => sameFilterTree(node, condition)) &&
         !heldBy(own.filter, node)
@@ -297,11 +298,17 @@ export function useHandedRemoval(
           if (mine) takeOffDraft(mine, own);
           const held = rootPathOf(inForce, node, path);
           if (!held) continue;
-          // The same shape as the draft's, so the two agree once it is out.
+          // The shape the draft has now: where it keeps the "all of" around
+          // the saved group (a condition waits beside it), so does what is
+          // in force; where it shed it, both shed it.
           const rest = removeAt(inForce, held);
-          inForce = backToSaved(rest, own.filter)
-            ? own.filter
-            : unwrapped(rest, own.filter);
+          const draft = data.getSnapshot().draft.filter;
+          inForce =
+            own.filter.op === 'or' && draft.op === 'and'
+              ? rest
+              : backToSaved(rest, own.filter)
+                ? own.filter
+                : unwrapped(rest, own.filter);
         }
         if (inForce !== before) data.apply({ filter: inForce });
       },
@@ -331,6 +338,8 @@ function rootPathOf(
   node: FilterNode,
   path: FilterPath,
 ): FilterPath | null {
+  // Handed conditions are put in a root "all of" only.
+  if (tree.op !== 'and') return null;
   const there = path.length === 1 ? nodeAt(tree, path) : null;
   if (there && sameFilterTree(there, node)) return path;
   const index = tree.children.findIndex(child => sameFilterTree(child, node));

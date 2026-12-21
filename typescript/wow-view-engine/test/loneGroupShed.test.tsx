@@ -613,6 +613,44 @@ describe('a handed condition taken back', () => {
     expect(waiting(runtime)).toBe(0);
   });
 
+  it.each([
+    ['unedited', EITHER, group('and', EITHER)],
+    ['edited and applied', group('or', PAID), group('and', group('or', PAID))],
+  ])(
+    'keeps the group wrapped in both trees while a condition waits beside it (%s)',
+    async (_how, inForce, kept) => {
+      const { runtime } = await opened(EITHER);
+      const handed = group('and', OVER_TEN);
+      act(() => runtime.edit({ filter: group('and', inForce, OVER_TEN) }));
+      act(() => runtime.apply());
+      await nextTask();
+      act(() =>
+        runtime.edit({ filter: group('and', inForce, OVER_TEN, IN_CN) }),
+      );
+      const base = renderHook(() => useFilterEditor(runtime)).result;
+      const editor = renderHook(() =>
+        useHandedRemoval(base.current, {
+          handed: {
+            kind: 'view',
+            definitionId: 'orders',
+            instanceId: 'mine',
+            scopeFilter: null,
+            filter: handed,
+          },
+          runtime,
+        }),
+      ).result;
+
+      act(() => editor.current.unset([[1]]));
+      await nextTask();
+
+      const { draft, applied } = runtime.getSnapshot();
+      expect(applied.filter).toEqual(kept);
+      expect(draft.filter).toEqual(group('and', inForce, IN_CN));
+      expect(waiting(runtime)).toBe(1);
+    },
+  );
+
   it('finds the condition of its badge while the rows on screen are older', async () => {
     const { runtime } = await opened(group('and', IN_CN));
     const handed = group('and', PAID, OVER_TEN);
