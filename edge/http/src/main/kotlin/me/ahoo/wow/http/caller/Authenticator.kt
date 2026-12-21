@@ -20,11 +20,29 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import org.springframework.web.reactive.function.server.ServerRequest
+
+/**
+ * The `Accept` media-type check [Authenticator.authenticate] enforces once the caller is authenticated.
+ *
+ * Defaults to [JSON] so no route can silently omit `406 Not Acceptable`. Routes that negotiate SSE or must hide
+ * route/dataset existence behind a 404/403 check before negotiating content explicitly pass [DEFERRED].
+ */
+internal enum class AcceptPolicy {
+    /** Answer is JSON only (`Negotiation.checkAcceptable(request, alsoEventStream = false)`). */
+    JSON,
+
+    /** Answer may be JSON or SSE (`Negotiation.checkAcceptable(request, alsoEventStream = true)`). */
+    JSON_OR_SSE,
+
+    /** Route defers or skips content negotiation (404 fallbacks, SSE negotiation, or visibility-before-406 checks). */
+    DEFERRED,
+}
 
 /**
  * The caller of a route: [resolver]'s, or a 401 problem when it accepts no credentials; a 403 problem when the request
@@ -63,7 +81,7 @@ internal class Authenticator(
     /** The problem of a [resolver] that fails, the same on every route; null leaves the failure to the route. */
     private val failed: ((Throwable) -> Problem)? = null,
 ) {
-    suspend fun authenticate(request: ServerRequest): Caller {
+    suspend fun authenticate(request: ServerRequest, accept: AcceptPolicy = AcceptPolicy.JSON): Caller {
         val caller = verifyCaller(
             caller = resolve(request),
             spaceHeaderValue = request.headers().firstHeader(spaceHeader),
@@ -72,6 +90,11 @@ internal class Authenticator(
             platformRoles = platformRoles,
         )
         PublicRequests.heldFor(request)?.let { throw ProblemException(it) }
+        when (accept) {
+            AcceptPolicy.JSON -> Negotiation.checkAcceptable(request, alsoEventStream = false)
+            AcceptPolicy.JSON_OR_SSE -> Negotiation.checkAcceptable(request, alsoEventStream = true)
+            AcceptPolicy.DEFERRED -> Unit
+        }
         return caller
     }
 

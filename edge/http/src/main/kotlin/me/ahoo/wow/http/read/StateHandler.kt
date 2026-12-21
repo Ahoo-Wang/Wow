@@ -26,7 +26,6 @@ import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.command.CommandHandler
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.entityTag
 import me.ahoo.wow.http.problem.ErrorStatuses
@@ -223,7 +222,6 @@ internal class StateHandler(
      */
     private suspend fun reader(request: ServerRequest, type: AggregateType, parameters: Set<String>): Reader {
         val caller = authenticator.authenticate(request)
-        Negotiation.checkAcceptable(request, alsoEventStream = false)
         answering(type) { checkParameters(request, parameters) }
         val target = headers.target(request)
         val queryCaller = answering(type) { targets.of(type, caller, target) }.revealedFor(request).vouchedFor(request)

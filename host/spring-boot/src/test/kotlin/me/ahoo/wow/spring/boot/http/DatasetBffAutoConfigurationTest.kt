@@ -14,12 +14,15 @@
 package me.ahoo.wow.spring.boot.http
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.isActive
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spring.boot.node.RoutesScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.autoconfigure.AutoConfigurations
@@ -261,5 +264,19 @@ class DatasetBffAutoConfigurationTest {
             connectTimeout = Duration.ofSeconds(-1)
         }
         assertThrows<WowConfigurationException> { negativeConnect.toOptions() }
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `auto-configuration should bind BFF routes to a lifecycle-managed RoutesScope cancelled on shutdown`() {
+        var captured: RoutesScope? = null
+        runner.withPropertyValues(
+            "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:8080",
+        ).run { context ->
+            val routesScope = context.getBean(RoutesScope::class.java)
+            routesScope.scope.isActive.assert().isTrue()
+            captured = routesScope
+        }
+        checkNotNull(captured).scope.isActive.assert().isFalse()
     }
 }

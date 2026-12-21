@@ -174,4 +174,11 @@ class QueryIndexRoutesTest {
         checkNotNull(refused.body)["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         asked.assert().isEmpty()
     }
+
+    @Test
+    fun `an unacceptable Accept header is refused 406 once authenticated, and 401 before authentication`() {
+        client().drop(user = null, extra = mapOf("Accept" to "text/xml")).status.assert().isEqualTo(401)
+        client().drop(extra = mapOf("Accept" to "text/xml")).status.assert().isEqualTo(406)
+        asked.assert().isEmpty()
+    }
 }

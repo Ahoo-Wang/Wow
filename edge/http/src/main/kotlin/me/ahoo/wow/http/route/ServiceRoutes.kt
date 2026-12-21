@@ -194,9 +194,8 @@ internal class ServiceRouteHandling(
         // reads and its commands name none.
         val target = targets.targetOf(caller, headers.target(request))
         val acting = admit(request, context, route, caller, target)
-        // As a command's: an Accept it cannot answer is 406, a body it takes is JSON or 415 (#6818), and a POST takes
-        // its type with no body too, which a cross-site page cannot send without a preflight (#7331).
-        Negotiation.checkAcceptable(request, alsoEventStream = false)
+        // As a command's: a body it takes is JSON or 415 (#6818), and a POST takes its type with no body too, which a
+        // cross-site page cannot send without a preflight (#7331); Accept was already checked on authentication.
         val post = request.method() == HttpMethod.POST
         if (route.request != null || post) {
             Negotiation.checkJsonBody(

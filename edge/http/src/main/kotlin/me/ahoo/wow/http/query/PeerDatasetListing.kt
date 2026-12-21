@@ -22,7 +22,6 @@ import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.entityTag
 import me.ahoo.wow.http.problem.ErrorStatuses
@@ -65,7 +64,6 @@ internal class PeerDatasetListing(
         val caller = authenticator.authenticate(request)
         val named = headers.queryTarget(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
-        Negotiation.checkAcceptable(request, alsoEventStream = false)
         val actions = queries.datasetActions
         val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.mapNotNull { gateway ->
             val dataset = gateway.dataset
