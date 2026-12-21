@@ -21,7 +21,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ViewEngine, ViewNavigation } from '../../runtime/index.js';
-import type { RecordDetailControl } from '../../react/index.js';
+import type { AddressedDetail } from './address.js';
 import { EngineContext } from '../../react/engineContext.js';
 import {
   MessagesProvider,
@@ -80,7 +80,7 @@ interface HostContext {
    * The record open in the address (`?id=`), for every bound resource's
    * record detail that holds none of its own; see `ViewHost`.
    */
-  detail: RecordDetailControl | undefined;
+  detail: AddressedDetail | undefined;
   /** Whether a `ViewHost` is above: only the outermost one paints `<html>`. */
   hosted: boolean;
 }
@@ -157,8 +157,8 @@ interface ViewEngineProviderProps {
   viewsInAddress?: boolean;
   /** Whether 「/」, J and K act; the outer provider's when left out. */
   characterKeys?: boolean;
-  /** The record open in the address; the outer provider's when left out. */
-  detail?: RecordDetailControl;
+  /** The record open in the address, by definition; the outer provider's when left out. */
+  detail?: AddressedDetail;
   /** Set by `ViewHost`: what is under it has a host above. */
   hosted?: boolean;
   children: ReactNode;
@@ -352,12 +352,20 @@ export function useRoutedNavigate(
 /**
  * What the host bound to a definition (`bind`), from the providers above.
  * Under a router, a bound resource's record detail follows the address
- * (`?id=`) where its `reading` holds no open record of its own.
+ * (`?id=` written with its definition, `?idOf=`; `useAddressedDetail`)
+ * where its `reading` holds no open record of its own.
  */
 export function useBindings(): (
   definitionId: string,
 ) => ViewBinding | undefined {
   const { bindings, detail } = useContext(Context);
+  const engine = useContext(EngineContext);
+  // A bare `?id=` is read only where one definition that holds records is
+  // bound: a board holds none (#9950).
+  const alone =
+    [...bindings.keys()].filter(
+      id => engine?.definitions.get(id)?.kind !== 'dashboard',
+    ).length === 1;
   // Built whole, never filled in as asked: one object per binding for as
   // long as the bindings and the record open stay put.
   const addressed = useMemo(
@@ -368,11 +376,17 @@ export function useBindings(): (
               id,
               binding.detail?.open !== undefined
                 ? binding
-                : { ...binding, detail: { ...binding.detail, ...detail } },
+                : {
+                    ...binding,
+                    detail: {
+                      ...binding.detail,
+                      ...detail(id, alone),
+                    },
+                  },
             ]),
           )
         : bindings,
-    [bindings, detail],
+    [bindings, detail, alone],
   );
   return useMemo(() => (id: string) => addressed.get(id), [addressed]);
 }

@@ -54,6 +54,13 @@ const VIEW_PARAM = 'view';
 const RECORD_PARAM = 'id';
 
 /**
+ * The search parameter naming the definition whose detail wrote `?id=`
+ * (#9950): two workbenches on one page share the address, and a record of
+ * one is no record of the other's.
+ */
+const RECORD_OF_PARAM = 'idOf';
+
+/**
  * The search parameter a host that asks for it keeps every board's filters
  * and tab in, too (`ViewHost`'s `boardsInAddress`): the entry's `boards`,
  * as JSON — one parameter for all of them, so two boards on a page each
@@ -94,11 +101,30 @@ function withParam(
   name: string,
   value: string | null,
 ): string {
+  return withParams(location, { [name]: value });
+}
+
+/** `location`'s path and search with each of `values` set, or taken off. */
+function withParams(
+  location: ViewLocation,
+  values: Readonly<Record<string, string | null>>,
+): string {
   const params = new URLSearchParams(location.search);
-  if (value === null) params.delete(name);
-  else params.set(name, value);
+  for (const [name, value] of Object.entries(values)) {
+    if (value === null) params.delete(name);
+    else params.set(name, value);
+  }
   const search = params.toString();
   return search ? `${location.pathname}?${search}` : location.pathname;
+}
+
+/**
+ * Whether the record in the address is `definitionId`'s to drop: written by
+ * it, or bare (a link written before `?idOf=`).
+ */
+function recordOwnedBy(location: ViewLocation, definitionId: string): boolean {
+  const writer = paramOf(location, RECORD_OF_PARAM);
+  return writer === null || writer === definitionId;
 }
 
 /** What the page was handed, read defensively off the history entry. */
@@ -289,7 +315,13 @@ export function useAddressedInstance(
           ...current,
           named: new Set(current.named).add(id),
         }));
-      let path = withParam(now.location, VIEW_PARAM, id);
+      // Another view opens without the record the last one held (#9950).
+      let path = withParams(now.location, {
+        [VIEW_PARAM]: id,
+        ...(recordOwnedBy(now.location, definitionId)
+          ? { [RECORD_PARAM]: null, [RECORD_OF_PARAM]: null }
+          : {}),
+      });
       const leaving = latestLeaving.current?.() ?? null;
       const existingViews = readAddressViews(now.location.search);
       for (const key of Object.keys(existingViews)) {
@@ -468,34 +500,69 @@ export function useAddressedBoard<P extends BoardAddress>(
 }
 
 /**
- * The record open in the address (`?id=`), for `ViewHost` to hand every
- * bound resource's detail. Opening a record from the list is a step of its
- * own, so the browser's Back closes it rather than leaving the view; going
- * from one record to the next, or closing, is reading, not moving, so it
- * replaces the entry. `undefined` without a router.
+ * A definition's record detail as the address holds it: what `ViewHost`
+ * hands each bound definition. `alone` is whether it is the only
+ * definition bound on the page.
+ */
+export type AddressedDetail = (
+  definitionId: string,
+  alone: boolean,
+) => RecordDetailControl;
+
+/**
+ * The record open in the address (`?id=`), for `ViewHost` to hand each
+ * bound resource's detail. The record is written with the definition whose
+ * detail opened it (`?idOf=`) and read back by that definition alone; a
+ * bare `?id=`, from a link written before, is read only where one
+ * definition is bound, else by none (#9950). Opening a record from the list
+ * is a step of its own, so the browser's Back closes it rather than leaving
+ * the view; going from one record to the next, or closing, is reading, not
+ * moving, so it replaces the entry. `undefined` without a router.
  */
 export function useAddressedDetail(
   router: ViewRouter | undefined,
-): RecordDetailControl | undefined {
+): AddressedDetail | undefined {
   const open = router ? paramOf(router.location, RECORD_PARAM) : null;
+  const writer = router ? paramOf(router.location, RECORD_OF_PARAM) : null;
   const latest = useLatestRouter(router);
-  const onOpenChange = useCallback(
-    (key: RecordKey | null) => {
+  const write = useCallback(
+    (definitionId: string, key: RecordKey | null) => {
       const now = latest();
       const next = key === null ? null : String(key);
       if (!now) return;
       const current = paramOf(now.location, RECORD_PARAM);
-      if (next === current) return;
-      now.go(withParam(now.location, RECORD_PARAM, next), {
-        state: now.location.state,
-        replace: current !== null || next === null,
-      });
+      const of = paramOf(now.location, RECORD_OF_PARAM);
+      if (
+        next === null
+          ? current === null
+          : next === current && of === definitionId
+      )
+        return;
+      now.go(
+        withParams(now.location, {
+          [RECORD_PARAM]: next,
+          [RECORD_OF_PARAM]: next === null ? null : definitionId,
+        }),
+        {
+          state: now.location.state,
+          replace: current !== null || next === null,
+        },
+      );
     },
     [latest],
   );
   const routed = router !== undefined;
   return useMemo(
-    () => (routed ? { open, onOpenChange } : undefined),
-    [routed, open, onOpenChange],
+    () =>
+      routed
+        ? (definitionId: string, alone: boolean) => ({
+            open:
+              writer === definitionId || (writer === null && alone)
+                ? open
+                : null,
+            onOpenChange: (key: RecordKey | null) => write(definitionId, key),
+          })
+        : undefined,
+    [routed, open, writer, write],
   );
 }
