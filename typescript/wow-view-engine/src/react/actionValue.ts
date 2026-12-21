@@ -16,14 +16,28 @@ import {
   type ActionInput,
   type RecordAction,
 } from '../runtime/actions.js';
+import type { FieldDefinition } from '../model/index.js';
 import type { PendingFieldOptions } from './actionFieldOptions.js';
 
-/** The words a choice's (or single dynamic-option field's) `{value}` is said with: the option picked. */
+/**
+ * The words a choice's (or single dynamic-option field's) `{value}` is said
+ * with: the option picked. A kanban move's is its lane as the board names it
+ * — the moved field's option, else its form's — with or without a form, as
+ * the assistant's question says it (#10148).
+ */
 export function actionValueOf(
   action: RecordAction,
   input: ActionInput,
   fieldOptions?: Readonly<Record<string, PendingFieldOptions>>,
+  fields?: readonly FieldDefinition[],
 ): string | null {
+  if (action.moves !== undefined) {
+    const declared = fields?.find(field => field.name === action.moves);
+    const options = declared?.options?.length
+      ? declared.options
+      : (action.form?.[action.moves]?.options ?? []);
+    return said(input[action.moves], options);
+  }
   const choice = choiceOf(action);
   if (choice) {
     const picked = input[choice.name];
@@ -41,6 +55,18 @@ export function actionValueOf(
   if (resolved?.status !== 'ready') return null;
   const picked = input[name];
   const option = resolved.options.find(each => each.value === picked);
+  if (option) return option.label;
+  return typeof picked === 'string' || typeof picked === 'number'
+    ? String(picked)
+    : null;
+}
+
+/** The option `picked` names, by its label; a value outside them as it is. */
+function said(
+  picked: unknown,
+  options: readonly { value: unknown; label: string }[],
+): string | null {
+  const option = options.find(each => each.value === picked);
   if (option) return option.label;
   return typeof picked === 'string' || typeof picked === 'number'
     ? String(picked)
