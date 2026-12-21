@@ -54,7 +54,8 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A limit of `0` disables that limit. Every rejection is a request [QueryViolation] whose text [label] opens, e.g.
  * `HTTP page size[0] ...`. [maxFilterValues] bounds one filter node: each value of a list operator (`IN`, `NOT_IN`,
- * `CONTAINS_ALL`, `IDS`, `AGGREGATE_IDS`) and each element of an `EQ` or `NE` array operand counts as one.
+ * `CONTAINS_ALL`, `IDS`, `AGGREGATE_IDS`) and each element of an `EQ` or `NE` array operand counts as one; so does each
+ * value of a HAVING condition.
  *
  * [maxResidualGroups] is metered during execution instead: when a storage cannot run an aggregation's HAVING or
  * metric sort natively, the core reads every group to compute it, and fails once more than this many groups arrive.

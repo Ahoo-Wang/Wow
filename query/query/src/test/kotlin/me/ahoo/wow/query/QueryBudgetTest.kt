@@ -153,6 +153,9 @@ class QueryBudgetTest {
             EqualFilter(tags, overLimit),
             NotEqualFilter(tags, overLimit),
             EqualFilter(tags, nodes),
+            // A runtime value that writes as an array, as a backend reads it, and one inside another node.
+            NotEqualFilter(tags, Iterable { overLimit.iterator() }),
+            AndFilter(listOf(IdFilter("id"), NotEqualFilter(tags, nodes))),
         ).forEach { filter ->
             assertThrows<QueryRequestException> { budget.check(ListQuery(filter, limit = 1)) }.run {
                 code.assert().isEqualTo(QueryErrorCodes.FILTER_TOO_LARGE)
