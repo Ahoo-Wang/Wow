@@ -179,6 +179,19 @@ class FederatedDatasetBffTest {
             .returnResult()
         WowJson.mapper.readTree(badParam.responseBody!!)["code"].asString()
             .assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        verifyInvalidTagParams(bff)
+    }
+
+    private fun verifyInvalidTagParams(bff: WebTestClient) {
+        listOf("/wow/dataset?tag=%20", "/wow/dataset?tag=", "/wow/dataset?tag=a&tag=b").forEach { badTag ->
+            val rejected = bff.get().uri(URI.create(badTag))
+                .exchange()
+                .expectStatus().isBadRequest
+                .expectBody()
+                .returnResult()
+            WowJson.mapper.readTree(rejected.responseBody!!)["code"].asString()
+                .assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
     }
 
     private fun proxyUpstreamRoutes(exactRawState: String) = coRouter {
@@ -323,6 +336,10 @@ class FederatedDatasetBffTest {
             "/api/datasets/ordering/wow/dataset/shop/%2f..%2f/secret",
             "/api/datasets/ordering/wow/dataset/shop/%5c/secret",
             "/api/datasets/ordering/wow/dataset/shop/%2E/secret",
+            "/api/datasets/ordering/wow/dataset/..;x/ops/health",
+            "/api/datasets/ordering/wow/dataset/%2e%2e%3bx/ops/health",
+            "/api/datasets/ordering/wow/dataset/shop/orders;a=1/query",
+            "/api/datasets/ordering/wow/dataset/shop/orders%00/query",
         ).forEach { badPath ->
             val traversal = bff.get().uri(URI.create(badPath))
                 .exchange()
@@ -332,9 +349,10 @@ class FederatedDatasetBffTest {
             WowJson.mapper.readTree(traversal.responseBody!!)["code"].asString()
                 .assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
         }
-        listOf("%zz", "%2", "a\\b", "%2e%2e", ".%2E", "%2e.").forEach { raw ->
-            isUnsafePathSegment(raw).assert().isTrue()
-        }
+        listOf("%zz", "%2", "a\\b", "%2e%2e", ".%2E", "%2e.", "..;a", "%2e%2e%3b", "a;b=1", "a%00b", "a%0ab")
+            .forEach { raw ->
+                isUnsafePathSegment(raw).assert().isTrue()
+            }
         isUnsafePathSegment("orders").assert().isFalse()
     }
 
@@ -450,7 +468,7 @@ class FederatedDatasetBffTest {
                             ),
                         )
                         val bff = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
-                        val res = bff.get().uri("/wow/dataset?tag=%20")
+                        val res = bff.get().uri("/wow/dataset")
                             .header(HttpHeaders.IF_NONE_MATCH, "\"stale\"")
                             .accept(MediaType.APPLICATION_JSON)
                             .exchange()
@@ -663,6 +681,17 @@ class FederatedDatasetBffTest {
             read.filter { it.nativeBuffer.refCnt() > 0 }.size.assert().describedAs(case).isZero()
             read.clear()
         }
+    }
+
+    @Test
+    fun `buildProxyTarget should return null when raw query makes target URI invalid`() {
+        val base = URI.create("http://127.0.0.1:8080")
+        val suffix = "/wow/dataset/shop/orders/query"
+        buildProxyTarget(base, suffix, "a=[1]").assert().isNull()
+        buildProxyTarget(base, suffix, "a=%zz").assert().isNull()
+        buildProxyTarget(base, "/wow/dataset/..;x/ops", null).assert().isNull()
+        buildProxyTarget(base, suffix, "id=o-1&tenantId=acme")
+            .assert().isEqualTo(URI.create("http://127.0.0.1:8080/wow/dataset/shop/orders/query?id=o-1&tenantId=acme"))
     }
 
     private companion object {

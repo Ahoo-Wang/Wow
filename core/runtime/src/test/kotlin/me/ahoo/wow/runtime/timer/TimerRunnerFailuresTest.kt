@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.health.NodeFatals
@@ -21,6 +24,7 @@ import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
@@ -162,5 +166,52 @@ class TimerRunnerFailuresTest : TimerRunnerFixtures() {
             awaitUntil { status("pay").status == TimerStatus.FIRED }
             fired.assert().containsExactly(timer("pay").id)
             fatals.isFatal.assert().isFalse()
+        }
+
+    @Test
+    fun `a cancelled flush during partition stop releases sending markers of other owned partitions`(): Unit =
+        runTimerTest {
+            val pauseNextPoll = AtomicBoolean(false)
+            val pollPaused = CompletableDeferred<Unit>()
+            val resumePoll = CompletableDeferred<Unit>()
+            val blockOutcomeSettle = AtomicBoolean(false)
+            val flushEntered = CompletableDeferred<Unit>()
+            val stalling = object : TimerStore by store {
+                override suspend fun due(partitions: Set<Int>, until: Long, limit: Int): List<Timer> {
+                    if (pauseNextPoll.compareAndSet(true, false)) {
+                        pollPaused.complete(Unit)
+                        resumePoll.await()
+                    }
+                    return store.due(partitions, until, limit)
+                }
+
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    if (changes.any { it.next.status != TimerStatus.FIRING } &&
+                        blockOutcomeSettle.compareAndSet(true, false)
+                    ) {
+                        flushEntered.complete(Unit)
+                        CompletableDeferred<Unit>().await()
+                    }
+                    return store.settle(changes)
+                }
+            }
+            store.put(timer("pay", partition = 1))
+            gates["pay"] = CompletableDeferred()
+            val runner = runner(timers = stalling)
+            runner.startPartition(0)
+            runner.startPartition(1)
+            awaitUntil { fired.size == 1 && status("pay").status == TimerStatus.FIRING }
+            pauseNextPoll.set(true)
+            awaitUntil { pollPaused.isCompleted }
+            gates.remove("pay")!!.complete(Unit)
+            testScheduler.runCurrent()
+            blockOutcomeSettle.set(true)
+            val stopping = launch { runner.stopPartition(0) }
+            awaitUntil { flushEntered.isCompleted }
+            stopping.cancelAndJoin()
+            resumePoll.complete(Unit)
+            clock.advance(CLAIM)
+            awaitUntil { status("pay").status == TimerStatus.FIRED }
+            fired.size.assert().isEqualTo(2)
         }
 }
