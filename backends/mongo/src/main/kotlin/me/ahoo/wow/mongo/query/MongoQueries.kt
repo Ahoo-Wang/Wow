@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.mongo.query
 
-import com.mongodb.ReadPreference
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoStore
@@ -47,7 +46,7 @@ internal class MongoQueries(private val store: MongoStore) : StoreQueries {
  */
 private class MongoEventQueries(private val store: MongoStore, options: StoreQueryOptions) : EventStoreQueries {
     private val indexDdl = options.indexDdl
-    private val preference = store.queryReadPreference?.let(ReadPreference::valueOf)
+    private val preference = store.queryReadPreference
     private val storages = ConcurrentHashMap<String, MongoEventQueryStorage>()
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? =
@@ -102,7 +101,7 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
 
 private class MongoSnapshotQueries(private val store: MongoStore, options: StoreQueryOptions) : SnapshotStoreQueries {
     private val queryOptions = MongoQueryOptions(indexDdl = options.indexDdl)
-    private val readPreference = store.queryReadPreference?.let(ReadPreference::valueOf)
+    private val readPreference = store.queryReadPreference
     private val storages = ConcurrentHashMap<String, MongoSnapshotQueryStorage>()
 
     private fun storage(context: String) = storages.computeIfAbsent(context) {

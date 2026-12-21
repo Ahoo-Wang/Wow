@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.ReadPreference
 import com.mongodb.client.MongoClient
 import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.mongo.ledger.MongoFailureLedger
@@ -83,8 +84,20 @@ internal class MongoStoreProvider : StoreProvider {
         config.settings.option(SHARDING),
         positive(config, OPERATION_TIMEOUT),
         gaugeOf(config),
-        config.settings.option(QUERY_READ_PREFERENCE),
+        readPreference(config),
     )
+
+    private fun readPreference(config: StoreConfig): ReadPreference? {
+        val configured = config.settings.option(QUERY_READ_PREFERENCE) ?: return null
+        val parsed = runCatching { ReadPreference.valueOf(configured) }.getOrNull()
+        configCheck(
+            parsed != null,
+            "${config.key}.${QUERY_READ_PREFERENCE.key}",
+            configured,
+            "Set it (or wow.$TYPE.${QUERY_READ_PREFERENCE.key}) to one of: ${READ_PREFERENCES.joinToString(", ")}.",
+        ) { "The ${QUERY_READ_PREFERENCE.key} of the MongoDB store ${config.name} cannot be '$configured'." }
+        return checkNotNull(parsed)
+    }
 
     /**
      * [option] of [config], refused naming its key when it is not positive: a bound of zero or below bounds nothing.
@@ -183,6 +196,14 @@ internal class MongoStoreProvider : StoreProvider {
                 "set. A snapshot read from a secondary may be behind the one a command's wait waited for.",
         )
 
+        private val READ_PREFERENCES = listOf(
+            "primary",
+            "primaryPreferred",
+            "secondary",
+            "secondaryPreferred",
+            "nearest",
+        )
+
         private val log = LoggerFactory.getLogger(MongoStoreProvider::class.java)
     }
 }
@@ -201,7 +222,7 @@ internal class MongoStore(
     val operationTimeout: Duration = MongoTimeouts.OPERATION,
     private val gauge: MongoPoolGauge? = null,
     /** The read preference of the store's snapshot and `events` queries; the primary when not set. */
-    val queryReadPreference: String? = null,
+    val queryReadPreference: ReadPreference? = null,
 ) : Store(config) {
     private val ddl = config.ddl
 

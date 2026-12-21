@@ -34,6 +34,7 @@ import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.isDuplicateKey
+import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -94,26 +95,26 @@ class MongoCheckpointStore(
         }
 
     override suspend fun list(group: CheckpointGroup): List<Checkpoint> = dispatcher.mongo {
-        checkpoints.find(groupFilter(group)).map {
+        checkpoints.find(groupFilter(group)).mapClosing {
             Checkpoint.of(
                 it.getString(SUBSCRIPTION),
                 it.getInteger(PARTITION),
                 it.getLong(POSITION),
                 it.getInteger(LEADER_EPOCH),
             )
-        }.toList()
+        }
     }
 
     /** One read of the key's prefix (group, subscription), the key index's leading fields. */
     override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> = dispatcher.mongo {
-        checkpoints.find(subscriptionFilter(group, subscription)).map {
+        checkpoints.find(subscriptionFilter(group, subscription)).mapClosing {
             Checkpoint.of(
                 subscription,
                 it.getInteger(PARTITION),
                 it.getLong(POSITION),
                 it.getInteger(LEADER_EPOCH),
             )
-        }.toList()
+        }
     }
 
     override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
@@ -206,9 +207,9 @@ class MongoCheckpointStore(
     }
 
     override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = dispatcher.mongo {
-        incarnations.find(leaseFilter(group)).map {
+        incarnations.find(leaseFilter(group)).mapClosing {
             RecordedIncarnation.of(it.getString(INCARNATION), it.getLong(RECORDED_AT))
-        }.toList().sortedWith(compareBy({ it.recordedAt }, { it.incarnation }))
+        }.sortedWith(compareBy({ it.recordedAt }, { it.incarnation }))
     }
 
     /** The checkpoints of [subscription] in [group]: the key's prefix. */

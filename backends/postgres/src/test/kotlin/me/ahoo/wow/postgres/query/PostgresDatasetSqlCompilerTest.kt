@@ -507,4 +507,23 @@ class PostgresDatasetSqlCompilerTest {
         PostgresDatasetFilterCompiler.toBigDecimalOrNull(Double.NaN).assert().isNull()
         PostgresDatasetFilterCompiler.toBigDecimalOrNull("abc").assert().isNull()
     }
+
+    @Test
+    fun `ANY, FIRST and LAST tie order applies protocol NULL ordering`() {
+        val query = AggregationQuery(
+            metrics = listOf(
+                AggregationMetric.Any(QueryField("status"), "any_status"),
+                AggregationMetric.First(QueryField("status"), "first_status", orderBy = QueryField("qty")),
+                AggregationMetric.Last(QueryField("status"), "last_status", orderBy = QueryField("qty")),
+            ),
+        )
+        val admitted = QueryAdmission.Trusted.aggregate(query, schema)
+        val sql = PostgresDatasetAggregationCompiler(dataset, table).compile(admitted, GroupWindow.First(10)).sql
+        sql.assert()
+            .contains(
+                "ORDER BY (t.\"id\"::text COLLATE \"C\") ASC NULLS FIRST)",
+                "ORDER BY t.\"qty\" ASC NULLS FIRST, (t.\"id\"::text COLLATE \"C\") ASC NULLS FIRST)",
+                "ORDER BY t.\"qty\" DESC NULLS LAST, (t.\"id\"::text COLLATE \"C\") DESC NULLS LAST)",
+            )
+    }
 }

@@ -117,7 +117,7 @@ internal class PostgresDatasetAggregationCompiler(
         override fun anyMetric(metric: AggregationMetric.Any, andClause: String): String {
             val col = filters.columnOf(metric.field)
             val expr = filters.compared(col)
-            val orderClause = tieOrder(direction = "")
+            val orderClause = tieOrder(direction = " ASC NULLS FIRST")
             return "(array_agg($expr$orderClause) FILTER (WHERE ${filters.raw(col)} IS NOT NULL$andClause))[1]"
         }
 
@@ -126,7 +126,7 @@ internal class PostgresDatasetAggregationCompiler(
             val orderCol = filters.columnOf(
                 checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." },
             )
-            val direction = if (metric is AggregationMetric.First) "ASC" else "DESC"
+            val direction = if (metric is AggregationMetric.First) "ASC NULLS FIRST" else "DESC NULLS LAST"
             val tie = tieColumns().joinToString("") { ", $it $direction" }
             return "(array_agg(${filters.compared(col)} ORDER BY ${filters.compared(orderCol)} $direction$tie) " +
                 "FILTER (WHERE ${filters.raw(orderCol)} IS NOT NULL AND ${filters.raw(col)} IS NOT NULL$andClause))[1]"

@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMMAND_TYPE
@@ -31,6 +32,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
+import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
@@ -75,8 +77,7 @@ internal class MongoAggregateReads(
                     .sort(Sorts.ascending(VERSION))
                     .limit(VersionPages.SIZE)
                     .batchSize(VersionPages.SIZE)
-                    .map { documents.streamOf(collection.aggregate, it) }
-                    .toList()
+                    .mapClosing { documents.streamOf(collection.aggregate, it) }
             }
         }
 
@@ -95,7 +96,7 @@ internal class MongoAggregateReads(
             val streams = ArrayList<EventStreamRecord>()
             val requests = ArrayList<CommittedRequest>()
             var last: LastSequence? = null
-            collection.committed.aggregate(pipeline).batchSize(earlier + READ_TAIL_BATCH).forEach { document ->
+            collection.committed.aggregate(pipeline).batchSize(earlier + READ_TAIL_BATCH).forEachClosing { document ->
                 val version = document.getInteger(VERSION)
                 if (last.let { it == null || version > it.version }) {
                     last = LastSequence(version, document.getLong(SEQUENCE))
@@ -128,8 +129,7 @@ internal class MongoAggregateReads(
                     .sort(Sorts.ascending(VERSION))
                     .limit(VersionPages.SIZE)
                     .batchSize(VersionPages.SIZE)
-                    .map { documents.entryOf(collection.aggregate, it) }
-                    .toList()
+                    .mapClosing { documents.entryOf(collection.aggregate, it) }
             }
         }
 

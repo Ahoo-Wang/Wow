@@ -43,7 +43,7 @@ import me.ahoo.wow.query.schema.Temporal
  * What a PostgreSQL table or view proves about a [QueryDataset] declaration, read from `pg_catalog`.
  *
  * Every declared field must map to an existing root column of a compatible PostgreSQL type; a scope or identity key,
- * and a non-null declaration of a scalar column, is refused on a column the catalog declares nullable, keys must be
+ * and a non-null declaration of a column, is refused on a column the catalog declares nullable, keys must be
  * scalars, and unsupported types or missing relations fail closed. Columns not declared on the dataset are never exposed.
  *
  * A column that may hold NULL ([PostgresDatasetColumn.mayHoldNull]: all but a table's `NOT NULL` one) offers
@@ -124,6 +124,9 @@ internal class PostgresDatasetSchemaAdapter(
         if (family == PostgresDatasetTypeFamily.UNSUPPORTED) {
             throw invalid("declares [$name] of the unsupported PostgreSQL type [$typeName]")
         }
+        if (nullability == PostgresDatasetNullability.NULLABLE && !value.nullable) {
+            throw invalid("declares [$name] non-null, but its PostgreSQL column is nullable")
+        }
         if (array) return requireDeclaredArray(value)
         if (value.kind != QueryValueKind.SCALAR) {
             throw invalid("declares [$name] as ${value.kind}; column [$typeName] is scalar")
@@ -142,9 +145,6 @@ internal class PostgresDatasetSchemaAdapter(
         }
         if (temporal && value.semanticType != Temporal.Date) {
             throw invalid("must declare the temporal column [$name] with the TEMPORAL_DATE semantic")
-        }
-        if (nullability == PostgresDatasetNullability.NULLABLE && !value.nullable) {
-            throw invalid("declares [$name] non-null, but its PostgreSQL column is nullable")
         }
     }
 

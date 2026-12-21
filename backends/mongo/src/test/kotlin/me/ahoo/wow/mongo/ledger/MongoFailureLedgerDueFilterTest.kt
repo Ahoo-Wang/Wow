@@ -13,14 +13,12 @@
 
 package me.ahoo.wow.mongo.ledger
 
-import com.mongodb.Function
 import com.mongodb.client.DistinctIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoCursor
 import com.mongodb.client.MongoDatabase
-import com.mongodb.client.MongoIterable
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -62,16 +60,14 @@ class MongoFailureLedgerDueFilterTest {
     }
 
     private fun emptyFindCollection(capturedFilter: MutableList<Bson>): MongoCollection<Document> {
-        val emptyMappedCursor: MongoCursor<ParkedAggregate> = mockk(relaxed = true) {
+        val emptyCursor: MongoCursor<Document> = mockk(relaxed = true) {
             every { hasNext() } returns false
         }
-        val mapped: MongoIterable<ParkedAggregate> = mockk()
-        every { mapped.iterator() } returns emptyMappedCursor
-        every { (mapped as Iterable<ParkedAggregate>).iterator() } returns emptyMappedCursor
         val iterable: FindIterable<Document> = mockk()
         every { iterable.sort(any()) } returns iterable
         every { iterable.limit(any()) } returns iterable
-        every { iterable.map(any<Function<Document, ParkedAggregate>>()) } returns mapped
+        every { iterable.iterator() } returns emptyCursor
+        every { (iterable as Iterable<Document>).iterator() } returns emptyCursor
         return mockk {
             every { find(any<Bson>()) } answers {
                 capturedFilter += firstArg<Bson>()
