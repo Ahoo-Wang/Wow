@@ -15,8 +15,12 @@ package me.ahoo.wow.gateway.affinity
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import me.ahoo.cosec.annotations.ExperimentalCoSecApi
 import me.ahoo.cosec.api.context.SecurityContext
 import me.ahoo.cosec.api.principal.CoSecPrincipal
+import me.ahoo.cosec.testkit.PermittedRequest
+import me.ahoo.cosec.testkit.PipelineFixture
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -33,7 +37,7 @@ import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
 import java.net.URI
 
-@OptIn(ExperimentalWowApi::class)
+@OptIn(ExperimentalWowApi::class, ExperimentalCoSecApi::class)
 class GatewayAffinityEdgeCasesTest {
     private fun route(metadata: Map<String, Any> = emptyMap()): Route =
         Route.async().id("ordering").uri(URI.create("lb://eshop-ordering-service")).predicate { true }.apply {
@@ -88,7 +92,7 @@ class GatewayAffinityEdgeCasesTest {
     }
 
     @Test
-    fun `CoSecGatewayTenantResolver rejects blank defaultTenant and fails closed on missing or invalid principal`() {
+    fun `CoSecGatewayTenantResolver enforces PIP-27 provenance, rejects forged or anonymous contexts and maps default tenant`() {
         assertThrows(IllegalArgumentException::class.java) {
             CoSecGatewayTenantResolver("   ")
         }
@@ -99,26 +103,29 @@ class GatewayAffinityEdgeCasesTest {
         resolver.resolve(emptyMap(), r).assert().isNull()
         resolver.resolve(mapOf(SecurityContext.KEY to "not-a-context"), r).assert().isNull()
 
-        val blankIdPrincipal = mockk<CoSecPrincipal>()
-        every { blankIdPrincipal.authenticated } returns true
-        every { blankIdPrincipal.id } returns "   "
-        val blankIdCtx = mockk<SecurityContext>()
-        every { blankIdCtx.principal } returns blankIdPrincipal
-        resolver.resolve(mapOf(SecurityContext.KEY to blankIdCtx), r).assert().isNull()
+        // PIP-27 security regression: forged/unbound SecurityContext in attributes[SecurityContext.KEY] fails closed.
+        val forgedPrincipal = mockk<CoSecPrincipal>()
+        every { forgedPrincipal.authenticated } returns true
+        every { forgedPrincipal.id } returns "alice"
+        val forgedCtx = mockk<SecurityContext>()
+        every { forgedCtx.principal } returns forgedPrincipal
+        every { forgedCtx.tenantId } returns "acme"
+        resolver.resolve(mapOf(SecurityContext.KEY to forgedCtx), r).assert().isNull()
 
-        val unauthPrincipal = mockk<CoSecPrincipal>()
-        every { unauthPrincipal.authenticated } returns false
-        every { unauthPrincipal.id } returns "alice"
-        val unauthCtx = mockk<SecurityContext>()
-        every { unauthCtx.principal } returns unauthPrincipal
-        resolver.resolve(mapOf(SecurityContext.KEY to unauthCtx), r).assert().isNull()
+        // Pipeline-produced anonymous SecurityContext (authenticated = false) fails closed.
+        val anonymousCtx = PipelineFixture.of(platform = PERMIT_ALL).use { fixture ->
+            runBlocking { fixture.securityContext(fixture.request("POST", "/eshop-ordering/order/ord-1/pay")) }
+        }
+        resolver.resolve(mapOf(SecurityContext.KEY to anonymousCtx), r).assert().isNull()
 
-        val defaultTenantPrincipal = mockk<CoSecPrincipal>()
-        every { defaultTenantPrincipal.authenticated } returns true
-        every { defaultTenantPrincipal.id } returns "alice"
-        val defaultTenantCtx = mockk<SecurityContext>()
-        every { defaultTenantCtx.principal } returns defaultTenantPrincipal
-        every { defaultTenantCtx.tenantId } returns SecurityContext.DEFAULT_TENANT_ID
+        // Pipeline-produced authenticated SecurityContext resolves tenant and maps CoSec default tenant (0).
+        val acmeCtx = PermittedRequest.forSubject(subject = "alice", tenant = "acme")
+        resolver.resolve(mapOf(SecurityContext.KEY to acmeCtx), r).assert().isEqualTo("acme")
+
+        val defaultTenantCtx = PermittedRequest.forSubject(
+            subject = "alice",
+            tenant = SecurityContext.DEFAULT_TENANT_ID,
+        )
         resolver.resolve(mapOf(SecurityContext.KEY to defaultTenantCtx), r).assert().isEqualTo("fallback-tenant")
     }
 
@@ -227,5 +234,17 @@ class GatewayAffinityEdgeCasesTest {
             AffinityAttempt("svc", "eshop-ordering", "order", slot = 5, chosenNodeId = "node-1")
         filter.filter(nonUnavailable503, nullStatusEx)[GatewayAffinityConstants.ROUTE_HINT_HEADER].assert().isNull()
         registry.lookup("svc", "eshop-ordering", 5).assert().isNull()
+    }
+
+    private companion object {
+        const val PERMIT_ALL = """
+            {
+              "schema": 2,
+              "revision": 1,
+              "publishedAt": "2026-12-21T00:00:00Z",
+              "policies": [{ "id": "all", "statements": [{ "name": "all", "effect": "allow", "action": "*" }] }],
+              "bindings": [{ "id": "all", "subject": "*", "app": "*", "space": "*", "policy": "all" }]
+            }
+        """
     }
 }

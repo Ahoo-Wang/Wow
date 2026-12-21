@@ -5,7 +5,7 @@ cosid = "5.1.1"
 cocache = "8.3.0"
 # The train of Spring Boot 4.2.x (spring-cloud-commons 5.1.x; 2025.1 is the 4.0.x and 4.1.x train), for wow-spring-cloud (D396)
 spring-cloud = "2026.0.1"
-cosec = "8.0.1"
+cosec = "8.1.0"
 # The worked example of wow-spring-cloud's registry (D396, D461), on its integration test class path only
 cosky = "8.0.1"
 testcontainers = "2.0.5"
@@ -46,6 +46,8 @@ cocache-bom = { module = "me.ahoo.cocache:cocache-bom", version.ref = "cocache" 
 spring-cloud-dependencies = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
 cocache-spring-boot-starter = { module = "me.ahoo.cocache:cocache-spring-boot-starter", version.ref = "cocache" }
 cosec-webflux = { module = "me.ahoo.cosec:cosec-webflux", version.ref = "cosec" }
+cosec-gateway = { module = "me.ahoo.cosec:cosec-gateway", version.ref = "cosec" }
+cosec-jwt = { module = "me.ahoo.cosec:cosec-jwt", version.ref = "cosec" }
 cosec-spring-boot = { module = "me.ahoo.cosec:cosec-spring-boot", version.ref = "cosec" }
 cosec-testkit = { module = "me.ahoo.cosec:cosec-testkit", version.ref = "cosec" }
 cosky-spring-boot-starter = { module = "me.ahoo.cosky:cosky-spring-boot-starter", version.ref = "cosky" }
