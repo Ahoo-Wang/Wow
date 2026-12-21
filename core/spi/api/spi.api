@@ -795,7 +795,9 @@ public final class me/ahoo/wow/spi/log/Partitioner {
 	public final fun partitionOf (Lme/ahoo/wow/api/aggregate/AggregateRef;I)I
 	public final fun partitionOfRequest (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;I)I
 	public final fun requirePartitions (I)I
+	public final fun slotOf (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I
 	public final fun slotOf (Lme/ahoo/wow/api/aggregate/AggregateRef;)I
+	public final fun slotOfRequest (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I
 	public final fun slotOfRequest (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)I
 }
 

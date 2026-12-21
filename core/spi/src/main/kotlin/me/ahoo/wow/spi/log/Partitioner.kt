@@ -50,15 +50,16 @@ object Partitioner {
     fun partitionOf(ref: AggregateRef, partitions: Int): Int = slotOf(ref) % requirePartitions(partitions)
 
     /** The slot of [ref], in `0 until` [SLOTS]: fixed whatever the partition count. */
-    fun slotOf(ref: AggregateRef): Int {
-        var hash = hash(OFFSET_BASIS, ref.type.context)
-        hash = hash(hash, '.'.code)
-        hash = hash(hash, ref.type.name)
-        hash = hash(hash, '/'.code)
-        hash = hash(hash, ref.tenantId)
-        hash = hash(hash, '/'.code)
-        return Math.floorMod(mix(hash(hash, ref.id)), SLOTS)
-    }
+    fun slotOf(ref: AggregateRef): Int = slotOf(ref.type.context, ref.type.name, ref.tenantId, ref.id)
+
+    /**
+     * The slot of the aggregate identified by ([context], [aggregate], [tenantId], [aggregateId]), in `0 until`
+     * [SLOTS]: fixed whatever the partition count, hashed in place from `context.aggregate/tenant/id` without
+     * allocating an [AggregateRef] or intermediate strings. Bit-identical to [slotOf] on the corresponding
+     * [AggregateRef].
+     */
+    fun slotOf(context: String, aggregate: String, tenantId: String, aggregateId: String): Int =
+        slotOf(context, aggregate, tenantId, '/', aggregateId)
 
     /**
      * The slot of the request [requestId] within [tenantId] in aggregate type [type], in `0 until` [SLOTS]: fixed
@@ -67,14 +68,31 @@ object Partitioner {
      * can aim across [SLOTS], so every attempt of the request meets the others in one partition and stays in the same
      * child partition after an online split that doubles the partition count.
      */
-    fun slotOfRequest(type: AggregateType, tenantId: String, requestId: String): Int {
-        var hash = hash(OFFSET_BASIS, type.context)
+    fun slotOfRequest(type: AggregateType, tenantId: String, requestId: String): Int =
+        slotOfRequest(type.context, type.name, tenantId, requestId)
+
+    /**
+     * The slot of the request [requestId] within [tenantId] in ([context], [aggregate]), in `0 until` [SLOTS]: fixed
+     * whatever the partition count, hashed in place from `context.aggregate/tenant?request` without allocating an
+     * [AggregateType] or intermediate strings. Bit-identical to [slotOfRequest] on the corresponding [AggregateType].
+     */
+    fun slotOfRequest(context: String, aggregate: String, tenantId: String, requestId: String): Int =
+        slotOf(context, aggregate, tenantId, '?', requestId)
+
+    private fun slotOf(
+        context: String,
+        aggregate: String,
+        tenantId: String,
+        separator: Char,
+        tail: String,
+    ): Int {
+        var hash = hash(OFFSET_BASIS, context)
         hash = hash(hash, '.'.code)
-        hash = hash(hash, type.name)
+        hash = hash(hash, aggregate)
         hash = hash(hash, '/'.code)
         hash = hash(hash, tenantId)
-        hash = hash(hash, '?'.code)
-        return Math.floorMod(mix(hash(hash, requestId)), SLOTS)
+        hash = hash(hash, separator.code)
+        return Math.floorMod(mix(hash(hash, tail)), SLOTS)
     }
 
     /**
