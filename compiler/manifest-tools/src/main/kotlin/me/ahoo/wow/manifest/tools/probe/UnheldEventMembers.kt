@@ -316,7 +316,9 @@ internal object UnheldEventMembers {
         }
     }
 
-    /** A member carrying a value given at construction or assigned after it; [read] reads an immutable or Java field. */
+    /**
+     * A member carrying a value given at construction or assigned after it; [read] reads an immutable or Java field.
+     */
     private class Carried(
         val declaring: Class<*>,
         val name: String,

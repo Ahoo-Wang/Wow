@@ -342,10 +342,7 @@ internal class AggregateAnalyzer(
     ): CommandBinding? {
         val name = function.simpleName.asString()
         val parameters = function.parameters
-        if (parameters.isEmpty()) {
-            problems += "$name takes no command"
-            return null
-        }
+        if (parameters.isEmpty()) return null.also { problems += "$name takes no command" }
         val declared = parameters.first().type.resolveExpanded()
         // `Command<X>` asks for the admitted command, not only its body X: the generated code passes the scope's.
         val admitted = declared.declaration.qualifiedName?.asString() == COMMAND
@@ -358,15 +355,12 @@ internal class AggregateAnalyzer(
             problems += "$name's command parameter is annotated @DependencyName: only a dependency parameter takes one"
         }
         val returnType = function.declaredReturn()
-        val open = EventYield.openEvent(returnType)
-        open?.let { problems += EventYield.openProblem(name, it) }
+        val open = EventYield.openEvent(returnType)?.also { problems += EventYield.openProblem(name, it) }
         val returned = if (open == null) EventYield.of(returnType) else null
         val reactor = reactorReturn(function) != null
-        val blocking = blocking(function, reactor, warnings)
         // The function's @OnCommand, or the one of the function it overrides.
         val onCommand = function.annotatedIn(ON_COMMAND_ANNOTATION)?.argumentsOf(OnCommand::class, problems)
         val producesListed = declaredProduces(onCommand)
-        val schedules = declaredSchedules(function, onCommand, problems)
         // Beside a return type that names its events, produces lists the others: those a rejection carries.
         returned?.filter { it in producesListed }?.forEach {
             problems += "$name's @OnCommand(produces) lists $it, which its return type already names: list only the " +
@@ -375,6 +369,7 @@ internal class AggregateAnalyzer(
         unlistedEvents(function, open, returned, producesListed, problems)?.let { warnings += it }
         val creation = creationOf(command)
         val unaddressed = command.hasAnnotation(Unaddressed::class.java.name)
+        val id = AggregateIdResolver.of(command, creation, unaddressed, generatedPackage, problems, languageVersion)
         return CommandBinding(
             command = commandType.render(),
             commandName = command.declaredName(problems),
@@ -387,17 +382,15 @@ internal class AggregateAnalyzer(
             creation = creation,
             unaddressed = unaddressed,
             internal = command.hasAnnotation(InternalCommand::class.java.name),
-            aggregateId = AggregateIdResolver.of(
-                command, creation, unaddressed, generatedPackage, problems, languageVersion,
-            ),
+            aggregateId = id,
             occurredAt = OccurredAtResolver.of(command, creation, generatedPackage, problems, languageVersion),
             type = command.binaryName(),
             yields = returned?.plus(producesListed)?.distinct() ?: producesListed.ifEmpty { null },
             declaredProduces = producesListed,
-            schedules = schedules,
+            schedules = declaredSchedules(function, onCommand, problems),
             onDeleted = declaredOnDeleted(onCommand),
             description = Descriptions.of(command, problems),
-            blocking = blocking,
+            blocking = blocking(function, reactor, warnings),
         )
     }
 

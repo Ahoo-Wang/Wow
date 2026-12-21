@@ -106,13 +106,12 @@ internal object GivenMemberProbe {
 
     @Suppress("ReturnCount")
     private fun roundTripsJava(type: JavaType, name: String, read: (Any) -> Any?): Boolean? {
-        val (ctor, baseArgs, paramTypes, instance) = javaBaseline(type) ?: return null
-        val current = attempt { read(instance) }
-        val unchanged = StateSnapshotProbe.snapshotOf(type, instance)
-        for (index in candidateJavaIndices(ctor, name)) {
-            val paramType = paramTypes[index]
-            val given = distinctJavaArg(paramType, current, baseArgs[index]) ?: continue
-            val other = invokeJava(ctor, baseArgs.copyOf().apply { this[index] = given }) ?: continue
+        val base = javaBaseline(type) ?: return null
+        val current = attempt { read(base.instance) }
+        val unchanged = StateSnapshotProbe.snapshotOf(type, base.instance)
+        for (index in candidateJavaIndices(base.ctor, name)) {
+            val given = distinctJavaArg(base.paramTypes[index], current, base.baseArgs[index]) ?: continue
+            val other = invokeJava(base.ctor, base.baseArgs.copyOf().apply { this[index] = given }) ?: continue
             if (StateSnapshotProbe.valuesEqual(attempt { read(other) }, current)) continue
             val changed = StateSnapshotProbe.snapshotOf(type, other) ?: return null
             return attempt { StateSnapshotProbe.verdictOf(read, other, current, unchanged, changed) }
@@ -173,7 +172,7 @@ internal object GivenMemberProbe {
         return make to baseline
     }
 
-    private data class JavaBaseline(
+    private class JavaBaseline(
         val ctor: Constructor<*>,
         val baseArgs: Array<Any?>,
         val paramTypes: List<JavaType>,
