@@ -211,4 +211,17 @@ class DatasetListingAuthorizationTest {
         queried.status.assert().isEqualTo(200)
         queried.body!!["list"].values().map { it["id"].asString() }.assert().containsExactly("r-1")
     }
+
+    @Test
+    fun `bound dataset without an aggregate policy and without owner column is hidden from scoped callers`() {
+        val node = buildNode(
+            listOf(accessGovernedDataset(governed)),
+            ReadAuthorizer.ALLOW_ALL,
+            accessPolicies = emptyList(),
+        )
+        val listed = node.get("/wow/dataset", "alice")
+        listed.status.assert().isEqualTo(200)
+        listed.body!!["datasets"].values().assert().isEmpty()
+        node.get("/wow/dataset/$CONTEXT/cart_rows/query", "alice").status.assert().isEqualTo(404)
+    }
 }
