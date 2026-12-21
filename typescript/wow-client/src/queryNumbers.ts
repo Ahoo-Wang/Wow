@@ -18,7 +18,7 @@ import type {
   AggregationQuery,
 } from './dsl/aggregation/index.js';
 import {
-  pastDoubles,
+  pastNumbers,
   pastSafe,
   pastSafeIntegers,
   type TextNumbers,
@@ -155,7 +155,7 @@ function metricMark(
   const computed = exactlyComputedField(metric);
   if (computed === undefined) return undefined;
   const field = numberMarkAt(records, `${inner}${computed}`);
-  if (field === true) return pastDoubles();
+  if (field === true) return pastNumbers(true, true);
   return pastSafe(field) ? pastSafeIntegers() : undefined;
 }
 
