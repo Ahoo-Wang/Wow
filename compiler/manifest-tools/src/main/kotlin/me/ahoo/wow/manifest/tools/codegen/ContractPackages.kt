@@ -34,10 +34,22 @@ internal object ContractPackages {
         file.writeText(packages.toSortedMap().entries.joinToString("") { (context, pkg) -> "$context=$pkg\n" })
     }
 
-    /** The packages [files] hold, by context name. */
-    fun read(files: List<File>): Map<String, String> = files.flatMap { file ->
-        file.readLines().filter(String::isNotBlank).map { it.substringBefore('=') to it.substringAfter('=') }
-    }.toMap()
+    /** The packages [files] hold, by context name; refuses conflicting packages for one context (#9836). */
+    fun read(files: List<File>): Map<String, String> {
+        val packages = linkedMapOf<String, String>()
+        files.forEach { file ->
+            file.readLines().filter(String::isNotBlank).forEach { line ->
+                val context = line.substringBefore('=')
+                val pkg = line.substringAfter('=')
+                val existing = packages.putIfAbsent(context, pkg)
+                check(existing == null || existing == pkg) {
+                    "The context $context has conflicting contract packages: $existing and $pkg. " +
+                        "Set the same wow { contractPackage } in every domain module of $context."
+                }
+            }
+        }
+        return packages
+    }
 
     /**
      * The package of the [contexts] of the domain module [module]: [declared], its `wow { contractPackage }`.

@@ -67,8 +67,18 @@ internal object MapKeys {
         }
     }
 
-    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> =
-        generateSequence(type) { it.superclass } + type.interfaces.asSequence()
+    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
+        val seen = HashSet<Class<*>>()
+        val queue = ArrayDeque<Class<*>>()
+        queue.add(type)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (!seen.add(current)) continue
+            yield(current)
+            current.superclass?.let(queue::addLast)
+            current.interfaces.forEach(queue::addLast)
+        }
+    }
 
     /** The `@JsonKey` member of [type], of it or a supertype, a field or a method; null when it has none. */
     private fun keyMemberOf(type: Class<*>): Member? = supertypesOf(type)
