@@ -66,15 +66,16 @@ class PeerUpgrades(
 
     /**
      * The upgrade from [from] run on [payload]. An upgrade is the producer's code: whatever it throws fails the read,
-     * its message kept out; so does one that does not link or recurses without end. Any other error is the node's.
+     * its message kept out, a stack it overflows included. Only the JVM's own failures (out of memory, an internal
+     * error) are the node's, and go on.
      */
     private fun step(from: Int, payload: JsonNode, name: String): JsonNode = try {
         upgrades.getValue(from).upgrade(payload)
-    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-        failed(name, from, failure)
-    } catch (failure: LinkageError) {
-        failed(name, from, failure)
     } catch (failure: StackOverflowError) {
+        failed(name, from, failure)
+    } catch (failure: VirtualMachineError) {
+        throw failure
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
         failed(name, from, failure)
     }
 

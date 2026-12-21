@@ -132,6 +132,12 @@ class UpgradeMaskCheckTest {
                 expectUpgradesReadPublishedRecords(PublishedEvent.of("bank.card.Registered", 5, "{}"))
             }
         }.hasMessageContaining("give a record of an earlier revision than 2, not of revision 5")
+        assertThrownBy<IllegalArgumentException> {
+            aggregateSpec(model(upgrade)) {
+                schemas = ClassPathSchemas.of(manifest)
+                expectUpgradesReadPublishedRecords(PublishedEvent.of("bank.card.Registered", 2, "{}"))
+            }
+        }.hasMessageContaining("not of revision 2")
         assertThrownBy<AssertionError> {
             aggregateSpec(model(upgrade)) {
                 schemas = ClassPathSchemas.of()

@@ -143,7 +143,8 @@ internal enum class KernelPhrase {
     HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION,
     GOT,
     ITS_UPGRADE_FROM_REVISION,
-    WHICH_ITS_CLASS_CARRIES_THREW,
+    WHICH_THE_CLASS,
+    CARRIES_THREW,
     FIX_IT_IN_THE_PRODUCERS_API_TAKE_IT_THEN_RETRY,
 }
 
@@ -185,8 +186,9 @@ internal object KernelDescriptions : FailureDescriber {
             runCatching { name(failure.name) }.getOrNull(),
             phrase(KernelPhrase.ITS_UPGRADE_FROM_REVISION),
             code(failure.from.toLong()),
-            phrase(KernelPhrase.WHICH_ITS_CLASS_CARRIES_THREW),
+            phrase(KernelPhrase.WHICH_THE_CLASS),
             runCatching { name(failure.type.simpleName) }.getOrNull(),
+            phrase(KernelPhrase.CARRIES_THREW),
             phrase(KernelPhrase.FIX_IT_IN_THE_PRODUCERS_API_TAKE_IT_THEN_RETRY),
         ).let { FailureDescription.of(*it.toTypedArray()) }
 

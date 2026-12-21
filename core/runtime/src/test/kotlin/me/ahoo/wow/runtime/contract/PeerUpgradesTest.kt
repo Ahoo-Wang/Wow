@@ -161,20 +161,24 @@ class PeerUpgradesTest {
         (failure is AggregateOwnFailure).assert().isTrue()
         FailureReasons.DEFAULT.reasonOf(failure).assert()
             .contains(
-                "event '$PAID' its upgrade from revision 1 which its class carries threw 'Paid' fix it in the " +
+                "event '$PAID' its upgrade from revision 1 which the class 'Paid' carries threw fix it in the " +
                     "producers api take it then retry",
             )
             .doesNotContain("secret-value")
+    }
+
+    /** A chain whose upgrade from 1 throws [error]. */
+    private fun throwing(error: Throwable) = PeerUpgrades(Paid::class.java, 2, mapOf(1 to EventUpgrade { throw error }))
+
+    @Test
+    fun `an upgrade that does not link, overflows its stack or is not written should fail the read, not the node`() {
         // An api jar whose upgrade function went fails the read the same way, not the node.
-        val unlinked = mapOf<Class<*>, PeerUpgrades>(
-            Paid::class.java to PeerUpgrades(Paid::class.java, 2, mapOf(1 to EventUpgrade { throw NoSuchMethodError("f") })),
-        )
-        assertThrows<PeerUpgradeException> { unlinked.getValue(Paid::class.java).upgrade(json.readTree("{}"), 1) }
+        assertThrows<PeerUpgradeException> { throwing(NoSuchMethodError("f")).upgrade(json.readTree("{}"), 1) }
             .name.assert().isEqualTo(Paid::class.java.name)
-        assertThrows<PeerUpgradeException> {
-            PeerUpgrades(Paid::class.java, 2, mapOf(1 to EventUpgrade { throw StackOverflowError() }))
-                .upgrade(json.readTree("{}"), 1, PAID)
-        }
+        assertThrows<PeerUpgradeException> { throwing(StackOverflowError()).upgrade(json.readTree("{}"), 1, PAID) }
+        assertThrows<PeerUpgradeException> { throwing(NotImplementedError()).upgrade(json.readTree("{}"), 1, PAID) }
+        // The JVM's own failures are the node's: they are not taken for the record's.
+        assertThrows<OutOfMemoryError> { throwing(OutOfMemoryError("test")).upgrade(json.readTree("{}"), 1, PAID) }
     }
 
     @Test

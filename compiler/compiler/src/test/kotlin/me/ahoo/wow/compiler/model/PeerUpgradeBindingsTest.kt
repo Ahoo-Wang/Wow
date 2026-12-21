@@ -251,6 +251,9 @@ class PeerUpgradeBindingsTest {
 
                         @Upgrade(event = Shipped::class, from = 2)
                         fun beyond(node: ObjectNode): ObjectNode = node
+
+                        @Upgrade(event = Shipped::class, from = 1)
+                        fun again(node: ObjectNode): ObjectNode = node
                     }
                 }
                 """.trimIndent(),
@@ -277,5 +280,8 @@ class PeerUpgradeBindingsTest {
         result.messages.assert()
             .contains("upgrade shipping.Shipped.Companion.hidden is internal, in the module of Shipped")
             .contains("upgrade shipping.Shipped.Companion.beyond of Shipped from revision 2: Shipped is at revision 2")
+            .contains(
+                "two upgrades of Shipped from revision 1: shipping.Shipped.Companion.hidden, shipping.Shipped.Companion.again"
+            )
     }
 }
