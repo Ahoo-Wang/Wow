@@ -188,8 +188,8 @@ class DateOperandsTest {
         // Whole-array EQ and NE lower every element to its canonical UTC millisecond text.
         admitted(EqualFilter(dates, listOf("2026-10-13T16:00:00+08:00", "2026-10-14"))).assert()
             .isEqualTo(EqualFilter(dates, listOf("2026-10-13T08:00:00Z", "2026-10-14T00:00:00Z")))
-        admitted(NotEqualFilter(dates, listOf("2026-10-13t08:00:00.0005z", null))).assert()
-            .isEqualTo(NotEqualFilter(dates, listOf("2026-10-13T08:00:00Z", null)))
+        admitted(NotEqualFilter(dates, listOf("2026-10-13t08:00:00.0005z", "2026-10-14T02:00:00+02:00"))).assert()
+            .isEqualTo(NotEqualFilter(dates, listOf("2026-10-13T08:00:00Z", "2026-10-14T00:00:00Z")))
     }
 
     @Test
