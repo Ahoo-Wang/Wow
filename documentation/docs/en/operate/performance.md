@@ -64,6 +64,8 @@ CPU in milliseconds per command over the measured window; commits and WAL bytes 
 | MongoDB | E3 saga step | 1,250/s | 2 | 1.432–1.453 | 1.226–1.268 | 0.038–0.04 | 2.698–2.759 | 5.6–5.61 | - |
 | MongoDB | E1, large payload | 1,000/s | 2 | 1.129–1.138 | 0.998–1.026 | 0.04–0.043 | 2.167–2.207 | 3.89–3.93 | - |
 | MongoDB | Mixed | 2,000/s | 2 | 0.673–0.686 | 0.51–0.524 | 0.014 | 1.197–1.224 | 1.97–1.98 | - |
+
+These per-command commits and WAL bytes were divided by the count of commands the harness then used, over a longer span than the counters were read over, so they read up to about 11% high; the next run corrects them, and the raw results hold nothing that would correct them without one.
 <!-- performance:end -->
 
 ### Storage calibration: Hyperdisk Balanced vs Local NVMe SSD {#storage-calibration}
@@ -82,6 +84,8 @@ Local NVMe SSD vs Hyperdisk Balanced on identical C3 VMs and durability settings
 | PostgreSQL | Local NVMe SSD | E1 write | 4,000/s | 4,000/s | 1.69 ms | 8.64 ms | 1.269 ms | 1,255 |
 | PostgreSQL | Hyperdisk Balanced | E3 saga step | 1,500/s | 1,500/s | 5.73 ms | 19.07 ms | 2.723 ms | 4,471 |
 | PostgreSQL | Local NVMe SSD | E3 saga step | 1,500/s | 1,500/s | 3.84 ms | 21.76 ms | 3.039 ms | 4,353 |
+
+These per-command WAL bytes were divided by the count of commands the harness then used, over a longer span than the counters were read over, so they read up to about 11% high; the next run corrects them, and the raw results hold nothing that would correct them without one.
 <!-- performance:end -->
 
 Mean `wal_sync` time moves from **0.156 ms** (Local NVMe) to **0.645 ms** (Hyperdisk Balanced), adding `+1.01 ms` to E1 p50 (`+0.99 ms` across the 2-repeat calibration mean) and `+1.89 ms` to E3 p50 (`+1.86 ms` 2-repeat mean) on the table above while preserving burst ceilings (`17,894/s` E1, `6,307/s` E3) through group commit.

@@ -36,6 +36,8 @@ Measured on 2026-12-16 on dedicated GCP C3 virtual machines (`T4` topology: `1×
 | `own-share` | Wow | E3 | **4,350/s** | 0 | 8.45–8.77 ms | 113.2–141.3 ms | **0.631–0.643** | **0.464–0.470** | **118.2–118.3** | 4,249–4,265 |
 | `own-share` | Axon | E3 | 1,800/s | 0 | 1.95–1.97 ms | 21.8–25.1 ms | 1.024–1.090 | 0.881–0.904 | 278.9–282.7 | 3,456–3,464 |
 
+> The allocation and WAL bytes per operation were divided by the count of operations the harness then used, over a longer span than the counters were read over, so each reads up to about 11% high. Both arms were measured alike, so their ratios hold; the next run corrects the figures.
+
 **Key trade-off:** At Axon's low `same-rate` (`6,700/s` E1, `1,800/s` E3), Axon's synchronous direct-commit path achieves lower p50 (`0.64–0.67 ms` vs `1.77–1.85 ms` E1; `1.81–1.82 ms` vs `3.62–3.65 ms` E3), while Wow matches Axon's E1 node CPU (`0.377–0.399` vs `0.377–0.419 ms/op`) and allocates **54% less per operation** (`39.5` vs `86.0 KB/op` E1; `128.5` vs `280.5 KB/op` E3). At each framework's `own-share` (~50% of its own peak), Wow sustains **2.19–2.42×** the rate with `0` failed requests, **40% less app CPU/op**, **30–48% less PostgreSQL CPU/op**, and **58% less allocation/op** due to direct Netty ingress and cross-partition `UNNEST` batch committing.
 
 ## 3. Startup & Storage Footprint (`-Xms4g -Xmx4g`, `same-rate` 1,034,001 Events)

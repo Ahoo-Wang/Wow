@@ -92,6 +92,8 @@ All 10 scaling cells below (`1N`, `2N RR/PA`, and `3N RR/PA` for E1 and E3) plus
 | `#9644` `sc-3n-pa-e1-50000` (3N PA)* | **49,889.6/s** (`99.78%`) | **2,245,031** / 4,969 `429` | **5.28** / **29.57** / **172.03** / **305.15 ms** | **11.48 cores** (`3.91 / 3.75 / 3.82`, 47.8% of 24 vCPU) | **0.230 ms/op** | **38.0 KiB/op** | **618.8%** (`8,056/s`, 28.1% of 22 vCPU) / 20.2% | 3,926 (**1.75 s**), **0** rebuilt |
 | `#9644` `sc-3n-pa-e1-70000` (3N PA)* | **69,619.0/s** (`99.46%`) | **3,132,854** / 17,146 `429` | **9.60** / **42.75** / **168.96** / **360.45 ms** | **13.24 cores** (`4.52 / 4.35 / 4.38`, 55.2% of 24 vCPU) | **0.190 ms/op** | **37.0 KiB/op** | **727.3%** (`5,492/s`, 33.1% of 22 vCPU) / 21.4% | **0** (**0.49 s**), **0** rebuilt |
 
+> `allocPerOp` was divided by the count of operations the harness then used, over a longer span than its counter was read over, so it reads up to about 11% high. The next run corrects it.
+
 *\*At `50,000/s` and `70,000/s` sustained open-loop (`0` 5xx, `0` generator-overload, `waitingForConnection=0`), 42 of 45 measured seconds held `p99 <= 100 ms` (median-second `p50/p99` `5.25/42.49 ms` at 50k/s and `9.41/48.90 ms` at 70k/s), with brief `HTTP 429 wow.command.busy` bursts (`0.22%` / `4,969` at 50k/s; `0.54%` / `17,146` at 70k/s — down `-24.4%` vs Wave 4's `22,679`) across 2–3 isolated seconds.*
 
 **Scaling findings (Wave 5 `#9644`, single commit `826f205a09`):**
