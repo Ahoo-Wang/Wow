@@ -71,7 +71,7 @@ class QueryValueLookupTest {
     }
 
     @Test
-    fun `unknown suffix and free objects are incomplete witnesses while closed missing contributes nothing`(): Unit {
+    fun `unknown suffix and free objects are incomplete witnesses while closed missing contributes nothing`() {
         val known = objectValue(properties = mapOf("city" to scalar()), declaredNames = setOf("city"))
         val closedEmpty = objectValue(declaredNames = emptySet())
         val free = objectValue()
@@ -95,7 +95,7 @@ class QueryValueLookupTest {
     }
 
     @Test
-    fun `a variant's free body root is exempt while a free object below it witnesses unknown`(): Unit {
+    fun `a variant's free body root is exempt while a free object below it witnesses unknown`() {
         val labelled = QueryValueSchema(
             kind = QueryValueKind.OBJECT,
             variant = "shop.cart.Labelled",

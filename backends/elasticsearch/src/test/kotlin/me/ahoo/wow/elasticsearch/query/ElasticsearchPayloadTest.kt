@@ -100,7 +100,7 @@ class ElasticsearchPayloadTest {
     }
 
     @Test
-    fun `free objects are not merged below the payload root while direct free body roots are ignored`(): Unit {
+    fun `free objects are not merged below the payload root while direct free body roots are ignored`() {
         val tag = scalar(QueryValueType.STRING)
         val typed = obj("tag" to tag)
         val free = obj()

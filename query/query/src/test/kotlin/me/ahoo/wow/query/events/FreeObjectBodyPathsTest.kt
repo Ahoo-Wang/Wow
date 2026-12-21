@@ -125,7 +125,7 @@ class FreeObjectBodyPathsTest {
     }
 
     @Test
-    fun `a path below a free object should be refused while its container, typed fields and reads still work`(): Unit {
+    fun `a path below a free object should be refused while its container, typed fields and reads still work`() {
         listOf(
             """{"op":"eq","field":"body.m.foo","value":"x"}""",
             """{"op":"ne","field":"body.m.foo","value":"x"}""",

@@ -123,7 +123,7 @@ class EventBodyDeclarationsTest {
     }
 
     @Test
-    fun `a root union with a free alternative declares paths below it while a plain free root declares none`(): Unit {
+    fun `a root union with a free alternative declares paths below it while a plain free root declares none`() {
         val unionManifest = Manifest(
             contexts = listOf(
                 ContextManifest(
