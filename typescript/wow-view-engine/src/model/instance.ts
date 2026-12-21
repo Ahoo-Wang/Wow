@@ -139,6 +139,13 @@ export interface ViewInstanceSummary {
   revision: string;
   /** A system view the store keeps and can write; see `ViewInstance.stored`. */
   stored?: true;
+  /**
+   * The config the view holds, where the engine has it at hand as it lists:
+   * a view the definition declares, or one this engine wrote, at the
+   * revision it wrote. Absent for a view only a store's list named; a store
+   * leaves it out.
+   */
+  config?: ViewConfig;
 }
 
 /** What a list shows: an instance without the config it holds. */

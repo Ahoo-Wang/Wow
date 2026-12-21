@@ -11,11 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  toSummary,
-  type ViewInstance,
-  type ViewPreferences,
-} from '../model/index.js';
+import { type ViewInstance, type ViewPreferences } from '../model/index.js';
 import { builtinFieldKindRegistry, issue } from '../filter/index.js';
 import type { ReadOptions, ViewPermissions } from '../store/ViewStore.js';
 import { defaultRuntimeEnvironment } from './environment.js';
@@ -32,7 +28,7 @@ import { systemInstances } from './definitions.js';
 import { PermissionGuard } from './permissions.js';
 import { PreferenceCache, PreferenceCommands } from './preferences.js';
 import { OpenRuntimes } from './openRuntimes.js';
-import { storedSummaries, SummaryCache } from './summaries.js';
+import { storedSummaries, SummaryCache, toListedSummary } from './summaries.js';
 import { TabMemory } from './tabMemory.js';
 import { RuntimeFactory } from './runtimeFactory.js';
 import { SourceCapabilities } from './capabilities.js';
@@ -177,7 +173,7 @@ export async function listEngineViews(
   options: ReadOptions,
 ): Promise<ViewListing> {
   const definition = internals.registry.require(definitionId);
-  const declared = systemInstances(definition).map(toSummary);
+  const declared = systemInstances(definition).map(toListedSummary);
   return internals.summaries.listing(definitionId, declared, () =>
     storedSummaries(
       internals.store,

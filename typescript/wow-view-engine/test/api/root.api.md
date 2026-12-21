@@ -3935,6 +3935,7 @@ export interface ViewInstance {
 
 // @public
 export interface ViewInstanceSummary {
+    config?: ViewConfig;
     // (undocumented)
     definitionId: string;
     // (undocumented)

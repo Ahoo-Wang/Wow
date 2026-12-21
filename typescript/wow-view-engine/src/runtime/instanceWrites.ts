@@ -175,7 +175,27 @@ export class InstanceWrites {
       return toSummary(view);
     }
     const { summary } = await this.found(id, options);
-    return 'config' in summary ? toSummary(summary) : { ...summary };
+    // One view's summary is answered without its config, whatever the
+    // listing held of it.
+    if (!('kind' in summary)) return toSummary(summary);
+    const {
+      id: at,
+      definitionId,
+      title,
+      scope,
+      kind,
+      revision,
+      stored,
+    } = summary;
+    return {
+      id: at,
+      definitionId,
+      title,
+      scope,
+      kind,
+      revision,
+      ...(stored ? { stored } : {}),
+    };
   }
 
   private async found(
