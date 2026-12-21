@@ -361,10 +361,8 @@ export function shapeCartesian(
       );
     },
   });
-  const partial =
-    data.timeline === true
-      ? partialBuckets(config, spec.x, xs(data), timeZone, now)
-      : [];
+  // On any time axis, a timeline or not: the lines and extremes read both.
+  const partial = partialBuckets(config, spec.x, xs(data), timeZone, now);
   const marked = partial.length > 0 ? { ...data, partial } : data;
   const result: CartesianData = {
     ...marked,
