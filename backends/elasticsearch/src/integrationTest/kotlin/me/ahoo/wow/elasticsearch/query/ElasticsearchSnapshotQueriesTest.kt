@@ -109,7 +109,8 @@ class ElasticsearchSnapshotQueriesTest {
             ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
             val refused = runCatching { backend.countBounded(counted) }.exceptionOrNull()
             refused.assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
-            refused!!.message.assert().contains("[$type]").contains("removed from the store es")
+            refused!!.message.assert().contains("[$type]").contains("removed from their store")
+                .doesNotContain("generation")
             runCatching { backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList() }
                 .exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
             // A schema read since is the provisional one of a missing index: its query is refused alike.

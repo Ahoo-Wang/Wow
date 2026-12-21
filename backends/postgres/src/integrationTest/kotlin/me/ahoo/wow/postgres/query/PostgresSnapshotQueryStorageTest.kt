@@ -234,7 +234,8 @@ class PostgresSnapshotQueryStorageTest {
             }
             val refused = runCatching { backend.count(counted) }.exceptionOrNull()
             refused.assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
-            refused!!.message.assert().contains("[$type]").contains("removed from the store orders")
+            refused!!.message.assert().contains("[$type]").contains("removed from their store")
+                .doesNotContain("generation")
             runCatching { backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema(type))).toList() }
                 .exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
             // The query that missed it recorded it: the store serves it no more.

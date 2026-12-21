@@ -126,7 +126,8 @@ class ElasticsearchSnapshotCopyRemovedTest {
         checkNotNull(answer.body)["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
         checkNotNull(
             answer.body
-        )["detail"].asString().assert().contains("[bank.account]").contains("removed from the store es")
+        )["detail"].asString().assert().contains("[bank.account]").contains("removed from their store")
+            .doesNotContain("generation")
     }
 
     private fun Host.eventually(condition: () -> Boolean) {
