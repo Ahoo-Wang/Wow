@@ -112,6 +112,7 @@ function applyRecordArgPatch(
   current: RecordViewConfig,
   recordArg: Record<string, unknown>,
   validFields: ReadonlySet<string>,
+  savedSummaries: boolean,
 ): {
   readonly config: RecordViewConfig;
   readonly configChanged: boolean;
@@ -185,9 +186,13 @@ function applyRecordArgPatch(
     if (summaries.length > 0) {
       nextConfig = { ...nextConfig, summaries };
     } else {
-      const copy = { ...nextConfig };
-      delete copy.summaries;
-      nextConfig = copy;
+      // None, spelled as the saved view spells it (`[]` or no member, as
+      // the engine's `summariesOf`), so it reads unchanged where it is;
+      // `undefined` is what `runtime.edit` takes off (#10163).
+      nextConfig = {
+        ...nextConfig,
+        summaries: savedSummaries ? [] : undefined,
+      };
     }
     configChanged = true;
     needsApply = true;
@@ -416,7 +421,13 @@ export async function handleRecordQuery(
   let loadMoreLaneId: string | null = null;
 
   if (recordArg) {
-    const patched = applyRecordArgPatch(nextConfig, recordArg, validFields);
+    const saved = snap.saved?.config;
+    const patched = applyRecordArgPatch(
+      nextConfig,
+      recordArg,
+      validFields,
+      saved?.kind === 'record' && saved.summaries !== undefined,
+    );
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;
     needsApply = needsApply || patched.needsApply;
