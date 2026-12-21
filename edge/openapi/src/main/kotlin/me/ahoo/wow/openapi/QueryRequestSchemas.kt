@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.constString
@@ -39,17 +41,11 @@ internal object QueryRequestSchemas {
     const val SORT: String = "wow.Sort"
     const val PAGINATION: String = "wow.Pagination"
 
-    internal const val MAX_SORT_FIELDS = 32
     internal val COMPARISON_OPERATORS = listOf("eq", "ne", "gt", "gte", "lt", "lte")
     internal val SORT_DIRECTIONS = listOf("asc", "desc")
     internal val POSITIVE_INT: Map<String, Any?> get() = obj("type" to "integer", "minimum" to 1)
     internal val NULLABLE_POSITIVE_INT: Map<String, Any?>
         get() = obj("type" to listOf("integer", "null"), "minimum" to 1)
-
-    private const val MAX_AGGREGATION_ELEMENTS = 5
-    private const val MAX_AGGREGATION_GROUPS = 32
-    private const val MAX_AGGREGATION_METRICS = 64
-    private const val MAX_AGGREGATION_LIMIT = 10_000
 
     private val STRING: Map<String, Any?> get() = type("string")
     private val NULLABLE_STRING: Map<String, Any?> get() = type("string", nullable = true)
@@ -96,7 +92,7 @@ internal object QueryRequestSchemas {
         ),
     )
 
-    private fun sortArray(): Map<String, Any?> = array(schemaRef(SORT)) + obj("maxItems" to MAX_SORT_FIELDS)
+    private fun sortArray(): Map<String, Any?> = array(schemaRef(SORT)) + obj("maxItems" to Sort.MAX_FIELDS)
 
     private fun listQuery(): Map<String, Any?> = closedObject(
         linkedMapOf(
@@ -162,15 +158,15 @@ internal object QueryRequestSchemas {
             "kind" to constString("aggregate"),
             "filter" to schemaRef(FILTER_EXPRESSION),
             "elements" to array(schemaRef(AggregationSchemas.AGGREGATION_ELEMENT)) +
-                obj("maxItems" to MAX_AGGREGATION_ELEMENTS),
+                obj("maxItems" to AggregationQuery.MAX_ELEMENTS),
             "groupBy" to array(schemaRef(AggregationSchemas.AGGREGATION_GROUP)) +
-                obj("maxItems" to MAX_AGGREGATION_GROUPS),
+                obj("maxItems" to AggregationQuery.MAX_GROUPS),
             "metrics" to array(schemaRef(AggregationSchemas.AGGREGATION_METRIC)) + obj(
                 "minItems" to 1,
-                "maxItems" to MAX_AGGREGATION_METRICS,
+                "maxItems" to AggregationQuery.MAX_METRICS,
             ),
             "sort" to sortArray(),
-            "limit" to obj("type" to "integer", "minimum" to 1, "maximum" to MAX_AGGREGATION_LIMIT),
+            "limit" to obj("type" to "integer", "minimum" to 1, "maximum" to AggregationQuery.MAX_LIMIT),
             "having" to nullable(schemaRef(AggregationSchemas.HAVING_EXPRESSION)),
         ),
         listOf("kind", "metrics"),

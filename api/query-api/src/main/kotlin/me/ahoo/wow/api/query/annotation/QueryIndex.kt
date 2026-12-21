@@ -24,10 +24,9 @@ package me.ahoo.wow.api.query.annotation
  * expressions match, character for character, the casts the SQL compiler emits for each key; on MongoDB it is a
  * compound index. Every index always starts with the tenant and the aggregate name, which admission adds to every
  * query, and is partial on not-deleted snapshots. `manifest-tools` writes both forms into the Manifest's
- * `manifest-tools` writes both forms into the Manifest's `x-wow-index` as `{name, keys: [...]}` (with an optional
- * `descending: [...]` when any key after the leading one is descending). The `ddl` of the store the snapshots are on
- * (`wow.ddl` by default) manages the indexes: `auto` creates missing ones, `validate` refuses to start while one is
- * missing, and `none` leaves the schema alone.
+ * `x-wow-index` as `{name, keys: [...]}` (with an optional `descending: [...]` when any key after the leading one is
+ * descending). The `ddl` of the store the snapshots are on (`wow.ddl` by default) manages the indexes: `auto`
+ * creates missing ones, `validate` refuses to start while one is missing, and `none` leaves the schema alone.
  *
  * The leading key is always ascending because the store reads an index forward or backward. For sorts that mix
  * directions over two or more non-equality keys, a key in [with] may end with ` desc` (case-insensitive, for example

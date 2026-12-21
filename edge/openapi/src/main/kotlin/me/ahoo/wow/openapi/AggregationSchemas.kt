@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.constString
@@ -63,7 +65,9 @@ internal object AggregationSchemas {
     )
 
     private fun aggregationExpression(): Map<String, Any?> = obj(
-        "description" to "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`).",
+        "description" to "Per-row arithmetic over fields, constants and time differences (`type` defaults to " +
+            "`field`; at most ${AggregationQuery.MAX_EXPRESSION_DEPTH} levels deep and " +
+            "${AggregationQuery.MAX_EXPRESSION_NODES} nodes).",
         "oneOf" to listOf(
             closedObject(
                 linkedMapOf("type" to constString("field"), "field" to STRING),
@@ -245,7 +249,10 @@ internal object AggregationSchemas {
     )
 
     private fun derivedExpression(): Map<String, Any?> = obj(
-        "description" to "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type`.",
+        "description" to "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by " +
+            "`type` (at most ${AggregationQuery.MAX_EXPRESSION_DEPTH} levels deep, " +
+            "${AggregationQuery.MAX_EXPRESSION_NODES} nodes and ${DerivedExpression.MAX_WINDOWS} windows per " +
+            "aggregation).",
         "oneOf" to listOf(
             closedObject(
                 linkedMapOf("type" to constString("metric-ref"), "metric" to STRING),
@@ -282,7 +289,11 @@ internal object AggregationSchemas {
             "metric" to STRING,
             "order" to schemaRef(QueryRequestSchemas.SORT),
             "within" to array(STRING),
-            "frame" to QueryRequestSchemas.NULLABLE_POSITIVE_INT,
+            "frame" to obj(
+                "type" to listOf("integer", "null"),
+                "minimum" to 1,
+                "maximum" to DerivedExpression.MAX_FRAME,
+            ),
             "function" to enumString(listOf("sum", "avg")),
         ),
         listOf("type", "metric", "order"),
@@ -293,7 +304,7 @@ internal object AggregationSchemas {
             "type" to constString("previous"),
             "metric" to STRING,
             "along" to STRING,
-            "shift" to QueryRequestSchemas.POSITIVE_INT,
+            "shift" to obj("type" to "integer", "minimum" to 1, "maximum" to DerivedExpression.MAX_SHIFT),
             "period" to nullable(enumString(DATE_UNITS)),
         ),
         listOf("type", "metric", "along"),
