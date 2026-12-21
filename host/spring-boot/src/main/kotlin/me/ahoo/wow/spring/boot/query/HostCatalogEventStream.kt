@@ -14,19 +14,14 @@
 package me.ahoo.wow.spring.boot.query
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.job
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.json.WowJson
-import java.io.BufferedReader
 import java.io.IOException
-import java.io.InputStream
-import java.io.InputStreamReader
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -34,8 +29,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CompletionException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.Flow as JdkFlow
 
 /** Minimal SSE change notification pushed by `GET /analytics-catalog/publications/events`. */
 internal data class CatalogPublicationEvent(
@@ -53,8 +49,9 @@ internal fun interface CatalogEventStream {
 /**
  * JDK [HttpClient] SSE client consuming `GET /analytics-catalog/publications/events`.
  *
- * Uses `sendAsync` and binds coroutine cancellation to closing the underlying [InputStream] so host shutdown or
- * subscriber stop immediately unblocks idle SSE reads without pinning a `Dispatchers.IO` thread.
+ * Uses `sendAsync` with [HttpResponse.BodySubscribers.fromLineSubscriber] bridged into a bounded coroutine [Channel]
+ * so idle SSE reads suspend without pinning a `Dispatchers.IO` thread and coroutine cancellation immediately aborts
+ * the underlying exchange and subscription.
  */
 internal class HttpCatalogEventStream private constructor(
     private val options: HostDatasetCatalogOptions,
@@ -76,28 +73,42 @@ internal class HttpCatalogEventStream private constructor(
     override suspend fun open(): Flow<CatalogPublicationEvent> = flow {
         val uri = buildUri()
         val request = buildRequest(uri)
-        val response = sendAsyncCancellable(request)
-        val status = response.statusCode()
-        val input = response.body()
-        if (status != HTTP_OK) {
-            runCatching { input.close() }
-            throw IOException("Analytics catalog SSE stream [$uri] returned HTTP $status.")
+        val statusDeferred = CompletableDeferred<Int>()
+        val lines = Channel<String>(LINE_BUFFER_CAPACITY)
+        val subscriber = LineChannelSubscriber(lines)
+        val exchange = httpClient.sendAsync(request) { info ->
+            val status = info.statusCode()
+            statusDeferred.complete(status)
+            if (status == HTTP_OK) {
+                HttpResponse.BodySubscribers.fromLineSubscriber(subscriber)
+            } else {
+                HttpResponse.BodySubscribers.discarding()
+            }
         }
-        val onCancel = currentCoroutineContext().job.invokeOnCompletion {
-            runCatching { input.close() }
+        exchange.whenComplete { _, error ->
+            if (error != null) {
+                val cause = (error as? CompletionException)?.cause ?: error
+                statusDeferred.completeExceptionally(cause)
+                lines.close(cause)
+            } else {
+                lines.close()
+            }
         }
         try {
-            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { reader ->
-                readFrames(reader) { emit(it) }
+            val status = statusDeferred.await()
+            if (status != HTTP_OK) {
+                throw IOException("Analytics catalog SSE stream [$uri] returned HTTP $status.")
             }
+            readFrames(lines, subscriber) { emit(it) }
         } catch (error: IOException) {
             if (!currentCoroutineContext().isActive) {
                 throw CancellationException("Analytics catalog SSE stream cancelled.", error)
             }
             throw error
         } finally {
-            onCancel.dispose()
-            runCatching { input.close() }
+            subscriber.cancel()
+            exchange.cancel(true)
+            lines.close()
         }
         if (!currentCoroutineContext().isActive) {
             throw CancellationException("Analytics catalog SSE stream cancelled.")
@@ -121,32 +132,15 @@ internal class HttpCatalogEventStream private constructor(
         return builder.build()
     }
 
-    private suspend fun sendAsyncCancellable(request: HttpRequest): HttpResponse<InputStream> =
-        suspendCancellableCoroutine { cont ->
-            val future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
-            cont.invokeOnCancellation {
-                future.cancel(true)
-            }
-            future.whenComplete { response, error ->
-                if (error != null) {
-                    val cause = (error as? CompletionException)?.cause ?: error
-                    if (cont.isActive) cont.resumeWithException(cause)
-                } else if (cont.isActive) {
-                    cont.resume(response)
-                } else {
-                    runCatching { response.body().close() }
-                }
-            }
-        }
-
     private suspend fun readFrames(
-        reader: BufferedReader,
+        lines: Channel<String>,
+        subscriber: LineChannelSubscriber,
         onEvent: suspend (CatalogPublicationEvent) -> Unit,
     ) {
         var eventType: String? = null
         val data = StringBuilder()
-        while (currentCoroutineContext().isActive) {
-            val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
+        for (line in lines) {
+            subscriber.requestOne()
             when {
                 line.isEmpty() -> {
                     parseFrame(eventType, data)?.let { onEvent(it) }
@@ -156,8 +150,12 @@ internal class HttpCatalogEventStream private constructor(
                 line.startsWith(':') -> Unit
                 line.startsWith(EVENT_PREFIX) -> eventType = line.removePrefix(EVENT_PREFIX).trim()
                 line.startsWith(DATA_PREFIX) -> {
+                    val chunk = line.removePrefix(DATA_PREFIX).trimStart()
+                    if (data.length + chunk.length + 1 > MAX_EVENT_DATA_CHARS) {
+                        throw IOException("Analytics catalog SSE event exceeded $MAX_EVENT_DATA_CHARS characters.")
+                    }
                     if (data.isNotEmpty()) data.append('\n')
-                    data.append(line.removePrefix(DATA_PREFIX).trimStart())
+                    data.append(chunk)
                 }
             }
         }
@@ -187,11 +185,57 @@ internal class HttpCatalogEventStream private constructor(
 
     private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
 
+    private class LineChannelSubscriber(
+        private val channel: Channel<String>,
+    ) : JdkFlow.Subscriber<String> {
+        private val subscription = AtomicReference<JdkFlow.Subscription?>()
+        private val cancelled = AtomicBoolean(false)
+
+        override fun onSubscribe(subscription: JdkFlow.Subscription) {
+            if (!this.subscription.compareAndSet(null, subscription) || cancelled.get()) {
+                subscription.cancel()
+                return
+            }
+            subscription.request(LINE_BUFFER_CAPACITY.toLong())
+        }
+
+        override fun onNext(item: String) {
+            if (cancelled.get()) {
+                cancel()
+                return
+            }
+            if (channel.trySend(item).isFailure) {
+                cancel()
+            }
+        }
+
+        override fun onError(throwable: Throwable) {
+            channel.close(throwable)
+        }
+
+        override fun onComplete() {
+            channel.close()
+        }
+
+        fun requestOne() {
+            if (!cancelled.get()) {
+                subscription.get()?.request(1)
+            }
+        }
+
+        fun cancel() {
+            cancelled.set(true)
+            subscription.getAndSet(null)?.cancel()
+        }
+    }
+
     private companion object {
         const val EVENTS_PATH = "/analytics-catalog/publications/events"
         const val PUBLICATION_EVENT = "publication"
         const val EVENT_PREFIX = "event:"
         const val DATA_PREFIX = "data:"
         const val HTTP_OK = 200
+        const val LINE_BUFFER_CAPACITY = 64
+        const val MAX_EVENT_DATA_CHARS = 1024 * 1024
     }
 }

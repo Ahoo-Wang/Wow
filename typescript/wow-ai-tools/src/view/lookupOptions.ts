@@ -13,6 +13,7 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
+  DashboardRuntime,
   DataViewConfig,
   DataViewDefinition,
   FieldDefinition,
@@ -30,9 +31,9 @@ import {
   buildUnsupportedCandidatesHint,
   buildUnwiredOptionSourceHint,
   isMaskedFieldInDefinition,
+  isWithheldIn,
   safeResolveOptionSource,
 } from './lookupModes.js';
-import { isSensitiveFieldDefinition } from './redact.js';
 import {
   formatBoundedList,
   rankClosestNames,
@@ -56,8 +57,8 @@ export interface DataFieldLookupTarget {
   readonly definition: DataViewDefinition;
   readonly engine: ViewEngine;
   readonly runtime?: ViewRuntime<DataViewConfig>;
-  /** Whether `runtime` is a dashboard panel running under board-supplied filters. */
-  readonly isOnBoard?: boolean;
+  /** The board `runtime` is a panel of, running under its filters. */
+  readonly board?: DashboardRuntime;
   readonly words?: TextWords;
   readonly hostWords?: TextWords;
 }
@@ -269,21 +270,21 @@ export async function lookupFromDataField(
       },
     );
   }
-  if (isSensitiveFieldDefinition(fieldDef)) {
-    return toolError(
-      'forbidden',
-      `Field "${fieldName}" is sensitive and cannot be queried for lookup values.`,
-      {
-        hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
-      },
-    );
-  }
   if (isMaskedFieldInDefinition(definition, fieldName)) {
     return toolError(
       'forbidden',
       `Field "${fieldName}" is masked by access policy and cannot be queried for lookup values.`,
       {
         hint: 'Masked fields cannot be enumerated; do not retry this lookup.',
+      },
+    );
+  }
+  if (isWithheldIn(definition, fieldDef)) {
+    return toolError(
+      'forbidden',
+      `Field "${fieldName}" is sensitive and cannot be queried for lookup values.`,
+      {
+        hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
       },
     );
   }
@@ -371,7 +372,9 @@ export async function lookupFromDataField(
   if (runtime && candidateSource) {
     const read = await withheldSafeError(
       () => candidateSource.search(query, { signal }),
-      target.isOnBoard ? { boardOf: engine } : { view: runtime },
+      target.board
+        ? { boardOf: engine, board: target.board, panel: runtime }
+        : { view: runtime },
       signal,
     );
     if ('error' in read) return read.error;

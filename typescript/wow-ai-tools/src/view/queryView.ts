@@ -348,7 +348,11 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         const warnings: string[] = Array.isArray(result.warnings)
           ? result.warnings.filter((w): w is string => typeof w === 'string')
           : [];
-        if (result.queryStatus === 'error') {
+        // A view held by a scope it cannot take asks nothing, and says why.
+        const isHeld =
+          binding.runtime.getSnapshot().query.error?.code ===
+          'runtime.scope.refused';
+        if (result.queryStatus === 'error' && !isHeld) {
           const errCode =
             typeof result.queryError === 'string'
               ? result.queryError
@@ -361,7 +365,9 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         if (refusedScope.length > 0) {
           const codes = refusedScope.map(item => item.code).join(', ');
           warnings.push(
-            `Host scopeFilter was refused (${codes}); results are not narrowed by the refused host scope.`,
+            isHeld
+              ? `Host scopeFilter was refused (${codes}); the view queries nothing until the page that set it changes it. Do not retry; tell the user.`
+              : `Host scopeFilter was refused (${codes}); results are not narrowed by the refused host scope.`,
           );
         }
         if (warnings.length > 0) {

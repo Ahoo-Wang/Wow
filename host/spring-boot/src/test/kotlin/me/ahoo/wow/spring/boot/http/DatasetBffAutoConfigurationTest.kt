@@ -14,12 +14,15 @@
 package me.ahoo.wow.spring.boot.http
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.isActive
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spring.boot.node.RoutesScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.autoconfigure.AutoConfigurations
@@ -203,6 +206,9 @@ class DatasetBffAutoConfigurationTest {
                     val body = """{"status":401,"title":"Unauthorized","code":"up.expired","detail":"Expired."}"""
                         .toByteArray()
                     it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                    // Its challenges, every line, whatever the case of the header's name (#10061).
+                    it.responseHeaders.add("www-authenticate", "Bearer realm=\"a\"")
+                    it.responseHeaders.add("WWW-Authenticate", "Basic realm=\"b\", Digest realm=\"c\"")
                     it.sendResponseHeaders(401, body.size.toLong())
                     it.responseBody.write(body)
                 }
@@ -224,6 +230,9 @@ class DatasetBffAutoConfigurationTest {
                     .exchange()
                     .expectStatus().isUnauthorized
                     .expectHeader().doesNotExist(HttpHeaders.ETAG)
+                    .expectHeader().values(HttpHeaders.WWW_AUTHENTICATE) {
+                        it.assert().containsExactly("Bearer realm=\"a\"", "Basic realm=\"b\", Digest realm=\"c\"")
+                    }
                     .expectBody()
                     .returnResult()
                     .responseBody!!
@@ -261,5 +270,19 @@ class DatasetBffAutoConfigurationTest {
             connectTimeout = Duration.ofSeconds(-1)
         }
         assertThrows<WowConfigurationException> { negativeConnect.toOptions() }
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `auto-configuration should bind BFF routes to a lifecycle-managed RoutesScope cancelled on shutdown`() {
+        var captured: RoutesScope? = null
+        runner.withPropertyValues(
+            "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:8080",
+        ).run { context ->
+            val routesScope = context.getBean(RoutesScope::class.java)
+            routesScope.scope.isActive.assert().isTrue()
+            captured = routesScope
+        }
+        checkNotNull(captured).scope.isActive.assert().isFalse()
     }
 }

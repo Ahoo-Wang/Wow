@@ -28,152 +28,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.spi.config.configCheck
-import me.ahoo.wow.spi.json.WowJson
 import org.springframework.context.SmartLifecycle
-import java.io.IOException
-import java.net.URI
-import java.net.URLEncoder
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.charset.StandardCharsets
-import java.nio.file.Path
 import java.time.Clock
-import java.time.Duration
-
-/** Result of fetching `GET /analytics-catalog/publications`. */
-internal sealed interface CatalogFeedResult {
-    data object NotModified : CatalogFeedResult
-    data class Updated(val feed: CatalogDatasetPublications.Feed, val etag: String?) : CatalogFeedResult
-}
-
-/** HTTP transport abstraction for polling the analytics catalog publication feed. */
-internal fun interface CatalogFeedClient {
-    suspend fun fetch(since: Long?, ifNoneMatch: String?): CatalogFeedResult
-}
-
-/** Validated configuration of [HostDatasetCatalogSubscriber]. */
-internal data class HostDatasetCatalogOptions(
-    val endpoint: String,
-    val app: String? = null,
-    val contexts: List<String> = emptyList(),
-    val tags: List<String> = emptyList(),
-    val channel: String = QueryProperties.DEFAULT_CATALOG_CHANNEL,
-    val pollInterval: Duration = QueryProperties.DEFAULT_CATALOG_POLL_INTERVAL,
-    val reconcileInterval: Duration = QueryProperties.DEFAULT_CATALOG_RECONCILE_INTERVAL,
-    val requestTimeout: Duration = QueryProperties.DEFAULT_CATALOG_REQUEST_TIMEOUT,
-    val lkgPath: Path? = null,
-    val precedence: DatasetPrecedence = DatasetPrecedence.FILE_FIRST,
-    val headers: Map<String, String> = emptyMap(),
-    val sseEnabled: Boolean = false,
-    val sseReconnectDelay: Duration = QueryProperties.DEFAULT_CATALOG_SSE_RECONNECT_DELAY,
-) {
-    companion object {
-        fun from(dataset: QueryProperties.Dataset): HostDatasetCatalogOptions {
-            val catalog = dataset.catalog
-            val endpoint = catalog.endpoint?.trim()?.takeIf(String::isNotEmpty)
-            configCheck(
-                endpoint != null,
-                "${QueryProperties.PREFIX}.dataset.catalog.endpoint",
-                catalog.endpoint,
-                "Set wow.query.dataset.catalog.endpoint to the analytics catalog base URL.",
-            ) { "wow.query.dataset.catalog.endpoint must not be blank when catalog subscription is enabled." }
-            configCheck(
-                !catalog.pollInterval.isZero && !catalog.pollInterval.isNegative,
-                "${QueryProperties.PREFIX}.dataset.catalog.poll-interval",
-                catalog.pollInterval,
-                "Set wow.query.dataset.catalog.poll-interval to a positive duration.",
-            ) { "wow.query.dataset.catalog.poll-interval must be positive." }
-            configCheck(
-                !catalog.requestTimeout.isZero && !catalog.requestTimeout.isNegative,
-                "${QueryProperties.PREFIX}.dataset.catalog.request-timeout",
-                catalog.requestTimeout,
-                "Set wow.query.dataset.catalog.request-timeout to a positive duration.",
-            ) { "wow.query.dataset.catalog.request-timeout must be positive." }
-            configCheck(
-                !catalog.sse.reconnectDelay.isZero && !catalog.sse.reconnectDelay.isNegative,
-                "${QueryProperties.PREFIX}.dataset.catalog.sse.reconnect-delay",
-                catalog.sse.reconnectDelay,
-                "Set wow.query.dataset.catalog.sse.reconnect-delay to a positive duration.",
-            ) { "wow.query.dataset.catalog.sse.reconnect-delay must be positive." }
-            return HostDatasetCatalogOptions(
-                endpoint = endpoint,
-                app = catalog.app,
-                contexts = catalog.contexts.toList(),
-                tags = catalog.tags.toList(),
-                channel = catalog.channel,
-                pollInterval = catalog.pollInterval,
-                reconcileInterval = catalog.reconcileInterval,
-                requestTimeout = catalog.requestTimeout,
-                lkgPath = catalog.lkgPath?.trim()?.takeIf(String::isNotEmpty)?.let(Path::of),
-                precedence = dataset.precedence,
-                headers = LinkedHashMap(catalog.headers),
-                sseEnabled = catalog.sse.enabled,
-                sseReconnectDelay = catalog.sse.reconnectDelay,
-            )
-        }
-    }
-}
-
-/** JDK [HttpClient] implementation of [CatalogFeedClient]. */
-internal class HttpCatalogFeedClient(
-    private val options: HostDatasetCatalogOptions,
-    private val httpClient: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(options.requestTimeout)
-        .build(),
-) : CatalogFeedClient {
-    override suspend fun fetch(since: Long?, ifNoneMatch: String?): CatalogFeedResult = withContext(Dispatchers.IO) {
-        val uri = buildUri(since)
-        val builder = HttpRequest.newBuilder(uri)
-            .GET()
-            .timeout(options.requestTimeout)
-            .header("Accept", "application/json")
-        options.headers.forEach { (name, value) -> builder.header(name, value) }
-        ifNoneMatch?.takeIf(String::isNotBlank)?.let { builder.header("If-None-Match", it) }
-
-        val response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
-        when (val status = response.statusCode()) {
-            HTTP_NOT_MODIFIED -> CatalogFeedResult.NotModified
-            HTTP_OK -> {
-                val feed = WowJson.mapper.readValue(response.body(), CatalogDatasetPublications.Feed::class.java)
-                val etag = response.headers().firstValue("ETag").orElse(null)
-                CatalogFeedResult.Updated(feed, etag)
-            }
-            else -> throw IOException("Analytics catalog publication feed [$uri] returned HTTP $status.")
-        }
-    }
-
-    internal fun buildUri(since: Long?): URI {
-        val base = options.endpoint.trimEnd('/')
-        val params = buildList {
-            options.app?.trim()?.takeIf(String::isNotEmpty)?.let { add("app=${encode(it)}") }
-            val contexts = options.contexts.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-            if (contexts.isNotEmpty()) add("contexts=${encode(contexts.joinToString(","))}")
-            val tags = options.tags.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-            if (tags.isNotEmpty()) add("tags=${encode(tags.joinToString(","))}")
-            add("channel=${encode(options.channel)}")
-            since?.let { add("since=$it") }
-        }
-        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
-        return URI.create("$base$PUBLICATIONS_PATH$query")
-    }
-
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
-
-    private companion object {
-        const val PUBLICATIONS_PATH = "/analytics-catalog/publications"
-        const val HTTP_OK = 200
-        const val HTTP_NOT_MODIFIED = 304
-    }
-}
 
 /**
  * Host subscriber for the analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`):
@@ -187,13 +50,50 @@ internal class HttpCatalogFeedClient(
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 @InternalWowApi
-class HostDatasetCatalogSubscriber internal constructor(
+class HostDatasetCatalogSubscriber private constructor(
     private val datasets: QueryDatasets,
     private val options: HostDatasetCatalogOptions,
-    private val client: CatalogFeedClient = HttpCatalogFeedClient(options),
-    private val clock: Clock = Clock.systemUTC(),
-    private val eventStream: CatalogEventStream? = if (options.sseEnabled) HttpCatalogEventStream(options) else null,
-) : SmartLifecycle {
+    private val client: CatalogFeedClient,
+    private val clock: Clock,
+    private val eventStream: CatalogEventStream?,
+    private val ownedHttpClient: HttpClient?,
+) : SmartLifecycle, AutoCloseable {
+    private constructor(
+        datasets: QueryDatasets,
+        options: HostDatasetCatalogOptions,
+        ownedHttpClient: HttpClient?,
+        client: CatalogFeedClient?,
+        clock: Clock,
+        eventStream: CatalogEventStream?,
+    ) : this(
+        datasets = datasets,
+        options = options,
+        client = client ?: HttpCatalogFeedClient(options, requireNotNull(ownedHttpClient)),
+        clock = clock,
+        eventStream = eventStream ?: ownedHttpClient?.takeIf { options.sseEnabled }?.let {
+            HttpCatalogEventStream(options, it)
+        },
+        ownedHttpClient = ownedHttpClient,
+    )
+
+    internal constructor(
+        datasets: QueryDatasets,
+        options: HostDatasetCatalogOptions,
+        client: CatalogFeedClient? = null,
+        clock: Clock = Clock.systemUTC(),
+        eventStream: CatalogEventStream? = null,
+    ) : this(
+        datasets = datasets,
+        options = options,
+        ownedHttpClient = if (client == null || (options.sseEnabled && eventStream == null)) {
+            HttpClient.newBuilder().connectTimeout(options.requestTimeout).build()
+        } else {
+            null
+        },
+        client = client,
+        clock = clock,
+        eventStream = eventStream,
+    )
     private val lkg: DatasetCatalogLkgStore? = options.lkgPath?.let(::DatasetCatalogLkgStore)
 
     // The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805).
@@ -204,6 +104,9 @@ class HostDatasetCatalogSubscriber internal constructor(
 
     // Why each of [applied] refused for its protection is: served unavailable, or not at all, as long as it is applied.
     private val withheld = HashMap<AggregateType, String>()
+
+    // The names served unavailable for a publication this node could not read, none of them applied (#10158).
+    private val unreadable = HashSet<AggregateType>()
 
     // Whether the LKG snapshot misses what was applied last: written again at the next sync.
     private var unsaved = false
@@ -286,7 +189,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             return@withLock 0
         }
         val updated = result as CatalogFeedResult.Updated
-        val changes = applyFeed(updated.feed, full = full)
+        val changes = applyFeed(updated.feed, updated.unread, full = full)
         cursor = maxOf(cursor, updated.feed.cursor)
         lastEtag = updated.etag
         if (full) lastFullSync = now
@@ -309,9 +212,17 @@ class HostDatasetCatalogSubscriber internal constructor(
         cursor = maxOf(cursor, snapshot.cursor)
     }
 
-    private fun applyFeed(feed: CatalogDatasetPublications.Feed, full: Boolean): Int {
+    private fun applyFeed(
+        feed: CatalogDatasetPublications.Feed,
+        unread: List<UnreadPublication>,
+        full: Boolean,
+    ): Int {
         var changes = 0
         val seen = HashSet<AggregateType>()
+        unread.forEach { publication ->
+            seen += publication.name
+            if (refuseUnread(publication)) changes++
+        }
         for (descriptor in feed.datasets) {
             val name = descriptor.aggregateType
             if (descriptor.status == CatalogDatasetPublications.STATUS_RETIRED) {
@@ -322,7 +233,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             if (applyDescriptor(descriptor)) changes++
         }
         if (full) {
-            val vanished = applied.keys.filter { it !in seen }
+            val vanished = (applied.keys + unreadable).filter { it !in seen }
             vanished.forEach { name -> if (removeCatalogDataset(name)) changes++ }
             if (refusedByName.keys.retainAll(seen + applied.keys)) publishRefused()
         }
@@ -386,8 +297,41 @@ class HostDatasetCatalogSubscriber internal constructor(
         }
         applied[name] = descriptor
         withheld.remove(name)
+        unreadable.remove(name)
         if (refusedByName.remove(name) != null) publishRefused()
         return true
+    }
+
+    /**
+     * Refuses [publication], which this node could not read (#10158): it is listed, and its name is served unavailable,
+     * as one whose protection the node cannot read is, since what was served under it may protect less than the
+     * publication asks for. Nothing of it is applied, so a publication the node reads, the one before it included,
+     * serves the name again. A file's dataset the catalog does not replace stays served.
+     */
+    private fun refuseUnread(publication: UnreadPublication): Boolean {
+        val name = publication.name
+        // Under file-first the file's dataset is served and the catalog's publication skipped, read or not.
+        if (name in fileDatasets && options.precedence == DatasetPrecedence.FILE_FIRST) return false
+        refuse(name, IllegalArgumentException("its publication does not read: ${publication.reason}"))
+        if (name in fileDatasets && options.precedence != DatasetPrecedence.CATALOG_FIRST) return false
+        applied.remove(name)
+        withheld.remove(name)
+        unreadable += name
+        unsaved = true
+        if (datasets[name]?.unavailable == UNREADABLE_PUBLICATION) return false
+        val dataset = datasets[name]?.withUnavailable(UNREADABLE_PUBLICATION)
+            ?: CatalogDatasetPublications.toUnavailableDataset(
+                CatalogDatasetPublications.Descriptor("${name.context}.${name.name}", name.context, name.name),
+                UNREADABLE_PUBLICATION,
+            )
+        return try {
+            datasets.put(dataset)
+            true
+        } catch (refused: IllegalArgumentException) {
+            drop(name, refused)
+        } catch (refused: IllegalStateException) {
+            drop(name, refused)
+        }
     }
 
     /**
@@ -437,7 +381,8 @@ class HostDatasetCatalogSubscriber internal constructor(
 
     private fun removeCatalogDataset(name: AggregateType): Boolean {
         withheld.remove(name)
-        if (applied.remove(name) == null) {
+        val wasUnreadable = unreadable.remove(name)
+        if (applied.remove(name) == null && !wasUnreadable) {
             if (refusedByName.remove(name) != null) publishRefused()
             return false
         }
@@ -525,15 +470,30 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     override fun stop() {
+        val activeJob = job
         val activeSse = sseJob
         scope?.cancel()
         runCatching { (eventStream as? AutoCloseable)?.close() }
-        if (activeSse != null) {
-            runBlocking { withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { activeSse.join() } }
+        runCatching { (client as? AutoCloseable)?.close() }
+        ownedHttpClient?.let {
+            runCatching { it.shutdownNow() }
+            runCatching { it.close() }
+        }
+        if (activeJob != null || activeSse != null) {
+            runBlocking {
+                withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {
+                    activeSse?.join()
+                    activeJob?.join()
+                }
+            }
         }
         scope = null
         job = null
         sseJob = null
+    }
+
+    override fun close() {
+        stop()
     }
 
     override fun isRunning(): Boolean = job?.isActive == true
@@ -545,6 +505,9 @@ class HostDatasetCatalogSubscriber internal constructor(
 
         /** Why a dataset whose publication this node cannot read the protection of is unavailable. */
         const val UNREADABLE_PROTECTION: String = "this node cannot read its protection"
+
+        /** Why a dataset whose publication this node could not read is unavailable (#10158). */
+        const val UNREADABLE_PUBLICATION: String = "this node cannot read its publication"
 
         private const val MIN_BACKOFF_MS: Long = 10L
         private const val MAX_SSE_RECONNECT_DELAY_MS: Long = 30_000L

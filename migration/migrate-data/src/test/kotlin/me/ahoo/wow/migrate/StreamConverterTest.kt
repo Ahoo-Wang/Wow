@@ -198,8 +198,12 @@ class StreamConverterTest {
         )
         val blank = transfer.copy(events = listOf(event("owner_transferred", """{"toOwnerId":""}""")))
         converter(map).convert(blank).scope.ownerId.assert().isEqualTo("customer-1")
+        // A payload without the field the transfer reads, or no object at all: V10 could not read it (#10033).
         val notObject = transfer.copy(events = listOf(event("owner_transferred", "\"customer-3\"")))
-        converter(map).convert(notObject).events.single().body.assert().isEqualTo("\"customer-3\"")
+        assertThrows<MigrationException> { converter(map).convert(notObject) }.message.assert()
+            .endsWith("its payload has no toOwnerId, which ${Lifecycle.OWNER_TRANSFERRED} takes as ownerId.")
+        val renamedAway = transfer.copy(events = listOf(event("owner_transferred", """{"newOwner":"customer-3"}""")))
+        assertThrows<MigrationException> { converter(map).convert(renamedAway) }
     }
 
     @Test

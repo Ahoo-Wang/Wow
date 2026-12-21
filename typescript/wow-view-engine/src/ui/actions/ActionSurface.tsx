@@ -16,6 +16,7 @@ import type { RecordKey } from '../../model/index.js';
 import type { RecordRow } from '../../record/index.js';
 import type { RecordViewRuntime } from '../../runtime/index.js';
 import { reportError, viewPlace } from '../../runtime/failure/failures.js';
+import { actionsOver } from '../../runtime/actionNeeds.js';
 import { watchedActions } from '../../runtime/actionReads.js';
 import {
   offeredAt,
@@ -78,6 +79,8 @@ interface ActionSurfaceOptions {
 /** What a record surface draws of its actions, each where it goes. */
 interface ActionSurface {
   controller: KeyedRecordActions;
+  /** The actions as the controller asks them: masked fields read in. */
+  rules: RecordActions | undefined;
   /** A record's actions, in its row or card; `undefined` when it has none. */
   row?(row: RecordRow): ReactNode;
   /** A record's actions in its detail; `undefined` when it has none. */
@@ -146,7 +149,7 @@ export function useActionSurface({
   // tells `onIssue` of a field they did not fetch (`actionReads.ts`); in
   // production these are the host's actions as declared.
   const rules = useMemo(
-    () => watchedActions(actions, runtime, table.rows),
+    () => watchedActions(actionsOver(actions, runtime), runtime, table.rows),
     [actions, runtime, table.rows],
   );
   const controller = useKeyedRecordActions({
@@ -284,6 +287,7 @@ export function useActionSurface({
 
   return {
     controller,
+    rules,
     ...optional('row', drawRow('row')),
     ...optional('detail', drawRow('detail')),
     ...optional('bulk', drawBulk),

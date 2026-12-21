@@ -12,13 +12,14 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { columnHidden, columnPinned } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  actionsOver,
+  columnHidden,
+  columnPinned,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { RecordKey, TextResolver } from '@ahoo-wang/wow-view-engine';
 import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
-import type {
-  FieldDefinition,
-  RecordViewConfig,
-} from '@ahoo-wang/wow-view-engine';
+import type { RecordViewConfig } from '@ahoo-wang/wow-view-engine';
 import { validateKanban } from '@ahoo-wang/wow-view-engine/spi';
 import type { SummaryRow } from '@ahoo-wang/wow-view-engine';
 import type { RecordActions } from '@ahoo-wang/wow-view-engine';
@@ -36,13 +37,13 @@ import { buildRecordActionsSummary } from './inspectRecordActions.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectRecordView } from './projectedView.js';
 import {
-  isSensitiveFieldDefinition,
   maskedOrNull,
-  qualifiedFields,
   REDACTED_VALUE,
   redactObjectFields,
   redactRecordCells,
+  type RedactMatcher,
 } from './redact.js';
+import { withheldPaths, type WithholdsPath } from './withheldConditions.js';
 import {
   containsMarkerValue,
   resolveJsonText,
@@ -107,16 +108,18 @@ function collectRecordWarnings(params: {
  */
 export function laneIsSensitive(
   laneField: string | undefined,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
 ): boolean {
+  if (laneField === undefined) return false;
+  if (typeof matcher === 'function') return matcher(laneField);
   return (
-    laneField !== undefined &&
-    isSensitiveFieldDefinition(fieldsByName.get(laneField), laneField)
+    redactRecordCells({ [laneField]: 'x' }, matcher)[laneField] ===
+    REDACTED_VALUE
   );
 }
 
 /**
- * Whether `config` lays its records out as a kanban over a sensitive lane
+ * Whether `config` lays its records out as a kanban over a withheld lane
  * field. Its lanes are one query each, so their rows, order and counts
  * tell which lane a record is in: a tool shows none of them.
  */
@@ -125,17 +128,16 @@ export function isSensitiveKanban(
     readonly layout?: string;
     readonly kanban?: { readonly lane?: string };
   },
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
 ): boolean {
   return (
-    config.layout === 'kanban' &&
-    laneIsSensitive(config.kanban?.lane, fieldsByName)
+    config.layout === 'kanban' && laneIsSensitive(config.kanban?.lane, matcher)
   );
 }
 
 /**
  * `view_run_action`'s refusal on a record view that is a kanban over a
- * sensitive lane field: which rows it holds tells their lane.
+ * withheld lane field: which rows it holds tells their lane.
  */
 export function closedKanbanRefusal(binding: RecordSurfaceBinding):
   | {
@@ -149,7 +151,7 @@ export function closedKanbanRefusal(binding: RecordSurfaceBinding):
   if (
     !isSensitiveKanban(
       runtime.getSnapshot().applied,
-      qualifiedFields(runtime.definition.fields),
+      withheldPaths(runtime.definition),
     )
   ) {
     return undefined;
@@ -165,7 +167,7 @@ export function closedKanbanRefusal(binding: RecordSurfaceBinding):
 
 /**
  * Whether the record view an export of `entry` (or its dashboard panel
- * `panelId`) would read is a kanban over a sensitive lane field.
+ * `panelId`) would read is a kanban over a withheld lane field.
  */
 export function isClosedKanbanEntry(
   entry: SurfaceRegistrationEntry,
@@ -180,7 +182,7 @@ export function isClosedKanbanEntry(
   if (runtime?.kind !== 'record') return false;
   return isSensitiveKanban(
     runtime.getSnapshot().applied,
-    qualifiedFields(runtime.definition.fields),
+    withheldPaths(runtime.definition),
   );
 }
 
@@ -222,16 +224,13 @@ export const LANES_WITHHELD =
 /** A record result's summaries as a tool shows them, masked as its cells are. */
 function summariesOf(
   resultRecord: { readonly summaries?: SummaryRow | null } | null,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  withholdsPath: WithholdsPath,
 ): Readonly<Record<string, ToolJsonValue>> | null {
   if (!resultRecord?.summaries) return null;
   const out: Record<string, ToolJsonValue> = {};
   for (const [index, cell] of Object.entries(resultRecord.summaries.cells)) {
-    // A summary of a sensitive field is masked as its cells are.
-    const sensitive = isSensitiveFieldDefinition(
-      fieldsByName.get(cell.field),
-      cell.field,
-    );
+    // A summary of a withheld field is masked as its cells are.
+    const sensitive = withholdsPath(cell.field);
     out[index] = toToolJson({
       field: cell.field,
       function: cell.function,
@@ -271,8 +270,6 @@ export function buildRecordInspect(options: {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
   const def = runtime.definition;
-  // Element fields too (`items.cost`): a row is masked at every depth.
-  const fieldsByName = qualifiedFields(def.fields);
   const colByField = new Map(draft.table.columns.map(col => [col.field, col]));
   const resultRecord =
     snap.result?.data.kind === 'record' ? snap.result.data : null;
@@ -305,11 +302,11 @@ export function buildRecordInspect(options: {
     }
   }
 
-  const summaries = summariesOf(resultRecord, fieldsByName);
+  const summaries = summariesOf(resultRecord, projected.withholdsPath);
 
   const kanban =
     draft.layout === 'kanban' && view?.lanes
-      ? isSensitiveKanban(snap.applied, fieldsByName)
+      ? isSensitiveKanban(snap.applied, projected.withholdsPath)
         ? {
             laneField: snap.applied.kanban?.lane ?? '',
             withheld: LANES_WITHHELD,
@@ -355,7 +352,7 @@ export function buildRecordInspect(options: {
       })
     : undefined;
 
-  const closed = isSensitiveKanban(snap.applied, fieldsByName);
+  const closed = isSensitiveKanban(snap.applied, projected.withholdsPath);
   const listed = closed ? [] : (view?.rows ?? []);
   // Which rows a sensitive kanban keeps selected tells their lane.
   const shownSelection = closed ? [] : snap.selection;
@@ -368,7 +365,7 @@ export function buildRecordInspect(options: {
           items: listed.slice(0, rowLimit).map(row => ({
             key: row.key,
             selected: selectionSet.has(row.key),
-            cells: redactRecordCells(row.data, fieldsByName),
+            cells: redactRecordCells(row.data, projected.withholdsPath),
           })),
         }
       : undefined;
@@ -380,7 +377,12 @@ export function buildRecordInspect(options: {
           key: detail.openKey,
           status: detail.status,
           ...(detail.record
-            ? { fields: redactObjectFields(detail.record, fieldsByName) }
+            ? {
+                fields: redactObjectFields(
+                  detail.record,
+                  projected.withholdsPath,
+                ),
+              }
             : {}),
         }
       : undefined;
@@ -388,7 +390,7 @@ export function buildRecordInspect(options: {
   const actionsOut =
     include.has('actions') && (declaredActions || actionProvider)
       ? buildRecordActionsSummary({
-          declaredActions,
+          declaredActions: actionsOver(declaredActions, runtime),
           actionProvider,
           allRows: listed,
           selectedKeys: shownSelection,

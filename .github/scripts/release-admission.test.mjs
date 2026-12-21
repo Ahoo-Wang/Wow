@@ -32,6 +32,7 @@ import {
   requireReleaseBranch,
   requireSuccessfulJob,
 } from './release-admission.mjs';
+import { NEW_BASELINES_RUN } from './ci-run.mjs';
 
 const run = {
   id: 1,
@@ -94,21 +95,43 @@ test('the release commit needs a completed full (dispatch) run whose gate and re
     [{ ...run, event: 'push' }],
     [{ ...run, event: 'pull_request' }],
     [run, { ...run, id: 2, status: 'in_progress', conclusion: null }],
+    // One that took new screenshot baselines compared no picture.
+    [{ ...run, display_title: NEW_BASELINES_RUN }],
   ])
     assert.throws(() =>
       requireCompletedRun(latestRun(runs, 'target'), 'target'),
     );
-  // Newer push or pull request runs for the same commit do not shadow it.
+  // Newer push, pull request or new-baselines runs for the same commit do not shadow it.
   assert.equal(
     latestRun(
       [
         run,
         { ...run, id: 2, event: 'pull_request', conclusion: 'failure' },
         { ...run, id: 3, event: 'push', conclusion: 'failure' },
+        { ...run, id: 4, display_title: NEW_BASELINES_RUN },
       ],
       'target',
     ),
     run,
+  );
+  // ci.yml names that run so, and no other.
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    ci.includes(
+      `\nrun-name: \${{ github.event_name == 'workflow_dispatch' && inputs.update-screenshots && '${NEW_BASELINES_RUN}' || '' }}\n`,
+    ),
+  );
+  // Its other inputs, were there any, would need a name too.
+  assert.deepEqual(
+    [
+      .../\n {2}workflow_dispatch:\n {4}inputs:\n((?: {6}.*\n)+)/
+        .exec(ci)[1]
+        .matchAll(/^ {6}([\w-]+):$/gm),
+    ].map(([, name]) => name),
+    ['update-screenshots'],
   );
   // A failed gate or failed required job still rejects the run and names it.
   assert.throws(

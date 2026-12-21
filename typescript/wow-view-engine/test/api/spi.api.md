@@ -111,6 +111,11 @@ interface ActionRefusal {
 }
 
 // @public
+export function actionsOver(list: RecordActions | undefined, runtime: {
+    readonly definition: DataViewDefinition;
+} | null): RecordActions | undefined;
+
+// @public
 export interface ActionSplit {
     able: RecordKey[];
     // (undocumented)
@@ -2121,6 +2126,9 @@ export function panelsOf(config: Pick<DashboardViewConfig, 'panels'>): readonly 
 export function panelTab(config: Pick<DashboardViewConfig, 'tabs'>, panel: Pick<DashboardPanel, 'tab'>): string | null;
 
 // @public
+export type PanelTime = (panel: DashboardViewPanel) => FieldDefinition | null | undefined;
+
+// @public
 interface ParallelData {
     metrics: string[];
     omitted: number;
@@ -2241,6 +2249,7 @@ interface RecordAction {
     // (undocumented)
     readonly label: string;
     readonly moves?: string;
+    readonly needs?: readonly string[];
     readonly on?: readonly ActionPlace[];
     readonly primary?: boolean;
     run(row: RecordRow, input: ActionInput, options: {
@@ -2675,6 +2684,11 @@ interface ScatterSpec {
 }
 
 // @public
+export function scopeHandedOn(runtime: {
+    readonly scopeFilter: FilterTree | null;
+}): FilterTree | null;
+
+// @public
 export function scopeRefusal(own: Issue[], merged: Issue[]): Issue[];
 
 // @public
@@ -2983,6 +2997,9 @@ export function withRootSearch(tree: FilterTree, field: string, text: string): F
 
 // @public
 export function withScopeFilter<C extends DataViewConfig>(config: C, scope: FilterTree | null): C;
+
+// @public
+export function withTimeBindings(config: DashboardViewConfig, timeOf: PanelTime): DashboardViewConfig;
 
 // @public
 export function wordReferences(text: string, word: (fn: MetricFunction, label: string, condition?: Pick<MetricCondition, 'value'>) => string): string;

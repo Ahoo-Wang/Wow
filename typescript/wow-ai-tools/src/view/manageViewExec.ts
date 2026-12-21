@@ -18,7 +18,7 @@ import { sameCaller } from '@ahoo-wang/wow-view-engine/spi';
 import type { WriteHandle } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
 import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
-import { safeViewTitle } from './withheldConditions.js';
+import { safeViewTitle } from './withheldTitles.js';
 
 /** Supported `view_manage` action names. */
 export const VIEW_MANAGE_ACTIONS = [

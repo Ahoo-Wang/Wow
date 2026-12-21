@@ -45,6 +45,7 @@ export const actionsZhCN = {
   'label.action.options.retry': '重新加载',
   'label.action.unseen': '不在当前这一页上',
   'label.action.not-offered': '这条记录不提供此操作',
+  'label.action.target-withheld': '数据源隐去了这条记录属于谁，因此不发送',
   'label.action.unavailable': '现在不可用',
   'label.action.failed': '失败，未给出原因',
   'label.action.timed-out': '超时未答复',

@@ -45,6 +45,7 @@ import {
   watchActionReads,
   watchedActions,
 } from '../src/runtime/actionReads.js';
+import { actionsOver } from '../src/runtime/actionNeeds.js';
 import { issueHint } from '../src/runtime/failure/issueReport.js';
 import { DataWorkbench, en, zhCN } from '../src/ui/index.js';
 import {
@@ -291,6 +292,26 @@ describe('the proxy a rule reads a row through', () => {
       told: found.map(issue => String(issue.params?.field)),
     };
   }
+
+  it('watches an action read for what it needs, and a frozen one, without throwing', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const watched = runtime(recordConfig());
+    watchActionReads(watched, () => {}, new Set());
+    const declared = actions([
+      {
+        id: 'look',
+        label: 'Look',
+        needs: ['id'],
+        available: () => 'Closed',
+        run: () => Promise.resolve(),
+      },
+    ]);
+    const frozen = Object.freeze({ ...declared[0]!, needs: undefined });
+    for (const list of [actionsOver(declared, watched), [frozen]]) {
+      const [action] = watchedActions(list, watched, [ROW])!;
+      expect(action!.available!(ROW, { now: new Date(0) })).toBe('Closed');
+    }
+  });
 
   it('reads a nested field the rows fetch as it is, and tells of its unfetched sibling', () => {
     expect(

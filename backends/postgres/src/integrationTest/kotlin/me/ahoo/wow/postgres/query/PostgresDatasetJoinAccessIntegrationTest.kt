@@ -36,6 +36,7 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.QueryCaller
@@ -46,6 +47,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.policy.ColumnAction
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
@@ -323,22 +325,34 @@ class PostgresDatasetJoinAccessIntegrationTest {
                 .list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             rowsFalse.map { it["order_id"].asString() }.assert().containsExactly("o1")
 
-            // 3. Layer 3 AND + k-anonymity on PostgreSQL: minGroupCount = 2 drops bucket of size 1, keeps bucket of size 2!
+            // 3. Layer 3 AND row filter + MASK on row-level list, and fail-closed k-anonymity when minGroupCount = 2.
             val amountAttr: AccessAttribute.Single<Any, Int> = AccessAttribute.single(
                 "amount",
                 Int::class.javaObjectType
             )
-            val layer3 = DatasetPolicyResolver { _, _, _ ->
+            val layer3Row = DatasetPolicyResolver { _, _, _ ->
+                DatasetPolicyDecision.of(
+                    rowFilter = AccessPredicate.Comparison(amountAttr, AccessOperator.IN, listOf(100, 200, 300)),
+                    columnActions = mapOf("store_name" to ColumnAction.MASK),
+                )
+            }
+            val gwLayer3Row = buildEngine(dsKeepUnmatched, listOf(layer3Row)).datasets[dsKeepUnmatched.name]!!
+            val l3Rows = gwLayer3Row.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
+            l3Rows.map { it["order_id"].asString() }.assert().containsExactly("o1", "o3")
+            l3Rows.all { it["store_name"].asString() == "***" }.assert().isTrue()
+
+            val layer3KAnon = DatasetPolicyResolver { _, _, _ ->
                 DatasetPolicyDecision.of(
                     rowFilter = AccessPredicate.Comparison(amountAttr, AccessOperator.IN, listOf(100, 200, 300)),
                     columnActions = mapOf("store_name" to ColumnAction.MASK),
                     minGroupCount = 2,
                 )
             }
-            val gwLayer3 = buildEngine(dsKeepUnmatched, listOf(layer3)).datasets[dsKeepUnmatched.name]!!
-            val l3Rows = gwLayer3.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
-            l3Rows.map { it["order_id"].asString() }.assert().containsExactly("o1", "o3")
-            l3Rows.all { it["store_name"].asString() == "***" }.assert().isTrue()
+            val gwLayer3 = buildEngine(dsKeepUnmatched, listOf(layer3KAnon)).datasets[dsKeepUnmatched.name]!!
+            val denied = org.junit.jupiter.api.assertThrows<RuntimeException> {
+                gwLayer3.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
+            }
+            (denied as QueryError).errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
 
             // Grouping by a MASKed column (store_name) is rejected; grouping by tenant_id ('t1' has 2 rows: o1 & o3)
             // passes minGroupCount = 2; COUNT on o1 alone (1 < 2) is suppressed to 0!
@@ -352,15 +366,24 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     alice,
                 ).toList()
             }
+            // A sum over a NOT NULL column needs no count of its own: the column grants no IS NOT NULL test.
             val grouped = gwLayer3.aggregate(
                 AggregationQuery(
                     filter = MatchAllFilter,
                     groupBy = listOf(AggregationGroup.Terms.of(QueryField("tenant_id"), "t")),
-                    metrics = listOf(AggregationMetric.Count("n")),
+                    metrics = listOf(
+                        AggregationMetric.Count("n"),
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField("amount")),
+                            "total",
+                        ),
+                    ),
                 ),
                 alice,
             ).toList()
             grouped.single()["n"].asLong().assert().isEqualTo(2L)
+            grouped.single().propertyNames().toList().assert().containsExactlyInAnyOrder("t", "n", "total")
             gwLayer3.count(CountQuery(EqualFilter(QueryField("order_id"), "o1")), alice).count.assert().isEqualTo(0L)
         }
 }

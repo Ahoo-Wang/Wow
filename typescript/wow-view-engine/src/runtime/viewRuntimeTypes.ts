@@ -185,8 +185,9 @@ export interface ViewRuntime<C extends ViewConfig = ViewConfig> {
    * asked for is in force.
    *
    * A refusal is the host's condition and not the view's defect, so it is not
-   * among `state.issues` and does not stop the view (D17-5): a view opened
-   * under a scope its definition cannot take runs un-narrowed and says this.
+   * among `state.issues`. One a view is opened under holds it: it asks nothing
+   * (`runtime.scope.refused`) until `setScopeFilter` gives one it can, `null`
+   * included; one refused later leaves the scope before it in force.
    * Read rather than only returned by `setScopeFilter`, because a scope goes
    * in at construction as well, and a host that opened one through
    * `ViewEngine.open` has no return value to read it from.
@@ -565,7 +566,8 @@ export interface OpenOptions {
    * An outer condition in force from the first query, in the view's own field
    * names. It is admitted with the config rather than after it, so a host that
    * scopes a view — an order page showing one customer's shipments — never
-   * lets an unscoped query leave, and never shows rows outside its scope.
+   * lets an unscoped query leave, and never shows rows outside its scope: one
+   * the definition refuses holds the view (`ViewRuntime.refusedScopeFilter`).
    */
   scopeFilter?: FilterTree | null;
   /**

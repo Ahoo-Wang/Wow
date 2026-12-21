@@ -192,7 +192,7 @@ class SchemeDServicePeerResolutionTest {
                 override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> =
                     emptyFlow()
             }
-            return QueryBackendBinding.of(backend, readingGovernedSources(inMemory.storage))
+            return QueryBackendBinding.of(backend, inMemory.storage)
         }
     }
 

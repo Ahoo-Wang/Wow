@@ -21,7 +21,6 @@ import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.ProblemException
@@ -107,7 +106,6 @@ private suspend fun authorize(
     statuses: ErrorStatuses,
 ) {
     val caller = authenticator.authenticate(request)
-    Negotiation.checkAcceptable(request, alsoEventStream = false)
     statuses.refuseConfined(caller, "read the node's subscriptions")
     val action = RouteAction(
         CommandRoutes.RESERVED_CONTEXT,

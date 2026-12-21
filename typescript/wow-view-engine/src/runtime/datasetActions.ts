@@ -107,7 +107,12 @@ export interface DatasetReferenceActionsOptions {
   readonly referenceActions: DatasetReferenceActions;
   /** Entity-level bindings whose typed `actions` override generic commands by command name. */
   readonly entities?: readonly EntityActionsOverride[];
-  /** Explicit per-dataset overrides replacing generic commands by command name or action id. */
+  /**
+   * Explicit per-dataset overrides replacing generic commands: by action id
+   * (`{field}:{command}`), by `{context}.{aggregate}:{command}`, or by the
+   * command name alone, which gives way to an entity's own action where
+   * several entities of the dataset have the command.
+   */
   readonly overrides?: RecordActions;
   /** Optional `Wow-Wait` plan forwarded to `DatasetActionsClient.send`. */
   readonly wait?: unknown;
@@ -138,6 +143,14 @@ export function datasetReferenceActions(
   const flatOverrides = new Map<string, RecordAction>();
   for (const action of overrides ?? []) flatOverrides.set(action.id, action);
 
+  // Which entities have a command: a bare name in `overrides` says none.
+  const entitiesWith = (command: string) =>
+    new Set(
+      referenceActions.fields
+        .filter(field => field.commands.some(each => each.name === command))
+        .map(field => `${field.context}.${field.aggregate}`),
+    ).size;
+
   const groups: DatasetEntityActionGroup[] = [];
   const allActions: RecordAction[] = [];
 
@@ -152,15 +165,20 @@ export function datasetReferenceActions(
     const groupActions: RecordAction[] = [];
     for (const cmd of refField.commands) {
       const actionId = `${refField.field}:${cmd.name}`;
+      // The most specific match first, the dataset's own before the entity's.
       const entityOverride =
         entityOverrides.get(actionId) ??
         entityOverrides.get(`${entityKey}:${cmd.name}`) ??
         entityOverrides.get(cmd.name);
-      const directOverride =
-        flatOverrides.get(actionId) ??
-        flatOverrides.get(`${entityKey}:${cmd.name}`) ??
-        flatOverrides.get(cmd.name);
-      const chosenOverride = directOverride ?? entityOverride;
+      const chosenOverride =
+        [actionId, `${entityKey}:${cmd.name}`]
+          .map(id => flatOverrides.get(id) ?? entityOverrides.get(id))
+          .find(found => found !== undefined) ??
+        // Both name the command alone: the dataset's replaces the entity's
+        // where no other entity has it, and gives way where one has.
+        (entitiesWith(cmd.name) > 1
+          ? (entityOverrides.get(cmd.name) ?? flatOverrides.get(cmd.name))
+          : (flatOverrides.get(cmd.name) ?? entityOverrides.get(cmd.name)));
 
       if (chosenOverride) {
         if (entityOverride === chosenOverride)
@@ -228,6 +246,11 @@ function genericCommandAction(
     label: nonBlank(command.description) ?? command.name,
     ...(form ? { form } : {}),
     hidden: row => targetIdOf(row.data, refField.field) === null,
+    // Masked, either would be sent as the id or the tenant itself.
+    needs: [
+      refField.field,
+      ...(refField.tenantField ? [refField.tenantField] : []),
+    ],
     run: async (row, input, { signal }) => {
       const id = targetIdOf(row.data, refField.field);
       if (id === null)

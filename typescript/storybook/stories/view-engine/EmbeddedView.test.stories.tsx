@@ -239,13 +239,8 @@ export const ScopeRefusedOnOpen: Story = {
     await expect(
       canvas.queryByText(zhCN['label.view.needs-fixing']),
     ).toBeNull();
-    // And the un-narrowed result is on screen under the alert, as it is for
-    // a narrowing refused later: the page not getting the range it asked for
-    // is no reason to withhold what the view does say.
-    const table = await canvas.findByRole('table');
-    await waitFor(() =>
-      expect(readColumn(table, '订单号')).toEqual(PENDING_BY_AMOUNT),
-    );
+    // Nothing was asked: the alert stands where the result would (#9902).
+    await expect(canvas.queryByRole('table')).toBeNull();
   },
 };
 

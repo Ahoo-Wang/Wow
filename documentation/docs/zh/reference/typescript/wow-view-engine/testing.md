@@ -76,13 +76,14 @@ export type AdmitFinding = Issue & { definitionId: string };
 | `changesAt(key?)` | `now` 之后某条记录的可用性最早自己翻转的时刻 |
 | `run(id, key, input?)` | 像引擎那样给一条记录发命令：不接受时以原因拒绝（`ActionRefusedError`），否则就是宿主自己的 `run` |
 
-`options.now` 是规则被问的时刻（`Date`），缺省为当前时间。
+`options.now` 是规则被问的时刻（`Date`），缺省为当前时间。`options.runtime` 是记录读自的视图，与界面拿到的相同：操作 `needs` 的字段，视图定义把它遮蔽或从不交出时被拒绝，与屏幕上一样。
 
 ```ts
 export declare function actionHarness(list: RecordActions, rows: readonly ActionRow[], input?: ActionHarnessOptions): ActionHarness;
 
 export interface ActionHarnessOptions {
   now?: () => Date;
+  runtime?: { readonly definition: DataViewDefinition } | null;
 }
 
 export interface ActionHarness {

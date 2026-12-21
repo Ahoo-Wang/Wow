@@ -233,6 +233,7 @@ public final class me/ahoo/wow/viewstore/api/view/ViewClaimed {
 }
 
 public final class me/ahoo/wow/viewstore/api/view/ViewCreated {
+	public static final field Companion Lme/ahoo/wow/viewstore/api/view/ViewCreated$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/viewstore/api/ViewKind;Lme/ahoo/wow/viewstore/api/ViewAudience;Ljava/lang/String;Ljava/util/Map;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
@@ -243,6 +244,7 @@ public final class me/ahoo/wow/viewstore/api/view/ViewCreated {
 	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/viewstore/api/ViewKind;Lme/ahoo/wow/viewstore/api/ViewAudience;Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/viewstore/api/view/ViewCreated;
 	public static synthetic fun copy$default (Lme/ahoo/wow/viewstore/api/view/ViewCreated;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/viewstore/api/ViewKind;Lme/ahoo/wow/viewstore/api/ViewAudience;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/viewstore/api/view/ViewCreated;
 	public fun equals (Ljava/lang/Object;)Z
+	public static final fun fromRevision1 (Ltools/jackson/databind/node/ObjectNode;)Ltools/jackson/databind/node/ObjectNode;
 	public final fun getAppId ()Ljava/lang/String;
 	public final fun getAudience ()Lme/ahoo/wow/viewstore/api/ViewAudience;
 	public final fun getConfig ()Ljava/util/Map;
@@ -251,6 +253,10 @@ public final class me/ahoo/wow/viewstore/api/view/ViewCreated {
 	public final fun getTitle ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/viewstore/api/view/ViewCreated$Companion {
+	public final fun fromRevision1 (Ltools/jackson/databind/node/ObjectNode;)Ltools/jackson/databind/node/ObjectNode;
 }
 
 public final class me/ahoo/wow/viewstore/api/view/ViewRenamed {
@@ -265,16 +271,22 @@ public final class me/ahoo/wow/viewstore/api/view/ViewRenamed {
 }
 
 public final class me/ahoo/wow/viewstore/api/view/ViewSaved {
+	public static final field Companion Lme/ahoo/wow/viewstore/api/view/ViewSaved$Companion;
 	public fun <init> (Lme/ahoo/wow/viewstore/api/ViewKind;Ljava/util/Map;)V
 	public final fun component1 ()Lme/ahoo/wow/viewstore/api/ViewKind;
 	public final fun component2 ()Ljava/util/Map;
 	public final fun copy (Lme/ahoo/wow/viewstore/api/ViewKind;Ljava/util/Map;)Lme/ahoo/wow/viewstore/api/view/ViewSaved;
 	public static synthetic fun copy$default (Lme/ahoo/wow/viewstore/api/view/ViewSaved;Lme/ahoo/wow/viewstore/api/ViewKind;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/viewstore/api/view/ViewSaved;
 	public fun equals (Ljava/lang/Object;)Z
+	public static final fun fromRevision1 (Ltools/jackson/databind/node/ObjectNode;)Ltools/jackson/databind/node/ObjectNode;
 	public final fun getConfig ()Ljava/util/Map;
 	public final fun getKind ()Lme/ahoo/wow/viewstore/api/ViewKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/viewstore/api/view/ViewSaved$Companion {
+	public final fun fromRevision1 (Ltools/jackson/databind/node/ObjectNode;)Ltools/jackson/databind/node/ObjectNode;
 }
 
 public final class me/ahoo/wow/viewstore/api/view/ViewShared {

@@ -14,18 +14,16 @@
 import { CommandClient, newRequestId } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
-import type {
-  ToolConfirmationPrompt,
-  ToolConfirmDecision,
-  ToolJsonObject,
-  ToolJsonValue,
-  WowTool,
-} from '../core/contract.js';
 import {
-  ConfirmationSnapshotStore,
-  snapshotKeyOf,
-  stableFingerprint,
-} from '../core/snapshots.js';
+  type ConfirmedPlanOutcome,
+  defineConfirmedTool,
+} from '../core/confirmedTool.js';
+import type {
+  ToolJsonObject,
+  WowTool,
+  WowToolErrorCode,
+} from '../core/contract.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import {
   type CommandConfirmationSnapshot,
   type CommandResolvedMode,
@@ -52,6 +50,19 @@ import {
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
 
+type ValidatedCommand = Extract<
+  Awaited<ReturnType<typeof validateAndResolveCommand>>,
+  { readonly ok: true }
+>;
+
+type FrozenCommand = Omit<CommandConfirmationSnapshot, 'shownAt'>;
+
+interface PlannedCommand {
+  readonly checked: ValidatedCommand;
+  readonly bodyFingerprint: string;
+  readonly resolvedMode: CommandResolvedMode;
+}
+
 /**
  * Builds the `wow_command_execute` tool with allowlist enforcement,
  * Manifest `$defs` validation, `preferForm` mode freezing, and anti-TOCTOU
@@ -67,13 +78,8 @@ export function createWowCommandTool(
     readonly locale?: ToolLocale;
   },
 ): WowTool {
-  const now = options?.now ?? Date.now;
   const locale: ToolLocale = options?.locale ?? 'en';
   const maxBodyBytes = confirmationBodyBound(policy.maxConfirmationBodyBytes);
-  const snapshots = new ConfirmationSnapshotStore<CommandConfirmationSnapshot>({
-    ttlMs: options?.confirmationTtlMs,
-    now,
-  });
 
   const checkPolicyCanExecute = async (checked: {
     readonly service: string;
@@ -101,46 +107,81 @@ export function createWowCommandTool(
       signal,
     );
 
-  return {
+  return defineConfirmedTool<ToolJsonObject, PlannedCommand, FrozenCommand>({
     name: 'wow_command_execute',
     title: 'Execute Wow Command',
     description:
       'Execute an allowlisted Wow domain command via CommandClient.wait (or open and prefill its host form when preferForm is enabled) with explicit user confirmation.',
     domain: 'wow',
-    safety: 'write',
     risk: 'confirm',
-    confirm: 'user',
     parameters: WOW_COMMAND_PARAMETERS,
+    now: options?.now,
+    ttlMs: options?.confirmationTtlMs,
+    abortedMessage: 'Command execution was aborted.',
+    abortedHint: 'Request was cancelled by the caller.',
+    confirmationRequiredMessage:
+      'Explicit user confirmation is required before executing a command.',
+    confirmationRequiredHint:
+      'Present the confirmation prompt to the user first and execute only after confirmation succeeds.',
+    staleMissingMessage:
+      'Confirmation snapshot is missing or expired. Request confirmation again.',
+    staleMissingHint:
+      'Request a fresh confirmation prompt with the intended command arguments before calling execute.',
+    staleChangedMessage:
+      'Command arguments changed after user confirmation. Aborting execution.',
+    staleHint:
+      'Re-run confirmation with the exact updated arguments and obtain fresh user approval.',
 
-    async precheck(args, ctx): Promise<ToolConfirmDecision> {
-      try {
-        const checked = await validateAndResolve(args, ctx?.signal);
-        if (!checked.ok) {
-          return { allowed: false, reason: checked.message };
-        }
-        return await checkPolicyCanExecute(checked);
-      } catch (error) {
-        return {
-          allowed: false,
-          reason: formatClientError(error, ctx?.signal).message,
-        };
-      }
+    beforeExecute: args => {
+      const forbidden = rejectForbiddenArgs(args);
+      return forbidden
+        ? (toToolJsonValue(forbidden) as ToolJsonObject)
+        : undefined;
     },
 
-    async confirmation(args, ctx): Promise<ToolConfirmationPrompt> {
+    plan: async (
+      args,
+      ctx,
+      phase,
+    ): Promise<ConfirmedPlanOutcome<PlannedCommand>> => {
       let checked: Awaited<ReturnType<typeof validateAndResolve>>;
       try {
         checked = await validateAndResolve(args, ctx.signal);
       } catch (error) {
-        return buildCommandUnavailablePrompt(
-          locale,
-          formatClientError(error, ctx.signal).message,
-        );
+        const formatted = formatClientError(error, ctx.signal);
+        if (phase === 'execute') {
+          return {
+            ok: false,
+            code: formatted.code,
+            message: formatted.message,
+            error: toToolJsonValue(
+              enrichClientError(formatted, {
+                command:
+                  typeof args.command === 'string' ? args.command : undefined,
+              }),
+            ) as ToolJsonObject,
+          };
+        }
+        return {
+          ok: false,
+          code: formatted.code,
+          message: formatted.message,
+        };
       }
       if (!checked.ok) {
-        return buildCommandUnavailablePrompt(locale, checked.message);
+        return {
+          ok: false,
+          code: checked.code as WowToolErrorCode,
+          message: checked.message,
+          error: toToolJsonValue(
+            toolError(checked.code as WowToolErrorCode, checked.message, {
+              hints: checked.hints,
+              details: checked.details,
+            }),
+          ) as ToolJsonObject,
+        };
       }
-      if (policy.canExecute) {
+      if (phase !== 'execute' && policy.canExecute) {
         let decision: { readonly allowed: boolean; readonly reason?: string };
         try {
           decision = await checkPolicyCanExecute(checked);
@@ -151,45 +192,96 @@ export function createWowCommandTool(
           };
         }
         if (!decision.allowed) {
-          return buildCommandUnavailablePrompt(
-            locale,
-            decision.reason ??
+          return {
+            ok: false,
+            code: 'forbidden',
+            message:
+              decision.reason ??
               `Command "${checked.resolved.fullName}" is forbidden by policy.`,
-          );
+          };
         }
       }
       const canOpenForm =
         checked.preferForm &&
         policy.preferFormOpener?.canOpen(checked.resolved.fullName) === true;
-      const resolvedMode: CommandResolvedMode = canOpenForm
-        ? 'open_form'
-        : 'direct_execute';
-      const bodyFingerprint = stableFingerprint(checked.body);
-      const key = commandSnapshotKey(
-        ctx,
-        checked.service,
-        checked.resolved.fullName,
-        checked.aggregateId,
-        bodyFingerprint,
-      );
-      snapshots.put(
-        key,
-        {
-          service: checked.service,
-          command: checked.resolved.fullName,
-          targetAggregateKey: checked.targetAggregateKey,
-          aggregateId: checked.aggregateId,
-          expectedVersion: checked.expectedVersion,
-          waitName: checked.waitName,
-          preferForm: checked.preferForm,
-          bodyFingerprint,
-          resolvedMode,
-          shown: shownRequest(checked.sent),
-          shownAt: now(),
+      return {
+        ok: true,
+        plan: {
+          checked,
+          bodyFingerprint: stableFingerprint(checked.body),
+          resolvedMode: canOpenForm ? 'open_form' : 'direct_execute',
         },
-        ctx.signal,
-      );
+      };
+    },
 
+    fallbackKey: (_args, plan, ctx) =>
+      commandSnapshotKey(
+        ctx,
+        plan.checked.service,
+        plan.checked.resolved.fullName,
+        plan.checked.aggregateId,
+        plan.bodyFingerprint,
+      ),
+
+    freeze: ({ checked, bodyFingerprint, resolvedMode }) => ({
+      service: checked.service,
+      command: checked.resolved.fullName,
+      targetAggregateKey: checked.targetAggregateKey,
+      aggregateId: checked.aggregateId,
+      expectedVersion: checked.expectedVersion,
+      waitName: checked.waitName,
+      preferForm: checked.preferForm,
+      bodyFingerprint,
+      resolvedMode,
+      shown: shownRequest(checked.sent),
+    }),
+
+    afterTake: async ({ checked }, ctx) => {
+      if (!policy.canExecute) return undefined;
+      let decision: { readonly allowed: boolean; readonly reason?: string };
+      try {
+        decision = await checkPolicyCanExecute(checked);
+      } catch (error) {
+        const formatted = formatClientError(error, ctx.signal);
+        return toToolJsonValue(
+          formatted.code === 'aborted'
+            ? formatted
+            : toolError('forbidden', formatted.message, {
+                hints: [
+                  'Host command execution precheck failed; do not retry without resolving the policy error.',
+                ],
+              }),
+        ) as ToolJsonObject;
+      }
+      if (!decision.allowed) {
+        return toToolJsonValue(
+          toolError(
+            'forbidden',
+            decision.reason ??
+              `Command "${checked.resolved.fullName}" is forbidden by policy.`,
+            {
+              hints: [
+                'Host policy blocked this command; do not retry the same call and inform the user.',
+              ],
+            },
+          ),
+        ) as ToolJsonObject;
+      }
+      return undefined;
+    },
+
+    matches: (snapshot, { checked, bodyFingerprint }) =>
+      snapshot.service === checked.service &&
+      snapshot.command === checked.resolved.fullName &&
+      snapshot.targetAggregateKey === checked.targetAggregateKey &&
+      snapshot.aggregateId === checked.aggregateId &&
+      snapshot.expectedVersion === checked.expectedVersion &&
+      snapshot.waitName === checked.waitName &&
+      snapshot.preferForm === checked.preferForm &&
+      snapshot.bodyFingerprint === bodyFingerprint &&
+      snapshot.shown === shownRequest(checked.sent),
+
+    prompt: ({ checked, resolvedMode }, args) => {
       const summary =
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? args.summary.trim()
@@ -215,135 +307,10 @@ export function createWowCommandTool(
       });
     },
 
-    async discardConfirmation(args, ctx): Promise<void> {
-      if (ctx.callId !== undefined && ctx.callId !== '') {
-        snapshots.delete(snapshotKeyOf(ctx));
-        return;
-      }
-      const checked = await validateAndResolve(args, ctx.signal);
-      if (checked.ok) {
-        snapshots.delete(
-          commandSnapshotKey(
-            ctx,
-            checked.service,
-            checked.resolved.fullName,
-            checked.aggregateId,
-            stableFingerprint(checked.body),
-          ),
-        );
-      }
-    },
+    unavailablePrompt: reason => buildCommandUnavailablePrompt(locale, reason),
 
-    async execute(args, ctx): Promise<ToolJsonValue> {
-      const forbidden = rejectForbiddenArgs(args);
-      if (forbidden) return toToolJsonValue(forbidden);
-
-      if (ctx.confirmedAt === undefined) {
-        return toToolJsonValue(
-          toolError(
-            'confirmation_required',
-            'Explicit user confirmation is required before executing a command.',
-            {
-              hints: [
-                'Present the confirmation prompt to the user first and execute only after confirmation succeeds.',
-              ],
-            },
-          ),
-        );
-      }
-
+    execute: async (args, ctx, { checked }, snapshot) => {
       try {
-        const checked = await validateAndResolve(args, ctx.signal);
-        if (!checked.ok) {
-          return toToolJsonValue(
-            toolError(checked.code, checked.message, {
-              hints: checked.hints,
-              details: checked.details,
-            }),
-          );
-        }
-
-        const bodyFingerprint = stableFingerprint(checked.body);
-        const key = commandSnapshotKey(
-          ctx,
-          checked.service,
-          checked.resolved.fullName,
-          checked.aggregateId,
-          bodyFingerprint,
-        );
-        const snapshot = snapshots.take(key);
-
-        if (policy.canExecute) {
-          let decision: { readonly allowed: boolean; readonly reason?: string };
-          try {
-            decision = await checkPolicyCanExecute(checked);
-          } catch (error) {
-            const formatted = formatClientError(error, ctx.signal);
-            return toToolJsonValue(
-              formatted.code === 'aborted'
-                ? formatted
-                : toolError('forbidden', formatted.message, {
-                    hints: [
-                      'Host command execution precheck failed; do not retry without resolving the policy error.',
-                    ],
-                  }),
-            );
-          }
-          if (!decision.allowed) {
-            return toToolJsonValue(
-              toolError(
-                'forbidden',
-                decision.reason ??
-                  `Command "${checked.resolved.fullName}" is forbidden by policy.`,
-                {
-                  hints: [
-                    'Host policy blocked this command; do not retry the same call and inform the user.',
-                  ],
-                },
-              ),
-            );
-          }
-        }
-
-        if (!snapshot) {
-          return toToolJsonValue(
-            toolError(
-              'stale_confirmation',
-              'Confirmation snapshot is missing or expired. Request confirmation again.',
-              {
-                hints: [
-                  'Request a fresh confirmation prompt with the intended command arguments before calling execute.',
-                ],
-              },
-            ),
-          );
-        }
-
-        const matchesSnapshot =
-          ctx.confirmedAt >= snapshot.shownAt &&
-          snapshot.service === checked.service &&
-          snapshot.command === checked.resolved.fullName &&
-          snapshot.targetAggregateKey === checked.targetAggregateKey &&
-          snapshot.aggregateId === checked.aggregateId &&
-          snapshot.expectedVersion === checked.expectedVersion &&
-          snapshot.waitName === checked.waitName &&
-          snapshot.preferForm === checked.preferForm &&
-          snapshot.bodyFingerprint === bodyFingerprint &&
-          snapshot.shown === shownRequest(checked.sent);
-        if (!matchesSnapshot) {
-          return toToolJsonValue(
-            toolError(
-              'stale_confirmation',
-              'Command arguments changed after user confirmation. Aborting execution.',
-              {
-                hints: [
-                  'Re-run confirmation with the exact updated arguments and obtain fresh user approval.',
-                ],
-              },
-            ),
-          );
-        }
-
         if (snapshot.resolvedMode === 'open_form') {
           if (
             !policy.preferFormOpener ||
@@ -359,7 +326,7 @@ export function createWowCommandTool(
                   ],
                 },
               ),
-            );
+            ) as ToolJsonObject;
           }
           const opened = await policy.preferFormOpener.open({
             command: checked.resolved.fullName,
@@ -376,7 +343,7 @@ export function createWowCommandTool(
                   'Opening the host command form failed; inspect the error message or inform the user.',
                 ],
               }),
-            );
+            ) as ToolJsonObject;
           }
           return {
             ok: true,
@@ -390,7 +357,7 @@ export function createWowCommandTool(
 
         const endpoint = registry.resolve(checked.service);
         if (!endpoint.ok) {
-          return toToolJsonValue(endpoint.error);
+          return toToolJsonValue(endpoint.error) as ToolJsonObject;
         }
 
         const commandClient = new CommandClient(
@@ -464,8 +431,8 @@ export function createWowCommandTool(
             command:
               typeof args.command === 'string' ? args.command : undefined,
           }),
-        );
+        ) as ToolJsonObject;
       }
     },
-  };
+  });
 }

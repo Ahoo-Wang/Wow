@@ -103,6 +103,9 @@ export function actionHarness(list: RecordActions, rows: readonly ActionRow[], i
 // @public (undocumented)
 export interface ActionHarnessOptions {
     now?: () => Date;
+    runtime?: {
+        readonly definition: DataViewDefinition;
+    } | null;
 }
 
 // @public
@@ -1563,6 +1566,7 @@ interface RecordAction {
     // (undocumented)
     readonly label: string;
     readonly moves?: string;
+    readonly needs?: readonly string[];
     readonly on?: readonly ActionPlace[];
     readonly primary?: boolean;
     run(row: RecordRow, input: ActionInput, options: {

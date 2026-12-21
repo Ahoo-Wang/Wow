@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "assistantsApiClient.ts": "61a018549f1e6b8c482b24c736f97a4b521aff08b4a1db948201e6accb883ed0",
+    "assistantsApiClient.ts": "b690bb369f3880103a59c63398b969c04a519f5e7a23fe0f6a32d3de8c782b6e",
     "audioApiClient.ts": "8c4c070eeaaf33c07d806347ed2463a7bafba266a11521f1835d0ed2efebaa68",
     "auditLogsApiClient.ts": "7fd88961e066fa936d3c6ad6df8eeea1ece01c51dbdc585b5eed5a3990309b4f",
     "batchApiClient.ts": "db33b7b0d343735b794de85003487f4da3b68c20238b836397f91ccd2730638e",
@@ -26,7 +26,7 @@
     "projectUserRoleAssignmentsApiClient.ts": "727ea3b40794412ea7b58a4ba95627dd5bba61fa227085ddc47c2e3eb196d8f7",
     "projectsApiClient.ts": "0e79945b2f481aa20df3f1714b322ffbb8319477f2d74ac136cddc51a8b28e5a",
     "realtimeApiClient.ts": "5bb34217ac3ce15d6ed999c3a5c6478a6c35a2bd3b7b83fff169360cd52864be",
-    "responsesApiClient.ts": "23ee2f75b7f7c5b1502c35416148f4f6c4432e63876e663ddc3eec33db50dfa6",
+    "responsesApiClient.ts": "dbc5ae4c2ac51d852c35e2eac0c3195b441a8d234eccfdef2e3c1701a210cf31",
     "rolesApiClient.ts": "3b4c4c1343e49c067ee795868730502e5d1de4d92804c1da9f24ea2f76ee836b",
     "types.ts": "85eb2881cf0f98ceda2ce0f691fd22da8b88c78213aebb35d3dfda5f15326672",
     "uploadsApiClient.ts": "2664c1d2ddfe12a87b67a77e887d006557044f6a524a133058794ca80aaaf47f",

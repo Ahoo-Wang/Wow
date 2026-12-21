@@ -1,0 +1,194 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(InternalWowApi::class)
+
+package me.ahoo.wow.spring.boot.query
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicReference
+
+/** Each publication of the catalog's feed is read on its own (#10158). */
+class CatalogFeedPublicationsTest {
+    @Test
+    fun `a publication that does not read is refused under its name, and the rest of the feed is served (#10158)`(
+        @TempDir tempDir: Path,
+    ) {
+        val lines = AggregateType("shop", "lines")
+        val totals = AggregateType("shop", "totals")
+        val unreadable = """{"name":"shop.lines","context":"shop","dataset":"lines","catalogVersion":"two"}"""
+        val nullItem = descriptorJson("totals", 1).replace(""""accessSources":[]""", """"accessSources":[null]""")
+        val nameless = """{"name":"shop.","context":" ","dataset":"x"}"""
+        val responseBody = AtomicReference(
+            feedJson(
+                1000L,
+                datasetsJson = listOf(descriptorJson("orders", 1), unreadable, nullItem, nameless).joinToString(",")
+            ),
+        )
+        val responseEtag = AtomicReference("\"e1\"")
+        withCatalogServer(responseBody, responseEtag, mutableListOf()) { port ->
+            val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = HostDatasetCatalogSubscriber(datasets, options)
+            subscriber.sync()
+
+            subscriber.synced.assert().isTrue()
+            subscriber.degraded.assert().isNull()
+            datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
+            subscriber.refused.keys.assert().containsExactlyInAnyOrder(lines, totals)
+            subscriber.refused.getValue(totals).assert().contains("holds null")
+            listOf(lines, totals).forEach {
+                datasets[it]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+            }
+
+            // One it reads serves the name again; one gone from a full feed leaves it.
+            responseBody.set(feedJson(1001L, datasetsJson = descriptorJson("lines", 2)))
+            responseEtag.set("\"e2\"")
+            subscriber.sync()
+            datasets[lines]!!.unavailable.assert().isNull()
+            datasets[lines]!!.title.assert().isEqualTo("Orders v2")
+            datasets[totals].assert().isNull()
+            subscriber.refused.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `a null in a map, a list that is none, a retirement and a name served before are each read as they say`(
+        @TempDir tempDir: Path,
+    ) {
+        val orders = AggregateType("shop", "orders")
+        val lines = AggregateType("shop", "lines")
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
+        val responseEtag = AtomicReference("\"e1\"")
+        withCatalogServer(responseBody, responseEtag, mutableListOf()) { port ->
+            val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = HostDatasetCatalogSubscriber(datasets, options)
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isNull()
+
+            // A null among the fields: the name served before is served unavailable, with what protected it.
+            val nullField = descriptorJson("orders", 2).replace(""""fields":{""", """"fields":{"x":null,""")
+            responseBody.set(
+                feedJson(1001L, datasetsJson = listOf(nullField, descriptorJson("lines", 1)).joinToString(","))
+            )
+            responseEtag.set("\"e2\"")
+            subscriber.sync()
+            subscriber.degraded.assert().isNull()
+            datasets[orders]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+            datasets[orders]!!.title.assert().isEqualTo("Orders v1")
+            subscriber.refused.keys.assert().containsExactly(orders)
+
+            // A feed whose list of datasets is none fails the sync, and every dataset stays as it was.
+            responseBody.set("""{"channel":"stable","cursor":1002,"datasets":{}}""")
+            responseEtag.set("\"e3\"")
+            runCatching { subscriber.sync() }.isFailure.assert().isTrue()
+            datasets[lines].assert().isNotNull()
+
+            // A retirement is taken though the rest of it does not read.
+            val retired = """{"name":"shop.lines","context":"shop","dataset":"lines","status":"RETIRED","catalogVersion":"x"}"""
+            responseBody.set(
+                feedJson(1003L, datasetsJson = listOf(descriptorJson("orders", 3), retired).joinToString(","))
+            )
+            responseEtag.set("\"e4\"")
+            subscriber.sync()
+            datasets[lines].assert().isNull()
+            datasets[orders]!!.title.assert().isEqualTo("Orders v3")
+            subscriber.refused.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `the feed is read publication by publication, its own fields as a whole`() {
+        fun read(json: String) = CatalogFeedReading.read(json.toByteArray())
+        assertThrows<IllegalStateException> { read("[]") }
+        read("""{"channel":"stable","cursor":7}""").let { (feed, unread) ->
+            feed.cursor.assert().isEqualTo(7L)
+            feed.datasets.assert().isEmpty()
+            unread.assert().isEmpty()
+        }
+        val nested = descriptorJson("totals", 1).replace(""""accessSources":[]""", """"accessSources":[{"x":[null]}]""")
+        val numbered = """{"name":"shop.x","context":1,"dataset":"x"}"""
+        val unnamed = """{"name":"shop.x","context":"shop"}"""
+        read(feedJson(1L, datasetsJson = listOf(nested, numbered, unnamed).joinToString(","))).let { (feed, unread) ->
+            feed.datasets.assert().isEmpty()
+            unread.map { it.name }.assert().containsExactly(AggregateType("shop", "totals"))
+        }
+    }
+
+    @Test
+    fun `a publication that does not read is refused by the file's precedence, and a listener's refusal serves nothing`():
+        Unit = runBlocking {
+        val orders = AggregateType("shop", "orders")
+        val unread = listOf(UnreadPublication(orders, "a value of another type"))
+        val feed = CatalogDatasetPublications.Feed(channel = "stable", cursor = 1L)
+        fun subscriber(datasets: QueryDatasets, precedence: DatasetPrecedence) = HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(endpoint = "http://catalog", precedence = precedence),
+            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"e1\"", unread) },
+        )
+        fun fromFile() = QueryDatasets().apply {
+            put(
+                QueryDataset.of(orders) {
+                    tenant("tenant_id")
+                    title("From File")
+                    field("tenant_id") {}
+                },
+            )
+        }
+        // File-first: the file's dataset, and no refusal listed.
+        fromFile().let { datasets ->
+            subscriber(datasets, DatasetPrecedence.FILE_FIRST).apply { sync() }.refused.assert().isEmpty()
+            datasets[orders]!!.unavailable.assert().isNull()
+        }
+        // Reject-conflict: listed, and the file's dataset served.
+        fromFile().let { datasets ->
+            subscriber(datasets, DatasetPrecedence.REJECT_CONFLICT).apply { sync() }.refused.keys.assert()
+                .containsExactly(orders)
+            datasets[orders]!!.title.assert().isEqualTo("From File")
+        }
+        // Catalog-first: the name served unavailable, once, however often the feed says it.
+        fromFile().let { datasets ->
+            val catalogFirst = subscriber(datasets, DatasetPrecedence.CATALOG_FIRST)
+            catalogFirst.sync().assert().isEqualTo(1)
+            catalogFirst.sync().assert().isEqualTo(0)
+            datasets[orders]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        }
+        // A listener that refuses the unavailable dataset too: nothing is served under the name.
+        listOf<(AggregateType) -> Unit>({ check(it != orders) }, { require(it != orders) }).forEach { refuse ->
+            val datasets = QueryDatasets()
+            datasets.listen(
+                object : me.ahoo.wow.query.dataset.QueryDatasetListener {
+                    override fun validate(change: me.ahoo.wow.query.dataset.QueryDatasetChange) =
+                        refuse(change.dataset.name)
+
+                    override fun apply(change: me.ahoo.wow.query.dataset.QueryDatasetChange) = Unit
+                },
+            )
+            subscriber(datasets, DatasetPrecedence.CATALOG_FIRST).apply { sync() }.refused.keys.assert()
+                .containsExactly(orders)
+            datasets[orders].assert().isNull()
+        }
+    }
+}

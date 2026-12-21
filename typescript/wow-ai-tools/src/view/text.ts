@@ -11,7 +11,20 @@
  * limitations under the License.
  */
 
+import {
+  containsMarkerValue,
+  formatBoundedList,
+  isPlainObject as isRecordObject,
+  suggestClosestNames as rankClosestNames,
+} from '../core/textUtils.js';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+
+export {
+  containsMarkerValue,
+  formatBoundedList,
+  isRecordObject,
+  rankClosestNames,
+};
 import { say, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import { SortDirections } from './wire.js';
 import type {
@@ -167,67 +180,7 @@ export function truncateText(value: string, maxChars: number): string {
     : `${value.slice(0, maxChars - 1)}…`;
 }
 
-/** Checks whether an unknown value is a non-null plain object record. */
-export function isRecordObject(
-  value: unknown,
-): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** Formats an unknown argument value safely for error messages without `[object Object]`. */
 export function formatUnknownArg(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
-}
-
-/** Formats up to `max` unique string items for concise self-correcting error hints. */
-export function formatBoundedList(items: readonly string[], max = 10): string {
-  const unique = [...new Set(items)];
-  if (unique.length <= max) return unique.join(', ');
-  return `${unique.slice(0, max).join(', ')} (+${unique.length - max} more)`;
-}
-
-function tokenizeName(raw: string): readonly string[] {
-  return raw
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-}
-
-/** Ranks `candidates` by token/substring similarity to `target` (bounded to `max`). */
-export function rankClosestNames(
-  target: string,
-  candidates: readonly string[],
-  max = 10,
-): readonly string[] {
-  const unique = [...new Set(candidates)];
-  const needle = target.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const targetTokens = new Set(tokenizeName(target));
-  return unique
-    .map(name => {
-      const flat = name.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const tokens = tokenizeName(name);
-      let score = 0;
-      if (flat === needle) score += 100;
-      else if (flat.includes(needle) || needle.includes(flat)) score += 40;
-      for (const tok of tokens) {
-        if (targetTokens.has(tok)) score += 15;
-      }
-      return { name, score };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, max)
-    .map(entry => entry.name);
-}
-
-/** Returns `true` when `value` contains `marker` anywhere inside nested JSON values. */
-export function containsMarkerValue(value: unknown, marker: string): boolean {
-  if (value === marker) return true;
-  if (Array.isArray(value)) {
-    return value.some(item => containsMarkerValue(item, marker));
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.values(value).some(item => containsMarkerValue(item, marker));
-  }
-  return false;
 }

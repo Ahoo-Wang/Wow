@@ -160,9 +160,12 @@ const SKILLS_PATH =
   /^(?:skills\/|scripts\/(?:test_)?validate_wow_skills\.py$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's image-platforms job: the proof that the binfmt and BuildKit images
 // image-deploy.yml's push job names build linux/amd64 and linux/arm64, with no
-// push (#8474). Decided apart from RULES, by IMAGE_PLATFORMS_PATH: what it
+// push (#8474), and the five Dockerfiles image-deploy.yml releases built the
+// same way (#9988). Decided apart from RULES, by IMAGE_PLATFORMS_PATH: what it
 // proves can change only with image-deploy.yml (a Renovate bump of either
-// reference included), its own Dockerfile, or the workflow that defines it.
+// reference included), its own Dockerfile, one of the five (a base-image bump
+// included) or a .dockerignore beside one, or the workflow that defines it
+// (workflow-images.test.mjs holds the five to the release's matrix).
 const IMAGE_PLATFORMS = 'imagePlatforms';
 // ci.yml's workflow-lint job also holds every image a workflow job pulls to
 // its pin (workflow-images.test.mjs, #8474). Decided apart from RULES, by
@@ -175,7 +178,7 @@ const IMAGE_PINS = 'imagePins';
 const IMAGE_PINS_PATH =
   /^(?:renovate\.json$|(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+|test|deploy)\/.*\.(?:ya?ml|sh|env)$|\.github\/gcp-ci\/.*\.tf$|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
 const IMAGE_PLATFORMS_PATH =
-  /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
+  /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$|(?:platform\/ops\/ops-server|platform\/view-store\/view-store-server|platform\/analytics\/(?:catalog|insights)\/server|migration\/migrate-data)\/(?:Dockerfile|Dockerfile\.dockerignore|\.dockerignore)$)/;
 
 // A light scope stands in for a full one when only Markdown changed, so it
 // turns off again once any path turns the full scope on.
@@ -211,6 +214,11 @@ const RULES = [
   [
     /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/(?:test|expected|scripts)\//,
     [TYPESCRIPT, SDK],
+  ],
+  // wow-ai-tools' selfAuditQueryAndNormalize.test.ts checks view-engine's issue surface.
+  [
+    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
+    [TYPESCRIPT, SDK, VIEW_ENGINE],
   ],
   [/^typescript\/wow-view-engine\/test\//, [TYPESCRIPT, VIEW_ENGINE]],
   // View-engine and the stories build on the client and the React hooks; the
@@ -255,9 +263,10 @@ const RULES = [
   ],
   // Reference pages that a package's own unit tests pin (#7614):
   // - wow-client's exactNumbers.test.ts and aggregationNumbers.test.ts read
-  //   json-values.md;
+  //   json-values.md, and metricNumbers.test.ts reads typescript/queries.md;
   // - wow-generator's documentedCli.test.ts reads programmatic-api.md.
   [/^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/, [DOCS, SDK]],
+  [/^documentation\/docs\/(?:en|zh)\/typescript\/queries\.md$/, [DOCS, SDK]],
   [
     /^documentation\/docs\/(?:en|zh)\/reference\/typescript\/wow-generator\/programmatic-api\.md$/,
     [DOCS, SDK],
@@ -321,6 +330,22 @@ const RULES = [
     /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
     [SDK],
   ],
+  // Kotlin sources read directly by TypeScript contract tests:
+  // - wow-generator's manifestNameRules.test.ts reads ContractSources.kt;
+  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt.
+  [
+    /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
+    [SDK],
+  ],
+  [
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    [SDK],
+  ],
+  // Metrics snapshot and catalog server config read by documentation/test/observability-names.test.mjs.
+  [
+    /^(?:edge\/observability\/src\/test\/resources\/metrics\.json|platform\/analytics\/catalog\/server\/src\/main\/kotlin\/me\/ahoo\/wow\/analytics\/catalog\/server\/AnalyticsCatalogConfiguration\.kt)$/,
+    [DOCS],
+  ],
   // The single version source: quality checks every package.json against it.
   [/^gradle\.properties$/, [TYPESCRIPT]],
   // The Gradle build: the JVM jobs (JVM_PATH).
@@ -347,6 +372,8 @@ const RULES = [
       WORKFLOWS,
     ],
   ],
+  // documentation/test/last-updated.test.mjs reads documentation-deploy.yml.
+  [/^\.github\/workflows\/documentation-deploy\.yml$/, [DOCS, WORKFLOWS]],
   // The nightly Firefox and WebKit run never runs on a pull request; Prettier
   // still checks the file.
   [
@@ -457,7 +484,19 @@ const UNIT_RULES = [
     () => ['wow-generator'],
   ],
   [
-    /^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/,
+    /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
+    () => ['wow-generator'],
+  ],
+  [
+    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
+    () => ['wow-ai-tools'],
+  ],
+  [
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    () => ['wow-client'],
+  ],
+  [
+    /^documentation\/docs\/(?:en|zh)\/(?:reference\/json-values|typescript\/queries)\.md$/,
     () => ['wow-client'],
   ],
   [

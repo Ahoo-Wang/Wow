@@ -539,6 +539,8 @@ export interface ProjectedAnalysisView {
     // (undocumented)
     readonly withholds: Withholds;
     // (undocumented)
+    readonly withholdsAlias: WithholdsPath;
+    // (undocumented)
     readonly withholdsPath: WithholdsPath;
 }
 
@@ -584,6 +586,8 @@ export interface ProjectedRecordView {
     readonly title: string;
     // (undocumented)
     readonly withholds: Withholds;
+    // (undocumented)
+    readonly withholdsPath: WithholdsPath;
 }
 
 // @public
@@ -973,6 +977,8 @@ export function withheldSafeError<T>(read: () => Promise<T>, target: {
     readonly view: ViewRuntime<DataViewConfig>;
 } | {
     readonly boardOf: ViewEngine;
+    readonly board?: DashboardRuntime;
+    readonly panel?: ViewRuntime<DataViewConfig> | null;
 }, signal?: AbortSignal): Promise<{
     readonly ok: true;
     readonly value: T;

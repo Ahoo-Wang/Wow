@@ -13,6 +13,7 @@
 
 import {
   bindingsOf,
+  filterTypeOf,
   isMaskedColumn,
   isViewPanel,
   panelsOf,
@@ -33,6 +34,7 @@ import type {
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import { collectDefinitionFields } from './definitionFields.js';
+import { panelTimeField } from './panelTimeField.js';
 import { isSensitiveFieldDefinition, qualifiedFields } from './redact.js';
 
 /** Valid `mode` values accepted by `field_lookup_values`. */
@@ -233,6 +235,14 @@ export function resolvePanelDefinition(
   return null;
 }
 
+/** The definition a system view's id names (`system:<definition>:<view>`). */
+function systemDefinitionOf(
+  instanceId: string | undefined,
+): string | undefined {
+  const parts = instanceId?.split(':') ?? [];
+  return parts.length === 3 && parts[0] === 'system' ? parts[1] : undefined;
+}
+
 /** Whether a panel's saved view reference is still awaiting resolution. */
 export function awaitsPanelDefinition(
   panel: DashboardViewPanel,
@@ -240,9 +250,20 @@ export function awaitsPanelDefinition(
   engine: ViewEngine,
 ): boolean {
   if (resolvePanelDefinition(panel, runtime, engine) !== null) return false;
+  // Data the engine has no definition of yet may be registered later.
+  const definitionId =
+    panel.owned?.definitionId ?? systemDefinitionOf(panel.instanceId);
+  if (definitionId !== undefined && !engine.definitions.has(definitionId)) {
+    return true;
+  }
   const snap = runtime.getSnapshot();
-  if (!snap.resolving) return false;
   const state = (snap.panels ?? []).find(entry => entry.id === panel.id);
+  // A saved view that could not be opened: its data is not known, and may
+  // withhold what the panel is wired to.
+  if (state?.issues.some(found => found.code === 'dashboard.panel.failed')) {
+    return true;
+  }
+  if (!snap.resolving) return false;
   return !(
     state?.issues.some(found => found.code === 'dashboard.panel.unavailable') ??
     false
@@ -254,8 +275,13 @@ export function wiresOf(
   name: string,
   board: DashboardViewConfig,
   definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
+  timeOf: (
+    panel: DashboardViewPanel,
+    definition: DataViewDefinition | null,
+  ) => FieldDefinition | null | undefined,
 ): readonly FilterWire[] {
-  const isTime = timeFilterOf(board)?.name === name;
+  const filter = timeFilterOf(board);
+  const isTime = filter?.name === name;
   return panelsOf(board).flatMap(panel => {
     if (!isViewPanel(panel)) return [];
     const definition = definitionOf(panel);
@@ -269,7 +295,14 @@ export function wiresOf(
         panel.instanceId,
         panelField,
       ]);
-    if (isTime && bound.length === 0 && !definition && !panel.ignoresTime) {
+    // A wire the time filter is to get once the engine reads the panel's
+    // view: its data is not known yet, or the field it is timed at is not
+    // wired yet.
+    const time = definition ? timeOf(panel, definition) : undefined;
+    const awaited =
+      !definition ||
+      (time != null && filterTypeOf(time.kind) === filterTypeOf(filter?.kind));
+    if (isTime && bound.length === 0 && awaited && !panel.ignoresTime) {
       return [
         {
           panelId: panel.id,
@@ -333,7 +366,7 @@ function wiresShown(
     resolvePanelDefinition(panel, runtime, engine);
   const marked = withholdsAnywhere(engine);
   return shownBoards(runtime).map(board =>
-    wiresOf(name, board, defOf).filter(
+    wiresOf(name, board, defOf, panelTimeField(runtime)).filter(
       wire =>
         !wire.isToCome ||
         marked ||

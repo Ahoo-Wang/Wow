@@ -26,7 +26,12 @@ import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.http.caller.verifyCaller
+import me.ahoo.wow.http.command.Negotiation
+import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.tooLargeProblem
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
@@ -87,18 +92,23 @@ fun accessResolveRoutes(
     val aggregates: Map<AggregateType, AggregateManifest> = manifest.contexts.flatMap { context ->
         context.aggregates.map { AggregateType(context.name, it.name) to it }
     }.toMap()
+    val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val problems = FailureProblems.of(manifest, statuses, emptyList())
     val handler = AccessResolveHandler(
         aggregates = aggregates,
         access = access,
         callerResolver = callerResolver,
         readAuthorizer = readAuthorizer,
         options = options,
+        statuses = statuses,
         policyVersionOf = policyVersionOf,
         ttlSecondsOf = ttlSecondsOf,
         requireService = requireService,
     )
     return coRouter {
-        POST(InternalHttp.ACCESS_RESOLVE_PATH, handler::handle)
+        POST(InternalHttp.ACCESS_RESOLVE_PATH) { request ->
+            problems.answering { handler.handle(request) }
+        }
     }
 }
 
@@ -108,6 +118,7 @@ private class AccessResolveHandler(
     private val callerResolver: CallerResolver,
     private val readAuthorizer: ReadAuthorizer,
     private val options: WowHttpOptions,
+    private val statuses: ErrorStatuses,
     private val policyVersionOf: (AggregateType) -> String,
     private val ttlSecondsOf: (AggregateType) -> Int,
     private val requireService: Boolean,
@@ -127,18 +138,22 @@ private class AccessResolveHandler(
                     "forward a full authenticated identity (such as CoSec-Identity) to ${InternalHttp.ACCESS_RESOLVE_PATH}.",
             )
         }
-        val caller = callerResolver.resolve(request)
-            ?: return unauthenticated("Missing or invalid full caller identity credentials.")
-        if (caller.service) {
-            return forbidden(
-                "A service identity cannot be evaluated as an end-user caller on ${InternalHttp.ACCESS_RESOLVE_PATH}."
-            )
+        if (
+            !options.spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true) &&
+            request.headers().firstHeader(WowHeaders.SPACE) != null
+        ) {
+            return malformed("${WowHeaders.SPACE} is not read on this host: send ${options.spaceHeader} instead.")
         }
+        val caller = verifyCaller(
+            caller = callerResolver.resolve(request),
+            spaceHeaderValue = request.headers().firstHeader(options.spaceHeader),
+            statuses = statuses,
+            internalPort = false,
+            platformRoles = options.platformRoles,
+        )
         if (caller.subject == null) {
             return unauthenticated("An anonymous caller without a subject cannot resolve delegated access policies.")
         }
-        Caller.reservedSubjectRefusal(caller)?.let { return forbidden(it) }
-        options.platformRoles.refusalOf(caller)?.let { return forbidden(it) }
 
         val items = when (val parsed = parseBatch(request)) {
             is ParseOutcome.Failure -> return parsed.response
@@ -209,6 +224,7 @@ private class AccessResolveHandler(
     }
 
     private suspend fun parseBatch(request: ServerRequest): ParseOutcome {
+        Negotiation.checkJsonBody(request, "The body", typeRequired = true)
         val bytes = try {
             request.awaitBytesOrNull()
         } catch (_: DataBufferLimitException) {

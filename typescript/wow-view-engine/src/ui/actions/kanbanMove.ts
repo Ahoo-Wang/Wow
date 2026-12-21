@@ -27,14 +27,21 @@ import type { KanbanMove } from '../record/kanbanDrag.js';
  * held over with that lane's value as its input, and run through the
  * surface's controller — the same path a press on the card's menu takes, so
  * it asks first where the action says so, says how it went and reads the
- * view again. `undefined` when the host declared no move for this field.
+ * view again. It asks the surface's `rules`, the actions as its controller
+ * runs them, so a drop the press would refuse is refused while dragging.
+ * `undefined` when the host declared no move for this field.
  */
 export function kanbanMove(
-  controller: RecordActionsController,
-  list: RecordActions | undefined,
+  {
+    controller,
+    rules,
+  }: {
+    controller: RecordActionsController;
+    rules: RecordActions | undefined;
+  },
   field: string | undefined,
 ): KanbanMove | undefined {
-  const action = moveActionFor(list, field);
+  const action = moveActionFor(rules, field);
   if (!action) return undefined;
   return {
     can: (row, value) => {

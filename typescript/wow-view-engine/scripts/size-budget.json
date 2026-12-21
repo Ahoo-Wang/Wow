@@ -10,8 +10,8 @@
       "reason": "Raised 2026-12-14 to 282,000 B, about 17% over the 240,687 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
     "./spi": {
-      "gzip": 230000,
-      "reason": "Set 2026-12-20 with headless extension SPI entry for @ahoo-wang/wow-ai-tools (D644); shares chunks with the root headless layers (<=228,000 B ceiling)."
+      "gzip": 125000,
+      "reason": "Tightened 2026-12-20 to 125,000 B (~21% over the 103,426 B measured) so accidental chunk leaks into @ahoo-wang/wow-view-engine/spi are caught immediately."
     },
     "./ui": {
       "gzip": 965000,

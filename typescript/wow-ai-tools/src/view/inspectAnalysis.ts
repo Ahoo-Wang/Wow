@@ -27,7 +27,6 @@ import type {
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
-import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { chartInsightsShown } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
@@ -162,14 +161,8 @@ export function buildAnalysisInspect({
   const def = runtime.definition;
   const cap = def.analysis;
   const scope = cap ? analysisScope(def, cap, draft) : null;
-  const appliedScope = cap ? analysisScope(def, cap, snap.applied) : null;
   const bounds = limitBounds(cap, runtime.limits);
   const fieldsByName = new Map(def.fields.map(field => [field.name, field]));
-  const analysisFieldsByAlias = buildAnalysisExportFieldMaps(
-    def.fields,
-    snap.applied,
-    appliedScope?.reachable,
-  ).redactionMap;
   const resultView =
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
@@ -265,7 +258,7 @@ export function buildAnalysisInspect({
       ? chartInsightsShown(
           resultView.chart,
           snap.applied,
-          analysisFieldsByAlias,
+          projected.withholdsAlias,
         )
       : undefined;
   const insights =
@@ -288,10 +281,10 @@ export function buildAnalysisInspect({
           atLimit: resultView.atLimit ?? null,
           narrowed: resultView.narrowed === true,
           totals: resultView.totals
-            ? redactRecordCells(resultView.totals, analysisFieldsByAlias)
+            ? redactRecordCells(resultView.totals, projected.withholdsAlias)
             : null,
           overall: resultView.overall
-            ? redactRecordCells(resultView.overall, analysisFieldsByAlias)
+            ? redactRecordCells(resultView.overall, projected.withholdsAlias)
             : null,
           resultIssues: drawnIssues.map(found =>
             toToolJsonObject({
@@ -302,7 +295,7 @@ export function buildAnalysisInspect({
           ),
           rows: resultView.rows
             .slice(0, rowLimit)
-            .map(row => redactRecordCells(row, analysisFieldsByAlias)),
+            .map(row => redactRecordCells(row, projected.withholdsAlias)),
         }
       : undefined;
 

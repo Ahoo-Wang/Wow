@@ -79,10 +79,10 @@ import tools.jackson.databind.json.JsonMapper
  * `me.ahoo.wow.api.annotation` on the root, its state, its commands or its events is a problem that points to the
  * migration skill, and so is an identity annotation on a command's field. An event's `@Name`,
  * `@Revision` and `@Alias` and a command's `@Name` and `@Alias` flow into the model ([AliasCheck] checks the aliases).
- * The `@Upgrade` functions of the module ([UpgradeResolver]) are chained per event: an event at revision
- * `n` needs exactly one from each of the revisions 1 to `n - 1`, none missing (no upgrade at all included), and an
- * upgrade of a class that is not an event of an aggregate of the module is an error. The generated factory's last
- * parameter, `configure`, runs on the model builder after the bindings, as a general extension point.
+ * The `@Upgrade` functions of the module and of an event's class in a dependency ([UpgradeResolver]) are chained per
+ * event: an event at revision `n` needs one from each revision 1 to `n - 1`, none missing (no upgrade at all
+ * included), and an upgrade of a class that is not an event of an aggregate of the module is an error. The last
+ * parameter of the generated factory, `configure`, runs on the model builder after the bindings: an extension point.
  *
  * Subscription processors (`@Projection`, `@Reactor`, `@Saga` with `@OnEvent` handlers) are checked by
  * [SubscriptionResolver] and bound by [SubscriptionSource]: each gets

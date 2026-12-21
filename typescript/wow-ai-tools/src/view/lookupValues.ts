@@ -250,7 +250,7 @@ async function lookupFromResolvedSurface(
       definition: dataRuntime.definition,
       engine: binding.engine,
       runtime: dataRuntime,
-      isOnBoard: binding.kind === 'dashboard',
+      ...(binding.kind === 'dashboard' ? { board: binding.runtime } : {}),
       words: binding.textWords ?? depsWords,
       hostWords,
     },

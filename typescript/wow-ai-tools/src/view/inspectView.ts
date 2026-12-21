@@ -44,7 +44,7 @@ import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
 import { projectedSurfaceTitle } from './projectedView.js';
 import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
-import { safeViewTitle } from './withheldConditions.js';
+import { safeViewTitle } from './withheldTitles.js';
 import { withheldOnPanel } from './withheldBoard.js';
 import {
   ABORTED_HINT,

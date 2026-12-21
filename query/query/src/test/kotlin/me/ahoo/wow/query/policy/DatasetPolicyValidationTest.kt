@@ -211,21 +211,29 @@ class DatasetPolicyValidationTest {
             metrics = listOf(AggregationMetric.Count("_k_count")),
             having = HavingExpression.gt("_k_count", 0L),
         )
-        val reusedPlan = enforceKAnonymity(existingQuery, 3)
+        val reusedPlan = enforceKAnonymity(existingQuery, 3) { true }
         reusedPlan.countAlias.assert().isEqualTo("_k_count")
-        reusedPlan.stripAlias.assert().isNull()
+        reusedPlan.stripAliases.assert().isEmpty()
         reusedPlan.query.metrics.size.assert().isEqualTo(1)
         reusedPlan.query.having.assert().isNotNull()
+        // A caller's AND keeps its depth: its operands sit beside the minimum's, not one level below them.
+        val anded = AggregationQuery(
+            groupBy = existingQuery.groupBy,
+            metrics = existingQuery.metrics,
+            having = HavingExpression.and(HavingExpression.gt("_k_count", 0L), HavingExpression.lt("_k_count", 9L)),
+        )
+        (enforceKAnonymity(anded, 3) { true }.query.having as HavingExpression.And).operands.assert().hasSize(3)
 
         val filteredCountQuery = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms.of(QueryField("channel"), "ch")),
             metrics = listOf(AggregationMetric.Count("_k_count", EqualFilter(QueryField("region"), "east"))),
             having = HavingExpression.gt("_k_count", 0L),
         )
-        val addedPlan = enforceKAnonymity(filteredCountQuery, 3)
+        val addedPlan = enforceKAnonymity(filteredCountQuery, 3) { true }
         addedPlan.countAlias.assert().isEqualTo("_k_count_1")
-        addedPlan.stripAlias.assert().isEqualTo("_k_count_1")
-        enforceKAnonymity(existingQuery, 1).countAlias.assert().isNull()
+        addedPlan.filteredCountAliases.assert().containsExactly("_k_count")
+        addedPlan.stripAliases.assert().containsExactly("_k_count_1")
+        enforceKAnonymity(existingQuery, 1) { true }.countAlias.assert().isNull()
 
         val ungroupedQuery = AggregationQuery(
             metrics = listOf(
@@ -236,9 +244,18 @@ class DatasetPolicyValidationTest {
                 ),
             ),
         )
-        val ungroupedPlan = enforceKAnonymity(ungroupedQuery, 3)
+        val ungroupedPlan = enforceKAnonymity(ungroupedQuery, 3) { true }
         ungroupedPlan.countAlias.assert().isEqualTo("_k_count")
-        ungroupedPlan.stripAlias.assert().isEqualTo("_k_count")
+        ungroupedPlan.stripAliases.assert().containsExactly("_k_count", "_k_count_1")
+        // The sum is computed from the records that hold an amount: those are counted too.
+        ungroupedPlan.filteredCountAliases.assert().containsExactly("_k_count_1")
+        // Unless the field is never empty (a column proven to hold a value), or the query reads elements.
+        enforceKAnonymity(ungroupedQuery, 3) { false }.stripAliases.assert().containsExactly("_k_count")
+        val elements = AggregationQuery(
+            elements = listOf(AggregationElement.of(QueryField("lines"))),
+            metrics = ungroupedQuery.metrics,
+        )
+        enforceKAnonymity(elements, 3) { true }.stripAliases.assert().containsExactly("_k_count")
         ungroupedPlan.query.having.assert().isNull()
 
         val maxMetrics = (1..AggregationQuery.MAX_METRICS).map { idx ->
@@ -249,7 +266,7 @@ class DatasetPolicyValidationTest {
             )
         }
         assertThrows<QueryRequestException> {
-            enforceKAnonymity(AggregationQuery(metrics = maxMetrics), 3)
+            enforceKAnonymity(AggregationQuery(metrics = maxMetrics), 3) { true }
         }.code.assert().isEqualTo(QueryErrorCodes.INVALID_REQUEST)
     }
 

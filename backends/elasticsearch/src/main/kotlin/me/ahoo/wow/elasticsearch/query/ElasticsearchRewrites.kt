@@ -149,8 +149,28 @@ internal class ElasticsearchRewrites(
     fun follow(index: String): Job? {
         val debt = owed[index] ?: return null
         if (!debt.claim()) return null
-        // The claim is released once the look ends, however it ends.
-        return scope.launch { look(index, debt) }.apply { invokeOnCompletion { debt.release() } }
+        // Release inside finally so release happens-before Job.join() resumes; invokeOnCompletion covers
+        // an already-cancelled scope that never enters the body, guarded by compareAndSet so it can never
+        // release a later claim.
+        val released = AtomicBoolean(false)
+        val releaseOnce = {
+            if (released.compareAndSet(false, true)) debt.release()
+        }
+        var launched = false
+        return try {
+            scope.launch {
+                try {
+                    look(index, debt)
+                } finally {
+                    releaseOnce()
+                }
+            }.apply {
+                launched = true
+                invokeOnCompletion { releaseOnce() }
+            }
+        } finally {
+            if (!launched) releaseOnce()
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.

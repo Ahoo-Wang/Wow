@@ -21,7 +21,6 @@ import type {
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry } from './types.js';
-import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { blankConditionRefusal } from './filterShape.js';
@@ -47,13 +46,13 @@ import {
   scopeNotCarried,
 } from './carriedScope.js';
 import { isSensitiveKanban } from './inspectRecord.js';
-import { qualifiedFields } from './redact.js';
 import {
   admitsUnshown,
-  titledByTool,
   whyNotCarried,
+  withheldAnalysisAliases,
   withheldPaths,
 } from './withheldConditions.js';
+import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
@@ -134,7 +133,7 @@ export async function handleOpenAdHoc(
   if (blank) return toolError('invalid_arguments', blank);
   if (
     config.kind === 'record' &&
-    isSensitiveKanban(config, qualifiedFields(def.fields))
+    isSensitiveKanban(config, withheldPaths(def))
   ) {
     return toolError(
       'forbidden',
@@ -239,7 +238,7 @@ export async function handleOpenAdHoc(
             insights: chartInsightsShown(
               data.view.chart,
               config,
-              buildAnalysisExportFieldMaps(def.fields, config).redactionMap,
+              withheldAnalysisAliases(def, config),
             ),
           }
         : {}),
@@ -253,8 +252,8 @@ export async function handleOpenAdHoc(
 /**
  * The active surface's scope as an ad-hoc view of `def` running `config`
  * takes it: as it is within the same dataset, carried whole onto another,
- * and admitted with `config` as the runtime admits it (which runs
- * un-narrowed where it refuses a scope), or an error where any of it cannot
+ * and admitted with `config` as the runtime admits it (which asks
+ * nothing where it refuses a scope), or an error where any of it cannot
  * be; none where no surface is active.
  */
 function scopeCarriedOnto(
@@ -272,6 +271,10 @@ function scopeCarriedOnto(
     scope = held.scope;
   } else {
     const source = binding.runtime;
+    if (source.refusedScopeFilter.length > 0 && source.scopeFilter === null)
+      return {
+        error: scopeNotCarried(def.id, refusedFor(source.refusedScopeFilter)),
+      };
     const carried =
       source.definition.id === def.id || !source.scopeFilter
         ? { filter: source.scopeFilter, unmapped: [] }

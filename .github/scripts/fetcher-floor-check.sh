@@ -38,7 +38,8 @@ for pkg in $(node .github/scripts/publish-npm.mjs --list); do
 done
 pnpm "${filters[@]}" build
 
-pnpm --filter @ahoo-wang/wow-client --filter @ahoo-wang/wow-react \
+pnpm --workspace-concurrency=1 \
+  --filter @ahoo-wang/wow-client --filter @ahoo-wang/wow-react \
   --filter @ahoo-wang/wow-generator --filter @ahoo-wang/wow-view-store \
   --filter @ahoo-wang/wow-ai-tools test
 

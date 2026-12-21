@@ -101,14 +101,15 @@ export const RUNNER_PROFILES = {
 };
 
 /**
- * Workflows permitted to read the VPC-internal Gradle Build Cache (#8472 / #8481:
- * release, deploy, and documentation-publish workflows NEVER receive cache URLs).
+ * Workflow files permitted to read the VPC-internal Gradle Build Cache (#8472 / #8481:
+ * release, deploy, and documentation-publish workflows NEVER receive cache URLs). Named by
+ * path, as the job guard checks them: any workflow file may claim a name, only one has a path.
  */
-export const CACHE_READ_WORKFLOWS = new Set([
-  'CI',
-  'Bench',
-  'GA end-to-end',
-  'GCP Cache Warm',
+export const CACHE_READ_WORKFLOW_PATHS = new Set([
+  '.github/workflows/ci.yml',
+  '.github/workflows/bench.yml',
+  '.github/workflows/ga-e2e.yml',
+  '.github/workflows/gcp-cache-warm.yml',
 ]);
 
 /** Only this workflow file on `main` (trusted non-PR events) receives the VPC cache-writer tag and write URL. */
@@ -214,7 +215,7 @@ export function cachePolicyForJob(
   if (noCache || !authorizeWorkflowRun(workflowRun, allowedRepository).allowed) {
     return { tags, internalCacheUrl: '', push: false };
   }
-  const workflowName = workflowRun?.name ?? '';
+  const workflowPath = workflowRun?.path ?? '';
   const isCacheWriter = isTrustedCacheWriterRun(workflowRun, allowedRepository);
   if (isCacheWriter) {
     tags.push('wow-ci-cache-writer');
@@ -224,7 +225,7 @@ export function cachePolicyForJob(
   if (isCacheWriter && cacheWriteUrl) {
     internalCacheUrl = cacheWriteUrl;
     push = true;
-  } else if (CACHE_READ_WORKFLOWS.has(workflowName) && cacheReadUrl) {
+  } else if (CACHE_READ_WORKFLOW_PATHS.has(workflowPath) && cacheReadUrl) {
     internalCacheUrl = cacheReadUrl;
   }
   return { tags, internalCacheUrl, push };
@@ -260,25 +261,25 @@ export const JOB_GUARD_HOOK_PATH = '/usr/local/libexec/wow-ci-job-guard.sh';
  */
 export function buildJobGuardScript({
   allowedRepository,
-  expectedWorkflow = '',
+  expectedWorkflowPath = '',
   cachePush,
   hasCacheRead,
 }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(allowedRepository || '')) {
     throw new Error(`Invalid allowedRepository: ${allowedRepository}`);
   }
-  const safeExpectedWorkflow = String(expectedWorkflow ?? '').replace(
-    /["\\$`\r\n]/g,
-    '',
-  );
-  const readWorkflowsPattern = [...CACHE_READ_WORKFLOWS]
-    .map(name => `"${name.replace(/["\\$`]/g, '')}"`)
+  // A workflow file's path: anything else binds the VM to no workflow, which the guard refuses.
+  const safeExpectedWorkflowPath = /^[A-Za-z0-9_./-]+$/.test(expectedWorkflowPath ?? '')
+    ? expectedWorkflowPath
+    : '';
+  const readWorkflowsPattern = [...CACHE_READ_WORKFLOW_PATHS]
+    .map(path => `"${path}"`)
     .join('|');
   return `#!/usr/bin/env bash
 set -euo pipefail
 
 ALLOWED_REPO="${allowedRepository}"
-EXPECTED_WORKFLOW="${safeExpectedWorkflow}"
+EXPECTED_WORKFLOW_PATH="${safeExpectedWorkflowPath}"
 CACHE_PUSH="${cachePush ? 'true' : 'false'}"
 HAS_CACHE_READ="${hasCacheRead ? 'true' : 'false'}"
 
@@ -328,17 +329,24 @@ if [ "$CACHE_PUSH" = "true" ]; then
     echo "wow-ci-job-guard: rejected cache-writer workflow_ref '\${GITHUB_WORKFLOW_REF:-}'" >&2
     exit 1
   fi
-elif [ "$HAS_CACHE_READ" = "true" ]; then
-  case "\${GITHUB_WORKFLOW:-}" in
-    ${readWorkflowsPattern}) ;;
-    *)
-      echo "wow-ci-job-guard: rejected workflow '\${GITHUB_WORKFLOW:-}' on cache-enabled VM" >&2
-      exit 1
-      ;;
-  esac
 else
-  if [ -z "$EXPECTED_WORKFLOW" ] || [ "\${GITHUB_WORKFLOW:-}" != "$EXPECTED_WORKFLOW" ]; then
-    echo "wow-ci-job-guard: cache-free VM bound to workflow '$EXPECTED_WORKFLOW', got '\${GITHUB_WORKFLOW:-}'" >&2
+  # The job's workflow file, from \`owner/repo/<path>@refs/<ref>\`: a file of another repository is no path here,
+  # and the path ends where its ref starts, whatever '@' a file name holds.
+  WORKFLOW_REF="\${GITHUB_WORKFLOW_REF:-}"
+  WORKFLOW_PATH=""
+  case "$WORKFLOW_REF" in
+    "$ALLOWED_REPO/"*@refs/*) WORKFLOW_PATH="\${WORKFLOW_REF#"$ALLOWED_REPO/"}"; WORKFLOW_PATH="\${WORKFLOW_PATH%%@refs/*}" ;;
+  esac
+  if [ "$HAS_CACHE_READ" = "true" ]; then
+    case "$WORKFLOW_PATH" in
+      ${readWorkflowsPattern}) ;;
+      *)
+        echo "wow-ci-job-guard: rejected workflow_ref '$WORKFLOW_REF' on cache-enabled VM" >&2
+        exit 1
+        ;;
+    esac
+  elif [ -z "$EXPECTED_WORKFLOW_PATH" ] || [ "$WORKFLOW_PATH" != "$EXPECTED_WORKFLOW_PATH" ]; then
+    echo "wow-ci-job-guard: cache-free VM bound to workflow '$EXPECTED_WORKFLOW_PATH', got '$WORKFLOW_REF'" >&2
     exit 1
   fi
 fi
@@ -352,11 +360,11 @@ export function buildStartupScript({
   cachePush,
   profile,
   allowedRepository = 'Ahoo-Wang/Wow',
-  expectedWorkflow = '',
+  expectedWorkflowPath = '',
 }) {
   const guardScript = buildJobGuardScript({
     allowedRepository,
-    expectedWorkflow,
+    expectedWorkflowPath,
     cachePush: Boolean(cachePush),
     hasCacheRead: Boolean(internalCacheUrl),
   });
@@ -553,18 +561,48 @@ async function getGcpAccessToken() {
   return data.access_token;
 }
 
-/** List currently active ephemeral CI runner VMs (name + profile label) across configured zones. */
+/** How long one list read may take before it counts as unanswered. */
+const READ_TIMEOUT_MS = 15_000;
+
+/**
+ * A GET of the lists the caps and the drain are decided on, tried again (after each of `config.readRetryDelaysMs`,
+ * 1 s then 3 s) while it answers 5xx or 429 or does not answer within READ_TIMEOUT_MS: one gateway error must not stop
+ * every launch, as a single read of a run's jobs often meets one (#8296). The last answer is returned as it is, and a
+ * read that never answered throws, so the caller still fails closed on a lasting failure.
+ */
+export async function fetchRead(config, url, headers) {
+  const delays = config.readRetryDelaysMs ?? [1_000, 3_000];
+  const timeoutMs = config.readTimeoutMs ?? READ_TIMEOUT_MS;
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (err) {
+      if (attempt >= delays.length) throw err;
+    }
+    if (res && (res.ok || (res.status < 500 && res.status !== 429))) return res;
+    if (attempt >= delays.length) return res;
+    await res?.body?.cancel();
+    await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+  }
+}
+
+/**
+ * List currently active ephemeral CI runner VMs (name + profile label) across configured zones, each zone to its
+ * last page. The caps are checked against this count, so one that is not whole is none: null when a zone does not
+ * answer, and the caller launches nothing until the next reconcile (fail-closed).
+ */
 async function listActiveRunners(config, gcpToken) {
   const runners = new Map();
-  await Promise.all(
-    config.runnerZones.map(async zone => {
+  const listZone = async zone => {
+    let pageToken = '';
+    do {
       const url =
         `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
-        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${gcpToken}` },
-      });
-      if (!res.ok) return;
+        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}` +
+        (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+      const res = await fetchRead(config, url, { Authorization: `Bearer ${gcpToken}` });
+      if (!res.ok) throw new Error(`${zone}: HTTP ${res.status}`);
       const data = await res.json();
       for (const vm of data.items ?? []) {
         runners.set(vm.name, {
@@ -575,8 +613,19 @@ async function listActiveRunners(config, gcpToken) {
           zone,
         });
       }
-    }),
-  );
+      pageToken = data.nextPageToken || '';
+    } while (pageToken);
+  };
+  try {
+    await Promise.all(config.runnerZones.map(listZone));
+  } catch (err) {
+    console.error(
+      `The active runners could not be counted (${err.message}); launching none until the next reconcile. ` +
+        'A zone that keeps failing (an outage, or a name in GCP_RUNNER_ZONES that does not exist) stops every ' +
+        'launch: correct or remove it.',
+    );
+    return null;
+  }
   return runners;
 }
 
@@ -652,38 +701,75 @@ export function selectIdleOrphanCandidates(
   return candidates;
 }
 
-/** List runner names currently assigned to `in_progress` GitHub jobs; returns null on API error (fail-closed). */
-async function listInProgressRunnerNames(config, ghToken) {
-  const ghHeaders = {
-    Authorization: `Bearer ${ghToken}`,
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'wow-gcp-ci-dispatcher',
+const GITHUB_PAGE = 100;
+/** A run's jobs, 30 a page: a page of 100 of a large run straddles GitHub's gateway timeout (#8296). */
+const JOBS_PAGE = 30;
+const JOB_READS_AT_ONCE = 10;
+
+/**
+ * Every workflow run of the repository in one of `statuses`, each with all its jobs, each list read to its last page:
+ * the oldest run is on the last one. Null when any read fails (fail-closed): a run or a job left out would count its
+ * busy VM as idle, or leave a queued job unseen.
+ */
+async function listRunsWithJobs(config, ghToken, statuses) {
+  const base = `https://api.github.com/repos/${config.allowedRepository}/actions/runs`;
+  const readAll = async (url, key, pageSize = GITHUB_PAGE) => {
+    const all = [];
+    for (let page = 1; ; page++) {
+      const res = await fetchRead(config, `${url}per_page=${pageSize}&page=${page}`, {
+        Authorization: `Bearer ${ghToken}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'wow-gcp-ci-dispatcher',
+      });
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      const items = (await res.json())[key] ?? [];
+      all.push(...items);
+      if (items.length < pageSize) return all;
+    }
   };
   try {
-    const runsRes = await fetch(
-      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=in_progress&per_page=20`,
-      { headers: ghHeaders },
-    );
-    if (!runsRes.ok) return null;
-    const { workflow_runs: runs = [] } = await runsRes.json();
-    const names = new Set();
-    for (const run of runs) {
-      const jobsRes = await fetch(
-        `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${run.id}/jobs?per_page=100`,
-        { headers: ghHeaders },
-      );
-      if (!jobsRes.ok) return null;
-      const { jobs = [] } = await jobsRes.json();
-      for (const job of jobs) {
-        if (job.status === 'in_progress' && job.runner_name) {
-          names.add(job.runner_name);
-        }
+    const runs = new Map();
+    for (const status of statuses) {
+      for (const run of await readAll(
+        `${base}?status=${status}&`,
+        'workflow_runs',
+      )) {
+        runs.set(run.id, run);
       }
     }
-    return names;
-  } catch {
+    const pending = [...runs.values()];
+    const result = [];
+    while (pending.length > 0) {
+      result.push(
+        ...(await Promise.all(
+          pending.splice(0, JOB_READS_AT_ONCE).map(async run => ({
+            run,
+            jobs: await readAll(`${base}/${run.id}/jobs?`, 'jobs', JOBS_PAGE),
+          })),
+        )),
+      );
+    }
+    return result;
+  } catch (err) {
+    console.error(`The workflow runs could not be read whole: ${err.message}; launching none this time`);
     return null;
   }
+}
+
+/** The runners of the `in_progress` jobs among `runs`. */
+function inProgressRunners(runs) {
+  return new Set(
+    runs
+      .flatMap(({ jobs }) => jobs)
+      .filter(job => job.status === 'in_progress' && job.runner_name)
+      .map(job => job.runner_name),
+  );
+}
+
+/** List runner names currently assigned to `in_progress` GitHub jobs; returns null on API error (fail-closed). */
+async function listInProgressRunnerNames(config, ghToken) {
+  const runs = await listRunsWithJobs(config, ghToken, ['in_progress']);
+  return runs && inProgressRunners(runs);
 }
 
 /**
@@ -694,6 +780,7 @@ async function listInProgressRunnerNames(config, ghToken) {
  */
 async function reapIdleOrphanVms(config, gcpToken, ghToken) {
   const activeRunners = await listActiveRunners(config, gcpToken);
+  if (!activeRunners) return 0;
   const minAgeMs = config.idleOrphanAgeMs || 480_000;
   const preliminary = selectIdleOrphanCandidates(activeRunners, { minAgeMs });
   if (preliminary.length === 0) return 0;
@@ -826,6 +913,7 @@ async function drainQueuedJobs(
   { pendingVms = new Map(), withCapacityLock = fn => fn() } = {},
 ) {
   const initialActive = await listActiveRunners(config, gcpToken);
+  if (!initialActive) return 0;
   const initialEffective = new Set([
     ...initialActive.keys(),
     ...pendingVms.keys(),
@@ -833,47 +921,27 @@ async function drainQueuedJobs(
   const initialSlots = config.maxConcurrentRunners - initialEffective;
   if (initialSlots <= 0) return 0;
 
-  const ghHeaders = {
-    Authorization: `Bearer ${ghToken}`,
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'wow-gcp-ci-dispatcher',
-  };
-  const inProgressRunnerNames = new Set();
-  const queuedJobs = [];
-  const seenRunIds = new Set();
-
   // Include `pending` runs (e.g. concurrency-queued runs like GCP Cache Warm whose
   // job is already `queued` while the run stays `pending` after cancelling a prior run).
-  for (const status of ['in_progress', 'queued', 'pending']) {
-    const runsRes = await fetch(
-      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=${status}&per_page=15`,
-      { headers: ghHeaders },
-    );
-    if (!runsRes.ok) continue;
-    const { workflow_runs: runs = [] } = await runsRes.json();
-    for (const run of runs) {
-      if (seenRunIds.has(run.id)) continue;
-      seenRunIds.add(run.id);
-      const jobsRes = await fetch(
-        `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${run.id}/jobs?per_page=100`,
-        { headers: ghHeaders },
-      );
-      if (!jobsRes.ok) continue;
-      const { jobs = [] } = await jobsRes.json();
-      for (const job of jobs) {
-        if (job.status === 'in_progress' && job.runner_name) {
-          inProgressRunnerNames.add(job.runner_name);
-        } else if (job.status === 'queued') {
-          const selected = selectRunnerProfile(job.labels);
-          if (
-            selected &&
-            authorizeWorkflowRun(run, config.allowedRepository, {
-              cacheWriterOnly: Boolean(selected.profile.cacheWriterOnly),
-            }).allowed
-          ) {
-            queuedJobs.push({ job, run, selected });
-          }
-        }
+  const runs = await listRunsWithJobs(config, ghToken, [
+    'in_progress',
+    'queued',
+    'pending',
+  ]);
+  if (!runs) return 0;
+  const inProgressRunnerNames = inProgressRunners(runs);
+  const queuedJobs = [];
+  for (const { run, jobs } of runs) {
+    for (const job of jobs) {
+      if (job.status !== 'queued') continue;
+      const selected = selectRunnerProfile(job.labels);
+      if (
+        selected &&
+        authorizeWorkflowRun(run, config.allowedRepository, {
+          cacheWriterOnly: Boolean(selected.profile.cacheWriterOnly),
+        }).allowed
+      ) {
+        queuedJobs.push({ job, run, selected });
       }
     }
   }
@@ -927,6 +995,7 @@ async function drainQueuedJobs(
       const name = `${baseName}-${suffix}`.slice(0, 63);
       const reserved = await withCapacityLock(async () => {
         const currentActive = await listActiveRunners(config, gcpToken);
+        if (!currentActive) return 'cap';
         const effectiveSize = new Set([
           ...currentActive.keys(),
           ...pendingVms.keys(),
@@ -1049,7 +1118,7 @@ async function createRunnerVm(
     cachePush: push,
     profile: effectiveProfile,
     allowedRepository: config.allowedRepository,
-    expectedWorkflow: workflowRun?.name ?? '',
+    expectedWorkflowPath: workflowRun?.path ?? '',
   });
 
   const machineTypes = [
@@ -1400,6 +1469,7 @@ export function createServer(config = loadConfig()) {
           }
           const reservation = await withCapacityLock(async () => {
             const activeRunners = await listActiveRunners(config, gcpToken);
+            if (!activeRunners) return { reserved: false, reason: 'unknown' };
             const effectiveSize = new Set([
               ...activeRunners.keys(),
               ...pendingVms.keys(),
@@ -1423,6 +1493,10 @@ export function createServer(config = loadConfig()) {
             return { reserved: true, effectiveSize: effectiveSize + 1 };
           });
           if (!reservation.reserved) {
+            if (reservation.reason === 'unknown') {
+              res.writeHead(202).end('queued for drain');
+              return;
+            }
             if (reservation.reason === 'profile_cap') {
               console.log(
                 `Profile cap (${selected.profile.maxActive}) already active for ${selected.label}; deferring ${name}`,

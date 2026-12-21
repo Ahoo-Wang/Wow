@@ -43,8 +43,9 @@ import kotlin.coroutines.coroutineContext
  * - Enforces per-column [ColumnAction] (`DENY`, `REDACT`, `MASK`, `ALLOW`) on query validation, row masking, and
  *   `DESCRIBE` responses, mixing a deterministic column-policy fingerprint into [QueryModelDescriptor.version] so
  *   HTTP `ETag` / `If-None-Match` never bleeds across roles.
- * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] on `AGGREGATION` and `COUNT`, and refuses window
- *   metrics whose values would hold those of hidden groups.
+ * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] fail-closed on row-level reads (`SINGLE`, `LIST`,
+ *   `PAGED`, `CURSOR`, `STREAM`), drops small groups on `AGGREGATION` and `COUNT`, and refuses window metrics whose
+ *   values would hold those of hidden groups.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
@@ -115,7 +116,7 @@ internal object DatasetPolicyEnforcement {
         override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
             val query = context.query as? AggregationQuery ?: return context.query
             val operation = coroutineContext[Operation] ?: return context.query
-            val plan = enforceKAnonymity(query, operation.decision.minGroupCount)
+            val plan = enforceKAnonymity(query, operation.decision.minGroupCount, context.schema::mayBeEmpty)
             operation.kAnonymity = plan
             return plan.query as Q
         }
