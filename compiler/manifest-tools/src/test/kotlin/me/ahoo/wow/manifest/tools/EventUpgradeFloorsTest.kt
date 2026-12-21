@@ -300,6 +300,27 @@ class EventUpgradeFloorsTest {
     }
 
     @Test
+    fun `a renamed event is judged by its former name in the baseline and its new one in the build`() {
+        val baseline = BASELINE.itemAdded { it.copyWith(revision = 2) }
+        val renamed = baseline.itemAdded { it.copyWith(name = "ItemPut", aliases = listOf("ItemAdded")) }
+        fun upgrades(recorded: Map<String, Int>, built: Map<String, Int>) = ManifestCompatibility.compare(
+            baseline,
+            renamed,
+            emptyList(),
+            "baseline",
+            "current",
+            floors = EventFloors(recorded, built),
+        ).breaking.filter { it.path.endsWith(".upgrades") }.map { it.description }
+        upgrades(mapOf(ITEM_ADDED to 1), mapOf("shop.cart.ItemPut" to 1)).assert().isEmpty()
+        upgrades(mapOf(ITEM_ADDED to 1), mapOf("shop.cart.ItemPut" to 2)).single().assert()
+            .contains("of the event ItemPut", "raised from 1 to 2")
+        // The baseline's floor is its former name's: one under the new name is no record of the event's.
+        upgrades(mapOf("shop.cart.ItemPut" to 1), mapOf("shop.cart.ItemPut" to 2)).assert().isEmpty()
+        // The build's is the new name's: one under the former name is no event of the build's, which is not judged.
+        upgrades(mapOf(ITEM_ADDED to 1), mapOf(ITEM_ADDED to 2)).assert().isEmpty()
+    }
+
+    @Test
     fun `the comparison without a class path judges no floor`() {
         val report = ManifestCompatibility.compare(BASELINE, BASELINE.itemAdded { it.copyWith(revision = 2) })
         report.breaking.assert().isEmpty()

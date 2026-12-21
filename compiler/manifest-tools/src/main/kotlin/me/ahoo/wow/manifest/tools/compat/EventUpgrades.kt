@@ -32,7 +32,7 @@ import java.util.zip.ZipFile
  * The class path lists every event whose class the service takes from a dependency, its api module; one it does not
  * list has its class compiled in the service, which no consumer of another context takes ([judges]).
  */
-internal class EventFloors(val baseline: Map<String, Int>, val current: Map<String, Int>) {
+internal class EventFloors(private val baseline: Map<String, Int>, private val current: Map<String, Int>) {
     /** Whether a consumer of another context may take the class of the event [key]: its api module lists it. */
     fun judges(key: String): Boolean = key in current
 
