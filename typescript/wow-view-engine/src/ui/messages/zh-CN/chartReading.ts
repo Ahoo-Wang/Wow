@@ -88,6 +88,7 @@ export const chartReadingZhCN = {
   'label.chart.sentence.uncertain': '有的点没有数值',
   'label.chart.ongoing': '{period}（进行中）',
   'label.chart.ongoing.band': '进行中',
+  'label.chart.sentence.partial': '{periods}只取了其中一段，未计入。',
   'label.chart.sentence.unfinished': '{period}还没结束，未计入。',
   'label.chart.sentence.trend-of': '{measure} {trend}',
   'label.chart.sentence.other-axis':

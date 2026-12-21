@@ -32,6 +32,9 @@ import type {
 } from '../src/index.js';
 import { bucketChange } from '../src/analysis/bucketChange.js';
 import { shapeChart } from '../src/analysis/chart.js';
+import { readChart } from '../src/ui/charts/reading.js';
+import { formatMessage } from '../src/ui/kit/messages.js';
+import { zhCN } from '../src/ui/messages/zh-CN.js';
 import { analysisConfig } from './fixtures.js';
 
 const MONTH: AnalysisGroup = {
@@ -125,6 +128,27 @@ describe('a period that is not whole (#9905)', () => {
     expect(trend).toHaveLength(5);
     trend.forEach((value, index) =>
       expect(value).toBeCloseTo(expected[index]!, 9),
+    );
+  });
+
+  it('is read for nothing in the sentence, which says it left it out', () => {
+    const name = (value: unknown) =>
+      `${new Date(value as number).getUTCMonth() + 1}月`;
+    const read = readChart(shaped(), config.chart, {
+      messages: {
+        label: (key: string, params?: Record<string, string | number>) =>
+          formatMessage(zhCN, key as never, params),
+        say: (value: string) => value,
+        issue: () => '',
+        issues: () => '',
+      },
+      label: (alias, value) =>
+        alias === 'month' ? name(value) : String(value),
+      column: alias => alias,
+      locale: 'zh-CN',
+    });
+    expect(read?.sentence).toBe(
+      '共 3 期，从 8月 到 10月，总体上升；最高 10月 330，最低 8月 300。7月只取了其中一段，未计入。11月还没结束，未计入。',
     );
   });
 });

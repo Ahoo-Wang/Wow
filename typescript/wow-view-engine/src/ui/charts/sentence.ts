@@ -33,6 +33,7 @@ import {
   said,
   scatterSentence,
   standing,
+  partialClause,
   unfinishedClause,
   type Named,
 } from './sentenceParts.js';
@@ -458,10 +459,14 @@ export function cartesianSentence(
     sideOf(entry.metric) !== lead;
   // The period still under way is drawn, and read for nothing: its days so
   // far are no period, and the lowest or the way down they would make is no
-  // finding (second review R2-P1-7). The sentence says it left it out.
+  // finding (second review R2-P1-7); nor is one the question's dates cut
+  // short (#9905). The sentence says it left them out.
   const read = data.points
     .map((point, index) => ({ point, index }))
-    .filter(({ point }) => !ongoing(data, point.x));
+    .filter(
+      ({ point }) =>
+        !ongoing(data, point.x) && !data.partial?.includes(point.x),
+    );
   const itemsOn = (other: boolean) =>
     read.flatMap(({ point, index }) =>
       data.series
@@ -480,7 +485,9 @@ export function cartesianSentence(
   const bounds = highLow(itemsOn(false));
   if (!bounds) return undefined;
   const other = highLow(itemsOn(true));
-  const skipped = unfinishedClause(ctx, data, cartesian?.x);
+  const skipped =
+    partialClause(ctx, data, cartesian?.x) +
+    unfinishedClause(ctx, data, cartesian?.x);
   const otherClause = other
     ? ctx.messages.label('label.chart.sentence.other-axis', {
         measures: [

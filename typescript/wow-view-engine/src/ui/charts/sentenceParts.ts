@@ -131,6 +131,26 @@ export function unfinishedClause(
 }
 
 /**
+ * 「2026年9月只取了其中一段，未计入。」: the periods the question's dates
+ * cut short (`CartesianData.partial`, #9905), the one under way said apart
+ * (`unfinishedClause`).
+ */
+export function partialClause(
+  ctx: ReadingContext,
+  data: { unfinished?: { at: unknown }; partial?: unknown[] },
+  alias: string | undefined,
+): string {
+  const cut = (data.partial ?? []).filter(at => at !== data.unfinished?.at);
+  return cut.length > 0
+    ? ctx.messages.label('label.chart.sentence.partial', {
+        periods: cut
+          .map(at => ctx.label(alias, at))
+          .join(ctx.messages.label('label.filter.join')),
+      })
+    : '';
+}
+
+/**
  * Where the chart stands at one point: these series added up — nothing
  * where any of them has no number there, which is no point of the trend
  * rather than the parts that were measured, or 0 (`fittedDirection`). A
