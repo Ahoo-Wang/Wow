@@ -38,7 +38,7 @@ import {
 } from '../model/index.js';
 import { isPlainObject } from '../filter/index.js';
 import { panelsOf, panelTab } from './panels.js';
-import { validateLayout } from './validate.js';
+import { fitsGrid, fitting } from './grid.js';
 
 /** One keyboard command: a step of one grid cell, or a size one cell bigger or smaller. */
 export type ArrangeStep =
@@ -50,22 +50,6 @@ export type ArrangeStep =
   | 'narrower'
   | 'taller'
   | 'shorter';
-
-/**
- * Whether a layout is one admission accepts: `x` and `y` non-negative
- * integers, `w` and `h` positive ones, `x + w` inside the grid and
- * `y + h` inside its rows (#9925). The same rule `validateDashboard`
- * reports against, so nothing placed here can come back from it as an error.
- */
-export function fitsGrid(
-  layout: unknown,
-  columns: number = DASHBOARD_GRID_COLUMNS,
-): layout is PanelLayout {
-  return (
-    isPlainObject(layout) &&
-    validateLayout(layout as unknown as PanelLayout, [], columns).length === 0
-  );
-}
 
 /** A panel's size without a place: what `inRows` lays out. */
 export type PanelSize = Pick<PanelLayout, 'w' | 'h' | 'fixedHeight'>;
@@ -167,23 +151,6 @@ export function placePanel(
   const placed = compactLayout(compactAround(others, [held], at, held));
   // Nor one that pushes another panel past the last row (#9925).
   return placed.every(box => fitsGrid(box, columns)) ? placed : null;
-}
-
-/**
- * The panels a placement is made among: those admission takes (`fitsGrid`),
- * and the one being placed. A stored panel past the grid or its last row
- * takes no part, so a gesture never walks the rows down to it (#9925).
- */
-function fitting<P extends PanelLayout>(
-  panels: readonly P[],
-  columns: number,
-  id?: string,
-): P[] {
-  return panels.filter(
-    panel =>
-      (id !== undefined && 'id' in panel && panel.id === id) ||
-      fitsGrid(panel, columns),
-  );
 }
 
 /**

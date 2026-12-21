@@ -24,7 +24,6 @@ import {
   type FieldDefinition,
   type Issue,
   type IssuePath,
-  type PanelLayout,
   type RuntimeLimits,
   type ViewConfig,
   type ViewDefinition,
@@ -64,6 +63,7 @@ import {
   type DefinitionLookup,
 } from './declared.js';
 import { validateTabs } from './tabs.js';
+import { validateLayout } from './grid.js';
 
 /** The definition a panel's view is of, and what its bindings may name. */
 export interface PanelDefinition {
@@ -249,50 +249,6 @@ function validateIdentity(
     return [issue('dashboard.panel.id-duplicate', at, { id: panel.id })];
   ids.add(panel.id);
   return [];
-}
-
-/**
- * The rows a board has (#9925): far more than a board laid out by hand
- * reaches. A backstop: placing a panel still walks the rows, so a board
- * near the limit is slow to arrange until placement jumps between rows.
- */
-const GRID_ROWS = 10_000;
-
-/**
- * What is wrong with one panel's geometry. `fitsGrid` asks the same thing,
- * so a placement the runtime makes is never one this reports. `id` names
- * the panel where a finding says which one passes the last row.
- */
-export function validateLayout(
-  layout: PanelLayout | undefined,
-  path: IssuePath,
-  columns: number,
-  id = '',
-): Issue[] {
-  if (!layout) return [issue('dashboard.layout.missing', path)];
-
-  const issues: Issue[] = [];
-  for (const axis of ['x', 'y'] as const)
-    if (!isNonNegativeInteger(layout[axis]))
-      issues.push(issue('dashboard.layout.invalid', [...path, axis]));
-  for (const size of ['w', 'h'] as const)
-    if (!isPositiveInteger(layout[size]))
-      issues.push(issue('dashboard.layout.invalid', [...path, size]));
-  // Left out on every board saved before a panel could say (D68).
-  if (
-    layout.fixedHeight !== undefined &&
-    typeof layout.fixedHeight !== 'boolean'
-  )
-    issues.push(issue('dashboard.layout.invalid', [...path, 'fixedHeight']));
-
-  // A panel reaching past the last column wraps or disappears in the adapter.
-  if (issues.length === 0 && layout.x + layout.w > columns)
-    issues.push(issue('dashboard.layout.out-of-grid', path, { columns }));
-  if (issues.length === 0 && layout.y + layout.h > GRID_ROWS)
-    issues.push(
-      issue('dashboard.layout.out-of-rows', path, { id, rows: GRID_ROWS }),
-    );
-  return issues;
 }
 
 /** What every data panel of one config is judged with. */
@@ -595,12 +551,4 @@ export function coversScope(
   return (
     audienceOf(dashboard) === 'personal' || audienceOf(instance) === 'shared'
   );
-}
-
-function isNonNegativeInteger(value: number): boolean {
-  return Number.isInteger(value) && value >= 0;
-}
-
-function isPositiveInteger(value: number): boolean {
-  return Number.isInteger(value) && value > 0;
 }

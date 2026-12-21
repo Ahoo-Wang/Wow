@@ -23,6 +23,7 @@
  * that asked for it raced a change, and there is nothing to do.
  */
 
+import { fitsGrid } from './grid.js';
 import {
   DASHBOARD_GRID_COLUMNS,
   DASHBOARD_WIDTHS,
@@ -43,7 +44,6 @@ import {
 import { isPlainObject } from '../filter/index.js';
 import {
   compactLayout,
-  fitsGrid,
   freeSpot,
   withLayouts,
   type PlacedPanel,

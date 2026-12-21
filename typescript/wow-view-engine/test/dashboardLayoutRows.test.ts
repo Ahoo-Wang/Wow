@@ -18,6 +18,7 @@
  * board opened, and its first gesture walked every row down to the panel.
  */
 
+import { fitsGrid } from '../src/dashboard/grid.js';
 import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
@@ -25,7 +26,7 @@ import {
   type DashboardPanel,
   type PanelLayout,
 } from '../src/index.js';
-import { fitsGrid, freeSpot, placePanel } from '../src/dashboard/layout.js';
+import { freeSpot, placePanel } from '../src/dashboard/layout.js';
 import { dashboardConfig } from './fixtures.js';
 
 function note(id: string, layout: PanelLayout): DashboardPanel {
