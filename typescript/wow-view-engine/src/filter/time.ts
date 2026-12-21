@@ -516,8 +516,7 @@ export function resolveDateTimeRange(
  * A relative value stands on its far edge whichever side asks. Its near edge
  * is `now`, and "on or before now" is not what anyone typed: "7 days" is a
  * distance from this moment, so `GTE` and `LTE` alike compare against the
- * window's far edge: for days or longer the start of the first of the last
- * 7 days (D39), or the end of the last of the next 7 (#9921). A
+ * window's far edge, for days or longer a whole day's edge (D39, #9921). A
  * preset is a calendar period and keeps the edge asked for: `LTE today` is
  * the end of today.
  */
