@@ -452,7 +452,6 @@ function buildPendingAction(
   };
 }
 
-/** `useRecordActions`, with the records its command is for. */
 /** `last` with a choice no longer among a field's options taken out. */
 function withoutStale(
   last: Pressed | null,
@@ -467,6 +466,7 @@ function withoutStale(
   return { ...last, input };
 }
 
+/** `useRecordActions`, with the records its command is for. */
 export function useKeyedRecordActions({
   actions,
   table,

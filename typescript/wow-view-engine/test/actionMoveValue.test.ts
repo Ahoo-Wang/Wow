@@ -70,4 +70,28 @@ describe('the lane a kanban move names (#10148)', () => {
       'LOST',
     );
   });
+
+  it('is a number no option names as it is, and nothing for a value that says no lane', () => {
+    expect(actionValueOf(bare, { status: 7 }, undefined, fields)).toBe('7');
+    expect(actionValueOf(bare, { status: true }, undefined, fields)).toBeNull();
+    expect(actionValueOf(bare, {}, undefined, fields)).toBeNull();
+  });
+
+  it('is the form’s option where the moved field declares none', () => {
+    const formed = {
+      ...bare,
+      form: {
+        status: {
+          label: 'Status',
+          options: [{ value: 'SHIPPED', label: 'Sent' }],
+        },
+      },
+    } as unknown as RecordAction;
+    const plain: FieldDefinition[] = [
+      { name: 'status', label: 'Status', kind: 'string' },
+    ];
+    expect(actionValueOf(formed, { status: 'SHIPPED' }, undefined, plain)).toBe(
+      'Sent',
+    );
+  });
 });
