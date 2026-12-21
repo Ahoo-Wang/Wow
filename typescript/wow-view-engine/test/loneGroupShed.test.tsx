@@ -651,6 +651,56 @@ describe('a handed condition taken back', () => {
     },
   );
 
+  /** `runtime` with the handed ✕ of `handed` over its editor. */
+  const handedEditor = (runtime: RecordViewRuntime, handed: FilterTree) => {
+    const base = renderHook(() => useFilterEditor(runtime)).result;
+    return renderHook(() =>
+      useHandedRemoval(base.current, {
+        handed: {
+          kind: 'view',
+          definitionId: 'orders',
+          instanceId: 'mine',
+          scopeFilter: null,
+          filter: handed,
+        },
+        runtime,
+      }),
+    ).result;
+  };
+
+  it('keeps a saved negation wrapped in both trees while a condition waits', async () => {
+    const { runtime } = await opened(NEITHER);
+    act(() => runtime.edit({ filter: group('and', NEITHER, OVER_TEN) }));
+    act(() => runtime.apply());
+    await nextTask();
+    act(() => runtime.edit({ filter: group('and', NEITHER, OVER_TEN, IN_CN) }));
+    const editor = handedEditor(runtime, group('and', OVER_TEN));
+    act(() => editor.current.unset([[1]]));
+    await nextTask();
+    expect(runtime.getSnapshot().applied.filter).toEqual(group('and', NEITHER));
+    expect(runtime.getSnapshot().draft.filter).toEqual(
+      group('and', NEITHER, IN_CN),
+    );
+    expect(waiting(runtime)).toBe(1);
+  });
+
+  it('leaves a removal still waiting as the one change, the group wrapped in both', async () => {
+    const { runtime } = await opened(EITHER);
+    act(() => runtime.edit({ filter: group('and', EITHER, PAID, OVER_TEN) }));
+    act(() => runtime.apply());
+    await nextTask();
+    // `paid` taken out in the editor, not applied.
+    act(() => runtime.edit({ filter: group('and', EITHER, OVER_TEN) }));
+    const editor = handedEditor(runtime, group('and', OVER_TEN));
+    act(() => editor.current.unset([[2]]));
+    await nextTask();
+    expect(runtime.getSnapshot().applied.filter).toEqual(
+      group('and', EITHER, PAID),
+    );
+    expect(runtime.getSnapshot().draft.filter).toEqual(group('and', EITHER));
+    expect(waiting(runtime)).toBe(1);
+  });
+
   it('finds the condition of its badge while the rows on screen are older', async () => {
     const { runtime } = await opened(group('and', IN_CN));
     const handed = group('and', PAID, OVER_TEN);

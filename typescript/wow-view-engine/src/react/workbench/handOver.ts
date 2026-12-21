@@ -27,12 +27,12 @@ import type {
   ViewKind,
 } from '../../model/index.js';
 import {
-  isFilterGroup,
   isSimpleTree,
   nodeAt,
   type FilterPath,
   removeAt,
   sameFilterTree,
+  unwrapLoneGroup,
 } from '../../filter/index.js';
 import type {
   AnyViewRuntime,
@@ -268,13 +268,21 @@ export function useHandedRemoval(
         ? node
         : null;
     };
-    const takeOffDraft = (path: FilterPath, own: SavedFilter): void => {
-      const rest = removeAt(data.getSnapshot().draft.filter, path);
-      data.edit(
-        backToSaved(rest, own.filter)
-          ? { filter: own.filter, filterMode: own.filterMode }
-          : { filter: unwrapped(rest, own.filter) },
-      );
+    /**
+     * The draft with a handed condition out, in the shape what is in force
+     * has: the saved tree where both are its question again, the group
+     * without its "all of" where what is in force has shed it, else as it is.
+     */
+    const draftWithout = (rest: FilterTree, own: SavedFilter) => {
+      const { applied } = data.getSnapshot();
+      if (
+        backToSaved(rest, own.filter) &&
+        backToSaved(applied.filter, own.filter)
+      )
+        return { filter: own.filter, filterMode: own.filterMode };
+      return {
+        filter: applied.filter.op === 'and' ? rest : unwrapLoneGroup(rest),
+      };
     };
     return {
       ...filter,
@@ -291,26 +299,33 @@ export function useHandedRemoval(
         );
         if (others.length > 0) filter.unset(others);
         if (!own || taken.length === 0) return;
-        const before = data.getSnapshot().applied.filter;
-        let inForce = before;
+        const { applied, draft } = data.getSnapshot();
+        let inForce = applied.filter;
+        let drafted = draft.filter;
         for (const { path, node } of taken) {
-          const mine = rootPathOf(data.getSnapshot().draft.filter, node, path);
-          if (mine) takeOffDraft(mine, own);
+          const mine = rootPathOf(drafted, node, path);
+          if (mine) drafted = removeAt(drafted, mine);
           const held = rootPathOf(inForce, node, path);
-          if (!held) continue;
-          // The shape the draft has now: where it keeps the "all of" around
-          // the saved group (a condition waits beside it), so does what is
-          // in force; where it shed it, both shed it.
-          const rest = removeAt(inForce, held);
-          const draft = data.getSnapshot().draft.filter;
-          inForce =
-            own.filter.op === 'or' && draft.op === 'and'
-              ? rest
-              : backToSaved(rest, own.filter)
-                ? own.filter
-                : unwrapped(rest, own.filter);
+          if (held) inForce = removeAt(inForce, held);
         }
-        if (inForce !== before) data.apply({ filter: inForce });
+        // Both the saved question again: the saved tree in both, clean.
+        if (
+          backToSaved(inForce, own.filter) &&
+          backToSaved(drafted, own.filter)
+        ) {
+          data.edit({ filter: own.filter, filterMode: own.filterMode });
+          if (!sameFilterTree(applied.filter, own.filter))
+            data.apply({ filter: own.filter });
+          return;
+        }
+        if (inForce === applied.filter) {
+          if (drafted !== draft.filter) data.edit(draftWithout(drafted, own));
+          return;
+        }
+        // Otherwise the removals as they are: the apply sheds the "all of"
+        // from both trees or from neither (`shedOnApply`), by the draft.
+        if (drafted !== draft.filter) data.edit({ filter: drafted });
+        data.apply({ filter: inForce });
       },
       clearValue(path: FilterPath) {
         const own = savedFilter();
@@ -320,7 +335,7 @@ export function useHandedRemoval(
           draft.kind !== 'dashboard' &&
           handedAt(draft.filter, path, own)
         )
-          takeOffDraft(path, own);
+          data.edit(draftWithout(removeAt(draft.filter, path), own));
         else filter.clearValue(path);
       },
     };
@@ -373,19 +388,4 @@ function backToSaved(rest: FilterTree, saved: FilterTree): boolean {
     only !== undefined &&
     sameFilterTree(only, saved)
   );
-}
-
-/**
- * What is left without the "all of" `drillFilter` put around a saved "any
- * of", where that group, edited since, is all it holds.
- */
-function unwrapped(rest: FilterTree, saved: FilterTree): FilterTree {
-  const [only] = rest.children;
-  return saved.op === 'or' &&
-    rest.op === 'and' &&
-    rest.children.length === 1 &&
-    isFilterGroup(only) &&
-    only.op === 'or'
-    ? only
-    : rest;
 }
