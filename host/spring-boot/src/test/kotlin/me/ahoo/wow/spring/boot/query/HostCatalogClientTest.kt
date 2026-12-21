@@ -16,6 +16,8 @@
 package me.ahoo.wow.spring.boot.query
 
 import com.sun.net.httpserver.HttpServer
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -26,7 +28,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.http.HttpClient
+import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 
 /** Unit tests for [HttpCatalogFeedClient] and [HostDatasetCatalogOptions] lifecycle and validation. */
@@ -92,7 +97,7 @@ class HostCatalogClientTest {
     }
 
     @Test
-    fun `catalog feed and SSE error messages redact endpoint userinfo and query parameters (#9809)`() = runBlocking {
+    fun `catalog feed and SSE errors redact endpoint userinfo and query parameters (#9809)`(): Unit = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/analytics-catalog/publications") { exchange ->
                 when (exchange.requestURI.path) {
@@ -106,9 +111,6 @@ class HostCatalogClientTest {
                         }
                     }
                     else -> {
-                        if (exchange.requestHeaders.getFirst("X-Mode") == "slow") {
-                            Thread.sleep(300)
-                        }
                         exchange.sendResponseHeaders(500, -1)
                     }
                 }
@@ -125,28 +127,34 @@ class HostCatalogClientTest {
                 requestTimeout = Duration.ofMillis(100),
             )
             HttpCatalogFeedClient(baseOptions).use { client ->
-                val error = assertThrows<IOException> { client.fetch(since = null, ifNoneMatch = null) }
-                error.message.assert().contains(base)
-                error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+                assertRedacted(base) { client.fetch(since = null, ifNoneMatch = null) }
             }
-            HttpCatalogFeedClient(baseOptions.copy(headers = mapOf("X-Mode" to "slow"))).use { client ->
-                val timeout = assertThrows<IOException> { client.fetch(since = null, ifNoneMatch = null) }
-                timeout.message.assert().contains(base)
-                timeout.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+            val hangingClient = mockk<HttpClient> {
+                every {
+                    sendAsync(any(), any<HttpResponse.BodyHandler<Any>>())
+                } returns CompletableFuture()
+            }
+            HttpCatalogFeedClient(
+                baseOptions.copy(requestTimeout = Duration.ofMillis(25)),
+                hangingClient,
+            ).use { client ->
+                assertRedacted(base) { client.fetch(since = null, ifNoneMatch = null) }
             }
             HttpCatalogEventStream(baseOptions).use { stream ->
-                val error = assertThrows<IOException> { stream.open().collect() }
-                error.message.assert().contains("$base/events")
-                error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+                assertRedacted("$base/events") { stream.open().collect() }
             }
             HttpCatalogEventStream(baseOptions.copy(headers = mapOf("X-Mode" to "end"))).use { stream ->
-                val ended = assertThrows<IOException> { stream.open().collect() }
-                ended.message.assert().contains("$base/events")
-                ended.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+                assertRedacted("$base/events") { stream.open().collect() }
             }
         } finally {
             server.stop(0)
         }
+    }
+
+    private suspend fun assertRedacted(expectedBase: String, action: suspend () -> Any?) {
+        val error = assertThrows<IOException> { action() }
+        error.message.assert().contains(expectedBase)
+        error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
     }
 
     private fun startFeedServer(seenHeader: AtomicReference<String>): HttpServer =
