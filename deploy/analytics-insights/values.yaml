@@ -23,11 +23,13 @@ settings:
       datasets:
         prefix: /api/datasets
         upstreams:
-          catalog: http://analytics-catalog-service:8087
+          # Target the ClusterIP Service port (80), not the pod container port (8087).
+          catalog: http://analytics-catalog-service
     console:
       view-store:
         enabled: true
-        upstream-url: http://view-store-service:8080
+        # Target the ClusterIP Service port (80), not the pod container port (8080).
+        upstream-url: http://view-store-service
 podAnnotations:
   instrumentation.opentelemetry.io/inject-java: "true"
 resources:
