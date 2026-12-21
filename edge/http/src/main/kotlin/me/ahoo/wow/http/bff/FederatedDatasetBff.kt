@@ -461,8 +461,8 @@ private class FederatedDatasetBffHandler(
     /**
      * The refusal [failure] is, a 401 or 403 of the upstream, with its body when it is a problem (`application/problem+json`
      * holding a JSON object, read within the client's bound on a body), and its `WWW-Authenticate` challenges; or, from
-     * a [WowProblemException] (a `WowClient` fetcher's, which keeps no body or header of the answer), the problem it
-     * read; null for any other failure.
+     * a [WowProblemException] (a `WowClient` fetcher's, which keeps no body of the answer), the problem it read and the
+     * challenges it came with; null for any other failure.
      */
     private fun refusalOf(failure: Exception): Listing.Refused? = when {
         failure is WebClientResponseException && failure.statusCode.value() in REFUSALS -> Listing.Refused(
@@ -474,7 +474,7 @@ private class FederatedDatasetBffHandler(
         )
 
         failure is WowProblemException && failure.status in REFUSALS ->
-            Listing.Refused(status = failure.status, problem = statuses.problemOf(failure).body())
+            Listing.Refused(failure.status, statuses.problemOf(failure).body(), failure.challenges)
 
         else -> null
     }

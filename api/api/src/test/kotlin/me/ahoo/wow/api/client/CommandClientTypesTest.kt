@@ -260,7 +260,7 @@ class CommandClientTypesTest {
             result = null,
             cause = null,
             violations = emptyList(),
-            relayed = true,
+            relayed = true, challenges = emptyList(),
         )
         relayed.relayed.assert().isTrue()
     }

@@ -89,7 +89,7 @@ class RelayedProblemRetryTest {
                 result = null,
                 cause = null,
                 violations = emptyList(),
-                relayed = true,
+                relayed = true, challenges = emptyList(),
             ),
             WowProblemException(
                 "wow.auth.unauthenticated",
@@ -100,7 +100,7 @@ class RelayedProblemRetryTest {
                 result = null,
                 cause = null,
                 violations = emptyList(),
-                relayed = true,
+                relayed = true, challenges = emptyList(),
             ),
             WowProblemException(
                 "wow.auth.forbidden",
@@ -111,7 +111,7 @@ class RelayedProblemRetryTest {
                 result = null,
                 cause = null,
                 violations = emptyList(),
-                relayed = true,
+                relayed = true, challenges = emptyList(),
             ),
         )
         refusals.forEach { failure ->

@@ -43,6 +43,13 @@ class WowProblemException @InternalWowApi constructor(
      */
     @InternalWowApi
     val relayed: Boolean,
+    /**
+     * The `WWW-Authenticate` challenges of a peer's HTTP answer, every line, as the client read them (RFC 9110: a 401
+     * carries at least one), so whoever answers its own caller with this problem can send them on; none for a local
+     * problem.
+     */
+    @InternalWowApi
+    val challenges: List<String>,
 ) : RuntimeException(message, cause) {
     /** A local problem raised by this service (not [relayed] from a downstream peer's HTTP answer). */
     @JvmOverloads
@@ -55,7 +62,7 @@ class WowProblemException @InternalWowApi constructor(
         result: CommandResult? = null,
         cause: Throwable? = null,
         violations: List<Violation> = emptyList(),
-    ) : this(code, status, retry, retryAfter, message, result, cause, violations, relayed = false)
+    ) : this(code, status, retry, retryAfter, message, result, cause, violations, relayed = false, challenges = emptyList())
 
     /** Whether a retry may get past it ([RetryAdvice.NONE] is not). */
     val retryable: Boolean get() = retry != RetryAdvice.NONE
