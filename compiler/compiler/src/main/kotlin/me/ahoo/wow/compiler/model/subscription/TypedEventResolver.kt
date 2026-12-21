@@ -86,9 +86,17 @@ internal object TypedEventResolver {
         val declaredState = if (typed) expanded.arguments.firstOrNull()?.type?.resolve()?.expandAliases() else null
         val event = (if (typed) expanded.arguments.getOrNull(1)?.type?.resolve() else expanded)
             ?.expandAliases()?.makeNotNullable()
+        if (event != null && event.isError) {
+            problems += "$where takes ${event.render()}, which does not resolve"
+            return null
+        }
         val eventName = event?.declaration?.sourceName()
         if (event == null || eventName == null) {
             problems += "$where takes a StateTypedEvent of no event type: name the event, StateTypedEvent<S, E>"
+            return null
+        }
+        if (declaredState != null && declaredState.isError) {
+            problems += "$where takes a StateTypedEvent of ${declaredState.render()}, which does not resolve"
             return null
         }
         genericProblems(where, event, events)?.let {

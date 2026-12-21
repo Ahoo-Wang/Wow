@@ -18,6 +18,7 @@ import me.ahoo.wow.compiler.model.aggregate.AliasCheck
 import me.ahoo.wow.compiler.model.aggregate.CommandBinding
 import me.ahoo.wow.compiler.model.aggregate.SourcingBinding
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
+import me.ahoo.wow.manifest.ContextName
 
 /**
  * Holds the names the compiler writes into the Manifest to the one rule of a name ([NameRules]): an
@@ -72,6 +73,12 @@ internal object ModelNameCheck {
         } else {
             "$what is named \"$derived\" after its class, which $problem. Give it another name with @Name."
         }
+    }
+
+    /** Whether [target] is a valid `context.aggregate` reference under [ContextName] and [NameRules] (#9849). */
+    fun isQualifiedAggregate(target: String): Boolean {
+        val parts = target.split('.')
+        return parts.size == 2 && ContextName.isValid(parts[0]) && NameRules.isAggregateName(parts[1])
     }
 
     /** The problems of the names of an aggregate's [commands] and of the events of its [sourcing] functions. */

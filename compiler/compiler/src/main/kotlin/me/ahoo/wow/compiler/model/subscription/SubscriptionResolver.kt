@@ -123,7 +123,6 @@ internal object SubscriptionResolver {
     /** The prefix of Wow's built-in subscriptions, which no processor's name takes. */
     private const val RESERVED_PREFIX = "wow."
     private val STATE_EVENT = StateEvent::class.java.name
-    private val AGGREGATE_NAME = Regex("[^.\\s]+\\.[^.\\s]+")
     private val BLOCKING = Blocking::class.java.name
     private val RETRY = Retry::class.java.name
     private val REQUEST = CommandRequest::class.java.name
@@ -702,7 +701,7 @@ internal object SubscriptionResolver {
 
     /** `@OnEvent(aggregates)`: each `context.aggregate`, all of one context. */
     private fun sourceProblems(where: String, aggregates: List<String>): List<String> = buildList {
-        aggregates.filterNot { AGGREGATE_NAME.matches(it) }.forEach {
+        aggregates.filterNot(ModelNameCheck::isQualifiedAggregate).forEach {
             add("$where reads the aggregate \"$it\": @OnEvent(aggregates) names each as context.aggregate")
         }
         val contexts = aggregates.map { it.substringBefore('.') }.distinct()
