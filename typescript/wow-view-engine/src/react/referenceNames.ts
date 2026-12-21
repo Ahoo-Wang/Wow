@@ -12,7 +12,11 @@
  */
 
 import { useMemo } from 'react';
-import { isReferenceFilterValue } from '../filter/index.js';
+import {
+  isFilterGroup,
+  isFilterLeaf,
+  isReferenceFilterValue,
+} from '../filter/index.js';
 import type { FieldDefinition, FilterNode } from '../model/index.js';
 import type { ReferenceLabelReader } from '../runtime/referenceLabels.js';
 import { useReferenceLabels } from './useReferenceLabels.js';
@@ -32,12 +36,13 @@ export function namedReferences<T extends FilterNode>(
 ): T {
   const byName = new Map(fields.map(field => [field.name, field]));
   const walk = (one: FilterNode): FilterNode => {
-    if ('children' in one) {
+    if (isFilterGroup(one)) {
       const children = one.children.map(walk);
       return children.every((child, index) => child === one.children[index])
         ? one
         : { ...one, children };
     }
+    if (!isFilterLeaf(one)) return one;
     const field = byName.get(one.field);
     const remote = field?.kind === 'reference' ? field.remote : undefined;
     const value = one.value;

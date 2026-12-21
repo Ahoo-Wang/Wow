@@ -133,6 +133,13 @@ function closedDay(value: FilterValue): FilterValue {
     : value;
 }
 
+function normalizedValue(
+  field: DashboardField,
+  value: FilterValue,
+): FilterValue {
+  return field.oneDay === true ? closedDay(value) : value;
+}
+
 /**
  * What a board's filters hold before anyone set them: every default, and the
  * time grouping's default unit.
@@ -140,7 +147,8 @@ function closedDay(value: FilterValue): FilterValue {
 export function defaultFilters(config: DashboardViewConfig): DashboardFilters {
   const values: Record<string, FilterValue> = {};
   for (const field of filtersOf(config))
-    if (field.default !== undefined) values[field.name] = field.default;
+    if (field.default !== undefined)
+      values[field.name] = normalizedValue(field, field.default);
   const unit = timeGroupingOf(config)?.default;
   return unit === undefined ? { values } : { values, unit };
 }
@@ -309,7 +317,8 @@ export function admitFilters(
       wiredFieldGrain(config, field, fieldsOf),
     );
     if (wrong.length > 0) refused.push(...wrong);
-    else if (!isBlankFilterValue(field, value, kinds)) values[name] = value;
+    else if (!isBlankFilterValue(field, value, kinds))
+      values[name] = normalizedValue(field, value);
   }
   // Where a pressed value came from (D22 I), for a value that was asked and
   // taken — a default filling in is nobody's press — and a panel whose press

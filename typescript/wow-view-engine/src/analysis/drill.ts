@@ -293,7 +293,7 @@ export function drillSpan(
  * where west-of-UTC zones roll back to the previous day. A press on one
  * bucket and a brushed span read their keys here alike (#9907).
  */
-function bucketOf(
+export function bucketOf(
   group: Extract<
     AnalysisGroup,
     { type: typeof AggregationGroupType.DATE_HISTOGRAM }

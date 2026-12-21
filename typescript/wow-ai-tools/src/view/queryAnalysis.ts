@@ -85,7 +85,9 @@ function mergeChartSpec(
       : { ...next, type: requested };
   }
   if (isRecordObject(chartPatch.options)) {
-    const family = CHART_FAMILY[next.type];
+    const family = Object.prototype.hasOwnProperty.call(CHART_FAMILY, next.type)
+      ? CHART_FAMILY[next.type]
+      : undefined;
     if (family) {
       const existingFamily = (next as unknown as Record<string, unknown>)[
         family

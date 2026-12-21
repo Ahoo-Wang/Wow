@@ -25,6 +25,8 @@ import type {
   FilterTree,
 } from '../model/index.js';
 import {
+  isFilterGroup,
+  isFilterLeaf,
   readInstant,
   resolveDateTimeBound,
   resolveDateTimeRange,
@@ -359,12 +361,12 @@ export function appliedWindow(
 function* andedLeaves(
   node: FilterNode,
 ): Generator<Extract<FilterNode, { field: string }>> {
-  if ('children' in node) {
+  if (isFilterGroup(node)) {
     if (node.op !== 'and') return;
     for (const child of node.children) yield* andedLeaves(child);
     return;
   }
-  yield node;
+  if (isFilterLeaf(node)) yield node;
 }
 
 function instant(iso: string): number | null {
@@ -465,6 +467,32 @@ export function unfinishedBucket(
     if (span) return span.ended ? undefined : { at: keys[index] };
   }
   return undefined;
+}
+
+/**
+ * The buckets along a time axis that are not whole (#9905): the one still
+ * under way at `now`, and one the question's window cuts short — the first
+ * month of 「近 90 天」 holds the days of it inside the window. A chart draws
+ * them and reads nothing from them: no change against the period before,
+ * no average, no extreme, no trend through them. None on an axis that is
+ * not time.
+ */
+export function partialBuckets(
+  config: AnalysisViewConfig,
+  alias: string | undefined,
+  keys: readonly unknown[],
+  timeZone: string,
+  now: Date | undefined,
+): unknown[] {
+  const group = timeGroup(config, alias);
+  if (!group) return [];
+  const window = now
+    ? appliedWindow(config.filter, group.field, now, timeZone)
+    : undefined;
+  return keys.filter(key => {
+    const span = bucketSpan(group, key, timeZone, now, window);
+    return span !== undefined && (span.clipped === true || !span.ended);
+  });
 }
 
 /**

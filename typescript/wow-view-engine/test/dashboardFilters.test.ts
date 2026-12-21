@@ -39,6 +39,7 @@ import {
   filterTypeOf,
   sameFilterType,
 } from '../src/model/dashboard.js';
+import { mapGlobalFilter, mergeGlobalFilter } from '../src/dashboard/merge.js';
 import {
   admitFilters,
   defaultFilters,
@@ -273,6 +274,54 @@ describe("a one-day filter's condition (#9922)", () => {
       filterCondition(CREATED, { type: 'absolute', from: '2026-09-21' }, kinds)
         ?.value,
     ).toEqual({ type: 'absolute', from: '2026-09-21' });
+  });
+
+  it('closes an open one-day value in defaultFilters and admitFilters (#10107)', () => {
+    const dayBoard = dashboardConfig({
+      fields: [
+        {
+          ...CREATED,
+          oneDay: true,
+          default: { type: 'absolute', from: '2026-09-21' },
+        },
+      ],
+    });
+    expect(defaultFilters(dayBoard).values.created).toEqual({
+      type: 'absolute',
+      from: '2026-09-21',
+      to: '2026-09-21',
+    });
+    const admitted = admitFilters(
+      dayBoard,
+      { values: { created: { type: 'absolute', from: '2026-09-22' } } },
+      kinds,
+    );
+    expect(admitted.refused).toEqual([]);
+    expect(admitted.filters.values.created).toEqual({
+      type: 'absolute',
+      from: '2026-09-22',
+      to: '2026-09-22',
+    });
+  });
+
+  it('validates and merges a board fixed scope holding a null child without throwing (#10107)', () => {
+    const malformedFixed = {
+      op: 'and',
+      children: [null],
+    } as unknown as DashboardViewConfig['fixed'];
+    expect(() =>
+      mergeGlobalFilter({ op: 'and', children: [] }, malformedFixed, []),
+    ).not.toThrow();
+    expect(
+      mapGlobalFilter(null as unknown as DashboardViewConfig['fixed'], []),
+    ).toBeNull();
+    const broken = dashboardConfig({
+      fields: [REGION],
+      fixed: malformedFixed,
+    });
+    expect(validate(broken).map(entry => entry.code)).toContain(
+      'filter.node.invalid',
+    );
   });
 });
 

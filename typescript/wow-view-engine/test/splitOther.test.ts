@@ -33,7 +33,11 @@ import { fitCharts } from '../src/analysis/fitCharts.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { validateChart } from '../src/analysis/validateChart.js';
 import { OTHER_SERIES_KEY } from '../src/analysis/chartRows.js';
-import { foldsSplit, splitWholeConfig } from '../src/analysis/splitOther.js';
+import {
+  foldOther,
+  foldsSplit,
+  splitWholeConfig,
+} from '../src/analysis/splitOther.js';
 import { dataViewRuntime } from '../src/runtime/recordRuntime.js';
 import { RequestRunner } from '../src/runtime/requestRunner.js';
 import { recordSource } from '../src/runtime/source.js';
@@ -216,6 +220,70 @@ describe('shapeChart: a split past the palette', () => {
     // double sum's residue is nothing.
     expect(other(1000000.0001)).toBe(0.0001);
     expect(other('1000000.0001')).toBe(0.0001);
+  });
+
+  it('reads folded split parts from their exact row texts rather than rounded doubles (#10105)', () => {
+    // 10000000000000001 exceeds Number.MAX_SAFE_INTEGER (9007199254740991) and
+    // rounds to 10000000000000000 as a JS double; exact row texts keep the 1.
+    const partTexts = [
+      '1',
+      '2',
+      '10000000000000001',
+      '100',
+      '100',
+      '100',
+      '100',
+      '100',
+      '100',
+    ];
+    const partRows = partTexts.map((amount, index) => ({
+      warehouse: 'CN',
+      status: `s${index}`,
+      amount,
+    }));
+    const data = shapeChart(split(), partRows, undefined, {
+      // Exact sum of the 7 kept series (s2..s8) is 10000000000000601; plus 3 = 10000000000000604.
+      splitWhole: [{ warehouse: 'CN', amount: '10000000000000604' }],
+    }) as CartesianData;
+    expect(data.points[0].values[OTHER_SERIES_KEY]).toBe(3);
+  });
+
+  it('uses the gap-filled zero for a filled kept series rather than reading row text (#10105)', () => {
+    const series = Array.from({ length: 9 }, (_, i) => ({
+      key: `s${i}`,
+      label: `s${i}`,
+      metric: 'amount',
+    }));
+    const cnValues = Object.fromEntries(
+      series.map((entry, i) => [entry.key, i === 8 ? 0 : (i + 1) * 10]),
+    );
+    const usValues = Object.fromEntries(
+      series.map((entry, i) => [entry.key, i === 8 ? 1000 : i + 1]),
+    );
+    const data: CartesianData = {
+      type: 'cartesian',
+      chart: 'bar',
+      series,
+      points: [
+        { x: 'CN', values: cnValues, filled: ['s8'] },
+        { x: 'US', values: usValues },
+      ],
+    };
+    const readOff = new Map([
+      ['s8', new Map([['CN', { warehouse: 'CN', amount: '999' }]])],
+    ]);
+    const folded = foldOther(
+      data,
+      split(),
+      [
+        { warehouse: 'CN', amount: 350 },
+        { warehouse: 'US', amount: 1050 },
+      ],
+      ['amount'],
+      readOff,
+    );
+    // On CN, kept series are s8 (filled=0, ignoring readOff 999) + s7..s2 (80+70+60+50+40+30 = 330); 350 - 330 = 20.
+    expect(folded.points[0].values[OTHER_SERIES_KEY]).toBe(20);
   });
 
   it('draws no 「其他」 where the parts make up the whole, float residue and all', () => {

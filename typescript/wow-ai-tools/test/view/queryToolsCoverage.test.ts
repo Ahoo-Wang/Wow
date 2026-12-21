@@ -522,6 +522,25 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     )) as ToolJsonObject;
     expect(chartOnlyRes.ok).toBe(true);
 
+    // Unknown prototype-key chart type ('constructor') must never write options under Object.toString() (#10105)
+    await query.execute(
+      {
+        targetId: 'ana-q',
+        analysis: {
+          chart: {
+            type: 'constructor',
+            options: { x: 'day' },
+          },
+        },
+      },
+      callCtx(),
+    );
+    expect(
+      Object.keys(
+        anaRt.getSnapshot().draft.chart as unknown as Record<string, unknown>,
+      ).some(key => key.includes('function Object')),
+    ).toBe(false);
+
     // 1c. Malformed sort rejected with hint; valid sort + top with omitted direction works
     const badAnaSort = (await query.execute(
       {

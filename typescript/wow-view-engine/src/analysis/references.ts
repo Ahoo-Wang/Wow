@@ -51,9 +51,15 @@ function measured(
   key: string,
 ): { index: number; value: number }[] {
   const found: { index: number; value: number }[] = [];
+  // A period that is not whole is no measure of the series (#9905).
+  const partial = new Set(data.partial);
   data.points.forEach((point, index) => {
     const value = point.values[key];
-    if (typeof value === 'number' && point.filled?.includes(key) !== true)
+    if (
+      typeof value === 'number' &&
+      point.filled?.includes(key) !== true &&
+      !partial.has(point.x)
+    )
       found.push({ index, value });
   });
   return found;

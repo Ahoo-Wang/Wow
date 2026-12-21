@@ -33,6 +33,7 @@ import {
   SortDirections,
   WindowFunctions,
 } from '../model/index.js';
+import { isPlainObject } from '../filter/index.js';
 import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { companionAliases } from './currency.js';
@@ -127,10 +128,15 @@ function planServerLines(
   room: number,
 ): PlannedServerLines {
   const offered = new Set<string>(offeredWindows);
-  const spec = config.chart.cartesian;
+  const chart = isPlainObject(config.chart) ? config.chart : undefined;
+  const spec =
+    chart && isPlainObject(chart.cartesian)
+      ? (chart.cartesian as AnalysisViewConfig['chart']['cartesian'])
+      : undefined;
   if (
     offered.size === 0 ||
-    !spec?.derived ||
+    !spec ||
+    !Array.isArray(spec.derived) ||
     spec.splitBy !== undefined ||
     config.groups.length !== 1
   )
@@ -146,8 +152,12 @@ function planServerLines(
   const overflows: number[] = [];
   for (let index = 0; index < spec.derived.length; index += 1) {
     const line = spec.derived[index];
-    if (line.kind === 'trend') continue;
-    const needs: readonly string[] | undefined = NEEDS[line.kind];
+    if (!isPlainObject(line) || line.kind === 'trend') continue;
+    const needs: readonly string[] | undefined =
+      typeof line.kind === 'string' &&
+      Object.prototype.hasOwnProperty.call(NEEDS, line.kind)
+        ? NEEDS[line.kind]
+        : undefined;
     if (!needs) continue;
     const metric = config.metrics.find(one => one.alias === line.metric);
     const window = line.kind === 'moving-average' ? windowOf(line) : undefined;
