@@ -145,6 +145,20 @@ class FederatedDatasetBffRefusalTest {
             it["code"].stringValue().assert().isEqualTo("up.401")
             it["detail"].stringValue().assert().contains("Refused.")
         }
+        // And the challenges the client read with it, every line (#10061).
+        val lines = listOf("Bearer realm=\"wow\"", "Basic realm=\"wow\"")
+        val challenging = DatasetDirectoryFetcher { _, _, _, _ ->
+            throw WowProblemException(
+                "up.401", 401, RetryAdvice.NONE, null, "Refused.", null, null, emptyList(),
+                relayed = true,
+                challenges = lines,
+            )
+        }
+        WebTestClient.bindToRouterFunction(
+            federatedDatasetBffRoutes(FederatedDatasetBffOptions(upstreams), challenging),
+        ).build().get().uri("/wow/dataset").exchange()
+            .expectStatus().isUnauthorized
+            .expectHeader().values(HttpHeaders.WWW_AUTHENTICATE) { it.assert().isEqualTo(lines) }
     }
 
     /** An upstream's directory answer of [status], with [contentType], [body] and [headers] as given. */

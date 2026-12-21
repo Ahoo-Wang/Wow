@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { tookNewBaselines } from './ci-run.mjs';
 import { workflowCheckShards, workflowShards } from './integration-shards.mjs';
 import {
   compareVersions,
@@ -26,8 +27,9 @@ import {
 //    only what that push changed. Evaluating the gate and required jobs
 //    directly (rather than the run's overall conclusion) keeps advisory jobs
 //    outside ci-gate, such as coverage-trend, from blocking a release (#8814).
-//    When the commit has no dispatch run yet, admission dispatches one on the
-//    release tag and waits for it.
+//    When the commit has no dispatch run yet, other than one that took new
+//    screenshot baselines (which compares none), admission dispatches one on
+//    the release tag and waits for it.
 // 3. Breaking changes ship only in x.Y.0: when any commit since the previous
 //    v* tag is a breaking conventional commit, or its pull request carries the
 //    `breaking-change` label, the release must be x.Y.0. The label catches
@@ -200,10 +202,18 @@ export function requireReleaseBranch(branches, sha) {
   );
 }
 
-/** The newest manual dispatch run of a workflow for exactly this commit. */
+/**
+ * The newest manual dispatch run of a workflow for exactly this commit that
+ * ran its tests whole: one that took new screenshot baselines compared none.
+ */
 export function latestRun(runs, sha) {
   return runs
-    .filter(run => run.head_sha === sha && run.event === 'workflow_dispatch')
+    .filter(
+      run =>
+        run.head_sha === sha &&
+        run.event === 'workflow_dispatch' &&
+        !tookNewBaselines(run),
+    )
     .sort((a, b) => b.id - a.id)[0];
 }
 

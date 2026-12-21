@@ -199,9 +199,8 @@ export function OpenViewColumn({
   // A press that opens the editor takes the keyboard in; see `useEditorKeyboard`.
   const openEditor = useEditorKeyboard(editorIsOpen, editorId, filter.blur);
 
-  // Only where it will draw: `resultBlockShown` reads the slot to decide
-  // whether there is a result block at all, and an element that renders
-  // null still counts as something in it (`filled`).
+  // Only where it will draw: `resultBlockShown` reads the slot, and an
+  // element rendering null still counts as a result block in it (`filled`).
   const strip =
     strips !== undefined
       ? strips
@@ -210,6 +209,7 @@ export function OpenViewColumn({
             error={failed}
             stale={viewHasResult(state)}
             conditionsChanged={state?.query.conditionsChanged === true}
+            refused={runtime?.refusedScopeFilter}
             onRetry={() => runtime?.refresh()}
           />
         );

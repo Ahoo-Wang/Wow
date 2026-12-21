@@ -154,14 +154,17 @@ class DatasetMinimumGroupTest {
         }
 
     @Test
-    fun `the descriptor offers no window, and no declared metric that has one, while small groups are hidden`(): Unit =
+    fun `the descriptor offers no window, no row paging, and no declared metric that has one, while small groups are hidden`(): Unit =
         runTest {
             val hiding = gateway(minGroupCount = 2).describe(QueryEntry.HTTP, ann)
             hiding.analysis.windows.assert().isEmpty()
+            hiding.record.paging.assert().isEmpty()
+            hiding.record.stream.resumable.assert().isFalse()
             hiding.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled")
             listOf(1, null).forEach { min ->
                 val whole = gateway(min).describe(QueryEntry.HTTP, ann)
                 whole.analysis.windows.assert().containsAll(WindowFunction.entries)
+                whole.record.paging.assert().isNotEmpty()
                 whole.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled", "share", "percent")
             }
         }

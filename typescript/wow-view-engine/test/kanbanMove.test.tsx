@@ -94,7 +94,10 @@ describe('kanbanMove', () => {
   const list = actions([move]);
 
   it("asks the action's rule for a lane, with that lane's value", () => {
-    const bound = kanbanMove(controller(), list, 'stage')!;
+    const bound = kanbanMove(
+      { controller: controller(), rules: list },
+      'stage',
+    )!;
     expect(bound.can(lead, 'WON')).toBe(true);
     expect(bound.can(lead, 'LEAD')).toBe('Already there');
     expect(bound.can(won, 'LEAD')).toBe('Won deals stay won');
@@ -102,36 +105,52 @@ describe('kanbanMove', () => {
 
   it("runs it through the surface's controller, as a press on the card does", () => {
     const surface = controller();
-    kanbanMove(surface, list, 'stage')!.run(lead, 'WON');
+    kanbanMove({ controller: surface, rules: list }, 'stage')!.run(lead, 'WON');
     expect(surface.start).toHaveBeenCalledWith('move', 'row', lead, {
       stage: 'WON',
     });
   });
 
   it('is busy while the move is asked or running', () => {
-    expect(kanbanMove(controller(), list, 'stage')!.busy).toBe(false);
-    expect(kanbanMove(controller({ busy: true }), list, 'stage')!.busy).toBe(
-      true,
-    );
+    expect(
+      kanbanMove({ controller: controller(), rules: list }, 'stage')!.busy,
+    ).toBe(false);
     expect(
       kanbanMove(
-        controller({ pending: {} as RecordActionsController['pending'] }),
-        list,
+        { controller: controller({ busy: true }), rules: list },
+        'stage',
+      )!.busy,
+    ).toBe(true);
+    expect(
+      kanbanMove(
+        {
+          controller: controller({
+            pending: {} as RecordActionsController['pending'],
+          }),
+          rules: list,
+        },
         'stage',
       )!.busy,
     ).toBe(true);
   });
 
   it('is nothing where no action sets the lane field', () => {
-    expect(kanbanMove(controller(), list, 'priority')).toBeUndefined();
-    expect(kanbanMove(controller(), undefined, 'stage')).toBeUndefined();
+    expect(
+      kanbanMove({ controller: controller(), rules: list }, 'priority'),
+    ).toBeUndefined();
+    expect(
+      kanbanMove({ controller: controller(), rules: undefined }, 'stage'),
+    ).toBeUndefined();
   });
 
   it('refuses a record the action is hidden on', () => {
     const hidden = actions([{ ...move, hidden: () => true }]);
-    expect(kanbanMove(controller(), hidden, 'stage')!.can(lead, 'WON')).toBe(
-      UNAVAILABLE,
-    );
+    expect(
+      kanbanMove({ controller: controller(), rules: hidden }, 'stage')!.can(
+        lead,
+        'WON',
+      ),
+    ).toBe(UNAVAILABLE);
   });
 });
 

@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -32,8 +33,11 @@ import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.read.TenantQueryApi
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -322,6 +326,51 @@ class RouteCallsTest {
         refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         refused.status.assert().isEqualTo(403)
         commands.calls.assert().isEmpty()
+    }
+
+    @Test
+    fun `a route call refuses the callers and request ids a node's service route refuses, in its order (#10042)`() {
+        fun refused(build: () -> RouteCall) = assertThrows<WowProblemException> { build() }
+        val elsewhere = TargetScope.of("other", Scope(ownerId = "bob"))
+        // A service identity: the public port takes none, whatever its request id or target.
+        refused { routeCall(caller = Caller.ofService("billing", "t1"), target = elsewhere, requestId = "") }.apply {
+            code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            status.assert().isEqualTo(403)
+            message.assert().isEqualTo(
+                "The caller resolved for this request is a service identity (service:billing), which is taken on " +
+                    "the internal port alone: a client of this port is an ordinary caller, with its roles " +
+                    "(Caller.of(subject = ..., roles = ...)).",
+            )
+        }
+        // A subject the framework reserves, in any letter case.
+        val impostor = Caller.of(tenantId = "t1", subject = "SYSTEM:clock")
+        refused { routeCall(caller = impostor, requestId = "") }.apply {
+            code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            message.assert().isEqualTo(Caller.reservedSubjectRefusal(impostor))
+        }
+        // A platform role held outside the platform tenant, by the roles the node counts as such.
+        val admin = Caller.of(tenantId = "t1", subject = "ann", roles = setOf("platform-admin"))
+        val roles = PlatformRoles.of("platform-admin")
+        refused { routeCall(caller = admin, requestId = "", platformRoles = roles) }.apply {
+            code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            message.assert().isEqualTo(roles.refusalOf(admin))
+        }
+        routeCall(caller = admin).caller.assert().isSameAs(admin)
+        // Then the target, before the request id: a target the caller may not name is refused first.
+        refused { routeCall(caller = mary, target = elsewhere, requestId = "") }.apply {
+            code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            message.assert().isEqualTo(TenantPolicy.CANNOT_ACT_ELSEWHERE)
+        }
+        // Then the request id: blank, the framework's own, or longer than an id may be.
+        listOf("", " ", "wow:retry-1", "r".repeat(AggregateIds.MAX_LENGTH + 1)).forEach { id ->
+            refused { routeCall(caller = mary, requestId = id) }.apply {
+                code.assert().describedAs(id).isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+                status.assert().describedAs(id).isEqualTo(400)
+                message.assert().describedAs(id).isEqualTo(RouteCallRefusals.requestIdOf(id))
+            }
+        }
+        routeCall(caller = mary, requestId = "r".repeat(AggregateIds.MAX_LENGTH)).requestId.length.assert()
+            .isEqualTo(AggregateIds.MAX_LENGTH)
     }
 
     @Test

@@ -274,6 +274,7 @@ export const filterZhCN = {
   'filter.field.duplicate-in-group':
     '{field} 已经是这个分组里的条件。要再问它别的，嵌套一个分组。',
   'filter.field.unknown': '字段「{field}」已不存在。',
+  'filter.scope.blank': '页面给「{field}」的条件没有值，照它查会显示全部记录。',
   'filter.group.unknown-operator': '条件分组只能是 AND 或 OR。',
   'filter.kind.unregistered': '{kind} 类型没有注册编辑器。',
   'filter.kind.unknown-editor': '{kind} 类型要的 {input} 编辑器，引擎没有。',

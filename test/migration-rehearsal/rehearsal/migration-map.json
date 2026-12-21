@@ -68,14 +68,14 @@
           "fromRevision": "0.0.1",
           "to": "ViewCreated",
           "toRevision": 1,
-          "upgrade": "viewCreatedFrom1"
+          "upgrade": "ViewCreated.fromRevision1"
         },
         {
           "from": "view_saved",
           "fromRevision": "0.0.1",
           "to": "ViewSaved",
           "toRevision": 1,
-          "upgrade": "viewSavedFrom1"
+          "upgrade": "ViewSaved.fromRevision1"
         },
         { "from": "view_renamed", "to": "ViewRenamed" },
         { "from": "view_audience_changed", "to": "ViewAudienceChanged", "lifecycle": { "to": "wow.lifecycle.OwnerTransferred", "fields": { "toOwnerId": "ownerId" } } },

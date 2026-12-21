@@ -48,11 +48,11 @@ import {
 import { isSensitiveKanban } from './inspectRecord.js';
 import {
   admitsUnshown,
-  titledByTool,
   whyNotCarried,
   withheldAnalysisAliases,
   withheldPaths,
 } from './withheldConditions.js';
+import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
@@ -252,8 +252,8 @@ export async function handleOpenAdHoc(
 /**
  * The active surface's scope as an ad-hoc view of `def` running `config`
  * takes it: as it is within the same dataset, carried whole onto another,
- * and admitted with `config` as the runtime admits it (which runs
- * un-narrowed where it refuses a scope), or an error where any of it cannot
+ * and admitted with `config` as the runtime admits it (which asks
+ * nothing where it refuses a scope), or an error where any of it cannot
  * be; none where no surface is active.
  */
 function scopeCarriedOnto(
@@ -271,6 +271,10 @@ function scopeCarriedOnto(
     scope = held.scope;
   } else {
     const source = binding.runtime;
+    if (source.refusedScopeFilter.length > 0 && source.scopeFilter === null)
+      return {
+        error: scopeNotCarried(def.id, refusedFor(source.refusedScopeFilter)),
+      };
     const carried =
       source.definition.id === def.id || !source.scopeFilter
         ? { filter: source.scopeFilter, unmapped: [] }

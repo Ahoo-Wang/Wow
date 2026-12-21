@@ -20,6 +20,7 @@ import {
   type ViewRuntime,
 } from '../runtime/index.js';
 import { drawnResultIssues } from '../runtime/execute.js';
+import { scopeHandedOn } from '../runtime/scopeHold.js';
 import {
   type MountedViewSurface,
   useAnalysisEditor,
@@ -307,7 +308,7 @@ function EmbeddedData({
         kind: 'view',
         definitionId: data.definition.id,
         instanceId,
-        scopeFilter: data.scopeFilter,
+        scopeFilter: scopeHandedOn(data),
         filter: null,
       }}
       onNavigate={onNavigate}

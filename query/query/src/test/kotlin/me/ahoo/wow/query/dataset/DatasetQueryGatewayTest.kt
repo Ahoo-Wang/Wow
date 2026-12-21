@@ -53,7 +53,7 @@ import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryErrors
-import me.ahoo.wow.query.memory.InMemoryDatasetStorageAdapter
+import me.ahoo.wow.query.memory.InMemoryStorageAdapter
 import me.ahoo.wow.query.policy.AccessFixtures
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
@@ -420,7 +420,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     }
 
     private companion object {
-        val ACCESS_ADAPTER = InMemoryDatasetStorageAdapter
+        val ACCESS_ADAPTER = InMemoryStorageAdapter(InMemoryStorageAdapter.DATASET_SUPPORT)
         val U1 = QueryCaller(
             Caller(
                 tenantId = "t1",

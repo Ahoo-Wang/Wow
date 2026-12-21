@@ -31,10 +31,10 @@ import me.ahoo.wow.query.dataset.SqlAccessDialect
  * - For `PRIMARY`, `INNER`, and `LEFT + RESTRICT` sources, pushes predicates directly against `__access_<a>_*` and
  *   `__access_<a>__raw` on the view with zero outer semi-join.
  * - For `LEFT + MASK_COLUMNS` sources with active masking, retains only row-level policies in the inner `WHERE` (so
- *   main-table metrics stay intact), wraps every column depending on the masked alias in
- *   `if(ifNull(guard, 0), col, NULL)` (or `emptyArrayString()` for arrays), and evaluates the caller's `WHERE`,
- *   `GROUP BY`, `ORDER BY`, and aggregation metrics over the masked projection so unauthorized right-side values
- *   behave indistinguishably from `NULL` (blocking probing).
+ *   main-table metrics stay intact), computes each guard once in a `WITH` clause (`ifNull(guard, 0) AS _wow_g_i`),
+ *   wraps every column depending on the masked alias in `if(_wow_g_i, col, NULL)` (or `emptyArrayString()` for
+ *   arrays), and evaluates the caller's `WHERE`, `GROUP BY`, `ORDER BY`, and aggregation metrics over the masked
+ *   projection so unauthorized right-side values behave indistinguishably from `NULL` (blocking probing).
  */
 internal class ClickHouseAccessPlan(
     val fromSource: String,
@@ -52,42 +52,78 @@ internal class ClickHouseAccessPlan(
             access: ClickHouseDatasetAccess?,
             filter: FilterExpression = (admitted.query as? me.ahoo.wow.api.query.FilterCapable<*>)?.filter ?: MatchAllFilter,
         ): ClickHouseAccessPlan {
-            val sources = dataset?.scope?.accessSources.orEmpty()
-            val (predicatesByAlias, remainingFilter) = DatasetAccessSql.extractSourceRestrictions(filter)
-            if (sources.isEmpty() || predicatesByAlias.isEmpty()) {
+            val sources = dataset?.scope?.accessSources
+                ?.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+                .orEmpty()
+            if (sources.isEmpty()) {
                 val where = ClickHouseFilterCompiler(admitted, table, parameters, access).compile(filter)
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
+            val (predicatesByAlias, remainingFilter) = DatasetAccessSql.extractSourceRestrictions(filter)
             val rowConditions = mutableListOf<String>()
-            val maskGuards = linkedMapOf<String, String>()
+            val withGuards = mutableListOf<Pair<String, String>>()
+            val guardRefsByAlias = linkedMapOf<String, String>()
             sources.forEach { source ->
-                if (source.mode == DatasetJoinAccessMode.REFERENCE_ONLY) return@forEach
-                val predicate = predicatesByAlias[source.alias] ?: return@forEach
-                compileSource(source, predicate, table, parameters, rowConditions, maskGuards)
+                val predicate = predicatesByAlias[source.alias] ?: MatchAllFilter
+                compileSource(source, predicate, table, parameters, rowConditions, withGuards, guardRefsByAlias)
             }
-            if (maskGuards.isEmpty()) {
+            if (guardRefsByAlias.isEmpty()) {
                 val outerSql = ClickHouseFilterCompiler(admitted, table, parameters, access).compile(remainingFilter)
                 val where = DatasetAccessSql.combineAnd(rowConditions + outerSql, SqlAccessDialect.CLICKHOUSE)
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
+            return buildMaskedPlan(
+                dataset = dataset!!,
+                admitted = admitted,
+                table = table,
+                baseSource = baseSource,
+                parameters = parameters,
+                access = access,
+                sources = sources,
+                withGuards = withGuards,
+                guardRefsByAlias = guardRefsByAlias,
+                rowConditions = rowConditions,
+                remainingFilter = remainingFilter,
+            )
+        }
+
+        private fun buildMaskedPlan(
+            dataset: QueryDataset,
+            admitted: AdmittedQuery<*>,
+            table: ClickHouseTable,
+            baseSource: String,
+            parameters: SqlParameters,
+            access: ClickHouseDatasetAccess?,
+            sources: List<QueryDatasetAccessSource>,
+            withGuards: List<Pair<String, String>>,
+            guardRefsByAlias: Map<String, String>,
+            rowConditions: List<String>,
+            remainingFilter: FilterExpression,
+        ): ClickHouseAccessPlan {
             val maskedFields = linkedSetOf<String>()
-            val projections = dataset!!.declaration.fields.keys.map(QueryField<*>::path).map { colName ->
+            val projections = dataset.declaration.fields.keys.map(QueryField<*>::path).map { colName ->
                 val activeGuards = sources.mapNotNull { source ->
-                    if (colName in source.dependentColumns) maskGuards[source.alias] else null
+                    if (colName in source.dependentColumns) guardRefsByAlias[source.alias] else null
                 }
                 val quoted = quoteIdentifier(colName)
                 if (activeGuards.isEmpty()) {
                     quoted
                 } else {
                     maskedFields += colName
-                    val guard = activeGuards.joinToString(" AND ")
+                    val guard = if (activeGuards.size == 1) {
+                        activeGuards.single()
+                    } else {
+                        activeGuards.joinToString(" AND ", "(", ")")
+                    }
                     val col = table.column(colName)
                     val replacement = if (col.array) "emptyArrayString()" else "NULL"
-                    "if(ifNull($guard, 0), $quoted, $replacement) AS $quoted"
+                    "if($guard, $quoted, $replacement) AS $quoted"
                 }
             }
+            val withClause = withGuards.joinToString(", ") { (alias, expr) -> "ifNull($expr, 0) AS $alias" }
             val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.CLICKHOUSE)
-            val fromSource = "(SELECT ${projections.joinToString(", ")} FROM $baseSource WHERE $innerWhere)"
+            val fromSource =
+                "(WITH $withClause SELECT ${projections.joinToString(", ")} FROM $baseSource WHERE $innerWhere)"
             val effectiveTable = maskedTable(table, maskedFields)
             val outerWhere = ClickHouseFilterCompiler(admitted, effectiveTable, parameters, access)
                 .compile(remainingFilter)
@@ -100,7 +136,8 @@ internal class ClickHouseAccessPlan(
             table: ClickHouseTable,
             parameters: SqlParameters,
             rowConditions: MutableList<String>,
-            maskGuards: MutableMap<String, String>,
+            withGuards: MutableList<Pair<String, String>>,
+            guardRefsByAlias: MutableMap<String, String>,
         ) {
             val (rawName, prefix, rawNullable) = resolveSourceColumns(source, table)
             val quotedRaw = quoteIdentifier(rawName)
@@ -115,7 +152,11 @@ internal class ClickHouseAccessPlan(
                     quotedRaw,
                     compiledPredicate,
                     SqlAccessDialect.CLICKHOUSE,
-                )?.let { maskGuards[source.alias] = it }
+                )?.let { expr ->
+                    val alias = quoteIdentifier(table.ownName("_wow_g_${withGuards.size}"))
+                    withGuards += alias to expr
+                    guardRefsByAlias[source.alias] = alias
+                }
                 return
             }
             rowConditions += DatasetAccessSql.rowConditionOf(

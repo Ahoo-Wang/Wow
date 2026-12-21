@@ -20,6 +20,7 @@ import { FilterOperators } from '../../src/view/wire.js';
 import {
   defaultAnalysisConfig,
   emptyDashboardConfig,
+  type CrossFilterOutcome,
   type DashboardRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../../src/core/contract.js';
@@ -28,6 +29,7 @@ import {
   createViewToolRegistry,
   projectForAssistant,
 } from '../../src/view/index.js';
+import { maskCrossFilterOutcome } from '../../src/view/withheldBoard.js';
 import { createWithheldEngine, toolCtx } from './withheldFixture.js';
 
 async function openWiredBoard() {
@@ -390,7 +392,7 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
     expect(maskedPress.ok).toBe(false);
     expect(maskedPress.code).toBe('forbidden');
 
-    // Pressing a real group value strips options & default from outcome.filter
+    // A real group value is refused too: pressed again, a held group clears.
     const realPress = (await dashCtrl.execute(
       {
         targetId: 'board-cross',
@@ -400,8 +402,24 @@ describe('withheld dashboard filters, panel hand-over, and wire-losing edit refu
       },
       toolCtx(),
     )) as ToolJsonObject;
-    expect(realPress.ok).toBe(true);
-    const outcome = realPress.outcome as ToolJsonObject;
+    expect(realPress.ok).toBe(false);
+    expect(realPress.code).toBe('forbidden');
+    expect(JSON.stringify(realPress)).not.toContain('ssn-std');
+
+    // An outcome on a withheld filter loses its options and default.
+    const outcome = maskCrossFilterOutcome(
+      {
+        kind: 'set',
+        filter: {
+          name: 'customerCode',
+          label: 'Customer',
+          kind: 'string',
+          options: [{ value: 'ssn-vip', label: 'VIP' }],
+          default: ['ssn-vip'],
+        },
+      } as unknown as CrossFilterOutcome,
+      () => true,
+    ) as ToolJsonObject;
     const outcomeFilter = outcome.filter as ToolJsonObject;
     expect(outcomeFilter.options).toBeUndefined();
     expect(outcomeFilter.default).toBeUndefined();

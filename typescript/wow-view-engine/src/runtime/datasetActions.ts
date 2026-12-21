@@ -246,6 +246,11 @@ function genericCommandAction(
     label: nonBlank(command.description) ?? command.name,
     ...(form ? { form } : {}),
     hidden: row => targetIdOf(row.data, refField.field) === null,
+    // Masked, either would be sent as the id or the tenant itself.
+    needs: [
+      refField.field,
+      ...(refField.tenantField ? [refField.tenantField] : []),
+    ],
     run: async (row, input, { signal }) => {
       const id = targetIdOf(row.data, refField.field);
       if (id === null)

@@ -38,7 +38,7 @@ import {
 import { stableFingerprint } from '../core/snapshots.js';
 import { firstSaveTitle } from './manageViewExec.js';
 import { shownWrite, type ShownWrite } from './manageViewWrite.js';
-import { safeViewTitle } from './withheldConditions.js';
+import { safeViewTitle } from './withheldTitles.js';
 
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
 export interface ShownView {

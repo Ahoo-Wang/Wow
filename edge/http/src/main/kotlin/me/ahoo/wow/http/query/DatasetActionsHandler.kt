@@ -19,6 +19,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.awaitBytesOrNull
+import me.ahoo.wow.http.caller.AcceptPolicy
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
@@ -134,7 +135,8 @@ internal class DatasetActionsHandler(
         }
 
     private suspend fun caller(request: ServerRequest, type: AggregateType): QueryCaller {
-        val caller = authenticator.authenticate(request)
+        // Content negotiation is deferred until authorizedDataset checks dataset visibility (404 before 406).
+        val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         val named = headers.queryTarget(request)
         return targets.of(type, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
             .vouchedFor(request)

@@ -114,14 +114,20 @@ const PORTS: Partial<Record<Location, Partial<Record<Layer, string>>>> = {
  * `admit` is the engine's own admission, run without an engine
  * (host-integration.md 6), `resolveNavigation` the engine's own
  * routing of a way off (host-integration.md 4), and `actionHarness` the
- * engine's own reading of declared actions (host-integration.md 5, 6), so a
+ * engine's own reading of declared actions (host-integration.md 5, 6), with
+ * `actionsOver`, what a record's masked fields refuse, so a
  * host's tests run the runtime's own and never a copy of it.
  */
 const VALUE_PORTS: Partial<
   Record<Location, Partial<Record<Layer, readonly string[]>>>
 > = {
   testing: {
-    runtime: ['runtime/admission', 'runtime/routes', 'runtime/actions'],
+    runtime: [
+      'runtime/admission',
+      'runtime/routes',
+      'runtime/actions',
+      'runtime/actionNeeds',
+    ],
   },
 };
 

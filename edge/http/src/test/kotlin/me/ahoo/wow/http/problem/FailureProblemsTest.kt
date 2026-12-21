@@ -275,7 +275,7 @@ class FailureProblemsTest {
         message: String,
         retry: RetryAdvice = RetryAdvice.NONE,
         result: CommandResult? = null,
-    ) = WowProblemException(code, status, retry, null, message, result, cause = null, violations = emptyList(), relayed = true)
+    ) = WowProblemException(code, status, retry, null, message, result, cause = null, violations = emptyList(), relayed = true, challenges = emptyList())
 
     @Test
     fun `a failure of the framework's own is never offered to a mapper, even as the cause of another`() {

@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { pathToFileURL } from 'node:url';
+import { tookNewBaselines } from './ci-run.mjs';
 
 // A failed nightly workflow opens an issue, and its next green run closes it
 // (decision D375). nightly.yml dispatches soak.yml, mongo-cluster.yml,
@@ -26,7 +27,8 @@ import { pathToFileURL } from 'node:url';
 // reads the run's latest attempt.
 //
 // The sweep (`--sweep`, or SWEEP=true) takes, for each workflow nightly.yml
-// dispatches, its latest completed dispatch run on main in the last
+// dispatches, its latest completed dispatch run on main (one that took new
+// screenshot baselines passed over) in the last
 // SWEEP_HOURS (36 by default), and reports it the same way. nightly.yml
 // dispatches with the GITHUB_TOKEN, and GitHub emits no workflow_run event
 // for a run the GITHUB_TOKEN started, so nightly-issues.yml runs the sweep on
@@ -150,6 +152,11 @@ export function plan({ run, jobs, issues, repository, reported = new Set() }) {
       action: 'none',
       reason: `${run.name} run ${run.id} is a ${run.event} run on ${run.head_branch}, not a dispatch on main`,
     };
+  if (tookNewBaselines(run))
+    return {
+      action: 'none',
+      reason: `${run.name} run ${run.id} took new screenshot baselines: no nightly`,
+    };
   if (run.status !== 'completed')
     return {
       action: 'none',
@@ -258,7 +265,8 @@ export async function report({
 }
 
 /**
- * Reports each workflow's latest completed dispatch run on main since
+ * Reports each workflow's latest completed dispatch run on main (passing over
+ * one that took new screenshot baselines) since
  * `since`, one after another; a workflow without one is logged and passed
  * over. The steps, by workflow.
  */
@@ -400,9 +408,9 @@ export function githubClient({
         await json(
           'GET',
           `/actions/workflows/${workflow}/runs?branch=main&event=workflow_dispatch` +
-            `&status=completed&created=${encodeURIComponent(`>=${since}`)}&per_page=1`,
+            `&status=completed&created=${encodeURIComponent(`>=${since}`)}&per_page=30`,
         )
-      ).workflow_runs[0] ?? null,
+      ).workflow_runs.find(run => !tookNewBaselines(run)) ?? null,
     labelExists: async () => {
       const response = await call('GET', `/labels/${LABEL}`);
       if (response.status === 404) return false;

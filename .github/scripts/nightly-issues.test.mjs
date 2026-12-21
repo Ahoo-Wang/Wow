@@ -25,6 +25,7 @@ import {
   SWEEP_HOURS,
   WORKFLOWS,
 } from './nightly-issues.mjs';
+import { NEW_BASELINES_RUN } from './ci-run.mjs';
 
 const REPOSITORY = 'Ahoo-Wang/Wow';
 const SHA = 'ddb557db7bf0077ca3e5466624eb06909474b7ba';
@@ -920,11 +921,11 @@ test('the sweep logs a workflow without a run in the window and goes on', async 
 });
 
 test("the client reads an issue's comments and a workflow's latest completed dispatch run on main", async () => {
-  const runs = `GET /actions/workflows/ga-e2e.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=${encodeURIComponent(`>=${SINCE}`)}&per_page=1`;
+  const runs = `GET /actions/workflows/ga-e2e.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=${encodeURIComponent(`>=${SINCE}`)}&per_page=30`;
   const { request, requests } = fakeFetch({
     'GET /issues/5310/comments?per_page=100': { body: [{ body: 'a' }] },
     [runs]: { body: { workflow_runs: [GA] } },
-    'GET /actions/workflows/soak.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=%3E%3D2026-11-01T14%3A00%3A00Z&per_page=1':
+    'GET /actions/workflows/soak.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=%3E%3D2026-11-01T14%3A00%3A00Z&per_page=30':
       { body: { workflow_runs: [] } },
   });
   const client = githubClient({ repository: REPOSITORY, token: 't', request });
@@ -935,6 +936,31 @@ test("the client reads an issue's comments and a workflow's latest completed dis
   assert.equal((await client.latestDispatchRun('ga-e2e.yml', SINCE)).id, GA.id);
   assert.equal(await client.latestDispatchRun('soak.yml', SINCE), null);
   assert.equal(requests.length, 3);
+});
+
+test('a run that took new screenshot baselines is no nightly: the sweep passes over it, and it closes nothing', async () => {
+  const baselines = {
+    ...green('CI'),
+    id: GA.id + 1,
+    display_title: NEW_BASELINES_RUN,
+  };
+  const { request } = fakeFetch({
+    [`GET /actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=${encodeURIComponent(`>=${SINCE}`)}&per_page=30`]:
+      { body: { workflow_runs: [baselines, green('CI')] } },
+  });
+  const client = githubClient({ repository: REPOSITORY, token: 't', request });
+  assert.equal(
+    (await client.latestDispatchRun('ci.yml', SINCE)).id,
+    green('CI').id,
+  );
+  const step = plan({
+    run: baselines,
+    jobs: [],
+    issues: [issue({ number: 9682, title: 'Nightly: CI failed' })],
+    repository: REPOSITORY,
+  });
+  assert.equal(step.action, 'none');
+  assert.match(step.reason, /took new screenshot baselines/);
 });
 
 test('CI runs failing only in advisory Coverage trend with ci-gate passing count as green (#8814)', async () => {

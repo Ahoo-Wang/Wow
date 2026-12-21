@@ -20,7 +20,7 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { toolError } from './text.js';
-import { safeViewTitle } from './withheldConditions.js';
+import { safeViewTitle } from './withheldTitles.js';
 
 /** Options controlling {@link waitForRuntimeQuery}. */
 export interface WaitForQueryOptions {

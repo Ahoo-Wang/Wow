@@ -13,12 +13,17 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
+import com.google.devtools.ksp.getDeclaredFunctions
+import com.google.devtools.ksp.getVisibility
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
+import com.google.devtools.ksp.symbol.Origin
+import com.google.devtools.ksp.symbol.Visibility
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.Upgrade
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
@@ -72,7 +77,7 @@ internal object UpgradeResolver {
      * The upgrade [function], annotated `@Upgrade`; one whose `@Upgrade` has an argument without a value upgrades no
      * event, with that problem.
      */
-    fun read(function: KSFunctionDeclaration): UpgradeFunction {
+    fun read(function: KSFunctionDeclaration, travelling: Boolean = false): UpgradeFunction {
         val name = function.qualifiedName?.asString() ?: function.simpleName.asString()
         val unread = mutableListOf<String>()
         val upgrade = function.argumentsOf(Upgrade::class, unread)
@@ -97,10 +102,65 @@ internal object UpgradeResolver {
             if (function.annotations.any { it.isOf(BLOCKING) }) {
                 add("upgrade $name is annotated @Blocking: an upgrade does no I/O")
             }
+            addAll(placeProblems(function, name, travelling))
+        }
+        val binding = UpgradeBinding(
+            event = event.orEmpty(),
+            from = from,
+            function = name,
+            objectNode = parameter?.qualifiedName() == OBJECT_NODE,
+        )
+        return UpgradeFunction(function, event, from, binding, problems)
+    }
+
+    /**
+     * The `@Upgrade` functions written on [event]'s own class when the class comes from a dependency, its api module:
+     * in its companion object, in the class itself when it is an `object`, or as a static method of a Java class.
+     * They travel with the event to every module that reads it, so each is public and upgrades [event] itself; one in
+     * a class of this module is read with the module's other upgrades.
+     */
+    fun travelling(event: KSClassDeclaration): List<UpgradeFunction> {
+        if (event.origin != Origin.KOTLIN_LIB && event.origin != Origin.JAVA_LIB) {
+            return emptyList()
+        }
+        val eventName = event.sourceName()
+        val simpleName = event.simpleName.asString()
+        val owners = sequenceOf(event) + event.declarations.filterIsInstance<KSClassDeclaration>()
+            .filter { it.isCompanionObject }
+        return owners.flatMap { it.getDeclaredFunctions() }
+            .filter { function -> function.annotations.any { it.isOf(UPGRADE) } }
+            .map { function ->
+                val upgrade = read(function, travelling = true)
+                val travelling = buildList {
+                    hidden(function)?.let { (declaration, visibility) ->
+                        val where = if (declaration == function) "" else " in ${declaration.simpleName.asString()}"
+                        add(
+                            "upgrade ${upgrade.name} is $visibility$where, in the module of $simpleName: the model " +
+                                "of each module that reads $simpleName calls it, so it is public",
+                        )
+                    }
+                    if (upgrade.event != null && upgrade.event != eventName) {
+                        add(
+                            "upgrade ${upgrade.name} upgrades ${upgrade.event} but is declared in $simpleName: put it " +
+                                "on ${upgrade.event} itself, in its companion object (a static method of a Java class)",
+                        )
+                    }
+                }
+                UpgradeFunction(function, upgrade.event, upgrade.from, upgrade.binding, upgrade.problems + travelling)
+            }
+            .toList()
+    }
+
+    /**
+     * Why the generated model cannot call [function], named [name]: private, protected (left to [hidden] for a
+     * [travelling] one), declared in a class it cannot reach, or a member of a class.
+     */
+    private fun placeProblems(function: KSFunctionDeclaration, name: String, travelling: Boolean): List<String> =
+        buildList {
             if (function.isPrivate()) {
                 add("upgrade $name is private: the generated model calls it")
             }
-            if (function.isKotlinProtected()) {
+            if (function.isKotlinProtected() && !travelling) {
                 add(
                     "upgrade $name is protected: the generated model calls it from outside the class, " +
                         "so it is public or internal",
@@ -121,14 +181,22 @@ internal object UpgradeResolver {
                 )
             }
         }
-        val binding = UpgradeBinding(
-            event = event.orEmpty(),
-            from = from,
-            function = name,
-            objectNode = parameter?.qualifiedName() == OBJECT_NODE,
-        )
-        return UpgradeFunction(function, event, from, binding, problems)
-    }
+
+    /**
+     * The first declaration of [function]'s nesting chain, itself included, that another module's generated code
+     * cannot call, with its visibility in words; `private` is left to [read], which reports it.
+     */
+    private fun hidden(function: KSFunctionDeclaration): Pair<KSDeclaration, String>? =
+        generateSequence<KSDeclaration>(function) { it.parentDeclaration }
+            .map { it to it.getVisibility() }
+            .firstOrNull { (_, visibility) -> visibility != Visibility.PUBLIC && visibility != Visibility.PRIVATE }
+            ?.let { (declaration, visibility) ->
+                declaration to when (visibility) {
+                    Visibility.INTERNAL -> "internal"
+                    Visibility.JAVA_PACKAGE -> "package-private"
+                    else -> "protected"
+                }
+            }
 
     private fun isStatic(function: KSFunctionDeclaration): Boolean {
         val parent = function.parentDeclaration ?: return true
@@ -146,12 +214,12 @@ internal object UpgradeResolver {
     fun chainProblems(simpleName: String, revision: Int, upgrades: List<UpgradeFunction>): List<String> {
         if (upgrades.isEmpty()) {
             return if (revision > 1) {
+                val from = if (revision == 2) "revision 1" else "each of the revisions ${(1 until revision).joinToString()}"
                 listOf(
-                    "event $simpleName is at revision $revision but has no @Upgrade: declare one from each of the " +
-                        "revisions ${(1 until revision).joinToString()}, as " +
+                    "event $simpleName is at revision $revision but has no @Upgrade: declare one from $from, as " +
                         "@Upgrade(event = $simpleName::class, from = 1) on a function from JsonNode to JsonNode, in " +
-                        "this module, the aggregate's: the processor reads no @Upgrade of a dependency, such as the " +
-                        "module of the events",
+                        "$simpleName's companion object (a static method of a Java class), where it travels with " +
+                        "the event to the modules that read it, or in this module",
                 )
             } else {
                 emptyList()

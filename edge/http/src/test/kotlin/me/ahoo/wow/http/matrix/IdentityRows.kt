@@ -165,7 +165,8 @@ object IdentityRows {
 
     /**
      * The service identity `billing` of acme: in its tenant, no scope, recorded as itself. The public port takes no
-     * service identity (Authenticator: one is taken on the internal port alone), so its entries refuse it.
+     * service identity (Authenticator: one is taken on the internal port alone), so its entries refuse it, and the test
+     * DSL's route call as they do.
      */
     val SERVICE_IDENTITY = EntryCase(
         "service-identity",
@@ -177,6 +178,8 @@ object IdentityRows {
             EntryColumn.SERVICE_ROUTE,
             EntryColumn.SERVICE_ROUTE_OF_CALLER,
             EntryColumn.KOTLIN_CLIENT_USER,
+            // A route call is a service route's call on the public port (#10042).
+            EntryColumn.TEST_DSL_ROUTE_CALL,
         ).associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
     )
 

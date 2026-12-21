@@ -150,8 +150,9 @@ const NO_REOPEN: Reopen = { after: null, attempt: 0 };
  * with the config, so a host that scopes a view never lets an unscoped query
  * leave. It is read when the view opens and then followed, so a caller may
  * pass a fresh object every render without reopening anything. One the
- * definition refuses is not in force at all — the view runs un-narrowed and
- * `scopeFilterIssues` says which condition did not take (D17-5).
+ * definition refuses is not in force, and `scopeFilterIssues` says which
+ * condition did not take (D17-5): refused as the view opens, the view asks
+ * nothing until it is given one it can take; later, the one before it stays.
  *
  * `opening` says which tab a dashboard opens on and what its filters hold
  * (`OpenOptions.tab`, `OpenOptions.filters`), and which definition the

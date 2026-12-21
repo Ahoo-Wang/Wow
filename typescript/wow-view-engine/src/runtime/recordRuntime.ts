@@ -39,6 +39,7 @@ import { withScopeFilter } from './scope.js';
 import type { SourceFailure } from './failure/sourceReason.js';
 import type { ProjectedView } from './source.js';
 import { DataViewRuntime } from './viewRuntime.js';
+import { ViewCommandError } from './write.js';
 import type {
   RecordViewRuntime,
   ViewRuntime,
@@ -154,6 +155,8 @@ export class RecordDataViewRuntime
   exportRows(options: ExportRowsOptions = {}): Promise<ExportedRows> {
     if (this.disposed)
       return Promise.reject(new Error(`View ${this.id} is closed`));
+    const held = this.hold.issue;
+    if (held) return Promise.reject(new ViewCommandError(held));
     const config = withScopeFilter(this.state.applied, this.scopeFilter);
     return fetchExportRows(this.context, config, options)
       .then(async exported => {
@@ -181,6 +184,8 @@ export class RecordDataViewRuntime
     const { signal } = options;
     if (this.disposed)
       return Promise.reject(new Error(`View ${this.id} is closed`));
+    const held = this.hold.issue;
+    if (held) return Promise.reject(new ViewCommandError(held));
     return fetchRecord(
       this.context,
       this.state.applied,

@@ -23,12 +23,12 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.caller.AcceptPolicy
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.CommandHandler
 import me.ahoo.wow.http.command.CommandTarget
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
@@ -234,7 +234,7 @@ private fun WowRouterDsl.contextFallback(
         parameters.noRoute("/$context/**")
         path("/$context/**") { request ->
             problems.answering {
-                authenticator.authenticate(request)
+                authenticator.authenticate(request, AcceptPolicy.DEFERRED)
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").toResponse()
             }
         }
@@ -307,7 +307,6 @@ private fun WowRouterDsl.document(
     get(path) { request ->
         problems.answering {
             authenticator.authenticate(request)
-            Negotiation.checkAcceptable(request, alsoEventStream = false)
             jsonBytesResponse(HttpStatus.OK, body)
         }
     }
