@@ -181,7 +181,7 @@ Keep the bindings stable, at module scope or in a `useMemo`. A resource with no 
 With a router port, the engine keeps the address and the application syncs nothing:
 
 - **The open view is `?view=`.** A workbench given no `instanceId` opens the address's view and writes the reader's choice back. Two workbenches on one page each read only their own definition's views.
-- **The open record is `?id=`, with `?idOf=` naming the definition whose detail opened it.** Only that definition's record detail follows it, and choosing another view drops both. A bare `?id=` (a link written without `?idOf=`) opens a record only where one definition that holds records is bound.
+- **The open record is `?id=`, with `?idOf=` naming the definition whose detail opened it.** Only that definition's record detail follows it, and a workbench that opens another view through the address drops both. A bare `?id=` (a link written without `?idOf=`) opens a record only where one definition's workbench is on the page.
 - **What is handed over goes in the history entry's state**: the view a board hands to the workbench, a board's filters and tab. With `boardsInAddress`, a board's filters and tab go into the address too, so a link opens the same board on the same day.
 - A path starting with `/` goes through the router; another site opens in a new window.
 

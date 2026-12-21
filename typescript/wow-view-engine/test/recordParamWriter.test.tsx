@@ -25,6 +25,7 @@ import { MemoryViewStore, ViewEngine, type ViewRouter } from '../src/index.js';
 import {
   useAddressedDetail,
   useAddressedInstance,
+  type AddressedDetail,
 } from '../src/ui/workbench/address.js';
 import { ViewEngineProvider } from '../src/ui/workbench/ViewEngineProvider.js';
 import { mine, ordersDefinition, resourcesOf, testSource } from './fixtures.js';
@@ -42,25 +43,35 @@ describe('the record parameter, by the definition that wrote it', () => {
     const { result } = renderHook(() =>
       useAddressedDetail(standingAt('?id=o-1&idOf=orders')),
     );
-    expect(result.current?.('orders', false).open).toBe('o-1');
-    expect(result.current?.('customers', false).open).toBeNull();
-    expect(result.current?.('customers', true).open).toBeNull();
+    act(() => void result.current?.mount('customers'));
+    expect(result.current?.of('orders').open).toBe('o-1');
+    expect(result.current?.of('customers').open).toBeNull();
   });
 
-  it('is read bare only where one definition is bound', () => {
+  it('is read bare only by the one definition whose workbench is on the page', () => {
     const { result } = renderHook(() =>
       useAddressedDetail(standingAt('?id=o-1')),
     );
-    expect(result.current?.('orders', true).open).toBe('o-1');
-    expect(result.current?.('orders', false).open).toBeNull();
+    expect(result.current?.of('orders').open).toBeNull();
+    let leave = () => {};
+    act(() => {
+      leave = result.current?.mount('orders') ?? leave;
+    });
+    expect(result.current?.lone).toBe('orders');
+    expect(result.current?.of('orders').open).toBe('o-1');
+    expect(result.current?.of('customers').open).toBeNull();
+    act(() => void result.current?.mount('customers'));
+    expect(result.current?.of('orders').open).toBeNull();
+    act(() => leave());
+    expect(result.current?.of('customers').open).toBe('o-1');
   });
 
-  it('is written with its writer, and closed with it', () => {
+  it('is written with its writer, and closed only by the detail that reads it', () => {
     const go = vi.fn();
     const { result } = renderHook(() =>
       useAddressedDetail(standingAt('?view=v1', go)),
     );
-    act(() => result.current?.('orders', false).onOpenChange?.('o-2'));
+    act(() => result.current?.of('orders').onOpenChange?.('o-2'));
     expect(go).toHaveBeenLastCalledWith('/orders?view=v1&id=o-2&idOf=orders', {
       state: { s: 1 },
       replace: false,
@@ -69,24 +80,31 @@ describe('the record parameter, by the definition that wrote it', () => {
     const { result: opened } = renderHook(() =>
       useAddressedDetail(standingAt('?view=v1&id=o-2&idOf=orders', closing)),
     );
-    act(() => opened.current?.('orders', false).onOpenChange?.(null));
+    act(() => opened.current?.of('customers').onOpenChange?.(null));
+    expect(closing).not.toHaveBeenCalled();
+    act(() => opened.current?.of('orders').onOpenChange?.(null));
     expect(closing).toHaveBeenLastCalledWith('/orders?view=v1', {
       state: { s: 1 },
       replace: true,
     });
   });
 
-  it('is dropped when the workbench that wrote it opens another view, and kept when another does', () => {
+  it('is dropped when the workbench that reads it opens another view, and kept when another does', () => {
     const engine = new ViewEngine({
       resources: resourcesOf([ordersDefinition()], () => testSource()),
       store: new MemoryViewStore({ instances: [mine] }),
       onIssue: () => {},
     });
-    const switching = (search: string) => {
+    const switching = (search: string, lone: string | undefined) => {
       const go = vi.fn();
       const router = standingAt(search, go);
+      const detail: AddressedDetail = {
+        of: () => ({}),
+        mount: () => () => {},
+        lone,
+      };
       const wrapper = ({ children }: { children: ReactNode }) => (
-        <ViewEngineProvider engine={engine} router={router}>
+        <ViewEngineProvider engine={engine} router={router} detail={detail}>
           {children}
         </ViewEngineProvider>
       );
@@ -97,9 +115,14 @@ describe('the record parameter, by the definition that wrote it', () => {
       act(() => result.current.onInstanceChange?.('orders-1'));
       return go.mock.lastCall?.[0] as string | undefined;
     };
-    expect(switching('?id=o-1&idOf=orders')).toBe('/orders?view=orders-1');
-    expect(switching('?id=o-1')).toBe('/orders?view=orders-1');
-    expect(switching('?id=c-1&idOf=customers')).toBe(
+    expect(switching('?id=o-1&idOf=orders', undefined)).toBe(
+      '/orders?view=orders-1',
+    );
+    expect(switching('?id=o-1', 'orders')).toBe('/orders?view=orders-1');
+    expect(switching('?id=o-1', undefined)).toBe(
+      '/orders?id=o-1&view=orders-1',
+    );
+    expect(switching('?id=c-1&idOf=customers', 'orders')).toBe(
       '/orders?id=c-1&idOf=customers&view=orders-1',
     );
   });

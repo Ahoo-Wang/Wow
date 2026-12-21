@@ -359,13 +359,7 @@ export function useBindings(): (
   definitionId: string,
 ) => ViewBinding | undefined {
   const { bindings, detail } = useContext(Context);
-  const engine = useContext(EngineContext);
-  // A bare `?id=` is read only where one definition that holds records is
-  // bound: a board holds none (#9950).
-  const alone =
-    [...bindings.keys()].filter(
-      id => engine?.definitions.get(id)?.kind !== 'dashboard',
-    ).length === 1;
+
   // Built whole, never filled in as asked: one object per binding for as
   // long as the bindings and the record open stay put.
   const addressed = useMemo(
@@ -380,15 +374,32 @@ export function useBindings(): (
                     ...binding,
                     detail: {
                       ...binding.detail,
-                      ...detail(id, alone),
+                      ...detail.of(id),
                     },
                   },
             ]),
           )
         : bindings,
-    [bindings, detail, alone],
+    [bindings, detail],
   );
   return useMemo(() => (id: string) => addressed.get(id), [addressed]);
+}
+
+/** The record detail the address holds, from the `ViewHost` above. */
+export function useAddressedRecord(): AddressedDetail | undefined {
+  return useContext(Context).detail;
+}
+
+/**
+ * Counts a workbench of `definitionId` as on the page while it is drawn:
+ * a bare `?id=` is read only where one definition's workbench is (#9950).
+ */
+export function useMountedWorkbench(definitionId: string | null): void {
+  const mount = useContext(Context).detail?.mount;
+  useEffect(
+    () => (definitionId === null ? undefined : mount?.(definitionId)),
+    [mount, definitionId],
+  );
 }
 
 /** The host's router, from the `ViewHost` above; `undefined` without one. */

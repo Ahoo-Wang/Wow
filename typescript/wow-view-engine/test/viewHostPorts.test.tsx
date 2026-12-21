@@ -543,10 +543,10 @@ describe('the address: `?id=`, the record a bound resource’s detail holds', ()
     const { result } = renderHook(() =>
       useAddressedDetail(standingAt('?id=o-1&idOf=orders', go)),
     );
-    expect(result.current?.('orders', false).open).toBe('o-1');
-    act(() => result.current?.('orders', false).onOpenChange?.('o-1'));
+    expect(result.current?.of('orders').open).toBe('o-1');
+    act(() => result.current?.of('orders').onOpenChange?.('o-1'));
     expect(go).not.toHaveBeenCalled();
-    act(() => result.current?.('orders', false).onOpenChange?.('o-2'));
+    act(() => result.current?.of('orders').onOpenChange?.('o-2'));
     expect(go).toHaveBeenCalledWith('/orders?id=o-2&idOf=orders', {
       state: { s: 1 },
       replace: true,
@@ -568,7 +568,7 @@ describe('the address: `?id=`, the record a bound resource’s detail holds', ()
     const held = result.current;
     rerender({ router: undefined });
     expect(result.current).toBeUndefined();
-    act(() => held?.('orders', true).onOpenChange?.('o-1'));
+    act(() => held?.of('orders').onOpenChange?.('o-1'));
     expect(go).not.toHaveBeenCalled();
   });
 
