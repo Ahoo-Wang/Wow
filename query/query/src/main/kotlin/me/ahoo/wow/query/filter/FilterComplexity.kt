@@ -18,14 +18,17 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.childFilters
 import me.ahoo.wow.query.spec.OperatorCost
 import me.ahoo.wow.query.spec.ValueArity
 import me.ahoo.wow.query.spec.spec
+import tools.jackson.databind.JsonNode
 import java.util.ArrayDeque
 
 /*
@@ -60,6 +63,23 @@ internal fun FilterExpression.valueCount(): Int? = if (spec.arity.values == Valu
     )
 } else {
     null
+}
+
+/**
+ * The number of values [maxFilterValues][me.ahoo.wow.query.admission.QueryBudget.maxFilterValues] bounds in this
+ * node: a multi-value node's [valueCount], or each element of an `EQ` or `NE` array operand; `null` for any other node.
+ */
+internal fun FilterExpression.budgetedValueCount(): Int? = valueCount() ?: when (this) {
+    is EqualFilter -> value.elementCount()
+    is NotEqualFilter -> value.elementCount()
+    else -> null
+}
+
+/** The element count of an array operand: a list, or a JSON array a caller passes as a runtime value. */
+private fun Any?.elementCount(): Int? = when (this) {
+    is List<*> -> size
+    is JsonNode -> takeIf { it.isArray }?.size()
+    else -> null
 }
 
 /**

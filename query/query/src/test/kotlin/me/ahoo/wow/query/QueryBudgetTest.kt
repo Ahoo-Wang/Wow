@@ -58,6 +58,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryViolation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.JsonNodeFactory
 import kotlin.time.Duration.Companion.seconds
 
 class QueryBudgetTest {
@@ -132,6 +133,31 @@ class QueryBudgetTest {
         val ids = IdsFilter(List(1500) { "$it" })
         budget(maxFilterNodes = 0, maxFilterValues = 0).check(ListQuery(AndFilter(List(200) { ids }), limit = 1))
         budget(maxPageWindow = 0).check(PagedQuery(IdFilter("id"), pagination = Pagination(index = 10_000, size = 100)))
+    }
+
+    @Test
+    fun `an array operand of an equality counts each element against the filter values`() {
+        val tags = QueryField("tags")
+        val atLimit = List(1000) { "$it" }
+        val overLimit = List(1001) { "$it" }
+        val nodes = JsonNodeFactory.instance.arrayNode().apply { overLimit.forEach(::add) }
+        // NE is an expensive operator: the budget allows them, so only the value count can refuse.
+        val budget = budget(allowExpensiveOperators = true)
+        budget.check(ListQuery(EqualFilter(tags, atLimit), limit = 1))
+        budget.check(ListQuery(NotEqualFilter(tags, atLimit), limit = 1))
+        budget.check(ListQuery(EqualFilter(QueryField("name"), "a"), limit = 1))
+        budget(maxFilterValues = 0, allowExpensiveOperators = true)
+            .check(ListQuery(EqualFilter(tags, overLimit), limit = 1))
+        listOf(
+            EqualFilter(tags, overLimit),
+            NotEqualFilter(tags, overLimit),
+            EqualFilter(tags, nodes),
+        ).forEach { filter ->
+            assertThrows<QueryRequestException> { budget.check(ListQuery(filter, limit = 1)) }.run {
+                code.assert().isEqualTo(QueryErrorCodes.FILTER_TOO_LARGE)
+                message.assert().isEqualTo("HTTP query filter values[1001] must not exceed 1000.")
+            }
+        }
     }
 
     @Test
