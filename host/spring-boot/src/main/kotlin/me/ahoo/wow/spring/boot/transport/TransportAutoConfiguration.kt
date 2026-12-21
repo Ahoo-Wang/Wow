@@ -78,10 +78,11 @@ class TransportAutoConfiguration {
     /** The topic transports and the Sinks of the node: on the classpath, and the application's provider beans. */
     @Bean
     internal fun wowPortProviders(
+        beanFactory: ConfigurableListableBeanFactory,
         transports: ObjectProvider<TransportProvider>,
         sinks: ObjectProvider<SinkProvider>,
     ): PortProviders = PortProviders.load(
-        Thread.currentThread().contextClassLoader,
+        beanFactory.beanClassLoader,
         transports.orderedStream().toList(),
         sinks.orderedStream().toList(),
     )

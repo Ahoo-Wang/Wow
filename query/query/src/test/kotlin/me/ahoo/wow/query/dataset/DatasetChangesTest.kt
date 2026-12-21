@@ -178,6 +178,23 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     }
 
     @Test
+    fun `failed gateway replacement evicts the previous gateway instead of leaving stale policies serving (#9821)`() {
+        val datasets = QueryDatasets(listOf(orders))
+        val gateways = DatasetQueryGateways.of(datasets) { dataset ->
+            check(dataset.title != "broken") { "gateway build failed" }
+            gateway(dataset = dataset)
+        }
+        gateways[orders.name].assert().isNotNull()
+
+        datasets.replace(orders.with(title = "broken"))
+        // Even though QueryDatasets logs and absorbs commit-phase errors, the stale gateway must be evicted.
+        gateways[orders.name].assert().isNull()
+
+        datasets.replace(orders.with(title = "recovered"))
+        gateways[orders.name]!!.dataset.title.assert().isEqualTo("recovered")
+    }
+
+    @Test
     fun `an unavailable dataset is served with its reason, and every query of it answered so`() = runTest {
         val datasets = QueryDatasets(listOf(orders.withUnavailable("needs revision")))
         val gateways = DatasetQueryGateways.of(datasets) { gateway(dataset = it) }

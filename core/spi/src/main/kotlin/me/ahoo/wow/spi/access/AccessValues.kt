@@ -287,7 +287,10 @@ object AccessValues {
         JsonToken.VALUE_STRING -> parser.string
         JsonToken.VALUE_NUMBER_INT ->
             if (parser.numberType == JsonParser.NumberType.BIG_INTEGER) {
-                parser.bigIntegerValue.toLong()
+                throw IllegalArgumentException(
+                    "The access attribute $name holds an integer outside 64-bit Long range: " +
+                        "a string, an integer or a boolean is required.",
+                )
             } else {
                 parser.longValue
             }

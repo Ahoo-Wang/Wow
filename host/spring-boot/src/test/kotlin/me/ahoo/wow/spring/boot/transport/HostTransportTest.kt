@@ -24,6 +24,7 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.read.StateMasks
+import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.transport.TopicTransport
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
@@ -50,6 +51,13 @@ import org.springframework.core.env.Environment
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.ResourceLoader
 import org.springframework.mock.env.MockEnvironment
+import java.io.ByteArrayInputStream
+import java.net.URI
+import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
+import java.util.Collections
+import java.util.Enumeration
 
 /**
  * `wow.transport` (design K9, CQ3): `auto` takes a configured provider's transport, else the topics in the JVM in
@@ -307,8 +315,50 @@ class HostTransportTest {
             }
     }
 
+    @Test
+    fun `wowPortProviders loads SPI providers from beanFactory beanClassLoader instead of thread context (#9809)`() {
+        val serviceResource = "META-INF/services/${TransportProvider::class.java.name}"
+        val customLoader = object : ClassLoader(javaClass.classLoader) {
+            override fun getResources(name: String): Enumeration<URL> {
+                if (name != serviceResource) return super.getResources(name)
+                val url = URL.of(
+                    URI("mem", "spi", "/$name", null),
+                    object : URLStreamHandler() {
+                        override fun openConnection(u: URL): URLConnection = object : URLConnection(u) {
+                            override fun connect() = Unit
+                            override fun getInputStream() = ByteArrayInputStream(
+                                "${ClassLoaderProbeTransportProvider::class.java.name}\n".toByteArray(),
+                            )
+                        }
+                    },
+                )
+                return Collections.enumeration(listOf(url))
+            }
+        }
+        val factory = DefaultListableBeanFactory().apply { beanClassLoader = customLoader }
+        val emptyLoader = object : ClassLoader(null) {}
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        thread.contextClassLoader = emptyLoader
+        try {
+            val loaded = TransportAutoConfiguration().wowPortProviders(
+                factory,
+                factory.getBeanProvider(TransportProvider::class.java),
+                factory.getBeanProvider(SinkProvider::class.java),
+            )
+            loaded.transport("probe-loader").assert().isNotNull()
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
+
     private companion object {
         /** A node bound to every interface, in memory on purpose, so that the backend is not what it refuses. */
         val DEPLOYED = arrayOf("wow.internal.host" to "0.0.0.0", "wow.backend" to "memory", NO_DEVELOPMENT)
     }
+}
+
+internal class ClassLoaderProbeTransportProvider : TransportProvider {
+    override val type: String = "probe-loader"
+    override fun open(config: TransportConfig): TopicTransport = error("not opened in test")
 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.query
 
 import me.ahoo.wow.http.internal.BoundedHttpExchange
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spring.boot.node.TopologySyncer
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -120,12 +121,13 @@ internal class HttpCatalogFeedClient private constructor(
         options.headers.forEach { (name, value) -> builder.header(name, value) }
         ifNoneMatch?.takeIf(String::isNotBlank)?.let { builder.header("If-None-Match", it) }
 
+        val shown = TopologySyncer.shownEndpoint(uri)
         val response = BoundedHttpExchange.sendBytes(
             client = httpClient,
             request = builder.build(),
             timeout = options.requestTimeout.toKotlinDuration(),
             maxBytes = MAX_FEED_BYTES,
-        ) { "Analytics catalog publication feed [$uri] timed out after ${options.requestTimeout}." }
+        ) { "Analytics catalog publication feed [$shown] timed out after ${options.requestTimeout}." }
         return when (val status = response.statusCode()) {
             HTTP_NOT_MODIFIED -> CatalogFeedResult.NotModified
             HTTP_OK -> {
@@ -133,7 +135,7 @@ internal class HttpCatalogFeedClient private constructor(
                 val etag = response.headers().firstValue("ETag").orElse(null)
                 CatalogFeedResult.Updated(read.feed, etag, read.unread)
             }
-            else -> throw IOException("Analytics catalog publication feed [$uri] returned HTTP $status.")
+            else -> throw IOException("Analytics catalog publication feed [$shown] returned HTTP $status.")
         }
     }
 

@@ -343,22 +343,23 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             if (datasets === QueryDatasets.NONE) return gateways
             datasets.listen(
                 object : QueryDatasetListener {
-                    override fun prepare(change: QueryDatasetChange): () -> Unit {
-                        val name = change.dataset.name
-                        return when (change) {
-                            is QueryDatasetChange.Removed -> ({ gateways.byName.remove(name) })
-                            else -> {
-                                requireServable(change.dataset)
-                                ({ gateways.byName[name] = served(change.dataset) })
-                            }
+                    override fun validate(change: QueryDatasetChange) {
+                        if (change !is QueryDatasetChange.Removed) {
+                            requireServable(change.dataset)
                         }
                     }
 
+                    @Suppress("TooGenericExceptionCaught") // Evict stale gateway on build failure before rethrowing.
                     override fun apply(change: QueryDatasetChange) {
-                        val name = change.dataset.name
                         when (change) {
-                            is QueryDatasetChange.Removed -> gateways.byName.remove(name)
-                            else -> gateways.byName[name] = served(change.dataset)
+                            is QueryDatasetChange.Removed -> gateways.byName.remove(change.dataset.name)
+                            else -> try {
+                                gateways.byName[change.dataset.name] = served(change.dataset)
+                            } catch (failure: RuntimeException) {
+                                // Never leave a previous gateway serving an older policy if replacement fails (#9821).
+                                gateways.byName.remove(change.dataset.name)
+                                throw failure
+                            }
                         }
                     }
                 },

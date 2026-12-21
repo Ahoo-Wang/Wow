@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spring.boot.node.TopologySyncer
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -72,6 +73,7 @@ internal class HttpCatalogEventStream private constructor(
 
     override suspend fun open(): Flow<CatalogPublicationEvent> = flow {
         val uri = buildUri()
+        val shown = TopologySyncer.shownEndpoint(uri)
         val request = buildRequest(uri)
         val statusDeferred = CompletableDeferred<Int>()
         val lines = Channel<String>(LINE_BUFFER_CAPACITY)
@@ -97,7 +99,7 @@ internal class HttpCatalogEventStream private constructor(
         try {
             val status = statusDeferred.await()
             if (status != HTTP_OK) {
-                throw IOException("Analytics catalog SSE stream [$uri] returned HTTP $status.")
+                throw IOException("Analytics catalog SSE stream [$shown] returned HTTP $status.")
             }
             readFrames(lines, subscriber) { emit(it) }
         } catch (error: IOException) {
@@ -113,7 +115,7 @@ internal class HttpCatalogEventStream private constructor(
         if (!currentCoroutineContext().isActive) {
             throw CancellationException("Analytics catalog SSE stream cancelled.")
         }
-        throw IOException("Analytics catalog SSE stream [$uri] ended.")
+        throw IOException("Analytics catalog SSE stream [$shown] ended.")
     }
 
     override fun close() {

@@ -150,10 +150,19 @@ class AccessValuesTest {
         reparsed["mixed"].assert().isEqualTo(listOf(true, 1L, "z"))
         reparsed["big"].assert().isEqualTo(99L)
 
-        // Single-element, null-filtered, and big-integer streaming parse branches.
-        AccessValues.parse("""{"only":[null,"x",null],"empty":[null],"big":9223372036854775808}""").assert().isEqualTo(
-            mapOf("only" to listOf("x"), "empty" to emptyList<Any>(), "big" to Long.MIN_VALUE),
+        // Single-element, null-filtered, and Long-boundary streaming parse branches.
+        AccessValues.parse(
+            """{"only":[null,"x",null],"empty":[null],"max":${Long.MAX_VALUE},"min":${Long.MIN_VALUE}}""",
+        ).assert().isEqualTo(
+            mapOf("only" to listOf("x"), "empty" to emptyList<Any>(), "max" to Long.MAX_VALUE, "min" to Long.MIN_VALUE),
         )
+        // Out-of-range integers (outside 64-bit signed Long) are refused instead of silently wrapping (#9789).
+        listOf("9223372036854775808", "-9223372036854775809", "18446744073709551617").forEach { huge ->
+            assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"big":$huge}""") }
+                .hasMessageContaining("big", "64-bit signed integer")
+        }
+        assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"list":[1,9223372036854775808]}""") }
+            .hasMessageContaining("list", "64-bit signed integer")
         assertThrownBy<IllegalArgumentException> { AccessValues.text(mapOf("bad" to listOf(0.5))) }
         assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"arr":[[1]]}""") }.hasMessageContaining("arr")
         assertThrownBy<IllegalArgumentException> { AccessValues.parse(""""not-object"""") }

@@ -78,7 +78,13 @@ data class NodeIdentity(
         fun of(
             properties: WowProperties,
             environment: Environment,
-            local: InetAddress = InetAddress.getLocalHost(),
+            local: InetAddress,
+        ): NodeIdentity = of(properties, environment) { local }
+
+        fun of(
+            properties: WowProperties,
+            environment: Environment,
+            local: () -> InetAddress = InetAddress::getLocalHost,
         ): NodeIdentity {
             val own = properties.service?.takeIf { it.isNotBlank() }
             val service = own
@@ -97,15 +103,17 @@ data class NodeIdentity(
                 service,
                 "Name it with letters, digits, '.', '_' and '-' alone, such as ordering-service.",
             ) { "The service's name [$service] is no name its nodes can state on the internal port." }
+            val resolvedLocal by lazy(LazyThreadSafetyMode.NONE, local)
             val node = properties.node.id?.takeIf { it.isNotBlank() }
-                ?: "${local.hostName}-${UUID.randomUUID().toString().take(SUFFIX_LENGTH)}"
+                ?: "${resolvedLocal.hostName}-${UUID.randomUUID().toString().take(SUFFIX_LENGTH)}"
             val named = properties.internal.host?.takeIf { it.isNotBlank() }
             val configured = properties.node.address?.takeIf { it.isNotBlank() }?.also(::checkAddress)
             val host = named?.takeUnless { it == "0.0.0.0" || it == "::" }
-                ?: if (named == null && configured == null) {
-                    defaultHost(properties, environment, local)
+                ?: configured?.let(NodeAddress::hostOf)
+                ?: if (named == null) {
+                    defaultHost(properties, environment) { resolvedLocal }
                 } else {
-                    local.hostAddress
+                    resolvedLocal.hostAddress
                 }
             val port = properties.internal.port
             configCheck(port in 0..MAX_PORT, "wow.internal.port", port, "Set a port from 1 to $MAX_PORT, or 0.") {
@@ -150,7 +158,7 @@ data class NodeIdentity(
          * The host of a node of [properties] whose operator names no address: [LOOPBACK] in a profile of
          * `wow.dev-profiles`, else [local], the address this host's name resolves to, refused when it is public.
          */
-        private fun defaultHost(properties: WowProperties, environment: Environment, local: InetAddress): String {
+        private fun defaultHost(properties: WowProperties, environment: Environment, local: () -> InetAddress): String {
             if (DevelopmentMode.of(properties, environment).byProfile) {
                 logger.info {
                     "The internal port binds $LOOPBACK, in a development profile: nodes on other machines cannot " +
@@ -158,8 +166,9 @@ data class NodeIdentity(
                 }
                 return LOOPBACK
             }
-            checkPrivate(local)
-            return local.hostAddress
+            val address = local()
+            checkPrivate(address)
+            return address.hostAddress
         }
 
         /**

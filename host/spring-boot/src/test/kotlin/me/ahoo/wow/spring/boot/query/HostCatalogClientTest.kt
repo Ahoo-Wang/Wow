@@ -16,6 +16,7 @@
 package me.ahoo.wow.spring.boot.query
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -88,6 +89,64 @@ class HostCatalogClientTest {
             catalog.requestTimeout = Duration.ZERO
         }
         assertThrows<WowConfigurationException> { HostDatasetCatalogOptions.from(zeroTimeout) }
+    }
+
+    @Test
+    fun `catalog feed and SSE error messages redact endpoint userinfo and query parameters (#9809)`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/analytics-catalog/publications") { exchange ->
+                when (exchange.requestURI.path) {
+                    "/analytics-catalog/publications/events" -> {
+                        if (exchange.requestHeaders.getFirst("X-Mode") == "end") {
+                            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                            exchange.sendResponseHeaders(200, 0)
+                            exchange.responseBody.close()
+                        } else {
+                            exchange.sendResponseHeaders(503, -1)
+                        }
+                    }
+                    else -> {
+                        if (exchange.requestHeaders.getFirst("X-Mode") == "slow") {
+                            Thread.sleep(300)
+                        }
+                        exchange.sendResponseHeaders(500, -1)
+                    }
+                }
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            val port = server.address.port
+            val base = "http://127.0.0.1:$port/analytics-catalog/publications"
+            val baseOptions = HostDatasetCatalogOptions(
+                endpoint = "http://user:s3cret@127.0.0.1:$port",
+                channel = "secret-channel",
+                requestTimeout = Duration.ofMillis(100),
+            )
+            HttpCatalogFeedClient(baseOptions).use { client ->
+                val error = assertThrows<IOException> { client.fetch(since = null, ifNoneMatch = null) }
+                error.message.assert().contains(base)
+                error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+            }
+            HttpCatalogFeedClient(baseOptions.copy(headers = mapOf("X-Mode" to "slow"))).use { client ->
+                val timeout = assertThrows<IOException> { client.fetch(since = null, ifNoneMatch = null) }
+                timeout.message.assert().contains(base)
+                timeout.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+            }
+            HttpCatalogEventStream(baseOptions).use { stream ->
+                val error = assertThrows<IOException> { stream.open().collect() }
+                error.message.assert().contains("$base/events")
+                error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+            }
+            HttpCatalogEventStream(baseOptions.copy(headers = mapOf("X-Mode" to "end"))).use { stream ->
+                val ended = assertThrows<IOException> { stream.open().collect() }
+                ended.message.assert().contains("$base/events")
+                ended.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
+            }
+        } finally {
+            server.stop(0)
+        }
     }
 
     private fun startFeedServer(seenHeader: AtomicReference<String>): HttpServer =
