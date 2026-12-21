@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.accessPolicy
@@ -602,80 +603,25 @@ class ClickHouseJoinAccessIntegrationTest {
         innerRows.map { it["order_id"].asString() }.assert().containsExactly("o1")
     }
 
-    private fun orderAccessPolicies(): AccessPolicies {
-        val orderManifest = Manifest(
-            contexts = listOf(
-                ContextManifest(
-                    name = "shop",
-                    aggregates = listOf(
-                        AggregateManifest(
-                            name = "order",
-                            state = StateManifest(Manifest.schemaRef("Order")),
-                            ownership = Ownership.OWNER,
-                            access = listOf(
-                                AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        )
-        return AccessPolicies.of(
-            manifest = orderManifest,
-            contexts = setOf("shop"),
-            policies = listOf(orderPolicy),
-            aggregatesOf = { listOf(orderType) },
-        )
-    }
-
     @Test
-    fun `single-aggregate _state_flat pushes access directly without semi-join`(): Unit = runBlocking {
-        val flatDataset = QueryDataset.of(AggregateType("bi", "orders_flat")) {
-            tenant("tenant_id")
-            identity("aggregate_id")
-            lineage(QueryDatasetLineage.DECLARED)
-            storage(WowJson.mapper.createObjectNode().put("table", "$db.shop__order__state_flat"))
-            access("shop.order", "aggregate_id")
-            field("tenant_id") { types(QueryValueType.STRING) }
-            field("aggregate_id") { types(QueryValueType.STRING) }
-            field("amount") { types(QueryValueType.INTEGER) }
+    fun `single-aggregate _state_flat pushes access directly without semi-join`() {
+        runBlocking {
+            val flat = stateFlatDataset(db, "orders_flat")
+            val flatRows = gatewayFor(flat, policies = orderPolicies(orderType, orderPolicy))
+                .list(
+                    ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("aggregate_id"), Sort.Direction.ASC))),
+                    alice,
+                )
+                .toList()
+            flatRows.map { it["aggregate_id"].asString() }.assert().containsExactly("o1", "o2", "o3")
         }
-        val flatRows = gatewayFor(flatDataset, policies = orderAccessPolicies())
-            .list(
-                ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("aggregate_id"), Sort.Direction.ASC))),
-                alice,
-            )
-            .toList()
-        flatRows.map { it["aggregate_id"].asString() }.assert().containsExactly("o1", "o2", "o3")
     }
 
     @Test
     fun `bound _state_flat with active masked source executes via semi-join without unprojected access columns`() {
         runBlocking {
-            val maskedFlat = QueryDataset.of(AggregateType("bi", "orders_flat_masked")) {
-                tenant("tenant_id")
-                identity("aggregate_id")
-                lineage(QueryDatasetLineage.DECLARED)
-                storage(WowJson.mapper.createObjectNode().put("table", "$db.shop__order__state_flat"))
-                access("shop.order", "aggregate_id")
-                accessSource(
-                    QueryDatasetAccessSource.of(
-                        alias = "m",
-                        aggregate = customerType,
-                        role = DatasetAccessSourceRole.LEFT,
-                        mode = DatasetJoinAccessMode.MASK_COLUMNS,
-                        allowUnmatched = true,
-                        accessColumnPrefix = "access_",
-                        rawAccessColumn = "access",
-                        dependentColumns = setOf("amount"),
-                        accessRule = null,
-                    ),
-                )
-                field("tenant_id") { types(QueryValueType.STRING) }
-                field("aggregate_id") { types(QueryValueType.STRING) }
-                field("amount") { types(QueryValueType.INTEGER) }
-            }
-            val rows = gatewayFor(maskedFlat, policies = orderAccessPolicies())
+            val masked = stateFlatDataset(db, "orders_flat_masked", maskedSource = customerType)
+            val rows = gatewayFor(masked, policies = orderPolicies(orderType, orderPolicy))
                 .list(
                     ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("aggregate_id"), Sort.Direction.ASC))),
                     alice,
@@ -685,4 +631,60 @@ class ClickHouseJoinAccessIntegrationTest {
             rows.forEach { it["amount"].isNull.assert().isTrue() }
         }
     }
+}
+
+private fun orderPolicies(orderType: AggregateType, orderPolicy: AccessPolicy<*>): AccessPolicies {
+    val orderManifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                name = "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        name = "order",
+                        state = StateManifest(Manifest.schemaRef("Order")),
+                        ownership = Ownership.OWNER,
+                        access = listOf(
+                            AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    return AccessPolicies.of(
+        manifest = orderManifest,
+        contexts = setOf("shop"),
+        policies = listOf(orderPolicy),
+        aggregatesOf = { listOf(orderType) },
+    )
+}
+
+private fun stateFlatDataset(
+    db: String,
+    name: String,
+    maskedSource: AggregateType? = null,
+): QueryDataset = QueryDataset.of(AggregateType("bi", name)) {
+    tenant("tenant_id")
+    identity("aggregate_id")
+    lineage(QueryDatasetLineage.DECLARED)
+    storage(WowJson.mapper.createObjectNode().put("table", "$db.shop__order__state_flat"))
+    access("shop.order", "aggregate_id")
+    maskedSource?.let { sourceAggregate ->
+        accessSource(
+            QueryDatasetAccessSource.of(
+                alias = "m",
+                aggregate = sourceAggregate,
+                role = DatasetAccessSourceRole.LEFT,
+                mode = DatasetJoinAccessMode.MASK_COLUMNS,
+                allowUnmatched = true,
+                accessColumnPrefix = "access_",
+                rawAccessColumn = "access",
+                dependentColumns = setOf("amount"),
+                accessRule = null,
+            ),
+        )
+    }
+    field("tenant_id") { types(QueryValueType.STRING) }
+    field("aggregate_id") { types(QueryValueType.STRING) }
+    field("amount") { types(QueryValueType.INTEGER) }
 }
