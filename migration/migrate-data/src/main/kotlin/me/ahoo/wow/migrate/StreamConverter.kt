@@ -176,12 +176,26 @@ internal class StreamConverter(
             val at = "$subject, event $position"
             tagsProblem(aggregate, event, mapping)?.let { throw MigrationException("$at (${event.name}): $it.") }
             val to = mapping.to ?: return@mapIndexed event to emptyList()
+            requireLifecycleFields(to, mapping, event, at)
             val payload = if (mapping.tags) tagged(event, mapping, aggregate, at) else payload(event, mapping, at)
             event to listOfNotNull(
                 EventRecord(aggregate.fullName(to), mapping.toRevision, payload),
                 mapping.lifecycle?.let { lifecycle -> lifecycleOf(lifecycle, event, "$subject, event $position") },
             )
         }
+
+    /**
+     * Refuses [event] mapped straight to the lifecycle event [to] when its payload lacks a 9.x field [mapping] renames
+     * to a field the lifecycle event reads, as a composed one is refused ([lifecycleOf]): V10 could not read it (#10033).
+     */
+    private fun requireLifecycleFields(to: String, mapping: EventMapping, event: NineXEvent, at: String) {
+        LifecycleMapping.REQUIRED[to].orEmpty().forEach { field ->
+            val from = mapping.fields.entries.first { it.value == field }.key
+            if (event.body.get(from) == null) {
+                throw MigrationException("$at (${event.name}): its payload has no $from, which $to takes as $field.")
+            }
+        }
+    }
 
     /** The [lifecycle] event composed with [event]: its payload the listed fields of [event]'s, renamed. */
     private fun lifecycleOf(lifecycle: LifecycleMapping, event: NineXEvent, at: String): EventRecord {

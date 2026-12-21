@@ -122,6 +122,16 @@ class MigrationMapTest {
         assertThrows<IllegalArgumentException> {
             EventMapping("space_moved", to = Lifecycle.SPACE_TRANSFERRED, fields = mapOf("toOwnerId" to "ownerId"))
         }.message.assert().contains("spaceId")
+        // As the map file is read: refused with the mapping's message.
+        val read = assertThrows<Exception> {
+            MigrationMap.read(
+                """{"format":1,"aggregates":[{"from":"s.order","to":"c.order",
+                "events":[{"from":"owner_transferred","to":"wow.lifecycle.OwnerTransferred"}]}]}""",
+            )
+        }
+        read.message.assert().contains("owner_transferred").contains("ownerId")
+        // A retired name is the check's to refuse, not this rule's: it asks for no renames there.
+        EventMapping("owner_transferred", to = Lifecycle.OWNER_TRANSFERRED, retire = true)
     }
 
     @Test

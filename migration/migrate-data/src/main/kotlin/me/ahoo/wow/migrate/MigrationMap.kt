@@ -358,7 +358,7 @@ internal data class EventMapping(
         }
         // Its body is the 9.x payload as stored, renamed by [fields]: a lifecycle event it is written as reads its
         // fields from it, which nothing else checks before the import appends it (#10033).
-        val missing = LifecycleMapping.REQUIRED[to]?.minus(fields.values.toSet()).orEmpty()
+        val missing = LifecycleMapping.REQUIRED[to.takeUnless { retire }]?.minus(fields.values.toSet()).orEmpty()
         require(missing.isEmpty()) {
             "The event mapping of $from writes $to, whose body needs $missing: name the 9.x field each comes from " +
                 "in \"fields\" (${missing.joinToString { "\"<9.x field>\": \"$it\"" }}), or " +
