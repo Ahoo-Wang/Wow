@@ -455,9 +455,7 @@ internal class QueryResolver(
         builtInField(expression, reference, at.scope)?.let { return it }
         val date = reference.effective.temporal == Temporal.Date
         val named = expression.withPredicateField(reference.name)
-        // A metric's own filter compares a date at its millisecond as the query's does (#10166).
         val lowered = normalizer.lower(named, now, temporal, reference.logical, date)
-        // Each operand reaches a backend as an instant every backend reads, whatever form it was sent in (#10151).
         return registered(lowered, reference, at.scope)
     }
 
