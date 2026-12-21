@@ -65,11 +65,12 @@ enum class ColumnAction(val severity: Int) {
  *   the hidden ones among them, and hides an `AGGREGATION` group where a metric is computed from 1 to the minimum less
  *   1 of its records: those its own filter holds whose fields it reads hold a value. What it leaves: it counts the
  *   rows aggregated, so with `elements` it counts elements and one record of as many elements passes it, and an
- *   element that leaves a field empty is not counted out, nor is a record of an empty array, nor a field its storage
- *   cannot test for presence (there, a column that always holds a value); `MIN`, `MAX`, `ANY`, `FIRST`, `LAST` and a
- *   `PERCENTILE` near 0 or 100 answer one record's value out of a group however large; a division by zero counts the
- *   record it leaves empty; and two metrics, or two queries, whose filters differ by one record answer that record by
- *   their difference. A policy that must stop these denies the columns or the metrics.
+ *   element that leaves a field empty is not counted out, nor is a record of an empty array, nor a record that leaves
+ *   empty a field its storage cannot test for presence (there, a column that always holds a value) or a field that may
+ *   hold an array (one no metric filter may name), whether or not its storage could test it; `MIN`, `MAX`, `ANY`,
+ *   `FIRST`, `LAST` and a `PERCENTILE` near 0 or 100 answer one record's value out of a group however large; a
+ *   division by zero counts the record it leaves empty; and two metrics, or two queries, whose filters differ by one
+ *   record answer that record by their difference. A policy that must stop these denies the columns or the metrics.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */

@@ -19,6 +19,7 @@ import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -185,25 +186,37 @@ internal class StreamConverter(
         }
 
     /**
-     * Refuses [event] mapped straight to the lifecycle event [to] when its payload lacks a 9.x field [mapping] renames
-     * to a field the lifecycle event reads, as a composed one is refused ([lifecycleOf]): V10 could not read it (#10033).
+     * Refuses [event] mapped straight to the lifecycle event [to] when a 9.x field [mapping] renames to a field the
+     * lifecycle event reads is missing or null in its payload, as a composed one is refused ([lifecycleOf]): V10 could
+     * not read it (#10033).
      */
     private fun requireLifecycleFields(to: String, mapping: EventMapping, event: NineXEvent, at: String) {
         LifecycleMapping.REQUIRED[to].orEmpty().forEach { field ->
             val from = mapping.fields.entries.first { it.value == field }.key
-            if (event.body.get(from) == null) {
-                throw MigrationException("$at (${event.name}): its payload has no $from, which $to takes as $field.")
-            }
+            lifecycleField(event, from) { "$at (${event.name}): its payload $it, which $to takes as $field." }
         }
     }
 
-    /** The [lifecycle] event composed with [event]: its payload the listed fields of [event]'s, renamed. */
+    /**
+     * The value of [event]'s field [from], refused with [message] when it is missing or a JSON null: Jackson answers a
+     * `NullNode` for `"from": null`, which no lifecycle event can read. [message] takes what is wrong with the field.
+     */
+    private inline fun lifecycleField(event: NineXEvent, from: String, message: (String) -> String): JsonNode {
+        val value = event.body.get(from) ?: throw MigrationException(message("has no $from"))
+        if (value.isNull) throw MigrationException(message("holds null as $from"))
+        return value
+    }
+
+    /**
+     * The [lifecycle] event composed with [event]: its payload the listed fields of [event]'s, renamed, each refused
+     * when it is missing or null.
+     */
     private fun lifecycleOf(lifecycle: LifecycleMapping, event: NineXEvent, at: String): EventRecord {
         val payload = WowJson.mapper.createObjectNode()
         lifecycle.fields.forEach { (from, to) ->
-            val value = event.body.get(from) ?: throw MigrationException(
-                "$at (${event.name}): its payload has no $from, which the lifecycle event ${lifecycle.to} takes as $to.",
-            )
+            val value = lifecycleField(event, from) {
+                "$at (${event.name}): its payload $it, which the lifecycle event ${lifecycle.to} takes as $to."
+            }
             payload.set(to, value)
         }
         return EventRecord(lifecycle.to, 1, WowJson.mapper.writeValueAsString(payload))
