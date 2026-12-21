@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -123,20 +124,25 @@ class LeaseRenewalsTest {
         val gate = PartitionGate(clock.markNow(), margin).also { it.started() }.also { it.current = true }
         val own = ConcurrentHashMap(mapOf(0 to gate))
         val held = AcquisitionGate(NODE, GROUP.service, short.reconcileInterval, short.leaseTtl, clock)
+        val answer = CountDownLatch(1)
         val leases = mockk<LeaseStore> {
-            // A store on a blocking driver: no cancellation ends the call before it answers, within the TTL.
+            // A store on a blocking driver: no cancellation ends the call before it answers.
             coEvery { renew(any(), any(), any(), any()) } coAnswers {
-                withContext(Dispatchers.IO) { Thread.sleep(short.leaseTtl.inWholeMilliseconds) }
+                withContext(Dispatchers.IO) { answer.await() }
                 emptyList()
             }
         }
         val sut = LeaseRenewals(GROUP, NODE, leases, short, clock, own, margin, { rounds += it }, held) { woken++ }
         val round = launch(Dispatchers.Default) { sut.renew() }
-        delay(margin + 150.milliseconds)
-        round.isCompleted.assert().isFalse()
-        gate.lost.assert().isTrue()
-        woken.assert().isEqualTo(1)
-        held.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
+        try {
+            delay(margin + 150.milliseconds)
+            round.isCompleted.assert().isFalse()
+            gate.lost.assert().isTrue()
+            woken.assert().isEqualTo(1)
+            held.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
+        } finally {
+            answer.countDown()
+        }
         round.join()
         rounds.single().lost.assert().isEqualTo(1)
         woken.assert().isEqualTo(1)
