@@ -245,6 +245,9 @@ describe("a number field's text in the surface language (#9960)", () => {
     expect(localeNumberText('١٬٢٣٤٫٥', '٬', '٫')).toBe('1234.5');
     expect(localeNumberText('1 234,5', '\u202F', ',')).toBe('1234.5');
     expect(localeNumberText('007', ',', '.')).toBe('7');
+    // A plus sign is no mistake: the number field took it on main.
+    expect(localeNumberText('+5', ',', '.')).toBe('5');
+    expect(localeNumberText('+-5', ',', '.')).toBeUndefined();
   });
 
   it('refuses a misplaced group or decimal mark, and anything else', () => {
@@ -255,7 +258,6 @@ describe("a number field's text in the surface language (#9960)", () => {
       ['1.5', '.', ','],
       ['1,234,5', ',', '.'],
       ['1e3', ',', '.'],
-      ['+5', ',', '.'],
       ['-', ',', '.'],
       ['.', ',', '.'],
       ['', ',', '.'],

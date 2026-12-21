@@ -142,9 +142,9 @@ export function NumberInput({
       <NumberFieldPrimitive.Input
         aria-roledescription={messages.label('label.filter.number-field')}
         onChange={event => {
-          // A minus alone or nothing is no number yet, and no mistake: the
+          // A sign alone or nothing is no number yet, and no mistake: the
           // primitive reads it as no change, so the mark is lifted here.
-          if (/^\s*[-−－]?\s*$/.test(event.currentTarget.value))
+          if (/^\s*[-−－+＋]?\s*$/.test(event.currentTarget.value))
             setRefused(false);
         }}
         onBlur={() => setRefused(false)}

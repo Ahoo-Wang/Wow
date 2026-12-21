@@ -94,8 +94,9 @@ export function withoutGrouping(
 /**
  * A number field's text read in the surface language (#9960), as a JSON
  * number's text, or `undefined` when it is not one written as that
- * language writes numbers: an optional leading minus (as `integerDigits`
- * takes it), digits of any script, the language's `group` mark only where
+ * language writes numbers: an optional leading sign — a plus, which the
+ * number field has always taken, or a minus as `integerDigits` takes it —
+ * digits of any script, the language's `group` mark only where
  * it groups (as `withoutGrouping` says; any white space standing for a
  * group mark that is one), and at most one `decimal` mark of the language,
  * which may still wait for its digits. `1,5`, `1.2.3` and `12%` in `en`,
@@ -106,7 +107,12 @@ export function localeNumberText(
   group: string,
   decimal: string,
 ): string | undefined {
-  let read = asciiDigits(text.trim().replace(/^[−－]/, '-'));
+  let read = asciiDigits(
+    text
+      .trim()
+      .replace(/^[+＋](?![-−－])/, '')
+      .replace(/^[−－]/, '-'),
+  );
   if (/^\s$/u.test(group)) read = read.replace(/\s/gu, group);
   const mark = literal(group);
   const grouped =

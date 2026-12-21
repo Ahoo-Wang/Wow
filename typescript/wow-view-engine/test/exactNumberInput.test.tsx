@@ -637,6 +637,15 @@ describe("a number field's text read in the surface language (#9960)", () => {
     await user.type(screen.getByLabelText('amount'), '1,234.5');
     expect(last(typed)).toBe(1234.5);
   });
+
+  it('takes a leading plus sign as the number field did on main', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number' }, null, 'en-US');
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '+5');
+    expect(last(changes)).toBe(5);
+    expect(invalid(box)).not.toBe('true');
+  });
 });
 
 describe('a list of numbers', () => {
