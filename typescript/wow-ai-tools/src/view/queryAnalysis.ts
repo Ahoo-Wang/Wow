@@ -59,7 +59,7 @@ import {
   withHeldParts,
   withheldChanges,
 } from './withheldToken.js';
-import { waitForRuntimeQuery } from './wait.js';
+import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
 function hasAliasedObjects(
   items: readonly unknown[],
@@ -483,7 +483,13 @@ export async function handleAnalysisQuery(
 
     runtime.edit(nextConfig);
     if (questionChanged || needsServerDataForChart || snap.result === null) {
-      await waitForRuntimeQuery(runtime, () => runtime.apply(), { signal });
+      const outcome = await waitForRuntimeQueryOutcome(
+        runtime,
+        () => runtime.apply(),
+        { signal },
+      );
+      const failure = waitFailureError(outcome, 'Analysis query');
+      if (failure) return failure;
     }
   }
 

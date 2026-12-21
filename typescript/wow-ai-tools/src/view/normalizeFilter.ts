@@ -137,6 +137,7 @@ function normalizeLeaf(
         readonly operator: FilterOperatorName;
       }),
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  atRootAnd = true,
 ): FilterLeaf | null {
   const raw = leaf as unknown as Readonly<Record<string, unknown>>;
   const blank = nullCondition(leaf.field, leaf.operator, raw);
@@ -154,7 +155,9 @@ function normalizeLeaf(
       f => f.kind === 'deletion',
     );
     if (deletionField) return { ...cleanLeaf, field: deletionField.name };
-    return cleanLeaf.value === DeletionStates.ACTIVE ? null : cleanLeaf;
+    return atRootAnd && cleanLeaf.value === DeletionStates.ACTIVE
+      ? null
+      : cleanLeaf;
   }
   const field = fieldsByName.get(cleanLeaf.field);
   if (!field) return cleanLeaf;
@@ -172,7 +175,11 @@ function normalizeLeaf(
     return makeLeaf(
       cleanLeaf.field,
       cleanLeaf.operator,
-      normalizeFilterInput(cleanLeaf.value, field.elements ?? []),
+      normalizeTree(
+        lowerGroupOps(cleanLeaf.value),
+        field.elements ?? [],
+        false,
+      ),
     );
   }
   return cleanLeaf;
@@ -258,7 +265,11 @@ function convertFieldExpression(
   field: FieldDefinition | undefined,
 ): FilterNode[] | null {
   if (op === FilterOperators.ELEMENT_MATCH) {
-    const nested = normalizeFilterInput(expr.predicate, field?.elements ?? []);
+    const nested = normalizeTree(
+      lowerGroupOps(expr.predicate),
+      field?.elements ?? [],
+      false,
+    );
     return isFilterGroup(nested)
       ? [makeLeaf(fieldName, FilterOperators.ELEMENT_MATCH, nested)]
       : null;
@@ -310,6 +321,7 @@ function convertFieldExpression(
 function convertExpressionNodes(
   expr: Record<string, unknown>,
   fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  atRootAnd = true,
 ): FilterNode[] | null {
   const op = expr.op;
   if (typeof op !== 'string') return null;
@@ -317,10 +329,15 @@ function convertExpressionNodes(
 
   if (isLogicalOp(op)) {
     if (!Array.isArray(expr.operands)) return null;
+    const childAtRootAnd = atRootAnd && op === FilterOperators.AND;
     const children: FilterNode[] = [];
     for (const operand of expr.operands) {
       if (!isRecordObject(operand)) return null;
-      const converted = convertExpressionNodes(operand, fieldsByName);
+      const converted = convertExpressionNodes(
+        operand,
+        fieldsByName,
+        childAtRootAnd,
+      );
       if (converted === null) return null;
       for (const node of converted) {
         if (
@@ -348,7 +365,7 @@ function convertExpressionNodes(
         makeLeaf(deletionField.name, FilterOperators.DELETION, expr.state),
       ];
     }
-    return expr.state === DeletionStates.ACTIVE
+    return atRootAnd && expr.state === DeletionStates.ACTIVE
       ? []
       : [makeLeaf('deleted', FilterOperators.DELETION, expr.state)];
   }
@@ -415,23 +432,35 @@ export function normalizeFilterInput(
 function normalizeTree(
   raw: unknown,
   fields: readonly FieldDefinition[],
+  atRootAnd = true,
 ): unknown {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
   if (isLogicalGroupLike(raw)) {
-    return normalizeTree({ op: raw.logic, children: raw.children }, fields);
+    return normalizeTree(
+      { op: raw.logic, children: raw.children },
+      fields,
+      atRootAnd,
+    );
   }
   if (isFilterGroup(raw)) {
+    const childAtRootAnd = atRootAnd && raw.op === FilterOperators.AND;
     const children: FilterNode[] = [];
     for (const child of raw.children) {
       if (isFilterGroup(child) || isLogicalGroupLike(child)) {
-        children.push(normalizeTree(child, fields) as FilterNode);
+        children.push(
+          normalizeTree(child, fields, childAtRootAnd) as FilterNode,
+        );
       } else if (isFilterLeaf(child) || isLooseFilterLeaf(child)) {
-        const normalized = normalizeLeaf(child, fieldsByName);
+        const normalized = normalizeLeaf(child, fieldsByName, childAtRootAnd);
         if (normalized !== null) children.push(normalized);
       } else {
         const childObj: unknown = child;
         if (isRecordObject(childObj) && typeof childObj.op === 'string') {
-          const converted = convertExpressionNodes(childObj, fieldsByName);
+          const converted = convertExpressionNodes(
+            childObj,
+            fieldsByName,
+            childAtRootAnd,
+          );
           if (converted !== null) children.push(...converted);
           else children.push(child);
         } else {
@@ -442,7 +471,7 @@ function normalizeTree(
     return { op: raw.op, children };
   }
   if (isRecordObject(raw) && typeof raw.op === 'string') {
-    const converted = convertExpressionNodes(raw, fieldsByName);
+    const converted = convertExpressionNodes(raw, fieldsByName, atRootAnd);
     if (converted === null) return raw;
     if (converted.length === 1 && isFilterGroup(converted[0]))
       return converted[0];
@@ -483,7 +512,11 @@ export function normalizeQueryCondition(
         makeLeaf(
           fieldName,
           operator,
-          normalizeFilterInput(rawValue, fieldDef.elements ?? []),
+          normalizeTree(
+            lowerGroupOps(rawValue),
+            fieldDef.elements ?? [],
+            false,
+          ),
         ),
       ];
     }

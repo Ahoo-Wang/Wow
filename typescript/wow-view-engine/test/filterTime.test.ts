@@ -1158,3 +1158,72 @@ describe('periodOf', () => {
     );
   });
 });
+
+describe('strict absolute date parsing and relative month/year anchors (#9927)', () => {
+  it.each([
+    '2026-02-30',
+    '2026-02-30T10:00:00Z',
+    '2026-01-01T24:00:00Z',
+    '2026-01-01T10:00:00+25:00',
+    'Jan 31 2026',
+  ])('refuses rolled-over or non-ISO absolute date %s', bad => {
+    const issues = validateFilter(
+      fields,
+      tree({
+        field: 'createdAt',
+        operator: FilterOperator.GTE,
+        value: { type: 'absolute', from: bad },
+      }),
+      builtinFieldKindRegistry,
+    );
+    expect(errors(issues)).toEqual(['filter.value.unparsable-date']);
+  });
+
+  it.each([
+    '2026-01-31',
+    '2026-01-31T10:00:00',
+    '2026-01-31T10:00:00Z',
+    '2026-01-31T10:00:00+08:00',
+  ])('admits strict ISO wall-clock and offset instant %s', good => {
+    const issues = validateFilter(
+      fields,
+      tree({
+        field: 'createdAt',
+        operator: FilterOperator.GTE,
+        value: { type: 'absolute', from: good },
+      }),
+      builtinFieldKindRegistry,
+    );
+    expect(errors(issues)).toEqual([]);
+  });
+
+  it('anchors last N years/months on today minus N plus 1 day without leap-year overshoot', () => {
+    const leap28 = resolveDateTimeRange(
+      { type: 'relative', amount: 1, unit: 'year', direction: 'past' },
+      new Date('2024-02-28T12:00:00Z'),
+      'UTC',
+    );
+    expect(leap28).toEqual({
+      from: '2023-03-01T00:00:00.000Z',
+      to: '2024-02-28T23:59:59.999Z',
+    });
+    const leap27 = resolveDateTimeRange(
+      { type: 'relative', amount: 1, unit: 'year', direction: 'past' },
+      new Date('2024-02-27T12:00:00Z'),
+      'UTC',
+    );
+    expect(leap27.from).toBe('2023-02-28T00:00:00.000Z');
+    const may29 = resolveDateTimeRange(
+      { type: 'relative', amount: 1, unit: 'month', direction: 'past' },
+      new Date('2026-05-29T12:00:00Z'),
+      'UTC',
+    );
+    const may30 = resolveDateTimeRange(
+      { type: 'relative', amount: 1, unit: 'month', direction: 'past' },
+      new Date('2026-05-30T12:00:00Z'),
+      'UTC',
+    );
+    expect(may29.from).toBe('2026-04-30T00:00:00.000Z');
+    expect(may30.from).toBe('2026-05-01T00:00:00.000Z');
+  });
+});

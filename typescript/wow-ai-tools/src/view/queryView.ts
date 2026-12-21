@@ -31,7 +31,11 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { isSurfaceDirty, UNSAVED_WORK_HINT } from './unsavedWork.js';
-import { resolveSurfaceOrError, waitForRuntimeQuery } from './wait.js';
+import {
+  resolveSurfaceOrError,
+  waitFailureError,
+  waitForRuntimeQueryOutcome,
+} from './wait.js';
 import { switchedTitle } from './withheldTitles.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
@@ -317,28 +321,34 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
             { targetId: binding.targetId, hint: UNSAVED_WORK_HINT },
           );
         }
-        await waitForRuntimeQuery<DataViewConfig>(
+        const outcome = await waitForRuntimeQueryOutcome<DataViewConfig>(
           binding.runtime,
           () => binding.runtime.revert(),
           { signal: ctx.signal },
         );
+        const failure = waitFailureError(outcome, 'View reset');
+        if (failure) return failure;
       }
 
       if (args.removeUnavailable === true) {
         binding.runtime.removeUnavailable();
-        await waitForRuntimeQuery<DataViewConfig>(
+        const outcome = await waitForRuntimeQueryOutcome<DataViewConfig>(
           binding.runtime,
           () => binding.runtime.apply(),
           { signal: ctx.signal },
         );
+        const failure = waitFailureError(outcome, 'View cleanup');
+        if (failure) return failure;
       }
 
       if (args.refresh === true) {
-        await waitForRuntimeQuery<DataViewConfig>(
+        const outcome = await waitForRuntimeQueryOutcome<DataViewConfig>(
           binding.runtime,
           () => binding.runtime.refresh(),
           { signal: ctx.signal },
         );
+        const failure = waitFailureError(outcome, 'View refresh');
+        if (failure) return failure;
       }
 
       const result =

@@ -53,7 +53,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { waitForRuntimeQuery } from './wait.js';
+import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
 export { buildNextFilter } from './normalizeConfig.js';
 
@@ -481,21 +481,39 @@ export async function handleRecordQuery(
     }
     runtime.edit(nextConfig);
     if (needsApply) {
-      await waitForRuntimeQuery(runtime, () => runtime.apply(), { signal });
+      const outcome = await waitForRuntimeQueryOutcome(
+        runtime,
+        () => runtime.apply(),
+        { signal },
+      );
+      const failure = waitFailureError(outcome, 'Record query');
+      if (failure) return failure;
     }
   }
 
   if (pageTarget) {
     const target = pageTarget;
-    await waitForRuntimeQuery(runtime, () => runtime.page(target), { signal });
+    const outcome = await waitForRuntimeQueryOutcome(
+      runtime,
+      () => runtime.page(target),
+      { signal },
+    );
+    const failure = waitFailureError(outcome, 'Record pagination');
+    if (failure) return failure;
   }
 
   if (loadMoreLaneId !== null) {
     const laneId = loadMoreLaneId;
-    await waitForRuntimeQuery(runtime, () => runtime.loadLane(laneId), {
-      signal,
-      quiet: true,
-    });
+    const outcome = await waitForRuntimeQueryOutcome(
+      runtime,
+      () => runtime.loadLane(laneId),
+      {
+        signal,
+        quiet: true,
+      },
+    );
+    const failure = waitFailureError(outcome, 'Kanban lane load');
+    if (failure) return failure;
   }
 
   if (recordArg && isRecordObject(recordArg.selection)) {

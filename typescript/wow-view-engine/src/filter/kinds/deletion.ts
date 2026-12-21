@@ -18,6 +18,7 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   FieldDefinition,
+  FilterLeaf,
   FilterNode,
   FilterTree,
 } from '../../model/index.js';
@@ -28,6 +29,7 @@ import {
   type FieldKind,
   type FieldKindRegistry,
 } from '../fieldKind.js';
+import { readFilter } from '../read.js';
 import { isFilterGroup, isFilterNode } from '../tree.js';
 import { DELETION_TEXT } from '../operatorWords.js';
 import { FilterOperators } from '../../model/index.js';
@@ -140,15 +142,23 @@ export function impliedDeletion(
   });
 }
 
-function saysDeletion(
-  tree: FilterTree,
+/**
+ * The non-blank deletion leaves that reach the root AND chain of what
+ * `compileFilter` sends: after each kind reads its leaf (`readFilter`), with
+ * single-operand non-`nor` groups collapsed as `compileGroup` does, and only
+ * down `and` chains (#9923, #10249).
+ */
+export function activeDeletionLeaves(
   fields: readonly FieldDefinition[],
-  field: FieldDefinition,
+  tree: FilterTree | undefined,
   kinds: FieldKindRegistry,
-): boolean {
+): FilterLeaf[] {
+  if (!tree) return [];
   const byName = new Map(fields.map(entry => [entry.name, entry]));
+  const read = readFilter(fields, tree, kinds);
+  if (!isFilterGroup(read)) return [];
   // What compiles to nothing (`compileGroup`): a blank leaf, by its own
-  // field's kind, and a group of nothing else.
+  // field's kind after `readFilter`, and a group of nothing else.
   const empty = (node: FilterNode): boolean => {
     if (isFilterGroup(node))
       return node.children.filter(isFilterNode).every(empty);
@@ -164,13 +174,27 @@ function saysDeletion(
   // the root and down its AND chain, a group of one operand being sent as
   // that operand, save a `nor`; under OR or NOR the server still adds the
   // default (#9923).
-  const answers = (node: FilterNode): boolean => {
-    if (!isFilterGroup(node)) return node.field === field.name && !empty(node);
+  const collect = (node: FilterNode): FilterLeaf[] => {
+    if (!isFilterGroup(node))
+      return node.operator === FilterOperators.DELETION && !empty(node)
+        ? [node]
+        : [];
     const kept = node.children
       .filter(isFilterNode)
       .filter(child => !empty(child));
-    if (kept.length === 1 && node.op !== 'nor') return answers(kept[0]);
-    return node.op === 'and' && kept.some(answers);
+    if (kept.length === 1 && node.op !== 'nor') return collect(kept[0]);
+    return node.op === 'and' ? kept.flatMap(collect) : [];
   };
-  return answers(tree);
+  return collect(read);
+}
+
+function saysDeletion(
+  tree: FilterTree,
+  fields: readonly FieldDefinition[],
+  field: FieldDefinition,
+  kinds: FieldKindRegistry,
+): boolean {
+  return activeDeletionLeaves(fields, tree, kinds).some(
+    leaf => leaf.field === field.name,
+  );
 }

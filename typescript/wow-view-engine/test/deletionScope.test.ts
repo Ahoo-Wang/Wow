@@ -26,13 +26,18 @@ import {
   builtinFieldKindRegistry,
   compileFilter,
   impliedDeletion,
+  withFieldKinds,
+  type FieldKind,
 } from '../src/filter/index.js';
 import type {
   FieldDefinition,
   FilterNode,
   FilterTree,
 } from '../src/model/index.js';
+import { MemoryViewStore, ViewEngine } from '../src/index.js';
 import { withDeletionDefault } from '../src/testing/filter.js';
+import { memorySource } from '../src/testing/index.js';
+import { ordersDefinition, recordConfig, resourcesOf } from './fixtures.js';
 
 const fields: FieldDefinition[] = [
   { name: '@deleted', label: 'Deleted', kind: 'deletion' },
@@ -118,5 +123,85 @@ describe('where a deletion condition answers the default (#9923)', () => {
   it.each(ANSWERED)('answers it %s', (_where, tree) => {
     expect(implied(tree)).toBe(false);
     expect(defaulted(tree)).toBe(false);
+  });
+
+  it('preserves collapsed deletion conditions in fetchRecord (#10249)', async () => {
+    const def = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: '@deleted', label: 'Deleted', kind: 'deletion' },
+      ],
+    });
+    const source = memorySource([
+      { id: 'r-del', status: 'FAILED', deleted: true },
+    ]);
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => source),
+      store: new MemoryViewStore(),
+    });
+    const read = async (filter: FilterTree) => {
+      const runtime = engine.create(def.id, {
+        title: 'Deleted',
+        audience: 'personal',
+        config: recordConfig({ filter }),
+      });
+      if (runtime.kind !== 'record') throw new Error('expected record');
+      try {
+        return await runtime.fetchRecord('r-del');
+      } finally {
+        engine.close(runtime);
+      }
+    };
+
+    try {
+      expect(
+        await read({
+          op: 'or',
+          children: [deletion(DeletionState.DELETED)],
+        }),
+      ).toMatchObject({ id: 'r-del', deleted: true });
+      expect(
+        await read({
+          op: 'or',
+          children: [
+            { field: 'status', operator: FilterOperator.EQ, value: '' },
+            deletion(DeletionState.DELETED),
+          ],
+        }),
+      ).toMatchObject({ id: 'r-del', deleted: true });
+      // Non-collapsed OR with two active branches falls back to ACTIVE default.
+      expect(
+        await read({
+          op: 'or',
+          children: [failed, deletion(DeletionState.DELETED)],
+        }),
+      ).toBeNull();
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it('judges blankness after readFilter for custom kinds (#10249)', () => {
+    const trimmedString: FieldKind = {
+      ...(builtinFieldKindRegistry.get('string') as FieldKind),
+      id: 'trimmed',
+      readLeaf: leaf => ({
+        ...leaf,
+        value: typeof leaf.value === 'string' ? leaf.value.trim() : leaf.value,
+      }),
+    };
+    const kinds = withFieldKinds(builtinFieldKindRegistry, [trimmedString]);
+    const customFields: FieldDefinition[] = [
+      { name: '@deleted', label: 'Deleted', kind: 'deletion' },
+      { name: 'note', label: 'Note', kind: 'trimmed' },
+    ];
+    const tree: FilterTree = {
+      op: 'or',
+      children: [
+        { field: 'note', operator: FilterOperator.EQ, value: '   ' },
+        deletion(DeletionState.DELETED),
+      ],
+    };
+    expect(impliedDeletion(customFields, [tree], kinds)).toEqual([]);
   });
 });

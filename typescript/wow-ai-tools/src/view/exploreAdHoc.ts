@@ -54,7 +54,7 @@ import {
 } from './withheldConditions.js';
 import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
-import { waitForRuntimeQuery } from './wait.js';
+import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
 export interface OpenAdHocOptions {
   readonly resolveLabels?: boolean;
@@ -213,11 +213,14 @@ export async function handleOpenAdHoc(
   });
   try {
     const dataRuntime = runtime as ViewRuntime<DataViewConfig>;
-    const settled = await waitForRuntimeQuery(
+    const outcome = await waitForRuntimeQueryOutcome(
       dataRuntime,
       () => dataRuntime.apply(),
       { signal },
     );
+    const failure = waitFailureError(outcome, 'Ad-hoc view query');
+    if (failure) return failure;
+    const settled = outcome.state;
     const data = settled.result?.data;
     const labelFields =
       resolveLabels && config.kind === 'analysis' && data?.kind === 'analysis'

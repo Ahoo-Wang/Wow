@@ -946,5 +946,23 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
     expect(sortAliasErr.hints?.join(' ')).toContain(
       'declared groupBy or metric alias',
     );
+
+    const prevUnshiftable = enrichClientError(
+      toolError('validation_failed', 'previous window cannot shift', {
+        details: {
+          status: 400,
+          violations: [
+            {
+              path: 'metrics[0]',
+              code: 'previous-unshiftable',
+              message: 'Cannot shift previous window on element date.',
+            },
+          ],
+        },
+      }),
+    );
+    expect(prevUnshiftable.hints?.join(' ')).toContain(
+      'drop the date filter or remove the previous comparison',
+    );
   });
 });

@@ -544,4 +544,10 @@ describe('a mapping from one of this board’s filters (D23 Q17, 2026-09-23)', (
       ),
     ).toEqual(['dashboard.click.board-source-unknown']);
   });
+
+  it('never interpolates inherited Object.prototype properties in fillUrl (#9927)', () => {
+    expect(fillUrl('/orders/{{constructor}}/{{toString}}', {})).toBe(
+      '/orders//',
+    );
+  });
 });

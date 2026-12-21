@@ -302,25 +302,25 @@ function DimensionCard({
             {messages.label('label.analysis.missing-bucket')}
           </DropdownMenuCheckboxItem>
         )}
-        {(group.type === AggregationGroupTypes.DATE_HISTOGRAM ||
-          group.type === AggregationGroupTypes.DATE_PART) &&
-          analysis.denseAllowed && (
-            <DropdownMenuCheckboxItem
-              checked={group.dense === true}
-              disabled={!alone}
-              onCheckedChange={on => analysis.setDense(index, on)}
-            >
-              {messages.label(
-                group.type === AggregationGroupTypes.DATE_PART
-                  ? alone
-                    ? 'label.analysis.dense-part'
-                    : 'label.analysis.dense-part-alone'
-                  : alone
-                    ? 'label.analysis.dense'
-                    : 'label.analysis.dense-alone',
-              )}
-            </DropdownMenuCheckboxItem>
-          )}
+        {((group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+          analysis.denseAllowed) ||
+          group.type === AggregationGroupTypes.DATE_PART) && (
+          <DropdownMenuCheckboxItem
+            checked={group.dense === true}
+            disabled={!alone}
+            onCheckedChange={on => analysis.setDense(index, on)}
+          >
+            {messages.label(
+              group.type === AggregationGroupTypes.DATE_PART
+                ? alone
+                  ? 'label.analysis.dense-part'
+                  : 'label.analysis.dense-part-alone'
+                : alone
+                  ? 'label.analysis.dense'
+                  : 'label.analysis.dense-alone',
+            )}
+          </DropdownMenuCheckboxItem>
+        )}
       </CardMenu>
       <IconButton
         label={messages.label('label.analysis.remove-group', { name })}

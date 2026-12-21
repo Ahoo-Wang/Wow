@@ -856,4 +856,71 @@ describe('a condition written with no value keeps its meaning', () => {
     expect(out.code).toBe('invalid_arguments');
     expect(runtime.getSnapshot().draft.filter).toEqual(before);
   });
+
+  it('drops undeclared active deletion only on the root AND chain (#10249)', () => {
+    const noDeletionFields: FieldDefinition[] = [
+      { name: 'status', label: 'Status', kind: 'string' },
+    ];
+    // Root AND drops default active deletion (tree and DSL).
+    expect(
+      normalizeFilterInput(
+        {
+          op: 'and',
+          children: [
+            { field: 'deleted', operator: 'deletion', value: 'active' },
+          ],
+        },
+        noDeletionFields,
+      ),
+    ).toEqual({ op: 'and', children: [] });
+    expect(
+      normalizeFilterInput(
+        {
+          op: 'and',
+          operands: [
+            { op: 'eq', field: 'status', value: 'FAILED' },
+            { op: 'deletion', state: 'active' },
+          ],
+        },
+        noDeletionFields,
+      ),
+    ).toEqual({
+      op: 'and',
+      children: [{ field: 'status', operator: 'eq', value: 'FAILED' }],
+    });
+
+    // Under NOR or OR, active deletion is NOT the implied root default and must be kept.
+    expect(
+      normalizeFilterInput(
+        {
+          op: 'nor',
+          children: [
+            { field: 'deleted', operator: 'deletion', value: 'active' },
+          ],
+        },
+        noDeletionFields,
+      ),
+    ).toEqual({
+      op: 'nor',
+      children: [{ field: 'deleted', operator: 'deletion', value: 'active' }],
+    });
+    expect(
+      normalizeFilterInput(
+        {
+          op: 'or',
+          operands: [
+            { op: 'eq', field: 'status', value: 'FAILED' },
+            { op: 'deletion', state: 'active' },
+          ],
+        },
+        noDeletionFields,
+      ),
+    ).toEqual({
+      op: 'or',
+      children: [
+        { field: 'status', operator: 'eq', value: 'FAILED' },
+        { field: 'deleted', operator: 'deletion', value: 'active' },
+      ],
+    });
+  });
 });
