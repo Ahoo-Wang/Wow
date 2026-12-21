@@ -1,0 +1,15 @@
+# Repository-wide Docker build context exclusions (keeps build/install/** available for module Dockerfiles).
+.git
+.github
+.gradle
+.idea
+.vscode
+.kotlin
+.DS_Store
+**/.DS_Store
+**/node_modules
+.pnpm-store
+documentation
+*.log
+.env
+.env.*

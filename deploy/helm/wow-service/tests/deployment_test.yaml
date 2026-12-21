@@ -526,3 +526,22 @@ tests:
             runAsNonRoot: true
             seccompProfile:
               type: RuntimeDefault
+
+  - it: places user envFrom sources before the chart ConfigMap so chart-owned keys take precedence
+    template: templates/deployment.yaml
+    set:
+      envFrom:
+        - secretRef:
+            name: eshop-ordering-service-mongo
+        - configMapRef:
+            name: shared-extra
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: eshop-ordering-service-mongo
+            - configMapRef:
+                name: shared-extra
+            - configMapRef:
+                name: eshop-ordering-service-config
