@@ -36,6 +36,8 @@ import {
   withoutHidden,
   type CartesianPlan,
 } from './cartesianPlan.js';
+import { zeroBasedAxes } from './cartesianBounds.js';
+import { missingParts } from './cartesianStacks.js';
 import { zooms, type ZoomWindow } from './cartesianZoom.js';
 import { ChartLegend } from './ChartLegend.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -175,6 +177,18 @@ export function Cartesian({
         ? [messages.label('label.chart.mixed-currencies')]
         : []),
       ...gapNotes(messages, data, column),
+      ...(missingParts(plan.stacks, data.points).some(parts => parts.size > 0)
+        ? [messages.label('label.chart.stack.missing-part')]
+        : []),
+      ...zeroBasedAxes(
+        spec?.cartesian?.yAxis,
+        plan.series,
+        plan.stacked,
+      ).ignored.map(({ side, bound }) =>
+        messages.label(`label.chart.axis.${bound}-ignored`, {
+          axis: messages.label(`label.chart.axis.${side}`),
+        }),
+      ),
       ...plan.logRefused.map(side =>
         messages.label('label.chart.log-refused', {
           axis: messages.label(`label.chart.axis.${side}`),
@@ -184,7 +198,7 @@ export function Cartesian({
         referenceOutsideNote(messages, plan, line, locale),
       ),
     ],
-    [messages, drawn, data, column, plan, locale],
+    [messages, drawn, data, column, plan, locale, spec],
   );
   const option = useCallback(
     (theme: ChartTheme) => faded(optionOf(plan, theme), lit),

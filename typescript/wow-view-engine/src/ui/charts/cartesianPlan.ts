@@ -43,6 +43,7 @@ import {
   type DrawnSeries,
 } from './cartesianSeries.js';
 
+import { hasBound, zeroBasedAxes } from './cartesianBounds.js';
 import { stackPlan, stacksOf } from './cartesianStacks.js';
 
 export { drawnSeries, withoutHidden, type DrawnSeries };
@@ -431,6 +432,7 @@ export function cartesianPlan(
   const stacks = stacksOf(series, stackOf);
   const stacked = (entry: DrawnSeries) =>
     (stacks.get(stackOf(entry) ?? '')?.length ?? 0) > 1;
+  const yAxis = zeroBasedAxes(cartesian?.yAxis, series, stacked).yAxis;
   const asShares = (entry: DrawnSeries) =>
     percent && stackOf(entry) !== undefined;
   const shareAt = (entry: DrawnSeries, index: number) =>
@@ -506,10 +508,7 @@ export function cartesianPlan(
   // A bound the analyst set is theirs, and so is a log scale, which steps by
   // powers of ten rather than in the steps of a shared count: the library
   // scales that chart.
-  const bounded = sides.some(side => {
-    const axis = cartesian?.yAxis?.[side];
-    return axis?.min !== undefined || axis?.max !== undefined || logOn(side);
-  });
+  const bounded = sides.some(side => hasBound(yAxis?.[side]) || logOn(side));
   const owned = bounded
     ? []
     : sharedScales(
@@ -521,7 +520,7 @@ export function cartesianPlan(
       );
   const scales = bySide(sides, owned);
   const span = (side: Side) =>
-    spanOf(side, cartesian?.yAxis?.[side], {
+    spanOf(side, yAxis?.[side], {
       scales,
       sharesOn,
       sharesReach,
@@ -608,7 +607,7 @@ export function cartesianPlan(
     sharesReach,
     logOn,
     logRefused: sides.filter(side => logAsked(side) && !logOn(side)),
-    linesOutside: linesOutsideOf(lines, cartesian?.yAxis, sharesOn, span),
+    linesOutside: linesOutsideOf(lines, yAxis, sharesOn, span),
     valuesOn,
     lines,
     derived,

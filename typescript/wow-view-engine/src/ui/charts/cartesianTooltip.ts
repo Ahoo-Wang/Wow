@@ -16,6 +16,7 @@ import { bucketChange, type BucketChange } from '../../analysis/index.js';
 import { earlierCurrencyUnverified } from '../../analysis/currency.js';
 import { formatChange, formatShare } from './axis.js';
 import type { CartesianPlan, DrawnSeries } from './cartesianPlan.js';
+import { missingParts } from './cartesianStacks.js';
 import type { ChartTheme } from './theme.js';
 import { tooltipFrame, tooltipHtml, type TooltipRow } from './tooltip.js';
 
@@ -37,6 +38,7 @@ export function cartesianTooltip(
   const { spec, label, locale } = context;
   const cartesian = spec?.cartesian;
   const hasBars = series.some(entry => entry.kind === 'bar');
+  const missing = missingParts(plan.stacks, data.points);
 
   const rowAt = (entry: DrawnSeries, index: number): TooltipRow => {
     const point = data.points[index];
@@ -99,9 +101,22 @@ export function cartesianTooltip(
       const index = first?.dataIndex ?? -1;
       const point = data.points[index];
       if (!point) return '';
-      const measured = series
-        .filter(entry => typeof point.values[entry.key] === 'number')
-        .map(entry => rowAt(entry, index));
+      // A part a stack is missing here is listed as a dash: the stack
+      // stands at the sum of the rest, and leaving the part out read as a
+      // whole stack (#9934).
+      const measured = series.flatMap(entry =>
+        typeof point.values[entry.key] === 'number'
+          ? [rowAt(entry, index)]
+          : missing[index]?.has(entry.key) === true
+            ? [
+                {
+                  color: theme.resolve(entry.color),
+                  name: entry.name,
+                  value: '—',
+                },
+              ]
+            : [],
+      );
       const rows: TooltipRow[] = [
         ...measured,
         // A derived line's number at this bucket, under its name that says

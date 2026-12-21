@@ -21,6 +21,7 @@ import {
   type CartesianPlan,
   type DrawnSeries,
 } from './cartesianPlan.js';
+import { zeroBasedAxes } from './cartesianBounds.js';
 import { LABEL_DISTANCE, TITLE_GAP_UNDER } from './cartesianFit.js';
 import {
   carriedExtremes,
@@ -79,6 +80,8 @@ export function optionOf(
   const { data, context, horizontal, series, sides, names } = plan;
   const { spec, label, column, locale, animate } = context;
   const cartesian = spec?.cartesian;
+  // The bounds the drawing uses: none a bar or stacked area cuts (#9935).
+  const yAxis = zeroBasedAxes(cartesian?.yAxis, series, plan.stacked).yAxis;
   const two = sides.length > 1;
   /**
    * An axis title, a weight above its ticks. Its gap is measured from the
@@ -113,7 +116,7 @@ export function optionOf(
     );
 
   const valueAxis = (side: 'left' | 'right') => {
-    const axis = cartesian?.yAxis?.[side];
+    const axis = yAxis?.[side];
     const metric =
       series.find(entry => entry.side === side)?.metric ??
       plan.derived.find(line => line.side === side)?.metric;
