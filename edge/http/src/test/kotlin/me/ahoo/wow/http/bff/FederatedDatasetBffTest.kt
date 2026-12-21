@@ -691,6 +691,8 @@ class FederatedDatasetBffTest {
         buildProxyTarget(base, suffix, "a=1 2").assert().isNull()
         buildProxyTarget(base, suffix, "a=%zz").assert().isNull()
         buildProxyTarget(base, "/wow/dataset/..;x/ops", null).assert().isNull()
+        buildProxyTarget(base, suffix, "")
+            .assert().isEqualTo(URI.create("http://127.0.0.1:8080/wow/dataset/shop/orders/query"))
         buildProxyTarget(base, suffix, "id=o-1&tenantId=acme")
             .assert().isEqualTo(URI.create("http://127.0.0.1:8080/wow/dataset/shop/orders/query?id=o-1&tenantId=acme"))
     }

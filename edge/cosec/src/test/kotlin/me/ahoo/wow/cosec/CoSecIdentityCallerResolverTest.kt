@@ -179,6 +179,16 @@ class CoSecIdentityCallerResolverTest {
         )
         resolver.resolve(requestWith(overflowExp)).assert().isNull()
 
+        val missingVersion = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"sub":"alice","auth":{"exp":${now.plusSeconds(300).epochSecond}}}""".toByteArray(),
+        )
+        resolver.resolve(requestWith(missingVersion)).assert().isNull()
+
+        val nonIntegralExp = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"v":1,"sub":"alice","auth":{"exp":"${now.plusSeconds(300).epochSecond}"}}""".toByteArray(),
+        )
+        resolver.resolve(requestWith(nonIntegralExp)).assert().isNull()
+
         val validHeader = CoSecIdentity("alice", ttl = Duration.ofMinutes(5)).header()
         val duplicateRequest = ServerRequest.create(
             MockServerWebExchange.from(
@@ -203,7 +213,7 @@ class CoSecIdentityCallerResolverTest {
                     "roles":["viewer", 123, " "],
                     "auth":{"exp":$exp},
                     "attributes":{
-                        "depts":"sales, ops , sales",
+                        "depts":"sales, , ops , sales",
                         "tier":3,
                         "tags":["a", null, {"nested":1}, ["inner"], "b", " "],
                         "nested":{"ignored":true},
