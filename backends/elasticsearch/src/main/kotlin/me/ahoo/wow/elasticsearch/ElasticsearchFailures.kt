@@ -127,6 +127,22 @@ internal object ElasticsearchFailures {
         }
     }
 
+    /**
+     * The failure of one document of a multi-document read (an `mget` item), [what] it read, with error [type] alone
+     * (never Elasticsearch's `reason`), which carries no status: a [StorageUnavailableException] when its shard cannot
+     * serve it yet or its node is gone ([SHARD_NOT_READY], [NODE_GONE]), a [StorageBusyException] when the cluster is at
+     * its capacity ([BUSY]), else an [IllegalStateException], which no retry clears (a read the account is not granted,
+     * an alias over two indices).
+     */
+    fun readFailure(what: String, type: String?): RuntimeException {
+        val message = "Elasticsearch could not read $what: $type"
+        return when (type) {
+            in SHARD_NOT_READY, in NODE_GONE -> StorageUnavailableException(message)
+            in BUSY -> StorageBusyException(message)
+            else -> IllegalStateException(message)
+        }
+    }
+
     /** Whether [failure] is Elasticsearch's answer of [status]. */
     fun hasStatus(
         failure: Throwable,
@@ -174,6 +190,18 @@ internal object ElasticsearchFailures {
         "unavailable_shards_exception",
         "primary_missing_action_exception",
     )
+
+    /** The error types of a node that left or cannot be reached while it served a request. */
+    private val NODE_GONE = setOf(
+        "node_not_connected_exception",
+        "node_disconnected_exception",
+        "node_closed_exception",
+        "connect_transport_exception",
+        "send_request_transport_exception",
+    )
+
+    /** The error types of a cluster at its capacity: a full queue, a circuit breaker. */
+    private val BUSY = setOf("es_rejected_execution_exception", "circuit_breaking_exception")
 
     private const val INDEX_NOT_FOUND = "index_not_found_exception"
     private const val MAX_CAUSE_DEPTH = 8
