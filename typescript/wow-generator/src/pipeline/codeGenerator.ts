@@ -73,7 +73,13 @@ export class CodeGenerator {
     this.check = (options as SeamOptions)[CHECK_SEAM];
     this.project =
       (options as SeamOptions)[PROJECT_SEAM] ??
-      new Project({ skipAddingFilesFromTsConfig: true });
+      new Project({
+        skipAddingFilesFromTsConfig: true,
+        compilerOptions: {
+          types: [],
+          skipLibCheck: true,
+        },
+      });
     this.project.manipulationSettings.set({
       indentationText: IndentationText.TwoSpaces,
       quoteKind: QuoteKind.Single,
