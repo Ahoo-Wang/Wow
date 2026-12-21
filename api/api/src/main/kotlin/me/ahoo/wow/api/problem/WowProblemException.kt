@@ -49,7 +49,7 @@ class WowProblemException @InternalWowApi constructor(
      * problem.
      */
     @InternalWowApi
-    val challenges: List<String> = emptyList(),
+    val challenges: List<String>,
 ) : RuntimeException(message, cause) {
     /** A local problem raised by this service (not [relayed] from a downstream peer's HTTP answer). */
     @JvmOverloads
@@ -62,7 +62,7 @@ class WowProblemException @InternalWowApi constructor(
         result: CommandResult? = null,
         cause: Throwable? = null,
         violations: List<Violation> = emptyList(),
-    ) : this(code, status, retry, retryAfter, message, result, cause, violations, relayed = false)
+    ) : this(code, status, retry, retryAfter, message, result, cause, violations, relayed = false, challenges = emptyList())
 
     /** Whether a retry may get past it ([RetryAdvice.NONE] is not). */
     val retryable: Boolean get() = retry != RetryAdvice.NONE
