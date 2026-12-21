@@ -245,8 +245,9 @@ export function EditBar({
         intent="first"
         onSaved={made => {
           onSaved?.(made);
-          // As 保存's own save: an edit the write missed keeps building.
-          if (!edited()) onLeave();
+          // A first save hands the screen to the new board: nothing of
+          // this one is left to keep building.
+          onLeave();
         }}
       />
       <RevertDialog
