@@ -25,13 +25,11 @@ import type {
 import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { BudgetShrinkStep } from '../core/budget.js';
-import {
-  isMaskedFieldInDefinition,
-  safeResolveOptionSource,
-} from './lookupOptions.js';
-import { isSensitiveFieldDefinition, REDACTED_VALUE } from './redact.js';
+import { safeResolveOptionSource } from './lookupOptions.js';
+import { REDACTED_VALUE } from './redact.js';
 import { resolveText } from './text.js';
 import { collectDefinitionFields } from './definitionFields.js';
+import { withheldPaths, type WithholdsPath } from './withheldConditions.js';
 
 /** Default maximum number of unique raw group keys resolved per group column. */
 export const DEFAULT_MAX_RESOLVED_KEYS_PER_GROUP = 50;
@@ -73,22 +71,13 @@ interface ResolvableGroupTarget {
 }
 
 function canResolveField(
-  definition: DataViewDefinition,
+  withholds: WithholdsPath,
   fieldDef: FieldDefinition | undefined,
   fieldName: string,
   alias: string,
 ): fieldDef is FieldDefinition {
   if (!fieldDef) return false;
-  if (
-    isSensitiveFieldDefinition(fieldDef, fieldName) ||
-    isSensitiveFieldDefinition(undefined, alias)
-  ) {
-    return false;
-  }
-  if (
-    isMaskedFieldInDefinition(definition, fieldName) ||
-    isMaskedFieldInDefinition(definition, alias)
-  ) {
+  if (withholds(fieldName) || withholds(alias)) {
     return false;
   }
   return Boolean(
@@ -102,6 +91,7 @@ function collectResolvableTargets(
   groups: readonly AnalysisGroup[] | undefined,
   reachable: ReadonlyMap<string, FieldDefinition> | undefined,
 ): readonly ResolvableGroupTarget[] {
+  const withholds = withheldPaths(definition, reachable);
   const allFields = new Map<string, FieldDefinition>();
   collectDefinitionFields(definition.fields, '', allFields);
   if (reachable) {
@@ -126,7 +116,7 @@ function collectResolvableTargets(
         continue;
       }
       const fieldDef = allFields.get(group.field);
-      if (!canResolveField(definition, fieldDef, group.field, group.alias)) {
+      if (!canResolveField(withholds, fieldDef, group.field, group.alias)) {
         continue;
       }
       seenAliases.add(group.alias);
@@ -139,7 +129,7 @@ function collectResolvableTargets(
     for (const key of Object.keys(row)) {
       if (UNSAFE_KEYS.has(key) || seenAliases.has(key)) continue;
       const fieldDef = allFields.get(key);
-      if (!canResolveField(definition, fieldDef, key, key)) continue;
+      if (!canResolveField(withholds, fieldDef, key, key)) continue;
       seenAliases.add(key);
       targets.push({ alias: key, fieldName: key, fieldDef });
     }

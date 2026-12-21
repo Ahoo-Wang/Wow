@@ -19,6 +19,7 @@ import {
   SensitivityLevel,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../core/contract.js';
+import { isPlainObject as isCorePlainObject } from '../core/textUtils.js';
 
 /** Checks whether a value is a non-empty, non-whitespace string. */
 export function isNonBlankString(value: unknown): value is string {
@@ -142,7 +143,7 @@ export function checkAggregatableField(
 
 /** Validates a JSON value is a plain object (non-null, non-array). */
 export function isPlainObject(value: unknown): value is ToolJsonObject {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return isCorePlainObject(value);
 }
 
 /** Parses and validates a `target: { kind, context, name }` input argument. */

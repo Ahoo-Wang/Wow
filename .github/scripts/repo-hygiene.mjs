@@ -390,6 +390,32 @@ export function missingLicenseHeaders(files, read) {
   return missing;
 }
 
+/**
+ * GitHub Actions referenced across `.github/workflows/*.yml` under more than
+ * one commit SHA: `{ action, pins }` where `pins` is a sorted list of SHAs.
+ */
+export function inconsistentActionPins(files, read) {
+  const byAction = new Map();
+  for (const file of files) {
+    if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file)) continue;
+    const text = read(file);
+    for (const [, action, sha] of text.matchAll(
+      /^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})\b/gm,
+    )) {
+      let shas = byAction.get(action);
+      if (!shas) {
+        shas = new Set();
+        byAction.set(action, shas);
+      }
+      shas.add(sha);
+    }
+  }
+  return [...byAction.entries()]
+    .filter(([, shas]) => shas.size > 1)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([action, shas]) => ({ action, pins: [...shas].sort() }));
+}
+
 export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
   const files = trackedFiles(cwd);
   const read = file => readFileSync(join(cwd, file), 'utf8');
@@ -443,6 +469,13 @@ export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
         `names a branch other than ${BRANCHES.join(', ')}`,
       );
     }
+  }
+  for (const { action, pins } of inconsistentActionPins(files, read)) {
+    report(
+      '.github/workflows',
+      action,
+      `pinned to multiple SHAs across workflows (${pins.join(', ')})`,
+    );
   }
   for (const script of uncalledScripts(files, read)) {
     report(

@@ -60,13 +60,16 @@ export interface ConfirmedToolSpec<
   readonly risk: 'confirm' | 'destructive';
   readonly parameters: ToolSchemaObject;
   readonly now?: () => number;
+  readonly ttlMs?: number;
   readonly requireConfirmedAt?: boolean;
   readonly replanOnExecute?: boolean;
   readonly takeByCallBeforePlan?: boolean;
   readonly abortedMessage: string;
   readonly abortedHint?: string;
   readonly confirmationRequiredMessage?: string;
+  readonly confirmationRequiredHint?: string;
   readonly staleMissingMessage: string;
+  readonly staleMissingHint?: string;
   readonly staleChangedMessage: string;
   readonly staleHint: string;
 
@@ -89,7 +92,10 @@ export interface ConfirmedToolSpec<
   ) => ToolJsonObject | undefined;
 
   /** Optional guard run after taking the stored snapshot and before stale comparison. */
-  readonly afterTake?: (plan: Plan) => ToolJsonObject | undefined;
+  readonly afterTake?: (
+    plan: Plan,
+    ctx: ToolCallContext,
+  ) => ToolJsonObject | undefined | Promise<ToolJsonObject | undefined>;
 
   /** Resolves live state into a deterministic plan. */
   readonly plan: (
@@ -196,6 +202,7 @@ export function defineConfirmedTool<
 >(spec: ConfirmedToolSpec<Args, Plan, Frozen>): WowTool<Args> {
   const now = spec.now ?? Date.now;
   const snapshots = new ConfirmationSnapshotStore<StoredConfirmation<Frozen>>({
+    ...(spec.ttlMs !== undefined ? { ttlMs: spec.ttlMs } : {}),
     now,
   });
   const shownByArgs = new Map<string, Set<string>>();
@@ -293,7 +300,9 @@ export function defineConfirmedTool<
           spec.confirmationRequiredMessage ??
             `${spec.name} requires explicit user confirmation before executing.`,
           {
-            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
+            hint:
+              spec.confirmationRequiredHint ??
+              'Present the confirmation prompt to the user first and execute only after confirmation.',
           },
         );
       }
@@ -313,7 +322,11 @@ export function defineConfirmedTool<
           return errorResult(
             'stale_confirmation',
             !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
-            { hint: spec.staleHint },
+            {
+              hint: !stored
+                ? (spec.staleMissingHint ?? spec.staleHint)
+                : spec.staleHint,
+            },
           );
         }
         return spec.execute(
@@ -337,7 +350,7 @@ export function defineConfirmedTool<
           : snapshots.take(
               callKey ?? spec.fallbackKey(args, outcome.plan, ctx),
             );
-      const afterTakeError = spec.afterTake?.(outcome.plan);
+      const afterTakeError = await spec.afterTake?.(outcome.plan, ctx);
       if (afterTakeError) return afterTakeError;
 
       const epochChanged =
@@ -354,7 +367,11 @@ export function defineConfirmedTool<
         return errorResult(
           'stale_confirmation',
           !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
-          { hint: spec.staleHint },
+          {
+            hint: !stored
+              ? (spec.staleMissingHint ?? spec.staleHint)
+              : spec.staleHint,
+          },
         );
       }
       return spec.execute(args, ctx, outcome.plan, stored.frozen);

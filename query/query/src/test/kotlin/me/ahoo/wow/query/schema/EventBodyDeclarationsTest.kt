@@ -43,6 +43,8 @@ class EventBodyDeclarationsTest {
                                 schema = Manifest.schemaRef("Tagged"),
                             ),
                             EventManifest("Priced", revision = 2, schema = Manifest.schemaRef("Priced")),
+                            EventManifest("Noted", revision = 2, schema = Manifest.schemaRef("Noted")),
+                            EventManifest("Shaped", schema = Manifest.schemaRef("Shaped")),
                         ),
                     ),
                 ),
@@ -57,6 +59,27 @@ class EventBodyDeclarationsTest {
                 ),
             ),
             "Priced" to mapOf("type" to "object", "properties" to mapOf("tags" to mapOf("type" to "object"))),
+            "Noted" to mapOf("type" to "object"),
+            "Shaped" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "either" to mapOf("oneOf" to listOf(mapOf("type" to "object"), mapOf("type" to "string"))),
+                    "rows" to mapOf("type" to "array", "items" to mapOf("type" to "object")),
+                    "byKey" to mapOf("type" to "object", "additionalProperties" to mapOf("type" to "object")),
+                    "plain" to mapOf("type" to "string"),
+                    // Closed, with only a written-only name; a name no query path takes.
+                    "closed" to mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("secret" to mapOf("type" to "string", "writeOnly" to true)),
+                    ),
+                    "odd" to mapOf("type" to "object", "properties" to mapOf("a.b" to mapOf("type" to "string"))),
+                    "kept" to mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("secret" to mapOf("type" to "string", "writeOnly" to true)),
+                        "additionalProperties" to mapOf("type" to "object"),
+                    ),
+                ),
+            ),
         ),
     )
 
@@ -72,16 +95,38 @@ class EventBodyDeclarationsTest {
     fun `a path is declared by the events whose bodies reach it, by their revision, under their stored names`() {
         val tagged = setOf("shop.cart.Tagged", "Labelled", "shop.cart.Labelled")
         declaring("tags").assert().isEqualTo(mapOf(1 to tagged, 2 to setOf("shop.cart.Priced")))
-        declaring("tags.red").assert().isEqualTo(mapOf(1 to tagged))
+        // A free object declares every path below it (#10159); a body that is one, as an undescribed body is, none.
+        declaring("tags.red").assert().isEqualTo(mapOf(1 to tagged, 2 to setOf("shop.cart.Priced")))
+        declaring("tags.red.deeper").assert().isEqualTo(mapOf(2 to setOf("shop.cart.Priced")))
+        declaring("note").assert().isEmpty()
         declaring("price").assert().isEmpty()
         bodies.events.assert().isEqualTo(QueryField("events"))
     }
 
     @Test
+    fun `a free object is passed through a union, a list, a map and a name a schema keeps, not a value or a removed name`() {
+        val shaped = mapOf(1 to setOf("shop.cart.Shaped"))
+        listOf("either.a", "rows.a", "byKey.k.a", "kept.k.a", "either.a.b").forEach { path ->
+            declaring(path).assert().describedAs(path).isEqualTo(shaped)
+        }
+        listOf("plain.a", "kept.secret.a", "rows", "closed.a", "odd.a").forEach { path ->
+            declaring(path).keys.assert().describedAs(path).isEqualTo(if (path == "rows") setOf(1) else emptySet())
+        }
+        // An item and a map's key, as a path template holds them.
+        fun at(vararg segments: QueryPathSegment) = bodies.declaring(QueryPathTemplate(segments.toList()))
+        val item = QueryPathSegment.Item
+        at(QueryPathSegment.Property("rows"), item, QueryPathSegment.Property("a")).assert().isEqualTo(shaped)
+        at(QueryPathSegment.Property("byKey"), QueryPathSegment.Key(0), QueryPathSegment.Property("a")).assert()
+            .isEqualTo(shaped)
+        at(QueryPathSegment.Property("either"), item).assert().isEmpty()
+        at(QueryPathSegment.Property("byKey"), item).assert().isEmpty()
+    }
+
+    @Test
     fun `the keys of a map, past the paths it keeps, are found again`() {
         (0..EventBodyDeclarations.MAX_CACHED_PATHS).forEach { key ->
-            declaring("tags.k$key").keys.assert().containsExactly(1)
+            declaring("tags.k$key").keys.assert().containsExactly(1, 2)
         }
-        declaring("tags.k0").keys.assert().containsExactly(1)
+        declaring("tags.k0").keys.assert().containsExactly(1, 2)
     }
 }

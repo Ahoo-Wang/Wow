@@ -539,6 +539,8 @@ export interface ProjectedAnalysisView {
     // (undocumented)
     readonly withholds: Withholds;
     // (undocumented)
+    readonly withholdsAlias: WithholdsPath;
+    // (undocumented)
     readonly withholdsPath: WithholdsPath;
 }
 
@@ -584,6 +586,8 @@ export interface ProjectedRecordView {
     readonly title: string;
     // (undocumented)
     readonly withholds: Withholds;
+    // (undocumented)
+    readonly withholdsPath: WithholdsPath;
 }
 
 // @public

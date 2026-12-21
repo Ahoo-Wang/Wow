@@ -43,7 +43,7 @@ import java.util.concurrent.ConcurrentHashMap
  * committed at, while a record shows it upgraded to the current revision. A body path is stable when
  * every event that declares it is at revision 1: no upgrader ever ran, so the stored body is the body read. A body path
  * an event past revision 1 declares keeps no capability: [adapter] takes it from every path such an event declares by its
- * names, and [QueryModelSchema.field] from one it reaches another way, through a map, as
+ * names, and [QueryModelSchema.field] from one it reaches another way, through a map or below a free object, as
  * [EventBodyDeclarations.upgraded] says. Filters, presence included (an upgrade adds and
  * drops fields), sorts and aggregations on it are rejected (`UNSUPPORTED_CAPABILITY`). The body itself, which every
  * stored event has at any revision, keeps `PRESENCE` alone, undescribed bodies included.
@@ -260,14 +260,16 @@ internal class EventBodyDeclarations private constructor(
     /**
      * The events that declare [path], a path below `body` (`owner`, `address.city`, a map's key): the names they are
      * stored under, by the revision each is at now, in revision order; empty when none does. An event declares a
-     * path its body's schema reaches, or reaches a value of unknown shape on the way to (a free value it declares
-     * open, whose reads answer it as stored); a system event's body and one the Manifest does not describe declare
-     * none, nor does the variant of any name of an aggregate the Manifest does not hold.
+     * path its body's schema reaches, or reaches a value of unknown shape or a free object on the way to (a value it
+     * declares open, whose reads answer what it holds as stored, #10159): a free object (`{"type": "object"}`, an
+     * `ObjectNode`) declares every path below it. A system event's body and one the Manifest does not describe, a free
+     * object at the body's root, declare none, nor does an event whose own schema is a free object or a union with a free
+     * alternative at its root, nor the variant of any name of an aggregate the Manifest does not hold.
      */
     fun declaring(path: QueryPathTemplate): Map<Int, Set<String>> {
         if (declaring.size >= MAX_CACHED_PATHS) declaring.clear()
         return declaring.computeIfAbsent(path) {
-            variants.filter { it.body.lookup(path).isNotEmpty() }
+            variants.filter { it.body.lookup(path).isNotEmpty() || it.body.passesFreeObject(path) }
                 .groupBy(Variant::revision) { it.storedNames }
                 .mapValues { (_, names) -> names.flatMapTo(linkedSetOf()) { it } }
                 .toSortedMap()
@@ -287,6 +289,42 @@ internal class EventBodyDeclarations private constructor(
 
         /** The names of `events.body` before a path below it. */
         private const val BODY_SEGMENTS = 2
+
+        /**
+         * Whether [path], below this body, passes a free object below the body's root: an object of no property, no
+         * dynamic one and no closed names, which may hold any name a read then shows.
+         */
+        private fun QueryValueSchema.passesFreeObject(path: QueryPathTemplate): Boolean {
+            fun visit(value: QueryValueSchema, offset: Int): Boolean {
+                if (offset == path.segments.size) return false
+                val segment = path.segments[offset]
+                return when (value.kind) {
+                    QueryValueKind.UNION -> value.alternatives.any { visit(it, offset) }
+                    QueryValueKind.ARRAY -> visit(
+                        checkNotNull(value.items),
+                        if (segment == QueryPathSegment.Item) offset + 1 else offset,
+                    )
+                    QueryValueKind.OBJECT -> offset > 0 && value.isFreeObject && value.takes(segment) ||
+                        value.childAt(segment)?.let { visit(it, offset + 1) } == true
+                    else -> false
+                }
+            }
+            return visit(this, 0)
+        }
+
+        /** Whether this object may hold [segment]: a name or a key, not an item, and no name it removes. */
+        private fun QueryValueSchema.takes(segment: QueryPathSegment): Boolean = segment != QueryPathSegment.Item &&
+            (segment as? QueryPathSegment.Property)?.name !in removedNames
+
+        /** The value this object holds at [segment], as [lookup] reads it: its property, or else its dynamic one. */
+        private fun QueryValueSchema.childAt(segment: QueryPathSegment): QueryValueSchema? = if (!takes(segment)) {
+            null
+        } else {
+            (segment as? QueryPathSegment.Property)?.let { properties[it.name] } ?: additionalProperties
+        }
+
+        private val QueryValueSchema.isFreeObject: Boolean
+            get() = properties.isEmpty() && unqueried.isEmpty() && additionalProperties == null && declaredNames == null
 
         /** The declarations of the events of [root], an `events` model's logical root, as [profile] names them. */
         fun of(root: QueryValueSchema, profile: EventsQueryModelProfile): EventBodyDeclarations = EventBodyDeclarations(

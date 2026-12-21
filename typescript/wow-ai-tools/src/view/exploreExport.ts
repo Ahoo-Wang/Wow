@@ -13,7 +13,6 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import { AggregationGroupTypes, AggregationMetricTypes } from './wire.js';
-import { groupFieldsOf } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewConfig,
   DataViewConfig,
@@ -31,24 +30,21 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from '../core/budget.js';
-import {
-  isSensitiveFieldDefinition,
-  REDACTED_VALUE,
-  redactObjectFields,
-} from './redact.js';
+import { REDACTED_VALUE, redactObjectFields } from './redact.js';
 import {
   exportFilename,
   filterLines,
   titleOf,
   type BuiltExport,
 } from './exportFile.js';
-import {
-  collectDefinitionFields,
-  collectDerivedMetricRefs,
-  metricSourceFields,
-} from './definitionFields.js';
+import { collectDefinitionFields } from './definitionFields.js';
 import { withheldOnPanel } from './withheldBoard.js';
-import { maskMetricLabel, withheldSafeError } from './withheldConditions.js';
+import {
+  maskMetricLabel,
+  withheldAnalysisAliases,
+  withheldPaths,
+  withheldSafeError,
+} from './withheldConditions.js';
 import {
   formatBoundedList,
   formatUnknownArg,
@@ -100,35 +96,17 @@ function formatCellValue(
 }
 
 /**
- * The one map from an analysis's aliases (and field paths) to the field a
- * tool masks or formats them by: a group or metric over a sensitive field,
- * a derived metric over a sensitive one, is that field. Every tool output
- * of analysis rows, totals and insights reads it.
+ * Builds the alias-to-`FieldDefinition` display map for analysis CSV formatting.
  */
-export function buildAnalysisExportFieldMaps(
+export function buildAnalysisDisplayMap(
   defFields: readonly FieldDefinition[],
   config: AnalysisViewConfig,
   reachable?: ReadonlyMap<string, FieldDefinition>,
-): {
-  readonly redactionMap: ReadonlyMap<string, FieldDefinition>;
-  readonly displayMap: ReadonlyMap<string, FieldDefinition>;
-} {
+): ReadonlyMap<string, FieldDefinition> {
   const allFields = new Map<string, FieldDefinition>();
   collectDefinitionFields(defFields, '', allFields);
   for (const [name, field] of reachable ?? []) allFields.set(name, field);
-  const redactionMap = new Map<string, FieldDefinition>(allFields);
   const displayMap = new Map<string, FieldDefinition>(allFields);
-  const findSensitiveSource = (
-    paths: readonly string[],
-  ): FieldDefinition | undefined => {
-    for (const path of paths) {
-      const field = allFields.get(path);
-      if (isSensitiveFieldDefinition(field, path)) {
-        return field ?? { name: path, label: path, kind: 'string' };
-      }
-    }
-    return undefined;
-  };
   for (const group of config.groups) {
     if (
       group.type === AggregationGroupTypes.TERMS &&
@@ -138,8 +116,6 @@ export function buildAnalysisExportFieldMaps(
       const sourceField = allFields.get(group.field);
       if (sourceField) displayMap.set(group.alias, sourceField);
     }
-    const sensitive = findSensitiveSource(groupFieldsOf(group));
-    if (sensitive) redactionMap.set(group.alias, sensitive);
   }
   for (const metric of config.metrics) {
     if (metric.type === AggregationMetricTypes.DERIVED) continue;
@@ -147,21 +123,8 @@ export function buildAnalysisExportFieldMaps(
       const sourceField = allFields.get(metric.field);
       if (sourceField) displayMap.set(metric.alias, sourceField);
     }
-    const sensitive = findSensitiveSource(metricSourceFields(metric));
-    if (sensitive) redactionMap.set(metric.alias, sensitive);
   }
-  for (const metric of config.metrics) {
-    if (metric.type !== AggregationMetricTypes.DERIVED) continue;
-    const refs: string[] = [];
-    collectDerivedMetricRefs(metric.expression, refs);
-    const refSensitive = refs
-      .map(ref => ({ ref, field: redactionMap.get(ref) }))
-      .find(
-        ({ ref, field }) => field && isSensitiveFieldDefinition(field, ref),
-      )?.field;
-    if (refSensitive) redactionMap.set(metric.alias, refSensitive);
-  }
-  return { redactionMap, displayMap };
+  return displayMap;
 }
 
 const PREVIEW_ONLY_NOTE =
@@ -345,10 +308,11 @@ export async function buildCsvExport(
     }
     const fieldsByName = new Map<string, FieldDefinition>();
     collectDefinitionFields(recordRuntime.definition.fields, '', fieldsByName);
+    const withholdsPath = withheldPaths(recordRuntime.definition);
     const redactedRows = rows.map(
       row =>
         resolveJsonText(
-          redactObjectFields(row, fieldsByName),
+          redactObjectFields(row, withholdsPath),
           resolver,
         ) as ToolJsonObject,
     );
@@ -415,15 +379,20 @@ export async function buildCsvExport(
   const appliedScope = def.analysis
     ? analysisScope(def, def.analysis, snap.applied)
     : null;
-  const { redactionMap, displayMap } = buildAnalysisExportFieldMaps(
+  const displayMap = buildAnalysisDisplayMap(
     def.fields,
+    snap.applied,
+    appliedScope?.reachable,
+  );
+  const withholdsAlias = withheldAnalysisAliases(
+    def,
     snap.applied,
     appliedScope?.reachable,
   );
   const redactedRows = view.rows.map(
     row =>
       resolveJsonText(
-        redactObjectFields(row, redactionMap),
+        redactObjectFields(row, withholdsAlias),
         resolver,
       ) as ToolJsonObject,
   );
