@@ -15,7 +15,10 @@ package me.ahoo.wow.postgres.subscription
 
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.suppressCleanup
+import org.slf4j.LoggerFactory
 import java.sql.Connection
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 
 /**
@@ -66,5 +69,39 @@ internal inline fun <T> bounded(connection: Connection, within: Duration?, block
             runCatching { connection.setNetworkTimeout(PostgresTimeouts.DIRECT, own) }
                 .onFailure { runCatching { connection.close() } }
         }
+    }
+}
+
+/**
+ * A connection the pool lends a [PostgresLeaseStore] from [lend], on a virtual thread of its own, so that the call
+ * waiting for it, on any dispatcher, never holds the thread the lending needs. It is taken once: pinned by a call
+ * ([take]) or given back to the pool unused ([giveBack]), whichever comes first.
+ */
+internal class LeaseLending(lend: () -> PinnedLeaseConnection) {
+    val future: CompletableFuture<PinnedLeaseConnection> = CompletableFuture()
+
+    private val taken = AtomicBoolean()
+
+    init {
+        Thread.ofVirtual().name("wow-lease-lending").start {
+            runCatching(lend).fold(future::complete, future::completeExceptionally)
+        }
+    }
+
+    /** Whether the caller takes the connection: false once it was taken or given back. */
+    fun take(): Boolean = taken.compareAndSet(false, true)
+
+    /** Gives the connection back to the pool unused as it arrives, unless a call took it first. */
+    fun giveBack() {
+        future.thenAccept { connection ->
+            if (take()) {
+                runCatching { connection.release() }
+                    .onFailure { log.debug("Giving back a lease connection no call took failed.", it) }
+            }
+        }
+    }
+
+    private companion object {
+        private val log = LoggerFactory.getLogger(LeaseLending::class.java)
     }
 }
