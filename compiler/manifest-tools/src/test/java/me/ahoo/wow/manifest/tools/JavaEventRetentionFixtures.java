@@ -214,13 +214,13 @@ public final class JavaEventRetentionFixtures {
         public final String note;
 
         public JavaMixedCtor(PlainBean bean, UpCode code, String mode, String note) {
-            if (!"probe".equals(mode)) {
+            if (!"-wow-probe".equals(mode)) {
                 throw new IllegalArgumentException("rejected mode");
             }
             this.bean = bean;
             this.code = code;
             this.mode = mode;
-            this.note = "probe".equals(note) ? "probe-2" : "x-" + note;
+            this.note = "-wow-probe".equals(note) ? null : "x-" + note;
         }
     }
 
