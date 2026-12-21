@@ -12,6 +12,7 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+import { maskConditions } from '../core/maskConditions.js';
 import type {
   AnalysisMetric,
   DashboardRuntime,
@@ -191,32 +192,12 @@ function maskTree(tree: unknown, withholds: WithholdsPath): ToolJsonValue {
   };
 }
 
-const EXPRESSION_OPERANDS: ReadonlySet<string> = new Set([
-  'value',
-  'values',
-  'lowerBound',
-  'upperBound',
-]);
-
 /** Projects Wow DSL expressions (e.g. definition metrics) with withheld operands replaced by `withheld: true`. */
 export function maskExpression(
   said: unknown,
   withholds: WithholdsPath,
 ): ToolJsonValue {
-  if (Array.isArray(said)) {
-    return said.map(each => maskExpression(each, withholds));
-  }
-  if (!isRecordObject(said)) return toToolJson(said);
-  const hides =
-    typeof said.op === 'string' &&
-    typeof said.field === 'string' &&
-    withholds(said.field);
-  const shown: Record<string, ToolJsonValue> = {};
-  for (const [key, value] of Object.entries(said)) {
-    if (hides && EXPRESSION_OPERANDS.has(key)) shown.withheld = true;
-    else shown[key] = maskExpression(value, withholds);
-  }
-  return shown;
+  return maskConditions(said, withholds);
 }
 
 /** Projects analysis metrics with withheld metric filters masked via `WithheldToken`. */

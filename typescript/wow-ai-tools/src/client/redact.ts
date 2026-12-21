@@ -16,7 +16,9 @@ import {
   SensitivityLevel,
 } from '@ahoo-wang/wow-client/dsl';
 
-import { REDACTED_VALUE } from '../core/redact.js';
+import type { ToolJsonValue } from '../core/contract.js';
+import { maskConditions, type WithholdsPath } from '../core/maskConditions.js';
+import { buildFieldLookup } from './fieldLookup.js';
 
 export {
   FORBIDDEN_OVERRIDE_KEYS,
@@ -48,59 +50,38 @@ export function confidentialPathsOf(
 }
 
 /**
- * The field paths whose values `descriptor` withholds from a reader: every
- * field it gives a sensitivity (both levels mask the value in every query
- * result), with its aliases, and every column its access masks, a joined
- * one included.
+ * Whether `descriptor` withholds from a reader the values of the field at a
+ * path: a field it gives a sensitivity (both levels mask the value in every
+ * query result) or a column its access masks, a joined one included, each
+ * by its path or any of its aliases.
  */
-function withheldPathsOf(
-  descriptor: QueryModelDescriptor,
-): ReadonlySet<string> {
-  const paths = new Set<string>();
-  for (const field of descriptor.fields) {
-    if (field.sensitivity === undefined) continue;
-    paths.add(field.path);
-    for (const alias of field.aliases) paths.add(alias);
-  }
-  for (const masked of descriptor.access?.maskedColumns ?? [])
-    paths.add(masked);
-  for (const join of descriptor.access?.joinMasks ?? [])
-    for (const column of join.columns) paths.add(column);
-  return paths;
-}
-
-/** `node` with the value of each condition on a path of `withheld` masked. */
-function maskedConditions(
-  node: unknown,
-  withheld: ReadonlySet<string>,
-): unknown {
-  if (Array.isArray(node))
-    return node.map(each => maskedConditions(each, withheld));
-  if (typeof node !== 'object' || node === null) return node;
-  const { field } = node as { field?: unknown };
-  const masks = typeof field === 'string' && withheld.has(field);
-  return Object.fromEntries(
-    Object.entries(node).map(([key, value]) => [
-      key,
-      masks && (key === 'value' || key === 'values')
-        ? REDACTED_VALUE
-        : maskedConditions(value, withheld),
-    ]),
+function withholdsOf(descriptor: QueryModelDescriptor): WithholdsPath {
+  const lookup = buildFieldLookup(descriptor);
+  const joined = new Set(
+    (descriptor.access?.joinMasks ?? []).flatMap(join => join.columns),
   );
+  return path => {
+    const field = lookup.resolve(path);
+    const names = field ? [field.path, ...field.aliases] : [path];
+    return (
+      lookup.isMasked(path) ||
+      field?.sensitivity !== undefined ||
+      names.some(name => joined.has(name))
+    );
+  };
 }
 
 /**
- * The business metrics `descriptor` declares, as a reader may see them: a
- * condition of a metric on a field the descriptor withholds keeps its field
- * and operator, and its value is masked.
+ * The business metrics `descriptor` declares, as a reader may see them:
+ * each condition on a field the descriptor withholds keeps its field and
+ * operator and says `withheld: true` in place of its value, as a view
+ * definition's metrics do (`maskConditions`).
  */
 export function readableMetrics(
   descriptor: QueryModelDescriptor,
-): QueryModelDescriptor['metrics'] {
+): ToolJsonValue | undefined {
   const { metrics } = descriptor;
-  if (metrics === undefined) return undefined;
-  const withheld = withheldPathsOf(descriptor);
-  return withheld.size === 0
-    ? metrics
-    : (metrics.map(each => maskedConditions(each, withheld)) as typeof metrics);
+  return metrics === undefined
+    ? undefined
+    : maskConditions(metrics, withholdsOf(descriptor));
 }

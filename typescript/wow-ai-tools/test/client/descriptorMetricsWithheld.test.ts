@@ -74,6 +74,78 @@ describe("a descriptor's declared metrics", () => {
     expect(text).not.toContain('gold');
   });
 
+  const declared = (filter: object) => ({
+    name: 'm',
+    metric: { type: 'count', alias: 'm', filter },
+  });
+  it.each([
+    [
+      'between bounds',
+      {
+        op: 'between',
+        field: 'state.ssn',
+        lowerBound: 'L-123',
+        upperBound: 'U-456',
+      },
+      {},
+    ],
+    [
+      'a relative time',
+      { op: 'recent_days', field: 'state.createdAt', days: 7123 },
+      { access: { scoped: true, maskedColumns: ['state.createdAt'] } },
+    ],
+    [
+      "an element's own field",
+      {
+        op: 'element-match',
+        field: 'state.items',
+        predicate: { op: 'eq', field: 'secretCost', value: 'C-789' },
+      },
+      {},
+    ],
+    [
+      'a search over a withheld field',
+      { op: 'search', query: 'Q-321', fields: ['state.ssn'] },
+      {},
+    ],
+    ['a search over every search field', { op: 'search', query: 'Q-654' }, {}],
+    [
+      'an expression of a masked column',
+      {
+        op: 'expression',
+        expression: { type: 'field', field: 'state.region' },
+        comparison: 'gt',
+        value: 4321,
+      },
+      { access: { scoped: true, maskedColumns: ['state.region'] } },
+    ],
+    ['a field by its alias', { op: 'eq', field: 'ssn', value: 'A-111' }, {}],
+    [
+      'a column masked by its alias',
+      { op: 'eq', field: 'state.name', value: 'A-222' },
+      { access: { scoped: true, maskedColumns: ['name'] } },
+    ],
+    [
+      'a path under a masked joined column',
+      { op: 'eq', field: 'crm.tier.code', value: 'A-333' },
+      {
+        access: {
+          scoped: true,
+          joinMasks: [{ source: 'crm', columns: ['crm.tier'] }],
+        },
+      },
+    ],
+  ])('mask %s', (_what, filter, overrides) => {
+    const text = JSON.stringify(
+      summarized({
+        metrics: [declared(filter)],
+        ...overrides,
+      } as Partial<QueryModelDescriptor>),
+    );
+    expect(text).not.toMatch(/[LUCQA]-\d{3}|7123|4321/);
+    expect(text).toContain('"withheld":true');
+  });
+
   it('keep a condition on a plain field as declared', () => {
     const [only] = summarized({
       metrics: [metric('state.name', 'Ada')],
