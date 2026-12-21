@@ -40,6 +40,8 @@ interface EditBarProps extends AddCommands {
   onLeave(): void;
   /** Told of the instance a 保存 wrote, as a save from the title bar tells. */
   onSaved?(instance: ViewInstance): void;
+  /** Whether the board on screen is not what is stored, read as a save lands. */
+  edited(): boolean;
   /** The bar's own name, where the keyboard lands when nothing else on the bar can take it. */
   landingRef: RefObject<HTMLParagraphElement | null>;
   /** 「＋ 添加」, where the keyboard returns after an add from a dialog. */
@@ -85,6 +87,7 @@ export function EditBar({
   narrow,
   onLeave,
   onSaved,
+  edited,
   landingRef,
   addRef,
   add,
@@ -110,7 +113,9 @@ export function EditBar({
     void commands.save().then(made => {
       if (!made) return;
       onSaved?.(made);
-      onLeave();
+      // An edit made while the write was out is not in it: building goes on
+      // (#9942), and the bar offers 保存 again.
+      if (!edited()) onLeave();
     });
   const done = () => {
     if (state.isNew) setNaming(true);

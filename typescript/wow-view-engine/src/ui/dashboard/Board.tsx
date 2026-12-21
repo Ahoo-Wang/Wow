@@ -49,6 +49,8 @@ const ROW_GAP = 10;
 interface DashboardBoardProps {
   engine: ViewEngine;
   dashboard: DashboardController;
+  /** Whether the board on screen is not what is stored, read as a save lands. */
+  edited(): boolean;
   /** The board's save commands: 保存 is their save. */
   commands: SaveCommands;
   /** The board's title and whether others read it, for the questions asked. */
@@ -91,6 +93,7 @@ interface DashboardBoardProps {
 export function DashboardBoard({
   engine,
   dashboard,
+  edited,
   commands,
   title,
   shared,
@@ -295,6 +298,7 @@ export function DashboardBoard({
                       onEditingChange(false);
                     }}
                     onSaved={onSaved}
+                    edited={edited}
                     landingRef={landingRef}
                     addRef={addRef}
                     add={add}
