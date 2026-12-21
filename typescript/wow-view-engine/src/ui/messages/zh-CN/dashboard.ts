@@ -329,7 +329,7 @@ export const dashboardZhCN = {
   'dashboard.filter.unknown': '这个仪表盘没有筛选 {field}。',
   'dashboard.filter.held': '筛选 {field} 由页面设定，这里改不了。',
   'dashboard.filter.held-unheld':
-    '页面给「{filter}」设定的值这个仪表盘不接受，没有这个条件就不显示这个面板。',
+    '页面给「{filter}」设定的值这个仪表盘不接受，没有这个条件这个面板就不运行。',
   'dashboard.scope.unsupported':
     '仪表盘不接受外部条件：请改为锁定或隐藏它的筛选。',
   'dashboard.grouping.kept':

@@ -226,8 +226,8 @@ interface BoardPanelsHost {
   tab: string | null;
   filters: DashboardFilters;
   held(name: string): boolean;
-  /** Whether the host holds this filter to a value (`FilterValues.asked`). */
-  asked(name: string): boolean;
+  /** Whether the board does not take the held value (`FilterValues.unheld`). */
+  unheld(name: string): boolean;
   viewOf(panel: DashboardViewPanel): PanelView | null;
   /** A data panel on the tab shown, its child brought in line with it. */
   run(panel: DashboardViewPanel, index: number, own: Issue[]): PanelOutcome;
@@ -382,23 +382,22 @@ function panelReach(
 }
 
 /**
- * A wire to a filter the host holds to a value that the board did not take
- * — refused as held, or no longer valid after an author's edit — so it
- * holds nothing: the panel does not run without the condition the page
- * holds it to, and says why; the panels it does not reach still run (#9891).
+ * A wire to a filter the host holds to a value the board does not take —
+ * refused as held, or after an author's edit: the panel does not run
+ * without the condition the page holds it to, and says why; the panels it
+ * does not reach still run (#9891).
  */
 function unheld(
   host: BoardPanelsHost,
   panel: DashboardViewPanel,
   index: number,
 ): Issue[] {
-  const { applied, filters } = host;
   return bindingsOf(panel).flatMap(binding => {
     const name = binding.dashboardField;
-    if (!host.asked(name) || filters.values[name] !== undefined) return [];
+    if (!host.unheld(name)) return [];
     const at = (panel.bindings as unknown[]).indexOf(binding);
     const label =
-      filtersOf(applied).find(field => field.name === name)?.label ?? name;
+      filtersOf(host.applied).find(field => field.name === name)?.label ?? name;
     return [
       issue('dashboard.filter.held-unheld', ['panels', index, 'bindings', at], {
         filter: label,

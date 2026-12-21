@@ -23,7 +23,9 @@ import { describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  type DashboardField,
   type DashboardPanel,
+  type PanelBinding,
   type ViewInstance,
 } from '../src/index.js';
 import { AUTO_APPLY_DELAY_MS } from '../src/runtime/autoApply.js';
@@ -48,24 +50,38 @@ const byWarehouse: ViewInstance = {
   config: analysisConfig(),
 };
 
-function panel(id: string, wired: boolean, x: number): DashboardPanel {
+const REGION: DashboardField = {
+  name: 'region',
+  label: 'Region',
+  kind: 'string',
+  multiple: true,
+};
+const TO_REGION: PanelBinding = {
+  dashboardField: 'region',
+  panelField: 'warehouse',
+};
+
+function panel(
+  id: string,
+  bindings: PanelBinding[],
+  x: number,
+): DashboardPanel {
   return {
     id,
     kind: 'view',
     instanceId: 'by-warehouse',
-    bindings: wired
-      ? [{ dashboardField: 'region', panelField: 'warehouse' }]
-      : [],
+    bindings,
     layout: { x, y: 0, w: 8, h: 4 },
   } as DashboardPanel;
 }
 
-async function harness() {
+async function harness(
+  fields: DashboardField[] = [REGION],
+  wires: PanelBinding[] = [TO_REGION],
+) {
   const config = dashboardConfig({
-    fields: [
-      { name: 'region', label: 'Region', kind: 'string', multiple: true },
-    ],
-    panels: [panel('wired', true, 0), panel('free', false, 8)],
+    fields,
+    panels: [panel('wired', wires, 0), panel('free', [], 8)],
   });
   const clock = testEnvironment();
   const store = new MemoryViewStore({ instances: [byWarehouse] });
@@ -135,11 +151,60 @@ describe('a panel wired to a held filter that holds nothing (#9891)', () => {
     expect(state('free').runtime).not.toBeNull();
   });
 
-  it('runs a panel wired to a held filter the host leaves at no value', async () => {
+  it('runs a panel wired to a held filter the host leaves at no value, or blank', async () => {
     const { runtime, state } = await harness();
-    runtime.holdFilters({ values: { region: null } });
+    for (const value of [null, []]) {
+      expect(runtime.holdFilters({ values: { region: value } })).toEqual([]);
+      await nextTask();
+      expect(state('wired').runtime).not.toBeNull();
+      expect(state('wired').issues).toEqual([]);
+    }
+  });
+
+  it('does not run under a required filter’s default in place of the refused value', async () => {
+    const { runtime, state } = await harness([
+      { ...REGION, required: true, default: ['EU'] },
+    ]);
+    runtime.holdFilters({ values: { region: [42] as never } });
     await nextTask();
+    expect(runtime.getSnapshot().filters.values.region).toEqual(['EU']);
+    expect(state('wired').runtime).toBeNull();
+    expect(state('wired').issues).toContainEqual(
+      expect.objectContaining(stopped),
+    );
+  });
+
+  it('runs again, under the held value, once the author’s edit is taken back', async () => {
+    const { runtime, state } = await harness();
+    runtime.holdFilters({ values: { region: ['CN', 'EU'] } });
+    runtime.setBuilding(true);
+    runtime.setFilterMultiple('region', false);
+    runtime.apply();
+    await nextTask();
+    expect(state('wired').runtime).toBeNull();
+
+    runtime.undo();
+    runtime.apply();
+    await nextTask();
+    expect(runtime.getSnapshot().filters.values.region).toEqual(['CN', 'EU']);
     expect(state('wired').runtime).not.toBeNull();
     expect(state('wired').issues).toEqual([]);
+  });
+
+  it('counts no other filter’s values over a panel it stopped', async () => {
+    const stage: DashboardField = {
+      name: 'stage',
+      label: 'Stage',
+      kind: 'string',
+    };
+    const { runtime } = await harness(
+      [REGION, stage],
+      [TO_REGION, { dashboardField: 'stage', panelField: 'status' }],
+    );
+    expect(runtime.valueCandidates('region')).not.toBeNull();
+    // Two values for a filter that takes one: refused.
+    runtime.holdFilters({ values: { stage: ['OPEN', 'SHIPPED'] } });
+    await nextTask();
+    expect(runtime.valueCandidates('region')).toBeNull();
   });
 });
