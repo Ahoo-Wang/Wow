@@ -22,6 +22,7 @@
 import {
   AGGREGATION_LIMITS,
   DerivedExpressionType,
+  FilterOperator,
   RunningFunction,
   SortDirection,
   WindowFunction,
@@ -373,7 +374,7 @@ describe('the windows a source computes', () => {
             children: [
               {
                 field: 'items.shippedAt',
-                operator: 'between',
+                operator: FilterOperator.BETWEEN,
                 value: {
                   type: 'absolute',
                   from: '2026-01-01',
@@ -449,13 +450,13 @@ describe('the windows a source computes', () => {
         children: [
           {
             field: 'items',
-            operator: 'element-match',
+            operator: FilterOperator.ELEMENT_MATCH,
             value: {
               op: 'and',
               children: [
                 {
                   field: 'shippedAt',
-                  operator: 'before-now',
+                  operator: FilterOperator.BEFORE_NOW,
                   value: null,
                 },
               ],
@@ -489,19 +490,19 @@ describe('the windows a source computes', () => {
         children: [
           {
             field: 'orders',
-            operator: 'element-match',
+            operator: FilterOperator.ELEMENT_MATCH,
             value: {
               op: 'and',
               children: [
                 {
                   field: 'lines',
-                  operator: 'element-match',
+                  operator: FilterOperator.ELEMENT_MATCH,
                   value: {
                     op: 'and',
                     children: [
                       {
                         field: 'shippedAt',
-                        operator: 'today',
+                        operator: FilterOperator.TODAY,
                         value: undefined,
                       } as never,
                     ],
@@ -529,7 +530,11 @@ describe('the windows a source computes', () => {
           filter: {
             op: 'and',
             children: [
-              { field: 'items.shippedAt', operator: 'between', value: null },
+              {
+                field: 'items.shippedAt',
+                operator: FilterOperator.BETWEEN,
+                value: null,
+              },
             ],
           },
         },

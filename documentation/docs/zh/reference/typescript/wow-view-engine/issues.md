@@ -554,7 +554,7 @@ export type IssuePath = (string | number)[];
 | `runtime.query.failed.not-projectable` | 「{field}」不能作为这份数据的列显示。 |
 | `runtime.query.failed.not-single-string` | 「{field}」不是单个文本，不能判断是否为空。 |
 | `runtime.query.failed.parallel-array-sort` | 「{field}」与排序里的另一个列表字段不能同时排序，只保留其中一个。 |
-| `runtime.query.failed.previous-unshiftable` | 与上一期对比要把「{field}」的时间范围前移，但筛选里对它的条件没法前移；把它的条件放在最外层的「且」里。 |
+| `runtime.query.failed.previous-unshiftable` | 与上一期对比要把「{field}」的时间范围前移，但筛选里对它的条件没法前移；把它的条件放在最外层的「且」里，或去掉该日期范围或对比。 |
 | `runtime.query.failed.protected-aggregation` | 「{field}」受保护，不能用来汇总。 |
 | `runtime.query.failed.protected-comparison` | 「{field}」受保护，不能用来筛选、排序或搜索。 |
 | `runtime.query.failed.replay-too-long` | 要看的状态离现在的变更太多，无法重建：{reason} |
