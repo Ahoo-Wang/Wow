@@ -125,10 +125,10 @@ private class TestRouteCall(
 
     init {
         // Admitted before anything of the call is used, as a service route refuses before its handler runs, in its
-        // order: the caller (#10042), its request id (#10042), then its target (#9864).
+        // order: the caller (#10042), its target (#9864), then its request id (#10042).
         RouteCallRefusals.callerOf(caller, platformRoles)?.let { throw problem(FrameworkCodes.AUTH_FORBIDDEN, it) }
-        RouteCallRefusals.requestIdOf(requestId)?.let { throw problem(FrameworkCodes.REQUEST_MALFORMED, it) }
         admitTarget()
+        RouteCallRefusals.requestIdOf(requestId)?.let { throw problem(FrameworkCodes.REQUEST_MALFORMED, it) }
     }
 
     override val tenantId: String = target?.tenantId ?: caller.tenantId

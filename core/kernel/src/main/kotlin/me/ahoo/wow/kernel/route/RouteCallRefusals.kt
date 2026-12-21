@@ -21,9 +21,9 @@ import me.ahoo.wow.spi.id.DerivedIds
 
 /**
  * What a call of a service route on the public port is refused for before its handler runs, in the node's order: its
- * caller ([callerOf], 403 `wow.auth.forbidden`), then its request id ([requestIdOf], 400 `wow.request.malformed`); its
- * target comes after. A node's route and the test DSL's `routeCall` both read them here, so the two answer alike
- * (#10042).
+ * caller ([callerOf], 403 `wow.auth.forbidden`), then its target (the tenant policy's rule), then its request id
+ * ([requestIdOf], 400 `wow.request.malformed`). A node's route and the test DSL's `routeCall` both read them here, so
+ * the two answer alike (#10042).
  */
 @InternalWowApi
 object RouteCallRefusals {

@@ -94,7 +94,6 @@ object PlatformRows {
         ),
         outside = mapOf(
             EntryColumn.NODE_CLIENT to OWN_CODE,
-            EntryColumn.TEST_DSL_ROUTE_CALL to NO_ROLES_GIVEN,
             EntryColumn.TEST_DSL_AGGREGATE_SPEC to NO_ROLES_GIVEN,
             EntryColumn.KOTLIN_CLIENT_SERVICE to VOUCHED_WITHOUT_ROLES,
         ),

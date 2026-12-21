@@ -37,6 +37,7 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.read.TenantQueryApi
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -355,11 +356,17 @@ class RouteCallsTest {
             message.assert().isEqualTo(roles.refusalOf(admin))
         }
         routeCall(caller = admin).caller.assert().isSameAs(admin)
-        // Then the request id, before the target: blank, the framework's own, or longer than an id may be.
+        // Then the target, before the request id: a target the caller may not name is refused first.
+        refused { routeCall(caller = mary, target = elsewhere, requestId = "") }.apply {
+            code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            message.assert().isEqualTo(TenantPolicy.CANNOT_ACT_ELSEWHERE)
+        }
+        // Then the request id: blank, the framework's own, or longer than an id may be.
         listOf("", " ", "wow:retry-1", "r".repeat(AggregateIds.MAX_LENGTH + 1)).forEach { id ->
-            refused { routeCall(caller = mary, target = elsewhere, requestId = id) }.apply {
+            refused { routeCall(caller = mary, requestId = id) }.apply {
                 code.assert().describedAs(id).isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
                 status.assert().describedAs(id).isEqualTo(400)
+                message.assert().describedAs(id).isEqualTo(RouteCallRefusals.requestIdOf(id))
             }
         }
         routeCall(caller = mary, requestId = "r".repeat(AggregateIds.MAX_LENGTH)).requestId.length.assert()

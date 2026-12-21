@@ -128,6 +128,7 @@ private fun routeCallOf(case: EntryCase): EntryAnswer {
             target = case.target,
             reserved = ReservedTargets.of(RESERVED),
             commands = commands,
+            platformRoles = case.platformRoles,
         )
     } catch (refused: WowProblemException) {
         return EntryAnswer.Refused(refused.code, refused.message.orEmpty())
