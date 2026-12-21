@@ -149,24 +149,28 @@ install_temurin() { # <release tag> <sha256>
   tar -xzf "/tmp/$archive" -C /usr/lib/jvm
   rm -f "/tmp/$archive"
   ln -sfn "/usr/lib/jvm/$tag" "/usr/lib/jvm/temurin-${major}"
+  "/usr/lib/jvm/temurin-${major}/bin/java" -version
 }
 install_temurin "${TEMURIN21_VERSION}" "${TEMURIN21_SHA256}"
 install_temurin "${TEMURIN25_VERSION}" "${TEMURIN25_SHA256}"
 
-# Pre-install Node 24 + pnpm from NodeSource's apt repository: its key is taken only with the pinned fingerprint, and
-# apt verifies every package against it. No script is piped into a shell.
+# Pre-install Node 24 + pnpm from NodeSource's apt repository: of the key file it serves, only the key with the pinned
+# fingerprint goes into the keyring apt reads that repository with, and apt verifies every package against it. No
+# script is piped into a shell.
 curl -fsSLo /tmp/nodesource.asc https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
-fingerprint="$(gpg --show-keys --with-colons /tmp/nodesource.asc | awk -F: '/^fpr:/ { print $10; exit }')"
-if [ "$fingerprint" != "${NODESOURCE_KEY_FINGERPRINT}" ]; then
-  echo "NodeSource's signing key has the fingerprint ${fingerprint}, not ${NODESOURCE_KEY_FINGERPRINT}." >&2
+keys="$(mktemp -d)"
+gpg --homedir "$keys" --batch --quiet --import /tmp/nodesource.asc
+gpg --homedir "$keys" --batch --export "${NODESOURCE_KEY_FINGERPRINT}" > /usr/share/keyrings/nodesource.gpg
+rm -rf "$keys" /tmp/nodesource.asc
+if [ ! -s /usr/share/keyrings/nodesource.gpg ]; then
+  echo "NodeSource serves no key with the fingerprint ${NODESOURCE_KEY_FINGERPRINT}." >&2
   exit 1
 fi
-gpg --dearmor -o /usr/share/keyrings/nodesource.gpg < /tmp/nodesource.asc
-rm -f /tmp/nodesource.asc
-echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
   > /etc/apt/sources.list.d/nodesource.list
 apt-get update -qq
 apt-get install -y -qq nodejs
+node --version | grep -q '^v24\.'
 corepack enable
 
 # Pre-pull pinned Testcontainers / GA E2E images so integration shards skip cold pulls.
